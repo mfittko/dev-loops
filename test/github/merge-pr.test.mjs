@@ -642,6 +642,42 @@ test("at the round cap a fix pushed after a 🟡 review keeps round_cap_clean_fa
   assert.ok(!calls.runChild.some((c) => String(c.args[1]).includes("/compare/")));
 });
 
+// At the cap, a converged review with an unresolved thread does not carry, so the
+// ADR 0012 significance check runs over the compare of OLD_HEAD...HEAD. An untrusted
+// or unreadable delta counts as significant (fail closed).
+test("at the round cap the significance check refuses an untrusted compare and an actual significant change, and keeps the fallback for a trivial delta", async () => {
+  const atCap = (extra) => ({
+    maxCopilotRounds: 2,
+    reviews: CONVERGED_AT_CAP.map((r, i) => withNodeId(r, `PRR_${i}`)),
+    reviewThreads: [reviewThread({ reviewId: "PRR_1", isResolved: false })],
+    ...extra,
+  });
+  const entries = (list) => ({ stdout: JSON.stringify({ status: "ahead", files: list }) });
+  const compareCalled = (calls) => calls.runChild.some((c) => String(c.args[1]).endsWith(`/compare/${OLD_HEAD}...${HEAD}`));
+  for (const [label, extra] of [
+    ["compare exits non-zero", { compare: { code: 1 } }],
+    ["compare status is not ahead", { compare: { status: "diverged" }, compareFiles: ["docs/a.md"] }],
+    ["payload without a files array", { compare: { stdout: JSON.stringify({ status: "ahead" }) } }],
+    ["an entry without a filename", { compare: entries([{ status: "modified" }]) }],
+    ["a renamed entry", { compare: entries([{ filename: "docs/a.md", status: "renamed" }]) }],
+    ["a significant change", { compareFiles: ["src/a.mjs", "src/b.mjs"] }],
+  ]) {
+    const { runtime, calls } = makeRuntime(atCap(extra));
+    let threw = null;
+    try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+    assert.ok(threw, `${label}: must refuse`);
+    assert.deepEqual(threw.mergePrFailure.failures.map((f) => f.precondition), ["copilot_convergence"], label);
+    assert.ok(compareCalled(calls), `${label}: compare used`);
+    assert.ok(!calls.runChild.some((c) => c.args[0] === "pr" && c.args[1] === "merge"), `${label}: no merge`);
+  }
+  for (const [label, compareFiles] of [["an empty delta", []], ["a trivial change", ["src/a.mjs"]], ["a doc-only change", ["docs/a.md"]]]) {
+    const { runtime, calls } = makeRuntime(atCap({ compareFiles }));
+    const result = await mergePr(baseOptions(), runtime);
+    assert.equal(result.copilotDisposition, "round_cap_clean_fallback", label);
+    assert.ok(compareCalled(calls), `${label}: compare used`);
+  }
+});
+
 test("converged_once refuses while a Copilot review is outstanding on the current head", async () => {
   const docsOnly = { maxCopilotRounds: 3 };
   const clean = copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z");

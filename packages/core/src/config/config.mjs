@@ -1502,6 +1502,11 @@ const RENAMED_KEYS = Object.freeze({
   "queue.board": { to: "tracker.board", release: "1.0.0" },
 });
 
+// Keys a later release removed. Converged-once is the only convergence rule.
+const REMOVED_KEYS = Object.freeze({
+  "refinement.requireCopilotConvergenceAtLatestHead": "converged-once is the only rule",
+});
+
 function unknownKeyGuidance(unknownKeys, repoRoot) {
   const checkoutVersion = readCheckoutVersion(repoRoot);
   const running = RUNNING_VERSION ?? "(unknown version)";
@@ -1509,7 +1514,7 @@ function unknownKeyGuidance(unknownKeys, repoRoot) {
   // A renamed key is an older key, so a newer dev-loops would not help.
   // A removed raw angle key is also older, so it gets the migration hint instead.
   const rawKeys = unknownKeys.filter((key) => RAW_ANGLE_KEY.test(key));
-  const unrenamed = unknownKeys.filter((key) => !Object.hasOwn(RENAMED_KEYS, key) && !RAW_ANGLE_KEY.test(key));
+  const unrenamed = unknownKeys.filter((key) => !Object.hasOwn(RENAMED_KEYS, key) && !Object.hasOwn(REMOVED_KEYS, key) && !RAW_ANGLE_KEY.test(key));
   if (unrenamed.length > 0) parts.push(`${unrenamed.join(", ")} need a newer dev-loops than ${running}.`);
   if (checkoutVersion) {
     // Running from inside the checkout: a runner switch would not help.
@@ -1519,6 +1524,9 @@ function unknownKeyGuidance(unknownKeys, repoRoot) {
   for (const key of unknownKeys) {
     const renamed = Object.hasOwn(RENAMED_KEYS, key) ? RENAMED_KEYS[key] : null;
     if (renamed) parts.push(`${key} was renamed to ${renamed.to} in dev-loops ${renamed.release}; move the value to ${renamed.to}.`);
+  }
+  for (const key of unknownKeys) {
+    if (Object.hasOwn(REMOVED_KEYS, key)) parts.push(`${key} was removed; delete it, because ${REMOVED_KEYS[key]}.`);
   }
   if (rawKeys.length > 0) parts.push(`${rawKeys.join(", ")} use a removed shape. ${RAW_ANGLE_HINT}`);
   return parts.join(" ");

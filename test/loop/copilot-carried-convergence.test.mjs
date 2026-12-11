@@ -216,50 +216,49 @@ async function runDetector(fixture, options = {}) {
 }
 
 const CASES = [
-  { name: "docs-only delta, one resolved thread (the observed deadlock shape)", fixture: { threads: [thread({ isResolved: true })] }, carried: true },
-  { name: "docs-only delta, no thread, plain body", fixture: {}, carried: true },
+  { name: "one resolved thread (the observed deadlock shape)", fixture: { threads: [thread({ isResolved: true })] }, carried: true },
+  { name: "no thread, plain body", fixture: {}, carried: true },
   // Below the cap a review with a thread of its own does not converge before the gate passes (COPILOT-STATE-CONVERGED-BELOW-CAP).
-  { name: "docs-only delta, changes-recommended body, its thread resolved", fixture: { priorBody: YELLOW, threads: [thread({ isResolved: true, reviewId: "PRR_prior" })] }, carried: false },
+  { name: "changes-recommended body, its thread resolved", fixture: { priorBody: YELLOW, threads: [thread({ isResolved: true, reviewId: "PRR_prior" })] }, carried: false },
   // Thread attribution: only a thread the prior review opened counts.
   {
-    name: "docs-only delta, body-only changes-recommended, only an older review's resolved thread, no record",
+    name: "body-only changes-recommended, only an older review's resolved thread, no record",
     fixture: { priorBody: YELLOW, olderReviews: [OLDER_REVIEW], threads: [thread({ isResolved: true, reviewId: "PRR_older" })] },
     root: "wide",
     carried: false,
   },
   {
-    name: "docs-only delta, changes-recommended body, resolved thread without review attribution",
+    name: "changes-recommended body, resolved thread without review attribution",
     fixture: { priorBody: YELLOW, threads: [thread({ isResolved: true })] },
     carried: false,
   },
   {
-    name: "docs-only delta, body-only changes-recommended, trusted fix record after the review commit (a fix-form record does not converge below the cap)",
+    name: "body-only changes-recommended, trusted fix record after the review commit (a fix-form record does not converge below the cap)",
     fixture: { priorBody: YELLOW, dispositions: [dispositionComment({ reviewId: "PRR_prior", kind: FIX })], extraShared: [...FIX_AFTER_PRIOR, ...FIX_AFTER_PRIOR] },
     carried: false,
   },
   {
-    name: "docs-only delta, body-only changes-recommended, fix record naming the review commit itself",
+    name: "body-only changes-recommended, fix record naming the review commit itself",
     fixture: { priorBody: YELLOW, dispositions: [dispositionComment({ reviewId: "PRR_prior", kind: PRIOR })] },
     carried: false,
   },
   // An unresolved thread keeps the pre-existing route: resolve the thread first.
-  { name: "docs-only delta, one unresolved thread", fixture: { threads: [thread({ isResolved: false })] }, carried: false, nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS },
+  { name: "one unresolved thread", fixture: { threads: [thread({ isResolved: false })] }, carried: false, nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS },
   // Converged-once never checks the delta, so a code delta carries too.
   { name: "code delta, one resolved thread", fixture: { threads: [thread({ isResolved: true })], delta: CODE_DELTA }, carried: true },
-  { name: "integrate-only base move: code delta outside the PR's own diff", fixture: { threads: [thread({ isResolved: true })], delta: CODE_DELTA, prOwn: DOCS_DELTA }, carried: true },
-  { name: "docs-only delta, body-only changes-recommended, no record", fixture: { priorBody: YELLOW }, carried: false },
+  { name: "body-only changes-recommended, no record", fixture: { priorBody: YELLOW }, carried: false },
   // The body-blocking set: an unrecognized disposition header fails closed, and
   // the soft needs-a-closer-look non-approval carries without a record.
-  { name: "docs-only delta, body-only unrecognized disposition header, no record", fixture: { priorBody: "### 🟣 Something new\n\nBody." }, carried: false },
-  { name: "docs-only delta, body-only needs-a-closer-look, no record", fixture: { priorBody: "### 🔵 Needs a closer look\n\nBody." }, carried: true },
+  { name: "body-only unrecognized disposition header, no record", fixture: { priorBody: "### 🟣 Something new\n\nBody." }, carried: false },
+  { name: "body-only needs-a-closer-look, no record", fixture: { priorBody: "### 🔵 Needs a closer look\n\nBody." }, carried: true },
   {
-    name: "docs-only delta, body-only changes-recommended, trusted operator record",
+    name: "body-only changes-recommended, trusted operator record",
     fixture: { priorBody: YELLOW, dispositions: [dispositionComment({ reviewId: "PRR_prior" })] },
     carried: true,
     bodyDisposition: true,
   },
   {
-    name: "docs-only delta, body-only changes-recommended, untrusted record",
+    name: "body-only changes-recommended, untrusted record",
     fixture: { priorBody: YELLOW, dispositions: [dispositionComment({ reviewId: "PRR_prior", association: "CONTRIBUTOR" })] },
     carried: false,
   },
@@ -792,6 +791,22 @@ describe("fetchDeltaChangedFiles fails closed on a malformed compare payload", (
   it("returns null when any entry lacks a valid filename", async () => {
     assert.equal(await fetchFor({ status: "ahead", files: [{ filename: "docs/guide.md", status: "modified" }, { status: "modified" }] }), null);
     assert.equal(await fetchFor({ status: "ahead", files: [{ filename: "  ", status: "modified" }] }), null);
+  });
+
+  it("returns null for a rename or copy entry, a non-ahead status, and a page at the 300-file cap", async () => {
+    assert.equal(await fetchFor({ status: "ahead", files: [{ filename: "docs/a.md", status: "renamed" }] }), null);
+    assert.equal(await fetchFor({ status: "ahead", files: [{ filename: "docs/a.md", status: "copied" }] }), null);
+    assert.equal(await fetchFor({ ...DOCS_DELTA, status: "diverged" }), null);
+    const page = (count) => ({ status: "ahead", files: Array.from({ length: count }, (_, i) => ({ filename: `docs/${i}.md`, status: "modified" })) });
+    assert.equal((await fetchFor(page(299))).length, 299);
+    assert.equal(await fetchFor(page(300)), null);
+  });
+
+  it("returns null when the gh call exits non-zero, throws, or prints non-JSON", async () => {
+    const fetchWith = (runChild) => fetchDeltaChangedFiles({ repo: REPO, base: PRIOR, head: HEAD }, { env: {}, ghCommand: "gh", runChild });
+    assert.equal(await fetchWith(async () => ({ code: 1, stdout: line(DOCS_DELTA) })), null);
+    assert.equal(await fetchWith(async () => { throw new Error("spawn failed"); }), null);
+    assert.equal(await fetchWith(async () => ({ code: 0, stdout: "not json" })), null);
   });
 });
 

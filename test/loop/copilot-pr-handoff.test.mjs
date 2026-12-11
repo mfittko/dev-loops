@@ -139,6 +139,10 @@ const CAP_REVIEWS = [1, 2, 3, 4, 5].map((n) => ({
   commit: { oid: `oldsha-${n}` },
 }));
 
+// The same rounds with a body-only 🟡 latest review (no own thread, no record):
+// it is not converged, so the post-cap significance probe runs and can reopen.
+const UNCONVERGED_CAP_REVIEWS = CAP_REVIEWS.map((review, index) => (index === 4 ? { ...review, body: "### 🟡 Changes recommended\n\nfix the off-by-one." } : review));
+
 // ---------------------------------------------------------------------------
 // Help and argument validation
 // ---------------------------------------------------------------------------
@@ -1425,18 +1429,18 @@ test("copilot-pr-handoff keeps same-head suppression (no force flag)", async () 
 
 // #1103/#1126: at the round cap, handoff must AGREE with
 // detect-pr-gate-coordination-state via the shared significant-change detector.
-// A DOC-ONLY post-convergence change stays at round_cap_clean_fallback (stop, no
-// re-request).
-test("copilot-pr-handoff stays at round_cap_clean_fallback (no re-request) when the post-cap change is doc-only", async () => {
+// A DOC-ONLY post-convergence change after an unconverged latest review keeps
+// the cap (stop, no re-request).
+test("copilot-pr-handoff stays at round_cap_reached (no re-request) when the post-cap change is doc-only", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-round-cap-doconly-"));
 
   try {
-    const { env } = await writeGhStubHelper(tempDir, [
+    const { env, ghLogPath: logPath } = await writeGhStubHelper(tempDir, [
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({
           isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha",
-          reviews: CAP_REVIEWS,
+          reviews: UNCONVERGED_CAP_REVIEWS,
           statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
         }) + "\n",
       },
@@ -1447,13 +1451,13 @@ test("copilot-pr-handoff stays at round_cap_clean_fallback (no re-request) when 
       // escape-hatch: shared significant-change detector facts + compare
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"],
-        stdout: JSON.stringify({ headRefOid: "newsha", reviews: CAP_REVIEWS, files: [{ path: "docs/guide.md" }] }) + "\n",
+        stdout: JSON.stringify({ headRefOid: "newsha", reviews: UNCONVERGED_CAP_REVIEWS, files: [{ path: "docs/guide.md" }] }) + "\n",
       },
       {
         assertArgs: ["api", "repos/owner/repo/compare/oldsha-5...newsha"],
         stdout: JSON.stringify({ files: [{ filename: "docs/guide.md", changes: 500 }] }) + "\n",
       },
-    ], { matchMode: "claims" });
+    ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
@@ -1463,12 +1467,12 @@ test("copilot-pr-handoff stays at round_cap_clean_fallback (no re-request) when 
 
     const output = JSON.parse(result.stdout);
     assert.equal(output.ok, true);
-    // Doc-only change → not significant → no re-request; clean fallback holds.
+    // Doc-only change → not significant → the cycle does not reopen and no request is placed.
     assert.equal(output.action, "stop");
-    assert.equal(output.state, "round_cap_clean_fallback");
-    assert.equal(output.roundCapCleanEligible, true);
-    assert.equal(output.loopDisposition, "done");
-    assert.equal(output.terminal, true);
+    assert.equal(output.state, "round_cap_reached");
+    const log = await readFile(logPath, "utf8");
+    assert.ok(log.includes("compare/oldsha-5...newsha"), "the significance probe ran");
+    assert.ok(!log.split("\n").some(isCopilotRequestPost), "no Copilot request");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1476,16 +1480,16 @@ test("copilot-pr-handoff stays at round_cap_clean_fallback (no re-request) when 
 
 // #1126 fail-closed (integration): if the shared detector's gh compare exits
 // non-zero at the cap, significance is unknown → no re-request; clean fallback holds.
-test("copilot-pr-handoff stays at round_cap_clean_fallback when the compare call fails (fail closed)", async () => {
+test("copilot-pr-handoff stays at round_cap_reached when the compare call fails (fail closed)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-round-cap-compare-fail-"));
 
   try {
-    const { env } = await writeGhStubHelper(tempDir, [
+    const { env, ghLogPath: logPath } = await writeGhStubHelper(tempDir, [
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({
           isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha",
-          reviews: CAP_REVIEWS,
+          reviews: UNCONVERGED_CAP_REVIEWS,
           statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
         }) + "\n",
       },
@@ -1495,11 +1499,11 @@ test("copilot-pr-handoff stays at round_cap_clean_fallback when the compare call
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"],
-        stdout: JSON.stringify({ headRefOid: "newsha", reviews: CAP_REVIEWS, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n",
+        stdout: JSON.stringify({ headRefOid: "newsha", reviews: UNCONVERGED_CAP_REVIEWS, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n",
       },
       // compare fails → detector returns false → no reopen
       { assertArgs: ["api", "repos/owner/repo/compare/oldsha-5...newsha"], stdout: "", stderr: "boom", exitCode: 1 },
-    ], { matchMode: "claims" });
+    ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
@@ -1508,8 +1512,10 @@ test("copilot-pr-handoff stays at round_cap_clean_fallback when the compare call
     assert.equal(result.stderr, "");
     const output = JSON.parse(result.stdout);
     assert.equal(output.action, "stop");
-    assert.equal(output.state, "round_cap_clean_fallback");
-    assert.equal(output.roundCapCleanEligible, true);
+    assert.equal(output.state, "round_cap_reached");
+    const log = await readFile(logPath, "utf8");
+    assert.ok(log.includes("compare/oldsha-5...newsha"), "the failing compare was attempted");
+    assert.ok(!log.split("\n").some(isCopilotRequestPost), "no Copilot request");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

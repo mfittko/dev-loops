@@ -94,8 +94,8 @@ Actions:
 Stop interpretation: see "Interpreting Copilot completion versus PR lifecycle completion" in skills/docs/copilot-loop-state-graph.md. A clean terminal or direct_gate open PR consults fresh loop gate-coordination, whose nextAction supersedes any pre_approval_gate hint here.
 suppressedPostConvergence:
   Present (true) only when the request tool returned suppressed_post_convergence:
-  converged-once found the latest Copilot review converged on an earlier head, so no
-  fresh Copilot round was placed. A post-convergence change never
+  converged-once found the latest Copilot review converged on an earlier head (an
+  operator suppression marker returns this status too), so no fresh Copilot round was placed. A post-convergence change never
   reopens a cycle at the round cap. This is a clean terminal Copilot outcome
   (action=stop): consult fresh canonical gate coordination, which may permit
   pre-approval or require draft-evidence reconciliation. Never enter a Copilot

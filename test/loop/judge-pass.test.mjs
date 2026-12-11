@@ -2075,8 +2075,8 @@ test("judge-pass J5: a scoped (body-only rerun) retirement after emission refuse
 // An act round whose decisions carry the remediation fields the fixer reads.
 const GUARD_FILE = "src/guard.mjs";
 
-async function recurrenceCase({ specFile = "spec.json", decisionExtra = {} } = {}) {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-recurrence-"));
+async function remediationFieldsCase({ specFile = "spec.json", decisionExtra = {} } = {}) {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-remediation-"));
   const { specDigest, contentDigest, criterionIds } = await specDigests();
   const findings = [
     finding({ file: GUARD_FILE, summary: "`isSameDefect` still tuned to one fixture" }),
@@ -2093,7 +2093,7 @@ async function recurrenceCase({ specFile = "spec.json", decisionExtra = {} } = {
 }
 
 test("judge-pass: every act item stays in the act list and the result carries no escalation fields", async () => {
-  const { tmpDir, payload } = await recurrenceCase({});
+  const { tmpDir, payload } = await remediationFieldsCase({});
   assert.equal(payload.ok, true);
   assert.equal("escalations" in payload, false);
   assert.equal("escalationsSkipped" in payload, false);
@@ -2102,30 +2102,30 @@ test("judge-pass: every act item stays in the act list and the result carries no
   assert.equal("escalations" in ledgerOut, false);
 });
 
-test("judge-pass recurrence: the act item carries its class and site query to the fixer", async () => {
-  const { payload } = await recurrenceCase({});
+test("judge-pass remediation fields: the act item carries its class and site query to the fixer", async () => {
+  const { payload } = await remediationFieldsCase({});
   assert.equal(payload.act[0].defectClass, "c");
   assert.equal(payload.act[0].siteQuery, "q");
   assert.equal(payload.act[0].authorizedRemediation, "x");
 });
 
-test("judge-pass recurrence: a matcher decision carries its accepted and rejected forms to the act list", async () => {
-  const { tmpDir, payload } = await recurrenceCase({ decisionExtra: { defectKind: "matcher", acceptedForms: ["a"], rejectedForms: ["r"] } });
+test("judge-pass remediation fields: a matcher decision carries its accepted and rejected forms to the act list", async () => {
+  const { tmpDir, payload } = await remediationFieldsCase({ decisionExtra: { defectKind: "matcher", acceptedForms: ["a"], rejectedForms: ["r"] } });
   assert.deepEqual(payload.act[0].acceptedForms, ["a"]);
   assert.deepEqual(payload.act[0].rejectedForms, ["r"]);
   const [first] = JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8"));
   assert.deepEqual([first.acceptedForms, first.rejectedForms], [["a"], ["r"]]);
 });
 
-test("judge-pass recurrence: matcher rejected forms reach the act list verbatim", async () => {
+test("judge-pass remediation fields: matcher rejected forms reach the act list verbatim", async () => {
   for (const rejectedForms of [["", "abc"], [" 12 "]]) {
-    const { payload } = await recurrenceCase({ decisionExtra: { defectKind: "matcher", acceptedForms: ["1"], rejectedForms } });
+    const { payload } = await remediationFieldsCase({ decisionExtra: { defectKind: "matcher", acceptedForms: ["1"], rejectedForms } });
     assert.deepEqual(payload.act[0].rejectedForms, rejectedForms);
   }
 });
 
-test("judge-pass recurrence: a doc_lag decision carries its stated surfaces to the act list", async () => {
-  const { tmpDir, payload } = await recurrenceCase({ decisionExtra: { defectKind: "doc_lag", statedSurfaces: ["PR body"] } });
+test("judge-pass remediation fields: a doc_lag decision carries its stated surfaces to the act list", async () => {
+  const { tmpDir, payload } = await remediationFieldsCase({ decisionExtra: { defectKind: "doc_lag", statedSurfaces: ["PR body"] } });
   assert.deepEqual(payload.act[0].statedSurfaces, ["PR body"]);
   const [first] = JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8"));
   assert.deepEqual(first.statedSurfaces, ["PR body"]);

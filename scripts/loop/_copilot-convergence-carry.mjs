@@ -264,8 +264,7 @@ const CONVERGED_ONCE_DELTA = Object.freeze({
  * (converged-once, ADR 0090). The result carries `source: "converged_once"`.
  *
  * `reviewThreads` is the parsed thread list (parseReviewThreads().threads).
- * Thread facts are fetched live only when the caller does not pass them and
- * only after the delta carries, so a non-carrying delta costs no thread read.
+ * Thread facts are fetched live only when the caller does not pass them.
  *
  * @returns {Promise<{ carried: true, source: "converged_once", sourceReviewId: string|null, sourceHeadSha: string, reason: string, bodyDisposition: object|null }
  *   | { carried: false, reason: string }>}

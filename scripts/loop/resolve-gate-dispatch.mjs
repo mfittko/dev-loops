@@ -31,7 +31,7 @@ Options:
   --head <ref>                 Head ref; ignored unless --base is also set
   --full-label                 PR has the ${GATE_FULL_LABEL} label (forces full fan-out)
   --inline-severities <csv>    Comma-separated severities from the inline pass (escalation phase)
-  --repo <owner/name>          With --pr and no label flag naming ${GATE_FULL_LABEL}, read the live PR label; a failed read counts as labelled
+  --repo <owner/name>          With --pr and without --full-label, read the live PR label; a failed read counts as labelled
   --pr <number>                PR number for the live label read (requires --repo)
   --help, -h                   Show this help
 The light-mode cap reads the weighted wholeLogicLoc from the size budget and the non-doc file

@@ -2307,6 +2307,39 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
     });
   });
 
+  it("carries an integrate-only base move: a code delta outside the PR's own diff still suppresses", async () => {
+    await withTempCheckpointDir(async (checkpointDir) => {
+      await writeSuppressionMarker(
+        { repo: "owner/repo", pr: 17, headSha: "newsha", lastReviewedHeadSha: "oldsha", reason: "integrate-only base move" },
+        { checkpointDir },
+      );
+      const { runChild, calls } = makeGhMock([
+        { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
+        {
+          assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
+          stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"oldsha"}}]}\n',
+        },
+        {
+          assertArgs: ["api", "repos/owner/repo/compare/oldsha...newsha"],
+          stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
+        },
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
+        {
+          // The PR's own diff touches only a doc: the code file came in with the base move.
+          assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
+          stdout: JSON.stringify({ status: "ahead", files: [{ filename: "docs/adr-0041.md", status: "modified" }] }) + "\n",
+        },
+        NO_THREADS_ENTRY,
+      ], { repeatLastOnOverflow: true });
+      const result = await performCopilotReviewRequest(
+        { repo: "owner/repo", pr: 17, checkpointDir },
+        { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capFixtureRepoRoot },
+      );
+      assert.equal(result.status, "suppressed_post_convergence");
+      assert.equal(calls.some(isCopilotRequestCall), false, "no fresh request should be placed");
+    });
+  });
+
   it("ignores a marker for a DIFFERENT head — falls through to a normal request", async () => {
     await withTempCheckpointDir(async (checkpointDir) => {
       await writeSuppressionMarker(

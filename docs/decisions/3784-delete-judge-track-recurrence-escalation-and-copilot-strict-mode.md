@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-11 ([issue 3784](https://github.com/mfittko/dev-loops/issues/3784)).
 
-Supersedes [ADR 0157](./0157-judge-decided-gate-track.md) in full. Amends [ADR 0090](./0090-copilot-converged-once-default.md) for the strict opt-in, [ADR 0127](./0127-act-item-remediation-names-defect-class-and-sweeps-sites.md) for the recurrence escalation, and [ADR 0320](./0320-cap-exit-from-the-posted-cap-review.md) for the clause that binds an escalated act finding. All other decisions of those records stay in force.
+Supersedes [ADR 0157](./0157-judge-decided-gate-track.md) in full. Amends [ADR 0090](./0090-copilot-converged-once-default.md) for the strict opt-in, [ADR 0127](./0127-act-item-remediation-names-defect-class-and-sweeps-sites.md) for the recurrence escalation, [ADR 0136](./0136-judge-bash-boundary-allows-decision-check.md) for the evidence_only recurrence clause, and [ADR 0320](./0320-cap-exit-from-the-posted-cap-review.md) for the clause that binds an escalated act finding. All other decisions of those records stay in force.
 
 ## Context
 
