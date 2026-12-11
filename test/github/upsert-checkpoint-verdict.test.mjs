@@ -247,6 +247,7 @@ function buildGateCoordinationEntries({
   reviewThreadsPayload = { data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } },
   issueComments = [],
   body = DEFAULT_TEST_PR_BODY,
+  baseRefName,
 }) {
   return [
     {
@@ -256,6 +257,7 @@ function buildGateCoordinationEntries({
         state,
         isDraft,
         headRefOid: headSha,
+        baseRefName,
         body,
         closingIssuesReferences: [],
         reviews,
@@ -1295,6 +1297,27 @@ test("upsert-checkpoint-verdict refuses the removed --size-budget-json before an
   }, { prefix: "dev-loops-upsert-size-budget-removed-" });
 });
 
+test("upsert-checkpoint-verdict refuses the removed --size-budget-json=value spelling before any gh call", async () => {
+  await withTempDir(async (tempDir) => {
+    const env = await writeGhStub(tempDir, []);
+    const result = await runNode([
+      "--repo", "owner/repo",
+      "--pr", "17",
+      "--gate", "pre_approval_gate",
+      "--head-sha", "abc1234000000000000000000000000000000000",
+      "--verdict", "clean",
+      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
+      "--findings-summary", "no issues found",
+      "--next-action", "await final human approval",
+      `--size-budget-json=${path.join(tempDir, "size-budget.json")}`,
+    ], { env });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /--size-budget-json has been removed\./);
+    assert.equal(result.ghCallCount(), 0);
+  }, { prefix: "dev-loops-upsert-size-budget-removed-eq-" });
+});
+
 // Pre_approval_gate derives the size budget in-process (via the injected
 // evaluatePrSizeBudget), so a pre-approval verdict never posts with null size
 // evidence (the fail-open-to-hard-block hole at the merge gate).
@@ -1527,15 +1550,17 @@ test("upsert-checkpoint-verdict pre_approval_gate size-budget auto-derive fails 
     assert.equal(result.code, 1);
     const payload = JSON.parse(result.stderr);
     assert.match(payload.error, /the PR's base ref is unresolved/);
-    assert.match(payload.error, /git fetch origin <baseRefName>/);
-    assert.match(payload.recovery, /git fetch origin <baseRefName>.*post the verdict again/);
+    assert.match(payload.error, /Post the verdict again\./);
+    assert.doesNotMatch(payload.error, /git fetch/);
+    assert.equal(payload.recovery, "post the verdict again");
     assert.doesNotMatch(result.stderr, /--size-budget-json/);
   }, { prefix: "dev-loops-upsert-size-budget-autoderive-unresolved-" });
 });
 
 // The derive path shares one gh sequence; `post` adds the review POST that a refused derive must never reach.
-const preApprovalDeriveEntries = (post = []) => [
+const preApprovalDeriveEntries = (post = [], { baseRefName } = {}) => [
   ...buildGateCoordinationEntries({
+    baseRefName,
     isDraft: false,
     statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
     reviews: PRE_APPROVAL_READY_REVIEWS,
@@ -1606,6 +1631,39 @@ test("upsert-checkpoint-verdict refuses before posting when the size derive cann
     assert.match(payload.recovery, /git fetch origin <baseRefName>.*post the verdict again/);
     assert.equal(result.calls.some((c) => c.args?.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")), false);
   }, { prefix: "dev-loops-upsert-size-budget-derive-diff-" });
+});
+
+test("upsert-checkpoint-verdict names the real base ref in the diff-failure fetch recovery when the PR data carries one", async () => {
+  await withTempDir(async (tempDir) => {
+    const env = await writeGhStub(tempDir, preApprovalDeriveEntries([], { baseRefName: "release-1" }));
+    const result = await runNode(preApprovalDeriveArgs, {
+      env,
+      evaluatePrSizeBudget: async () => { throw new Error("bad object"); },
+    });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.match(payload.error, /Run `git fetch origin release-1` and post again\./);
+    assert.equal(payload.recovery, "run `git fetch origin release-1` and post the verdict again");
+  }, { prefix: "dev-loops-upsert-size-budget-derive-diff-base-" });
+});
+
+test("upsert-checkpoint-verdict refuses before posting when the baseRefOid read fails, and recovers by posting again", async () => {
+  await withTempDir(async (tempDir) => {
+    const entries = preApprovalDeriveEntries();
+    entries[entries.length - 1] = {
+      matchByClaims: true,
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefOid,labels"],
+      exitCode: 1,
+      stderr: "gh: rate limited\n",
+    };
+    const env = await writeGhStub(tempDir, entries);
+    const result = await runNode(preApprovalDeriveArgs, { env });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.match(payload.error, /the PR's base ref is unresolved/);
+    assert.equal(payload.recovery, "post the verdict again");
+    assert.equal(result.calls.some((c) => c.args?.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")), false);
+  }, { prefix: "dev-loops-upsert-size-budget-derive-read-fail-" });
 });
 
 test("upsert-checkpoint-verdict draft_gate posts no size fields and never derives them", async () => {

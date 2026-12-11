@@ -4037,9 +4037,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // verdicts never derive: the size merge gate only reads pre_approval evidence.
   if (options.gate === "pre_approval_gate") {
     // The derive cannot read the diff when the base is missing locally: the recovery is a fetch of the base branch, then a re-post.
-    const sizeDeriveError = (message) => Object.assign(parseError(`${message} Run \`git fetch origin <baseRefName>\` and post again.`), {
-      recovery: "run `git fetch origin <baseRefName>` and post the verdict again",
-    });
+    const baseName = coordinationContext?.prData?.baseRefName || "<baseRefName>";
+    const sizeDeriveError = (message, { fetch = false } = {}) => {
+      const recovery = fetch ? `run \`git fetch origin ${baseName}\` and post the verdict again` : "post the verdict again";
+      return Object.assign(parseError(`${message} ${fetch ? `Run \`git fetch origin ${baseName}\` and post again.` : "Post the verdict again."}`), { recovery });
+    };
     let baseRef = null;
     try {
       const prFacts = await readPrViewOnce({ repo: options.repo, pr: options.pr, fields: "baseRefOid,labels" }, prViewMemo, () => runGhJson(
@@ -4068,6 +4070,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       throw sizeDeriveError(
         `Cannot derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: computing the diff against base ` +
         `${baseRef} failed (${err instanceof Error ? err.message : String(err)}).`,
+        { fetch: true },
       );
     }
     applySizeBudgetFields(options, sizeBudget, `auto-derived size budget (evaluatePrSizeBudget, base ${baseRef})`);

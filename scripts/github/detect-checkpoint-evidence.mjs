@@ -121,8 +121,6 @@ Output (stdout, JSON; always includes preMergeGateCheck):
       "nextAction": "await final human approval",
       "sizeOutcome": "pass",
       "sizeTouchesT1": false,
-      "sizeWaiverGranted": false,
-      "sizeWaiverApprovedBy": null,
       "commentId": 102,
       "commentUrl": "https://github.com/owner/repo/pull/17#pullrequestreview-102",
       "updatedAt": "2026-05-29T22:00:00Z"
@@ -155,10 +153,12 @@ Output (stdout, JSON; always includes preMergeGateCheck):
   mid-Copilot-loop, pre-approval not yet re-run after a fix commit); "violation"
   means a visible current-head comment carries a bad verdict, or another
   pre-merge check failed. Present on both success and failure output.)
-  (sizeOutcome is "pass"|"escalate"|"block"|null, sizeTouchesT1/sizeWaiverGranted
-  are boolean|null, sizeWaiverApprovedBy is string|null: the PR's size-budget
-  result (check-size-budget.mjs's computeSizeBudget), round-tripped through the
-  verdict comment. null on every field means size evidence is ABSENT — a verdict
+  (sizeOutcome is "pass"|"escalate"|"block"|null, sizeTouchesT1 is boolean|null:
+  the PR's size-budget result (check-size-budget.mjs's computeSizeBudget),
+  round-tripped through the verdict comment. sizeWaiverGranted (boolean|null)
+  and sizeWaiverApprovedBy (string|null) appear on the preApprovalGate object
+  only: a verdict posted before the waiver line was removed carries them, and a
+  new verdict reads back null for both. null on every field means size evidence is ABSENT — a verdict
   posted before this field set existed, or a gate that never ran the size-budget
   check — which the size-budget merge gate
   (@dev-loops/core/loop/size-budget-merge-gate) reads as "human approval
