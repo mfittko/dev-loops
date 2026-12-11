@@ -355,7 +355,7 @@ Use the inline round's actually tallied counts, never an all-zero placeholder; s
 
 `--force --force-reason` on `upsert-checkpoint-verdict.mjs` is a narrow operator-authorized CI override for the helper itself, not the default gate path. Use it only when the helper refuses gate entry solely because the current head is `blocked_needs_user_decision` with `ciStatus="failure"`, and only after the user explicitly authorizes ignoring that current-head CI failure for this one gate-comment upsert. It does **not** bypass stale-head checks, unresolved-thread / unsettled-review refusal, non-draft `draft_gate` refusal, merge conflicts, or other legality checks.
 
-A `pre_approval_gate` verdict needs no size input. The poster derives the size budget itself through `evaluatePrSizeBudget` against the PR's base ref; `--size-budget-json` is removed and the poster refuses it. When the base ref or the diff cannot be read, the poster refuses before publishing. Run `git fetch origin <baseRefName>` and post again. Draft/review do not derive; their absent size evidence has no size-budget merge-gate effect because that gate reads only pre-approval evidence.
+A `pre_approval_gate` verdict needs no size input. The poster derives the size budget itself through `evaluatePrSizeBudget` against the PR's base ref; `--size-budget-json` is removed and the poster refuses it. When the diff cannot be read, the poster refuses before publishing. Run `git fetch origin <baseRefName>` and post again. When the PR base ref cannot be read, the poster refuses before publishing. Post again. Draft/review do not derive; their absent size evidence has no size-budget merge-gate effect because that gate reads only pre-approval evidence.
 
 ### Gate fan-out/fan-in procedure (agent-orchestrated)
 

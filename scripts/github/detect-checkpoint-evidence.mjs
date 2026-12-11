@@ -156,9 +156,9 @@ Output (stdout, JSON; always includes preMergeGateCheck):
   (sizeOutcome is "pass"|"escalate"|"block"|null, sizeTouchesT1 is boolean|null:
   the PR's size-budget result (check-size-budget.mjs's computeSizeBudget),
   round-tripped through the verdict comment. sizeWaiverGranted (boolean|null)
-  and sizeWaiverApprovedBy (string|null) appear on the preApprovalGate object
-  only: a verdict posted before the waiver line was removed carries them, and a
-  new verdict reads back null for both. null on every field means size evidence is ABSENT — a verdict
+  and sizeWaiverApprovedBy (string|null) appear on every gate summary and
+  marker object: non-null only for a verdict posted before the waiver line was
+  removed, and a new verdict reads back null for both. null on every field means size evidence is ABSENT — a verdict
   posted before this field set existed, or a gate that never ran the size-budget
   check — which the size-budget merge gate
   (@dev-loops/core/loop/size-budget-merge-gate) reads as "human approval

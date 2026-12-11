@@ -369,8 +369,9 @@ A clean `pre_approval_gate` comment does **not** retroactively replace the requi
 fields below. The [Size-budget merge gate](./merge-preconditions.md#size-budget-merge-gate-issue-1480)
 adds them beyond `GATE-COMMENT-REQUIRED-FIELDS`. The poster derives them in-process
 (`evaluatePrSizeBudget` against the PR's base ref) and takes no size input: `--size-budget-json`
-is removed and the poster refuses it. When the base ref or the diff cannot be read, the poster
-refuses before publishing; the recovery is `git fetch origin <baseRefName>` and a re-post.
+is removed and the poster refuses it. The poster refuses before publishing when it cannot read the
+diff (the recovery is `git fetch origin <baseRefName>` and a re-post) or the PR base ref (the
+recovery is a re-post).
 `draft_gate` and `review` verdicts do not derive the fields and render none.
 
 | Field | Rendered line | Values |

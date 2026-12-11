@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   assertGateValidationArtifact,
@@ -1443,6 +1444,50 @@ test("upsert-checkpoint-verdict derives the size budget for pre_approval_gate fr
   }, { prefix: "dev-loops-upsert-size-budget-autoderive-" });
 });
 
+// The poster measures against the PR baseRefOid and the ready flip (ready-for-review.mjs) against
+// origin/<baseRefName>. One real fixture diff, no stub: both callers must report the same outcome.
+test("upsert-checkpoint-verdict posts the size outcome that the ready flip computes for the same diff", async () => {
+  await withTempDir(async (tempDir) => {
+    const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir);
+    const baseSha = runGitFixture(tempDir, ["rev-parse", `${baseBranch}~1`]);
+    await writeFile(path.join(tempDir, ".devloops"), await readFile(path.join(fanoutDisabledRepoRoot, ".devloops"), "utf8"), "utf8");
+    // The suite stubs git on PATH; the real evaluator needs the real git.
+    const withRealGit = async (fn) => {
+      const stubbed = process.env.PATH;
+      process.env.PATH = originalPath;
+      try { return await fn(); } finally { process.env.PATH = stubbed; }
+    };
+    const readyFlipOutcome = await withRealGit(() => realEvaluatePrSizeBudget({ base: `origin/${baseBranch}`, head: headSha, repoRoot: tempDir }));
+    let posterBase = null;
+    const evaluatePrSizeBudget = (args) => { posterBase = args.base; return withRealGit(() => realEvaluatePrSizeBudget(args)); };
+    const env = await writeGhStub(tempDir, [
+      ...buildGateCoordinationEntries({
+        isDraft: false,
+        headSha,
+        baseRefName: baseBranch,
+        statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+        reviews: PRE_APPROVAL_READY_REVIEWS,
+        issueComments: [buildGateComment({})],
+      }).map((entry) => ({ ...entry, matchByClaims: true })),
+      {
+        matchByClaims: true,
+        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefOid,labels"],
+        stdout: JSON.stringify({ baseRefOid: baseSha, labels: [] }) + "\n",
+      },
+      {
+        matchByClaims: true,
+        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+        assertStdinIncludes: [`**Size-budget outcome:** ${readyFlipOutcome.outcome}`],
+        stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
+      },
+    ]);
+    const args = preApprovalDeriveArgs.map((arg) => (arg === "abc1234000000000000000000000000000000000" ? headSha : arg));
+    const result = await runNode(args, { env, cwd: tempDir, evaluatePrSizeBudget });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(posterBase, baseSha);
+  }, { prefix: "dev-loops-upsert-size-agreement-" });
+});
+
 // Issue #2185 AC4 (authoritative issue text, not just this PR's narrowed
 // producer-side coverage): a flagless pre_approval_gate verdict must yield
 // detect-checkpoint-evidence evidenceState=satisfied for a pass/non-T1 PR.
@@ -1550,7 +1595,7 @@ test("upsert-checkpoint-verdict pre_approval_gate size-budget auto-derive fails 
     assert.equal(result.code, 1);
     const payload = JSON.parse(result.stderr);
     assert.match(payload.error, /the PR's base ref is unresolved/);
-    assert.match(payload.error, /Post the verdict again\./);
+    assert.match(payload.error, /Recovery: post the verdict again\./);
     assert.doesNotMatch(payload.error, /git fetch/);
     assert.equal(payload.recovery, "post the verdict again");
     assert.doesNotMatch(result.stderr, /--size-budget-json/);
@@ -1627,7 +1672,7 @@ test("upsert-checkpoint-verdict refuses before posting when the size derive cann
     assert.equal(result.code, 1);
     const payload = JSON.parse(result.stderr);
     assert.match(payload.error, /computing the diff against base 0{40} failed \(git diff against --base failed: bad object\)/);
-    assert.match(payload.error, /Run `git fetch origin <baseRefName>` and post again\./);
+    assert.match(payload.error, /Recovery: run `git fetch origin <baseRefName>` and post the verdict again\./);
     assert.match(payload.recovery, /git fetch origin <baseRefName>.*post the verdict again/);
     assert.equal(result.calls.some((c) => c.args?.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")), false);
   }, { prefix: "dev-loops-upsert-size-budget-derive-diff-" });
@@ -1642,7 +1687,7 @@ test("upsert-checkpoint-verdict names the real base ref in the diff-failure fetc
     });
     assert.equal(result.code, 1);
     const payload = JSON.parse(result.stderr);
-    assert.match(payload.error, /Run `git fetch origin release-1` and post again\./);
+    assert.match(payload.error, /Recovery: run `git fetch origin release-1` and post the verdict again\./);
     assert.equal(payload.recovery, "run `git fetch origin release-1` and post the verdict again");
   }, { prefix: "dev-loops-upsert-size-budget-derive-diff-base-" });
 });

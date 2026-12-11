@@ -621,10 +621,11 @@ Optional:
                                             (t1SliceLoc > 0) as the
                                             **Size-budget outcome/T1 slice** lines.
                                             --size-budget-json is removed. When the
-                                            base ref or the diff cannot be read, the
-                                            poster refuses before publishing; run
+                                            diff cannot be read, the poster refuses
+                                            before publishing; run
                                             \`git fetch origin <baseRefName>\` and
-                                            post again. --gate draft_gate/review
+                                            post again. When the PR base ref cannot
+                                            be read, post again. --gate draft_gate/review
                                             render no size evidence, which the
                                             size-budget merge gate
                                             (@dev-loops/core/loop/size-budget-merge-gate)
@@ -4040,7 +4041,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const baseName = coordinationContext?.prData?.baseRefName || "<baseRefName>";
     const sizeDeriveError = (message, { fetch = false } = {}) => {
       const recovery = fetch ? `run \`git fetch origin ${baseName}\` and post the verdict again` : "post the verdict again";
-      return Object.assign(parseError(`${message} ${fetch ? `Run \`git fetch origin ${baseName}\` and post again.` : "Post the verdict again."}`), { recovery });
+      return Object.assign(parseError(`${message} Recovery: ${recovery}.`), { recovery });
     };
     let baseRef = null;
     try {
