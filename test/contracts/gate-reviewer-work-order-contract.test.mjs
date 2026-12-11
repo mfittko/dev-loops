@@ -139,7 +139,7 @@ test("ADR 0086 records reference seeding as an accepted amendment of ADR 0021", 
 });
 
 test("`.adjacentCode` is an optional navigation aid on every prose surface, never a required full read", () => {
-  for (const rel of [FANOUT, "agents/templates/review.md", "skills/copilot-pr-followup/SKILL.md", "scripts/github/write-gate-context.mjs"]) {
+  for (const rel of [FANOUT, "agents/templates/review.md", "skills/copilot-pr-followup/SKILL.md"]) {
     const text = collapse(read(rel));
     const absent = rel === FANOUT ? collapse(ALL_GATE_DOCS.map(read).join("\n")) : text;
     assert.doesNotMatch(absent, /required `\.adjacentCode`|`\.adjacentCode` is required/, `${rel} must not require .adjacentCode`);

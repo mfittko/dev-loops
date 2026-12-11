@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, listPriorFindingsLogHeads, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mjs";
 import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey, parseWriteGateContextCliArgs, readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
@@ -2913,18 +2914,17 @@ test("a multi-part filtered diff: the unit prompt lists every diff part with its
   });
 });
 
-test("the unit prompt describes the optional bundle files and their fields, under the work-order ceiling", async () => {
+test("the unit prompt holds no optional-field procedure (the review role template carries it), under the work-order ceiling", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedRealConfiguredGroupBundle(tmpDir);
     const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const [unit] = JSON.parse(result.stdout).units;
     const prompt = await readFile(path.resolve(tmpDir, unit.promptPath), "utf8");
-    const start = prompt.indexOf("## Optional read fields");
-    const section = prompt.slice(start, prompt.indexOf("\n\n## ", start));
-    assert.ok(section.length > 0 && Buffer.byteLength(section) < 900);
+    assert.ok(!prompt.includes("## Optional read fields"));
+    const fields = buildSourceTemplate("review").text;
     for (const field of ["adjacentCode.files[]", "`path`", "`role`", "`bytes`", "`allPassed`", "suites[]", "raw-diff"]) {
-      assert.ok(section.includes(field), field);
+      assert.ok(fields.includes(field), field);
     }
     assert.ok(unit.promptBytes < REVIEWER_WORK_ORDER_MAX_BYTES);
   });

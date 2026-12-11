@@ -69,6 +69,7 @@ import {
   resolveReviewGateAngles,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
 import { parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
@@ -2909,14 +2910,15 @@ test("renderBriefingPrefix + renderBriefingEvidence: under-cap — inline mode, 
   assert.equal(prefixMode, "inline");
   assert.equal(diffBytes, Buffer.byteLength(renderInput().diffOutput, "utf8"));
 
-  // Prefix order: header, source-read invariant, token discipline, required reads.
+  // Prefix order: header, run-value lines, required reads. The procedure lives in the review role template.
   const headerIdx = prefix.indexOf("repo: owner/repo");
-  const sourceReadIdx = prefix.indexOf("## Reviewer source-read invariant");
-  const tokenDisciplineIdx = prefix.indexOf("## Reviewer token discipline");
+  const sentinelIdx = prefix.indexOf("Sentinel command: ");
+  const findingsIdx = prefix.indexOf("Findings directory: ");
   const requiredReadsIdx = prefix.indexOf("\n## Required reads");
-  assert.ok(headerIdx >= 0 && headerIdx < sourceReadIdx);
-  assert.ok(sourceReadIdx < tokenDisciplineIdx);
-  assert.ok(tokenDisciplineIdx < requiredReadsIdx);
+  assert.ok(headerIdx >= 0 && headerIdx < sentinelIdx);
+  assert.ok(sentinelIdx < findingsIdx);
+  assert.ok(findingsIdx < requiredReadsIdx);
+  assert.doesNotMatch(prefix, /## Reviewer (source-read invariant|token discipline|sibling sweep)|## Optional read fields/);
   assert.ok(!prefix.includes("## PR body"), "bulk evidence stays out of the prefix");
 
   // Evidence order: linked issue, diff, changed-files summary (the PR body is its own read).
@@ -2934,9 +2936,8 @@ test("renderBriefingPrefix + renderBriefingEvidence: under-cap — inline mode, 
   assert.ok(text.includes("Changed files (1):"));
   assert.ok(text.includes("- x.mjs"));
   assert.ok(prefix.includes("verify-fresh-review-context.mjs"));
-  // The prefix points the reviewer at the exact --scope value its own
-  // dispatch unit's angle section names, never a value composed here.
-  assert.ok(prefix.includes("--scope <the exact --scope value your dispatch unit's angle section names>"));
+  // The sentinel command keeps a <scope> placeholder: the review role template tells the reviewer to fill it from its dispatch unit.
+  assert.ok(prefix.includes("--scope <scope>"));
 });
 
 // #2307 AC2 composer-seam test: the config-level tests (config.test.mjs) only
@@ -2990,8 +2991,6 @@ test("AC2 composer seam: the composed holistic dispatch prompt carries spec + di
 // ships without the scripts/ tree, so bare node throws MODULE_NOT_FOUND.
 test("renderBriefingPrefix: emits the fresh-context sentinel via the dev-loops-run launcher, never bare `node scripts/…`, in the standalone and --repo-root forms (#2241)", () => {
   const { text } = renderBriefingPrefix(renderInput({ worktreeRoot: "/wt/issue-2241" }));
-  // Standalone form: launcher, not bare node.
-  assert.ok(text.includes("dev-loops-run scripts/github/verify-fresh-review-context.mjs"));
   // Worktree-locality form: --repo-root runs the sentinel with cwd at the worktree (WORKTREE-SCRIPT-LAUNCHER-CWD).
   assert.ok(text.includes("dev-loops-run --repo-root \"/wt/issue-2241\" scripts/github/verify-fresh-review-context.mjs"));
   // No bare `node scripts/github/…` and no `cd … &&` prefix on the reviewer-briefing dispatch surface.
@@ -3000,14 +2999,13 @@ test("renderBriefingPrefix: emits the fresh-context sentinel via the dev-loops-r
   assert.ok(text.includes(`--context-path ${renderInput().contextPath}`));
 });
 
-// #2372: the mandatory scope instruction no longer composes a gate-prefixed
-// value here (that composition, `group-<name>`, is what produced a doubled
-// `group-group-` scope for an auto-chunk unit) — it points the reviewer at
-// the exact --scope value its own dispatch unit's angle section names, which
-// is the same regardless of gate.
-test("renderBriefingPrefix: the mandatory scope instruction names the dispatch unit's own angle section, never a gate-composed group-<name> value", () => {
+// #2372: the sentinel command no longer composes a gate-prefixed value here
+// (that composition, `group-<name>`, is what produced a doubled `group-group-`
+// scope for an auto-chunk unit). It carries a `<scope>` placeholder that the
+// review role template tells the reviewer to fill from its dispatch unit.
+test("renderBriefingPrefix: the sentinel command carries a <scope> placeholder, never a gate-composed group-<name> value", () => {
   const { text } = renderBriefingPrefix(renderInput({ gate: "pre_approval_gate" }));
-  assert.ok(text.includes("--scope <the exact --scope value your dispatch unit's angle section names>"));
+  assert.ok(text.includes("verify-fresh-review-context.mjs --scope <scope> --context-path "));
   assert.ok(!text.includes("group-<name>"));
 });
 
@@ -3019,71 +3017,27 @@ test("renderBriefingPrefix: deterministic — two renders of identical input pro
 
 test("renderBriefingPrefix: pins the WORKTREE-ABSOLUTE findings write dir so a reviewer cannot default to the primary checkout tmp/ (#1978)", () => {
   const { text } = renderBriefingPrefix(renderInput());
-  // The absolute per-angle findings dir under THIS worktree, with a generic
-  // <angle> placeholder (angle identity stays out of the byte-identical prefix).
+  // The absolute per-angle findings dir under THIS worktree; the review role template names the `<angle>.json` file.
   const sha = renderInput().headSha;
   assert.ok(
-    text.includes(`/repo/worktree/tmp/gate-reviews/owner-repo/pr-9/draft_gate-${sha}/<angle>.json`),
-    "briefing pins the worktree-absolute per-angle findings path",
+    text.includes(`Findings directory: /repo/worktree/tmp/gate-reviews/owner-repo/pr-9/draft_gate-${sha}\n`),
+    "briefing pins the worktree-absolute findings directory",
   );
-  // The findings-writer CLI is pinned to the worktree tmp/ too.
-  assert.ok(text.includes('--tmp-root "/repo/worktree/tmp"'), "briefing pins --tmp-root to the worktree tmp/");
-  assert.ok(/Findings write-path invariant/.test(text), "briefing names the findings write-path invariant");
-  assert.ok(/primary checkout/i.test(text), "briefing warns against the primary checkout tmp/");
-  // Byte-identity across reviewers: the write-path invariant carries no angle
-  // name (uses the <angle> placeholder), so it stays identical for every
-  // reviewer of the round.
+  // Byte-identity across reviewers: the prefix carries no angle name.
   assert.ok(!text.includes(`/gate-reviews/owner-repo/pr-9/draft_gate-${sha}/security.json`));
 });
 
-test("renderBriefingPrefix: the findings write-path invariant requires the file-write tool and forbids a shell write (#2510)", () => {
-  const invariantLine = (text) => text.split("\n").find((l) => l.startsWith("Findings write-path invariant:"));
-  const line = invariantLine(renderBriefingPrefix(renderInput()).text);
-  assert.ok(line, "briefing carries the findings write-path invariant line");
-  assert.ok(line.includes("file-write tool (the `write` builtin, `Write` on Claude Code)"), "invariant names the write / Write tool");
-  assert.ok(line.includes("never a shell write (redirect, heredoc, `tee`, or an inline script)"), "invariant forbids a shell write");
-  assert.ok(line.includes("A `blocked` result goes through `dev-loops-run scripts/github/emit-reviewer-blocked.mjs` instead."), "invariant routes a blocked result to the emitter");
-  // Byte-identity across reviewers: renderBriefingPrefix takes no angle or
-  // scope input, and the line names the artifact only by the <angle> placeholder.
-  assert.ok(line.includes("/<angle>.json` (`<angle>` = your angle name)"), "invariant uses the angle placeholder");
-});
-
-test("renderBriefingPrefix: findings write-path uses the head-specific worktree dir for a different gate/head (#1978)", () => {
+test("renderBriefingPrefix: findings directory uses the head-specific worktree dir for a different gate/head (#1978)", () => {
   const sha = "deadbeef12345";
   const { text } = renderBriefingPrefix(renderInput({ gate: "pre_approval_gate", headSha: sha, worktreeRoot: "/wt/issue-1" }));
-  assert.ok(text.includes(`/wt/issue-1/tmp/gate-reviews/owner-repo/pr-9/pre_approval_gate-${sha}/<angle>.json`));
-  assert.ok(text.includes('--tmp-root "/wt/issue-1/tmp"'));
+  assert.ok(text.includes(`Findings directory: /wt/issue-1/tmp/gate-reviews/owner-repo/pr-9/pre_approval_gate-${sha}\n`));
 });
 
-// ---------------------------------------------------------------------------
-// "## Reviewer token discipline" section
-// ---------------------------------------------------------------------------
-
-test("renderBriefingPrefix: carries the Reviewer token discipline section, before the required reads, naming --jq/--silent, hunk-widen, grep-width-cap, and contextWidened rules", () => {
-  const { text } = renderBriefingPrefix(renderInput());
-  const disciplineIdx = text.indexOf("## Reviewer token discipline");
-  const readsIdx = text.indexOf("\n## Required reads");
-  assert.ok(disciplineIdx >= 0 && disciplineIdx < readsIdx);
-  assert.match(text, /`--jq`\/`--silent`/);
-  assert.doesNotMatch(text, /[Nn]ever `cat`/);
-  assert.match(text, /jq '\{resolvedAngles, scope}' "tmp\/gate-context\/owner-repo\/pr-9\/draft_gate-abc1234567890\.json"/);
-  assert.match(text, /never re-read a hunk interior/);
-  assert.match(text, /cut -c1-200/);
-  assert.match(text, /`contextWidened`/);
-  assert.match(text, /absence means "not consulted", never "consulted and clean"/);
-  assert.match(text, /skills\/docs\/gate-review-sub-loop-contract\.md/);
-});
-
-test("renderBriefingPrefix and renderScopedBriefingVariant: the Reviewer token discipline section is byte-identical across the full prefix and every scoped variant", () => {
+// The reviewer procedure moved out of the prefix and the scoped variants into the stored review role template (ADR 2482, A1).
+test("the briefing prefix and every scoped variant hold no reviewer procedure text, and the review role template holds it", async () => {
   const { text: fullText } = renderBriefingPrefix(renderInput());
-  const extractSection = (text) => {
-    const start = text.indexOf("## Reviewer token discipline");
-    const end = text.indexOf("\n## ", start);
-    return text.slice(start, end);
-  };
-  const fullSection = extractSection(fullText);
-  assert.ok(fullSection.startsWith("## Reviewer token discipline"), "full prefix section is non-empty");
-  assert.doesNotMatch(fullText, /[Nn]ever `cat`/);
+  const procedure = /## Reviewer (source-read invariant|token discipline|sibling sweep)|## Optional read fields|Findings write-path invariant|Shell cwd is NOT trustworthy|never a shell write/;
+  assert.doesNotMatch(fullText, procedure);
   for (const scope of GATE_ANGLE_SCOPES.filter((s) => s !== "full")) {
     const { text } = renderScopedBriefingVariant(scope, {
       repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
@@ -3091,34 +3045,30 @@ test("renderBriefingPrefix and renderScopedBriefingVariant: the Reviewer token d
       contextPath: renderInput().contextPath,
       diffOutput: "diff --git a/docs/a.md b/docs/a.md\nindex 111..222 100644\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -1 +1 @@\n-old\n+new\n",
     });
-    assert.doesNotMatch(text, /[Nn]ever `cat`/);
-    assert.equal(extractSection(text), fullSection, `${scope}: section text matches the full prefix`);
+    assert.doesNotMatch(text, procedure, scope);
   }
+  const built = buildSourceTemplate("review");
+  assert.equal(built.ok, true);
+  for (const phrase of [
+    "Shell cwd is NOT trustworthy",
+    "file-write tool (the `write` builtin, `Write` on Claude Code)",
+    "never a shell write (redirect, heredoc, `tee`, or an inline script)",
+    "Do NOT pin `--tmp-root <the worktree>/tmp`",
+    "WORKTREE SOURCE",
+    "never re-read a hunk interior",
+    "cut -c1-200",
+    "never run `jq keys`",
+    "### GATE-REVIEW-SIBLING-SWEEP",
+  ]) assert.ok(built.text.includes(phrase), phrase);
 });
 
 const SIBLING_SWEEP_CLAUSE = "After a finding in a function, check the opposite direction, concurrent invocation and alternate input forms for that function, and check that a fix covers every call site.";
 
-test("sibling sweep: the clause and its rule ID exist once in the contract and the brief emits them byte-identically in the full prefix and every scoped variant", async () => {
+test("sibling sweep: the clause and its rule ID exist once in the contract and the review role template inlines the clause", async () => {
   const contract = await readFile(path.resolve(import.meta.dirname, "../../skills/docs/gate-coordinator-contract.md"), "utf8");
   assert.equal(contract.split("<!-- rule: GATE-REVIEW-SIBLING-SWEEP -->").length - 1, 1, "rule marker once");
   assert.equal(contract.split(SIBLING_SWEEP_CLAUSE).length - 1, 1, "clause text once");
-  const extractSection = (text) => {
-    const start = text.indexOf("## Reviewer sibling sweep");
-    return start < 0 ? "" : text.slice(start, text.indexOf("\n## ", start));
-  };
-  const { text: fullText } = renderBriefingPrefix(renderInput());
-  const fullSection = extractSection(fullText);
-  assert.ok(fullSection.includes(SIBLING_SWEEP_CLAUSE), "full prefix carries the clause");
-  assert.ok(fullSection.includes("GATE-REVIEW-SIBLING-SWEEP"), "full prefix cites the rule ID");
-  for (const scope of GATE_ANGLE_SCOPES.filter((s) => s !== "full")) {
-    const { text } = renderScopedBriefingVariant(scope, {
-      repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
-      evidencePath: "tmp/x.briefing-evidence.txt",
-      contextPath: renderInput().contextPath,
-      diffOutput: "diff --git a/docs/a.md b/docs/a.md\nindex 111..222 100644\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -1 +1 @@\n-old\n+new\n",
-    });
-    assert.equal(extractSection(text), fullSection, `${scope}: sibling sweep matches the full prefix`);
-  }
+  assert.ok(buildSourceTemplate("review").text.includes(SIBLING_SWEEP_CLAUSE), "template carries the clause");
 });
 
 test("renderBriefingEvidence and renderScopedBriefingVariant: the Cap-round residue section is byte-identical across the full evidence file and every scoped variant, and absent without residue", () => {
@@ -4097,38 +4047,11 @@ test("writeGateContext: omitted --prefix-file renders the same bytes as before (
       `head: abc1234567890def`,
       `worktree: ${path.resolve(repoRoot)}`,
       "",
-      "Mandatory: before doing any angle-specific work, run `dev-loops-run scripts/github/verify-fresh-review-context.mjs --scope <the exact --scope value your dispatch unit's angle section names> --context-path tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.json --prefix-file tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.briefing-prefix.txt` once — run once for the whole dispatch unit, never once per angle in it. Refuse to proceed on contamination or a missing artifact.", // secret-scan:allow fixture head SHA in briefing snapshot (not a secret)
-      "",
-      `Shell cwd is NOT trustworthy: each command may start in the primary checkout, not this worktree. Run the mandatory sentinel command above as \`dev-loops-run --repo-root "${path.resolve(repoRoot)}" scripts/github/verify-fresh-review-context.mjs ...\` (\`--repo-root\` runs it with cwd at this worktree) keeping its cwd-relative --context-path exactly as written (the locality guard depends on that form; do not absolutize it). After it passes, address the tree explicitly for everything else — every git command as \`git -C "${path.resolve(repoRoot)}" ...\` and every file read via an absolute path under ${path.resolve(repoRoot)}. A bare \`git branch\`/\`git log\`/\`git diff\` can read the WRONG tree and produce confident false findings. The sentinel's fresh output echoes the directory it ran in as \`repoRoot\`; it must equal the worktree path above.`,
-      "",
-      `Findings write-path invariant: WRITE each per-angle findings artifact to the ABSOLUTE path \`${path.resolve(repoRoot)}/tmp/gate-reviews/owner-repo/pr-80/draft_gate-${options.headSha}/<angle>.json\` (\`<angle>\` = your angle name) under THIS worktree's tmp/, never the primary checkout's. Cwd-relative \`tmp/...\` resolves against whatever checkout the command started in — a per-angle artifact written to the primary checkout's tmp/ is invisible to fan-in and fails the gate as missing evidence. Author it with the file-write tool (the \`write\` builtin, \`Write\` on Claude Code), never a shell write (redirect, heredoc, \`tee\`, or an inline script): the Claude Code auto-mode classifier denies a Bash write of a findings artifact. A \`blocked\` result goes through \`dev-loops-run scripts/github/emit-reviewer-blocked.mjs\` instead. Do NOT pin \`--tmp-root "${path.resolve(repoRoot)}/tmp"\` on the findings-log LEDGER writer (\`write-gate-findings-log.mjs\`): the ledger is anchored at the MAIN worktree automatically so the orchestrator's merge can read it and it survives worktree pruning — pinning it to this worktree loses it on prune and refuses the merge for missing provenance.`,
-      "",
-      "## Reviewer source-read invariant",
-      "",
-      `Read skill/doc source files under review from the WORKTREE SOURCE, not from installed skill layouts. The worktree checkout at the reviewed head is \`${path.resolve(repoRoot)}\`. Resolve skill/doc paths (e.g. \`skills/<name>/SKILL.md\`, \`docs/...\`) as RELATIVE paths from that worktree cwd, never from \`.pi/skills/\`, \`~/.pi/agent/\`, or any other installed copy — installed copies lag the PR under review, so reading them produces false high-severity findings against text the PR already fixed. Before citing any skill/doc line in a finding, verify the cited text matches \`git show HEAD:<path>\` (the worktree source at the reviewed head), not a stale installed copy. Helper SCRIPT paths invoked as tooling (not reviewed as content) still resolve from the installed skill layout per "Skill asset path resolution".`,
-      "",
-      "## Reviewer token discipline",
-      "",
-      "- A dev-loops CLI takes its own `--jq`/`--silent` flags; read an on-disk artifact file with `jq '<filter>' <path>`.",
-      "- Read the gate-context artifact with `jq`, e.g. `jq '{resolvedAngles, scope}' \"tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.json\"`.",
-      "- The diff under review lives in this round's required reads (listed in the briefing prefix's `## Required reads`) — never re-read a hunk interior you already read there. Open a source file to widen past a hunk's edges only when your angle needs it, except the files the context artifact's `.adjacentCode.expansion.files` lists (importers and sibling functions of a changed exported function, state writer or guard): reading those files is expected, and the evidence file names any the cap dropped.",
-      "- Width-cap prose greps (`grep ... | cut -c1-200` or equivalent) — a line-count cap alone does not bound a single over-long prose line.",
-      "- List in `contextWidened` only the files that actually moved your judgment, never every file opened — absence means \"not consulted\", never \"consulted and clean\" (skills/docs/gate-review-sub-loop-contract.md).",
-      "",
-      "## Reviewer sibling sweep",
-      "",
-      `${SIBLING_SWEEP_CLAUSE} Rule \`GATE-REVIEW-SIBLING-SWEEP\` in skills/docs/gate-review-sub-loop-contract.md.`,
-      "",
-      "## Optional read fields",
-      "",
-      "Query an optional read by field with `jq`; never run `jq keys` to discover its shape.",
-      "- `context` (JSON): `resolvedAngles`, `angleScopes`, `scope.diffPath`, `scope.diffSource`, `scope.changedFiles`, `adjacentCode.files[]` (`path`, `role`, `relatedTo`, `bytes`; an index, no file contents: read a file by its path), `adjacentCode.stripped`, `adjacentCode.missing`, `adjacentCode.truncated` (always empty), `adjacentCode.expansion.files`, `adjacentCode.expansion.dropped`, `requiredReads`, `fanout`.",
-      "- `validation` (JSON): `allPassed`, `status`, `authority`, `warning`, `reason`, `headSha`, `suites[]` (`name`, `command`, `exitCode`, `outputTail`, `outputPath`).",
-      "- `raw-diff`: the unfiltered unified diff; grep it, never read it whole.",
+      `Sentinel command: dev-loops-run --repo-root "${path.resolve(repoRoot)}" scripts/github/verify-fresh-review-context.mjs --scope <scope> --context-path tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.json --prefix-file tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.briefing-prefix.txt`, // secret-scan:allow fixture head SHA in briefing snapshot (not a secret)
+      "Context artifact: tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.json", // secret-scan:allow fixture head SHA in briefing snapshot (not a secret)
+      `Findings directory: ${path.resolve(repoRoot)}/tmp/gate-reviews/owner-repo/pr-80/draft_gate-${options.headSha}`,
       "",
       "## Required reads",
-      "",
-      "This prefix does not inline the review evidence. Every bulk artifact of this round is listed below by worktree-absolute path. Before any judgment, read every `required` entry IN FULL; page a large file with offset/limit until end of file. A summary, an excerpt, or a clipped view never substitutes for a required read. The sha256 and byte count bind each entry to this round, and the mandatory sentinel above re-checks them. If a required read is missing, unreadable, or its sha256 differs, stop: run `dev-loops-run scripts/github/emit-reviewer-blocked.mjs` as the bounded reviewer contract below names, omit `--completed-angles`, and never report clean. The `context` entry's `.adjacentCode` is an optional navigation aid, never a required full read: query it on demand with `jq '.adjacentCode' <path>`. Every `optional` entry is for widening only. The `diff` entries are the filtered diff, split at file and hunk boundaries so each fits one Read; read them in order. The filtered diff excludes lockfiles, generated trees, and configured `gates.reviewDiff.excludeGlobs` paths; the optional `raw-diff` entry is the unfiltered `.diff`. Your angle section may name a scoped evidence read that replaces the shared `evidence` read for your unit.",
       "",
       `- required evidence: \`${path.resolve(repoRoot)}/tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.briefing-evidence.txt\` (sha256 ${evidenceSha}, ${Buffer.byteLength(expectedEvidence)} bytes)`, // secret-scan:allow fixture head SHA in briefing snapshot (not a secret)
       `- optional context: \`${path.resolve(repoRoot)}/tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.json\``, // secret-scan:allow fixture head SHA in briefing snapshot (not a secret)
@@ -4945,98 +4868,24 @@ test("resolvePrSpecContext: a refined issue mixed with a prose-only one still cl
   );
 });
 
-test("renderBriefingPrefix carries the worktree root and the git -C cwd-independence instruction", () => {
+test("renderBriefingPrefix carries the worktree root and the sentinel command rooted at it", () => {
   const input = renderInput();
   const { text } = renderBriefingPrefix(input);
   assert.ok(text.includes(`worktree: ${input.worktreeRoot}`));
-  // The instruction names the explicit-root idiom for BOTH git and file reads,
-  // and appears before the required reads so it is part of the invariant header.
-  assert.ok(text.includes(`git -C "${input.worktreeRoot}"`));
-  assert.ok(text.indexOf("Shell cwd is NOT trustworthy") < text.indexOf("\n## Required reads"));
-  assert.ok(text.includes("repoRoot"));
-  // #1603: the source-read invariant is stamped into every briefing prefix,
-  // naming the worktree source over installed skill copies and the git-show
-  // verification step.
-  assert.ok(text.includes("## Reviewer source-read invariant"));
-  assert.ok(text.includes(`The worktree checkout at the reviewed head is \`${input.worktreeRoot}\``));
-  assert.ok(text.includes(".pi/skills/"));
-  assert.ok(text.includes("~/.pi/agent/"));
-  assert.ok(text.includes("git show HEAD:<path>"));
-  assert.ok(text.indexOf("## Reviewer source-read invariant") < text.indexOf("## Reviewer token discipline"));
+  assert.ok(text.includes(`Sentinel command: dev-loops-run --repo-root "${input.worktreeRoot}" `));
+  assert.ok(text.indexOf("Sentinel command: ") < text.indexOf("\n## Required reads"));
 });
 
-// #1603 regression: a PR that rewrites a SKILL.md phrase must not let a
-// reviewer quote the PRE-PR installed copy as a must-fix. The defense is the
-// briefing prefix's source-read invariant, which (a) names the worktree source
-// as the only authoritative copy and (b) requires verifying any cited line
-// against `git show HEAD:<path>` before reporting. This test pins both halves
-// on a prefix whose diff rewrites a skill source file, so a future change that
-// drops the invariant re-opens the false-positive class the issue targets.
-test("#1603: a briefing prefix for a PR rewriting a SKILL.md phrase carries the worktree-source invariant that prevents a stale-installed-copy false finding", () => {
-  const staleInstalledPhrase = "planFanoutBatches/maxFanoutReviewers";
-  const fixedWorktreePhrase = "two-knob wave-plan model";
-  const diffOutput = [
-    "diff --git a/skills/copilot-pr-followup/SKILL.md b/skills/copilot-pr-followup/SKILL.md",
-    "index 1111111..2222222 100644",
-    "--- a/skills/copilot-pr-followup/SKILL.md",
-    "+++ b/skills/copilot-pr-followup/SKILL.md",
-    "@@ -1,1 +1,1 @@",
-    `-${staleInstalledPhrase}`,
-    `+${fixedWorktreePhrase}`,
-    "",
-  ].join("\n");
-  const input = renderInput({
-    diffOutput,
-    changedFiles: ["skills/copilot-pr-followup/SKILL.md"],
-    prBody: "Rewrite the fan-out phrasing to the two-knob model.",
-  });
-  const { text } = renderBriefingPrefix(input);
-
-  // (a) The invariant names the worktree source as authoritative and the
-  // installed layouts to avoid — the exact paths the false-positive class
-  // came from on PR #1602.
-  assert.ok(text.includes("## Reviewer source-read invariant"));
-  assert.ok(text.includes(`The worktree checkout at the reviewed head is \`${input.worktreeRoot}\``));
-  assert.ok(text.includes(".pi/skills/"));
-  assert.ok(text.includes("~/.pi/agent/"));
+// #1603 regression: a PR that rewrites a SKILL.md phrase must not let a reviewer quote the PRE-PR installed copy as a must-fix.
+// The defense is the review role template's `Source reads` item: the worktree source is the only authoritative copy, and a cited line is verified against `git show HEAD:<path>`.
+test("#1603: the review role template carries the worktree-source invariant that prevents a stale-installed-copy false finding", () => {
+  const { text } = buildSourceTemplate("review");
   assert.ok(text.includes("WORKTREE SOURCE"));
-
-  // (b) The invariant requires verifying a cited line against the worktree
-  // source at the reviewed head — a reviewer following it would run
-  // `git show HEAD:skills/copilot-pr-followup/SKILL.md`, find the FIXED
-  // phrase (not the stale one), and NOT report a must-fix.
-  assert.ok(text.includes("git show HEAD:<path>"));
-});
-
-test("#1603: scoped briefing variants also carry the worktree-source invariant when worktreeRoot is threaded", () => {
-  const { text } = renderScopedBriefingVariant("docs-only", {
-    repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
-    evidencePath: "tmp/x.briefing-evidence.txt",
-    worktreeRoot: "/repo/worktree",
-    diffOutput: [
-      "diff --git a/skills/docs/foo.md b/skills/docs/foo.md",
-      "index 111..222 100644",
-      "--- a/skills/docs/foo.md",
-      "+++ b/skills/docs/foo.md",
-      "@@ -1 +1 @@",
-      "-stale phrase",
-      "+fixed phrase",
-      "",
-    ].join("\n"),
-  });
-  assert.ok(text.includes("## Reviewer source-read invariant"));
-  assert.ok(text.includes("/repo/worktree"));
   assert.ok(text.includes(".pi/skills/"));
+  assert.ok(text.includes("~/.pi/agent/"));
   assert.ok(text.includes("git show HEAD:<path>"));
 });
 
-test("#1603: scoped briefing variants omit the source-read invariant when worktreeRoot is absent (byte-identical to pre-#1603 scoped variant)", () => {
-  const { text } = renderScopedBriefingVariant("docs-only", {
-    repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
-    evidencePath: "tmp/x.briefing-evidence.txt",
-  });
-  assert.ok(!text.includes("## Reviewer source-read invariant"));
-});
 test("writeGateContext REFUSES, naming the retirement command and the briefed reviewers, when a rebuild would change the prefix bytes at a head with live sentinels (#1537)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-rebuild-refuse-"));
   const fullSha = "abc1234567890def".padEnd(40, "0");
@@ -5916,14 +5765,7 @@ test("writeGateContext (AC3): a docs-only-scoped angle emits a docs-only compani
     assert.ok(!variantText.includes("src/a.mjs"), "docs-only variant excludes non-doc paths");
     assert.ok(!variantText.includes("const x = 2;"));
     assert.ok(variantText.includes(result.evidencePath), "links back to the full evidence file so the angle can always widen (AC1)");
-    // #1603: the writeGateContext → renderScopedBriefingVariant wiring threads
-    // worktreeRoot into the on-disk scoped variant, so the source-read
-    // invariant lands in real dispatched scoped briefings — not just direct
-    // unit calls. Pin the wiring so removing the call-site thread silently
-    // drops the invariant from the dispatch path.
-    assert.ok(variantText.includes("## Reviewer source-read invariant"), "scoped variant carries the source-read invariant (#1603)");
-    assert.ok(variantText.includes("git show HEAD:<path>"), "scoped variant carries the git-show verification step (#1603)");
-    assert.ok(variantText.includes(path.resolve(repoRoot)), "scoped variant names the worktree source path (#1603)");
+    assert.ok(!variantText.includes("## Reviewer source-read invariant"), "scoped variant holds no procedure section; the review role template carries it");
 
     // The full evidence file is untouched and still carries everything.
     const fullPrefixText = await readFile(path.resolve(repoRoot, result.evidencePath), "utf8");
@@ -6023,10 +5865,7 @@ test("writeGateContext (AC3): a changed-files-scoped angle's companion points at
     assert.ok(!variantText.includes("const x = 99;") && variantText.includes(`Read the filtered diff from:\n  ${diffRead.path}`), "points at the required diff read, never repeats it");
     assert.ok(!variantText.includes("Adjacent files"), "no adjacent-code section in the changed-files variant");
     assert.ok(variantText.includes(result.evidencePath), "links back to the full evidence file");
-    // #1603: pin the writeGateContext → scoped-variant wiring for the
-    // changed-files scope too.
-    assert.ok(variantText.includes("## Reviewer source-read invariant"), "changed-files scoped variant carries the source-read invariant (#1603)");
-    assert.ok(variantText.includes("git show HEAD:<path>"), "changed-files scoped variant carries the git-show verification step (#1603)");
+    assert.ok(!variantText.includes("## Reviewer source-read invariant"), "changed-files scoped variant holds no procedure section; the review role template carries it");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -8199,11 +8038,10 @@ test("renderBriefingPrefix carries a Required reads manifest last and no evidenc
     ],
   });
   const index = text.indexOf("\n## Required reads");
-  assert.ok(index > text.indexOf("## Reviewer token discipline"));
+  assert.ok(index > text.indexOf("Findings directory: "));
   assert.equal(text.slice(index + 1).includes("\n## "), false, "Required reads is the last section");
   assert.ok(text.includes("/w/tmp/e.txt") && text.includes("a".repeat(64)) && text.includes("10 bytes"));
-  assert.match(text, /IN FULL/);
-  assert.match(text, /emit-reviewer-blocked\.mjs/);
+  assert.doesNotMatch(text, /IN FULL|emit-reviewer-blocked\.mjs/, "the read procedure lives in the review role template");
   assert.ok(!text.includes("## PR body") && !text.includes("## Diff at reviewed head"));
 });
 

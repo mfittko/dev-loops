@@ -1220,46 +1220,6 @@ function listDocFilesInDiff(diffOutput, rules) {
   return { docFiles: [...new Set(docFiles)], unparsedCount };
 }
 
-/**
- * Render the "## Reviewer source-read invariant" section (GATE-EXEC-SOURCE-READ-WORKTREE):
- * the rule that a reviewer citing a skill/doc/source file must read it
- * from the WORKTREE SOURCE under review, not from an installed skill layout
- * (`.pi/skills/`, `~/.pi/agent/`). Installed copies lag a PR that modifies those
- * source files, so reading them produces false high-severity findings against
- * text the PR already fixed. Extracted into one function so the full prefix
- * and every scoped variant render this passage byte-identically (every caller
- * passes the same `worktreeRoot`). Restates the worktree path inline (already
- * stamped on `renderBriefingPrefix`'s `worktree:` header line) so a scoped
- * variant, which carries no header line of its own, is self-contained.
- */
-function renderSourceReadInvariantSection(worktreeRoot) {
-  return [
-    "## Reviewer source-read invariant",
-    "",
-    `Read skill/doc source files under review from the WORKTREE SOURCE, not from installed skill layouts. The worktree checkout at the reviewed head is \`${worktreeRoot}\`. Resolve skill/doc paths (e.g. \`skills/<name>/SKILL.md\`, \`docs/...\`) as RELATIVE paths from that worktree cwd, never from \`.pi/skills/\`, \`~/.pi/agent/\`, or any other installed copy — installed copies lag the PR under review, so reading them produces false high-severity findings against text the PR already fixed. Before citing any skill/doc line in a finding, verify the cited text matches \`git show HEAD:<path>\` (the worktree source at the reviewed head), not a stale installed copy. Helper SCRIPT paths invoked as tooling (not reviewed as content) still resolve from the installed skill layout per "Skill asset path resolution".`,
-  ].join("\n");
-}
-
-/**
- * Render the "## Reviewer token discipline" section: the per-reviewer
- * token-waste rules that no structural briefing lever (grouping, scoping,
- * hunk-collapse) can remove because they happen inside the reviewer's own
- * tool use. Extracted so the full prefix and every scoped variant render this
- * passage byte-identically (see {@link renderSourceReadInvariantSection}).
- */
-function renderTokenDisciplineSection(contextPath) {
-  const contextPathDisplay = contextPath ?? "<gate-context artifact path>";
-  return [
-    "## Reviewer token discipline",
-    "",
-    "- A dev-loops CLI takes its own `--jq`/`--silent` flags; read an on-disk artifact file with `jq '<filter>' <path>`.",
-    `- Read the gate-context artifact with \`jq\`, e.g. \`jq '{resolvedAngles, scope}' "${contextPathDisplay}"\`.`,
-    "- The diff under review lives in this round's required reads (listed in the briefing prefix's `## Required reads`) — never re-read a hunk interior you already read there. Open a source file to widen past a hunk's edges only when your angle needs it, except the files the context artifact's `.adjacentCode.expansion.files` lists (importers and sibling functions of a changed exported function, state writer or guard): reading those files is expected, and the evidence file names any the cap dropped.",
-    "- Width-cap prose greps (`grep ... | cut -c1-200` or equivalent) — a line-count cap alone does not bound a single over-long prose line.",
-    "- List in `contextWidened` only the files that actually moved your judgment, never every file opened — absence means \"not consulted\", never \"consulted and clean\" (skills/docs/gate-review-sub-loop-contract.md).",
-  ].join("\n");
-}
-
 /** Push the expansion's kept and dropped file lines (with sibling names) onto the briefing lines. */
 function pushExpansionLines(lines, expansion) {
   if (!expansion || (expansion.files.length === 0 && expansion.dropped.length === 0)) return;
@@ -1271,37 +1231,10 @@ function pushExpansionLines(lines, expansion) {
   }
 }
 
-/** Render the "## Optional read fields" section: the static field names of each optional read, so a reviewer never discovers them with `jq keys`. */
-function renderOptionalReadFieldsSection() {
-  return [
-    "## Optional read fields",
-    "",
-    "Query an optional read by field with `jq`; never run `jq keys` to discover its shape.",
-    "- `context` (JSON): `resolvedAngles`, `angleScopes`, `scope.diffPath`, `scope.diffSource`, `scope.changedFiles`, `adjacentCode.files[]` (`path`, `role`, `relatedTo`, `bytes`; an index, no file contents: read a file by its path), `adjacentCode.stripped`, `adjacentCode.missing`, `adjacentCode.truncated` (always empty), `adjacentCode.expansion.files`, `adjacentCode.expansion.dropped`, `requiredReads`, `fanout`.",
-    "- `validation` (JSON): `allPassed`, `status`, `authority`, `warning`, `reason`, `headSha`, `suites[]` (`name`, `command`, `exitCode`, `outputTail`, `outputPath`).",
-    "- `raw-diff`: the unfiltered unified diff; grep it, never read it whole.",
-  ].join("\n");
-}
-
-/**
- * Render the "## Reviewer sibling sweep" section: the one sibling-defect
- * clause owned by GATE-REVIEW-SIBLING-SWEEP in the gate-review sub-loop
- * contract. Shared by the full prefix and every scoped variant so both emit it
- * byte-identically.
- */
-function renderSiblingSweepSection() {
-  return [
-    "## Reviewer sibling sweep",
-    "",
-    "After a finding in a function, check the opposite direction, concurrent invocation and alternate input forms for that function, and check that a fix covers every call site. Rule `GATE-REVIEW-SIBLING-SWEEP` in skills/docs/gate-review-sub-loop-contract.md.",
-  ].join("\n");
-}
-
 /**
  * Render the "## Validation results at this head" section appended to a
  * rendered briefing (full prefix or scoped variant) when a validation-results
- * path was threaded in. Extracted so both renderers emit byte-identical text
- * — mirrors {@link renderTokenDisciplineSection}.
+ * path was threaded in. Extracted so both renderers emit byte-identical text.
  * @param {string} validationResultsPath — non-empty, already-trimmed
  * @param {string} headSha
  * @returns {string[]} lines to push (the caller pushes its own leading blank line)
@@ -1354,8 +1287,6 @@ function renderRequiredReadsSection(requiredReads, worktreeRoot) {
   return [
     "## Required reads",
     "",
-    "This prefix does not inline the review evidence. Every bulk artifact of this round is listed below by worktree-absolute path. Before any judgment, read every `required` entry IN FULL; page a large file with offset/limit until end of file. A summary, an excerpt, or a clipped view never substitutes for a required read. The sha256 and byte count bind each entry to this round, and the mandatory sentinel above re-checks them. If a required read is missing, unreadable, or its sha256 differs, stop: run `dev-loops-run scripts/github/emit-reviewer-blocked.mjs` as the bounded reviewer contract below names, omit `--completed-angles`, and never report clean. The `context` entry's `.adjacentCode` is an optional navigation aid, never a required full read: query it on demand with `jq '.adjacentCode' <path>`. Every `optional` entry is for widening only. The `diff` entries are the filtered diff, split at file and hunk boundaries so each fits one Read; read them in order. The filtered diff excludes lockfiles, generated trees, and configured `gates.reviewDiff.excludeGlobs` paths; the optional `raw-diff` entry is the unfiltered `.diff`. Your angle section may name a scoped evidence read that replaces the shared `evidence` read for your unit.",
-    "",
     ...(reads.length > 0 ? reads.map((read) => renderRequiredReadLine(read, worktreeRoot)) : ["- (no required reads recorded)"]),
     // Not a `- ` line, so the manifest verifier ignores it.
     ...reads.filter((read) => read.oversized).map((read) => `Oversized diff part: \`${path.resolve(worktreeRoot, read.path)}\` holds one unsplittable unit: a hunk (with its file header when it is the file's first hunk) or a file block with no hunks, above the ${DIFF_PART_MAX_BYTES}-byte or ${DIFF_PART_MAX_LINES}-line part cap; page it with offset/limit.`),
@@ -1364,10 +1295,10 @@ function renderRequiredReadsSection(requiredReads, worktreeRoot) {
 
 /**
  * Render the invariant briefing-prefix text (GATE-EXEC-BRIEFING-PREFIX):
- * header (repo/PR/head/gate/worktree + the mandatory verify-fresh-review-context.mjs
- * instruction), the cwd and findings write-path invariants, the source-read
- * invariant, reviewer token discipline, and the `## Required reads` manifest
- * LAST, in that fixed order. Bulk evidence (issue bodies, diff pointer,
+ * header (repo/PR/head/gate/worktree), the sentinel command, the context
+ * artifact and findings directory values, and the `## Required reads` manifest
+ * LAST, in that fixed order. It holds run values only: the reviewer procedure
+ * lives in the stored review role template (agents/templates/review.md). Bulk evidence (issue bodies, diff pointer,
  * changed files, validation pointer) lives in the referenced evidence file
  * ({@link renderBriefingEvidence}); this prefix binds it by sha256 and byte
  * count. Pure and deterministic: identical input always renders identical
@@ -1397,26 +1328,10 @@ export function renderBriefingPrefix({
   lines.push(`head: ${headSha}`);
   lines.push(`worktree: ${worktreeRoot}`);
   lines.push("");
-  lines.push(
-    `Mandatory: before doing any angle-specific work, run \`dev-loops-run scripts/github/verify-fresh-review-context.mjs --scope <the exact --scope value your dispatch unit's angle section names> --context-path ${contextPath} --prefix-file ${briefingPrefixPath}\` once — run once for the whole dispatch unit, never once per angle in it. Refuse to proceed on contamination or a missing artifact.`,
-  );
-  lines.push("");
-  const findingsDir = path.join(worktreeRoot, buildGateReviewsDir({ repo, pr, gate, headSha }));
-  lines.push(
-    `Shell cwd is NOT trustworthy: each command may start in the primary checkout, not this worktree. Run the mandatory sentinel command above as \`dev-loops-run --repo-root "${worktreeRoot}" scripts/github/verify-fresh-review-context.mjs ...\` (\`--repo-root\` runs it with cwd at this worktree) keeping its cwd-relative --context-path exactly as written (the locality guard depends on that form; do not absolutize it). After it passes, address the tree explicitly for everything else — every git command as \`git -C "${worktreeRoot}" ...\` and every file read via an absolute path under ${worktreeRoot}. A bare \`git branch\`/\`git log\`/\`git diff\` can read the WRONG tree and produce confident false findings. The sentinel's fresh output echoes the directory it ran in as \`repoRoot\`; it must equal the worktree path above.`,
-  );
-  lines.push("");
-  lines.push(
-    `Findings write-path invariant: WRITE each per-angle findings artifact to the ABSOLUTE path \`${findingsDir}/<angle>.json\` (\`<angle>\` = your angle name) under THIS worktree's tmp/, never the primary checkout's. Cwd-relative \`tmp/...\` resolves against whatever checkout the command started in — a per-angle artifact written to the primary checkout's tmp/ is invisible to fan-in and fails the gate as missing evidence. Author it with the file-write tool (the \`write\` builtin, \`Write\` on Claude Code), never a shell write (redirect, heredoc, \`tee\`, or an inline script): the Claude Code auto-mode classifier denies a Bash write of a findings artifact. A \`blocked\` result goes through \`dev-loops-run scripts/github/emit-reviewer-blocked.mjs\` instead. Do NOT pin \`--tmp-root "${worktreeRoot}/tmp"\` on the findings-log LEDGER writer (\`write-gate-findings-log.mjs\`): the ledger is anchored at the MAIN worktree automatically so the orchestrator's merge can read it and it survives worktree pruning — pinning it to this worktree loses it on prune and refuses the merge for missing provenance.`,
-  );
-  lines.push("");
-  lines.push(renderSourceReadInvariantSection(worktreeRoot));
-  lines.push("");
-  lines.push(renderTokenDisciplineSection(contextPath));
-  lines.push("");
-  lines.push(renderSiblingSweepSection());
-  lines.push("");
-  lines.push(renderOptionalReadFieldsSection());
+  // The procedure for these values lives in the stored review role template (agents/templates/review.md).
+  lines.push(`Sentinel command: dev-loops-run --repo-root "${worktreeRoot}" scripts/github/verify-fresh-review-context.mjs --scope <scope> --context-path ${contextPath} --prefix-file ${briefingPrefixPath}`);
+  lines.push(`Context artifact: ${contextPath}`);
+  lines.push(`Findings directory: ${path.join(worktreeRoot, buildGateReviewsDir({ repo, pr, gate, headSha }))}`);
   lines.push("");
   lines.push(renderRequiredReadsSection(requiredReads, worktreeRoot));
   return { text: lines.join("\n") + "\n" };
@@ -1642,7 +1557,6 @@ export function renderBriefingEvidence({
  * @param {object} input
  * @param {string} input.evidencePath — the full referenced evidence file, for the widen-back pointer
  * @param {string|null} [input.contextPath] — the sibling JSON context-artifact path, for the widen-back pointer
- * @param {string|null} [input.worktreeRoot] — absolute path of the worktree at the reviewed head, stamped into the source-read invariant section (mirrors the full prefix's `worktree:` line so a scoped reviewer need not widen just to learn the tree)
  * @param {string|null} [input.issueRef]
  * @param {string|null} [input.issueBody]
  * @param {{label: string, body: string}[]|null} [input.issueSections]
@@ -1657,7 +1571,7 @@ export function renderBriefingEvidence({
  * @returns {{ text: string }}
  */
 export function renderScopedBriefingVariant(scope, {
-  repo, pr, gate, headSha, evidencePath, contextPath = null, worktreeRoot = null,
+  repo, pr, gate, headSha, evidencePath, contextPath = null,
   issueRef = null, issueBody = null, issueSections = null,
   diffOutput = null, diffPath = null,
   filteredDiffPaths = [], excludedFiles = [],
@@ -1689,14 +1603,6 @@ export function renderScopedBriefingVariant(scope, {
   lines.push(`Context artifact: ${contextPath ?? "(context artifact path unavailable)"}`);
   pushExcludedFilesLines(lines, excludedFiles);
   pushExpansionLines(lines, adjacentCode?.expansion);
-  lines.push("");
-  if (worktreeRoot) {
-    lines.push(renderSourceReadInvariantSection(worktreeRoot));
-    lines.push("");
-  }
-  lines.push(renderTokenDisciplineSection(contextPath));
-  lines.push("");
-  lines.push(renderSiblingSweepSection());
   lines.push("");
   lines.push(...renderLinkedIssueLines({ issueRef, issueSections, issueBody }));
 
