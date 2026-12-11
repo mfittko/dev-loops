@@ -12,7 +12,7 @@ import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-co
 import { fanoutUnavailableError } from "@dev-loops/core/loop/gate-fanin";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement, resolveRequireCopilotConvergenceAtLatestHead } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
 import { autoDetectSnapshot } from "./detect-copilot-loop-state.mjs";
 import { performCopilotReviewRequest } from "../github/request-copilot-review.mjs";
 import { detectInternalOnly as detectPrInternalOnly } from "./detect-internal-only-pr.mjs";
@@ -71,7 +71,7 @@ Output (stdout, JSON):
     "allowedTransitions": [...], "nextAction": "...", "snapshot": {...},
     "reviewRequestStatus"?: "...", "watchStatus"?: "...",
     "fixerDispositionWarning"?: { "warning": "...", "incomplete": [{ "threadId": "...", "failedStep": "..." }] },
-    "suppressedPostConvergence"?: true, "suppressedPostConvergenceDocsOnly"?: true,
+    "suppressedPostConvergence"?: true,
     "carriedConvergence"?: { "source", "sourceReviewId", "sourceHeadSha", "reason", "bodyDisposition" },
     "carryUnverified"?: "carry facts unavailable",
     "autoRerequestEligible": true|false, "sameHeadCleanConverged": true|false,
@@ -92,21 +92,14 @@ Actions:
   fix     Unresolved feedback exists; address it before re-requesting review
   stop    No automatic Copilot-sub-loop step; not necessarily a blocked or completed PR lifecycle
 Stop interpretation: see "Interpreting Copilot completion versus PR lifecycle completion" in skills/docs/copilot-loop-state-graph.md. A clean terminal or direct_gate open PR consults fresh loop gate-coordination, whose nextAction supersedes any pre_approval_gate hint here.
-suppressedPostConvergenceDocsOnly:
-  Present (true) only when strict mode found the post-convergence head bump, at or
-  below the round cap, to be a provable pure doc/prose or integrate-only delta, so
-  no fresh Copilot round was placed.
-  This is a clean terminal Copilot outcome (action=stop): consult fresh canonical
-  gate coordination, which may permit pre-approval or require draft-evidence
-  reconciliation. Never enter a Copilot wait merely because no round was placed.
-  requestWatchContract.requestStatus is "none" (no active request).
 suppressedPostConvergence:
   Present (true) only when the request tool returned suppressed_post_convergence:
-  converged-once mode (the default; refinement.requireCopilotConvergenceAtLatestHead
-  is false) found the latest Copilot review converged on an earlier head, so no
-  fresh Copilot round was placed. In that mode a post-convergence change never
-  reopens a cycle at the round cap. Consult fresh canonical gate coordination;
-  do not infer pre-approval permission or enter a Copilot wait.
+  converged-once found the latest Copilot review converged on an earlier head (an
+  operator suppression marker returns this status too), so no fresh Copilot round was placed. A post-convergence change never
+  reopens a cycle at the round cap. This is a clean terminal Copilot outcome
+  (action=stop): consult fresh canonical gate coordination, which may permit
+  pre-approval or require draft-evidence reconciliation. Never enter a Copilot
+  wait merely because no round was placed.
   requestWatchContract.requestStatus is "none" for this case.
 carriedConvergence:
   Present only on a --watch-status readback that would otherwise read
@@ -656,7 +649,6 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
       { lightweight: true },
     );
   }
-  const requireCopilotConvergenceAtLatestHead = resolveRequireCopilotConvergenceAtLatestHead(config.config);
   let interpretation = interpretLoopState(snapshot, refinementConfig);
 
   // Check for human comments since last subagent action
@@ -813,13 +805,11 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
     // A draft-gate reset below the cap changes cap routing itself, not only the carry:
     // apply the adjusted count to the snapshot and reinterpret, so a request below the cap
     // never depends on change significance.
-    if (!requireCopilotConvergenceAtLatestHead) {
-      const adjustedCount = await resolveDraftGateAdjustedRoundCount(options, reopenFacts, snapshot.copilotReviewRoundCount, refinementConfig.maxCopilotRounds, { env, ghCommand, runChild });
-      if (adjustedCount !== snapshot.copilotReviewRoundCount) {
-        snapshot = { ...snapshot, copilotReviewRoundCount: adjustedCount };
-        interpretation = interpretLoopState(snapshot, refinementConfig);
-        await applyInternalOnlyDetection();
-      }
+    const adjustedCount = await resolveDraftGateAdjustedRoundCount(options, reopenFacts, snapshot.copilotReviewRoundCount, refinementConfig.maxCopilotRounds, { env, ghCommand, runChild });
+    if (adjustedCount !== snapshot.copilotReviewRoundCount) {
+      snapshot = { ...snapshot, copilotReviewRoundCount: adjustedCount };
+      interpretation = interpretLoopState(snapshot, refinementConfig);
+      await applyInternalOnlyDetection();
     }
   }
   if (!internalOnlySkipCopilot
@@ -827,10 +817,10 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
       && interpretation.roundCapReopenEligible === true) {
     const currentHeadSha = typeof reopenFacts?.headRefOid === "string" ? reopenFacts.headRefOid.trim() : null;
     const carryRoundCount = snapshot.copilotReviewRoundCount;
-    // Converged-once mode: a converged latest review stands for this head, so
+    // Converged-once: a converged latest review stands for this head, so
     // no post-convergence change reopens the cycle (the shared predicate the
     // request tool and the gate coordination detector use).
-    const convergedOnce = !requireCopilotConvergenceAtLatestHead && (await resolveCarriedConvergence(
+    const convergedOnce = (await resolveCarriedConvergence(
       {
         repo: options.repo,
         pr: options.pr,
@@ -838,8 +828,6 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
         prData: { reviews: reopenFacts?.reviews },
         copilotReviewRequestStatus: snapshot.copilotReviewRequestStatus ?? "none",
         unresolvedThreadCount: snapshot.unresolvedThreadCount,
-        requireCopilotConvergenceAtLatestHead,
-        rules: resolveClassifyRules(config.config),
         copilotReviewRoundCount: carryRoundCount,
         effectiveCap: refinementConfig.maxCopilotRounds,
       },
@@ -884,11 +872,8 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
         prData: { reviews: facts.reviews },
         copilotReviewRequestStatus: snapshot.copilotReviewRequestStatus ?? "none",
         unresolvedThreadCount: snapshot.unresolvedThreadCount,
-        requireCopilotConvergenceAtLatestHead,
         rules: resolveClassifyRules(config.config),
-        copilotReviewRoundCount: requireCopilotConvergenceAtLatestHead
-          ? snapshot.copilotReviewRoundCount
-          : await resolveDraftGateAdjustedRoundCount(options, facts, snapshot.copilotReviewRoundCount, refinementConfig.maxCopilotRounds, { env, ghCommand, runChild }),
+        copilotReviewRoundCount: await resolveDraftGateAdjustedRoundCount(options, facts, snapshot.copilotReviewRoundCount, refinementConfig.maxCopilotRounds, { env, ghCommand, runChild }),
         effectiveCap: refinementConfig.maxCopilotRounds,
       };
       const runtime = { env, ghCommand, runChild };
@@ -953,8 +938,7 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
     // head. Below the cap the re-interpretation still reads READY_TO_REREQUEST_REVIEW,
     // so route it to the same converged/proceed disposition as the clean
     // round-cap fallback: stop, terminal, next boundary pre_approval_gate.
-    if ((reviewRequestStatus === "suppressed_post_convergence"
-        || reviewRequestStatus === "suppressed_post_convergence_docs_only")
+    if (reviewRequestStatus === "suppressed_post_convergence"
         && interpretation.state === STATE.READY_TO_REREQUEST_REVIEW) {
       interpretation = toPostConvergenceSuppressed(interpretation);
     }
@@ -1035,8 +1019,8 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
   // any such non-shared outcome to the canonical snapshot enum before it enters
   // requestWatchContract.requestStatus, so a suppression/cap diagnostic never
   // leaks into that shared field. The diagnostic itself is preserved on the
-  // top-level reviewRequestStatus (open field) and, for the docs-only case, on
-  // suppressedPostConvergenceDocsOnly below.
+  // top-level reviewRequestStatus (open field) and, for the converged case, on
+  // suppressedPostConvergence below.
   const normalizedRequestStatus = toSharedRequestStatus(
     effectiveReviewRequestStatus
     ?? (snapshot.copilotReviewRequestStatus === "unavailable"
@@ -1044,14 +1028,11 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
       ? snapshot.copilotReviewRequestStatus
       : "none"),
   );
-  // Post-convergence docs-only suppression is a refinement of the round-cap
+  // Post-convergence suppression is a refinement of the round-cap
   // "converged / proceed" disposition (NOT a Copilot-wait). The request status
   // has already been collapsed to "none" for the shared contract, so surface the
   // diagnostic explicitly: callers proceed to the gate exactly as they would on a
   // clean round-cap fallback — never enter a wait seam on it.
-  if (reviewRequestStatus === "suppressed_post_convergence_docs_only") {
-    result.suppressedPostConvergenceDocsOnly = true;
-  }
   if (reviewRequestStatus === "suppressed_post_convergence") {
     result.suppressedPostConvergence = true;
   }

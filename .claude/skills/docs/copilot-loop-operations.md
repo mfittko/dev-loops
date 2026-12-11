@@ -46,8 +46,7 @@ These routing guarantees are owned by [Copilot Loop State Graph](./copilot-loop-
 
 7. Before you request another Copilot round on a later head, apply `COPILOT-STATE-CARRIED-CONVERGENCE`
    in [Copilot Loop State Graph](./copilot-loop-state-graph.md). It owns the carried-convergence
-   preconditions, the `suppressed_post_convergence` outcome and the
-   `refinement.requireCopilotConvergenceAtLatestHead` strict mode (ADR 0090).
+   preconditions and the `suppressed_post_convergence` outcome (ADR 0090).
 
 ## Judgment calls that remain in the agent layer
 

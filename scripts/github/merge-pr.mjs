@@ -10,7 +10,7 @@ import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun } from 
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
-import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveRequireCopilotConvergenceAtLatestHead, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mjs";
@@ -156,16 +156,13 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   converged refuses even when the current head has its own review. With no current-head
   Copilot review it passes only via a sanctioned disposition for the current
   head: copilot_gate_disabled (round cap 0, or an internal-only PR),
-  converged_once (default mode: the latest Copilot review converged on an
+  converged_once (the latest Copilot review converged on an
   earlier head, with zero unresolved threads and no Copilot review outstanding
   on the current head; the delta is not checked; below the effective round cap and
   before a pre_approval_gate marker, a review with findings, meaning its own thread or a
   fix-form record, does not grant it: COPILOT-STATE-CONVERGED-BELOW-CAP),
   round_cap_clean_fallback (round cap reached, unless the last review was clean
-  and a significant change landed since), or, with
-  refinement.requireCopilotConvergenceAtLatestHead: true, docs_only_suppression
-  (the loop's carried convergence holds across a docs-only or integrate-only
-  delta, and no Copilot review is outstanding on the current head), or
+  and a significant change landed since), or
   copilot_unavailable (the loop's request_not_observable record for the current
   head, or carried to it across a base-only merge: Copilot accepted review requests that never became observable, and no
   Copilot review is outstanding on the current head). gate_evidence reuses
@@ -195,7 +192,7 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   or null when the current head SHA is unknown
   copilotDisposition: the current-head review disposition, or for
   no_current_head_review the sanctioned disposition that satisfied it
-  copilotCarriedConvergence: for converged_once and docs_only_suppression, the carried review
+  copilotCarriedConvergence: for converged_once, the carried review
   { source, sourceReviewId, sourceHeadSha, bodyDisposition }; else null
   copilotBodyDisposition: the copilot-body-disposition record that cleared a
   current-head body finding; else null
@@ -327,23 +324,20 @@ function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patc
 
 // Resolve the sanctioned disposition that lets a head WITHOUT a current-head
 // Copilot review converge, in order: the Copilot gate is disabled (cap 0);
-// converged-once (the default mode: the loop's shared predicate finds the
+// converged-once (the loop's shared predicate finds the
 // latest Copilot review converged on an earlier head, whatever the delta);
-// the round cap is exhausted (round-cap clean fallback); in strict mode, the
-// same predicate carries the prior review across a docs-only or
-// integrate-only delta (docs-only suppression); Copilot is unavailable (the
+// the round cap is exhausted (round-cap clean fallback); Copilot is unavailable (the
 // per-head unobservable-request record reached its threshold and no review is
 // outstanding: copilot_unavailable); last, an internal-only PR
 // (the loop's reviewMode internal_only, which skips the Copilot cycle) maps
 // to copilot_gate_disabled. Returns `{ kind, headSha }` pinned to the current
 // head, plus `carriedConvergence` (the source review and its commit) for
-// converged_once and docs_only_suppression, or null (copilot_convergence then
+// converged_once, or null (copilot_convergence then
 // refuses).
 async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha, rawReviews, config, draftGate, lightweight, baseRefName, repoRoot }, runtime) {
   const pinned = (kind) => ({ kind, headSha: currentHeadSha });
   const cap = resolveEffectiveCopilotRoundCap(config ?? { version: 1 }, { lightweight });
   if (cap === 0) return pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.COPILOT_GATE_DISABLED);
-  const requireCopilotConvergenceAtLatestHead = resolveRequireCopilotConvergenceAtLatestHead(config);
   const reviews = toSharedReviewShape(rawReviews);
   // A missing draftGate means no round reset (the permissive direction); it only occurs when evidence is unreadable, which already fails gate_evidence.
   const { completedCopilotReviewRounds } = summarizeCopilotReviews(reviews, {
@@ -351,18 +345,13 @@ async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha,
     draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha }),
   });
   // The request status is checked separately, with merge-side fail-closed reads.
-  const carriedDisposition = async (kind) => {
-    const carried = await resolveCarriedConvergence(
-      { repo, pr, currentHeadSha, prData: { reviews }, copilotReviewRequestStatus: "none", requireCopilotConvergenceAtLatestHead, rules: resolveClassifyRules(config), copilotReviewRoundCount: completedCopilotReviewRounds, effectiveCap: cap },
-      runtime,
-    );
-    if (!carried.carried || (await isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, runtime))) return null;
+  const carried = await resolveCarriedConvergence(
+    { repo, pr, currentHeadSha, prData: { reviews }, copilotReviewRequestStatus: "none", copilotReviewRoundCount: completedCopilotReviewRounds, effectiveCap: cap },
+    runtime,
+  );
+  if (carried.carried && !(await isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, runtime))) {
     const { source, sourceReviewId, sourceHeadSha, bodyDisposition } = carried;
-    return { ...pinned(kind), carriedConvergence: { source, sourceReviewId, sourceHeadSha, bodyDisposition } };
-  };
-  if (!requireCopilotConvergenceAtLatestHead) {
-    const convergedOnce = await carriedDisposition(COPILOT_ABSENT_REVIEW_DISPOSITION.CONVERGED_ONCE);
-    if (convergedOnce) return convergedOnce;
+    return { ...pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.CONVERGED_ONCE), carriedConvergence: { source, sourceReviewId, sourceHeadSha, bodyDisposition } };
   }
   const lastReviewedHead = getLastCopilotReviewHeadSha({ reviews });
   const lastReviewConverged = lastReviewedHead !== null && lastReviewedHead !== currentHeadSha
@@ -373,14 +362,6 @@ async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha,
   if (completedCopilotReviewRounds >= cap
     && (!lastReviewConverged || !(await hasSignificantChangeSinceLastReview({ repo, pr, currentHeadSha, reviews, rules: resolveClassifyRules(config) }, runtime)))) {
     return pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.ROUND_CAP_CLEAN_FALLBACK);
-  }
-  // Strict mode, below the cap or at the cap after the raw significance probe
-  // reopened the cycle: the loop honors a docs-only or integrate-only carry in
-  // both cases (the raw probe skips the base-relative reduction), so merge
-  // consults the same predicate.
-  if (requireCopilotConvergenceAtLatestHead) {
-    const docsOnly = await carriedDisposition(COPILOT_ABSENT_REVIEW_DISPOSITION.DOCS_ONLY_SUPPRESSION);
-    if (docsOnly) return docsOnly;
   }
   // Copilot accepted review requests on this head, or on an earlier head carried
   // to it across a base-only merge, that never became observable (the loop's
@@ -397,12 +378,12 @@ async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha,
 // review exists but the latest submitted Copilot review sits on an earlier
 // commit and is not converged by the shared predicate, or is converged while a
 // Copilot review is outstanding on the current head; null otherwise.
-async function resolveLaterCopilotReviewRefusal({ repo, pr, currentHeadSha, rawReviews, rawConvergenceState, rules, effectiveCap, draftGate }, runtime) {
+async function resolveLaterCopilotReviewRefusal({ repo, pr, currentHeadSha, rawReviews, rawConvergenceState, effectiveCap, draftGate }, runtime) {
   if (rawConvergenceState === null || rawConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW) return null;
   const prData = { reviews: toSharedReviewShape(rawReviews) };
   const latestHead = getLastCopilotReviewHeadSha(prData);
   if (latestHead === null || latestHead === currentHeadSha) return null;
-  const carried = await resolveCarriedConvergence({ repo, pr, currentHeadSha, prData, copilotReviewRequestStatus: "none", rules, copilotReviewRoundCount: summarizeCopilotReviews(prData.reviews, { headSha: currentHeadSha, draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha }) }).completedCopilotReviewRounds, effectiveCap }, runtime);
+  const carried = await resolveCarriedConvergence({ repo, pr, currentHeadSha, prData, copilotReviewRequestStatus: "none", copilotReviewRoundCount: summarizeCopilotReviews(prData.reviews, { headSha: currentHeadSha, draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha }) }).completedCopilotReviewRounds, effectiveCap }, runtime);
   const later = `a later Copilot review ${getLastCopilotReview(prData)?.id ?? "(unknown id)"} on an earlier commit (${latestHead})`;
   if (!carried.carried) return `${later} is not converged and supersedes the current-head review: ${carried.reason}`;
   // The carry reads the request status as "none"; check it here with the fail-closed reads.
@@ -1007,10 +988,10 @@ export async function mergePr(options, runtime = {}) {
   // The latest review decides: when a current-head review exists but the
   // latest submitted Copilot review sits on an earlier commit (Copilot reviewed
   // an older commit after the current head), judge that later review by the
-  // shared predicate, as the loop does. The converged-once form applies in
-  // both modes: the current head has its own review, so no delta is carried.
+  // shared predicate, as the loop does. The converged-once form applies:
+  // the current head has its own review, so no delta is carried.
   const copilotLaterReviewRefusal = await resolveLaterCopilotReviewRefusal(
-    { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, rules: resolveClassifyRules(configLoad?.config), effectiveCap: resolveRequireCopilotConvergenceAtLatestHead(configLoad?.config) ? undefined : resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight: options.lightweight === true }) },
+    { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, effectiveCap: resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight: options.lightweight === true }) },
     { env, ghCommand, runChild, ghJson },
   );
 
