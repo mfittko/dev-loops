@@ -459,10 +459,10 @@ test("the loop-grill skill schedules the simplicity review after synthesis and d
   assert.ok(review < skill.indexOf("comment-issue.mjs --repo <owner/repo> --issue <n>"), "the review runs before the comment write");
   assert.match(skill, /gate resolve-role --gate review --angle <role>` for every role in `refinement\.roles`/);
   assert.match(skill, /5\. On an issue, a `grill-clean` results comment has the `simplicity-review:/);
-  const line = skill.match(/`(simplicity-review: <n> findings, <n> corrected, <n> rejected)`/)?.[1];
+  const line = skill.match(/`(simplicity-review: <n> finding\(s\), <n> corrected, <n> rejected)`/)?.[1];
   assert.ok(line, "the documented line exists");
   const results = (text) => [{ body: `## 🔬 Grill / refinement results\n\n${text}`, createdAt: "2026-11-06T10:00:00Z" }];
-  assert.equal(detectSimplicityReview(results(line.replace("<n> findings", "3 findings").replace("<n> corrected", "2 corrected").replace("<n> rejected", "1 rejected"))), true);
+  assert.equal(detectSimplicityReview(results(line.replace("<n> finding(s)", "3 findings").replace("<n> corrected", "2 corrected").replace("<n> rejected", "1 rejected"))), true);
 });
 
 test("a rule citation with a one-character later segment is read whole", async () => {
