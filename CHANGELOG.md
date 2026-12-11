@@ -2,16 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
-## 1.1.0-pre.3
+## 1.1.0
 
 ### Added
 
 - `close-pr.mjs` closes or reopens a PR with a guarded comment and a safe branch delete, and `milestone.mjs` creates or edits a milestone (#2698)
 - Gate tiers accept `match.paths`, `gates.size.tiers.t3` honors `softLoc` and `waiverLoc`, and the ADR tripwire watches the tier fields; the grill requires a gate plan for stand-ins (#3210)
 - `pr waive-adr-tripwire --check` runs every waiver precondition without writing the PR body, and its refusals name the tolerated spec edit (#3849)
+- `loop startup` and the handoff envelope carry the target issue's same-repository sub-issue parent as `parentIssue` (#3181)
+- `dev-loops loop implementation-brief` lists tracked source and workflow files that name a touched module by repo-relative path under `importers` (#3407)
+- `dev-loops loop spec-lint` lists the accepted ADRs that name a forecast file or matrix rule ID as `adr_required_read` findings (#3769)
+- `edit-issue.mjs` takes repeatable `--add-label` and `--remove-label`, and label writes check the new `workflow.labelAllowlist` config key (#3796)
+- The Bash gate denies raw `gh label create` for every actor and names `scripts/github/create-label.mjs --name` (#3796)
+- `scripts/efficiency/audit.mjs` reports agents, tokens, tool calls and denials per role and per PR over a time window of Claude Code subagent transcripts, offline (#3100)
+- Tests pin exact-head validation reuse: one local full run for both lifecycle gates at one head, zero local runs on green current-head CI, and no reuse across a head or toolchain change (#3303)
+- `gate resolve-validation --profile auto` selects the profile and gate suites from the changed paths and the base `validation.paths`, and gate runbook step 2 runs that one fixed command (#3303)
+- `gate resolve-validation --profile auto` falls back to full-repository validation when the diff cannot be resolved, and a rename selects full-repository validation (#3303)
+- `loop gate-coordination` lists contract docs the linked issue's AC / DoD matrix does not name in `adrTripwire.unnamedContractDocs` (#3405)
+- `scripts/loop/check-spawn-timeout.mjs` flags added `runChild`, `spawnSync` and `execFileSync` calls without a timeout in changed non-test files; checklist line I1 names it (#3406)
 
 ### Changed
 
+- The session hooks and the Pi read-only gate accept a judge or review pull line with `--repo-root <checkout>`, and the judge can write its verdict under that checkout (#3887)
+- A review of a human-authored PR shows each finding's severity as a dot and a word, keeps a question whole and uses the judge's wording on a lone comment (#3918)
+- Move the fixer emitter's source, round authority and item admission rules into decision functions with injected readers and in-memory tests, with no behavior change (#3928)
 - A coordinator hand-back carries a question only when it has an operator-owned scope; other questions are answered in the lane (#3318)
 - After a head change, the orchestrator asks the merge approval question again only when the patch-id changed or is missing (#3446)
 - The gate review sub-loop contract is split into a core and one doc per gate actor, so each actor reads fewer lines (#3747)
@@ -22,9 +36,31 @@ All notable changes to this project will be documented in this file.
 - A human-style review shows its opener in the pending draft, previews the submitted body before a confirmed submit, and leaves gate tooling findings out of the review (#3905)
 - A review of a human-authored PR now reads like a person wrote it: labeled inline comments with suggestion blocks, and gate metadata in one collapsed block at the end (#3911)
 - The fixer work order names the run-bun-test launcher and makes the coordinator the owner of PR-body act items, which the emitter prints as `prBodyItems` (#3850)
+- `emit-fixer-work-order.mjs` drops `--allowed-path`; every fixer work order carries `allowedPaths: ["."]` (#3407)
+- The commit-msg guard no longer requires a `Co-Authored-By` trailer on Claude or Codex commits (#3837)
+- Retrospectives of PRs with a Copilot round list the Copilot findings that the draft gate missed and propose a lever (#3330)
+- `dev-loops gate resolve-validation` resolves `not_configured` (validation not performed, nonblocking) for a repo with no `validation` block and no CI checks, instead of `incomplete` (#2758)
+- Fixer, judge, reviewer and coordinator work orders and the implementation brief carry one shared worker rule block, and the brief adds the accepted commit form (#3098)
+- The fixer work order reads the `validation.paths` map instead of naming a JavaScript function, and the dev-loop package-root probes use `git` and `jq` (#3098)
+- The inline `--carry-forward-plan` form is removed; `--carry-forward-plan-file` is the one carry-forward input, and every round-step unknown-flag refusal now names a `--help` recovery (#3436)
+- Operator focus bounds rise to 2000 characters and 200 items, a focus decision binds any round-ledger finding, and `gate check-operator-focus` checks the file (#3544)
+- Claude Code lifecycle steps run as one Bash call each, with an ask-driven fallback for a classifier denial; the README adds the auto-mode facts and denial record (#3610)
+- Gate and release scripts share one cap-round ledger read, login lookup and deferred-thread check; `create-issue` and `reply-resolve-review-thread` refuse a `null` body (#3316, #3392, #3445)
+- Gate contracts, the judge and fixer briefs and one new decision record state the shipped gate behavior; the approve-merge hook body starts with `approve merge ` (#3749)
+- Removed the test-only `buildGateContext` builder from `scripts/github/write-gate-context.mjs`. Its tests now run the production functions or `main()` (#3750, #3677)
+- Removed the unused `collectStaleSurfaceHits` export and five stale test timing entries (#3750)
+- Operator preferences from local memory now live in the contracts: operator answers only, lane limit, status reply, stop confirmation, one issue per dispatch (#3752)
+- Questions no longer halt other lanes, the approve-merge-first comment layout, savings-first milestone ordering and the per-release memory cleanup checklist are now rules (#3752)
 
 ### Fixed
 
+- A review round on a pull request of another repository now runs from one session: the reviewer, judge and coordinator pull lines name the round's checkout as the launcher root (#3887)
+- The launcher and the CLI no longer run scripts from a PR worktree that imitates a dev-loops checkout; the main worktree decides (#3920)
+- The worktree dependency install now runs `bun install --frozen-lockfile --ignore-scripts`, so this install runs no lifecycle script of PR content on the operator's machine (#3922)
+- A failed gate review write names its GitHub call (method and path) in the error, so a GitHub failure is told apart from a dev-loops defect (#3924)
+- The review diff now excludes `uv.lock` and `poetry.lock` by default, and the README shows a minimal `.devloops` example (#3926)
+- On a human author's `review` round, the coordinator rewrites the pending draft with the opener before it hands back, so the draft on GitHub starts with the opener that the submit posts (#3934)
+- A review of a human-authored PR lists every rejected finding with its summary and judge reason in the collapsed details block, and keeps rejected text out of the visible part (#3936)
 - `loop spec-lint` reports `adr_amended` only for amenders the body does not cite, so a body that cites an amended ADR and every in-force amender reaches no finding (#2561)
 - `loop startup --claim` refuses the assignee write under test mode when no GitHub stub is attested, like the other GitHub edit paths (#3104)
 - The usage synopsis of each `ui-review` stage script lists `[--out <p>]` (#3603)
@@ -46,41 +82,11 @@ All notable changes to this project will be documented in this file.
 - Pi reviewer denials end with one `REVIEW_READ_BOUNDARY` marker and stay denied; read pinned evidence or return a blocked result. A blocked unit is `units_stalled`; finished reviews stay (#3884)
 - A gate deferral to a PR's closing issue now rewrites the PR body to a `Refs #N [slice: <id>]` line, and merge refuses while that issue still closes (#3892)
 - A coordinator handoff on a PR that links its spec only through a `Refs #N [slice: <id>]` line now binds issue N as the target (#3893)
-
-## 1.1.0-pre.2
-
-### Added
-
-- `loop startup` and the handoff envelope carry the target issue's same-repository sub-issue parent as `parentIssue` (#3181)
-- `dev-loops loop implementation-brief` lists tracked source and workflow files that name a touched module by repo-relative path under `importers` (#3407)
-- `dev-loops loop spec-lint` lists the accepted ADRs that name a forecast file or matrix rule ID as `adr_required_read` findings (#3769)
-
-### Changed
-
-- `emit-fixer-work-order.mjs` drops `--allowed-path`; every fixer work order carries `allowedPaths: ["."]` (#3407)
-- The commit-msg guard no longer requires a `Co-Authored-By` trailer on Claude or Codex commits (#3837)
-
-### Fixed
-
 - `loop startup` and `loop build-envelope` ignore PR closing references to another repository when they bind the target issue and check linked-issue ownership (#3181)
 - `loop startup` and `loop build-envelope` refuse a closed or merged PR with `pr_not_open` before any closing-issue selection, ownership read or claim (#3181)
 - `loop startup` refuses a PR whose body closes a same-repository issue that GitHub does not link, with `closing_reference_disagreement` (#3181)
 - A handoff now clears the lane's saved run id, so the next `loop startup --claim` in that worktree starts a fresh run (#3254)
 - `wait-pr-checks` settles when a cancelled CI job has a same-name job that passed on the same head (#3539)
-
-## 1.1.0-pre.1
-
-### Added
-
-- `edit-issue.mjs` takes repeatable `--add-label` and `--remove-label`, and label writes check the new `workflow.labelAllowlist` config key (#3796)
-- The Bash gate denies raw `gh label create` for every actor and names `scripts/github/create-label.mjs --name` (#3796)
-
-### Changed
-
-- Retrospectives of PRs with a Copilot round list the Copilot findings that the draft gate missed and propose a lever (#3330)
-
-### Fixed
-
 - The emit-fixer-work-order tests find their scripts from the test file, run from any directory, and get a 30 s per-test ceiling under CI load (#3302)
 - CI no longer fails at random on the merge-pr post-merge test under load (#3326)
 - A same-head gate rerun with an unchanged complete, failed or `not_configured` validation outcome keeps the validation file byte-identical, so a body-only rerun keeps its briefing prefix (#3344)
@@ -100,35 +106,6 @@ All notable changes to this project will be documented in this file.
 - The interleaved-reclaimers lock test releases every lock handle, removing the reproduced source of the between-tests unhandled error (#3831)
 - A failed CI shard keeps its Bun output as an artifact (#3831)
 - The test runner failure digest prints the whole unhandled-error block, including the code frame and stack (#3831)
-
-## 1.1.0-pre.0
-
-### Added
-
-- `scripts/efficiency/audit.mjs` reports agents, tokens, tool calls and denials per role and per PR over a time window of Claude Code subagent transcripts, offline (#3100)
-- Tests pin exact-head validation reuse: one local full run for both lifecycle gates at one head, zero local runs on green current-head CI, and no reuse across a head or toolchain change (#3303)
-- `gate resolve-validation --profile auto` selects the profile and gate suites from the changed paths and the base `validation.paths`, and gate runbook step 2 runs that one fixed command (#3303)
-- `gate resolve-validation --profile auto` falls back to full-repository validation when the diff cannot be resolved, and a rename selects full-repository validation (#3303)
-- `loop gate-coordination` lists contract docs the linked issue's AC / DoD matrix does not name in `adrTripwire.unnamedContractDocs` (#3405)
-- `scripts/loop/check-spawn-timeout.mjs` flags added `runChild`, `spawnSync` and `execFileSync` calls without a timeout in changed non-test files; checklist line I1 names it (#3406)
-
-### Changed
-
-- `dev-loops gate resolve-validation` resolves `not_configured` (validation not performed, nonblocking) for a repo with no `validation` block and no CI checks, instead of `incomplete` (#2758)
-- Fixer, judge, reviewer and coordinator work orders and the implementation brief carry one shared worker rule block, and the brief adds the accepted commit form (#3098)
-- The fixer work order reads the `validation.paths` map instead of naming a JavaScript function, and the dev-loop package-root probes use `git` and `jq` (#3098)
-- The inline `--carry-forward-plan` form is removed; `--carry-forward-plan-file` is the one carry-forward input, and every round-step unknown-flag refusal now names a `--help` recovery (#3436)
-- Operator focus bounds rise to 2000 characters and 200 items, a focus decision binds any round-ledger finding, and `gate check-operator-focus` checks the file (#3544)
-- Claude Code lifecycle steps run as one Bash call each, with an ask-driven fallback for a classifier denial; the README adds the auto-mode facts and denial record (#3610)
-- Gate and release scripts share one cap-round ledger read, login lookup and deferred-thread check; `create-issue` and `reply-resolve-review-thread` refuse a `null` body (#3316, #3392, #3445)
-- Gate contracts, the judge and fixer briefs and one new decision record state the shipped gate behavior; the approve-merge hook body starts with `approve merge ` (#3749)
-- Removed the test-only `buildGateContext` builder from `scripts/github/write-gate-context.mjs`. Its tests now run the production functions or `main()` (#3750, #3677)
-- Removed the unused `collectStaleSurfaceHits` export and five stale test timing entries (#3750)
-- Operator preferences from local memory now live in the contracts: operator answers only, lane limit, status reply, stop confirmation, one issue per dispatch (#3752)
-- Questions no longer halt other lanes, the approve-merge-first comment layout, savings-first milestone ordering and the per-release memory cleanup checklist are now rules (#3752)
-
-### Fixed
-
 - Reconcile no longer moves an idle open-PR card into In Progress; only an explicit `queue reconcile` run moves an In Progress card with no live runner claim to Next Up (#2910)
 - A clean `draft_gate` or `pre_approval_gate` post with `--findings-ledger` now closes the gate threads in the same call and returns `gateClose` (#3572)
 - `gate upsert-verdict` no longer prints the inline-execution warning for a round whose posted review records fanout_fanin (#3573)
