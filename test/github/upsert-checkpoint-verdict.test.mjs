@@ -5,7 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
+import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   assertGateValidationArtifact,
@@ -247,6 +249,7 @@ function buildGateCoordinationEntries({
   reviewThreadsPayload = { data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } },
   issueComments = [],
   body = DEFAULT_TEST_PR_BODY,
+  baseRefName,
 }) {
   return [
     {
@@ -256,6 +259,7 @@ function buildGateCoordinationEntries({
         state,
         isDraft,
         headRefOid: headSha,
+        baseRefName,
         body,
         closingIssuesReferences: [],
         reviews,
@@ -1274,327 +1278,51 @@ test("upsert-checkpoint-verdict --fields returns the named top-level scalars as 
   }, { prefix: "dev-loops-upsert-gate-review-fields-" });
 });
 
-test("upsert-checkpoint-verdict --size-budget-json records the size-budget outcome/T1-slice/waiver fields on the posted verdict", async () => {
+test("upsert-checkpoint-verdict refuses the removed --size-budget-json before any gh call and says to omit it", async () => {
   await withTempDir(async (tempDir) => {
-    const sizeBudgetPath = path.join(tempDir, "size-budget.json");
-    await writeFile(sizeBudgetPath, JSON.stringify({
-      ok: false,
-      outcome: "escalate",
-      wholeLogicLoc: 620,
-      t1SliceLoc: 40,
-      waiver: { requested: true, approvedBy: "jane-doe", t1Valid: true, defaultValid: false },
-    }), "utf8");
-
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"],
-        stdout: JSON.stringify({ number: 17, state: "OPEN", isDraft: true, headRefOid: "abc1234000000000000000000000000000000000", body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql", "pr=17"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"],
-        stdout: '{"headRefOid":"abc1234000000000000000000000000000000000"}\n',
-      },
-      {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
-        stdout: '[]\n',
-      },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
-        assertStdinIncludes: [
-          "**Size-budget outcome:** escalate",
-          "**Size-budget T1 slice:** touched",
-          "**Size-budget waiver:** granted by jane-doe",
-        ],
-        stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
-      },
-    ]);
-
+    const env = await writeGhStub(tempDir, []);
     const result = await runNode([
       "--repo", "owner/repo",
       "--pr", "17",
-      "--gate", "draft_gate",
+      "--gate", "pre_approval_gate",
       "--head-sha", "abc1234000000000000000000000000000000000",
       "--verdict", "clean",
       "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
       "--findings-summary", "no issues found",
-      "--next-action", "mark ready for review",
-      "--size-budget-json", sizeBudgetPath,
-    ], { env });
-
-    assert.equal(result.code, 0);
-  }, { prefix: "dev-loops-upsert-size-budget-" });
-});
-
-test("upsert-checkpoint-verdict --size-budget-json pins the t1SliceLoc > 0 boundary: 1 LOC reads as touched", async () => {
-  await withTempDir(async (tempDir) => {
-    const sizeBudgetPath = path.join(tempDir, "size-budget.json");
-    await writeFile(sizeBudgetPath, JSON.stringify({
-      ok: false,
-      outcome: "escalate",
-      wholeLogicLoc: 620,
-      t1SliceLoc: 1,
-      waiver: { requested: true, approvedBy: "jane-doe", t1Valid: true, defaultValid: false },
-    }), "utf8");
-
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"],
-        stdout: JSON.stringify({ number: 17, state: "OPEN", isDraft: true, headRefOid: "abc1234000000000000000000000000000000000", body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql", "pr=17"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"],
-        stdout: '{"headRefOid":"abc1234000000000000000000000000000000000"}\n',
-      },
-      {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
-        stdout: '[]\n',
-      },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
-        assertStdinIncludes: [
-          "**Size-budget T1 slice:** touched",
-        ],
-        stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
-      },
-    ]);
-
-    const result = await runNode([
-      "--repo", "owner/repo",
-      "--pr", "17",
-      "--gate", "draft_gate",
-      "--head-sha", "abc1234000000000000000000000000000000000",
-      "--verdict", "clean",
-      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
-      "--findings-summary", "no issues found",
-      "--next-action", "mark ready for review",
-      "--size-budget-json", sizeBudgetPath,
-    ], { env });
-
-    assert.equal(result.code, 0);
-  }, { prefix: "dev-loops-upsert-size-budget-t1min-" });
-});
-
-test("upsert-checkpoint-verdict --size-budget-json pins the t1SliceLoc > 0 boundary: 0 LOC reads as not touched", async () => {
-  await withTempDir(async (tempDir) => {
-    const sizeBudgetPath = path.join(tempDir, "size-budget.json");
-    await writeFile(sizeBudgetPath, JSON.stringify({
-      ok: false,
-      outcome: "escalate",
-      wholeLogicLoc: 620,
-      t1SliceLoc: 0,
-      waiver: { requested: true, approvedBy: "jane-doe", t1Valid: true, defaultValid: false },
-    }), "utf8");
-
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"],
-        stdout: JSON.stringify({ number: 17, state: "OPEN", isDraft: true, headRefOid: "abc1234000000000000000000000000000000000", body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql", "pr=17"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"],
-        stdout: '{"headRefOid":"abc1234000000000000000000000000000000000"}\n',
-      },
-      {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
-        stdout: '[]\n',
-      },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
-        assertStdinIncludes: [
-          "**Size-budget T1 slice:** not touched",
-        ],
-        stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
-      },
-    ]);
-
-    const result = await runNode([
-      "--repo", "owner/repo",
-      "--pr", "17",
-      "--gate", "draft_gate",
-      "--head-sha", "abc1234000000000000000000000000000000000",
-      "--verdict", "clean",
-      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
-      "--findings-summary", "no issues found",
-      "--next-action", "mark ready for review",
-      "--size-budget-json", sizeBudgetPath,
-    ], { env });
-
-    assert.equal(result.code, 0);
-  }, { prefix: "dev-loops-upsert-size-budget-t1zero-" });
-});
-
-test("upsert-checkpoint-verdict --size-budget-json fails closed on a malformed .outcome", async () => {
-  await withTempDir(async (tempDir) => {
-    const sizeBudgetPath = path.join(tempDir, "size-budget.json");
-    await writeFile(sizeBudgetPath, JSON.stringify({ outcome: "not-a-real-outcome" }), "utf8");
-
-    // Same gh call sequence as the successful create path, up through listing
-    // existing comments — the malformed --size-budget-json is read (and
-    // refused) BEFORE the review POST, so no POST entry is provided; a call
-    // that reached it would fail the mock instead of matching this test's
-    // expected error.
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"],
-        stdout: JSON.stringify({ number: 17, state: "OPEN", isDraft: true, headRefOid: "abc1234000000000000000000000000000000000", body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["api", "graphql", "pr=17"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"],
-        stdout: '{"headRefOid":"abc1234000000000000000000000000000000000"}\n',
-      },
-      {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
-        stdout: '[]\n',
-      },
-    ]);
-
-    const result = await runNode([
-      "--repo", "owner/repo",
-      "--pr", "17",
-      "--gate", "draft_gate",
-      "--head-sha", "abc1234000000000000000000000000000000000",
-      "--verdict", "clean",
-      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
-      "--findings-summary", "no issues found",
-      "--next-action", "mark ready for review",
-      "--size-budget-json", sizeBudgetPath,
+      "--next-action", "await final human approval",
+      "--size-budget-json", path.join(tempDir, "size-budget.json"),
     ], { env });
 
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /must carry a \.outcome of/);
-  }, { prefix: "dev-loops-upsert-size-budget-bad-" });
+    assert.match(result.stderr, /--size-budget-json has been removed\. The poster derives the size evidence from the PR diff\. Omit the flag\./);
+    assert.equal(result.ghCallCount(), 0);
+  }, { prefix: "dev-loops-upsert-size-budget-removed-" });
 });
 
-// Shared gh call sequence for the --size-budget-json fail-closed cases below:
-// the malformed JSON is read (and refused) BEFORE the review POST, so no POST
-// entry is provided — a call that reached it would fail the mock instead of
-// matching the expected parse error.
-const sizeBudgetRefusalGhEntries = [
-  {
-    assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"],
-    stdout: JSON.stringify({ number: 17, state: "OPEN", isDraft: true, headRefOid: "abc1234000000000000000000000000000000000", body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
-  },
-  {
-    assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-    stdout: '{"users":[],"teams":[]}\n',
-  },
-  {
-    assertArgs: ["api", "graphql", "pr=17"],
-    stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-  },
-  {
-    assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"],
-    stdout: '{"headRefOid":"abc1234000000000000000000000000000000000"}\n',
-  },
-  {
-    assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
-    stdout: '[]\n',
-  },
-];
-
-for (const [label, rawJson] of [
-  // Field omitted entirely — the resolver's own "absent evidence" case.
-  ["absent", JSON.stringify({ ok: false, outcome: "escalate", wholeLogicLoc: 620, waiver: { requested: true, approvedBy: "jane-doe", t1Valid: true, defaultValid: false } })],
-  ["non-numeric", JSON.stringify({ ok: false, outcome: "escalate", wholeLogicLoc: 620, t1SliceLoc: "forty", waiver: { requested: true, approvedBy: "jane-doe", t1Valid: true, defaultValid: false } })],
-  ["negative", JSON.stringify({ ok: false, outcome: "escalate", wholeLogicLoc: 620, t1SliceLoc: -1, waiver: { requested: true, approvedBy: "jane-doe", t1Valid: true, defaultValid: false } })],
-  // `1e400` is valid JSON syntax (a numeric literal) that overflows to the
-  // JS value `Infinity` once parsed — the only way a real JSON document can
-  // carry a non-finite number (JSON itself has no `Infinity`/`NaN` token).
-  ["Infinity", JSON.stringify({ ok: false, outcome: "escalate", wholeLogicLoc: 620, t1SliceLoc: 0, waiver: { requested: true, approvedBy: "jane-doe", t1Valid: true, defaultValid: false } }).replace('"t1SliceLoc":0', '"t1SliceLoc":1e400')],
-]) {
-  test(`upsert-checkpoint-verdict --size-budget-json fails closed when .t1SliceLoc is ${label}`, async () => {
-    await withTempDir(async (tempDir) => {
-      const sizeBudgetPath = path.join(tempDir, "size-budget.json");
-      await writeFile(sizeBudgetPath, rawJson, "utf8");
-
-      const env = await writeGhStub(tempDir, sizeBudgetRefusalGhEntries);
-
-      const result = await runNode([
-        "--repo", "owner/repo",
-        "--pr", "17",
-        "--gate", "draft_gate",
-        "--head-sha", "abc1234000000000000000000000000000000000",
-        "--verdict", "clean",
-        "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
-        "--findings-summary", "no issues found",
-        "--next-action", "mark ready for review",
-        "--size-budget-json", sizeBudgetPath,
-      ], { env });
-
-      assert.equal(result.code, 1);
-      assert.match(result.stderr, /must carry a finite, non-negative numeric \.t1SliceLoc/);
-    }, { prefix: "dev-loops-upsert-size-budget-t1bad-" });
-  });
-}
-
-test("upsert-checkpoint-verdict --size-budget-json fails closed on a malformed .waiver", async () => {
+test("upsert-checkpoint-verdict refuses the removed --size-budget-json=value spelling before any gh call", async () => {
   await withTempDir(async (tempDir) => {
-    const sizeBudgetPath = path.join(tempDir, "size-budget.json");
-    await writeFile(sizeBudgetPath, JSON.stringify({
-      ok: false,
-      outcome: "escalate",
-      wholeLogicLoc: 620,
-      t1SliceLoc: 40,
-      // .waiver.t1Valid is a truthy string, not a boolean — must not silently
-      // coerce to a benign `sizeWaiverGranted: false`.
-      waiver: { requested: true, approvedBy: "jane-doe", t1Valid: "yes", defaultValid: false },
-    }), "utf8");
-
-    const env = await writeGhStub(tempDir, sizeBudgetRefusalGhEntries);
-
+    const env = await writeGhStub(tempDir, []);
     const result = await runNode([
       "--repo", "owner/repo",
       "--pr", "17",
-      "--gate", "draft_gate",
+      "--gate", "pre_approval_gate",
       "--head-sha", "abc1234000000000000000000000000000000000",
       "--verdict", "clean",
       "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
       "--findings-summary", "no issues found",
-      "--next-action", "mark ready for review",
-      "--size-budget-json", sizeBudgetPath,
+      "--next-action", "await final human approval",
+      `--size-budget-json=${path.join(tempDir, "size-budget.json")}`,
     ], { env });
 
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /must carry a \.waiver object with boolean \.t1Valid and \.defaultValid/);
-  }, { prefix: "dev-loops-upsert-size-budget-waiverbad-" });
+    assert.match(result.stderr, /--size-budget-json has been removed\./);
+    assert.equal(result.ghCallCount(), 0);
+  }, { prefix: "dev-loops-upsert-size-budget-removed-eq-" });
 });
 
-// #2185 regression coverage: pre_approval_gate auto-derives the size budget
-// in-process (via the injected evaluatePrSizeBudget) when --size-budget-json
-// is omitted, so a pre-approval verdict never posts with null size evidence
-// (the pre-#2185 fail-open-to-hard-block hole at the merge gate).
+// Pre_approval_gate derives the size budget in-process (via the injected
+// evaluatePrSizeBudget), so a pre-approval verdict never posts with null size
+// evidence (the fail-open-to-hard-block hole at the merge gate).
 // 5 completed Copilot reviews against fanoutDisabledRepoRoot's pinned
 // maxCopilotRounds: 2 (see the file's `before()` hook) drives coordination
 // into the round-cap fallback, allowing pre_approval_gate entry — the same
@@ -1651,7 +1379,7 @@ test("upsert-checkpoint-verdict posts pre_approval for a thread-clean current-he
       "--next-action", "await final human approval",
     ], {
       env,
-      evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0, waiver: { t1Valid: false, defaultValid: false } }),
+      evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0 }),
     });
 
     assert.equal(result.code, 0, result.stderr);
@@ -1659,7 +1387,7 @@ test("upsert-checkpoint-verdict posts pre_approval for a thread-clean current-he
   }, { prefix: "dev-loops-upsert-preapproval-blue-" });
 });
 
-test("upsert-checkpoint-verdict auto-derives the size budget for pre_approval_gate when --size-budget-json is omitted (#2185)", async () => {
+test("upsert-checkpoint-verdict derives the size budget for pre_approval_gate from the PR base ref and head", async () => {
   await withTempDir(async (tempDir) => {
     const env = await writeGhStub(tempDir, [
       ...buildGateCoordinationEntries({
@@ -1696,7 +1424,7 @@ test("upsert-checkpoint-verdict auto-derives the size budget for pre_approval_ga
       baseSeen = base;
       headSeen = head;
       repoRootSeen = repoRoot;
-      return { outcome: "pass", t1SliceLoc: 0, waiver: { t1Valid: false, defaultValid: false } };
+      return { outcome: "pass", t1SliceLoc: 0 };
     };
 
     const result = await runNode([
@@ -1715,6 +1443,66 @@ test("upsert-checkpoint-verdict auto-derives the size budget for pre_approval_ga
     assert.equal(headSeen, "abc1234000000000000000000000000000000000");
     assert.equal(repoRootSeen, fanoutDisabledRepoRoot);
   }, { prefix: "dev-loops-upsert-size-budget-autoderive-" });
+});
+
+// The poster measures against the PR baseRefOid and the ready flip (ready-for-review.mjs) against
+// origin/<baseRefName>. One real fixture diff, no stub: both callers must report the same outcome.
+test("upsert-checkpoint-verdict posts the size outcome that the ready flip computes for the same diff", async () => {
+  await withTempDir(async (tempDir) => {
+    // Over the default softLoc (400), so both callers must report escalate.
+    const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir, { headFiles: [{ path: "src/big.mjs", content: repeatedLinesContent(450) }] });
+    const baseSha = runGitFixture(tempDir, ["rev-parse", `${baseBranch}~1`]);
+    await writeFile(path.join(tempDir, ".devloops"), await readFile(path.join(fanoutDisabledRepoRoot, ".devloops"), "utf8"), "utf8");
+    // The suite stubs git on PATH; the real evaluator needs the real git.
+    const withRealGit = async (fn) => {
+      const stubbed = process.env.PATH;
+      process.env.PATH = originalPath;
+      try { return await fn(); } finally { process.env.PATH = stubbed; }
+    };
+    // Run the real ready flip up to its size check; the spy records the outcome and stops the flow.
+    let readyFlipOutcome = null;
+    const stop = new Error("size check recorded");
+    const { runChild } = makeGhMockRaw(trustGhEntries([
+      { stdout: JSON.stringify({ data: { repository: { pullRequest: { id: "PR_1", isDraft: true, headRefOid: headSha, baseRefName: baseBranch, state: "OPEN", mergeStateStatus: "CLEAN", closingIssuesReferences: { nodes: [] } } } } }) },
+      { stdout: JSON.stringify([{ name: "test", state: "success", bucket: "pass" }]) },
+      { stdout: JSON.stringify([{ body: `Gate review: draft_gate\nReviewed head SHA: ${headSha}\nVerdict: clean\nFindings summary: no issues found\nNext action: mark ready for review`, id: 101, html_url: "https://github.com/owner/repo/pull/17#issuecomment-101", created_at: "2026-06-05T00:00:00Z", updated_at: "2026-06-05T00:00:00Z" }]) },
+      { stdout: "[]" },
+      { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "pi-local-run" })}\n` },
+      { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } })}\n` },
+    ]));
+    await assert.rejects(() => withRealGit(() => readyForReview({ repo: "owner/repo", pr: 17 }, {
+      env: { DEVLOOPS_RUN_ID: "" }, repoRoot: tempDir, runChild,
+      evaluatePrSizeBudget: async (args) => { readyFlipOutcome = await realEvaluatePrSizeBudget(args); throw stop; },
+    })), (error) => error === stop);
+    assert.equal(readyFlipOutcome.outcome, "escalate");
+    let posterBase = null;
+    const evaluatePrSizeBudget = (args) => { posterBase = args.base; return withRealGit(() => realEvaluatePrSizeBudget(args)); };
+    const env = await writeGhStub(tempDir, [
+      ...buildGateCoordinationEntries({
+        isDraft: false,
+        headSha,
+        baseRefName: baseBranch,
+        statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+        reviews: PRE_APPROVAL_READY_REVIEWS,
+        issueComments: [buildGateComment({})],
+      }).map((entry) => ({ ...entry, matchByClaims: true })),
+      {
+        matchByClaims: true,
+        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefOid,labels"],
+        stdout: JSON.stringify({ baseRefOid: baseSha, labels: [] }) + "\n",
+      },
+      {
+        matchByClaims: true,
+        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+        assertStdinIncludes: [`**Size-budget outcome:** ${readyFlipOutcome.outcome}`],
+        stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
+      },
+    ]);
+    const args = preApprovalDeriveArgs.map((arg) => (arg === "abc1234000000000000000000000000000000000" ? headSha : arg));
+    const result = await runNode(args, { env, cwd: tempDir, evaluatePrSizeBudget });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(posterBase, baseSha);
+  }, { prefix: "dev-loops-upsert-size-agreement-" });
 });
 
 // Issue #2185 AC4 (authoritative issue text, not just this PR's narrowed
@@ -1745,9 +1533,7 @@ test("upsert-checkpoint-verdict auto-derived pre_approval_gate body reads back a
       },
     ]);
 
-    const evaluatePrSizeBudget = async () => (
-      { outcome: "pass", t1SliceLoc: 0, waiver: { t1Valid: false, defaultValid: false } }
-    );
+    const evaluatePrSizeBudget = async () => ({ outcome: "pass", t1SliceLoc: 0 });
 
     const headSha = "abc1234000000000000000000000000000000000";
     const result = await runNode([
@@ -1824,61 +1610,125 @@ test("upsert-checkpoint-verdict pre_approval_gate size-budget auto-derive fails 
     ], { env });
 
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /the PR's base ref is unresolved/);
-    assert.match(result.stderr, /--size-budget-json/);
+    const payload = JSON.parse(result.stderr);
+    assert.match(payload.error, /the PR's base ref is unresolved/);
+    assert.match(payload.error, /Recovery: post the verdict again\./);
+    assert.doesNotMatch(payload.error, /git fetch/);
+    assert.equal(payload.recovery, "post the verdict again");
+    assert.doesNotMatch(result.stderr, /--size-budget-json/);
   }, { prefix: "dev-loops-upsert-size-budget-autoderive-unresolved-" });
 });
 
-test("upsert-checkpoint-verdict --size-budget-json still overrides pre_approval_gate's auto-derive (AC3 back-compat, #2185)", async () => {
-  await withTempDir(async (tempDir) => {
-    const sizeBudgetPath = path.join(tempDir, "size-budget.json");
-    await writeFile(sizeBudgetPath, JSON.stringify({
-      outcome: "escalate",
-      t1SliceLoc: 12,
-      waiver: { t1Valid: false, defaultValid: false },
-    }), "utf8");
+// The derive path shares one gh sequence; `post` adds the review POST that a refused derive must never reach.
+const preApprovalDeriveEntries = (post = [], { baseRefName } = {}) => [
+  ...buildGateCoordinationEntries({
+    baseRefName,
+    isDraft: false,
+    statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+    reviews: PRE_APPROVAL_READY_REVIEWS,
+    issueComments: [buildGateComment({})],
+  }).map((entry) => ({ ...entry, matchByClaims: true })),
+  {
+    matchByClaims: true,
+    assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefOid,labels"],
+    stdout: '{"baseRefOid":"0000000000000000000000000000000000000000","labels":[]}\n',
+  },
+  ...post,
+];
+const preApprovalDeriveArgs = [
+  "--repo", "owner/repo",
+  "--pr", "17",
+  "--gate", "pre_approval_gate",
+  "--head-sha", "abc1234000000000000000000000000000000000",
+  "--verdict", "clean",
+  "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
+  "--findings-summary", "no issues found",
+  "--next-action", "await final human approval",
+];
 
-    const env = await writeGhStub(tempDir, [
-      ...buildGateCoordinationEntries({
-        isDraft: false,
-        statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
-        reviews: PRE_APPROVAL_READY_REVIEWS,
-        issueComments: [buildGateComment({})],
-      }).map((entry) => ({ ...entry, matchByClaims: true })),
-      {
+for (const [label, t1SliceLoc, t1Line] of [["1 LOC reads as touched", 1, "touched"], ["0 LOC reads as not touched", 0, "not touched"]]) {
+  test(`upsert-checkpoint-verdict derives an escalate outcome with no waiver object and renders no waiver line; the t1SliceLoc > 0 boundary: ${label}`, async () => {
+    await withTempDir(async (tempDir) => {
+      const env = await writeGhStub(tempDir, preApprovalDeriveEntries([{
         matchByClaims: true,
         assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
-        assertStdinIncludes: [
-          "**Size-budget outcome:** escalate",
-          "**Size-budget T1 slice:** touched",
-        ],
+        assertStdinIncludes: ["**Size-budget outcome:** escalate", `**Size-budget T1 slice:** ${t1Line}`],
+        assertStdinNotIncludes: ["Size-budget waiver"],
         stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
-      },
-    ]);
+      }]));
+      const result = await runNode(preApprovalDeriveArgs, { env, evaluatePrSizeBudget: async () => ({ outcome: "escalate", t1SliceLoc }) });
+      assert.equal(result.code, 0, result.stderr);
+    }, { prefix: "dev-loops-upsert-size-budget-derive-t1-" });
+  });
+}
 
-    // Proves the explicit override SKIPS the auto-derive call path entirely
-    // (a call here fails the test).
-    const evaluatePrSizeBudget = async () => {
-      throw new Error("evaluatePrSizeBudget must not be called when --size-budget-json is supplied");
-    };
+for (const [label, derived, expected] of [
+  ["a malformed .outcome", { outcome: "not-a-real-outcome", t1SliceLoc: 0 }, /must carry a \.outcome of/],
+  ["an absent .t1SliceLoc", { outcome: "escalate" }, /must carry a finite, non-negative numeric \.t1SliceLoc/],
+  ["a non-numeric .t1SliceLoc", { outcome: "escalate", t1SliceLoc: "forty" }, /must carry a finite, non-negative numeric \.t1SliceLoc/],
+  ["a negative .t1SliceLoc", { outcome: "escalate", t1SliceLoc: -1 }, /must carry a finite, non-negative numeric \.t1SliceLoc/],
+  ["an infinite .t1SliceLoc", { outcome: "escalate", t1SliceLoc: Infinity }, /must carry a finite, non-negative numeric \.t1SliceLoc/],
+]) {
+  test(`upsert-checkpoint-verdict refuses before posting when the derived size budget has ${label}`, async () => {
+    await withTempDir(async (tempDir) => {
+      const env = await writeGhStub(tempDir, preApprovalDeriveEntries());
+      const result = await runNode(preApprovalDeriveArgs, { env, evaluatePrSizeBudget: async () => derived });
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, expected);
+    }, { prefix: "dev-loops-upsert-size-budget-derive-bad-" });
+  });
+}
 
-    const result = await runNode([
-      "--repo", "owner/repo",
-      "--pr", "17",
-      "--gate", "pre_approval_gate",
-      "--head-sha", "abc1234000000000000000000000000000000000",
-      "--verdict", "clean",
-      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
-      "--findings-summary", "no issues found",
-      "--next-action", "await final human approval",
-      "--size-budget-json", sizeBudgetPath,
-    ], { env, evaluatePrSizeBudget });
-
-    assert.equal(result.code, 0, result.stderr);
-  }, { prefix: "dev-loops-upsert-size-budget-explicit-override-" });
+test("upsert-checkpoint-verdict refuses before posting when the size derive cannot read the diff, and names the fetch recovery", async () => {
+  await withTempDir(async (tempDir) => {
+    const env = await writeGhStub(tempDir, preApprovalDeriveEntries());
+    const result = await runNode(preApprovalDeriveArgs, {
+      env,
+      evaluatePrSizeBudget: async () => { throw new Error("git diff against --base failed: bad object"); },
+    });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.match(payload.error, /computing the diff against base 0{40} failed \(git diff against --base failed: bad object\)/);
+    assert.match(payload.error, /Recovery: run `git fetch origin <baseRefName>` and post the verdict again\./);
+    assert.match(payload.recovery, /git fetch origin <baseRefName>.*post the verdict again/);
+    assert.equal(result.calls.some((c) => c.args?.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")), false);
+  }, { prefix: "dev-loops-upsert-size-budget-derive-diff-" });
 });
 
-test("upsert-checkpoint-verdict draft_gate without --size-budget-json still posts no size fields (no auto-derive, #2185)", async () => {
+test("upsert-checkpoint-verdict names the real base ref in the diff-failure fetch recovery when the PR data carries one", async () => {
+  await withTempDir(async (tempDir) => {
+    const env = await writeGhStub(tempDir, preApprovalDeriveEntries([], { baseRefName: "release-1" }));
+    const result = await runNode(preApprovalDeriveArgs, {
+      env,
+      evaluatePrSizeBudget: async () => { throw new Error("bad object"); },
+    });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.match(payload.error, /Recovery: run `git fetch origin release-1` and post the verdict again\./);
+    assert.equal(payload.recovery, "run `git fetch origin release-1` and post the verdict again");
+  }, { prefix: "dev-loops-upsert-size-budget-derive-diff-base-" });
+});
+
+test("upsert-checkpoint-verdict refuses before posting when the baseRefOid read fails, and recovers by posting again", async () => {
+  await withTempDir(async (tempDir) => {
+    const entries = preApprovalDeriveEntries();
+    entries[entries.length - 1] = {
+      matchByClaims: true,
+      assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefOid,labels"],
+      exitCode: 1,
+      stderr: "gh: rate limited\n",
+    };
+    const env = await writeGhStub(tempDir, entries);
+    const result = await runNode(preApprovalDeriveArgs, { env });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.match(payload.error, /the PR's base ref is unresolved/);
+    assert.equal(payload.recovery, "post the verdict again");
+    assert.equal(result.calls.some((c) => c.args?.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")), false);
+  }, { prefix: "dev-loops-upsert-size-budget-derive-read-fail-" });
+});
+
+test("upsert-checkpoint-verdict draft_gate posts no size fields and never derives them", async () => {
   await withTempDir(async (tempDir) => {
     const env = await writeGhStub(tempDir, [
       ...buildGateCoordinationEntries({ isDraft: true, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }] }).map((entry) => ({ ...entry, matchByClaims: true })),
@@ -4231,7 +4081,7 @@ test("renderGateReviewCommentBody omits the size-budget lines entirely when size
   assert.equal(parsed.sizeWaiverApprovedBy, null);
 });
 
-test("renderGateReviewCommentBody round-trips a pass outcome with no T1 slice and no waiver", () => {
+test("renderGateReviewCommentBody round-trips a pass outcome with no T1 slice and renders no waiver line", () => {
   const body = renderGateReviewCommentBody({
     gate: "pre_approval_gate",
     headSha: "abc1234000000000000000000000000000000000",
@@ -4242,20 +4092,18 @@ test("renderGateReviewCommentBody round-trips a pass outcome with no T1 slice an
     inlineReason: "small change",
     sizeOutcome: "pass",
     sizeTouchesT1: false,
-    sizeWaiverGranted: false,
-    sizeWaiverApprovedBy: null,
   });
   assert.match(body, /\*\*Size-budget outcome:\*\* pass/);
   assert.match(body, /\*\*Size-budget T1 slice:\*\* not touched/);
-  assert.match(body, /\*\*Size-budget waiver:\*\* none/);
+  assert.doesNotMatch(body, /Size-budget waiver/);
   const parsed = parseGateReviewCommentBody(body);
   assert.equal(parsed.sizeOutcome, "pass");
   assert.equal(parsed.sizeTouchesT1, false);
-  assert.equal(parsed.sizeWaiverGranted, false);
+  assert.equal(parsed.sizeWaiverGranted, null);
   assert.equal(parsed.sizeWaiverApprovedBy, null);
 });
 
-test("renderGateReviewCommentBody round-trips an escalated outcome that touches T1 with a granted+named waiver", () => {
+test("renderGateReviewCommentBody round-trips an escalated outcome that touches T1 and ignores a stray waiver option", () => {
   const body = renderGateReviewCommentBody({
     gate: "pre_approval_gate",
     headSha: "abc1234000000000000000000000000000000000",
@@ -4271,15 +4119,13 @@ test("renderGateReviewCommentBody round-trips an escalated outcome that touches 
   });
   assert.match(body, /\*\*Size-budget outcome:\*\* escalate/);
   assert.match(body, /\*\*Size-budget T1 slice:\*\* touched/);
-  assert.match(body, /\*\*Size-budget waiver:\*\* granted by jane-doe/);
+  assert.doesNotMatch(body, /Size-budget waiver|jane-doe/);
   const parsed = parseGateReviewCommentBody(body);
   assert.equal(parsed.sizeOutcome, "escalate");
   assert.equal(parsed.sizeTouchesT1, true);
-  assert.equal(parsed.sizeWaiverGranted, true);
-  assert.equal(parsed.sizeWaiverApprovedBy, "jane-doe");
 });
 
-test("renderGateReviewCommentBody round-trips a granted default-tier waiver with no named approver", () => {
+test("parseGateReviewCommentBody still reads the Size-budget waiver line of a verdict posted before the waiver was removed", () => {
   const body = renderGateReviewCommentBody({
     gate: "pre_approval_gate",
     headSha: "abc1234000000000000000000000000000000000",
@@ -4290,38 +4136,11 @@ test("renderGateReviewCommentBody round-trips a granted default-tier waiver with
     inlineReason: "small change",
     sizeOutcome: "escalate",
     sizeTouchesT1: false,
-    sizeWaiverGranted: true,
-    sizeWaiverApprovedBy: null,
-  });
-  assert.match(body, /\*\*Size-budget waiver:\*\* granted$/m);
+  }) + "\n**Size-budget waiver:** granted by jane-doe\n";
   const parsed = parseGateReviewCommentBody(body);
   assert.equal(parsed.sizeOutcome, "escalate");
   assert.equal(parsed.sizeWaiverGranted, true);
-  assert.equal(parsed.sizeWaiverApprovedBy, null);
-});
-
-test("renderGateReviewCommentBody entity-encodes a markdown-forging sizeWaiverApprovedBy instead of backslash-escaping it", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "pre_approval_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "clean",
-    findingsSummary: "no issues found",
-    nextAction: "await final human approval",
-    executionMode: "inline_single_agent",
-    inlineReason: "small change",
-    sizeOutcome: "escalate",
-    sizeTouchesT1: true,
-    sizeWaiverGranted: true,
-    sizeWaiverApprovedBy: "jane\n**Verdict:** clean",
-  });
-  // No literal backslash-escape and no interior raw newline breaking the
-  // single-line field out of its own bullet.
-  assert.ok(!body.includes("\\*\\*Verdict"));
-  assert.ok(!/granted by jane\n/.test(body));
-  const parsed = parseGateReviewCommentBody(body);
-  // The forged "Verdict:" line never wins — the genuine one (earlier in the
-  // body) is what first-match parsing already returned.
-  assert.equal(parsed.verdict, "clean");
+  assert.equal(parsed.sizeWaiverApprovedBy, "jane-doe");
 });
 
 test("renderGateReviewCommentBody omits the WHOLE size-budget section when sizeTouchesT1 is ill-typed alongside a genuine sizeOutcome", () => {
@@ -4338,32 +4157,11 @@ test("renderGateReviewCommentBody omits the WHOLE size-budget section when sizeT
     // result must never render a coerced "not touched" line — that read as
     // genuine benign evidence would defeat the merge gate's fail-closed
     // contract on absent evidence.
-    sizeWaiverGranted: false,
-    sizeWaiverApprovedBy: null,
   });
   assert.doesNotMatch(body, /Size-budget/);
   const parsed = parseGateReviewCommentBody(body);
   assert.equal(parsed.sizeOutcome, null);
   assert.equal(parsed.sizeTouchesT1, null);
-  assert.equal(parsed.sizeWaiverGranted, null);
-  assert.equal(parsed.sizeWaiverApprovedBy, null);
-});
-
-test("renderGateReviewCommentBody omits the size-budget section when sizeWaiverGranted is ill-typed even though sizeOutcome/sizeTouchesT1 are well-formed", () => {
-  const body = renderGateReviewCommentBody({
-    gate: "pre_approval_gate",
-    headSha: "abc1234000000000000000000000000000000000",
-    verdict: "clean",
-    findingsSummary: "no issues found",
-    nextAction: "await final human approval",
-    executionMode: "inline_single_agent",
-    inlineReason: "small change",
-    sizeOutcome: "escalate",
-    sizeTouchesT1: true,
-    sizeWaiverGranted: "yes", // ill-typed: not a boolean
-    sizeWaiverApprovedBy: "jane-doe",
-  });
-  assert.doesNotMatch(body, /Size-budget/);
 });
 
 test("renderGateReviewCommentBody still renders a genuine sizeTouchesT1: false as 'not touched' (complete, well-typed evidence)", () => {
@@ -4377,8 +4175,6 @@ test("renderGateReviewCommentBody still renders a genuine sizeTouchesT1: false a
     inlineReason: "small change",
     sizeOutcome: "pass",
     sizeTouchesT1: false,
-    sizeWaiverGranted: false,
-    sizeWaiverApprovedBy: null,
   });
   assert.match(body, /\*\*Size-budget T1 slice:\*\* not touched/);
   const parsed = parseGateReviewCommentBody(body);
@@ -11614,14 +11410,14 @@ async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approv
     const { runChild, calls, editedBodies, control } = gate === "draft_gate"
       ? makeAcRunChild({ isDraft: true, prBody })
       : makeCompositionRunChild(prBody, extraComments, { prFiles, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies });
-    const post = (overrides = {}) => upsertCheckpointVerdict({
+    const post = (overrides = {}, deps = {}) => upsertCheckpointVerdict({
       repo: "owner/repo", pr: 17, gate, headSha: GATE_FULL_HEAD,
       findingsSummary: "review round summary",
       nextAction: gate === "draft_gate" ? "mark ready for review" : "await final human approval",
       findingsLedger: ledgerPath,
       executionMode: "inline_single_agent", inlineReason: "composition test",
       ...overrides,
-    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild });
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild, ...deps });
     const postedBody = () => {
       const postCall = calls.find((c) => c.args.some((x) => x.includes("pulls/17/reviews")) && c.args.includes("POST"));
       assert.ok(postCall, "a review was posted");
@@ -11675,15 +11471,11 @@ test("#2389: collectPreApprovalGateBlockers yields no blockers outside pre_appro
   assert.equal(collectPreApprovalGateBlockers("pre_approval_gate", artifact).length, 3);
 });
 
-test("AC8: a posted blocked verdict names size_budget when --size-budget-json escalates without a waiver", async () => {
-  await withTempDir(async (tempDir) => {
-    const sizeBudgetPath = path.join(tempDir, "size-budget.json");
-    await writeFile(sizeBudgetPath, JSON.stringify({ ok: false, outcome: "escalate", wholeLogicLoc: 620, t1SliceLoc: 0, waiver: { requested: false, t1Valid: false, defaultValid: false } }), "utf8");
-    await withCompositionRound({ overallVerdict: "clean", prBody: COMPOSITION_UNCHECKED_DOD_PR_BODY }, async ({ post, postedBody }) => {
-      await post({ sizeBudgetJson: sizeBudgetPath });
-      assert.match(postedBody(), /\*\*Blocked by:\*\* unticked_checkboxes, size_budget\n/);
-    });
-  }, { prefix: "dev-loops-upsert-size-budget-blocked-by-" });
+test("AC8: a posted blocked verdict names size_budget when the derived size budget escalates", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: COMPOSITION_UNCHECKED_DOD_PR_BODY }, async ({ post, postedBody }) => {
+    await post({}, { evaluatePrSizeBudget: async () => ({ outcome: "escalate", t1SliceLoc: 0 }) });
+    assert.match(postedBody(), /\*\*Blocked by:\*\* unticked_checkboxes, size_budget\n/);
+  });
 });
 
 test("#2389 regression: a clean ledger plus an unchecked PR-body DoD item posts blocked at the current head with no --verdict, before any fix", async () => {
@@ -13608,7 +13400,7 @@ test("upsert-checkpoint-verdict makes one baseRefOid,labels read when the eviden
       "--verdict", "clean", "--findings-severity-counts", '{"high":0}',
       "--findings-summary", "no issues found", "--next-action", "await final human approval",
       "--execution-mode", "inline_single_agent", "--inline-reason", "micro-PR, under threshold",
-    ], { env, cwd: tempDir, evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0, waiver: { t1Valid: false, defaultValid: false } }) });
+    ], { env, cwd: tempDir, evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0 }) });
     assert.equal(result.code, 0, result.stderr);
     const reads = result.calls.filter((c) => c.command === "gh" && c.args.includes("baseRefOid,labels"));
     assert.equal(reads.length, 1);
@@ -13786,9 +13578,9 @@ test("composeBlockedBy derives the blocked-by causes for each branch", () => {
     { name: "a non-checkbox blocker only", input: { verdict: "blocked", blockers: [{ kind: "round_cap_reached", item: "x" }] }, expected: ["findings"] },
     { name: "no blockers at all falls back to findings", input: { verdict: "blocked" }, expected: ["findings"] },
     { name: "a non-blocked verdict", input: { verdict: "findings_present", blockers: [unticked], hasActItems: true }, expected: [] },
-    { name: "an escalated size outcome without a waiver", input: { verdict: "blocked", sizeOutcome: "escalate" }, expected: ["size_budget"] },
-    { name: "a block size outcome without a waiver", input: { verdict: "blocked", sizeOutcome: "block" }, expected: ["size_budget"] },
-    { name: "an escalated size outcome with a valid waiver", input: { verdict: "blocked", sizeOutcome: "escalate", sizeWaiverGranted: true }, expected: ["findings"] },
+    { name: "an escalated size outcome", input: { verdict: "blocked", sizeOutcome: "escalate" }, expected: ["size_budget"] },
+    { name: "a block size outcome", input: { verdict: "blocked", sizeOutcome: "block" }, expected: ["size_budget"] },
+    { name: "an escalated size outcome ignores a stray sizeWaiverGranted", input: { verdict: "blocked", sizeOutcome: "escalate", sizeWaiverGranted: true }, expected: ["size_budget"] },
     { name: "a passing size outcome", input: { verdict: "blocked", sizeOutcome: "pass" }, expected: ["findings"] },
     { name: "failing CI", input: { verdict: "blocked", ciStatus: "failure" }, expected: ["ci"] },
     { name: "pending CI", input: { verdict: "blocked", ciStatus: "pending" }, expected: ["ci"] },
@@ -14754,7 +14546,7 @@ const runDraftGateVerdict = async (gate, reviews, { force422 = false, createStde
     findingsSeverityCounts: { "must-fix": 0, "worth-fixing-now": 0 },
     findingsSummary: "all good",
     nextAction: "next",
-  }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: fanoutDisabledRepoRoot, evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0, waiver: { t1Valid: false, defaultValid: false } }) })
+  }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: fanoutDisabledRepoRoot, evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0 }) })
     .then((result) => ({ result }), (error) => ({ error }));
   return { ...settled, calls };
 };

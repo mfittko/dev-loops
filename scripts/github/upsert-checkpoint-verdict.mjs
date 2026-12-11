@@ -221,11 +221,8 @@ function resolveReviewSubmitEvent(mode) {
 // Mirrors check-size-budget.mjs's computeSizeBudget outcome enum exactly —
 // this file never recomputes the outcome, only validates/renders it.
 const SIZE_BUDGET_OUTCOMES = new Set(["pass", "escalate", "block"]);
-// Shared validate+derive for computeSizeBudget's output shape
-// (`{ outcome, t1SliceLoc, waiver: { t1Valid, defaultValid, approvedBy } }`) —
-// the ONE code path both the explicit --size-budget-json override and the
-// pre_approval_gate auto-derive path (evaluatePrSizeBudget) run
-// through, so neither can drift from the other's fail-closed checks.
+// Validate+derive for computeSizeBudget's output shape (`{ outcome, t1SliceLoc }`)
+// on the pre_approval_gate auto-derive path (evaluatePrSizeBudget).
 // `sourceLabel` names the origin in every thrown message.
 function applySizeBudgetFields(options, sizeBudget, sourceLabel) {
   if (!SIZE_BUDGET_OUTCOMES.has(sizeBudget?.outcome)) {
@@ -241,30 +238,16 @@ function applySizeBudgetFields(options, sizeBudget, sourceLabel) {
   if (typeof t1SliceLoc !== "number" || !Number.isFinite(t1SliceLoc) || t1SliceLoc < 0) {
     throw parseError(`${sourceLabel} must carry a finite, non-negative numeric .t1SliceLoc`);
   }
-  // Same fail-closed treatment for the waiver fields this CLI derives: a
-  // partially-readable/malformed .waiver must abort rather than fold into
-  // a benign `sizeWaiverGranted: false` ("no waiver"). check-size-budget.mjs
-  // always emits a `.waiver` object with boolean `.t1Valid`/`.defaultValid`
-  // (see computeSizeBudget), so a genuine producer's output always passes
-  // this check; only a truncated/hand-edited/malformed JSON trips it.
-  const waiver = sizeBudget.waiver;
-  if (waiver === null || typeof waiver !== "object" || typeof waiver.t1Valid !== "boolean" || typeof waiver.defaultValid !== "boolean") {
-    throw parseError(`${sourceLabel} must carry a .waiver object with boolean .t1Valid and .defaultValid`);
-  }
   options.sizeOutcome = sizeBudget.outcome;
   options.sizeTouchesT1 = t1SliceLoc > 0;
-  const waiverGranted = waiver.t1Valid === true || waiver.defaultValid === true;
-  options.sizeWaiverGranted = waiverGranted;
-  options.sizeWaiverApprovedBy = waiverGranted && typeof waiver.approvedBy === "string" && waiver.approvedBy.trim().length > 0
-    ? waiver.approvedBy.trim()
-    : null;
 }
 const DEFAULT_EXECUTION_MODE = "inline_single_agent";
 const MAX_GATE_COMMENT_TEXT_LENGTH = 2000;
 const MAX_GATE_COMMENT_EXCERPT_LENGTH = 120;
-const REMOVED_FLAGS = new Set([
-  "--force",
-  "--force-reason",
+const REMOVED_FLAGS = new Map([
+  ["--force", "Force bypass requires separate operator authorization. Omit the flag."],
+  ["--force-reason", "Force bypass requires separate operator authorization. Omit the flag."],
+  ["--size-budget-json", "The poster derives the size evidence from the PR diff. Omit the flag."],
 ]);
 // GATE-EXEC-BASE-REFRESH proof that only the base moved: every same-head pre_approval_gate round's write-gate-context refuses at a stale base, so a base_current context for this gate and head proves the head held the base when that context was written.
 // Only the reviewed worktree (the first checkout) counts: a context in another checkout belongs to an earlier same-head round (as in readReviewedBodySha256).
@@ -630,31 +613,23 @@ Optional:
                                             body-filed finding text (the
                                             no-ids-in-comments guard refuses any
                                             other bare #<digits>).
-  --size-budget-json <path>                 EXPLICIT OVERRIDE: path to
-                                            check-size-budget.mjs's (or
-                                            evaluatePrSizeBudget's) JSON
-                                            output — used verbatim, never
-                                            recomputed here. Records the PR's
-                                            size-budget outcome, whether any T1 file
-                                            is in the diff (t1SliceLoc > 0), and
-                                            waiver state on the posted verdict
-                                            (**Size-budget outcome/T1 slice/waiver**
-                                            lines). For --gate pre_approval_gate,
-                                            omitting this flag no longer omits
-                                            those lines: the size budget is
-                                            auto-derived in-process via the same
-                                            evaluatePrSizeBudget against the PR's
-                                            base ref. --gate draft_gate/review never
-                                            auto-derive and still render no size
-                                            evidence when the flag is omitted, which
-                                            the size-budget merge gate
+  (size evidence)                           For --gate pre_approval_gate the poster
+                                            derives the PR's size budget in-process
+                                            via evaluatePrSizeBudget against the
+                                            PR's base ref and records the outcome
+                                            and whether any T1 file is in the diff
+                                            (t1SliceLoc > 0) as the
+                                            **Size-budget outcome/T1 slice** lines.
+                                            --size-budget-json is removed. When the
+                                            diff cannot be read, the poster refuses
+                                            before publishing; run
+                                            \`git fetch origin <baseRefName>\` and
+                                            post again. When the PR base ref cannot
+                                            be read, post again. --gate draft_gate/review
+                                            render no size evidence, which the
+                                            size-budget merge gate
                                             (@dev-loops/core/loop/size-budget-merge-gate)
                                             fails closed on, never as a silent pass.
-                                            A pre_approval_gate call whose base ref
-                                            cannot be resolved fails closed with an
-                                            actionable error rather than posting
-                                            null size evidence; pass this flag
-                                            explicitly to bypass auto-derive.
   --judge-spec-source <issue|pr_body|pr_scope|none|unavailable>
                                             SCOPED TO --gate review ONLY. Records which spec the
                                             judge used (or why it did not run) as one
@@ -731,10 +706,8 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const parseError = buildParseError(USAGE);
-function rejectRemovedFlag(token) {
-  throw parseError(
-    `${token} has been removed. Force bypass requires separate operator authorization. Omit the flag.`,
-  );
+function rejectRemovedFlag(token, recovery) {
+  throw parseError(`${token} has been removed. ${recovery}`);
 }
 const normalizeGateName = normalizeGateShared;
 const normalizeVerdict = normalizeVerdictShared;
@@ -994,7 +967,6 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       "inline-reason": { type: "string" },
       "allowed-refs": { type: "string" },
       lightweight: { type: "boolean" },
-      "size-budget-json": { type: "string" },
       submit: { type: "string" },
       "new-round": { type: "boolean" },
       auto: { type: "boolean" },
@@ -1031,7 +1003,6 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     inlineReason: undefined,
     allowedRefs: [],
     lightweight: false,
-    sizeBudgetJson: undefined,
     submit: undefined,
     newRound: false,
     auto: false,
@@ -1057,7 +1028,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       return options;
     }
     if (REMOVED_FLAGS.has(token.rawName)) {
-      rejectRemovedFlag(token.rawName);
+      rejectRemovedFlag(token.rawName, REMOVED_FLAGS.get(token.rawName));
     }
     if (token.name === "repo") {
       options.repo = requireTokenValue(token, parseError).trim();
@@ -1179,14 +1150,6 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     }
     if (token.name === "allowed-refs") {
       options.allowedRefs = parseAllowedRefsCsv(requireTokenValue(token, parseError), "--allowed-refs", parseError);
-      continue;
-    }
-    if (token.name === "size-budget-json") {
-      const rawPath = requireTokenValue(token, parseError).trim();
-      if (rawPath.length === 0) {
-        throw parseError("--size-budget-json must be a non-empty path");
-      }
-      options.sizeBudgetJson = rawPath;
       continue;
     }
     if (token.name === "submit") {
@@ -1909,37 +1872,27 @@ function renderExecutionModeLine(executionMode, inlineReason) {
 // — a caller that never ran the size-budget check keeps the exact body shape
 // it has always had). Each field is its own line, matching the existing
 // one-field-per-line convention, so parseGateReviewCommentFields's per-line
-// label matching (copilot-helpers.mjs) round-trips them. `sizeWaiverApprovedBy`
-// is free text, routed through sanitizeInline so a crafted approver name can
-// never forge a markdown delimiter or a second field label.
+// label matching (copilot-helpers.mjs) round-trips them. The parser still reads
+// a `**Size-budget waiver:**` line on an old verdict; this renderer never writes one.
 //
 // All-or-nothing: `sizeOutcome` alone is not enough. A caller that leaves
-// `sizeTouchesT1`/`sizeWaiverGranted` missing or ill-typed gets NOTHING
-// rendered — never a coerced "not touched"/"none" line, which would read back
+// `sizeTouchesT1` missing or ill-typed gets NOTHING
+// rendered — never a coerced "not touched" line, which would read back
 // downstream as genuine benign evidence and defeat
 // resolveSizeBudgetHumanApprovalRequired's (size-budget-merge-gate.mjs)
 // fail-closed-on-absent-evidence contract. An omitted section round-trips as
 // absent (null), which that resolver already treats as "human approval
 // required".
-function renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy }) {
+function renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1 }) {
   if (typeof sizeOutcome !== "string" || sizeOutcome.length === 0) {
     return [];
   }
-  if (typeof sizeTouchesT1 !== "boolean" || typeof sizeWaiverGranted !== "boolean") {
+  if (typeof sizeTouchesT1 !== "boolean") {
     return [];
   }
-  if (sizeWaiverApprovedBy !== null && sizeWaiverApprovedBy !== undefined && typeof sizeWaiverApprovedBy !== "string") {
-    return [];
-  }
-  const waiverLine = sizeWaiverGranted === true
-    ? (typeof sizeWaiverApprovedBy === "string" && sizeWaiverApprovedBy.trim().length > 0
-      ? `granted by ${sanitizeInline(sizeWaiverApprovedBy)}`
-      : "granted")
-    : "none";
   return [
     `**Size-budget outcome:** ${sizeOutcome}`,
     `**Size-budget T1 slice:** ${sizeTouchesT1 === true ? "touched" : "not touched"}`,
-    `**Size-budget waiver:** ${waiverLine}`,
   ];
 }
 const JUDGE_SPEC_SOURCES = ["issue", "pr_body", "pr_scope", "none", "unavailable"];
@@ -1983,7 +1936,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // `nonLocatableFindings` also drives an invisible fingerprint+disposition
 // marker per finding, load-bearing for GATE-EXEC-FINDING-THREADS's
 // cross-round suppression/deferral tracking.
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -2009,7 +1962,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     ...(verdict === "blocked" && Array.isArray(blockedBy) && blockedBy.length > 0 ? [`**Blocked by:** ${blockedBy.join(", ")}`] : []),
     ...(judgeSpecSource ? [judgeSpecSource === "unavailable" ? JUDGE_UNAVAILABLE_LINES[judgeUnavailableReason] : JUDGE_SPEC_LINES[judgeSpecSource]] : []),
     ...(judgeSkippedNoFindings && !judgeSpecSource ? ["**Judge:** skipped, the round has no findings to dispose"] : []),
-    ...renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy }),
+    ...renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1 }),
     // Rendered only for a validated body-only converged draft_gate post.
     ...(gate === "draft_gate" && verdict === "clean" && converged ? [`**Converged:** fixer \`${converged.fixerCommit}\` delta \`${converged.deltaDigest}\``] : []),
   );
@@ -2175,8 +2128,6 @@ export function summarizeExistingComment({ strict, marker, headSha }) {
       inlineReason: markerSameHead.inlineReason ?? null,
       sizeOutcome: markerSameHead.sizeOutcome ?? null,
       sizeTouchesT1: markerSameHead.sizeTouchesT1 ?? null,
-      sizeWaiverGranted: markerSameHead.sizeWaiverGranted ?? null,
-      sizeWaiverApprovedBy: markerSameHead.sizeWaiverApprovedBy ?? null,
       contractComplete: markerSameHead.contractComplete === true,
     };
   }
@@ -2193,8 +2144,6 @@ export function summarizeExistingComment({ strict, marker, headSha }) {
       inlineReason: strictSameHead.inlineReason ?? markerSameHead?.inlineReason ?? null,
       sizeOutcome: strictSameHead.sizeOutcome ?? markerSameHead?.sizeOutcome ?? null,
       sizeTouchesT1: strictSameHead.sizeTouchesT1 ?? markerSameHead?.sizeTouchesT1 ?? null,
-      sizeWaiverGranted: strictSameHead.sizeWaiverGranted ?? markerSameHead?.sizeWaiverGranted ?? null,
-      sizeWaiverApprovedBy: strictSameHead.sizeWaiverApprovedBy ?? markerSameHead?.sizeWaiverApprovedBy ?? null,
       contractComplete: true,
     };
   }
@@ -2211,8 +2160,6 @@ export function summarizeExistingComment({ strict, marker, headSha }) {
       inlineReason: markerSameHead.inlineReason ?? null,
       sizeOutcome: markerSameHead.sizeOutcome ?? null,
       sizeTouchesT1: markerSameHead.sizeTouchesT1 ?? null,
-      sizeWaiverGranted: markerSameHead.sizeWaiverGranted ?? null,
-      sizeWaiverApprovedBy: markerSameHead.sizeWaiverApprovedBy ?? null,
       contractComplete: markerSameHead.contractComplete === true,
     };
   }
@@ -2854,10 +2801,10 @@ export function composeCheckpointVerdict({ reviewVerdict, blockers = [] }) {
 
 // GATE-COMMENT-BLOCKED-BY: the causes of a composed `blocked` verdict. The blockers prove unticked boxes, `sizeOutcome` and `ciStatus` prove the size-budget and
 // CI causes, and a blocked round with any other blocker or an open act item names `findings`. A blocked round with no other cause names `findings` as well.
-export function composeBlockedBy({ verdict, blockers = [], hasActItems = false, sizeOutcome = null, sizeWaiverGranted = false, ciStatus = null }) {
+export function composeBlockedBy({ verdict, blockers = [], hasActItems = false, sizeOutcome = null, ciStatus = null }) {
   if (verdict !== "blocked") return [];
   const unticked = blockers.some((b) => PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind));
-  const size = ["escalate", "block"].includes(sizeOutcome) && sizeWaiverGranted !== true;
+  const size = ["escalate", "block"].includes(sizeOutcome);
   const ci = ["failure", "pending"].includes(ciStatus);
   const findings = hasActItems || blockers.some((b) => !PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind)) || !(unticked || size || ci);
   return [...(findings ? ["findings"] : []), ...(unticked ? ["unticked_checkboxes"] : []), ...(size ? ["size_budget"] : []), ...(ci ? ["ci"] : [])];
@@ -3870,7 +3817,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     // else: a matching explicit --verdict is accepted unchanged.
     if (composedVerdict !== ledgerVerdict) {
       // The size fields resolve later in this call, so `recomposeBlockedBy` runs the same composition again once they are set (AC8).
-      const recomposeBlockedBy = () => composeBlockedBy({ verdict: composedVerdict, blockers: gateBlockers, hasActItems: guardedRoundActs.length > 0, sizeOutcome: options.sizeOutcome, sizeWaiverGranted: options.sizeWaiverGranted, ciStatus: coordinationContext?.snapshot?.ciStatus });
+      const recomposeBlockedBy = () => composeBlockedBy({ verdict: composedVerdict, blockers: gateBlockers, hasActItems: guardedRoundActs.length > 0, sizeOutcome: options.sizeOutcome, ciStatus: coordinationContext?.snapshot?.ciStatus });
       checkpointComposition = { reviewVerdict: ledgerVerdict, blockers: gateBlockers, blockedBy: recomposeBlockedBy(), recomposeBlockedBy };
     }
   } else if (options.verdict === undefined) {
@@ -4083,37 +4030,19 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       ),
     );
   }
-  // Size-budget fields (phase 3 of the fail-closed PR size budget). Two
-  // sources, both validated/derived through the ONE applySizeBudgetFields
-  // helper above:
-  //  1. --size-budget-json (explicit override, AC3 back-compat): reuses
-  //     check-size-budget.mjs's (or evaluatePrSizeBudget's) OWN JSON output
-  //     verbatim — never recomputed here.
-  //  2. pre_approval_gate auto-derive: when the flag is omitted for
-  //     a pre_approval_gate verdict, this calls the SAME evaluatePrSizeBudget
-  //     (scripts/loop/check-size-budget.mjs — the one shared reader
-  //     detect-checkpoint-evidence/write-gate-context/resolve-gate-dispatch
-  //     already call, each via a relative import) in-process, so a
-  //     pre-approval verdict can no longer post with null size evidence and
-  //     hard-block the merge gate downstream
-  //     (the prior fail-open-to-hard-block hole). draft_gate and review
-  //     verdicts never auto-derive — the size merge gate only reads
-  //     pre_approval evidence, so only that gate needs it.
-  if (options.sizeBudgetJson) {
-    let sizeBudgetContent;
-    try {
-      sizeBudgetContent = await readFile(options.sizeBudgetJson, "utf8");
-    } catch (err) {
-      throw new Error(`Cannot read --size-budget-json "${options.sizeBudgetJson}": ${err instanceof Error ? err.message : String(err)}`);
-    }
-    let sizeBudget;
-    try {
-      sizeBudget = parseJsonText(sizeBudgetContent);
-    } catch (err) {
-      throw parseError(`--size-budget-json "${options.sizeBudgetJson}" is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    applySizeBudgetFields(options, sizeBudget, `--size-budget-json "${options.sizeBudgetJson}"`);
-  } else if (options.gate === "pre_approval_gate") {
+  // Size-budget fields: a pre_approval_gate verdict derives them in-process
+  // through the SAME evaluatePrSizeBudget (scripts/loop/check-size-budget.mjs,
+  // the one shared reader detect-checkpoint-evidence/write-gate-context/
+  // resolve-gate-dispatch also call), so it never posts null size evidence
+  // that would hard-block the merge gate downstream. draft_gate and review
+  // verdicts never derive: the size merge gate only reads pre_approval evidence.
+  if (options.gate === "pre_approval_gate") {
+    // The derive cannot read the diff when the base is missing locally: the recovery is a fetch of the base branch, then a re-post.
+    const baseName = coordinationContext?.prData?.baseRefName || "<baseRefName>";
+    const sizeDeriveError = (message, { fetch = false } = {}) => {
+      const recovery = fetch ? `run \`git fetch origin ${baseName}\` and post the verdict again` : "post the verdict again";
+      return Object.assign(parseError(`${message} Recovery: ${recovery}.`), { recovery });
+    };
     let baseRef = null;
     try {
       const prFacts = await readPrViewOnce({ repo: options.repo, pr: options.pr, fields: "baseRefOid,labels" }, prViewMemo, () => runGhJson(
@@ -4124,27 +4053,25 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         ? prFacts.baseRefOid.trim()
         : null;
     } catch (err) {
-      throw parseError(
-        `Cannot auto-derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: the PR's base ref is unresolved ` +
-        `(gh pr view --json baseRefOid failed: ${err instanceof Error ? err.message : String(err)}). ` +
-        `Pass --size-budget-json explicitly with a precomputed check-size-budget.mjs result instead.`,
+      throw sizeDeriveError(
+        `Cannot derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: the PR's base ref is unresolved ` +
+        `(gh pr view --json baseRefOid failed: ${err instanceof Error ? err.message : String(err)}).`,
       );
     }
     if (!baseRef) {
-      throw parseError(
-        `Cannot auto-derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: the PR's base ref is unresolved ` +
-        `(gh pr view returned no baseRefOid). ` +
-        `Pass --size-budget-json explicitly with a precomputed check-size-budget.mjs result instead.`,
+      throw sizeDeriveError(
+        `Cannot derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: the PR's base ref is unresolved ` +
+        `(gh pr view returned no baseRefOid).`,
       );
     }
     let sizeBudget;
     try {
       sizeBudget = await evaluatePrSizeBudget({ base: baseRef, head: canonicalHeadSha, repoRoot });
     } catch (err) {
-      throw parseError(
-        `Cannot auto-derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: computing the diff against base ` +
-        `${baseRef} failed (${err instanceof Error ? err.message : String(err)}). ` +
-        `Pass --size-budget-json explicitly with a precomputed check-size-budget.mjs result instead.`,
+      throw sizeDeriveError(
+        `Cannot derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: computing the diff against base ` +
+        `${baseRef} failed (${err instanceof Error ? err.message : String(err)}).`,
+        { fetch: true },
       );
     }
     applySizeBudgetFields(options, sizeBudget, `auto-derived size budget (evaluatePrSizeBudget, base ${baseRef})`);
@@ -4555,15 +4482,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const unpostedFindings = findingSurface
     ? findingSurface.locatable.length + findingSurface.nonLocatable.length + findingSurface.folded.length
     : 0;
-  // Size-budget fields (phase 3 of the fail-closed PR size budget) join the noop comparison so a
-  // waiver granted (or a size-budget evaluation run for the first time) at an
-  // otherwise-unchanged head still forces a re-post rather than silently
-  // keeping stale evidence — e.g. a T1-slice waiver approved after the
-  // initial escalated post at the same head.
+  // Size-budget fields join the noop comparison so a size-budget evaluation run
+  // for the first time at an otherwise-unchanged head still forces a re-post
+  // rather than silently keeping stale evidence.
   const desiredSizeOutcome = options.sizeOutcome ?? null;
   const desiredSizeTouchesT1 = options.sizeOutcome ? (options.sizeTouchesT1 === true) : null;
-  const desiredSizeWaiverGranted = options.sizeOutcome ? (options.sizeWaiverGranted === true) : null;
-  const desiredSizeWaiverApprovedBy = options.sizeOutcome ? (options.sizeWaiverApprovedBy ?? null) : null;
   if (
     existing
     && existing.contractComplete
@@ -4574,8 +4497,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     && existingInlineReason === desiredInlineReason
     && (existing.sizeOutcome ?? null) === desiredSizeOutcome
     && (existing.sizeTouchesT1 ?? null) === desiredSizeTouchesT1
-    && (existing.sizeWaiverGranted ?? null) === desiredSizeWaiverGranted
-    && (existing.sizeWaiverApprovedBy ?? null) === desiredSizeWaiverApprovedBy
     && unpostedFindings === 0
     && !evidenceOnlyActNoLedger
     // ponytail: the existing summary carries no body, so the review-verdict /
@@ -4786,7 +4707,7 @@ export function buildInlineExecutionWarning(result, options) {
 }
 const SUBMIT_COMMAND_DROPPED_FLAGS = new Set(["--auto", "--silent", "-s"]);
 const SUBMIT_COMMAND_DROPPED_VALUE_FLAGS = new Set(["--submit", "--jq", "--fields", "--human-opener-file", "--confirmed-preview"]);
-const SUBMIT_COMMAND_PATH_FLAGS = new Set(["--findings-file", "--findings-json", "--findings-ledger", "--operator-focus-file", "--converged-json", "--size-budget-json", "--spec-authority", "--context-tmp-root"]);
+const SUBMIT_COMMAND_PATH_FLAGS = new Set(["--findings-file", "--findings-json", "--findings-ledger", "--operator-focus-file", "--converged-json", "--spec-authority", "--context-tmp-root"]);
 
 // The other string options. Their separate value token is kept verbatim, even when it looks like a flag.
 const SUBMIT_COMMAND_KEPT_VALUE_FLAGS = new Set(["--repo", "--pr", "--gate", "--head-sha", "--verdict", "--findings-summary", "--next-action", "--findings-severity-counts", "--execution-mode", "--inline-reason", "--allowed-refs", "--judge-spec-source", "--judge-unavailable-reason"]);
