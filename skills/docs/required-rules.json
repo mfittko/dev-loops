@@ -326,7 +326,7 @@
     {
       "id": "GATE-COMMENT-BLOCKED-BY",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (composeBlockedBy, the Blocked by line, deriveEffectiveNextAction), summarizeGateReviewCommentMarkers in packages/core/src/github/copilot-helpers.mjs (parse) and emit-fixer-work-order.mjs (blocked_without_findings); the rule body in gate-review-comment-contract.md owns the clauses"
+      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (composeBlockedBy, the Blocked by line, deriveEffectiveNextAction), summarizeGateReviewCommentMarkers in packages/core/src/github/copilot-helpers.mjs (parse) and _fixer-round-authority.mjs (blocked_without_findings, called by emit-fixer-work-order.mjs); the rule body in gate-review-comment-contract.md owns the clauses"
     },
     {
       "id": "GATE-COMMENT-VERDICT-VALUES",
@@ -491,12 +491,12 @@
     {
       "id": "GATE-EXEC-LOW-ROUND-FLOOR",
       "enforcement": "runtime",
-      "enforcementNote": "applyJudgeDispositions floors a low cluster at reject from draft round 2 unless lowException is set (lowFixCapped and round from resolveDraftRoundCap) and emit-fixer-work-order.mjs refuses a low/nit-only act list at pre_approval_gate, or a nit-only list outside draft round 1, with code low_floor"
+      "enforcementNote": "applyJudgeDispositions floors a low cluster at reject from draft round 2 unless lowException is set (lowFixCapped and round from resolveDraftRoundCap) and _fixer-round-authority.mjs (called by emit-fixer-work-order.mjs) refuses a low/nit-only act list at pre_approval_gate, or a nit-only list outside draft round 1, with code low_floor"
     },
     {
       "id": "GATE-EXEC-OPERATOR-FOCUS",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by emit-fixer-work-order.mjs (item validation, the fingerprint and thread binding, and the round-ledger bind of an unlisted focus fingerprint that refuses an empty act list with no bound finding), check-operator-focus.mjs (the pre-dispatch reader check), emit-fanout-dispatch.mjs and emit-judge-work-order.mjs; the rule body in gate-coordinator-contract.md owns the clauses"
+      "enforcementNote": "Enforced by emit-fixer-work-order.mjs (item validation through readOperatorFocusFile in _operator-focus.mjs) and by _fixer-admission.mjs (called by emit-fixer-work-order.mjs: the source checks, the fingerprint and thread binding, and the round-ledger bind of an unlisted focus fingerprint that refuses an empty act list with no bound finding), check-operator-focus.mjs (the pre-dispatch reader check), emit-fanout-dispatch.mjs and emit-judge-work-order.mjs; the rule body in gate-coordinator-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE",
@@ -559,12 +559,12 @@
     {
       "id": "GATE-EXEC-CAP-BRAKES",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by decideCapRound in packages/core/src/loop/review-round-cap.mjs, called by resolveScopedFinalRound in write-gate-context.mjs (refuses the scoped final round context) and by evaluatePrGateCoordination (the draft cap and the growth_past_forecast stop, facts from resolveCapBrakes in detect-pr-gate-coordination-state.mjs, which reads the forecast from loadRefinementArtifact (forecastWloc, built on forecastWlocs in spec-lint.mjs) and wholeLogicLoc from evaluatePrSizeBudget only at a judged round with an open act item, and gives capBrakesWarning when no forecast exists); upsert-checkpoint-verdict.mjs composes the scoped round blockers via pastCapBlockers and emit-fixer-work-order.mjs refuses an act list past the cap without an operator focus decision; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by decideCapRound in packages/core/src/loop/review-round-cap.mjs, called by resolveScopedFinalRound in write-gate-context.mjs (refuses the scoped final round context) and by evaluatePrGateCoordination (the draft cap and the growth_past_forecast stop, facts from resolveCapBrakes in detect-pr-gate-coordination-state.mjs, which reads the forecast from loadRefinementArtifact (forecastWloc, built on forecastWlocs in spec-lint.mjs) and wholeLogicLoc from evaluatePrSizeBudget only at a judged round with an open act item, and gives capBrakesWarning when no forecast exists); upsert-checkpoint-verdict.mjs composes the scoped round blockers via pastCapBlockers and _fixer-round-authority.mjs (called by emit-fixer-work-order.mjs) refuses an act list past the cap without an operator focus decision; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-ROUND-CAP",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (choke point, count, past-cap composition via pastCapBlockers in packages/core/src/loop/gate-fanin.mjs) and resolveDraftRoundCap in write-gate-context.mjs (refuses round_cap_base_unresolved when no gate-context artifact records the PR base; remedy --context-tmp-root) with refusesPastScopedRound (the poster and detector refusal past the scoped final round), and capClosedFor at write-gate-findings-log.mjs, and emit-fixer-work-order.mjs (refuses round_cap_reached at a blocked cap round, and past the cap unless an operator focus decision names each act fingerprint); the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (choke point, count, past-cap composition via pastCapBlockers in packages/core/src/loop/gate-fanin.mjs) and resolveDraftRoundCap in write-gate-context.mjs (refuses round_cap_base_unresolved when no gate-context artifact records the PR base; remedy --context-tmp-root) with refusesPastScopedRound (the poster and detector refusal past the scoped final round), and capClosedFor at write-gate-findings-log.mjs, and _fixer-round-authority.mjs (called by emit-fixer-work-order.mjs; refuses round_cap_reached at a blocked cap round, and past the cap unless an operator focus decision names each act fingerprint); the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-NO-DEAD-END",
@@ -588,7 +588,7 @@
     {
       "id": "GATE-EXEC-SOFT-CAP",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by pastCapBlockers in packages/core/src/loop/gate-fanin.mjs, which upsert-checkpoint-verdict.mjs and emit-fixer-work-order.mjs call; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by pastCapBlockers in packages/core/src/loop/gate-fanin.mjs, which upsert-checkpoint-verdict.mjs and _fixer-round-authority.mjs call; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-SEPARATE-CHAINS"

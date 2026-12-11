@@ -1,0 +1,120 @@
+/**
+ * Fixer emitter admission rules: which sources and which act items reach the fixer.
+ * The decisions take every fact through the injected `io` readers, so the module reads no git, GitHub or file.
+ * The emitter calls them in rule order: admitFixerSources, then decideFixerRoundAuthority, then admitFixerItems.
+ */
+import { VALID_SEVERITIES, hasSeverityText, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
+import { isDeltaBodyItem, operatorFocusActItems } from "@dev-loops/core/loop/fixer-disposition";
+import { WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
+import { GATE_NAMES } from "../github/_gate-names.mjs";
+import { fingerprintFinding } from "../github/_gate-finding-surface.mjs";
+import { OperatorFocusRefusal, bindOperatorFocusItems, closedFingerprints } from "./_operator-focus.mjs";
+
+export class Refusal extends Error {
+  constructor(message, refusal, recovery) { super(message); if (refusal) this.refusal = refusal; if (recovery) this.recovery = recovery; }
+}
+
+export const CI_ACT_RETRY = "Re-run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <wait-pr-checks JSON> --act-list-file <judge-pass --out> --gate <gate> with valid inputs (issue 3420).";
+
+/**
+ * Shape checks of the CI and act-list sources, the act-item filter, the cluster severities and the low-or-nit-only flag.
+ * `sourceParsed` is the parsed primary source; `actListFile` is already cleared when the act list rides a --ci-file source (`ciActFile`).
+ * Readers: `checkSmokeOnlyRerun({ ci, next })` (the live CI run read, after the CI shape checks), `readCiActList()` (the parsed act list of a ci source)
+ * and `pinCiActList(act)` (pins its copy, returns the required read).
+ * Returns { guardFile, guardParsed, actSeverities, lowNitOnly, ciActRead, ciActParsed }.
+ */
+export async function admitFixerSources({ ciFile, ciActFile, actListFile, gate, headSha, operatorFocusFile, sourceParsed }, io) {
+  if (ciFile) {
+    const ci = sourceParsed, next = "run scripts/github/wait-pr-checks.mjs on the PR head and pass its JSON";
+    // The act-list retry names inputs only the combined --ci-file plus --act-list-file path has.
+    const recover = (lead = next) => ciActFile ? `${next}, then ${CI_ACT_RETRY}` : `${lead}, then re-run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <that JSON>`;
+    if (ci?.ok !== true || ci.status !== "failure" || ci.ciStatus !== "failure") throw new Refusal(`ci file ${ciFile} is not a red wait-pr-checks result (status ${JSON.stringify(ci?.status)}, ciStatus ${JSON.stringify(ci?.ciStatus)}); a green, pending or failed read has nothing to fix; ${next}`, undefined, ciActFile || ci?.ciStatus !== "success" ? recover() : "CI is green at this head: re-run gate coordination (detect-pr-gate-coordination-state.mjs); there is nothing to fix.");
+    if (ci.headSha !== headSha) throw new Refusal(`ci file ${ciFile} is for headSha ${JSON.stringify(ci.headSha)}, not --head-sha ${headSha}; ${next}`, undefined, recover());
+    if (!Array.isArray(ci.failedChecks) || ci.failedChecks.length === 0 || !ci.failedChecks.every((check) => typeof check?.name === "string" && check.name.trim() !== "")) throw new Refusal(`ci file ${ciFile} has no non-empty failedChecks[].name; ${next}`, undefined, recover());
+    await io.checkSmokeOnlyRerun({ ci, next });
+  }
+  const isActItem = (f) => f?.judgeDisposition === "act" && (gate === "draft_gate" ? hasSeverityText(f) : typeof f.severity === "string" && VALID_SEVERITIES.has(f.severity)) && typeof f.summary === "string" && f.summary.trim() !== "";
+  let ciActRead, ciActParsed;
+  if (ciActFile) {
+    const act = await io.readCiActList();
+    if (!GATE_NAMES.includes(gate) || !(Array.isArray(act.parsed) && act.parsed.length > 0 && act.parsed.every(isActItem))) throw new Refusal(`act list ${ciActFile} is not a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings for --gate ${GATE_NAMES.join("|")}`, "invalid_act_list", "Pass the round's judge-pass --out file and its --gate.");
+    ciActRead = await io.pinCiActList(act);
+    ciActParsed = act.parsed;
+  }
+  const guardFile = actListFile ?? ciActFile, guardParsed = actListFile ? sourceParsed : ciActParsed;
+  // An empty list is allowed with an operator focus file, whose item must then bind a round-ledger finding in admitFixerItems.
+  if (actListFile && !(Array.isArray(sourceParsed) && (sourceParsed.length > 0 || operatorFocusFile) && sourceParsed.every(isActItem))) {
+    throw new Refusal(`act list ${actListFile} is not a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
+  }
+  // At pre_approval_gate, low and nit findings never reach the fixer (backstop for hand-built or legacy ledgers). At the draft gate a low act is fixed in every round.
+  // A nit-only list is fixable in draft round 1 only; any other round, and any gate without a round count, refuses it (the judge pass would have rejected it).
+  // A deduped cluster carries every member severity in `clusterSeverities`; the guard reads those, not the representative's.
+  const badCluster = guardFile ? guardParsed.find((f) => f.clusterSeverities !== undefined && !(Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 && f.clusterSeverities.every((s) => VALID_SEVERITIES.has(s)))) : undefined;
+  if (badCluster) throw new WorkOrderRefusal("invalid_cluster_severities", `invalid_cluster_severities: act item ${JSON.stringify(badCluster.summary)} has clusterSeverities that is not a non-empty array of known severities; re-run judge-pass to regenerate the act list`);
+  const actSeverities = guardFile ? guardParsed.flatMap((f) => (Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 ? f.clusterSeverities : [f.severity])) : [];
+  const lowNitOnly = actSeverities.every((s) => ["low", "nit"].includes(normalizeSeverity(s)));
+  return { guardFile, guardParsed, actSeverities, lowNitOnly, ciActRead, ciActParsed };
+}
+
+/**
+ * The act items admitted to the fixer: the carried act list's round binding (stale_act_list), the fingerprint check, the binding of operator focus items,
+ * and the empty-list, body-only, operator-focus-source, threads-shape and zero-thread refusals.
+ * Readers: `ledgerPath(head)`, `ledgerFileExists(file)`, `carryOriginHead()`, `readFindingsLedger(file, errorFactory)` (the ledger's { findings })
+ * and `pinExtendedActList({ source, parsed })` (pins the focus-extended act list, returns the source).
+ * Returns { source, operatorFocus }.
+ */
+export async function admitFixerItems({ repo, pr, gate, actListFile, ciActFile, threadsFile, source, ciActParsed, guardFile, guardParsed, capRoundHead, operatorFocusRaw }, io) {
+  // A carried act list is bound to this head's round: its findings ledger must exist here (or at the carry origin), so an older-head or foreign list refuses.
+  if (ciActFile) {
+    const staleRecovery = "re-run judge-pass at the PR head, then re-run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <wait-pr-checks JSON> --act-list-file <judge-pass --out> --gate <gate>";
+    let ledgerFile = io.ledgerPath(capRoundHead);
+    if (!io.ledgerFileExists(ledgerFile)) { const origin = await io.carryOriginHead(); if (origin) ledgerFile = io.ledgerPath(origin); }
+    if (!io.ledgerFileExists(ledgerFile)) throw new Refusal(`stale_act_list: no ${gate} findings ledger exists for this head (${io.ledgerPath(capRoundHead)}); act list ${ciActFile} is not this head's round; ${staleRecovery}`, "stale_act_list", staleRecovery);
+    // Existence alone does not bind the list to the round: every carried act item must be an act finding of that ledger.
+    const { findings: roundFindings } = await io.readFindingsLedger(ledgerFile, (m) => new Refusal(`stale_act_list: ${m}; ${staleRecovery}`, "stale_act_list", staleRecovery));
+    const roundRefs = new Set(roundFindings.filter((f) => f.judgeDisposition === "act").map(fingerprintFinding));
+    const foreign = ciActParsed.find((f) => !roundRefs.has(fingerprintFinding(f)));
+    if (foreign) throw new Refusal(`stale_act_list: act item ${JSON.stringify(foreign.summary)} is not an act finding of the ${gate} findings ledger ${ledgerFile}; act list ${ciActFile} is not this head's round; ${staleRecovery}`, "stale_act_list", staleRecovery);
+  }
+  // The verify-time act-thread guard matches open gate threads by fingerprint, so a missing or wrong one would let a matching thread pass as threadless.
+  const badFingerprint = guardFile ? guardParsed.find((f) => f.fingerprint !== fingerprintFinding(f)) : undefined;
+  if (badFingerprint) {
+    throw new Refusal(`act list ${guardFile} has an act item (${JSON.stringify(badFingerprint.summary)}) whose fingerprint is ${badFingerprint.fingerprint === undefined ? "missing" : "not the canonical fingerprintFinding value"}; re-run judge-pass to regenerate it`);
+  }
+  // An operator focus item that names by fingerprint, with a decision, any finding of the act list's round ledger (any round, any judge disposition; at a cap round a cap-round blocker refuses round_cap_reached before this binding runs) binds,
+  // and the emitter adds that finding to the fixer act list (the operator decided to fix it in this PR); a defer or reject: decision closes the item and adds nothing. A fingerprint in no finding of that ledger still refuses at the binding below.
+  if (actListFile && operatorFocusRaw?.items) {
+    const listed = new Set(source.parsed.map((item) => item.fingerprint));
+    const closed = closedFingerprints(operatorFocusRaw);
+    const unlisted = operatorFocusRaw.items.filter((item) => item.fingerprint !== undefined && item.decision !== undefined && !closed.has(item.fingerprint) && !listed.has(item.fingerprint));
+    let roundLedger = [];
+    if (unlisted.length > 0) {
+      let ledgerFile = io.ledgerPath(capRoundHead);
+      if (!io.ledgerFileExists(ledgerFile)) { const origin = await io.carryOriginHead(); if (origin) ledgerFile = io.ledgerPath(origin); }
+      const ledgerRecovery = "restore the round ledger (re-run judge-pass at the PR head), then re-run emit-fixer-work-order.mjs with the same --operator-focus-file";
+      if (io.ledgerFileExists(ledgerFile)) roundLedger = (await io.readFindingsLedger(ledgerFile, (m) => new Refusal(`GATE-EXEC-OPERATOR-FOCUS: round ledger ${ledgerFile} is unreadable or malformed: ${m}`, "operator_focus_ledger_unreadable", ledgerRecovery))).findings;
+    }
+    const extra = unlisted.flatMap((item) => roundLedger.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, judgeDisposition: "act", fingerprint: item.fingerprint })));
+    if (extra.length > 0) source = await io.pinExtendedActList({ source, parsed: [...source.parsed, ...extra] });
+  }
+  if (actListFile && source.parsed.length === 0) throw new Refusal(`act list ${actListFile} is empty and no operator focus item bound a round-ledger finding (GATE-EXEC-OPERATOR-FOCUS): pass a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
+  // An all-body act list has no fixer commit: its exit is the body-only converged post, so refuse before any work order is written.
+  if (actListFile && source.parsed.every(isDeltaBodyItem)) {
+    const refs = source.parsed.map((item, i) => item?.ref ?? item?.fingerprint ?? `act-${i + 1}`).join(", ");
+    throw new WorkOrderRefusal("delta_body_only_act_set", `delta_body_only_act_set: every act item is a PR-body item (no file, or remedyKind pr_body; items: ${refs}), so no fixer commit applies. Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged verdict (upsert-checkpoint-verdict.mjs --converged-json with bodyOnly: true) at any draft_gate round (ADR 0332).`);
+  }
+  if (operatorFocusRaw?.items && !actListFile && !threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items need an --act-list-file or --threads-file source");
+  if (operatorFocusRaw?.items?.length > 0 && threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by fingerprint on an --act-list-file source; a --threads-file source takes only a round");
+  // The only threads source is a bound capture-review-threads --unresolved --bodies file; a capture holds trusted unresolved threads only.
+  if (threadsFile) {
+    const { parsed } = source, src = parsed?.source;
+    if (!(parsed?.ok === true && src?.type === "github" && src.repo === repo && Number(src.pr) === Number(pr) && Array.isArray(parsed.threads)
+      && parsed.threads.every((thread) => Array.isArray(thread?.bodies) && thread.bodies.length > 0 && thread.bodies.every((b) => typeof b === "string")))) {
+      throw new Refusal(`threads file ${threadsFile} is not a github-sourced capture-review-threads --unresolved --bodies file for ${repo}#${pr}`, undefined, `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies --output <path>`);
+    }
+  }
+  const operatorFocus = bindOperatorFocusItems(operatorFocusRaw, actListFile ? source.parsed : undefined);
+  // A zero-thread emission needs the operator focus round as its work; without one the order has nothing to fix.
+  if (threadsFile && source.parsed.threads.length === 0 && operatorFocusActItems(operatorFocus).length === 0) throw new Refusal(`--threads-file source with no unresolved thread needs an --operator-focus-file with a round: with neither there is nothing to fix; nothing was written`, undefined, "Pass --operator-focus-file with a round naming the work, or re-run gate coordination (detect-pr-gate-coordination-state.mjs) for the live state.");
+  return { source, operatorFocus };
+}
