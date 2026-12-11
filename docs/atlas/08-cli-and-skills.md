@@ -125,7 +125,7 @@ flowchart TD
 
 Type: `flowchart`
 
-How the Claude Code plugin launcher picks the toolchain root. The plugin ships without `scripts/`, `packages/core` or `node_modules`, so every generated command, skill and agent calls through this launcher. A checkout is a directory whose `package.json` names `dev-loops` and that has a `scripts/` folder. The launcher never compares versions: a live source checkout always wins, so the operator's local edits run without a reinstall. `--repo-root` acts like `cd <checkout> &&` (ADR 0117). The launcher also refuses a script path that is absolute or contains `..`. Derived from `.claude/bin/dev-loops-run`.
+How the Claude Code plugin launcher picks the toolchain root. The plugin ships without `scripts/`, `packages/core` or `node_modules`, so every generated command, skill and agent calls through this launcher. A checkout is a directory whose `package.json` names `dev-loops` and that has a `scripts/` folder. The launcher never compares versions: a live source checkout wins when the main-worktree trust rule of ADR 3920 honors it, so the operator's local edits run without a reinstall. `--repo-root` acts like `cd <checkout> &&` (ADR 0117). The launcher also refuses a script path that is absolute or contains `..`. Derived from `.claude/bin/dev-loops-run`.
 
 ```mermaid
 flowchart TD

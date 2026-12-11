@@ -299,8 +299,8 @@ The decision `validateCoordinatorHandback` makes on one packet. The insight is t
 
 ```mermaid
 flowchart TD
-  P["hand-back packet"] --> F{"pr positive integer, head is a 40 or 64 hex SHA, nextAction non-empty, workerRunning boolean?"}
-  F -->|any field fails| R1["refusal: missing_fields (lists the fields)"]
+  P["hand-back packet"] --> F{"pr positive integer, head is a 40 or 64 hex SHA, nextAction non-empty, workerRunning boolean? (a pre-PR decision stop skips pr and head)"}
+  F -->|any field fails| R1["refusal: missing_fields (lists the fields, with recovery)"]
   F -->|all pass| W{"workerRunning true?"}
   W -->|yes| R2["refusal: worker_running"]
   W -->|no| VR{"verdictRefusal present?"}
