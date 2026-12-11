@@ -69,14 +69,28 @@ export const roleTemplateBuilder = (role) => ROLE_TEMPLATES.get(role);
 /** Drop the builder of `role`, so a test restores the registry it changed. */
 export const unregisterRoleTemplate = (role) => ROLE_TEMPLATES.delete(role);
 
-/** The whole block of the rule marked at 1-based `line`: the lines after the marker up to the next rule marker or heading outside a fence. */
+/**
+ * The own block of the rule marked at 1-based `line`. A marker with text after it on its line (a list item or table row)
+ * owns that text only. A marker alone on its line owns the lines below it, a heading directly below it included, up to the
+ * next rule marker, a later heading or a non-blank line indented less than the marker, outside a fence.
+ */
 function ruleBlock(content, line) {
+  const lines = content.split(/\r?\n/);
+  const marker = lines[line - 1];
+  const inline = marker.replace(/^.*?<!--\s*rule:[^>]*-->/, "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (inline) return inline;
+  const indent = marker.length - marker.trimStart().length;
   const out = [];
   let fence = "";
-  for (const text of content.split(/\r?\n/).slice(line)) {
+  let started = false;
+  for (const text of lines.slice(line)) {
     const mark = text.trim().match(/^(```|~~~)/)?.[1];
     if (mark) fence = fence === "" ? mark : fence === mark ? "" : fence;
-    else if (fence === "" && (/^#{1,6}\s/.test(text) || /^<!--\s*rule:/.test(text))) break;
+    else if (fence === "" && text.trim() !== "") {
+      const heading = /^#{1,6}\s/.test(text.trim());
+      if ((heading && started) || /<!--\s*rule:/.test(text) || text.length - text.trimStart().length < indent) break;
+      started = true;
+    }
     out.push(text);
   }
   return out.join("\n").replace(/<!--[\s\S]*?-->/g, "").trim();

@@ -161,6 +161,15 @@ async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
     try { rendered = materializationHash(renderCoordinatorWorkOrder(plan.workOrder, execution)); } catch {
       throw new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator plan ${planPath} has no renderable workOrder; re-emit the coordinator work order`);
     }
+    // Each pinned handoff read must still hold its pinned bytes under the toolchain root the order recorded (where pinHandoffReads read it); a changed read refuses before any context prints.
+    const readsRoot = plan.workOrder.roleTemplate?.toolchainRoot ?? TOOLCHAIN_ROOT;
+    for (const read of plan.workOrder.handoff?.requiredReads ?? []) {
+      if (typeof read?.sha256 !== "string") continue;
+      const bytes = await readFile(path.join(readsRoot, read.path)).catch(() => null);
+      if (bytes === null || createHash("sha256").update(bytes).digest("hex") !== read.sha256 || bytes.length !== read.bytes) {
+        throw new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator pinned read ${read.path} no longer matches its pinned sha256 or byte count under ${readsRoot}`, false, "re-emit the coordinator work order with its emitter, then dispatch the new pointer");
+      }
+    }
     return {
       workOrder: plan.workOrder, workOrderDigest: plan.workOrderDigest, executionIdentity: indexed?.workOrderRef === ref ? execution : null,
       materializationPath: orderPath(unitDir(tmpRoot, repo, n, entry, hex), execution), materializationHash: rendered, subject: { repo, target: /^\d+$/.test(n) ? Number(n) : n, entry },

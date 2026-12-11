@@ -241,11 +241,18 @@ test("a template holds no run value; a changed source or rule text changes its d
     assert.doesNotMatch(text, /(?:#|\bpr-|\bissue-|\bPR |\bissue )\d+/i, `${role}: no PR or issue number`);
     assert.doesNotMatch(text, /refs\/heads\/[\w.-]/, `${role}: no branch name`);
   }
+  const PLACEMENT_RULES = ["TEST-ROLE-RULE-INLINE", "TEST-ROLE-RULE-ROW", "TEST-ROLE-RULE-INDENT", "TEST-ROLE-RULE-HEADED"];
+  const PLACEMENT_STUB = [
+    "12. <!-- rule: TEST-ROLE-RULE-INLINE --> `TEST-ROLE-RULE-INLINE`: the inline list text.", "13. SIBLING-ITEM follows.", "",
+    "| <!-- rule: TEST-ROLE-RULE-ROW --> `TEST-ROLE-RULE-ROW` | the row text. |", "| `SIBLING-ROW` | follows. |", "",
+    "4. Outer item.", "   <!-- rule: TEST-ROLE-RULE-INDENT -->", "   `TEST-ROLE-RULE-INDENT`: the indented text.", "   More indented text.", "5. OUTER-ITEM follows.", "",
+    "<!-- rule: TEST-ROLE-RULE-HEADED -->", "### The heading below the marker", "", "The headed text.", "", "## PAST-HEADING", "",
+  ].join("\n");
   const build = async (root, { source = "Review the angles of the context.", rule = "the first text" } = {}) => {
     await mkdir(path.join(root, "skills/docs"), { recursive: true });
     await mkdir(path.join(root, "agents/templates"), { recursive: true });
-    await writeFile(path.join(root, "skills/docs/rules.md"), [...ruleIdsIn(TEMPLATE_WORKER_RULES).map((id) => `<!-- rule: ${id} -->\n\`${id}\`: stub text.\n`), `<!-- rule: TEST-ROLE-RULE-ONE -->\n\`TEST-ROLE-RULE-ONE\`: ${rule}.\n\n1. The first clause.\n2. The last clause LAST-CLAUSE-MARK.\n\n## A heading ends the rule\n`].join("\n"));
-    await writeFile(path.join(root, "agents/templates/review.md"), `## Procedure\n\n${source} Apply \`TEST-ROLE-RULE-ONE\`.\n`);
+    await writeFile(path.join(root, "skills/docs/rules.md"), [...ruleIdsIn(TEMPLATE_WORKER_RULES).map((id) => `<!-- rule: ${id} -->\n\`${id}\`: stub text.\n`), `<!-- rule: TEST-ROLE-RULE-ONE -->\n\`TEST-ROLE-RULE-ONE\`: ${rule}.\n\n1. The first clause.\n2. The last clause LAST-CLAUSE-MARK.\n\n## A heading ends the rule\n`, PLACEMENT_STUB].join("\n"));
+    await writeFile(path.join(root, "agents/templates/review.md"), `## Procedure\n\n${source} Apply \`TEST-ROLE-RULE-ONE\` and ${PLACEMENT_RULES.map((id) => `\`${id}\``).join(", ")}.\n`);
     const built = buildSourceTemplate("review", { docsDir: path.join(root, "skills/docs") });
     assert.equal(built.ok, true, JSON.stringify(built));
     return materializationHash(built.text);
@@ -259,6 +266,13 @@ test("a template holds no run value; a changed source or rule text changes its d
     assert.ok(built.text.includes("### TEST-ROLE-RULE-ONE") && built.text.includes("the first text"), "the full text of a named rule is inlined");
     assert.ok(built.text.includes("2. The last clause LAST-CLAUSE-MARK."), "the last clause of a multi-line rule is inlined");
     assert.equal(built.text.includes("A heading ends the rule"), false, "the next heading ends the rule block");
+    // Each marker placement inlines its own definition and none of the item, row or paragraph that follows it.
+    const body = (id) => built.text.split(`### ${id}\n\n`)[1].split("\n\n### ")[0].trim();
+    assert.equal(body("TEST-ROLE-RULE-INLINE"), "`TEST-ROLE-RULE-INLINE`: the inline list text.", "an inline list-item marker owns its line");
+    assert.equal(body("TEST-ROLE-RULE-ROW"), "`TEST-ROLE-RULE-ROW` | the row text. |", "a table-row marker owns its row");
+    assert.equal(body("TEST-ROLE-RULE-INDENT"), "`TEST-ROLE-RULE-INDENT`: the indented text.\n   More indented text.", "an indented own-line marker stops at the outer list item");
+    assert.equal(body("TEST-ROLE-RULE-HEADED"), "### The heading below the marker\n\nThe headed text.", "a heading directly below a marker is kept and the next heading ends the block");
+    for (const foreign of ["SIBLING-ITEM", "SIBLING-ROW", "OUTER-ITEM", "PAST-HEADING"]) assert.equal(built.text.includes(foreign), false, `${foreign} is not inlined`);
   }))));
 });
 
@@ -275,6 +289,13 @@ test("the keyed-section selection of each role template prints bytes identical t
     const fixture = path.join(dir, `${role}.${keys.join("+").replace(/:/g, "-")}.txt`);
     assert.equal(printed, readFileSync(fixture, "utf8"), `${role}: ${keys.join(", ")}`);
   }
+  // The committed bytes hold the right rule text: the snapshot alone would pass wrong bodies.
+  const ruleBody = (role, id) => readFileSync(path.join(dir, `${role}.${KEYED_SELECTIONS[role].join("+").replace(/:/g, "-")}.txt`), "utf8").split(`### ${id}\n\n`)[1]?.split("\n\n### ")[0] ?? "";
+  assert.doesNotMatch(ruleBody("review", "COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING"), /consolidate-fanin/, "the reviewer briefing rule holds no coordinator step");
+  assert.match(ruleBody("coordinator", "END-TURN-AND-AWAIT-WAKE"), /^`END-TURN-AND-AWAIT-WAKE` — \*\*Ending a turn/, "the turn-end rule starts with its own sentence");
+  assert.match(ruleBody("coordinator", "RECOVERY-COMMAND-REQUIRED"), /^`RECOVERY-COMMAND-REQUIRED` \| Parent/, "the recovery rule is its own table row");
+  assert.match(ruleBody("coordinator", "REVIEW-GATE-JUDGE-PHASE"), /\S/, "the rule above a heading has a body");
+  assert.match(ruleBody("judge", "REFINE-STATE-RECOVERY-ROWS"), /^`REFINE-STATE-RECOVERY-ROWS`: a spec/, "the refiner rule is its own bullet");
 });
 
 test("one adapter table serves claude, pi and codex for every role with an agent definition; any other pair refuses with unsupported_adapter (A10)", () => {

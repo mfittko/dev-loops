@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -114,6 +114,33 @@ test("the dispatch prompt holds the root-form pull line with the checkout that h
     assert.equal(result.code, 0, result.stderr);
     const out = JSON.parse(result.stdout);
     assert.ok(out.dispatchPrompt.startsWith(`Run \`dev-loops-run --repo-root ${dir} scripts/github/pull-work-order.mjs ${out.executionIdentity}\``), out.dispatchPrompt);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a pinned handoff read that changed after emission refuses the context pull and prints no context (A4, A5)", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "emit-coordinator-pinned-"));
+  try {
+    const input = path.join(dir, "resolver.json");
+    await writeFile(input, JSON.stringify(resolverOutput));
+    initGitFixture(dir, { branch: "main" });
+    const tmpRoot = path.join(dir, "tmp");
+    const emitted = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", tmpRoot], { cwd: dir });
+    assert.equal(emitted.code, 0, emitted.stderr);
+    const out = JSON.parse(emitted.stdout);
+    const pull = () => runNodeHelper(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmpRoot], { cwd: dir });
+    const first = await pull();
+    assert.equal(first.code, 0, first.stderr);
+    assert.ok(first.stdout.includes("public-dev-loop-contract.md"), "the unchanged read prints in the context");
+    // The file under the toolchain root changed: model it as a pin that no longer matches the bytes.
+    const plan = JSON.parse(await readFile(out.planPath, "utf8"));
+    plan.workOrder.handoff.requiredReads[0].sha256 = "0".repeat(64);
+    await writeFile(out.planPath, JSON.stringify(plan));
+    const second = await pull();
+    assert.equal(second.code, 1);
+    assert.match(`${second.stdout}${second.stderr}`, /pinned read skills\/docs\/public-dev-loop-contract\.md no longer matches/);
+    assert.equal(second.stdout.includes("## Work order"), false, "no context prints");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
