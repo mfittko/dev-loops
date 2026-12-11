@@ -295,7 +295,7 @@ sequenceDiagram
 
 Type: `flowchart`
 
-The decision `validateCoordinatorHandback` makes on one packet. The insight is that a packet with a running worker is refused even when every field is valid, so a coordinator cannot hand back mid-round. A packet with a `verdictRefusal` is refused unless it carries `reason: "ci_red"`, a non-empty `actListPath` and `nextAction` `fix_ci_failure`. A packet whose `openQuestions` is present but is not an array of `{ question, scope }` with a listed scope is refused as `question_not_operator_scope`. A packet with a round-boundary or missing `status`, a routine `nextAction` and `routineBoundaries` below the cap is refused as `routine_boundary`. Derived from `FIELD_CHECKS` and `validateCoordinatorHandback` in `scripts/loop/_coordinator-handback.mjs` and the exit-code rule in `scripts/loop/validate-coordinator-handback.mjs`.
+The decision `validateCoordinatorHandback` makes on one packet. The insight is that a packet with a running worker is refused even when every field is valid, so a coordinator cannot hand back mid-round. A packet with a `verdictRefusal` is refused unless it carries `reason: "ci_red"`, a non-empty `actListPath` and `nextAction` `fix_ci_failure`. A packet whose `openQuestions` is present but is not an array of `{ question, scope }` with a non-empty question and a listed scope is refused as `question_not_operator_scope`. A packet with a round-boundary or missing `status`, a routine `nextAction` and `routineBoundaries` below the cap is refused as `routine_boundary`. Derived from `FIELD_CHECKS` and `validateCoordinatorHandback` in `scripts/loop/_coordinator-handback.mjs` and the exit-code rule in `scripts/loop/validate-coordinator-handback.mjs`.
 
 ```mermaid
 flowchart TD
