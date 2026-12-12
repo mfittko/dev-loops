@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -298,6 +298,51 @@ for (const [name, opts, pattern] of [
     assert.match(r.stderr, new RegExp(`board: grill-clean promotion failed: .*${pattern.source}`));
   });
 }
+
+test("runCli: run from a checkout subdirectory, the grill-clean card still moves to Next Up", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "comment-issue-subdir-"));
+  try {
+    await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
+    await mkdir(join(dir, "scripts"));
+    spawnSync("git", ["init", "-q", dir]);
+    const board = new Map();
+    const inner = boardRunChild({ board, repo: "o/n" });
+    const run = async (cmd, args, env) => {
+      const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+      if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr: false, labels: ["prio:1"] }), stderr: "" };
+      if (query.includes("lastEditedAt")) {
+        return { code: 0, stdout: JSON.stringify({ body: GRILL_CLEAN_BODY, lastEditedAt: null, comments: { nodes: [{ body: GRILL_CLEAN_RESULTS, createdAt: "2026-12-01T00:00:00Z" }] } }), stderr: "" };
+      }
+      return inner(cmd, args, env);
+    };
+    const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", GRILL_CLEAN_RESULTS], { run, cwd: join(dir, "scripts"), stdout: captureStream(), stderr: captureStream() });
+    assert.equal(code, 0);
+    assert.equal(board.get(7), "Next Up");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("runCli: a board call that never answers hits the deadline, exits 0 with its output and one stderr line", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "comment-issue-hang-"));
+  try {
+    await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
+    const run = async (cmd, args) => {
+      if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      return new Promise(() => {});
+    };
+    const stdout = captureStream();
+    const stderr = captureStream();
+    const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", GRILL_CLEAN_RESULTS], { run, cwd: dir, stdout, stderr, boardBudgetMs: 50 });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(stdout.get()).commentUrl, COMMENT_URL);
+    assert.equal(stderr.get().trim().split("\n").length, 1);
+    assert.match(stderr.get(), /board: grill-clean promotion failed: no answer within 50 ms/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("runCli: a repo with no board configured makes only the comment call", async () => {
   const r = await postGrillResults({ labels: ["prio:0"], withBoard: false });

@@ -10,6 +10,7 @@ import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } 
 import { enqueueBoardItem } from "./create-pr.mjs";
 import { applyDevloopsBoard } from "../projects/_resolve-project.mjs";
 import { main as reorderQueueItem } from "../projects/reorder-queue-item.mjs";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
@@ -45,7 +46,11 @@ Refusal: a body with an operator-owned line (\`approve merge\`, \`approve releas
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "issue": 17, "commentUrl": "https://github.com/owner/repo/issues/17#issuecomment-123" }
-Error output (stderr, JSON):
+Board: a grill results comment on a grill-clean \`prio:0\` or \`prio:1\` issue moves its card to Next Up
+(added when missing; \`prio:0\` then goes to the top). A repo with no board makes no board call. The
+step has a 20 s budget. A board failure writes one plaintext stderr line starting
+\`board: grill-clean promotion failed:\` and leaves exit 0 and the stdout JSON unchanged.
+Error output (stderr, JSON; the board line above is the one plaintext exception on exit 0):
   ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
@@ -163,11 +168,34 @@ export async function commentIssue(options, { env = process.env, ghCommand = "gh
   return coreCommentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
 }
 
+const GRILL_BOARD_BUDGET_MS = 20000;
+
 // Best-effort board step after a grill results comment: a grill-clean issue with `prio:0` or `prio:1`
 // moves to Next Up (added when missing); `prio:0` then goes to the top. A card in In Progress, Done
 // or On hold stays. Returns the failure text, or null when it succeeded or had nothing to do.
-async function promoteGrillClean({ repo, issue, cwd, env, run }) {
+async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun, budgetMs }) {
+  // Board config lives at the repo root, whatever subdirectory the command runs from.
+  const cwd = resolveRepoRoot(callerCwd);
   if (!loadBoardConfig(cwd).enabled) return null;
+  // One deadline for the whole step: every gh child gets the time left, none starts after it
+  // (the same bound claimLaneOnBoard sets in resolve-dev-loop-startup.mjs).
+  const deadline = Date.now() + budgetMs;
+  const run = (command, args, childEnv, stdinText, opts) => {
+    if (Date.now() >= deadline) throw new Error(`board deadline of ${budgetMs} ms passed`);
+    // The gh backoff sleep would outlast the deadline, so refuse every retry.
+    const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board deadline of ${budgetMs} ms`));
+    return rawRun(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
+  };
+  let timer;
+  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
+  try {
+    return await Promise.race([promoteGrillCleanSteps({ repo, issue, cwd, env, run }), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function promoteGrillCleanSteps({ repo, issue, cwd, env, run }) {
   try {
     const read = await run("gh", ["api", `repos/${repo}/issues/${issue}`, "--jq", "{pr: (.pull_request != null), labels: [.labels[].name]}"], env);
     if (read.code !== 0) throw new Error(read.stderr?.trim() || `gh exit code ${read.code}`);
@@ -207,7 +235,7 @@ async function promoteGrillClean({ repo, issue, cwd, env, run }) {
 
 export async function runCli(
   argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), ghCommand = "gh", run = runChild } = {},
+  { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), ghCommand = "gh", run = runChild, boardBudgetMs = GRILL_BOARD_BUDGET_MS } = {},
 ) {
   let options;
   try {
@@ -238,7 +266,7 @@ export async function runCli(
     return 1;
   }
   if (firstLine(body) === GRILL_RESULTS_HEADING) {
-    const failure = await promoteGrillClean({ repo: options.repo, issue: options.issue, cwd, env, run });
+    const failure = await promoteGrillClean({ repo: options.repo, issue: options.issue, cwd, env, run, budgetMs: boardBudgetMs });
     if (failure !== null) stderr.write(`board: grill-clean promotion failed: ${failure.replace(/\s+/gu, " ")}\n`);
   }
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });

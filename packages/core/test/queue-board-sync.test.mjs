@@ -672,6 +672,13 @@ test("planReconcile: an open card with no Status moves to the park column; a clo
   assert.deepEqual(planReconcile([{ ...items[0], status: "Parked" }], facts, DEFAULT_STATE_COLUMN_NAMES, "Parked").moves, []);
 });
 
+test("planReconcile: a closed unmerged PR card with no Status moves to Done, and a second run moves nothing", () => {
+  const items = [{ itemId: "P_1", issueNumber: null, prNumber: 4, status: null }];
+  const facts = new Map([["P_1", { itemKind: "pr", issueState: null, prState: "CLOSED" }]]);
+  assert.deepEqual(planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES, "Parked").moves, [{ itemId: "P_1", number: 4, from: null, to: "Done" }]);
+  assert.deepEqual(planReconcile([{ ...items[0], status: "Done" }], facts, DEFAULT_STATE_COLUMN_NAMES, "Parked").moves, []);
+});
+
 test("planReconcile: a fact gap is reported with a reason and is not counted as unchanged", () => {
   const items = [{ itemId: "I_1", issueNumber: 1, prNumber: null, status: "Backlog" }];
   const facts = new Map([["I_1", { itemKind: "issue", issueState: "OPEN", prState: null, liveClaim: false, gap: "no contentState" }]]);

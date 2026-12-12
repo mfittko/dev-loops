@@ -52,6 +52,8 @@ Output (stdout):
   When already present in a DIFFERENT column than requested, item also carries
   { moved: false, currentColumn, requestedColumn } — the add stays an idempotent
   no-op (use "queue move" to relocate), but signals the ignored column request.
+  A present card with no Status gets the requested Status and reports
+  alreadyPresent: true; a present card with a Status is never moved.
   refinement (present only when the pickup-column gate ran): either
     { refined: true } or, on a headless --auto divert,
     { refined: false, diverted: true, requestedColumn, parkedColumn, reason, missing }.

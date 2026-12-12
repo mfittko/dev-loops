@@ -107,6 +107,7 @@ describe("reconcile-queue main (#1069)", () => {
           ] }),
           gatherFacts: async () => new Map([["I_open", UNTOUCHED], ["I_closed", CLOSED_ISSUE]]),
           moveItem: async (args) => { moveCalls.push(args); return { ok: true }; },
+          readStatus: async () => null,
         },
       );
       assert.deepEqual(moveCalls.map((c) => [c.item, c.toColumn]), [["I_open", "Backlog"], ["I_closed", "Done"]]);
@@ -114,6 +115,21 @@ describe("reconcile-queue main (#1069)", () => {
       const again = await run({ items: [{ itemId: "I_open", issueNumber: 1, prNumber: null, status: "Backlog" }], facts: [["I_open", UNTOUCHED]], moveCalls: [] });
       assert.equal(again.moved, 0);
     }
+  });
+
+  it("a no-Status card whose re-read shows a Status is not moved; a failed re-read is a fact gap", async () => {
+    const items = [{ itemId: "I_open", issueNumber: 1, prNumber: null, status: null }];
+    const base = { env: {}, listItems: async () => ({ items }), gatherFacts: async () => new Map([["I_open", UNTOUCHED]]) };
+    const moveCalls = [];
+    const moveItem = async (a) => { moveCalls.push(a); return { ok: true }; };
+    const stale = await main({ repo: "o/r", project: "7" }, { ...base, moveItem, readStatus: async () => "In Progress" });
+    assert.equal(stale.moved, 0);
+    assert.equal(stale.unchanged, 1);
+    assert.equal(moveCalls.length, 0);
+    const failed = await main({ repo: "o/r", project: "7" }, { ...base, moveItem, readStatus: async () => { throw new Error("boom"); } });
+    assert.equal(failed.moved, 0);
+    assert.match(failed.reconciled[0].error, /status re-read failed: boom/);
+    assert.equal(moveCalls.length, 0);
   });
 
   it("Backlog/Next Up untouched: a Next Up item deriving null → no move", async () => {

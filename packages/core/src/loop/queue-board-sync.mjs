@@ -168,6 +168,10 @@ export function planReconcile(items = [], factsByItemId = new Map(), columnNames
       && item.status === columnNames[LOGICAL_COLUMN.IN_PROGRESS]) {
       logical = LOGICAL_COLUMN.NEXT_UP;
     }
+    // A closed, unmerged PR card with no Status is finished work: Done, not parked.
+    if (logical == null && item.status == null && facts?.itemKind === "pr" && facts.prState === "CLOSED") {
+      logical = LOGICAL_COLUMN.DONE;
+    }
     // Every card carries a Status: an open card with none parks in `parkColumn`.
     if (logical == null && item.status == null) {
       moves.push({ itemId: item.itemId, number, from: null, to: parkColumn });
