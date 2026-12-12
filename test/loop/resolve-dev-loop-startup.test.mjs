@@ -5661,14 +5661,15 @@ for (const [label, failOn, initial] of [["an add", "addProjectV2ItemById", undef
 test("3380: a multi-line gh error or a non-JSON gh answer at startup still writes one stderr line and leaves the bundle unchanged", async () => {
   await withBoardRepo(async (tempDir) => {
     const reachable = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries() });
-    for (const overrideAdd of [
-      async () => ({ code: 1, stdout: "", stderr: "gh: first line\n  second line\n" }),
-      async () => ({ code: 0, stdout: "not json", stderr: "" }),
+    for (const [overrideAdd, expected] of [
+      [async () => ({ code: 1, stdout: "", stderr: "gh: first line\n  second line\n" }), /first line second line/],
+      [async () => ({ code: 0, stdout: "not json", stderr: "" }), /failed: [^\n]+\n$/],
     ]) {
       const failed = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
       assert.equal(failed.code, 0);
       assert.deepEqual(failed.parsed, reachable.parsed);
       assert.match(failed.stderr, /^loop startup: board claim for item 735 failed: [^\n]+\n$/);
+      assert.match(failed.stderr, expected);
     }
   });
 });
@@ -5685,6 +5686,7 @@ test("3380: a hung gh board claim times out at the startup budget, writes one st
       assert.deepEqual(hung.parsed, reachable.parsed);
       assert.equal(hung.parsed.nextAction, reachable.parsed.nextAction);
       assert.match(hung.stderr, /^loop startup: board claim for item 735 failed: [^\n]+\n$/);
+      assert.match(hung.stderr, /no answer within 20000 ms/);
     } finally {
       globalThis.setTimeout = realSetTimeout;
     }

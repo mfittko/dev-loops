@@ -13,7 +13,7 @@ import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexCon
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { shellWord } from "../lib/timeout-flag.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
+import { requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mjs";
 import { execFileSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { ghCommandFailed } from "@dev-loops/core/github/gh";
@@ -158,7 +158,8 @@ Exit codes:
   1  Argument error, runtime failure, or async-start contract rejection
   2  Invalid --jq filter`.trim();
 // Upper bound on each awaited best-effort startup step (the board claim before the bundle and
-// the reconcile after it) so a slow or hung gh can never delay startup completion.
+// the reconcile after it) so a slow or hung gh can never delay startup completion. The claim's
+// gh children are also killed at this bound; the reconcile's are not.
 const STARTUP_RECONCILE_BUDGET_MS = 20000;
 const STARTUP_BUDGET_EXPIRED = Symbol("startup budget expired");
 // Resolves with the work's value, or STARTUP_BUDGET_EXPIRED when the budget runs out first. The
@@ -1790,15 +1791,18 @@ function resolveBoardRoot(cwd) {
 // the bundle or the exit code. The next `loop startup` of the lane repeats the idempotent
 // claim, so no record of a missed write is kept.
 async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
-  const column = loadStateColumnMap(root).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
   let failure = null;
   try {
+    const column = loadStateColumnMap(root).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
     assertGithubWriteStubbedInTestMode(runChild, "startup board claim", { env });
-    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild });
+    // Kill each gh child at the budget so the process exits when gh hangs.
+    const boundedRunChild = (command, args, childEnv, stdinText, opts) =>
+      (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, timeoutMs: STARTUP_RECONCILE_BUDGET_MS });
+    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild });
     if (!board.enqueued) {
       failure = board.reason;
     } else if (board.alreadyPresent && board.status !== column) {
-      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild, log: () => {} });
+      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: boundedRunChild, log: () => {} });
       if (moved.skipped) failure = moved.reason;
     }
   } catch (error) {
@@ -1921,7 +1925,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     let failure = await raceStartupBudget(claimLaneOnBoard({ item, repo: detectRepoSlug(repoRoot), root: boardRoot, env: adapter.getEnv(), runChild }));
     if (failure === STARTUP_BUDGET_EXPIRED) failure = `no answer within ${STARTUP_RECONCILE_BUDGET_MS} ms`;
     // One line: collapse the whitespace of a multi-line gh error.
-    if (failure !== null) stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure).replace(/\s+/g, " ").trim()}\n`);
+    if (failure !== null) stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure ?? "").replace(/\s+/g, " ").trim() || "unknown error"}\n`);
   }
   // Emit the deterministic bundle after the bounded board claim and before the best-effort
   // self-heal below, so a slow or hung gh reconcile can never delay the startup result.
