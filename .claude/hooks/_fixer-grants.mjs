@@ -173,7 +173,7 @@ export const templateRequirementMet = (mainRoot, receipt, order, agentId, receip
 // changed or vanished, the gate round was retired after emission (the pull's own retirement
 // predicate over every checkout's tmp/, as the pull scans), or the authority branch no longer
 // contains the work order head. Returns the reason, or null when current. A stale unit keeps only its outputRef (ADR 3961).
-// A malformed retirement record throws, and the caller grants nothing.
+// When no required read changed, a malformed retirement record throws, and the caller grants nothing.
 function isStale(mainRoot, checkoutRoots, order, executionIdentity) {
   const bytesByRead = new Map();
   for (const read of order.requiredReads ?? []) {

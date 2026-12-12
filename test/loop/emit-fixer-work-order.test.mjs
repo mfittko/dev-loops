@@ -1741,39 +1741,40 @@ test("F5: plan fields outside the digest never let different local bytes pass th
   });
 });
 
-test("F5: a plan edited in place grants nothing", async () => {
-  await withFixture(async ({ wt, emit }) => {
+test("F5: bound receipt plan failures grant nothing and name each drop reason", async () => {
+  const cases = [
+    ["plan_not_canonical", async ({ unit, receiptFile, receipt }) => {
+      const keyed = path.join(path.dirname(unit.planPath), "keyed-plan.json");
+      await writeFile(keyed, await readFile(unit.planPath));
+      await writeFile(receiptFile, JSON.stringify({ ...receipt, subject: { ...receipt.subject, planPath: keyed } }));
+    }],
+    ["plan_digest_mismatch", async ({ unit, plan }) => {
+      const edited = JSON.parse(plan);
+      edited.workOrder.mutationAuthority.allowedPaths = ["src"];
+      await writeFile(unit.planPath, JSON.stringify(edited));
+    }],
+    ["receipt_unreadable", async ({ unit }) => {
+      await writeFile(unit.planPath, "not json");
+    }],
+  ];
+  for (const [reason, corrupt] of cases) await withFixture(async ({ root, wt, emit }) => {
     const unit = await emit();
     assert.equal(pull(unit, wt).status, 0);
-    assert.equal(hook(wt, path.join(wt, "src", "a.mjs")), "allow");
-    const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
-    plan.workOrder.mutationAuthority.allowedPaths = ["src"];
-    await writeFile(unit.planPath, JSON.stringify(plan));
-    assert.equal(hook(wt, path.join(wt, "src", "a.mjs")), "deny", "the edited plan no longer reproduces its workOrderDigest");
-    assert.equal(hook(wt, unit.workOrder.outputRefs[0]), "deny", "the edited plan keeps no outputRef");
-    assert.match(denyReason(wt, unit.workOrder.outputRefs[0]), new RegExp(`${unit.executionIdentity}: plan_digest_mismatch`));
-  });
-});
-
-test("F5: the deny names plan_not_canonical and receipt_unreadable for a bound receipt", async () => {
-  await withFixture(async ({ root, wt, emit }) => {
-    const unit = await emit();
-    assert.equal(pull(unit, wt).status, 0);
-    const receiptFile = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef);
-    const receipt = JSON.parse(await readFile(receiptFile, "utf8"));
+    const target = path.join(wt, "src", "a.mjs");
     const output = unit.workOrder.outputRefs[0];
-    const keyed = path.join(path.dirname(unit.planPath), "keyed-plan.json");
-    await writeFile(keyed, await readFile(unit.planPath));
-    await writeFile(receiptFile, JSON.stringify({ ...receipt, subject: { ...receipt.subject, planPath: keyed } }));
-    assert.equal(hook(wt, output), "deny");
-    assert.match(denyReason(wt, output), new RegExp(`${unit.executionIdentity}: plan_not_canonical`));
-    const plan = await readFile(unit.planPath, "utf8");
-    await writeFile(receiptFile, JSON.stringify(receipt));
-    await writeFile(unit.planPath, "not json");
-    assert.equal(hook(wt, output), "deny");
-    assert.match(denyReason(wt, output), new RegExp(`${unit.executionIdentity}: receipt_unreadable`));
-    await writeFile(unit.planPath, plan);
+    assert.equal(hook(wt, target), "allow");
     assert.equal(hook(wt, output), "allow");
+    const receiptFile = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef);
+    const receiptBytes = await readFile(receiptFile);
+    const plan = await readFile(unit.planPath, "utf8");
+    await corrupt({ unit, receiptFile, receipt: JSON.parse(receiptBytes), plan });
+    assert.equal(hook(wt, target), "deny", reason);
+    assert.equal(hook(wt, output), "deny", reason);
+    assert.match(denyReason(wt, output), new RegExp(`${unit.executionIdentity}: ${reason}`));
+    await writeFile(receiptFile, receiptBytes);
+    await writeFile(unit.planPath, plan);
+    assert.equal(hook(wt, target), "allow", `${reason} restored`);
+    assert.equal(hook(wt, output), "allow", `${reason} restored`);
   });
 });
 
