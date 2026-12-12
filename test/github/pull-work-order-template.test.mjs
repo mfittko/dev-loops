@@ -218,6 +218,14 @@ test("the lookup form builds the registered template with its digest and writes 
   });
 });
 
+test("the lookup form fails closed on a malformed .devloops instead of printing a template without the repo layer", async () => {
+  await withDir(async (root) => {
+    registerRoleTemplate("quality", () => ({ ok: true, text: "# Built\n" }));
+    await writeFile(path.join(root, ".devloops"), "version: 1\nstrategy: [unterminated\n", "utf8");
+    await assert.rejects(runMain(["--role", "quality"], { cwd: root }));
+  });
+});
+
 test("an unknown role exits 1 with a usage error that lists the registered roles (A3)", async () => {
   for (const argv of [["--role", "nobody"], ["--role", "nobody", IDENTITY]]) {
     const result = await runMain(argv, { cwd: process.cwd() });

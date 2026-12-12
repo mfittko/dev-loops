@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
@@ -165,7 +165,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     process.stderr.write(`the lookup form --role <role> reads no executionIdentity and takes no --tmp-root\n${USAGE}\n`);
     return 2;
   }
-  if (lookup) return lookupRoleTemplate(values.role, (await loadDevLoopConfig({ repoRoot: cwd })).config);
+  if (lookup) return lookupRoleTemplate(values.role, (await loadDevLoopConfigStrict({ repoRoot: cwd })).config);
   const tmpRoots = values["tmp-root"] ? [path.resolve(cwd, values["tmp-root"])] : resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"));
   // An injected receiptTmpRoot pins where the receipt lands, which the child cannot honor: pull locally.
   const execution = positionals[0];
