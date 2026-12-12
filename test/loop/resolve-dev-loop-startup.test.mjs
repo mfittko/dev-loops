@@ -5602,7 +5602,8 @@ for (const [label, initial, lookups, adds] of [
   ["in Backlog", "Backlog", 2, 0],
   ["in Next Up", "Next Up", 2, 0],
   ["On hold", "On hold", 2, 0],
-  ["with no Status", null, 2, 0],
+  // The add path sets the Status of a card that has none (issue 3380 slice queue), so no second lookup runs.
+  ["with no Status", null, 1, 0],
   ["already In Progress", "In Progress", 1, 0],
 ]) {
   test(`3380: a started issue lane puts a card ${label} in In Progress, calling the add path once and the move path at most once`, async () => {

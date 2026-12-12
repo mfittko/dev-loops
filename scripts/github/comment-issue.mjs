@@ -4,6 +4,13 @@ import { parseIssueNumber, parseAllowedRefsCsv, requireTokenValue, runChild } fr
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { commentIssue as coreCommentIssue, resolveCommentBody } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
+import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from "@dev-loops/core/loop/refinement-grill-state";
+import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
+import { enqueueBoardItem } from "./create-pr.mjs";
+import { applyDevloopsBoard } from "../projects/_resolve-project.mjs";
+import { main as reorderQueueItem } from "../projects/reorder-queue-item.mjs";
+import { repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
   JQ_OUTPUT_ERROR_ENVELOPE,
@@ -140,8 +147,10 @@ const GRILL_RESULTS_HEADING = "## 🔬 Grill / refinement results";
 
 // A comment posted here is loop-owned, so the grill detector must not read it as a spec change.
 // The marker goes first unless the first non-empty line already marks the comment.
+const firstLine = (body) => body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
+
 function withLoopCommentMarker(body) {
-  const first = body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
+  const first = firstLine(body);
   return first.startsWith("<!-- dev-loops:") || first === GRILL_RESULTS_HEADING ? body : `${LOOP_COMMENT_MARKER}\n${body}`;
 }
 
@@ -154,9 +163,51 @@ export async function commentIssue(options, { env = process.env, ghCommand = "gh
   return coreCommentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
 }
 
+// Best-effort board step after a grill results comment: a grill-clean issue with `prio:0` or `prio:1`
+// moves to Next Up (added when missing); `prio:0` then goes to the top. A card in In Progress, Done
+// or On hold stays. Returns the failure text, or null when it succeeded or had nothing to do.
+async function promoteGrillClean({ repo, issue, cwd, env, run }) {
+  if (!loadBoardConfig(cwd).enabled) return null;
+  try {
+    const read = await run("gh", ["api", `repos/${repo}/issues/${issue}`, "--jq", "{pr: (.pull_request != null), labels: [.labels[].name]}"], env);
+    if (read.code !== 0) throw new Error(read.stderr?.trim() || `gh exit code ${read.code}`);
+    const { pr, labels } = JSON.parse(read.stdout);
+    const top = labels.includes("prio:0");
+    if (pr || !(top || labels.includes("prio:1"))) return null;
+    const facts = await fetchSpecChangeFacts({ repo, number: issue, env, runChild: run });
+    const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
+      body: facts.body,
+      comments: facts.comments,
+      bodyLastEditedAt: facts.lastEditedAt,
+      commentsTruncated: facts.commentsTruncated,
+      resolveLinkedDoc: repoLinkedDocResolver(cwd),
+    }));
+    if (grill.state !== GRILL_STATE.GRILL_CLEAN) return null;
+    const { columnNames } = loadStateColumnMap(cwd);
+    const nextUp = columnNames[LOGICAL_COLUMN.NEXT_UP];
+    const board = await enqueueBoardItem({ repo, itemNumber: issue, column: nextUp, cwd, env, runChild: run });
+    if (!board.enqueued) return board.reason;
+    let status = board.status;
+    if (board.alreadyPresent && status !== nextUp) {
+      if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], "On hold"].includes(status)) return null;
+      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd });
+      if (moved.skipped) return moved.reason;
+      status = moved.result?.item?.newColumn;
+    }
+    if (top && status === nextUp) {
+      const args = { repo, _subcommand: "move-to-top", _positional: [String(issue)] };
+      applyDevloopsBoard(args, cwd);
+      await reorderQueueItem(args, { env, runChild: run });
+    }
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 export async function runCli(
   argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild } = {},
+  { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), ghCommand = "gh", run = runChild } = {},
 ) {
   let options;
   try {
@@ -178,11 +229,17 @@ export async function runCli(
   const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
   if (fieldsError !== undefined) return fieldsError;
   let result;
+  let body;
   try {
-    result = await commentIssue(options, { env, ghCommand, run });
+    body = await resolveCommentBody(options);
+    result = await commentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
   } catch (error) {
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;
+  }
+  if (firstLine(body) === GRILL_RESULTS_HEADING) {
+    const failure = await promoteGrillClean({ repo: options.repo, issue: options.issue, cwd, env, run });
+    if (failure !== null) stderr.write(`board: grill-clean promotion failed: ${failure.replace(/\s+/gu, " ")}\n`);
   }
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }

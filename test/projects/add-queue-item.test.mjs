@@ -338,21 +338,24 @@ describe("add-queue-item", () => {
       assert.equal("requestedColumn" in result.item, false);
     });
 
-    it("omits the moved signal when the already-present item has no known Status", async () => {
-      // Unknown/absent Status must not emit a misleading moved:false + currentColumn:null.
+    it("sets the requested Status on an already-present card that has none", async () => {
       const existingItem = makeItemNode("PVTI_existing", makeContent("Issue", 10), null);
       const responses = [
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
         { payload: issueSideItemsResponse([existingItem]) },
+        { payload: resolveIssueResponse("I_kwDO_10") },
+        // No add call: only the Status update.
+        { payload: updateFieldResponse() },
       ];
       const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Next Up" },
+        { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Backlog" },
         { env: {}, runChild: mockRunChild(responses) },
       );
+      assert.equal(result.item.itemId, "PVTI_existing");
       assert.equal(result.item.alreadyPresent, true);
-      assert.equal(result.item.status, null);
+      assert.equal(result.item.status, "Backlog");
       assert.equal("moved" in result.item, false);
       assert.equal("currentColumn" in result.item, false);
       assert.equal("requestedColumn" in result.item, false);
