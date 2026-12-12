@@ -797,6 +797,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "MAIN-AGENT-OPERATOR-ROUND-SCRIPT",
+      "enforcement": "doc"
+    },
+    {
       "id": "MAIN-CLAUDE-DISPATCH-MODEL",
       "enforcement": "agent",
       "enforcementNote": "Resolving the Claude dispatch model with gate resolve-role and passing it only when non-null is a dispatching-agent step; no script observes it."
