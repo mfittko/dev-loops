@@ -713,13 +713,14 @@ export function decideFixerWriteGuard({ agentType = null, targetPath = null, sym
   if (granted) return ALLOW;
   return deny(grants.length === 0
     ? "no current fixer work-order pull grants a mutation authority. A pull line run with a prefix, suffix, redirect or `cd` records no grant; run the exact dispatched pull line again, alone. " +
+      "Pull the context first (`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`), then its role template (`dev-loops-run scripts/github/pull-work-order.mjs --role fixer <executionIdentity>`), the first required read of a context that pins one; each is a separate call. " +
       "The coordinator emits the work order and dispatches its pointer: `dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`"
     : `no current pull grants path ${JSON.stringify(rel)} on branch ${JSON.stringify(checkout.branch)}`,
   grants.length === 0 ? "FIXER_NO_GRANT" : "FIXER_MUTATION_BOUNDARY");
 }
 
 const GATE_ROUND_CHILD_ROLES = new Set(["review", "judge"]);
-const MAIN_SESSION_REVIEW_FORM = "dispatch the `dev-loop` coordinator with `loop startup --pr <n> --review`";
+const MAIN_SESSION_REVIEW_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator";
 // A gate unit is reachable only through its work-order ref or execution identity, so a dev-loop or main-session `review` or `judge` prompt
 // that names `pull-work-order` and carries either token marks a gate dispatch, whatever the flag order, `=` form,
 // quoting or wrapping. A prose pre-PR brief may quote a token but runs no pull. ponytail: a shape gate; a ref or identity assembled from
@@ -797,8 +798,8 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
       decision: "deny",
       reason: withHookMarker("GATE_COORDINATOR_REQUIRED",
         `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the main session: its prompt pulls a gate work order. ` +
-        "Dispatch the `dev-loop` coordinator for `loop startup --pr <n> --review`, and state `--auto` in the dispatch prompt when the operator gave it; " +
-        "it runs the review round and, on an interactive run, hands back the review URL, the opener path and the submit command. " +
+        "Run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` (plus `--auto` when the operator gave it) and dispatch its printed `dispatchPayload` to the `dev-loop` coordinator unchanged; " +
+        "from that context the coordinator runs `loop startup --pr <n> --review` and the review round and, on an interactive run, hands back the review URL, the opener path and the submit command. " +
         "A prose brief that only quotes a work-order ref or execution identity is denied too: pass the text by file path or remove the token.",
         MAIN_SESSION_REVIEW_FORM),
     };
@@ -811,6 +812,20 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
         `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the dev-loop coordinator. ` +
         "Dispatch one `gate-coordinator` agent for the gate round; it dispatches the round's review and judge agents and returns the typed round result." +
         dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
+    };
+  }
+  // The coordinator (main session -> `dev-loop`) and the fixer (`dev-loop` -> `fixer`) join the pointer-dispatch set (ADR 2482):
+  // each is dispatched only as its role's pointer, and the denial names the emitter to run. Other callers keep their path.
+  const pointerRole = !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator" : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null;
+  if (pointerRole && !isDispatchPointer(prompt, pointerRole)) {
+    const emitter = pointerRole === "coordinator"
+      ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
+      : "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`";
+    return {
+      decision: "deny",
+      reason: withHookMarker("GATE_DISPATCH_NOT_VERBATIM",
+        `GATE_DISPATCH_NOT_VERBATIM: ADR 2482 denied this \`${target}\` dispatch: the prompt is not an emitted \`${pointerRole}\` dispatch pointer. ` +
+        `Run ${emitter}, then dispatch its printed dispatch pointer byte for byte (surrounding whitespace is ignored), with no added prose.` + dispatchDiagnostic(prompt, pointerRole, judgeWorkOrderRef)),
     };
   }
   if (caller !== GATE_COORDINATOR_AGENT_TYPE) return ALLOW;

@@ -8,7 +8,7 @@ import { cp, mkdir, readFile, readdir, realpath, rm, stat, symlink, utimes, writ
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
-import { DISPATCH_POINTER_MAX_BYTES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { ensureOriginHead, ensureTrustConfigCheckout, withTempDir, writeGhStub } from "../_helpers.mjs";
@@ -29,6 +29,8 @@ const run = (script, args, cwd) => {
 // The pull (ADR 0115): the execution identity alone, resolved through the execution index.
 const pullShort = (execution, cwd) => run("pull-work-order.mjs", [execution], cwd);
 const pull = (unit, cwd, over = {}) => pullShort(over.execution ?? unit.executionIdentity, cwd);
+// The bound template pull (ADR 2482): acceptance needs its receipt next to the context receipt.
+const pullTemplate = (unit, cwd) => run("pull-work-order.mjs", ["--role", unit.workOrderRef.split(":")[0], unit.executionIdentity], cwd);
 const indexPath = (root, unit) => executionIndexPath(path.join(root, "tmp"), unit.executionIdentity);
 const refusal = (result) => (assert.equal(result.status, 1, result.stderr), JSON.parse(result.stdout));
 const withDir = (fn) => withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-pull-" });
@@ -58,13 +60,14 @@ test("pull returns exactly the emitted work order, carrying the widening rule, a
     const result = pull(unit, root);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(result.stdout, await readFile(unit.promptPath, "utf8"));
-    assert.match(result.stdout, /Widening: .*MAY read further code, spec, contracts or prior findings.*`contextWidened`/);
-    assert.match(unit.workOrder.executionRules.widening, /contextWidened/);
+    assert.equal(result.stdout.includes("Widening:"), false, "the context prints no procedure");
+    assert.match(await readFile(unit.workOrder.roleTemplate.path, "utf8"), /Widening: required reads are the default context, not a ceiling\. You MAY read further code, spec, contracts or prior findings.*`contextWidened`/);
+    assert.equal(unit.workOrder.executionRules.widening, undefined);
     const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
     assert.deepEqual(
       { ...receipt, pulledAt: undefined },
       { executionIdentity: unit.executionIdentity, role: "review", workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest,
-        materializationHash: unit.materializationHash, subject: { repo: "o/r", pr: 7, gate: GATE, headSha: HEAD, roundId: unit.executionIdentity.replace(/-u\d+$/, ""), scope: unit.scope }, pulledAt: undefined },
+        materializationHash: unit.materializationHash, subject: { repo: "o/r", pr: 7, gate: GATE, headSha: HEAD, roundId: unit.executionIdentity.replace(/-u\d+$/, ""), scope: unit.scope }, templateDigest: unit.workOrder.roleTemplate.digest, pulledAt: undefined },
     );
   });
 });
@@ -80,7 +83,9 @@ test("a re-pull keeps the first receipt, so a result written after the first pul
     await writeFile(early, "{}", "utf8");
     await utimes(early, secondsAgo(20), secondsAgo(20));
     assert.equal(pull(unit, root).status, 0);
+    assert.equal(pullTemplate(unit, root).status, 0);
     await utimes(receiptPath, secondsAgo(10), secondsAgo(10));
+    await utimes(templateReceiptPath(query.receiptTmpRoot, unit.workOrderRef), secondsAgo(10), secondsAgo(10)); // the result must postdate the later of the two receipts
     await writeFile(late, "{}", "utf8");
     await utimes(late, secondsAgo(5), secondsAgo(5));
     const before = { bytes: await readFile(receiptPath, "utf8"), mtimeMs: (await stat(receiptPath)).mtimeMs };
@@ -100,6 +105,7 @@ for (const [field, stale] of [["materializationHash", "0".repeat(64)], ["subject
       const query = { receiptTmpRoot: path.join(root, "tmp"), workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, role: "review" };
       const receiptPath = pullReceiptPath(query.receiptTmpRoot, unit.workOrderRef);
       assert.equal(pull(unit, root).status, 0);
+      assert.equal(pullTemplate(unit, root).status, 0);
       const first = JSON.parse(await readFile(receiptPath, "utf8"));
       const oldPulledAt = new Date(Date.now() - 20_000).toISOString();
       await writeFile(receiptPath, JSON.stringify({ ...first, [field]: stale, pulledAt: oldPulledAt }), "utf8");
@@ -166,7 +172,7 @@ test("semantic mutation refuses as semantic_identity_mismatch; a materialization
     const planPath = buildGateEmitPlanPath({ repo: "o/r", pr: "7", gate: GATE, headSha: HEAD, tmpRoot: path.join(root, "tmp") });
     const plan = JSON.parse(await readFile(planPath, "utf8"));
     const mutated = structuredClone(plan);
-    mutated.units[0].workOrder.angleInstructions[0].prompt = "Something else.";
+    mutated.units[0].workOrder.assignedAngles = ["something-else"];
     await writeFile(planPath, JSON.stringify(mutated), "utf8");
     assert.equal(refusal(pull(unit, root)).refusal, "semantic_identity_mismatch");
     assert.equal(refusal(pullShort(unit.executionIdentity, root)).refusal, "semantic_identity_mismatch");
@@ -178,9 +184,9 @@ test("semantic mutation refuses as semantic_identity_mismatch; a materialization
     await rm(unit.promptPath);
     assert.equal(refusal(pull(unit, root)).refusal, "local_materialization_integrity_failure");
     assert.equal(refusal(pullShort(unit.executionIdentity, root)).refusal, "local_materialization_integrity_failure");
-    // A self-consistent work order without the widening rule fails the review adapter.
+    // A self-consistent work order without assigned angles fails the review adapter.
     const [invalid] = plan.units;
-    delete invalid.workOrder.executionRules.widening;
+    invalid.workOrder.assignedAngles = [];
     invalid.workOrderDigest = workOrderDigest(invalid.workOrder);
     await writeFile(planPath, JSON.stringify(plan), "utf8");
     const entry = JSON.parse(await readFile(indexPath(root, unit), "utf8"));
@@ -285,6 +291,7 @@ test("a pull from a linked-worktree cwd writes the receipt under the main checko
     git(["worktree", "add", "-q", linked]);
     const unit = await emitRound(linked);
     assert.equal(pull(unit, linked).status, 0);
+    assert.equal(pullTemplate(unit, linked).status, 0);
     assert.equal(existsSync(pullReceiptPath(path.join(main, "tmp"), unit.workOrderRef)), true);
     assert.equal(existsSync(pullReceiptPath(path.join(linked, "tmp"), unit.workOrderRef)), false);
     // consolidate-fanin.mjs resolves the receipt root from the round's tmp root this way.
@@ -362,7 +369,7 @@ test("a digest mismatch across two code trees names both roots, both versions an
       const planPath = buildGateEmitPlanPath({ repo: "o/r", pr: "7", gate: GATE, headSha: HEAD, tmpRoot: path.join(root, "tmp") });
       const plan = JSON.parse(await readFile(planPath, "utf8"));
       const mutated = structuredClone(plan);
-      mutated.units[0].workOrder.angleInstructions[0].prompt = "Something else.";
+      mutated.units[0].workOrder.assignedAngles = ["something-else"];
       await writeFile(planPath, JSON.stringify(mutated), "utf8");
       const plain = refusal(pullShort(unit.executionIdentity, root));
       assert.equal(plain.refusal, "semantic_identity_mismatch");
@@ -590,19 +597,24 @@ test("historical judge pull delegates to the index-owning new renderer and its p
       const pulled = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mjs"), plan.executionIdentity], { cwd: old, encoding: "utf8", env: { ...process.env, NODE_V8_COVERAGE: coverage } });
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
       assert.equal(pulled.stdout, await readFile(plan.promptPath, "utf8"));
-      assert.ok(pulled.stdout.includes("## Codex after-pull setup"));
+      assert.deepEqual(plan.workOrder.roleTemplate.keys, ["harness:codex"], "the Codex setup section moved into the template");
       assert.equal(process.cwd(), checkout, "delegation never changes the judge's native cwd");
-      assert.ok(pulled.stdout.includes(`Widening: ${plan.workOrder.executionRules.widening}`));
       const evidence = plan.workOrder.requiredReads.find((read) => read.kind === "evidence");
       assert.ok((await readFile(evidence.path, "utf8")).includes(`worktree: ${current}\n`));
       const loaded = (await Promise.all((await readdir(coverage)).map(async (file) => JSON.parse(await readFile(path.join(coverage, file), "utf8")).result.map((entry) => entry.url)))).flat();
       for (const file of [path.join(old, "scripts/github/pull-work-order.mjs"), path.join(current, "scripts/github/pull-work-order.mjs"), path.join(current, "scripts/loop/emit-judge-work-order.mjs")]) assert.ok(loaded.includes(pathToFileURL(file).href), file);
+      // The historical puller predates the template forms: the current puller serves the bound template pull.
+      const templatePulled = spawnSync("node", [path.join(current, "scripts/github/pull-work-order.mjs"), "--role", "judge", plan.executionIdentity], { cwd: current, encoding: "utf8" });
+      assert.equal(templatePulled.status, 0, templatePulled.stdout + templatePulled.stderr);
       assert.equal((await verifyPullReceipt({ receiptTmpRoot: path.join(resolveMainWorktreeRoot(checkout), "tmp"), role: "judge", ...plan })).ok, true);
       await writeFile(plan.promptPath, `${pulled.stdout}\nForged setup\n`);
       const tampered = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mjs"), plan.executionIdentity], { cwd: old, encoding: "utf8" });
       assert.equal(refusal(tampered).refusal, "local_materialization_integrity_failure");
     } finally {
-      for (const plan of receipts) await rm(pullReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef), { force: true });
+      for (const plan of receipts) {
+        await rm(pullReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef), { force: true });
+        await rm(templateReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef), { force: true });
+      }
     }
   })));
 });

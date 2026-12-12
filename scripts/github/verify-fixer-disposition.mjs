@@ -265,7 +265,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     if (!Array.isArray(order.mutationAuthority?.allowedPaths) || order.mutationAuthority.allowedPaths.length
       || typeof order.mutationAuthority.branch !== "string" || !order.mutationAuthority.branch.trim()
       || !Array.isArray(order.outputRefs) || order.outputRefs.length !== 1
-      || typeof order.executionRules?.contract !== "string" || typeof order.executionRules.validation !== "string") throw new Error("complete requires empty source selectors, branch, single output and execution rules");
+      || typeof order.executionRules?.contract !== "string") throw new Error("complete requires empty source selectors, branch, single output and execution rules");
     if (!["act-list", "threads"].includes(order.source) || !required(order.source)
       || ofKind(order.source === "act-list" ? "threads" : "act-list").length || !digest("sourceDigest")) throw new Error("complete requires exactly one authenticated ACT or THREAD source");
   }

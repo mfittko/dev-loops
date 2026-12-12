@@ -87,7 +87,11 @@ test("real startup, envelope, MAIN emission and CLI pull preserve the PR route f
       assert.equal(emission.code, 0, emission.stderr);
       const out = JSON.parse(emission.stdout);
       const plan = JSON.parse(await readFile(out.planPath, "utf8"));
-      assert.deepEqual(plan.workOrder.handoff, expectedHandoff);
+      // The context pins each handoff read (ADR 2482), so the reads compare by path.
+      const { requiredReads: pinnedReads, ...handoff } = plan.workOrder.handoff;
+      const { requiredReads: expectedReads, ...expectedRest } = expectedHandoff;
+      assert.deepEqual(handoff, expectedRest);
+      assert.deepEqual(pinnedReads.map((read) => read.path), expectedReads);
       if (harness === "codex") {
         assert.deepEqual(plan.workOrder.codexBootstrap.cwd, { processCwd: f.main, repositoryRoot: f.main, branch: "main" });
         for (const contract of plan.workOrder.codexBootstrap.contracts) {
@@ -96,7 +100,7 @@ test("real startup, envelope, MAIN emission and CLI pull preserve the PR route f
       } else assert.equal(Object.hasOwn(plan.workOrder, "codexBootstrap"), false);
       const pulled = await runNode(puller, [out.executionIdentity], { cwd: f.main, env: f.env });
       assert.equal(pulled.code, 0, pulled.stderr);
-      assert.equal(pulled.stdout, await readFile(plan.promptPath, "utf8"));
+      assert.equal(pulled.stdout, await readFile(path.join(path.dirname(out.planPath), `order-${out.executionIdentity}.md`), "utf8"));
       const threeFlag = await runNode(puller, ["--ref", out.workOrderRef, "--digest", `sha256:${"0".repeat(64)}`, "--execution", out.executionIdentity], { cwd: f.main, env: f.env });
       assert.equal(threeFlag.code, 2);
     }

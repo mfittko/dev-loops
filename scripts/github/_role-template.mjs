@@ -8,7 +8,13 @@
  * form of `pull-work-order.mjs --role <role>` runs it from the checkout it runs in.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveReviewerRole } from "@dev-loops/core/config";
+import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mjs";
+import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mjs";
+import { SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
 
 const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 
@@ -29,16 +35,17 @@ function markedRuleIds(docsDir) {
 /**
  * Build one template. `render(dir)` returns the text for the docs directory `dir`. `subject`, `artifact`,
  * `source` and `rerun` only word the refusals ("The <subject> contract is missing", "The <artifact> names
- * rule IDs", "update <source>", "<rerun>"). Returns `{ ok: true, text }` or a refusal
+ * rule IDs", "update <source>", "<rerun>"). `markedIds` (default: the markers under `docsDir`) is the set of rule IDs a
+ * render may name. Returns `{ ok: true, text }` or a refusal
  * `{ ok: false, refused: true, reason, error, recovery }`.
  */
-export function buildRoleTemplate({ docsDir, docs, pins, render, subject, artifact, source, rerun }) {
+export function buildRoleTemplate({ docsDir, docs, pins, render, subject, artifact, source, rerun, markedIds }) {
   const files = docs.map((file) => path.join(docsDir, file));
   const missing = files.find((file) => !existsSync(file));
   if (missing) {
     return refuse("contract_missing", `The ${subject} contract is missing: ${missing}`, `operator: reinstall the dev-loops package or restore ${missing} from the dev-loops source checkout, ${rerun}`);
   }
-  const marked = markedRuleIds(docsDir);
+  const marked = markedIds ?? markedRuleIds(docsDir);
   // Scan a placeholder-path render: an uppercase hyphenated directory name is not a rule ID.
   const unresolved = ruleIdsIn(render("docs")).filter((id) => !marked.has(id));
   if (unresolved.length > 0) {
@@ -62,3 +69,151 @@ export const roleTemplateBuilder = (role) => ROLE_TEMPLATES.get(role);
 
 /** Drop the builder of `role`, so a test restores the registry it changed. */
 export const unregisterRoleTemplate = (role) => ROLE_TEMPLATES.delete(role);
+
+/**
+ * The own block of the rule marked at 1-based `line`. A marker with text after it on its line (a list item or table row)
+ * owns that text only. A marker alone on its line owns the lines below it, a heading directly below it included, up to the
+ * next rule marker, a later heading or a non-blank line indented less than the marker, outside a fence.
+ */
+function ruleBlock(content, line) {
+  const lines = content.split(/\r?\n/);
+  const marker = lines[line - 1];
+  const inline = marker.replace(/^.*?<!--\s*rule:[^>]*-->/, "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (inline) return inline;
+  const indent = marker.length - marker.trimStart().length;
+  const out = [];
+  let fence = "";
+  let started = false;
+  for (const text of lines.slice(line)) {
+    const mark = text.trim().match(/^(```|~~~)/)?.[1];
+    if (mark) fence = fence === "" ? mark : fence === mark ? "" : fence;
+    else if (fence === "" && text.trim() !== "") {
+      const heading = /^#{1,6}\s/.test(text.trim());
+      if ((heading && started) || /<!--\s*rule:/.test(text) || text.length - text.trimStart().length < indent) break;
+      started = true;
+    }
+    out.push(text);
+  }
+  return out.join("\n").replace(/<!--[\s\S]*?-->/g, "").trim();
+}
+
+/** Rule ID to its first definition (`{ id, body }`, `body` the whole rule block) in the sorted contract markdown under `packageRoot` (the roots the rule-ownership validator scans). */
+function ruleDefinitionsUnder(packageRoot) {
+  const defs = new Map();
+  for (const root of ["skills", "agents", "commands", "docs"]) {
+    const dir = path.join(packageRoot, root);
+    if (!existsSync(dir)) continue;
+    for (const rel of readdirSync(dir, { recursive: true }).filter((name) => name.endsWith(".md")).sort()) {
+      const content = readFileSync(path.join(dir, rel), "utf8");
+      for (const def of extractRuleDefinitions(content, rel)) if (!defs.has(def.id)) defs.set(def.id, { ...def, body: ruleBlock(content, def.line) });
+    }
+  }
+  return defs;
+}
+
+const DEFAULT_DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../skills/docs");
+
+/**
+ * The template of a role whose procedure lives in `agents/templates/<role>.md` (ADR 2482): the generic worker rules, the
+ * source text, then the full text of every rule the source names, so the brief is complete before work starts. The text
+ * holds no run value and no checkout path, so every execution of the role at one revision gets the same bytes.
+ */
+export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
+  // The source sits two directories above the docs directory (<package>/agents/templates), so a missing source refuses as `contract_missing`.
+  const source = `../../agents/templates/${role}.md`;
+  const defs = ruleDefinitionsUnder(path.resolve(docsDir, "../.."));
+  const render = (dir) => {
+    const body = readFileSync(path.join(docsDir, source), "utf8").trimEnd();
+    // The rules the procedure names, with their full text. The unresolved-ID scan (`dir` is "docs") covers the source only: a rule text may mention an ID that no marker defines.
+    const rules = dir === "docs" ? [] : ruleIdsIn(body).filter((id) => defs.has(id)).map((id) => defs.get(id));
+    const inlined = rules.length === 0 ? "" : `\n\n## Rules\n\n${rules.map((def) => `### ${def.id}\n\n${def.body.trim()}`).join("\n\n")}`;
+    return `# ${role} role template\n\n${TEMPLATE_WORKER_RULES}\n\n${body}${inlined}\n`;
+  };
+  return buildRoleTemplate({ docsDir, docs: [source], pins: [], render, markedIds: new Set(defs.keys()), subject: `${role} template`, artifact: "template", source: `agents/templates/${role}.md`, rerun: "then pull the role template again." });
+}
+
+/**
+ * The keyed `angle:<name>` sections of every angle the resolved `config` gives a prompt (ADR 2482), sorted by name. Every
+ * review context at one revision and config therefore pins one template, and a unit's keys select its own angles.
+ */
+function reviewAngleSections(config) {
+  const names = Object.values(config?.gates ?? {}).flatMap((gate) => (Array.isArray(gate?.angles) ? gate.angles : [])).map((entry) => (typeof entry === "string" ? entry : entry?.name));
+  return [...new Set(names.filter((name) => typeof name === "string" && name !== ""))].sort().flatMap((angle) => {
+    const { persona, prompt } = resolveReviewerRole(config, angle);
+    return typeof prompt === "string" && prompt.trim().length > 0 ? [`\n<!-- section: angle:${angle} -->\n### Angle: ${angle} (persona: ${persona})\n${prompt}\n<!-- /section -->\n`] : [];
+  });
+}
+
+// The four roles of the contract step (S1). Later slices register theirs here. A builder takes `{ config }`, the resolved dev-loops config; only the review template reads it.
+for (const role of ["judge", "fixer", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
+registerRoleTemplate("review", ({ config } = {}) => {
+  const built = buildSourceTemplate("review");
+  return built.ok ? { ...built, text: built.text + reviewAngleSections(config).join("") } : built;
+});
+
+/** The named steps of each role: the values a required read's `before` takes (ADR 2482, item 6). */
+export const ROLE_STEPS = Object.freeze({ review: ["review"], judge: ["judgment"], fixer: ["edit", "push"], coordinator: ["coordinate"] });
+
+/**
+ * The emitter-side read rule (ADR 2482, item 6): every required read names the step it must be read before, no path sits in both
+ * lists and every suggested path resolves against `root`. Throws a WorkOrderRefusal named `invalid_context_reads`.
+ */
+export function assertContextReads(role, { requiredReads = [], suggestedReads = [] }, root = process.cwd()) {
+  const steps = ROLE_STEPS[role] ?? [];
+  const refuse = (message) => { throw new WorkOrderRefusal("invalid_context_reads", `${role} context: ${message}`, false, "operator: correct the context's requiredReads and suggestedReads (a `before` step of the role, no shared path, resolvable suggested paths), then re-run the emitter"); };
+  const unplaced = requiredReads.find((read) => !steps.includes(read?.before));
+  if (unplaced) refuse(`required read ${JSON.stringify(unplaced.path)} needs a \`before\` step of ${steps.join(", ")}`);
+  const required = new Set(requiredReads.map((read) => read.path));
+  const both = suggestedReads.find((read) => required.has(read.path));
+  if (both) refuse(`path ${JSON.stringify(both.path)} is in both the required and the suggested reads`);
+  const unresolved = suggestedReads.find((read) => !existsSync(path.resolve(root, read.path)));
+  if (unresolved) refuse(`suggested read ${JSON.stringify(unresolved.path)} does not resolve`);
+}
+
+/** Refuse a template whose section markers are unbalanced or nested, or a key that no section defines (the filter would drop it silently). */
+function assertSectionMarkers(role, text, keys = []) {
+  // The same marker grammar as the section filter: an opening marker needs its line break.
+  let depth = 0;
+  for (const [marker] of text.matchAll(new RegExp(`${SECTION_OPEN}|${SECTION_CLOSE}`, "g"))) {
+    depth += marker.startsWith("<!-- section") ? 1 : -1;
+    if (depth < 0 || depth > 1) break;
+  }
+  if (depth !== 0) throw new WorkOrderRefusal("role_template_markers_invalid", `the ${role} template has an unbalanced or nested section marker`, false, `operator: fix agents/templates/${role}.md so each \`<!-- section: KEY -->\` line closes with \`<!-- /section -->\` before the next opens, then re-run the emitter`);
+  const defined = new Set([...text.matchAll(new RegExp(SECTION_OPEN, "g"))].flatMap(([, key]) => key.split("|")));
+  const unknown = keys.find((key) => !defined.has(key));
+  if (unknown !== undefined) throw new WorkOrderRefusal("role_template_key_unknown", `the ${role} template defines no section keyed ${JSON.stringify(unknown)}; defined: ${[...defined].sort().join(", ") || "none"}`, false, `operator: pass a key that agents/templates/${role}.md defines, or add that section to the template, then re-run the emitter`);
+}
+
+/** The marker and key check of a pin's stored template against `pin.keys`, for an emitter that adds keys to a pin after `pinRoleTemplate` (one unit's keys of a round). */
+export const assertPinnedKeys = (pin) => assertSectionMarkers(pin.role, readFileSync(pin.path, "utf8"), pin.keys);
+
+/**
+ * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
+ * pin for the context: `{ role, path, digest, toolchainRoot, keys?, root? }` (ADR 2482). `keys` name the keyed sections the
+ * context selects; `toolchainRoot` is the emitting toolchain, which the template's worker rules resolve contracts against;
+ * `rooted: false` makes the first-read line use the plain launcher. `config` is the resolved dev-loops config the builder reads
+ * (the review template's angle sections). A refusal of the builder throws as a WorkOrderRefusal.
+ */
+export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, config }) {
+  const build = roleTemplateBuilder(role);
+  if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`, false, `operator: dispatch one of the roles with a template (${[...ROLE_TEMPLATES.keys()].join(", ")}), or register a template source for ${role}`);
+  const built = build({ config });
+  if (!built.ok) throw new WorkOrderRefusal(built.reason, built.error, false, built.recovery);
+  assertSectionMarkers(role, built.text, keys);
+  const digest = materializationHash(built.text);
+  tmpRoot = path.resolve(tmpRoot);
+  const file = path.join(tmpRoot, "role-templates", `${role}-${digest.replace(/^sha256:/, "")}.md`);
+  if ((await readFile(file, "utf8").catch(() => null)) !== built.text) {
+    const temp = `${file}.tmp-${process.pid}`;
+    try {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(temp, built.text, "utf8");
+      await rename(temp, file);
+    } catch (err) {
+      await rm(temp, { force: true }).catch(() => {}); // best effort: the refusal below names the store failure
+      throw new WorkOrderRefusal("role_template_store_failed", `the ${role} template cannot be stored at ${file}: ${err?.code ?? err}`, false, `operator: make ${path.dirname(file)} writable (free space, no file in its place), then re-run the emitter`);
+    }
+  }
+  const root = rooted ? pointerRoot(tmpRoot) : null;
+  return { role, path: file, digest, toolchainRoot: TOOLCHAIN_ROOT, ...(keys ? { keys } : {}), ...(root ? { root } : {}) };
+}

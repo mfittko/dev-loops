@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
 import { buildAdjacentBundle } from "../../scripts/github/build-adjacent-bundle.mjs";
 import { renderBriefingEvidence, renderBriefingPrefix, renderScopedBriefingVariant } from "../../scripts/github/write-gate-context.mjs";
 import { GATE_ANGLE_SCOPES } from "@dev-loops/core/config";
@@ -101,7 +102,7 @@ test("the evidence file lists expansion files and the files the cap dropped", as
   });
 });
 
-test("the brief says expansion reading is expected and narrows the widening wording, in the full prefix and every scoped variant", () => {
+test("the review role template says expansion reading is expected and narrows the widening wording; the prefix and scoped variants hold no such prose", () => {
   const prefixInput = {
     repo: "o/r", pr: 9, gate: "draft_gate", headSha: "abc1234567890", worktreeRoot: "/wt",
     contextPath: "tmp/gate-context/o-r/pr-9/draft_gate-abc.json", requiredReads: [],
@@ -113,12 +114,12 @@ test("the brief says expansion reading is expected and narrows the widening word
       diffOutput: "diff --git a/docs/a.md b/docs/a.md\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -1 +1 @@\n-old\n+new\n",
     }).text);
   }
-  for (const text of texts) {
-    assert.match(text, /`\.adjacentCode\.expansion\.files`/);
-    assert.match(text, /reading those files is expected/);
-    assert.match(text, /never re-read a hunk interior/);
-    assert.doesNotMatch(text, /open a source file only to widen PAST a hunk's edges/);
-  }
+  for (const text of texts) assert.doesNotMatch(text, /reading those files is expected|never re-read a hunk interior/);
+  const { text } = buildSourceTemplate("review");
+  assert.match(text, /`\.adjacentCode\.expansion\.files`/);
+  assert.match(text, /reading those files is expected/);
+  assert.match(text, /never re-read a hunk interior/);
+  assert.doesNotMatch(text, /open a source file only to widen PAST a hunk's edges/);
 });
 
 const FNS = (names) => names.map((n) => `export function ${n}(a) {\n  return a;\n}\n`).join("\n");

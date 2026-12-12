@@ -22,7 +22,7 @@ import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mj
 import { dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { executionIndexPath, pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
+import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { createHash } from "node:crypto";
@@ -1954,6 +1954,17 @@ test("judge-pass J5: prose-only, receipt-missing and foreign-invocation dispatch
   await writeFile(path.join(root, "review-plan.json"), JSON.stringify({ ...plan, workOrder: { ...plan.workOrder, role: "review" } }));
   await assert.rejects(runPass({ judgePlan: "./review-plan.json" }), /is not a judge invocation/);
   await assert.rejects(runPass({ gate: "pre_approval_gate" }), /is not a judge invocation/);
+  assert.equal(existsSync(path.join(root, "act.json")), false);
+});
+
+test("judge-pass J5: a context receipt without a template receipt, or a template receipt of another digest, refuses (A7)", async () => {
+  const { root, plan, runPass } = await deliveryCase();
+  const receiptFile = templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef);
+  const receipt = await readFile(receiptFile, "utf8");
+  await writeFile(receiptFile, JSON.stringify({ ...JSON.parse(receipt), templateDigest: `sha256:${"0".repeat(64)}` }));
+  await assert.rejects(runPass(), /judge delivery evidence failed \(template_receipt_mismatch\)/);
+  await rm(receiptFile);
+  await assert.rejects(runPass(), /judge delivery evidence failed \(template_receipt_missing\)/);
   assert.equal(existsSync(path.join(root, "act.json")), false);
 });
 

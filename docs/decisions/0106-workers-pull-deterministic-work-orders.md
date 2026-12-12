@@ -8,6 +8,8 @@ Amends [ADR 0086](./0086-gate-fanout-reference-seeded-work-orders.md): the condu
 
 Amended by [3887](./3887-pull-line-launcher-root.md): the judge's read-only boundary also allows the root form of the pull line, and the judge's write boundary also allows a verdict file in the emitter layout under a round root.
 
+Amended by [2482](./2482-every-persona-pulls-one-work-order.md): a work order has two layers, an execution context and a role template, and the pull serves both through the same command.
+
 ## Context
 
 ADR 0086 bounded each reviewer work order, but the coordinator still copied every work order into an agent-authored tool argument. On Claude Code that relay is the coordinator's own output, so it grows with the number of units per round and with the number of rounds. The relay is also unobservable: the layout check proves that the recorded prompt matches the emitted file, never that the delivered task matches it. Judge, fixer and refiner dispatches have the same shape and the same gap.

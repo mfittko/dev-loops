@@ -228,8 +228,8 @@ test("the contract and the fixer state that a gate fix pass pushes in the full p
   const contract = readRepo(CONTRACT).replace(/\s+/g, " ");
   assert.ok(contract.includes("A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337)"), "contract must state the full-phase fix pass");
   assert.ok(contract.includes("the `pre-push-reviewer` role."), "contract must name the one role");
-  const fixer = readRepo("agents/fixer.agent.md");
-  assert.match(fixer, /A gate fix work order \(source `act-list` or `threads`, full phase, ADR 0337\)/);
+  const fixer = readRepo("agents/templates/fixer.md");
+  assert.match(fixer, /## Mode: gate fix/);
   assert.match(fixer, /A gate fix pass pushes in the full phase \(ADR 0337\)/);
 });
 

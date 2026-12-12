@@ -435,16 +435,18 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing` is also not disposable[\s\S]{0,80}only by writing/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_\*`, `simplest_design_missing` or `contract_doc_not_in_matrix` finding blocks `grill-clean`/);
   assert.match(await read("skills/docs/structural-quality.md"), /binds every role[\s\S]{0,200}proposes it to the operator and does not add it/);
+  // The dev-loop, fixer, judge and review procedure lives in their role templates (ADR 2482).
+  const templated = { "dev-loop": "coordinator", fixer: "fixer", judge: "judge", review: "review" };
   for (const file of ["dev-loop", "developer", "docs", "fixer", "gate-coordinator", "judge", "quality", "refiner", "review"]) {
-    const text = await read(`agents/${file}.agent.md`);
+    const text = await read(templated[file] ? `agents/templates/${templated[file]}.md` : `agents/${file}.agent.md`);
     const cite = text.indexOf("DESIGN-SIMPLEST-FIRST");
-    assert.ok(cite >= 0 && cite < text.search(/^## /m), `${file} cites the rule before its first heading`);
+    assert.ok(cite >= 0 && (templated[file] || cite < text.search(/^## /m)), `${file} cites the rule before its first heading`);
   }
   for (const file of ["review", "judge"]) {
-    assert.match(await read(`agents/${file}.agent.md`), /no AC row[\s\S]{0,40}at least `medium`/, file);
+    assert.match(await read(`agents/templates/${file}.md`), /no AC row[\s\S]{0,40}at least `medium`/, file);
   }
-  assert.match(await read("agents/judge.agent.md"), /new file, persisted state or a recovery path that no AC row names[\s\S]{0,60}`defer` on a medium or low cluster[\s\S]{0,80}`act` with the smallest remedy[\s\S]{0,40}on a high cluster[\s\S]{0,40}`reject` on an all-nit cluster/);
-  assert.match(await read("agents/fixer.agent.md"), /An `act` item does not authorize a new file, persisted state or a recovery path that no AC row names[\s\S]{0,80}Review Workflow step 4/);
+  assert.match(await read("agents/templates/judge.md"), /new file, persisted state or a recovery path that no AC row names[\s\S]{0,60}`defer` on a medium or low cluster[\s\S]{0,80}`act` with the smallest remedy[\s\S]{0,40}on a high cluster[\s\S]{0,40}`reject` on an all-nit cluster/);
+  assert.match(await read("agents/templates/fixer.md"), /An `act` item does not authorize a new file, persisted state or a recovery path that no AC row names[\s\S]{0,80}Review Workflow step 4/);
   const grill = await read("skills/loop-grill/SKILL.md");
   const grillCite = grill.indexOf("`DESIGN-SIMPLEST-FIRST` binds the grill");
   assert.ok(grillCite >= 0 && grillCite < grill.indexOf("## State machine"));

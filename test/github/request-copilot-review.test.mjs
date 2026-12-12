@@ -13,7 +13,7 @@ const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), 
 import { checkForCopilotComments, isCopilotReviewObservableViaGraphql, parseRequestCliArgs, performCopilotReviewRequest, runCli } from "../../scripts/github/request-copilot-review.mjs";
 import { formatCliError } from "../../scripts/_core-helpers.mjs";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
-import { pullReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
+import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 
 const scriptPath = path.resolve("scripts/github/request-copilot-review.mjs");
@@ -2546,7 +2546,11 @@ async function withFixerHandoff(fn, { checkpoint = false, active, receiptMtime }
       await writeFile(planPath, JSON.stringify(plan));
       const receipt = pullReceiptPath(path.join(repoRoot, "tmp"), plan.workOrderRef);
       await mkdir(path.dirname(receipt), { recursive: true });
-      await writeFile(receipt, JSON.stringify({ ...plan, role: "fixer", pulledAt: new Date().toISOString(), subject: { planPath } }));
+      await writeFile(receipt, JSON.stringify({ ...plan, role: "fixer", templateDigest: "sha256:template", pulledAt: new Date().toISOString(), subject: { planPath } }));
+      // Acceptance needs the template receipt of the pinned template too (ADR 2482).
+      const templateReceipt = templateReceiptPath(path.join(repoRoot, "tmp"), plan.workOrderRef);
+      await mkdir(path.dirname(templateReceipt), { recursive: true });
+      await writeFile(templateReceipt, JSON.stringify({ role: "fixer", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity, templateDigest: "sha256:template" }));
       if (receiptMtime) await utimes(receipt, receiptMtime, receiptMtime);
       if (active === "missing") await rm(output);
       else await writeFile(output, active === "malformed" ? "{" : JSON.stringify({ headSha: active === "stale" ? "b".repeat(40) : head, dispositions: [] }));

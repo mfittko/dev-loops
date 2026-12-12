@@ -42,7 +42,7 @@ test("reviewer style rule holds the two review gate items", () => {
 });
 
 test("the reviewer agent points at the style rule", () => {
-  assert.match(read("agents/review.agent.md"), /GATE-COMMENT-REVIEWER-STYLE/);
+  assert.match(read("agents/templates/review.md"), /GATE-COMMENT-REVIEWER-STYLE/);
 });
 
 test("the inline layout rule names the layout, the details block and the merge", () => {
@@ -90,7 +90,7 @@ function assertClaims(block, claims, label) {
 }
 
 test("the reviewer agent's findings shape carries the optional defectKey and when to set it", () => {
-  const agent = collapse(read("agents/review.agent.md"));
+  const agent = collapse(read("agents/templates/review.md"));
   assert.match(agent, /"defectKey": "<rule ID or AC row label>"/);
   assertClaims(agent, [["`defectKey`", "optional"]], "reviewer agent defectKey");
   assert.match(agent, /\^\[A-Za-z0-9\._:-\]\{1,64\}\$/);

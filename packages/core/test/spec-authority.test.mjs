@@ -316,9 +316,9 @@ describe("whole-spec judge disposition", () => {
     // enforcer rule. Scope every assertion to the single requirement LINE (not
     // the whole doc) so weakening it — dropping "non-empty", dropping the
     // "of criterion ids" element shape, softening "MUST", or omitting an
-    // outcome — fails the guard, not just a full revert. Assert against both
-    // the source and the generated surface.
-    for (const rel of ["../../../agents/judge.agent.md", "../../../.claude/agents/judge.md"]) {
+    // outcome — fails the guard, not just a full revert. The judge role template
+    // is the source (ADR 2482); no mirror ships it.
+    for (const rel of ["../../../agents/templates/judge.md"]) {
       const doc = readFileSync(path.resolve(here, rel), "utf8");
       const line = doc.split("\n").find((l) => l.startsWith("Both conflict outcomes"));
       assert.ok(line, `${rel} must carry the conflictingCriteria requirement line`);
