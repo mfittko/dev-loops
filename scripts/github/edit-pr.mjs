@@ -402,7 +402,7 @@ export async function editPr(
     if (ctx === null || typeof ctx.body !== "string") {
       throw new Error(`--sync-checklists cannot read the body of PR #${options.pr} (gh pr view failed), so the checklists cannot be re-rendered — refusing on ambiguity (fail closed).`);
     }
-    const issue = extractSliceRef(ctx.body)?.issue ?? extractClosingIssueNumber(ctx.body) ?? resolveExpectedIssueFromPrContext(ctx);
+    const issue = extractClosingIssueNumber(ctx.body) ?? extractSliceRef(ctx.body)?.issue ?? resolveExpectedIssueFromPrContext(ctx);
     if (issue === null) {
       throw new Error(`--sync-checklists cannot resolve the issue PR #${options.pr} is linked to (no slice line, closing reference, issue branch or closing issue); an issue-less PR has no matrix to render.`);
     }

@@ -736,11 +736,15 @@ function replaceOrAppendSection(body, patterns, text) {
  * `[slice: <id>]` line selects the rows ({@link derivePrChecklistsFromIssueMatrix}). A label the PR body already
  * ticks stays ticked while the render still holds it. Pure; throws the derive errors.
  *
- * @param {{ prBody: string, issueBody: string }} input
+ * When `issue` is given, a slice line that names another issue is ignored: the PR renders as one without a slice line.
+ *
+ * @param {{ prBody: string, issueBody: string, issue?: number }} input
  * @returns {string}
  */
-export function renderPrChecklistSections({ prBody, issueBody }) {
-  const { acChecklist, dodChecklist, gateOutcomes } = derivePrChecklistsFromIssueMatrix({ body: issueBody, slice: extractSliceRef(prBody) });
+export function renderPrChecklistSections({ prBody, issueBody, issue }) {
+  const ref = extractSliceRef(prBody);
+  const slice = issue === undefined || ref?.issue === Number(issue) ? ref : null;
+  const { acChecklist, dodChecklist, gateOutcomes } = derivePrChecklistsFromIssueMatrix({ body: issueBody, slice });
   const sections = parseMarkdownSections(prBody);
   const ticked = (patterns) => {
     const section = sections[findSpecSectionIndex(sections, patterns)];

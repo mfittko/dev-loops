@@ -455,6 +455,13 @@ test("renderPrChecklistSections replaces the sections, keeps ticked labels the r
   assert.equal(renderPrChecklistSections({ prBody: rendered, issueBody: SLICE_MATRIX }), rendered, "a render is idempotent");
 });
 
+test("renderPrChecklistSections ignores a slice line of another issue than the rendered one", () => {
+  const prBody = "Closes #9\nRefs #10 [slice: nobody]\n\n## Acceptance criteria\n\n- [ ] old\n\n## Definition of done\n\n- [ ] old\n";
+  const rendered = renderPrChecklistSections({ prBody, issueBody: SLICE_MATRIX, issue: 9 });
+  assert.match(rendered, /the pack slice packs the units/u);
+  assert.match(rendered, /the judge slice drops the track/u);
+});
+
 test("renderPrChecklistSections keeps a closing or slice reference line that follows the Definition of done items", () => {
   for (const [line, issueBody] of [["Closes #7", SLICE_MATRIX], ["Refs #7 [slice: pack]", SLICE_MATRIX]]) {
     const prBody = `## Acceptance criteria\n\n- [ ] old\n\n## Definition of done\n\n- [ ] old\n${line}\n`;

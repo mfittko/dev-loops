@@ -533,6 +533,15 @@ test("editPr --sync-checklists re-renders the sections from the live body and is
   assert.ok(gh.calls.some((args) => args[0] === "issue" && args.includes("9")), "the issue of the slice line is read");
 });
 
+test("editPr --sync-checklists reads the closing issue first when the body also has a Refs slice line of another issue", async () => {
+  const gh = syncGh(SYNC_ISSUE);
+  await editPr(syncOpts, { run: gh.run, fetchPrContext: syncContext(syncLive("Closes #9\nRefs #10 [slice: nobody]", "- [ ] x")) });
+  assert.ok(gh.calls.some((args) => args[0] === "issue" && args.includes("9")), "issue 9 is read");
+  assert.equal(gh.calls.some((args) => args[0] === "issue" && args.includes("10")), false);
+  const edit = gh.calls.find((args) => args[0] === "pr");
+  assert.match(edit[edit.indexOf("--body") + 1], /the pack slice packs the units/u);
+});
+
 test("editPr --sync-checklists refuses a ticked label the matrix dropped unless --allow-untick", async () => {
   const live = syncLive("Refs #9 [slice: pack]", "- [x] the pack slice packs the units\n- [x] a label the matrix dropped");
   const refused = syncGh(SYNC_ISSUE);

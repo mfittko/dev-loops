@@ -125,7 +125,7 @@ export async function renderPrBodyFromIssue({ prBody, repo, issue, recovery, str
     throw new Error(`cannot read issue ${issue} to render the Acceptance criteria and Definition of done sections: ${error.message}. Recovery: check \`gh auth status\` and the issue number, then rerun.`, { cause: error });
   }
   try {
-    return renderPrChecklistSections({ prBody, issueBody });
+    return renderPrChecklistSections({ prBody, issueBody, issue });
   } catch (error) {
     // `strictMatrix` (edit-pr --sync-checklists) has no pre-PR scan to report the matrix, so it refuses.
     if (error.code === "MALFORMED_MATRIX_SOURCE" && strictMatrix) throw new Error(`${error.message}. Recovery: fix the issue matrix with \`issue edit\`, then rerun the sync.`, { cause: error });
