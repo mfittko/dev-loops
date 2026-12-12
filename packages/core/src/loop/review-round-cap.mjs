@@ -31,6 +31,12 @@ export function decideCapRound({ round, cap, wholeLogicLoc, forecastWloc, bodyOn
   return { action: "scoped_final_round" };
 }
 
+/** Round cap+3 is the one round a decided operator focus file opens past the ceiling (GATE-EXEC-CAP-BRAKES). */
+export const isOperatorClearRound = (round, cap) => round === cap + 3;
+
+/** A round past cap+3 stays refused: a focus file no longer clears it, and the exits are the config key or the route retirement. */
+export const isFocusFileSpent = (round, cap) => cap > 0 && round > cap + 3;
+
 const CAP_STOP_TEXT = {
   round_cap_reached: ({ round, cap }) => `round ${round} is past the round ceiling of ${cap + 2} (the cap ${cap} and its two scoped rounds)`,
   growth_past_forecast: ({ wholeLogicLoc, forecastWloc }) => `wholeLogicLoc ${wholeLogicLoc} is above ${GROWTH_FACTOR} times the forecast wloc ${forecastWloc}`,
@@ -42,6 +48,8 @@ export const OPERATOR_FOCUS_COMMANDS = "loop gate-coordination, write-gate-conte
 const CAP_STOP_EXIT ="the operator clears it with an operator focus item whose decision names the act items by fingerprint";
 /** The exact exit rule of a refusal past the ceiling: one focus file clears once, then the config key is the exit (GATE-EXEC-CAP-BRAKES). */
 export const ROUND_CAP_ONCE_RULE = "a focus file that decides each open act fingerprint of the latest closed round allows one more scoped round once; a round after it is refused again, and the operator raises `gates.<draft|preApproval>.maxReviewRounds` (`0` disables the ceiling) or retires the PR route";
+/** The lead of a refusal past cap+3, where a focus file clears nothing (GATE-EXEC-NO-DEAD-END). */
+export const FOCUS_FILE_SPENT_TEXT = "an operator focus file no longer clears this round; the exits are raising `gates.<draft|preApproval>.maxReviewRounds` (`0` disables the ceiling) or retiring the PR route";
 const GROWTH_EXIT = "or approves raising the forecast line under `## Size forecast` of the linked issue to the accepted wholeLogicLoc once for the PR; the brake then stops again only above twice that value";
 
 /** One sentence naming the numbers of an `operator` decision and its exits, for the refusal and the `report_blocked` reason. */

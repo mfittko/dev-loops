@@ -1,5 +1,5 @@
 import { DISPOSITION, isCopilotRoundCapReached, STATE } from "./copilot-loop-state.mjs";
-import { OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop } from "./review-round-cap.mjs";
+import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop } from "./review-round-cap.mjs";
 import { findBlockingTitleMarkers, stripBlockingTitleMarkers } from "./pr-title-markers.mjs";
 import { evaluateUiE2eScoping } from "./ui-e2e-scoping.mjs";
 import { evaluateUiDesignerReviewScoping } from "./ui-designer-review-scoping.mjs";
@@ -1540,7 +1540,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
           ? `The PR is still draft and ${floorStopReason("draft_gate")}`
           : bodyOnlyList
             ? `The PR is still draft at or below the round cap and every open act item of the current head is a PR-body item (ADR 0271, ADR 0332). Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged draft_gate verdict (upsert-checkpoint-verdict.mjs --converged-json with bodyOnly: true). No further draft_gate round runs for it.`
-          : "The PR is still draft and the next `draft_gate` round is past the two scoped rounds of the round cap (`round_cap_reached`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to " + OPERATOR_FOCUS_COMMANDS + ". Rule: " + ROUND_CAP_ONCE_RULE + "." + ((input.draftRefusedItems ?? []).length > 0 ? ` Open act items: ${input.draftRefusedItems.join(", ")}.` : ""),
+          : "The PR is still draft and the next `draft_gate` round is past the two scoped rounds of the round cap (`round_cap_reached`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; " + (input.draftFocusSpent === true ? FOCUS_FILE_SPENT_TEXT + ". The focus file took the earlier round from an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to " : "the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to ") + OPERATOR_FOCUS_COMMANDS + ". Rule: " + ROUND_CAP_ONCE_RULE + "." + ((input.draftRefusedItems ?? []).length > 0 ? ` Open act items: ${input.draftRefusedItems.join(", ")}.` : ""),
       });
     }
 

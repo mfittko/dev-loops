@@ -6149,6 +6149,36 @@ test("a failed linked-issue fetch listed after a fetched issue with ACs and no f
   }
 });
 
+// GATE-EXEC-CAP-BRAKES (AC4): a ready PR whose posted pre_approval_gate round past the cap holds an open threat-model high stops for the operator; a high of another angle goes to the fixer.
+async function detectReadyPastCap({ angle }) {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pre-floor-"));
+  try {
+    initGitFixture(tempDir, { branch: "main" });
+    await writeFile(path.join(tempDir, ".devloops.json"), JSON.stringify({ version: 1, gates: { preApproval: { maxReviewRounds: 2 } } }));
+    const headSha = "abc1234567".repeat(4);
+    const findings = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10");
+    await mkdir(findings, { recursive: true });
+    const ledger = (head, loggedAt, list) => writeSealed(path.join(findings, `pre_approval_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: head, verdict: "findings_present", loggedAt, findings: list }));
+    // Two closed prior rounds, so the posted round at the head is past the cap (cap 2, round 3).
+    for (const [i, c] of ["1", "2"].entries()) await ledger(c.repeat(40), `2026-11-15T00:0${i + 1}:00.000Z`, [{ severity: "medium", summary: `prior ${i}`, file: "src/x.mjs", line: 1, judgeDisposition: "act", judgeFix: "fix x" }]);
+    await ledger(headSha, "2026-11-16T00:00:00.000Z", [{ severity: "high", angle, summary: "forged approval", file: "src/x.mjs", line: 3, judgeDisposition: "act", judgeFix: "verify the signer" }]);
+    const body = renderGateReviewCommentBody({ gate: "pre_approval_gate", headSha, verdict: "findings_present", findingsSummary: "1 finding", nextAction: "fix" });
+    const env = await capFixedDetectorEnv(tempDir, { isDraft: false, headSha, draftGateBody: body });
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE }));
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+test("a ready PR past the pre_approval_gate cap with an open threat-model high reports blocked on an operator decision, and a holistic high goes to the fixer", async () => {
+  const stopped = await detectReadyPastCap({ angle: "threat-model" });
+  assert.equal(stopped.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, stopped.reason);
+  assert.equal(stopped.blockedOn, "operator_decision");
+  assert.match(stopped.reason, /forged approval/);
+  const other = await detectReadyPastCap({ angle: "holistic" });
+  assert.notEqual(other.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, other.reason);
+});
+
 test("detectPrGateCoordinationState forwards --operator-focus-file into the cap brakes: a full file clears the round_cap_reached stop", async () => {
   const stopped = await detectWithPriorLedger("x", { pastCap: true });
   assert.equal(stopped.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);

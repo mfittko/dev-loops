@@ -40,6 +40,7 @@ import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
 import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound } from "../github/write-gate-context.mjs";
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
+import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
@@ -1508,11 +1509,17 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const operatorClosed = operatorCleared || allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
   const notDeferred = (items) => (closedFps.size === 0 ? items : items.filter((f) => !closedFps.has(fingerprintFinding(f))));
   let open = notDeferred(allOpen);
-  // A ready PR's pre_approval_gate round has no fixer-route list here: only the all-closed list, which routes to the clean post.
-  if (gate === "pre_approval_gate") return open.length === 0 && allOpen.length > 0 ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
+  const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
+  // A ready PR's pre_approval_gate round has no fixer-route list here: the all-closed list, which routes to the clean post, or the security-floor stop (GATE-EXEC-CAP-BRAKES) past the cap with an operator decision still open.
+  if (gate === "pre_approval_gate") {
+    if (open.length === 0) return allOpen.length > 0 ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
+    if (!(cap > 0) || operatorCleared) return null;
+    const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
+    const blockers = isPastRoundCap(round, cap) ? pastCapBlockers(log.findings, { round, cap }) : [];
+    return blockers.length > 0 ? { headSha: head, openActCount: open.length, blockers } : null;
+  }
   let ledgerHead = head;
   // GATE-EXEC-NO-DEAD-END: a head with no live ledger that is a base-only merge of the reviewed head A keeps A's body-only list, so the post stays reachable after the base merge.
-  const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
   if (allOpen.length === 0 && baseRefName) {
     // Only a head's live ledger (its latest round) counts: it sorts after its retained `.round-N` siblings, so the last entry per head wins.
     const latestPerHead = new Map(logs.map((entry) => [String(entry.headSha).trim().toLowerCase(), entry]));
@@ -1531,14 +1538,15 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   // countCapRounds (countCompletedRounds without the base-merge-forced rounds) counts the round being posted, so the live ledger's round is one less; a base-merge-forced round never counts, as in the poster and the emitter.
   const round = await countCapRounds({ ...options, headSha: ledgerHead }, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
   // The emitter refuses an all-PR-body act list (delta_body_only_act_set): its only exit is the ADR 0271 body-only converged post at every round up to the cap (ADR 0332); past the ceiling (cap+2) the earlier routing holds.
-  if (open.every(isDeltaBodyItem)) return !(cap > 0 && round > cap + 2) ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f) => ({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
+  const pastCeiling = decideCapRound({ round, cap }).reason === "round_cap_reached";
+  if (open.every(isDeltaBodyItem)) return !pastCeiling ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f) => ({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
   const pastCap = cap > 0 && round > cap;
   // A carried list (a base-only merge of the reviewed head) is body-only or nothing, except an operator-decided list past the cap (issue 3691).
   if (ledgerHead !== head && !(pastCap && operatorCleared)) return null;
   // An operator decision that names the act items clears a stop past the cap round, a security-floor blocker included (GATE-EXEC-CAP-BRAKES).
   if (pastCap && operatorCleared) return { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [], operatorCleared: true };
   // Past the ceiling (cap+2) the act list belongs to the operator: this route offers the fixer only once an operator decision cleared the stop. Rounds cap+1 and cap+2 route like the rounds below the cap.
-  if (cap > 0 && round > cap + 2) return null;
+  if (pastCeiling) return null;
   // The emitter refuses a nit-only act list outside draft round 1 (low_floor), so that list keeps the earlier routing.
   const severities = open.flatMap((f) => (Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 ? f.clusterSeverities : [f.severity]));
   if (round !== 1 && severities.every((s) => normalizeSeverity(s) === "nit")) return null;
@@ -1626,6 +1634,7 @@ export function buildGateCoordinationEvaluatorInput({
   designerReviewEvidence = null,
   earlySurface = null,
   draftRoundRefused = false,
+  draftFocusSpent = false,
   draftRefusedItems = [],
   draftOpenActList = null,
   bodyOnlyRetire = false,
@@ -1696,6 +1705,7 @@ export function buildGateCoordinationEvaluatorInput({
     refinementArtifact: context.refinementArtifact,
     postConvergenceSignificantChange,
     draftRoundRefused,
+    draftFocusSpent,
     draftRefusedItems,
     draftOpenActList,
     draftGateSpecStale,
@@ -1810,9 +1820,15 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
     : false;
   // GATE-EXEC-CAP-BRAKES: the round after the scoped final round is refused unless the operator cleared it; round cap+1 is the scoped round.
   const draftRound = { repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: context.currentHeadSha, operatorFocusFile };
+  let draftFocusSpent = false;
   const draftRoundRefused = context.prData?.isDraft === true
     && await countCapRounds(draftRound, { repoRoot, prBase: prBaseRefName, includeLiveCurrentHead: true })
-      .then((round) => refusesPastScopedRound(draftRound, { repoRoot, cap: draftGateConfig.maxReviewRounds ?? 0, round, includeLiveCurrentHead: true }), () => false);
+      .then(async (round) => {
+        const cap = draftGateConfig.maxReviewRounds ?? 0;
+        const refused = await refusesPastScopedRound(draftRound, { repoRoot, cap, round, includeLiveCurrentHead: true });
+        draftFocusSpent = refused && isFocusFileSpent(round, cap);
+        return refused;
+      }, () => false);
   // The refusal names the open act fingerprints of the latest closed round, the items the operator focus decision must cover.
   const draftRefusedItems = draftRoundRefused ? await latestActFingerprints(draftRound, { repoRoot }).catch(() => []) : [];
   let capBrakesError = null;
@@ -1820,7 +1836,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   const refreshBase = baseRefresher ? (base, head) => baseRefresher({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" })) : null;
   const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; return null; });
   const draftOpenActList = typeof context.prData?.isDraft === "boolean"
-    ? await resolveDraftOpenActList(context, { repoRoot, cap: draftGateConfig.maxReviewRounds ?? 0, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate: context.prData.isDraft ? "draft_gate" : "pre_approval_gate" }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
+    ? await resolveDraftOpenActList(context, { repoRoot, cap: (context.prData.isDraft ? draftGateConfig : preApprovalGateConfig).maxReviewRounds ?? 0, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate: context.prData.isDraft ? "draft_gate" : "pre_approval_gate" }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
     : null;
   const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
   const result = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({

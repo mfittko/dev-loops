@@ -10745,6 +10745,35 @@ test("the past-ceiling refusal of resolveScopedFinalRound names the open act fin
   }
 });
 
+test("the recovery of a refusal from round cap+4 on leads with the spent focus file and the config exits, and keeps the fingerprints and commands; round cap+3 keeps the focus-file lead", async () => {
+  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
+  try {
+    const act = (k) => ({ severity: "medium", summary: `defect ${k}`, files: [`src/${k}.mjs`], line: 1, judgeDisposition: "act", judgeTitle: `defect ${k}`, judgeFix: "fix it" });
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-69");
+    await mkdir(dir, { recursive: true });
+    const options = { repo: "owner/repo", pr: 69, gate: "draft_gate", headSha: "9".repeat(40) };
+    const seed = async (heads) => {
+      for (const [i, head] of heads.entries()) {
+        await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 69, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: [act(String.fromCharCode(97 + i))] }), "utf8");
+      }
+    };
+    const recoveryOf = async () => (await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} }).catch((error) => error)).recovery;
+    // Four closed rounds: the next round is cap+3, where the focus file still clears.
+    await seed(["1".repeat(40), "2".repeat(40), baseSha, headSha]);
+    const atClear = await recoveryOf();
+    assert.doesNotMatch(atClear, /no longer clears/);
+    assert.match(atClear, /the operator passes --operator-focus-file/);
+    // A fifth closed round: the next round is cap+4, where the focus file clears nothing.
+    await seed(["1".repeat(40), "2".repeat(40), baseSha, headSha, "3".repeat(40)]);
+    const spent = await recoveryOf();
+    assert.match(spent, /^stop: report_blocked with blockedOn operator_decision \(round_cap_reached\); an operator focus file no longer clears this round; the exits are raising `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\) or retiring the PR route; the open act fingerprints/);
+    assert.ok(spent.includes(fingerprintFinding(act("e"))), "still names the latest set");
+    assert.match(spent, /loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 // Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round, so it never trips the round cap or the fix budget.
 test("resolveScopedFinalRound runs a body-only rerun as a full round past the cap, and refuses the same state when the PR body is unchanged", async () => {
   const { repoRoot, headSha } = await makeBaseDiffRepo();

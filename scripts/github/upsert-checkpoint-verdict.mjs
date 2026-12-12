@@ -86,7 +86,7 @@ import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
-import { ROUND_CAP_ONCE_RULE } from "@dev-loops/core/loop/review-round-cap";
+import { ROUND_CAP_ONCE_RULE, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { buildValidationResultsPath, countCapRounds, latestActFingerprints, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readReviewedBodySha256, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { spawnSync } from "node:child_process";
@@ -264,9 +264,8 @@ async function roundStartedAtCurrentBase(options, headSha, repoRoot, base) {
   return false;
 }
 
-const roundCapReachedError = (round, cap, fingerprints = []) => Object.assign(new Error(`round_cap_reached: this would be draft_gate round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. When every open act item is a PR-body item, edit the PR body and run \`--converged-json\` with \`{ fixerCommit, actList, bodyOnly: true }\` instead (ADR 0271).`), {
-  recovery: roundCapRecovery(fingerprints),
-});
+const roundCapReachedError = (round, cap, fingerprints = [], gate = "draft_gate") => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. When every open act item is a PR-body item, edit the PR body and run \`--converged-json\` with \`{ fixerCommit, actList, bodyOnly: true }\` instead (ADR 0271).`), {
+  recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap)),});
 
 const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --head-sha <sha> --verdict <clean|findings_present|blocked> (--findings-summary <text> | --findings-file <path> | --findings-json <path>; on every gate, --findings-ledger alone suffices; a draft_gate post requires --findings-ledger carrying overallVerdict while gates.draft.maxReviewRounds > 0) [--next-action <text> (required except on --gate review or with --findings-ledger)] [--gate <draft_gate|pre_approval_gate|review>] [--findings-ledger <path>]
 The --findings-json structured per-angle path is preferred for --execution-mode fanout_fanin, except on --gate draft_gate while gates.draft.maxReviewRounds > 0 (GATE-EXEC-ROUND-CAP): there --findings-ledger carrying overallVerdict is the only accepted input, and --findings-json and --findings-file posts are refused (an inline clean with only --findings-summary stays accepted, as reconcile-draft-gate posts it, except at round N+1, where every post but --converged-json is refused with round_cap_reached, ADR 0208).
@@ -3463,6 +3462,14 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
           : !preloadedFindingsLedger.overallVerdict ? "a --findings-ledger without overallVerdict" : null;
       if (refused) {
         throw new Error(`Cannot post draft_gate @ ${canonicalHeadSha} (GATE-EXEC-ROUND-CAP): gates.draft.maxReviewRounds is ${draftGateConfig.maxReviewRounds}, so the judged findings ledger (--findings-ledger carrying overallVerdict) is the only accepted input; refusing ${refused}. Write the ledger with write-gate-findings-log after the judge pass, or set gates.draft.maxReviewRounds to 0.`);
+      }
+    }
+    // GATE-EXEC-CAP-BRAKES: the same past-ceiling refusal binds a pre_approval_gate post, with the preApproval cap and the same one-clear exit.
+    if (options.gate === "pre_approval_gate" && preApprovalGateConfig.maxReviewRounds > 0) {
+      const roundOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: options.findingsLedger ? ledgerTmpRoot(options.findingsLedger) : undefined, operatorFocusFile: options.operatorFocusFile };
+      const roundNo = options.convergedJson ? 0 : await countCapRounds(roundOptions, { repoRoot, prBase: coordinationContext?.prData?.baseRefName });
+      const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot).catch(() => null);      if (await refusesPastScopedRound(roundOptions, { repoRoot, cap: preApprovalGateConfig.maxReviewRounds, round: roundNo, bodySha256: reviewedBodySha })) {
+        throw roundCapReachedError(roundNo, preApprovalGateConfig.maxReviewRounds, await latestActFingerprints(roundOptions, { repoRoot }), options.gate);
       }
     }
     postTimeFanoutEnforcement = await enforcePostTimeFanoutMode(

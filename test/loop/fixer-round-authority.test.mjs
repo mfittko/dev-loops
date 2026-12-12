@@ -211,6 +211,22 @@ test("pre_approval_gate scoped rounds cap+1 and cap+2 reach the fixer with no fo
   }
 });
 
+test("a security high behind a non-security representative of its cluster needs a decision past the cap, as the representative alone would not", async () => {
+  // The act list keeps the first member of a cluster (holistic high); its threat-model sibling is read from the ledger at the same clusterId.
+  const representative = withFp({ ...BASE, angle: "holistic", severity: "high", summary: "shared defect", judgeFix: "fix it", clusterId: 3 });
+  const sibling = { ...BASE, angle: "threat-model", severity: "high", summary: "shared defect, security view", judgeFix: "fix it", clusterId: 3 };
+  const unrelated = { ...BASE, angle: "threat-model", severity: "high", summary: "other cluster", judgeFix: "fix it", clusterId: 4 };
+  for (const rounds of [3, 4]) {
+    const ledgers = { [lp(HEAD)]: [representative, sibling] };
+    const error = await catches(decideFixerRoundAuthority(args({ ...PRE, guardParsed: [representative] }), makeIo({ rounds, ledgers })));
+    assert.equal(error.refusal, "round_cap_reached");
+    assert.equal(error.message, BRAKES("pre_approval_gate", 2, undecidedOf(representative)));
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, guardParsed: [representative], operatorFocusRaw: decisions(representative.fingerprint) }), makeIo({ rounds, ledgers })), { capRoundHead: HEAD });
+    // A security high of another cluster leaves the representative with the fixer.
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, guardParsed: [representative] }), makeIo({ rounds, ledgers: { [lp(HEAD)]: [representative, unrelated] } })), { capRoundHead: HEAD });
+  }
+});
+
 test("pre_approval_gate past the ceiling sends every act item to the operator and names each undecided fingerprint", async () => {
   const io = makeIo({ rounds: 5 });
   const error = await catches(decideFixerRoundAuthority(args({ ...PRE, guardParsed: [MEDIUM, HIGH_BARE] }), io));

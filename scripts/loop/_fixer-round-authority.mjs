@@ -4,6 +4,7 @@
  * the round_cap_reached brakes and the low_floor refusal. Every fact comes through the injected `io` readers; the module reads no git, GitHub or file.
  */
 import { BLOCKED_BY_OPERATOR_STEPS, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
+import { decideCapRound } from "@dev-loops/core/loop/review-round-cap";
 import { WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
 import { closureFromHeadOf } from "../github/write-gate-context.mjs";
 import { Refusal } from "./_fixer-admission.mjs";
@@ -63,7 +64,10 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
       if (blockers.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the ${gate} scoped ledger past the cap (cap ${preCap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
       // Rounds cap+1 and cap+2 reach the fixer with no focus file, except an act item of the security floor; the act list of a round past cap+2 needs a decision for each item.
       const decided = new Set((operatorFocusRaw?.items ?? []).filter((item) => item.decision !== undefined).map((item) => item.fingerprint));
-      const needsDecision = (f) => preRounds > preCap + 2 || pastCapBlockers([f], { round: preRounds, cap: preCap }).length > 0;
+      // The act list keeps one finding per cluster, so a security high behind a non-security representative is read from the ledger's act members of the same cluster.
+      const isFloorItem = (f) => pastCapBlockers([f], { round: preRounds, cap: preCap }).length > 0;
+      const needsDecision = (f) => decideCapRound({ round: preRounds, cap: preCap }).reason === "round_cap_reached" || isFloorItem(f)
+        || (Number.isInteger(f.clusterId) && ledgerFindings.some((l) => l.clusterId === f.clusterId && l.judgeDisposition === "act" && isFloorItem(l)));
       const undecided = guardParsed.filter((f) => needsDecision(f) && !decided.has(f.fingerprint)).map((f) => `${f.fingerprint} ${JSON.stringify(f.summary)}`);
       if (undecided.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-CAP-BRAKES): act list ${guardFile} belongs to a ${gate} round past the cap (${preCap}) whose items go to the operator (a security high, or any item past round ${preCap + 2}). Pass --operator-focus-file with an item holding a decision for each fingerprint: ${undecided.join("; ")}`);
     }

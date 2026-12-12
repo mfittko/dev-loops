@@ -65,7 +65,7 @@ import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, bui
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
-import { OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop } from "@dev-loops/core/loop/review-round-cap";
+import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
 import { captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, runGitCommand } from "../lib/git-delta.mjs";
 import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -1991,7 +1991,7 @@ export function closureFromHeadOf(closed) {
 export async function resolveClosureRound(options, { repoRoot, cap, round }) {
   if (!(cap > 0)) return null;
   const count = round ?? await countCapRounds(options, { repoRoot });
-  if (count !== cap + 1 && count !== cap + 2) return null;
+  if (decideCapRound({ round: count, cap }).action !== "scoped_final_round") return null;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot });
   return { fromHead: closureFromHeadOf(closed), priorActItems: await listPriorActItems(options, { repoRoot }) };
 }
@@ -2072,7 +2072,7 @@ export async function latestActFingerprints(options, { repoRoot }) {
 }
 
 /** The `recovery` of a `round_cap_reached` refusal past the ceiling: the open act fingerprints of the latest closed round and the commands that take the operator focus file. */
-export const roundCapRecovery = (fingerprints) => `stop: report_blocked with blockedOn operator_decision (round_cap_reached); the open act fingerprints of the latest closed round are ${fingerprints.join(", ") || "none recorded"}; the operator passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; ${ROUND_CAP_ONCE_RULE} (GATE-EXEC-CAP-BRAKES)`;
+export const roundCapRecovery = (fingerprints, focusFileSpent = false) => `stop: report_blocked with blockedOn operator_decision (round_cap_reached); ${focusFileSpent ? `${FOCUS_FILE_SPENT_TEXT}; ` : ""}the open act fingerprints of the latest closed round are ${fingerprints.join(", ") || "none recorded"}; the operator passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; ${ROUND_CAP_ONCE_RULE} (GATE-EXEC-CAP-BRAKES)`;
 
 /**
  * The operator clear of the one round past the ceiling (GATE-EXEC-CAP-BRAKES). The latest closed round's act items count as cleared when the direct
@@ -2094,7 +2094,7 @@ export async function refusesPastScopedRound(options, { repoRoot, cap, round, in
   // A poster passes the digest the rerun read: the retained round it superseded makes the post a body-only rerun, which is no cap round (GATE-EXEC-BODY-ONLY-RERUN).
   const bodyOnlyRerun = await isBodyOnlyRerun(options, { repoRoot, bodySha256, includeLiveCurrentHead });
   const decision = decideCapRound({ round, cap, bodyOnlyRerun });
-  return decision.reason === "round_cap_reached" && !(round === cap + 3 && await resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead }));
+  return decision.reason === "round_cap_reached" && !(isOperatorClearRound(round, cap) && await resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead }));
 }
 
 /**
@@ -2137,12 +2137,12 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   const decision = decideCapRound({ round, cap });
   if (decision.action === "operator") {
     // GATE-EXEC-CAP-BRAKES: an operator clear of the latest round's act items opens exactly one more scoped round (round cap+3); a later round is refused again.
-    const cleared = round === cap + 3 ? await resolveOperatorClearedRound(options, { repoRoot }) : null;
+    const cleared = isOperatorClearRound(round, cap) ? await resolveOperatorClearedRound(options, { repoRoot }) : null;
     if (cleared) return cleared;
     // The refusal names the open act items of the latest closed round and every command that takes the operator focus file.
     const fingerprints = await latestActFingerprints(options, { repoRoot });
     const named = fingerprints.length > 0 ? ` Open act items: ${fingerprints.join(", ")}.` : "";
-    throw Object.assign(new Error(`${describeCapStop(decision)}.${named} Report blocked with blockedOn operator_decision.`), { recovery: roundCapRecovery(fingerprints) });
+    throw Object.assign(new Error(`${describeCapStop(decision)}.${named} Report blocked with blockedOn operator_decision.`), { recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap)) });
   }
   return decision.action === "scoped_final_round" ? await resolveClosureRound(options, { repoRoot, cap, round }) : null;
 }

@@ -541,7 +541,7 @@ const visibleCleanDraft = { id: 98, user: { login: "gate-bot" }, author_associat
 
 // GATE-EXEC-CAP-BRAKES: pre_approval_gate has its own cap (default 2). At the cap round a high without a judgeFix blocks;
 // a high with a judgeFix goes to the fixer. A scoped final round (count cap+1) sends every act item to the operator.
-async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, extraArgs = [], threads = [], liveLog = false } = {}) {
+async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, extraArgs = [], threads = [], liveLog = false, priorAct = false } = {}) {
   const root = path.join(tempDir, "pre-cap-root");
   await mkdir(path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17"), { recursive: true });
   await writeFile(path.join(root, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\ngates:\n  requireFanoutEvidence: false\n", "utf8");
@@ -549,7 +549,7 @@ async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, 
   const { head, priors } = setup ? await setup(root) : { head: HEAD, priors: priorHeads.slice(0, priorHeadCount) };
   for (const [i, prior] of priors.entries()) {
     await writeFile(path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17", `pre_approval_gate-${prior}.json`), JSON.stringify({
-      repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: prior, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: [],
+      repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: prior, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: priorAct ? [{ severity: "medium", summary: "open act", judgeDisposition: "act", judgeFix: "fix it", file: "a.mjs", line: 1 }] : [],
     }), "utf8");
   }
   // A decline-closed item needs this head's live round log, which the thread reply must postdate.
@@ -598,6 +598,19 @@ test("pre_approval_gate cap: a round forced by a base merge is the cap round, so
   } finally {
     process.env.PATH = stubbedPath;
   }
+});
+
+test("pre_approval_gate refuses a post past the ceiling with round_cap_reached and the focus-file recovery, and still posts the scoped rounds cap+1 and cap+2", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = finding("medium", "act", { judgeFix: "add the guard" });
+    // Cap 2: three closed prior rounds make round 4 (cap+2), still scoped.
+    const scoped = await postPreApprovalRound(tempDir, [act], 3, { priorAct: true });
+    assert.equal(scoped.error, undefined);
+    assert.equal(verdictOf(scoped), "findings_present");
+    // Four closed prior rounds make round 5 (cap+3): refused for the operator.
+    const past = await postPreApprovalRound(tempDir, [act], 0, { priorAct: true, setup: async () => ({ head: HEAD, priors: [...priorHeads, extraPriors[0]] }) });
+    assert.match(past.error ?? "", /round_cap_reached: this would be pre_approval_gate round 5 and the ceiling is 4 \(cap 2/);
+  }, { prefix: "dev-loops-pre-ceiling-" });
 });
 
 test("an operator-deferred act item on a ready PR posts clean on pre_approval_gate with the focus file", async () => {
