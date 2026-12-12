@@ -1,1 +1,0 @@
-- The pre-approval verdict poster always derives its own size evidence and refuses the removed `--size-budget-json` flag; the size check emits no `waiver` object (#3783)

@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.2.0-pre.0
+
+### Added
+
+- `pull-work-order.mjs` serves `--role <role> [<executionIdentity>]`; the hooks accept it for every role and the d, w, q, s, g prefixes, with root forms for all but the fixer (#2482)
+- `dev-loops loop spec-lint --issue <n>` lints the issue body read from GitHub and does not report the issue's own ADR as unknown (#3783)
+
+### Changed
+
+- Review, judge, fixer and coordinator emitters write contexts only and pin a role template; acceptance needs both receipts; agent definitions hold identity and the pull line (#2482)
+- `loop pre-pr-review` no longer takes `--self-check-file`, so a lane that passes it reruns without it (#3783)
+- A change above the size limits now escalates to a fresh operator merge approval instead of forcing a split or a waiver; `--waive-size-budget`, `--reason` and `--approved-by` are removed (#3783)
+- Planning no longer requires a size forecast or a split or merge assessment, and `files=` is optional in a forecast line (#3783)
+- The pre-approval verdict poster always derives its own size evidence and refuses the removed `--size-budget-json` flag; the size check emits no `waiver` object (#3783)
+- A gate angle with open findings re-runs on the next head and no longer carries forward; only a clean angle carries (#3784)
+- `resolve-gate-dispatch` no longer reads a judge record or prints `track` and `trackReason`; the `--judge-record`, `--labels` and `--head-sha` flags are removed (#3784)
+- `judge-pass` no longer withholds a repeated act item or prints `escalations` and `escalationsSkipped`; every act item reaches the fixer (#3784)
+- `refinement.requireCopilotConvergenceAtLatestHead` is removed and a config that sets it fails validation; one converged Copilot review always stands for later heads (#3784)
+- `@dev-loops/core` drops the `./config/judge-track` and `./loop/gate-recurrence` subpath exports (#3784)
+- `@dev-loops/core/config` drops `resolveRequireCopilotConvergenceAtLatestHead`, `GATE_LIGHT_LABEL` and `GATE_REDUCED_LABEL` (#3784)
+- `@dev-loops/core` drops `COPILOT_ABSENT_REVIEW_DISPOSITION.DOCS_ONLY_SUPPRESSION`, and `resolveReviewProportionality` drops its `judgeTrack` input and `track` and `trackReason` outputs (#3784)
+- `request-copilot-review` no longer returns `suppressed_post_convergence_docs_only`, and `merge-pr` no longer grants `docs_only_suppression` (#3784)
+- Draft and pre-approval gate rounds pack their angles into review units of up to 10 by default, and a round without gate:full no longer needs a small, low-risk diff for it (#3784)
+- The `dry` and `yagni` angles move from the pre-approval pool to the draft pool, and neither runs at pre_approval_gate by default (#3784)
+- `dry` runs at draft_gate on logic-change, docs-only and comment-only diffs (#3784)
+- `yagni` runs at draft_gate only on a static-fallback round, unless you mark it mandatory or set `dynamic.subtractive: false` (#3784)
+- `gates.fanout.sizeTiers: []` restores the old grouping, and naming `dry` or `yagni` in your own preApproval angles keeps them there (#3784)
+- A `gates.fanout.sizeTiers` list can be empty or combined with `mode: per-angle`, which keeps one unit per angle (#3784)
+- The not-configured validation warning and the fixer validation rule name the `.devloops` file correctly, and the worktree install text names `--ignore-scripts` (#3951)
+- `@dev-loops/core` no longer exports `detectSimplicityReview`; use `readSimplicityReview(comments).reason === null` (#3953)
+- Tests pin the lost-race run-context path, the digest block close and all five gate docs, and two draft-gate assertions stop pinning another module's wording (#3954)
+- The orchestrator hands each operator commit round over as one prepared script that stops at the first failure, never pushes and refuses to stage an unexpected changed-file list (#3955)
+- The release priority rule now ranks extra-dispatch defects as P1, re-runs and files CI flakes, caps a milestone at 50 issues and requires exactly one prio label per issue (#3955)
+
+### Fixed
+
+- Comments posted with `comment-issue` carry a loop marker, so they no longer make the grill report that the spec changed (#3783)
+- The article simulator shows the gate fix path as commit, then one push step with CI wait and handoff, and no delta review (#3951)
+- A reject close on the findings-json path quotes the judge rationale, and the launcher prints a skipped checkout directory as a quoted string (#3952)
+- The PR viewer now answers "Envelope unavailable" for a closed PR when a warning line precedes the JSON on stderr (#3952)
+- A gate close reply reads the human-lead summary line of a finding (#3952)
+
 ## 1.1.0
 
 ### Added
