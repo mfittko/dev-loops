@@ -75,6 +75,43 @@ export function issueSideItemsResponse(nodes, projectId = "PVT_proj1", pageInfo 
   };
 }
 
+// A stateful gh runChild for the board calls of add-queue-item, move-queue-item and the whole-board
+// listing, keyed on the query text. `board` maps an item number to its Status name (null: a card with
+// no Status); a number missing from it has no card. `log` receives one { kind, number } per call.
+// `failOn` names a kind ("addProjectV2ItemById" or "updateProjectV2ItemFieldValue") that exits 1.
+export function boardRunChild({ board, log = [], failOn = null, repo = "owner/repo" }) {
+  const optionNames = new Map(statusField().options.map((o) => [o.id, o.name]));
+  const project = { ...existingProject(), number: 7 };
+  const ok = (data) => ({ code: 0, stdout: JSON.stringify({ data }), stderr: "" });
+  return async (_command, args) => {
+    const vars = Object.fromEntries(args.flatMap((arg, i) => (args[i - 1] === "--field" && !arg.startsWith("query=") ? [arg.split(/=(.*)/s).slice(0, 2)] : [])));
+    const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+    const kind = ["addProjectV2ItemById", "updateProjectV2ItemFieldValue", "projectItems(", "items(first:100", "projectsV2(", "fields(first", "{ id }", "issueOrPullRequest"].find((k) => query.includes(k));
+    const number = Number(vars.number ?? String(vars.contentId ?? vars.itemId ?? "").replace(/^\D+_/, ""));
+    log.push({ kind, number });
+    if (kind === failOn) return { code: 1, stdout: "", stderr: "gh: simulated board failure" };
+    if (kind === "{ id }") return ok({ user: { id: "U_1" } });
+    if (kind === "projectsV2(") return ok({ user: { projectsV2: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [project] } } });
+    if (kind === "fields(first") return ok(fieldsResponse([statusField()]).data);
+    if (kind === "items(first:100") return ok(itemsByContentResponse([]).data);
+    if (kind === "issueOrPullRequest") return ok({ repository: { issueOrPullRequest: { id: `I_${number}`, __typename: "Issue" } } });
+    if (kind === "addProjectV2ItemById") {
+      board.set(number, null);
+      return ok({ addProjectV2ItemById: { item: { id: `PVTI_${number}` } } });
+    }
+    if (kind === "updateProjectV2ItemFieldValue") {
+      board.set(number, optionNames.get(vars.optionId));
+      return ok({ updateProjectV2ItemFieldValue: { projectV2Item: { id: `PVTI_${number}` } } });
+    }
+    const nodes = board.has(number) ? [{
+      id: `PVTI_${number}`,
+      fieldValues: { nodes: board.get(number) === null ? [] : [{ field: { id: "PVTSSF_status", name: "Status" }, name: board.get(number) }] },
+      content: { __typename: "Issue", number, repository: { nameWithOwner: repo } },
+    }] : [];
+    return ok(issueSideItemsResponse(nodes, project.id).data);
+  };
+}
+
 // The direct item node lookup envelope: `node(id)` as a ProjectV2Item. A null
 // node models an unknown id.
 export function itemNodeResponse(node, projectId = "PVT_proj1") {

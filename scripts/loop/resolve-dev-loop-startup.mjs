@@ -63,7 +63,8 @@ import {
   interpretRefinementGrillState,
   parseSpecChangeFacts,
 } from "@dev-loops/core/loop/refinement-grill-state";
-import { loadBoardConfig } from "@dev-loops/core/loop/queue-board-sync";
+import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
+import { enqueueBoardItem } from "../github/create-pr.mjs";
 import { main as reconcileQueue } from "../projects/reconcile-queue.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -1767,7 +1768,37 @@ async function withPrRunnerClaim(result, { pr, repo, cwd }) {
   if (claim.error !== RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) throw new Error(claim.message);
   return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message, result.bundle?.pendingRetrospectives), reason: claim.error };
 }
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter() } = {}) {
+function resolveBoardRoot(cwd) {
+  try {
+    return execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  } catch {
+    return cwd;
+  }
+}
+// Best-effort board claim of a started lane: add the item when it is missing and move it to
+// In Progress. Both helpers never throw. A failure writes one stderr line and never changes
+// the bundle or the exit code. The next `loop startup` of the lane repeats the idempotent
+// claim, so no record of a missed write is kept.
+async function claimLaneOnBoard({ item, repo, root, env, runChild, stderr }) {
+  const column = loadStateColumnMap(root).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
+  let failure = null;
+  try {
+    assertGithubWriteStubbedInTestMode(runChild, "startup board claim", { env });
+    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild });
+    if (!board.enqueued) {
+      failure = board.reason;
+    } else if (board.alreadyPresent && board.status !== column) {
+      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild, log: () => {} });
+      if (moved.skipped) failure = moved.reason;
+    }
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+  }
+  if (failure !== null) stderr.write(`loop startup: board claim for item ${item} failed: ${failure}\n`);
+}
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild } = {}) {
   const sessionCwd = adapter.getCwd();
   const options = parseResolveDevLoopStartupCliArgs(argv);
   if (options.help) {
@@ -1872,6 +1903,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
     return;
   }
+  // Board claim of a started lane (ADR 0042 scope: a review route, a grill or worktree stop, a
+  // no-strategy route, an ownership-exempt strategy and the read-only bypass start no lane).
+  const boardRoot = shouldRunStartupReconcile(options) ? resolveBoardRoot(sessionCwd) : null;
+  const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy);
+  if (boardRoot !== null && startedStrategy && !ownershipGateBypassed(adapter.getEnv()) && loadBoardConfig(boardRoot).enabled === true) {
+    const target = input?.currentState?.target;
+    await claimLaneOnBoard({ item: target?.issue ?? target?.pr, repo: detectRepoSlug(repoRoot), root: boardRoot, env: adapter.getEnv(), runChild, stderr });
+  }
   // Emit the deterministic bundle FIRST, before the best-effort self-heal below,
   // so a slow or hung gh reconcile can never delay the startup result.
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
@@ -1880,20 +1919,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   // Progress or Next Up. Gated on a configured board so it never shells out to
   // gh in the no-.devloops unit tests; never writes stdout, never changes exit
   // code, never throws. Skips --input/--plan-file/--spike modes.
-  if (shouldRunStartupReconcile(options)) {
-    let reconcileRoot = sessionCwd;
-    try {
-      reconcileRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-        cwd: sessionCwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-      }).trim();
-    } catch { /* fall back to sessionCwd */ }
-    if (loadBoardConfig(reconcileRoot).enabled === true) {
+  if (boardRoot !== null) {
+    if (loadBoardConfig(boardRoot).enabled === true) {
       try {
         // The budget bounds startup latency; reconcile is best-effort and the
         // board self-heals on the next entry if it doesn't finish. The timer is
         // unref'd so it never keeps the event loop alive on its own.
         await Promise.race([
-          reconcileQueue({ repo: detectRepoSlug(reconcileRoot) }, { env: adapter.getEnv(), cwd: reconcileRoot, skipTerminalColumn: true }),
+          reconcileQueue({ repo: detectRepoSlug(boardRoot) }, { env: adapter.getEnv(), cwd: boardRoot, skipTerminalColumn: true, runChild }),
           new Promise((resolve) => { const t = setTimeout(resolve, STARTUP_RECONCILE_BUDGET_MS); t.unref?.(); }),
         ]);
       } catch { /* best-effort */ }
