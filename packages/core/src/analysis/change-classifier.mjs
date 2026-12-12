@@ -122,7 +122,7 @@ export const ALWAYS_INCLUDE = new Set(["gate-evidence", "renderer-security", "pr
  * When `anglePool` is omitted, additive mode is off and `addedAngles` is
  * always empty.
  *
- * Any configured angle that is NOT in CATEGORY_ANGLE_MAP can still be recommended BY change category or file kind when it
+ * Any configured angle the category map did not already recommend for this diff can still be recommended BY change category or file kind when it
  * declares `categories`/`kinds` via `angleDeclarations`. This is purely
  * additive: it can only SELECT such an angle when the diff intersects its
  * declaration; it never drops any angle the catalog map or ALWAYS_INCLUDE
@@ -136,8 +136,8 @@ export const ALWAYS_INCLUDE = new Set(["gate-evidence", "renderer-security", "pr
  *   selection (caller pre-filters this against excludeAngles); when undefined,
  *   additive selection is disabled
  * @param {Record<string, {categories?: string[], kinds?: string[]}>} [options.angleDeclarations]
- *   — per-angle category/file-kind bindings for any configured angle absent
- *   from CATEGORY_ANGLE_MAP; a match recommends the angle deterministically
+ *   — per-angle category/file-kind bindings for any configured angle the
+ *   category map did not already recommend for this diff; a match recommends the angle deterministically
  * @param {string[]} [options.fileKinds] — file kinds present in the diff
  *   (classifyFile output), used to honor an angle's `kinds` declaration
  * @returns {DynamicAngleResult}
@@ -171,8 +171,8 @@ export function resolveDynamicAngles({
     }
   }
 
-  // Angles bound by declaration: any configured angle absent from
-  // CATEGORY_ANGLE_MAP can name the change-categories / file-kinds that select
+  // Angles bound by declaration: any configured angle the category
+  // map did not already recommend for this diff can name the change-categories / file-kinds that select
   // it. Recommend it when the diff intersects that declaration, so it need not
   // be forced `mandatory` to survive dynamic pruning. Additive only: never
   // removes an angle already recommended above.

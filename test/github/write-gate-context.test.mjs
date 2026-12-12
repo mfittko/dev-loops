@@ -1716,7 +1716,7 @@ test("CLI without --base and without --angles: static fallback pool + CLI/API pa
   // falls back to the full static configured pool (mandatory floor + angles).
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-nobase-noangles-"));
   try {
-    // No "docs": the shipped draft pool now holds 24 angles, and one more would not fit one wave.
+    // No "docs": `docs` grows the docs-surface group to 4 and the 24-angle pool no longer packs into one wave.
     await writeDraftDevLoops(repoRoot, { angles: ["scope", "coverage", "correctness", "link-check", "config-drift"] }); // dynamicAngles: true
     await main([
       "--repo", "owner/repo", "--pr", "60", "--gate", "draft_gate",
