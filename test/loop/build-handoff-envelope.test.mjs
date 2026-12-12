@@ -165,7 +165,7 @@ for (const [state, changes] of [["closed", { state: "CLOSED" }], ["merged", { st
       assert.match(refusal.error, new RegExp(`^pr_not_open: PR #42 is ${state}`));
       assert.equal(refusal.reason, "pr_not_open");
       assert.deepEqual(refusal.detail, { state });
-      assert.equal(refusal.recovery, "operator");
+      assert.equal(refusal.recovery, "operator: reopen the PR or start a new target");
     });
   }, 30000);
 }

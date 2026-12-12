@@ -395,7 +395,8 @@ to a logical column, then to a configured display name.
 The mapping is **stateless**: it depends only on the current state, so a reverted state
 moves the column backward (a reopened merged PR maps back from **Done** to **In Progress**).
 An open draft PR (`pr_draft`) stays **In Progress**; the item returns to **Next Up** only
-when it reverts to a pre-PR state (`no_pr`). No "furthest reached" column is persisted.
+when it reverts to a pre-PR state (`no_pr`). An explicit `queue reconcile` run also moves an
+In Progress item with an open PR and no live runner claim to **Next Up**. No "furthest reached" column is persisted.
 
 #### Configuring column names (opt-in)
 
