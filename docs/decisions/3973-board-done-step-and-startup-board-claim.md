@@ -14,8 +14,8 @@ This violates `QUEUE-BOARD-SYNC-CONTINUOUS` in the projects queue contract. Sour
 
 ## Decision
 
-1. Done move. `merge-pr.mjs` runs one more fail-soft post-merge step of ADR 0093. After a successful merge it moves each same-repo closing issue, or the PR when it closes none, to the Done column. It reports the result under `postMerge`. It never changes `ok`, `merged` or the exit code.
-2. Startup claim. `loop startup` makes a best-effort board claim for a started lane: it adds the item when it is missing and moves it to In Progress. The claim is bounded by the startup budget of 20 seconds (`STARTUP_RECONCILE_BUDGET_MS`). A failure writes one stderr line and never blocks the lane (operator decision, 2026-12-12).
+1. Done move. `merge-pr.mjs` runs one more fail-soft post-merge step of ADR 0093. After a successful merge it moves each same-repo closing issue, or the PR when it closes none, to the Done column. It reports the result under `postMerge`. It never changes `ok`, `merged` or the exit code. Each gh call of the step has a timeout of 60 seconds, the same as the merge record comment.
+2. Startup claim. `loop startup` makes a best-effort board claim for a started lane: it adds the item when it is missing and moves it to In Progress. The claim is raced against the startup budget of 20 seconds (`STARTUP_RECONCILE_BUDGET_MS`), so the bundle is never delayed past the budget. A failure writes one stderr line and never blocks the lane (operator decision, 2026-12-12). The direct-run `loop startup` process exits with its exit code after the bundle is emitted and the reconcile budget has ended, so no late gh child of a cut-off claim outlives the process. A cut-off board write is idempotent, and the next `loop startup` repairs the card.
 3. Catch-up with no stored state. The round-boundary `loop startup` of the same lane repeats the claim. The startup self-heal (`reconcileQueue`) or `queue reconcile` repeats the Done move. Both derive the repair from live GitHub state.
 4. `ready-for-review.mjs` makes no board move. Startup owns the In Progress move.
 5. A repo with no board configured runs every step as before, with no board call.

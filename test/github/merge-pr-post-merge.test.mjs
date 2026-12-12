@@ -348,7 +348,7 @@ function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done
   };
 }
 
-test("3380: every board child of the merge gets a timeoutMs, and a timeout leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
+test("3380: every board child of the merge gets a 60 s timeoutMs, and a timeout leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
   const board = new Map([[7, "In Progress"]]);
   const timeouts = [];
   const stdout = captureStream();
@@ -361,7 +361,7 @@ test("3380: every board child of the merge gets a timeoutMs, and a timeout leave
   assert.equal(result.ok, true);
   assert.equal(result.merged, true);
   assert.ok(timeouts.length > 0);
-  for (const ms of timeouts) assert.ok(Number.isInteger(ms) && ms >= 1 && ms <= 20_000, `timeoutMs ${ms}`);
+  assert.ok(timeouts.every((ms) => ms === 60_000), `timeoutMs ${timeouts}`);
   assert.equal(result.postMerge.board.results[0].skipped, true);
   assert.equal(board.get(7), "In Progress");
 }));

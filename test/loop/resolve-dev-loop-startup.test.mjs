@@ -24,6 +24,7 @@ import {
   STRATEGY_OWNERSHIP_GATE,
   ownershipGateAppliesToStrategy,
   runCli,
+  runCliThenExit,
   shouldRunStartupReconcile,
   withClaimRunContext,
   OPERATOR_BRIEFING,
@@ -5579,7 +5580,7 @@ async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn 
     const adapter = createPiAdapter({ cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined, ...env }) } });
     const board0 = boardRunChild({ board, log, failOn, repo: "mfittko/dev-loops" });
     // `overrideAdd` replaces the answer of the add mutation: a never-settling promise or a canned child result.
-    const runChild = overrideAdd === null ? board0 : (command, args, childEnv, stdinText, opts) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd(opts) : board0(command, args));
+    const runChild = overrideAdd === null ? board0 : (command, args) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd() : board0(command, args));
     await runCli(argv, { stdout, stderr, adapter, runChild });
     return { code: process.exitCode ?? 0, parsed: JSON.parse(stdout.get()), stderr: stderr.get(), emittedAt, log, board };
   } finally {
@@ -5693,35 +5694,22 @@ test("3380: a hung gh board claim times out at the startup budget, writes one st
   });
 });
 
-test("3380: a board claim whose first call answers just before the budget starts no add or move call after the deadline", async () => {
-  await withBoardRepo(async (tempDir) => {
-    const log = [];
-    const realNow = Date.now;
-    // The clock jumps past the 20 s budget once the item lookup has answered.
-    Date.now = () => realNow() + (countKind(log, "projectItems(") >= 1 ? 25000 : 0);
-    try {
-      const late = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), log });
-      assert.equal(late.code, 0);
-      assert.equal(countKind(log, "addProjectV2ItemById"), 0);
-      assert.equal(countKind(log, "updateProjectV2ItemFieldValue"), 0);
-      assert.equal(late.board.has(735), false);
-      assert.match(late.stderr, /^loop startup: board claim for item 735 failed: [^\n]*deadline[^\n]*\n$/);
-    } finally {
-      Date.now = realNow;
-    }
-  });
-});
-
-test("3380: the board claim passes a backoff sleep that rejects once the wait would end at the deadline", async () => {
-  await withBoardRepo(async (tempDir) => {
-    let sleepOutcome = null;
-    const overrideAdd = async (opts) => {
-      sleepOutcome = await opts.sleep(30000).then(() => "resolved", (error) => error.message);
-      return { code: 0, stdout: "{}", stderr: "" };
+// The CLI's own spawn test cannot hang a gh child: the gh stub has no hang entry and the 20 s budget has no env seam.
+// The exit step of the direct-run path is tested through its exported function.
+test("3380: the direct-run startup exits with the CLI exit code after the run returns, though a late child is still pending", async () => {
+  const previousExitCode = process.exitCode;
+  const events = [];
+  try {
+    const run = async () => {
+      new Promise(() => {}); // a late gh child of a cut-off board claim: never settles
+      process.exitCode = 3;
+      events.push("run returned");
     };
-    await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
-    assert.match(sleepOutcome, /deadline/);
-  });
+    await runCliThenExit({ run, exit: (code) => events.push(`exit ${code}`) });
+    assert.deepEqual(events, ["run returned", "exit 3"]);
+  } finally {
+    process.exitCode = previousExitCode;
+  }
 });
 
 test("3380: no board claim runs for a review route, a grill stop, a strategy outside the ownership gate, --no-reconcile or the ownership bypass", async () => {
