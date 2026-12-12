@@ -280,7 +280,7 @@ function assertSpikeMarkerUnchanged({ baseline, body, subject }) {
   if (!hasSpikePrMarker(baseline) && hasSpikePrMarker(body)) throw new Error(`refusing to add the spike no-merge marker to ${subject}: only spike PR creation binds it.`);
 }
 
-// The shared body-write guard of edit-pr and edit-issue: the baseline body must be readable and, unless
+// The shared body-write guard of edit-pr and edit-issue: the baseline body must be readable, and
 // the body may not change an `adr-tripwire:allow` line or untick a
 // checked row. `subject` names the target.
 export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, allowUntick = false }) {

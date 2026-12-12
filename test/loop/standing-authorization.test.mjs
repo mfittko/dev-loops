@@ -167,6 +167,9 @@ test("an unresolved origin/HEAD refuses with default_branch_unresolved instead o
   const r = readDefaultBranchConfig({ repoRoot: "/nonexistent", git, fetchOrigin: noFetch });
   assert.equal(r.ok, false);
   assert.equal(r.state, "default_branch_unresolved");
+  const empty = readDefaultBranchConfig({ repoRoot: "/nonexistent", git: () => "refs/remotes/origin/\n", fetchOrigin: noFetch });
+  assert.equal(empty.ok, false);
+  assert.equal(empty.state, "default_branch_unresolved");
 });
 
 test("a .devloops.json source is parsed as JSON, so YAML-only content is malformed", () => {

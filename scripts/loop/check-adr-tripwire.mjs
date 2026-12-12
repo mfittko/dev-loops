@@ -407,7 +407,7 @@ export function computeAdrTripwire({
       if (bare || m) {
         const reason = m ? m[1].trim() : "";
         if (STANDING_REASON_RE.test(reason)) {
-          // A leftover standing-authorization line (the writer is deleted) is an invalid marker, like a bare one.
+          // A standing-authorization line is an invalid marker, like a bare one.
           waiver = { requested: true, valid: false, reason, standing: true };
         } else {
           waiver = { requested: true, valid: reason.length > 0, reason: reason.length > 0 ? reason : null };

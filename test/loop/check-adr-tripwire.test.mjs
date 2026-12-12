@@ -760,7 +760,6 @@ const policyChange = (prBody, adr) => computeAdrTripwire({
   baseContents: { [DEVLOOPS_CONFIG_PATH]: "version: 1\n" },
   headContents: { [DEVLOOPS_CONFIG_PATH]: POLICY_HEAD },
   prBody,
-  headSha: HEAD_A,
 });
 
 test("a standingAuthorizations change is a trigger only a decision record satisfies", () => {
@@ -790,7 +789,6 @@ test("deleting a shadowing .devloops that exposes a shadowed standingAuthorizati
     baseContents: { [DEVLOOPS_CONFIG_PATH]: "version: 1\n", ".devloops.yaml": POLICY_HEAD },
     headContents: { ".devloops.yaml": POLICY_HEAD },
     prBody: "",
-    headSha: HEAD_A,
   });
   assert.equal(r.outcome, "block");
   assert.ok(r.triggers.some((t) => t.type === "standing-authorizations-change"));
