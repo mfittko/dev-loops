@@ -634,6 +634,26 @@ test("planReconcile: a live claim, or a column other than In Progress, leaves th
   assert.equal(unchanged, 3);
 });
 
+test("planReconcile: an open card with no Status moves to the park column; a closed one moves to Done", () => {
+  const items = [
+    { itemId: "I_open", issueNumber: 1, prNumber: null, status: null },
+    { itemId: "I_closed", issueNumber: 2, prNumber: null, status: null },
+    { itemId: "I_ok", issueNumber: 3, prNumber: null, status: "Next Up" },
+  ];
+  const facts = new Map([
+    ["I_open", { itemKind: "issue", issueState: "OPEN", prState: null }],
+    ["I_closed", { itemKind: "issue", issueState: "CLOSED", prState: null }],
+    ["I_ok", { itemKind: "issue", issueState: "OPEN", prState: null }],
+  ]);
+  const { moves, unchanged } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES, "Parked");
+  assert.deepEqual(moves, [
+    { itemId: "I_open", number: 1, from: null, to: "Parked" },
+    { itemId: "I_closed", number: 2, from: null, to: "Done" },
+  ]);
+  assert.equal(unchanged, 1);
+  assert.deepEqual(planReconcile([{ ...items[0], status: "Parked" }], facts, DEFAULT_STATE_COLUMN_NAMES, "Parked").moves, []);
+});
+
 test("planReconcile: a fact gap is reported with a reason and is not counted as unchanged", () => {
   const items = [{ itemId: "I_1", issueNumber: 1, prNumber: null, status: "Backlog" }];
   const facts = new Map([["I_1", { itemKind: "issue", issueState: "OPEN", prState: null, liveClaim: false, gap: "no contentState" }]]);

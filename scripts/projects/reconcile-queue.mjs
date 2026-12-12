@@ -17,7 +17,7 @@ import { main as moveQueueItem } from "./move-queue-item.mjs";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mjs";
-import { planReconcile, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
+import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <number|id|board-uri>]
@@ -190,7 +190,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
     { env, runChild, doneColumn, inProgressColumn: skipTerminalColumn ? null : columnNames[LOGICAL_COLUMN.IN_PROGRESS], cwd },
   );
 
-  const { moves, unchanged: plannedUnchanged, gaps } = planReconcile(items, factsByItemId, columnNames);
+  const { moves, unchanged: plannedUnchanged, gaps } = planReconcile(items, factsByItemId, columnNames, nonSuccessBoardColumn(cwd));
 
   const move = moveItem ?? ((a, o) => moveQueueItem(a, o));
   const reconciled = gaps.map((g) => ({ ...g, ok: false }));

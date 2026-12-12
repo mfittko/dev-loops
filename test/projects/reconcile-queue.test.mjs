@@ -93,6 +93,29 @@ describe("reconcile-queue main (#1069)", () => {
     assert.equal(second.length, 0);
   });
 
+  it("a card with no Status moves to the park column in both modes, a closed one to Done, and a second run moves nothing", async () => {
+    for (const skipTerminalColumn of [true, false]) {
+      const moveCalls = [];
+      const result = await main(
+        { repo: "o/r", project: "7" },
+        {
+          env: {},
+          skipTerminalColumn,
+          listItems: async () => ({ items: [
+            { itemId: "I_open", issueNumber: 1, prNumber: null, status: null },
+            { itemId: "I_closed", issueNumber: 2, prNumber: null, status: null },
+          ] }),
+          gatherFacts: async () => new Map([["I_open", UNTOUCHED], ["I_closed", CLOSED_ISSUE]]),
+          moveItem: async (args) => { moveCalls.push(args); return { ok: true }; },
+        },
+      );
+      assert.deepEqual(moveCalls.map((c) => [c.item, c.toColumn]), [["I_open", "Backlog"], ["I_closed", "Done"]]);
+      assert.equal(result.moved, 2);
+      const again = await run({ items: [{ itemId: "I_open", issueNumber: 1, prNumber: null, status: "Backlog" }], facts: [["I_open", UNTOUCHED]], moveCalls: [] });
+      assert.equal(again.moved, 0);
+    }
+  });
+
   it("Backlog/Next Up untouched: a Next Up item deriving null → no move", async () => {
     const moveCalls = [];
     const result = await run({

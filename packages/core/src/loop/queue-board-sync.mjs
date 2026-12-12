@@ -151,9 +151,10 @@ export function deriveReconcileColumn(facts = {}) {
  * A card in the In Progress column whose open PR has no live claim
  * (`liveClaim: false`) moves to Next Up. A fact gap (`facts.gap`, a reason
  * string) is returned in `gaps` as { number, error } and is not
- * counted in `unchanged`.
+ * counted in `unchanged`. A card with no Status and no derived column moves to
+ * `parkColumn`.
  */
-export function planReconcile(items = [], factsByItemId = new Map(), columnNames = {}) {
+export function planReconcile(items = [], factsByItemId = new Map(), columnNames = {}, parkColumn = DEFAULT_NON_SUCCESS_COLUMN) {
   const moves = [];
   const gaps = [];
   let unchanged = 0;
@@ -166,6 +167,11 @@ export function planReconcile(items = [], factsByItemId = new Map(), columnNames
     if (logical == null && facts?.prState === "OPEN" && facts.liveClaim === false
       && item.status === columnNames[LOGICAL_COLUMN.IN_PROGRESS]) {
       logical = LOGICAL_COLUMN.NEXT_UP;
+    }
+    // Every card carries a Status: an open card with none parks in `parkColumn`.
+    if (logical == null && item.status == null) {
+      moves.push({ itemId: item.itemId, number, from: null, to: parkColumn });
+      continue;
     }
     if (logical == null) { unchanged += 1; continue; }
     const target = columnNames[logical];
