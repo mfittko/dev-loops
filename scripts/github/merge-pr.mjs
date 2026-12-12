@@ -197,7 +197,7 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   { source, sourceReviewId, sourceHeadSha, bodyDisposition }; else null
   copilotBodyDisposition: the copilot-body-disposition record that cleared a
   current-head body finding; else null
-  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason }, board: { ok, results }, actions }, the
+  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason }, board: { ok, results: [{ target, ok, skipped, reason?, result? }], reason? }, actions }, the
   results of the post-merge steps run after a confirmed MERGED state, in order:
   fast-forward the main checkout's main to origin/main (a not_on_main result
   carries its diagnostic message), remove the linked worktree under
@@ -603,11 +603,18 @@ function defaultPostMergeActions({ mainCheckout, pr, env }) {
 // is fail-open: a board failure comes back as a skipped result with its reason and is never thrown. A
 // missed move is repaired by the next startup self-heal or `queue reconcile`, which read the merged state
 // from GitHub, so no record of it is kept.
+const BOARD_MOVE_TIMEOUT_MS = 20_000;
 async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env, runChild }) {
   const done = loadStateColumnMap(mainCheckout).columnNames[LOGICAL_COLUMN.DONE];
+  // One deadline for the step: each gh child is killed at the time left and none starts after it, so a hung Projects call cannot keep the CLI alive.
+  const deadline = Date.now() + BOARD_MOVE_TIMEOUT_MS;
+  const boundedRunChild = (command, args, childEnv, stdinText, opts) => {
+    if (Date.now() >= deadline) throw new Error(`board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms passed`);
+    return runChild(command, args, childEnv, stdinText, { ...opts, timeoutMs: Math.max(1, deadline - Date.now()) });
+  };
   const results = [];
   for (const target of closingIssues.length > 0 ? closingIssues : [pr]) {
-    results.push({ target, ...await syncBoardStatus(repo, mainCheckout, target, done, env, { runChild, log: () => {} }) });
+    results.push({ target, ...await syncBoardStatus(repo, mainCheckout, target, done, env, { runChild: boundedRunChild, log: () => {} }) });
   }
   return { ok: true, results };
 }

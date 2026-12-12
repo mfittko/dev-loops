@@ -5693,6 +5693,25 @@ test("3380: a hung gh board claim times out at the startup budget, writes one st
   });
 });
 
+test("3380: a board claim whose first call answers just before the budget starts no add or move call after the deadline", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const log = [];
+    const realNow = Date.now;
+    // The clock jumps past the 20 s budget once the item lookup has answered.
+    Date.now = () => realNow() + (countKind(log, "projectItems(") >= 1 ? 25000 : 0);
+    try {
+      const late = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), log });
+      assert.equal(late.code, 0);
+      assert.equal(countKind(log, "addProjectV2ItemById"), 0);
+      assert.equal(countKind(log, "updateProjectV2ItemFieldValue"), 0);
+      assert.equal(late.board.has(735), false);
+      assert.match(late.stderr, /^loop startup: board claim for item 735 failed: [^\n]*deadline[^\n]*\n$/);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+});
+
 test("3380: no board claim runs for a review route, a grill stop, a strategy outside the ownership gate, --no-reconcile or the ownership bypass", async () => {
   await withBoardRepo(async (tempDir) => {
     const cases = [

@@ -333,12 +333,45 @@ test("a merged PR without a reported head branch skips the cleanup with a reason
 }));
 
 // Issue 3380: the merge moves the board card to Done. boardRunChild simulates the Projects calls of the move.
-function withBoard(repo, runtime, { board, failOn = null, log = [] }) {
-  writeFileSync(path.join(repo.mainCheckout, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
-  const boardChild = boardRunChild({ board, log, failOn, repo: OPTIONS.repo });
+function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done", timeouts = [], hang = false }) {
+  const columns = done === "Done" ? "" : `queue:\n  statusColumns:\n    done: ${done}\n`;
+  writeFileSync(path.join(repo.mainCheckout, ".devloops"), `version: 1\ntracker:\n  board:\n    number: 7\n${columns}`);
+  const boardChild = boardRunChild({ board, log, failOn, repo: OPTIONS.repo, done });
   const gh = runtime.runChild;
-  return { ...runtime, runChild: (command, args, env) => (args[0] === "api" && args[1] === "graphql" ? boardChild(command, args, env) : gh(command, args, env)) };
+  return {
+    ...runtime,
+    runChild: (command, args, env, stdin, opts) => {
+      if (args[0] !== "api" || args[1] !== "graphql") return gh(command, args, env, stdin, opts);
+      timeouts.push(opts?.timeoutMs);
+      return hang ? { code: null, timedOut: true, stdout: "", stderr: "" } : boardChild(command, args, env);
+    },
+  };
 }
+
+test("3380: every board child of the merge gets a timeoutMs, and a timeout leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const timeouts = [];
+  const stdout = captureStream();
+  const code = await main(
+    ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],
+    { ...withBoard(repo, makeRuntime(repo), { board, timeouts, hang: true }), stdout },
+  );
+  const result = JSON.parse(stdout.get());
+  assert.equal(code, 0);
+  assert.equal(result.ok, true);
+  assert.equal(result.merged, true);
+  assert.ok(timeouts.length > 0);
+  for (const ms of timeouts) assert.ok(Number.isInteger(ms) && ms >= 1 && ms <= 20_000, `timeoutMs ${ms}`);
+  assert.equal(result.postMerge.board.results[0].skipped, true);
+  assert.equal(board.get(7), "In Progress");
+}));
+
+test("3380: a merge moves the card to the renamed Done column of queue.statusColumns", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const result = await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board, done: "Shipped" }));
+  assert.deepEqual(result.postMerge.board.results.map((r) => [r.target, r.skipped]), [[7, false]]);
+  assert.equal(board.get(7), "Shipped");
+}));
 
 test("3380: a merge moves each same-repo closing issue to Done, not the PR", withRepo({}, async (repo) => {
   const board = new Map([[41, "In Progress"], [7, "In Progress"]]);

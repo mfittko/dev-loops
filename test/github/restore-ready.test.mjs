@@ -24,7 +24,6 @@ const runNode = async (args = [], options = {}) => {
       ghCommand: "gh",
       repoRoot: options.cwd ?? process.cwd(),
       runChild: runner,
-      syncBoardStatus: async () => ({ ok: true, skipped: true, reason: "test seam" }),
     });
     return { code: 0, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
   } catch (error) {

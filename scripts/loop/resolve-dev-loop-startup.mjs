@@ -102,7 +102,7 @@ Required (exactly one):
 Optional modifier:
   --repo <owner/name>  Confirm the resolved repository (case-insensitive); a mismatch exits 1 with a recovery. It never selects another repository.
   --claim        With --issue <n> or --pr <n> only: if the target is open and unassigned,
-                 assign the current user (the only GitHub write; open targets only; it also writes the local run-context file), then start. An issue without a clean grill stops first, before any claim write. Pass it
+                 assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim runs separately for every started lane in a board-configured repo, with or without --claim. An issue without a clean grill stops first, before any claim write. Pass it
                  only when the user explicitly asked to start or continue that
                  exact target. With --pr, an unreadable linked issue refuses
                  the claim. Rejected with --review/--ui-review/--input/
@@ -146,7 +146,8 @@ Optional modifier:
                  issue-less PR-first at ANY change scope (the whole eligibility
                  gate is skipped; gate dispatch still resolves review depth
                  from scope on its own).
-  --no-reconcile Skip the best-effort board self-heal that normally runs after
+  --no-reconcile Skip the board claim that runs before the bundle and the
+                 best-effort board self-heal that normally runs after
                  the bundle is emitted. For read-only callers (e.g. the inspect
                  viewer's handoff-envelope preview): the self-heal is a write
                  path, and its in-flight gh fan-out keeps the process alive long
@@ -1795,9 +1796,13 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
   try {
     const column = loadStateColumnMap(root).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
     assertGithubWriteStubbedInTestMode(runChild, "startup board claim", { env });
-    // Kill each gh child at the budget so the process exits when gh hangs.
-    const boundedRunChild = (command, args, childEnv, stdinText, opts) =>
-      (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, timeoutMs: STARTUP_RECONCILE_BUDGET_MS });
+    // One deadline for the whole claim: each gh child is killed at the time left, and no child
+    // starts after the deadline, so an abandoned claim writes nothing late and the process exits.
+    const deadline = Date.now() + STARTUP_RECONCILE_BUDGET_MS;
+    const boundedRunChild = (command, args, childEnv, stdinText, opts) => {
+      if (Date.now() >= deadline) throw new Error(`board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms passed`);
+      return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, timeoutMs: Math.max(1, deadline - Date.now()) });
+    };
     const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild });
     if (!board.enqueued) {
       failure = board.reason;
@@ -1919,7 +1924,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   // no-strategy route, an ownership-exempt strategy and the read-only bypass start no lane).
   const boardRoot = shouldRunStartupReconcile(options) ? resolveBoardRoot(sessionCwd) : null;
   const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy);
-  if (boardRoot !== null && startedStrategy && !ownershipGateBypassed(adapter.getEnv()) && loadBoardConfig(boardRoot).enabled === true) {
+  const boardEnabled = boardRoot !== null && loadBoardConfig(boardRoot).enabled === true;
+  if (boardEnabled && startedStrategy && !ownershipGateBypassed(adapter.getEnv())) {
     const target = input?.currentState?.target;
     const item = target?.issue ?? target?.pr;
     let failure = await raceStartupBudget(claimLaneOnBoard({ item, repo: detectRepoSlug(repoRoot), root: boardRoot, env: adapter.getEnv(), runChild }));
@@ -1935,14 +1941,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   // Progress or Next Up. Gated on a configured board so it never shells out to
   // gh in the no-.devloops unit tests; never writes stdout, never changes exit
   // code, never throws. Skips --input/--plan-file/--spike modes.
-  if (boardRoot !== null) {
-    if (loadBoardConfig(boardRoot).enabled === true) {
-      try {
-        // The budget bounds startup latency; reconcile is best-effort and the
-        // board self-heals on the next entry if it doesn't finish.
-        await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(boardRoot) }, { env: adapter.getEnv(), cwd: boardRoot, skipTerminalColumn: true, runChild }));
-      } catch { /* best-effort */ }
-    }
+  if (boardEnabled) {
+    try {
+      // The budget bounds startup latency; reconcile is best-effort and the
+      // board self-heals on the next entry if it doesn't finish.
+      await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(boardRoot) }, { env: adapter.getEnv(), cwd: boardRoot, skipTerminalColumn: true, runChild }));
+    } catch { /* best-effort */ }
   }
 }
 if (isDirectCliRun(import.meta.url)) {
