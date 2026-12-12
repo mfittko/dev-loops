@@ -263,7 +263,7 @@ and it closes through the deferral close or the fixed-act close.
    - question: answer it, promote it to a defect severity when the answer reveals one, or escalate to the author when it is unanswerable. A question never blocks gate-close (ADR 0345).
 4. apply only the accepted narrow fixes
 5. run the smallest validation that honestly proves the fix
-6. if files changed, run `dev-loops-run scripts/loop/pre-commit-branch-guard.mjs --expected-branch <headRefName>` immediately before every `git add && git commit` sequence as a required fail-closed guard
+6. if files changed, run `dev-loops-run scripts/loop/pre-commit-branch-guard.mjs --expected-branch <headRefName>` immediately before every `git add` and `git commit` step as a required fail-closed guard
    - source `<headRefName>` from authoritative PR state (`headRefName`), not from a local branch guess
    - if the guard exits non-zero (`branch_mismatch`), stop and realign to the expected branch before staging or committing
    - this guard reads the CURRENT branch, which is itself cwd-relative; `WORKTREE-DEFAULT-USE` in [worktree-guidance.md](../docs/worktree-guidance.md#default-rule-use-a-worktree-for-mutating-local-work) additionally mandates addressing the tree explicitly (`git -C <absolute-worktree-path> …`) for the `add`/`commit`/`push` themselves

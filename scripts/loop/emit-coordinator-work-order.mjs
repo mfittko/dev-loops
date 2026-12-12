@@ -40,7 +40,7 @@ must stop dispatch without dropping overrides or launching an inherited replacem
 After the exact pull, verify/read codexBootstrap
 contracts from the emitting toolchain before scoped work. Native dispatch has no cwd argument.
 ${JQ_OUTPUT_USAGE}
-Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error,detail?} on failure (refusal is unsupported_adapter, invalid_entry or pr_not_open for a refused emit) (nothing under --silent).
+Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error,detail?,recovery?} on failure (refusal is unsupported_adapter, invalid_entry or pr_not_open for a refused emit) (nothing under --silent).
 A failure ignores --fields and --jq.
 Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage on success output.`;
 

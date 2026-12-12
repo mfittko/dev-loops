@@ -243,7 +243,8 @@ test("the review skill's dev-loop route dispatches a gate-coordinator agent for 
   assert.ok(content.includes("In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post."));
   assert.ok(content.includes("emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` (plus `--auto` when the operator gave it), dispatches the printed `dispatchPayload` unchanged"));
   assert.ok(!content.includes("In the main session this skill dispatches the `review` agents directly."));
-  assert.ok(content.includes("an `openQuestions` entry with scope `operator_owned_line`"));
+  assert.ok(content.includes("hands back `commentUrl`, `openerPath` and `submitCommand` with `nextAction: phase4_submit_choice`"));
+  assert.ok(!content.includes("scope `operator_owned_line`"));
 });
 
 test("the review skill's coordinator rewrites the pending draft with the opener before it hands back (issue 3934)", async () => {
