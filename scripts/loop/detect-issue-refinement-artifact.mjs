@@ -10,13 +10,14 @@ import { parseArgs } from "node:util";
 import {
   detectIssueRefinementArtifact,
   REFINEMENT_SOURCE,
+  renderPrChecklistSections,
 } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 const USAGE = `Usage:
   detect-issue-refinement-artifact.mjs --repo <owner/name> --issue <number>
   detect-issue-refinement-artifact.mjs --input <path>
 Detect whether a GitHub issue carries the refinement floor: the
-authoritative AC→DoD mapping matrix (a two-column table) + an explicit
+authoritative AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue) + an explicit
 Non-goals section, or a complete linked refinement doc (#1951).
 Required (exactly one):
   --repo <owner/name>   Repository slug (e.g. owner/name)
@@ -110,6 +111,28 @@ export async function fetchIssueBody(
     throw new Error("Invalid gh issue view payload: missing body");
   }
   return typeof payload.body === "string" ? payload.body : "";
+}
+/**
+ * The PR body with its Acceptance criteria, Definition of done and Merge conditions line rendered from the issue matrix
+ * (`pr create` and `edit-pr --sync-checklists`). An unreadable issue or a slice the matrix does not name throws, the latter
+ * with `recovery`. An issue with no valid matrix leaves the body unchanged: the pre-PR scan reports that matrix hit.
+ */
+export async function renderPrBodyFromIssue({ prBody, repo, issue, recovery, strictMatrix = false }, fetchOptions) {
+  let issueBody;
+  try {
+    issueBody = await fetchIssueBody({ repo, issue }, fetchOptions);
+  } catch (error) {
+    throw new Error(`cannot read issue ${issue} to render the Acceptance criteria and Definition of done sections: ${error.message}. Recovery: check \`gh auth status\` and the issue number, then rerun.`, { cause: error });
+  }
+  try {
+    return renderPrChecklistSections({ prBody, issueBody, issue });
+  } catch (error) {
+    // `strictMatrix` (edit-pr --sync-checklists) has no pre-PR scan to report the matrix, so it refuses.
+    if (error.code === "MALFORMED_MATRIX_SOURCE" && strictMatrix) throw new Error(`${error.message}. Recovery: fix the issue matrix with \`issue edit\`, then rerun the sync.`, { cause: error });
+    if (error.code === "MALFORMED_MATRIX_SOURCE") return prBody;
+    if (error.code === "SLICE_UNRESOLVED") throw new Error(`${error.message}. Recovery: ${recovery}`, { cause: error });
+    throw error;
+  }
 }
 async function loadInputPayload(inputPath) {
   const text = await readFile(inputPath, "utf8");

@@ -8,7 +8,7 @@ import { cp, mkdir, readFile, readdir, realpath, rm, stat, symlink, utimes, writ
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
-import { DISPATCH_POINTER_MAX_BYTES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, WORK_ORDER_ROLES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { ensureOriginHead, ensureTrustConfigCheckout, withTempDir, writeGhStub } from "../_helpers.mjs";
@@ -308,19 +308,23 @@ test("the pull is role-keyed: a stub second role pulls through its adapter, an u
     await writeFile(materializationPath, "stub work order\n", "utf8");
     const workOrder = { role: "stub", task: "x" };
     const located = { workOrder, workOrderDigest: workOrderDigest(workOrder), executionIdentity: "e1", materializationPath, materializationHash: materializationHash("stub work order\n"), subject: { id: 1 } };
-    registerWorkOrderRole("stub", { locate: async ({ ref }) => (ref === "stub:1" ? located : null), validate: () => null });
-    const args = { ref: "stub:1", digest: located.workOrderDigest, execution: "e1", tmpRoots: [], receiptTmpRoot: root };
-    const pulled = await pullWorkOrder(args);
-    assert.equal(pulled.workOrderText, "stub work order\n");
-    assert.equal(pulled.receipt.role, "stub");
-    const refused = async (over) => pullWorkOrder({ ...args, ...over }).then(() => assert.fail("expected refusal"), (err) => (assert.ok(err instanceof WorkOrderRefusal), err.refusal));
-    assert.equal(await refused({ ref: "nope:1" }), "unknown_role");
-    located.workOrder = { role: "review", task: "x" };
-    located.workOrderDigest = workOrderDigest(located.workOrder);
-    assert.equal(await refused({ digest: located.workOrderDigest }), "dispatch_identity_mismatch");
-    located.workOrder = { role: "ghost", task: "x" };
-    located.workOrderDigest = workOrderDigest(located.workOrder);
-    assert.equal(await refused({ digest: located.workOrderDigest }), "unknown_role");
+    try {
+      registerWorkOrderRole("stub", { locate: async ({ ref }) => (ref === "stub:1" ? located : null), validate: () => null });
+      const args = { ref: "stub:1", digest: located.workOrderDigest, execution: "e1", tmpRoots: [], receiptTmpRoot: root };
+      const pulled = await pullWorkOrder(args);
+      assert.equal(pulled.workOrderText, "stub work order\n");
+      assert.equal(pulled.receipt.role, "stub");
+      const refused = async (over) => pullWorkOrder({ ...args, ...over }).then(() => assert.fail("expected refusal"), (err) => (assert.ok(err instanceof WorkOrderRefusal), err.refusal));
+      assert.equal(await refused({ ref: "nope:1" }), "unknown_role");
+      located.workOrder = { role: "review", task: "x" };
+      located.workOrderDigest = workOrderDigest(located.workOrder);
+      assert.equal(await refused({ digest: located.workOrderDigest }), "dispatch_identity_mismatch");
+      located.workOrder = { role: "ghost", task: "x" };
+      located.workOrderDigest = workOrderDigest(located.workOrder);
+      assert.equal(await refused({ digest: located.workOrderDigest }), "unknown_role");
+    } finally {
+      WORK_ORDER_ROLES.delete("stub");
+    }
   });
 });
 

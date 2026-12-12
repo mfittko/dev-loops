@@ -6,6 +6,8 @@ Accepted — 2026-10-18 ([issue 2807](https://github.com/mfittko/dev-loops/issue
 
 Extends: 0139 ([record](./0139-pr-create-pre-pr-review-record-guard.md)) and 0141 ([record](./0141-delta-review-changed-line-lens-and-stale-surface-check.md)). Both records stay unedited.
 
+Amended by [ADR 3785](./3785-pr-checklists-from-the-issue-matrix.md): the sweep no longer compares the Acceptance criteria and Definition of done sections. The other comparisons stay in force.
+
 ## Context
 
 [ADR 0141](0141-delta-review-changed-line-lens-and-stale-surface-check.md) added a stale-surface check to the pre-push delta review. The full pre-PR review had no such check. A branch could remove or rename a sentence or identifier and open a PR with stale copies in other tracked files. A PR body could also drift from the linked issue's scope, acceptance criteria and definition of done. [ADR 0139](0139-pr-create-pre-pr-review-record-guard.md) made the pre-PR review record mandatory for `pr create`, but the record writer did not check either drift.

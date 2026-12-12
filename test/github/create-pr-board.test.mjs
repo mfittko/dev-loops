@@ -319,6 +319,7 @@ test("create-pr --lightweight with a Closes #N body is tracker-backed and byte-i
   await withTempDir(async (tempDir) => {
     await writeDevloopsProjectNumber(tempDir, 7);
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: `${JSON.stringify({ body: "## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| it works | tests pass |\n" })}\n` },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/42\n" },
     ], { logCalls: true });
@@ -335,8 +336,8 @@ test("create-pr --lightweight with a Closes #N body is tracker-backed and byte-i
     assert.equal(result.code, 0);
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/42\n");
     const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
-    // linked-PR probe + gh pr create — no board calls
-    assert.equal(ghCalls.length, 2);
+    // issue read + linked-PR probe + gh pr create — no board calls
+    assert.equal(ghCalls.length, 3);
   });
 });
 

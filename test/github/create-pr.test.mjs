@@ -9,6 +9,7 @@ import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudge
 import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core/github/closing-ref-guard";
 import { buildCreatePrArgs, main as createPrMain, resolveBaseDefault } from "../../scripts/github/create-pr.mjs";
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mjs";
+import { renderPrChecklistSections } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mjs";
 
 // Fixtures opt in to the changelog rule (`changelog.required: true`); the default-off cases use `initBareFixtureRepo`.
@@ -421,6 +422,11 @@ function conformantBody(closingLine = "Closes #123") {
   ].join("\n");
 }
 
+// The issue read of `pr create` (the render of the AC and DoD sections): a matrix that equals the items of conformantBody.
+function issueViewPayload(body = "## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| it works | tests pass |\n") {
+  return `${JSON.stringify({ body })}\n`;
+}
+
 // #1629: linked-PR guard response with NO open linked PR — the happy path a
 // closing-keyword create hits first (detectLinkedIssuePr graphql call) before
 // the `gh pr create` call.
@@ -517,6 +523,7 @@ test("create-pr --issue <n> with a matching Closes #n succeeds and forwards args
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-match-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -531,7 +538,7 @@ test("create-pr --issue <n> with a matching Closes #n succeeds and forwards args
     ], { env });
     assert.equal(result.code, 0, result.stderr);
     const ghCalls = await readGhCalls(ghLogPath);
-    assert.equal(ghCalls.length, 2);
+    assert.equal(ghCalls.length, 3);
     // --issue is consumed by the wrapper, never forwarded to gh.
     assert.equal(ghCalls.every((call) => call.includes("--issue") === false), true);
   } finally {
@@ -636,6 +643,7 @@ test("create-pr --issue accepts the =inline form", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-inline-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -662,6 +670,7 @@ test("create-pr --body with closing keyword emits no stderr warning", async () =
 
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -678,7 +687,7 @@ test("create-pr --body with closing keyword emits no stderr warning", async () =
     assert.equal(result.code, 0);
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/1\n");
     assert.equal(result.stderr, "");
-    assert.equal((await readGhCalls(ghLogPath)).length, 2);
+    assert.equal((await readGhCalls(ghLogPath)).length, 3);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -720,6 +729,7 @@ test("create-pr --body-file with closing keyword emits no stderr warning", async
     await writeFile(bodyPath, conformantBody("Closes #123"), "utf8");
 
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -736,7 +746,7 @@ test("create-pr --body-file with closing keyword emits no stderr warning", async
     assert.equal(result.code, 0);
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/1\n");
     assert.equal(result.stderr, "");
-    assert.equal((await readGhCalls(ghLogPath)).length, 2);
+    assert.equal((await readGhCalls(ghLogPath)).length, 3);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1186,6 +1196,7 @@ test("create-pr forwards args in order and preserves gh stdout on success", asyn
 
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       {
         stdout: "https://github.com/owner/repo/pull/17\n",
@@ -1209,8 +1220,9 @@ test("create-pr forwards args in order and preserves gh stdout on success", asyn
     assert.equal(result.stderr, "");
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/17\n");
     const ghCalls = await readGhCalls(ghLogPath);
-    assert.equal(ghCalls.length, 2);
-    assert.deepEqual(ghCalls[1], [
+    assert.equal(ghCalls.length, 3);
+    // The rendered body is appended as the last --body, which gh honors.
+    assert.deepEqual(ghCalls[2], [
       "pr", "create",
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -1220,6 +1232,7 @@ test("create-pr forwards args in order and preserves gh stdout on success", asyn
       "positional-token",
       "--body", conformantBody("Closes #349"),
       "--draft",
+      "--body", renderPrChecklistSections({ prBody: conformantBody("Closes #349"), issueBody: JSON.parse(issueViewPayload()).body }),
     ]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1276,6 +1289,7 @@ test("create-pr refuses a closing keyword whose issue already has an open linked
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-linked-refuse-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlSingleLinkedPrPayload({ number: 90, url: "https://github.com/owner/repo/pull/90" }) },
     ]);
     const result = await runNode([
@@ -1290,8 +1304,8 @@ test("create-pr refuses a closing keyword whose issue already has an open linked
     const stderrPayload = JSON.parse(result.stderr);
     assert.match(stderrPayload.error, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
     assert.match(stderrPayload.error, /already has an open linked PR #90/);
-    // The create never reached gh: only the one linked-PR probe ran.
-    assert.equal((await readGhCalls(ghLogPath)).length, 1);
+    // The create never reached gh: only the issue read and the one linked-PR probe ran.
+    assert.equal((await readGhCalls(ghLogPath)).length, 2);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1301,6 +1315,7 @@ test("create-pr --allow-replacement-pr <prior> matching the open linked PR lets 
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-replacement-allow-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlSingleLinkedPrPayload({ number: 90, url: "https://github.com/owner/repo/pull/90" }) },
       { stdout: "https://github.com/owner/repo/pull/91\n" },
     ]);
@@ -1317,7 +1332,7 @@ test("create-pr --allow-replacement-pr <prior> matching the open linked PR lets 
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/91\n");
     assert.match(result.stderr, /replacing linked PR #90/);
     const ghCalls = await readGhCalls(ghLogPath);
-    assert.equal(ghCalls.length, 2);
+    assert.equal(ghCalls.length, 3);
     // --allow-replacement-pr is consumed, never forwarded to gh.
     assert.equal(ghCalls.every((call) => call.includes("--allow-replacement-pr") === false), true);
   } finally {
@@ -1329,6 +1344,7 @@ test("create-pr --allow-replacement-pr that does not match the open linked PR is
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-replacement-mismatch-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlSingleLinkedPrPayload({ number: 90, url: "https://github.com/owner/repo/pull/90" }) },
     ]);
     const result = await runNode([
@@ -1343,7 +1359,7 @@ test("create-pr --allow-replacement-pr that does not match the open linked PR is
     assert.equal(result.code, 1);
     const stderrPayload = JSON.parse(result.stderr);
     assert.match(stderrPayload.error, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
-    assert.equal((await readGhCalls(ghLogPath)).length, 1);
+    assert.equal((await readGhCalls(ghLogPath)).length, 2);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1385,8 +1401,7 @@ test("create-pr fails closed on ambiguity when the linked-PR probe has no --repo
     ], { env });
     assert.equal(result.code, 1);
     const stderrPayload = JSON.parse(result.stderr);
-    assert.match(stderrPayload.error, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
-    assert.match(stderrPayload.error, /--repo owner\/name was not provided/);
+    assert.match(stderrPayload.error, /needs --repo to read the issue/);
     assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {
@@ -1410,8 +1425,7 @@ test("create-pr fails closed on ambiguity when --repo is empty/whitespace (#1629
     ], { env });
     assert.equal(result.code, 1);
     const stderrPayload = JSON.parse(result.stderr);
-    assert.match(stderrPayload.error, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
-    assert.match(stderrPayload.error, /--repo owner\/name was not provided/);
+    assert.match(stderrPayload.error, /needs --repo to read the issue/);
     assert.doesNotMatch(stderrPayload.error, /API was unavailable/);
     assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
     assert.deepEqual(await readGhCalls(ghLogPath), []);
@@ -1446,6 +1460,7 @@ test("create-pr fails closed on ambiguity when the GitHub API is unavailable for
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-api-down-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: "", stderr: "gh: API down", exitCode: 1 },
     ]);
     const result = await runNode([
@@ -1460,6 +1475,38 @@ test("create-pr fails closed on ambiguity when the GitHub API is unavailable for
     const stderrPayload = JSON.parse(result.stderr);
     assert.match(stderrPayload.error, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
     assert.match(stderrPayload.error, /API was unavailable/);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr refuses a failed issue read with a recovery and makes no further gh call", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-read-down-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: "", stderr: "gh: API down", exitCode: 1 }]);
+    const result = await runNode([
+      "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature",
+      "--body", conformantBody("Closes #85"),
+    ], { env });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stderr).error, /cannot read issue 85[\s\S]*Recovery: check `gh auth status`/u);
+    assert.equal((await readGhCalls(ghLogPath)).length, 1);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr refuses a tracker-backed create without --repo, naming the recovery, before any gh call", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-no-repo-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, []);
+    const result = await runNode([
+      "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature",
+      "--body", conformantBody("Refs #85 [slice: pack]"),
+    ], { env });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stderr).error, /needs --repo[\s\S]*--repo <owner\/name>/u);
+    assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1494,6 +1541,7 @@ test("create-pr accepts a correct-match body derived from the --head branch (no 
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-branch-match-"));
   try {
     const { env } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -1515,6 +1563,7 @@ test("create-pr exempts an issue-less --head branch even when the body carries a
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-branch-issueless-"));
   try {
     const { env } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -1535,6 +1584,7 @@ test("create-pr --allow-cross-issue waives the branch-derived mismatch for a del
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-branch-waiver-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -1921,9 +1971,9 @@ test("create-pr fails closed at create when a tracker-backed body omits the spec
     assert.match(stderrPayload.error, /missing_definition_of_done/);
     assert.match(stderrPayload.error, /missing_explicit_non_goals/);
     assert.match(stderrPayload.error, /missing_acceptance_criteria/);
-    // Fails closed BEFORE any gh call (not even the linked-PR probe).
-    assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
-    assert.deepEqual(await readGhCalls(ghLogPath), []);
+    // Fails closed after the one issue read (no matrix, so nothing is rendered) and before the linked-PR probe.
+    assert.equal((await readFile(counterPath, "utf8")).trim(), "1");
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1950,9 +2000,9 @@ test("create-pr fails closed at create for a keyword-only tracker-backed body (n
     assert.match(stderrPayload.error, /missing_acceptance_criteria/);
     assert.match(stderrPayload.error, /missing_definition_of_done/);
     assert.match(stderrPayload.error, /missing_explicit_non_goals/);
-    // Fails closed BEFORE any gh call (not even the linked-PR probe).
-    assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
-    assert.deepEqual(await readGhCalls(ghLogPath), []);
+    // Fails closed after the one issue read (no matrix, so nothing is rendered) and before the linked-PR probe.
+    assert.equal((await readFile(counterPath, "utf8")).trim(), "1");
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1975,9 +2025,9 @@ test("create-pr fails closed on a non-conformant body passed via the inline --bo
     const stderrPayload = JSON.parse(result.stderr);
     assert.match(stderrPayload.error, /validate-pr-body-spec/);
     assert.match(stderrPayload.error, /missing_in_scope/);
-    // Fails closed BEFORE any gh call.
-    assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
-    assert.deepEqual(await readGhCalls(ghLogPath), []);
+    // Fails closed after the one issue read, before the linked-PR probe.
+    assert.equal((await readFile(counterPath, "utf8")).trim(), "1");
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2002,8 +2052,8 @@ test("create-pr fails closed on a non-conformant body passed via the inline --bo
     const stderrPayload = JSON.parse(result.stderr);
     assert.match(stderrPayload.error, /validate-pr-body-spec/);
     assert.match(stderrPayload.error, /missing_in_scope/);
-    assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
-    assert.deepEqual(await readGhCalls(ghLogPath), []);
+    assert.equal((await readFile(counterPath, "utf8")).trim(), "1");
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2015,6 +2065,7 @@ test("create-pr admits a conformant body passed via the inline --body-file=<path
     const bodyPath = path.join(tempDir, "pr-body.md");
     await writeFile(bodyPath, conformantBody("Closes #77"), "utf8");
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -2027,7 +2078,7 @@ test("create-pr admits a conformant body passed via the inline --body-file=<path
       `--body-file=${bodyPath}`,
     ], { env });
     assert.equal(result.code, 0, result.stderr);
-    assert.equal((await readGhCalls(ghLogPath)).length, 2);
+    assert.equal((await readGhCalls(ghLogPath)).length, 3);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2037,6 +2088,7 @@ test("create-pr admits a conformant body passed via the inline --body=<text> for
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-inline-pass-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -2049,7 +2101,7 @@ test("create-pr admits a conformant body passed via the inline --body=<text> for
       `--body=${conformantBody("Closes #77")}`,
     ], { env });
     assert.equal(result.code, 0, result.stderr);
-    assert.equal((await readGhCalls(ghLogPath)).length, 2);
+    assert.equal((await readGhCalls(ghLogPath)).length, 3);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2059,6 +2111,7 @@ test("create-pr admits a conformant tracker-backed body through create unchanged
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-pass-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
@@ -2073,8 +2126,8 @@ test("create-pr admits a conformant tracker-backed body through create unchanged
     ], { env });
     assert.equal(result.code, 0, result.stderr);
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/1\n");
-    // Passed the spec check, ran the linked-PR probe, then created.
-    assert.equal((await readGhCalls(ghLogPath)).length, 2);
+    // Read the issue, passed the spec check, ran the linked-PR probe, then created.
+    assert.equal((await readGhCalls(ghLogPath)).length, 3);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2294,6 +2347,7 @@ for (const [label, flagArgs] of [
       const text = conformantBody("Closes #349");
       await writeFile(bodyPath, text, "utf8");
       const { env, ghLogPath } = await writeGhStub(tempDir, [
+        { stdout: issueViewPayload() },
         { stdout: graphqlNoLinkedPrPayload() },
         { stdout: "https://github.com/owner/repo/pull/17\n" },
       ]);
@@ -2305,9 +2359,11 @@ for (const [label, flagArgs] of [
       ], { env });
 
       assert.equal(result.code, 0, result.stderr);
-      const ghArgs = (await readGhCalls(ghLogPath))[1];
-      assert.equal(ghArgs.filter((a) => a === "--body").length, 1);
-      assert.equal(ghArgs[ghArgs.indexOf("--body") + 1], text);
+      // Calls: the issue read, the linked-PR probe, the create. The last --body is the rendered body.
+      const ghArgs = (await readGhCalls(ghLogPath))[2];
+      const sent = ghArgs[ghArgs.lastIndexOf("--body") + 1];
+      assert.equal(sent, renderPrChecklistSections({ prBody: text, issueBody: JSON.parse(issueViewPayload()).body }));
+      assert.match(sent, /## Acceptance criteria\n\n- \[ \] it works\n/u);
       for (const bad of ["--body-file", "-F"]) assert.ok(!ghArgs.includes(bad), bad);
       assert.ok(!ghArgs.some((a) => a.includes(bodyPath) || a.startsWith("--body-file")), "no path token");
     } finally {
@@ -2500,6 +2556,36 @@ test("create-pr --spike-file opens above waiverLoc, stamps the marker and prints
   }
 });
 
+test("create-pr --spike-file on a tracker-backed body renders the sections and still ends with the marker once", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-spike-render-"));
+  try {
+    await initSizeBudgetFixtureRepo(tempDir, {
+      devloopsYaml: "version: 1\ngates:\n  size:\n    tiers:\n      default:\n        softLoc: 100\n        waiverLoc: 250\n",
+      headFiles: [{ path: "scripts/big.mjs", content: repeatedLinesContent(300) }, { path: "changes/size.md", content: "- Exercise size checks (#1)\n" }],
+    });
+    execFileSync("git", ["branch", "feature"], { cwd: tempDir });
+    const findings = path.join(tempDir, "spike.md");
+    await writeFile(findings, "## Question\nq\n\n## Approach\na\n\n## Findings\nf\n");
+    const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload() },
+      { stdout: graphqlNoLinkedPrPayload() },
+      { stdout: "https://github.com/owner/repo/pull/1\n" },
+    ]);
+    const result = await runNode([
+      "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature",
+      "--title", "T", "--body", conformantBody("Closes #349"), "--spike-file", findings,
+    ], { env, cwd: tempDir });
+    assert.equal(result.code, 0, result.stderr);
+    const args = (await readGhCalls(ghLogPath))[2];
+    const body = args[args.lastIndexOf("--body") + 1];
+    assert.match(body, /## Acceptance criteria\n\n- \[ \] it works\n/u);
+    assert.ok(body.trimEnd().endsWith("<!-- dev-loops:spike-pr no-merge -->"));
+    assert.equal(body.split("dev-loops:spike-pr no-merge").length - 1, 1);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("create-pr --spike-file with --body-file keeps the file content and ends with the marker", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-spike-bf-"));
   try {
@@ -2586,6 +2672,86 @@ test("create-pr without --spike-file refuses a body carrying the bare marker lin
     const result = await runNode(["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "T", "--body", "b\n<!-- dev-loops:spike-pr no-merge -->\n"], { env, cwd: tempDir });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /spike no-merge marker/u);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+const SLICE_ISSUE_BODY = [
+  "## AC / DoD matrix", "",
+  "| Slice | Acceptance criterion | Completion evidence |",
+  "|---|---|---|",
+  "| pack | the pack slice packs the units | a pack test proves the units |",
+  "| judge | the judge slice drops the track | a judge test proves the drop |",
+  "|  | each slice PR carries its source and tests | the slice PR diff shows source and tests |",
+  "",
+  "Merge conditions, outside the checklist: draft_gate and pre_approval_gate pass on each slice PR's final head.",
+  "",
+].join("\n");
+const bareBody = (refLine) => `${refLine}\n\n## Objective\n\nShip.\n\n## In scope\n\n- the change\n\n## Non-goals\n\n- unrelated work\n`;
+const sliceCreateArgs = (body) => ["--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature", "--body", body];
+
+test("create-pr renders the matrix sections into a closing PR body that lacks them", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-render-closing-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload("## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| it works | tests pass |\n") },
+      { stdout: graphqlNoLinkedPrPayload() },
+      { stdout: "https://github.com/owner/repo/pull/1\n" },
+    ]);
+    const body = bareBody("Closes #77");
+    const result = await runNode(sliceCreateArgs(body), { env });
+    assert.equal(result.code, 0, result.stderr);
+    const create = (await readGhCalls(ghLogPath))[2];
+    assert.equal(create[create.lastIndexOf("--body") + 1], renderPrChecklistSections({ prBody: body, issueBody: JSON.parse(issueViewPayload()).body }));
+    assert.match(create[create.lastIndexOf("--body") + 1], /## Definition of done\n\n- \[ \] tests pass\n/u);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr renders the rows of a closing slice PR, the whole-issue rows and the Merge conditions line", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-render-slice-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload(SLICE_ISSUE_BODY) },
+      { stdout: "https://github.com/owner/repo/pull/1\n" },
+    ]);
+    const result = await runNode(sliceCreateArgs(bareBody("Closes #77 [slice: pack]")), { env });
+    assert.equal(result.code, 0, result.stderr);
+    const create = (await readGhCalls(ghLogPath))[1];
+    const sent = create[create.lastIndexOf("--body") + 1];
+    assert.match(sent, /## Acceptance criteria\n\n- \[ \] the pack slice packs the units\n- \[ \] each slice PR carries its source and tests\n/u);
+    assert.doesNotMatch(sent, /judge slice/u);
+    assert.match(sent, /\nMerge conditions, outside the checklist: draft_gate and pre_approval_gate pass on each slice PR's final head\.\n/u);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr refuses a Refs slice PR that no Slice cell names before any write, naming the recovery", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-render-refused-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: issueViewPayload(SLICE_ISSUE_BODY) }]);
+    const result = await runNode(sliceCreateArgs(bareBody("Refs #77 [slice: nobody]")), { env });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stderr).error, /Recovery: add or fix the Slice cell with `issue edit`, or fix the `\[slice: <id>\]` line in the --body-file and rerun `pr create`/u);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"], "no gh pr create call");
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr refuses a rendered body whose issue matrix cell closes another issue, with no gh pr create call", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-render-closing-ref-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload("## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| the change fixes #4321 | a test pins it |\n") },
+    ]);
+    const result = await runNode([...sliceCreateArgs(bareBody("Closes #77")), "--issue", "77"], { env });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stderr).error, /CLOSING-REF-BRANCH-MISMATCH: the body closes #4321/u);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"], "no gh pr create call");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

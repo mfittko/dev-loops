@@ -52,7 +52,7 @@ export function runRefinementCompletenessChecker(tree) {
     }
 
     if (!matrix.found) {
-      errors.push({ code: "missing_ac_dod_matrix", issue: issue.number, message: "Missing AC→DoD mapping matrix (a two-column table mapping each acceptance-criterion outcome to its required completion evidence)." });
+      errors.push({ code: "missing_ac_dod_matrix", issue: issue.number, message: "Missing AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue, mapping each acceptance-criterion outcome to its required completion evidence)." });
     } else if (!matrix.valid) {
       errors.push({ code: "invalid_ac_dod_matrix", issue: issue.number, message: "AC→DoD mapping matrix must be a semantic table mapping each acceptance-criterion outcome to concrete completion evidence (an empty or identifier-only/tautological table is invalid)." });
     }
