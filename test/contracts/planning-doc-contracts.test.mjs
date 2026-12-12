@@ -357,7 +357,7 @@ test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judg
   const grill = await readRepo("skills/loop-grill/SKILL.md");
   assertMatchesAll(grill, [/REFINE-STATE-RECOVERY-ROWS/, /state_recovery_rows_missing/, /Record each omission as a gap/, /With `--auto`, draft the missing rows/], "skills/loop-grill/SKILL.md");
   assert.match(await readRepo("skills/docs/docs-grill-step.md"), /REFINE-STATE-RECOVERY-ROWS/);
-  assert.match(await readRepo("agents/judge.agent.md"), /REFINE-STATE-RECOVERY-ROWS[^]*Never classify it as scope drift/);
+  assert.match(await readRepo("agents/templates/judge.md"), /REFINE-STATE-RECOVERY-ROWS[^]*Never classify it as scope drift/);
   assert.match(await readRepo("packages/core/src/config/extension-defaults.yaml"), /"C4: [^"]*REFINE-STATE-RECOVERY-ROWS/);
 });
 

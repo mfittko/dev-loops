@@ -6,26 +6,30 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { buildCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
+import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
 import { assertConfigLoaded, loadDevLoopConfig, resolveConductorDispatch, resolveRoleModel } from "@dev-loops/core/config";
 import { workOrderDigest as digestWorkOrder } from "@dev-loops/core/loop/work-order-digest";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
-import { WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, executionIndexPath, materializationHash, registerWorkOrderRole, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
+import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, executionIndexPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead } from "../github/_work-order-protocol.mjs";
+import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
 
 const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--allowed-file <path>]... [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>]]
+       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>]
 Derives the coordinator work order from the resolved handoff envelope. The allowed-file list
 always includes changes/<issue>-*.md (the PR number for a unit without an issue).
-With --harness and --entry it also materializes the order under <tmp-root>/coordinator-work-orders/
+A fresh entry (--entry fresh) has no startup output: its context holds the target, the route flags (--review, --ui-review, --lightweight, --auto) and the start values as the typed startup field and no handoff, and the role template tells the coordinator to run loop startup itself with those flags. The start is exactly one of --issue, --pr, --spike, --plan-file or an issue-less --lightweight, the same exclusions as loop startup. A --spike or --plan-file start carries its path (resolved against the working directory) as startup.spike or startup.planFile. An issue-less --lightweight start needs --lightweight-text <text>, an input of this emitter only because loop startup takes no text: the context carries it as startup.lightweightText, the task of the coordinator, and the text is required and refused anywhere else. The unit of such a start is keyed by spike-, plan- or light- and 16 hex of the sha256 of the path or the trimmed text, in place of the number: the same start emitted again supersedes the earlier unit and another path or text is another unit. Every refusal carries a recovery.
+The order pins each handoff required read (kind, path, sha256, bytes) and, when materialized, its role template, stored under <tmp-root>/role-templates/ (ADR 2482).
+With --harness and --entry it also materializes the order under <tmp-root>/coordinator-work-orders/ (one order-<executionIdentity>.md per execution)
 (default: the main checkout's tmp/) and prints {ok,workOrderRef,workOrderDigest,executionIdentity,
 dispatchPrompt,dispatchPayload,planPath}. Dispatch dispatchPayload unchanged. A changed order has a new
 digest and ref; a resume re-emits the same ref under a fresh execution identity. Any other harness refuses.
@@ -40,56 +44,48 @@ Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error
 A failure ignores --fields and --jq.
 Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage on success output.`;
 
-// ref = coordinator:<owner/repo>#<issueOrPr>:<entry>:<12 hex of the digest>; executionIdentity = c<emit ms>-<8 hex>.
-const COORDINATOR_REF_RE = /^coordinator:([^/\s#]+\/[^/\s#]+)#(\d+):(queue|direct):([0-9a-f]{12})$/;
-const ENTRIES = ["queue", "direct"];
+// ref = coordinator:<owner/repo>#<unit key>:<entry>:<12 hex of the digest>; executionIdentity = c<emit ms>-<8 hex>.
+// The unit key is the issue or PR number, or spike-|plan-|light- and 16 hex of the sha256 of the start (see unitKey).
+const COORDINATOR_REF_RE = /^coordinator:([^/\s#]+\/[^/\s#]+)#(\d+|(?:spike|plan|light)-[0-9a-f]{16}):(queue|direct|fresh):([0-9a-f]{12})$/;
+const ENTRIES = ["queue", "direct", "fresh"];
+const FRESH_ONLY_OPTIONS = ["issue", "pr", "spike", "plan-file", "review", "ui-review", "lightweight", "lightweight-text", "auto"];
+const HELP_RECOVERY = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms";
 const TOOLCHAIN_ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
 
-const unitDir = (tmpRoot, repo, n, entry, hex) => path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(repo), String(n), `${entry}-${hex}`);
+/** The unit key of a work order: its issue or PR number, or, for a start with neither, a hash of the spike path, the plan-file path or the trimmed issue-less lightweight text (never a number, always filesystem-safe). */
+function unitKey({ target, startup = {} }) {
+  if (target.issue ?? target.pr) return String(target.issue ?? target.pr);
+  const [kind, value] = startup.spike !== undefined ? ["spike", startup.spike] : startup.planFile !== undefined ? ["plan", startup.planFile] : ["light", startup.lightweightText?.trim() ?? ""];
+  return `${kind}-${materializationHash(value).slice("sha256:".length, "sha256:".length + 16)}`;
+}
 
-export function renderCoordinatorWorkOrder(workOrder) {
+const unitDir = (tmpRoot, repo, n, entry, hex) => path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(repo), String(n), `${entry}-${hex}`);
+const orderPath = (dir, executionIdentity) => path.join(dir, `order-${executionIdentity}.md`);
+// One record per target names the unit its latest emission published (ADR 2482, A11): an execution of another unit of the target refuses as superseded.
+const currentPath = (tmpRoot, repo, n) => path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(repo), String(n), "current.json");
+
+export function renderCoordinatorWorkOrder(workOrder, executionIdentity) {
   return `# Coordinator work order (ADR 0106)
 
-Treat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners. Dispatch a dev-loops child by its bare agent type (\`developer\`, \`fixer\`, \`review\`, \`judge\`) when \`loop claude-launch\` rendered an override for that role.
-
-${WORKER_RULE_BLOCK}
-
-\`\`\`json
+${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}\`\`\`json
 ${JSON.stringify(workOrder, null, 2)}
 \`\`\`
 `;
 }
 
-/** The Claude dev-loop agent type: repo-local in a dev-loops source checkout, else the plugin's. */
-export function claudeDevLoopAgentType(cwd = process.cwd(), env = process.env) {
-  if ((env.DEVLOOPS_AGENT_OVERRIDES ?? "").split(",").map((role) => role.trim()).includes("dev-loop")) return "dev-loop";
-  const root = resolveRepoRoot(cwd);
-  try {
-    if (existsSync(path.join(root, "scripts")) && JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).name === "dev-loops") return "dev-loop";
-  } catch { /* not a source checkout */ }
-  return "dev-loops:dev-loop";
-}
-
-// Each adapter carries the fixed pointer and its tool's required routing fields; any other harness refuses.
-const DISPATCH_ADAPTERS = {
-  claude: (prompt, cwd, _executionIdentity, model) => ({ subagent_type: claudeDevLoopAgentType(cwd), description: "coordinator work order", prompt, ...(model ? { model } : {}) }),
-  pi: (prompt) => ({ agent: "dev-loop", task: prompt }),
-  codex: (message, _cwd, executionIdentity) => {
-    if (typeof executionIdentity !== "string" || !/^c\d+-[0-9a-f]{8}$/.test(executionIdentity) || /\s/.test(executionIdentity)) {
-      throw new WorkOrderRefusal("invalid_execution_identity", "Codex coordinator execution identity must match c<digits>-<8 lowercase hex>");
-    }
-    return { task_name: `coordinator_${executionIdentity.replaceAll("-", "_")}`, message, fork_turns: "none" };
-  },
-};
-
-function dispatchAdapter(harness) {
-  if (!Object.hasOwn(DISPATCH_ADAPTERS, harness)) throw new WorkOrderRefusal("unsupported_adapter", `harness ${JSON.stringify(harness)} has no coordinator dispatch adapter; supported: ${Object.keys(DISPATCH_ADAPTERS).join(", ")}`);
-  return DISPATCH_ADAPTERS[harness];
-}
-
 export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null }) {
-  const payload = dispatchAdapter(harness)(dispatchPrompt, cwd, executionIdentity, model);
+  const payload = buildDispatchPayload({ role: "coordinator", harness, prompt: dispatchPrompt, cwd, executionIdentity, model });
   return harness === "codex" ? { ...payload, ...nativeOverrides } : payload;
+}
+
+/** Pin each repository-relative handoff read to its bytes in the emitting toolchain (ADR 2482), or undefined when a path is not a plain relative one (the builder refuses it by name). */
+async function pinHandoffReads(paths) {
+  if (!Array.isArray(paths) || paths.some((rel) => typeof rel !== "string" || path.isAbsolute(rel) || path.normalize(rel).startsWith(".."))) return undefined;
+  return Promise.all(paths.map(async (rel) => {
+    const bytes = await readFile(path.join(TOOLCHAIN_ROOT, rel)).catch(() => null);
+    if (bytes === null) throw new WorkOrderRefusal("required_read_unreadable", `handoff required read ${rel} is not readable under the emitting toolchain ${TOOLCHAIN_ROOT}`, false, `operator: restore ${rel} in the emitting toolchain or drop it from the handoff required reads, then re-run the emitter`);
+    return { kind: "handoff-read", path: rel, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, required: true, before: "coordinate" };
+  }));
 }
 
 // Emitter-owned data keeps the renderer compatible with a native child's inherited checkout.
@@ -106,30 +102,22 @@ function codexBootstrap(cwd) {
   const repositoryRoot = realpathSync(git("rev-parse", "--show-toplevel"));
   return {
     version: 1, toolchainRoot: TOOLCHAIN_ROOT, contracts,
-    instructions: [
-      "Qualify shasum with command -v shasum before verification; stop if unavailable.",
-      "Verify every required contract's fixed relative/absolute path and authoritative digest (exact lowercase SHA-256 hash) with shasum -a 256; stop on missing, unreadable, malformed or mismatched metadata/bytes. digest is semantic authority; never substitute an excluded sha256 field.",
-      "Then fully read all contracts in order (dev-loop role, Codex runtime setup, main-agent baseline) before scoped artifact writes, Git writes or targeted verification; this grants no Claude hooks or new authority.",
-      "Resolve handoff.requiredReads in order relative to toolchainRoot and fully read them; these reads have no individual byte-hash claim.",
-      "Check actual cwd and branch with git rev-parse --show-toplevel and git branch --show-current. cwd below records emission facts only; native dispatch has no cwd argument. Verify handoff.cwd and branch authority before continuation, use its valid isolated root as explicit cwd, and stop on invalid/conflicting/uncertain facts; never acquire a worktree from these facts.",
-      "Preserve handoff.nextAction, stopRules, allowedFiles, outputRefs and authority; record actual parent/child identities and CODEX_THREAD_ID or absence per Codex runtime setup. Report a precise blocker and stop when setup cannot be verified.",
-    ],
     cwd: { processCwd, repositoryRoot, branch: git("branch", "--show-current") },
   };
 }
 
 /** Materialize one coordinator order under `tmpRoot` and index a fresh execution identity for it. */
 export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry, tmpRoot, executionIdentity = `c${Date.now()}-${randomBytes(4).toString("hex")}` }) {
-  if (!ENTRIES.includes(entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${entry}`);
-  const { repo, issue, pr } = workOrder.target;
-  const n = issue ?? pr;
+  if (!ENTRIES.includes(entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${entry}`, false, `operator: rerun the emitter with --entry ${ENTRIES.join(", ")} (one of them)`);
+  const { repo } = workOrder.target;
+  const n = unitKey(workOrder);
   const hex = workOrderDigest.slice("sha256:".length, "sha256:".length + 12);
   const dir = unitDir(tmpRoot, repo, n, entry, hex);
-  const text = renderCoordinatorWorkOrder(workOrder);
-  const promptPath = path.join(dir, "order.md");
+  // The context names the bound template pull line with this execution's identity (ADR 2482), so each execution of one unit has its own order file.
+  const text = renderCoordinatorWorkOrder(workOrder, executionIdentity);
+  const promptPath = orderPath(dir, executionIdentity);
   const planPath = path.join(dir, "plan.json");
   const identity = { workOrderRef: `coordinator:${repo}#${n}:${entry}:${hex}`, workOrderDigest, executionIdentity };
-  const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot });
   await mkdir(dir, { recursive: true });
   // Atomic (temp + rename): a concurrent pull never reads a half-written file.
   const writeAtomic = async (target, body) => {
@@ -139,13 +127,15 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
   };
   await writeAtomic(promptPath, text);
   // The plan holds no execution identity: a resume re-emits identical bytes.
-  await writeAtomic(planPath, `${JSON.stringify({ workOrderRef: identity.workOrderRef, workOrderDigest, materializationHash: materializationHash(text), promptPath, workOrder }, null, 2)}\n`);
-  await writeExecutionIndex(tmpRoot, identity);
+  await writeAtomic(planPath, `${JSON.stringify({ workOrderRef: identity.workOrderRef, workOrderDigest, workOrder }, null, 2)}\n`);
+  const dispatchPrompt = await publishExecution({ tmpRoot, identity });
+  // The record follows a successful publish, so a failed emission supersedes nothing.
+  await writeAtomic(currentPath(tmpRoot, repo, n), `${JSON.stringify({ workOrderRef: identity.workOrderRef })}\n`);
   return { ...identity, dispatchPrompt, planPath };
 }
 
 // Coordinator adapter: the ref names the unit directory; the execution index binds an execution identity to the ref.
-async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
+async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots, pull = false }) {
   const match = COORDINATOR_REF_RE.exec(ref);
   if (!match) return null;
   const [, repo, n, entry, hex] = match;
@@ -156,15 +146,34 @@ async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
       throw new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator plan ${planPath} is unreadable; re-emit the coordinator work order`);
     });
     if (!plan || plan.workOrderRef !== ref) continue;
+    // A later emission for the target with another ref superseded this unit; a target without a record (an older emission, ENOENT) stays valid. Any other read, parse or shape failure refuses.
+    const currentFile = currentPath(tmpRoot, repo, n);
+    const badCurrent = (why) => new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator current record ${currentFile} ${why}; re-emit the coordinator work order`, false, "re-emit the coordinator work order with its emitter, then dispatch the new pointer");
+    const current = await readFile(currentFile, "utf8").then(JSON.parse).catch((err) => {
+      if (err?.code === "ENOENT") return undefined;
+      throw badCurrent("is unreadable");
+    });
+    if (current !== undefined && typeof current?.workOrderRef !== "string") throw badCurrent("names no workOrderRef");
+    if (current !== undefined && current.workOrderRef !== ref) continue;
     const indexed = await readFile(executionIndexPath(tmpRoot, execution), "utf8").then(JSON.parse).catch(() => null);
     // A plan that kept its reference but lost its order cannot render: refuse by name, not with a TypeError.
     let rendered;
-    try { rendered = materializationHash(renderCoordinatorWorkOrder(plan.workOrder)); } catch {
+    try { rendered = materializationHash(renderCoordinatorWorkOrder(plan.workOrder, execution)); } catch {
       throw new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator plan ${planPath} has no renderable workOrder; re-emit the coordinator work order`);
+    }
+    // Each pinned handoff read must still hold its pinned bytes under the toolchain root the order recorded (where pinHandoffReads read it); a changed read refuses before any context prints.
+    const readsRoot = plan.workOrder.roleTemplate?.toolchainRoot ?? TOOLCHAIN_ROOT;
+    // Only the pull checks them: hand-back acceptance (verifyExecutionReceipts) keeps its receipt and supersession checks without re-hashing.
+    for (const read of pull ? plan.workOrder.handoff?.requiredReads ?? [] : []) {
+      if (typeof read?.sha256 !== "string") continue;
+      const bytes = await readFile(path.join(readsRoot, read.path)).catch(() => null);
+      if (bytes === null || createHash("sha256").update(bytes).digest("hex") !== read.sha256 || bytes.length !== read.bytes) {
+        throw new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator pinned read ${read.path} no longer matches its pinned sha256 or byte count under ${readsRoot}`, false, "re-emit the coordinator work order with its emitter, then dispatch the new pointer");
+      }
     }
     return {
       workOrder: plan.workOrder, workOrderDigest: plan.workOrderDigest, executionIdentity: indexed?.workOrderRef === ref ? execution : null,
-      materializationPath: plan.promptPath, materializationHash: rendered, subject: { repo, target: Number(n), entry },
+      materializationPath: orderPath(unitDir(tmpRoot, repo, n, entry, hex), execution), materializationHash: rendered, subject: { repo, target: /^\d+$/.test(n) ? Number(n) : n, entry },
     };
   }
   return null;
@@ -173,23 +182,26 @@ async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
 registerWorkOrderRole("coordinator", {
   locate: locateCoordinatorUnit,
   validate: (order) => order.operation !== "coordinate" ? "coordinator work order operation must be coordinate"
-    : typeof order.handoff?.target !== "object" || typeof order.handoff?.nextAction !== "string" || !order.handoff.nextAction ? "coordinator work order has no handoff target and nextAction"
-      : null,
+    : order.entry === "fresh" ? (typeof order.target?.repo !== "string" ? "fresh coordinator work order names no target repo" : null)
+      : typeof order.handoff?.target !== "object" || typeof order.handoff?.nextAction !== "string" || !order.handoff.nextAction ? "coordinator work order has no handoff target and nextAction"
+        : null,
 });
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
   let values;
   const options = {
-    input: { type: "string" }, repo: { type: "string" }, "allowed-file": { type: "string", multiple: true },
+    input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" }, "allowed-file": { type: "string", multiple: true },
     harness: { type: "string" }, entry: { type: "string" }, "tmp-root": { type: "string" },
+    review: { type: "boolean" }, "ui-review": { type: "boolean" }, lightweight: { type: "boolean" }, auto: { type: "boolean" },
+    spike: { type: "string" }, "plan-file": { type: "string" }, "lightweight-text": { type: "string" },
     help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
   };
-  // One failure shape: {ok:false,refusal?,error} on stdout unless --silent; --fields and --jq never apply to a failure.
-  const fail = (error, stderrText, refusal, detail) => {
+  // One failure shape: {ok:false,refusal?,error,recovery?} on stdout unless --silent; --fields and --jq never apply to a failure.
+  const fail = (error, stderrText, refusal, detail, recovery) => {
     // Without parsed values, scan argv itself: a missing option value would make a non-strict parse swallow --silent.
     const terminator = argv.indexOf("--");
     const silent = values?.silent ?? argv.slice(0, terminator < 0 ? undefined : terminator).some((a) => a === "--silent" || a === "-s");
-    if (!silent) stdout.write(`${JSON.stringify({ ok: false, ...(refusal ? { refusal } : {}), error, ...(detail ? { detail } : {}) })}\n`);
+    if (!silent) stdout.write(`${JSON.stringify({ ok: false, ...(refusal ? { refusal } : {}), error, ...(detail ? { detail } : {}), recovery })}\n`);
     stderr.write(`${stderrText}\n`);
     return 1;
   };
@@ -199,22 +211,31 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       stdout.write(`${USAGE}\n`);
       return 0;
     }
-    if (!values.input) {
-      return fail("--input is required", USAGE);
+    const fresh = values.entry === "fresh";
+    if (fresh ? values.input || values["allowed-file"] || !values.harness : !values.input) {
+      return fail(fresh ? "--entry fresh takes --harness and one start (--repo with --issue, --pr, --spike, --plan-file or an issue-less --lightweight), and no --input or --allowed-file" : "--input is required", USAGE, undefined, undefined, HELP_RECOVERY);
     }
-    if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE);
-    if (values.harness) dispatchAdapter(values.harness); // refuse before input consumption or materialization
-    if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`);
+    if (!fresh && FRESH_ONLY_OPTIONS.some((option) => values[option] !== undefined)) return fail("--issue, --pr, --spike, --plan-file, --review, --ui-review, --lightweight, --lightweight-text and --auto apply only to --entry fresh", USAGE, undefined, undefined, HELP_RECOVERY);
+    if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE, undefined, undefined, HELP_RECOVERY);
+    if (values.harness) assertDispatchAdapter("coordinator", values.harness); // refuse before input consumption or materialization
+    if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`, false, `operator: rerun the emitter with --entry ${ENTRIES.join(", ")} (one of them)`);
     const dispatchConfig = values.harness === "codex" || values.harness === "claude"
       ? assertConfigLoaded(await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })) : null;
     const nativeOverrides = values.harness === "codex" ? resolveConductorDispatch(dispatchConfig, { harness: "codex" }).nativeOverrides : {};
     const model = values.harness === "claude" ? resolveRoleModel(dispatchConfig.config, { role: "dev-loop", harness: "claude" }) : null;
-    const envelope = await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
-    const built = buildCoordinatorWorkOrder({
-      envelope, allowedFiles: values["allowed-file"] ?? [],
-    });
-    const workOrder = values.harness === "codex" ? { ...built.workOrder, codexBootstrap: codexBootstrap(cwd) } : built.workOrder;
-    const workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
+    const absolute = (p) => (p === undefined || p.trim() === "" ? p : path.resolve(cwd, p)); // a blank path stays blank: the builder refuses it
+    const asCount = (text) => (text === undefined ? undefined : /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN);
+    const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
+    const bootstrap = values.harness === "codex" ? codexBootstrap(cwd) : undefined;
+    const built = fresh
+      ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr), startup: Object.fromEntries([
+        ["review", values.review], ["uiReview", values["ui-review"]], ["lightweight", values.lightweight], ["auto", values.auto],
+        // `loop startup` resolves a path against its cwd (path.resolve); the context carries the absolute path so the coordinator's cwd cannot change the start.
+        ["spike", absolute(values.spike)], ["planFile", absolute(values["plan-file"])], ["lightweightText", values["lightweight-text"]?.trim()],
+      ].filter(([, value]) => value !== undefined && value !== false)) })
+      : buildCoordinatorWorkOrder({ envelope, allowedFiles: values["allowed-file"] ?? [], pinnedReads: await pinHandoffReads(envelope?.requiredReads) });
+    let workOrder = bootstrap ? { ...built.workOrder, codexBootstrap: bootstrap } : built.workOrder;
+    let workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
     const out = { ok: true, workOrder, workOrderDigest };
     if (values.harness) {
       let tmpRoot = resolveGateArtifactTmpRoot(cwd);
@@ -223,8 +244,13 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         assertTmpRootOutsideLinkedWorktree(tmpRoot, resolveRepoRoot(cwd));
         // The pointer names this root only when the safe root check passes, and the pull scans only listed checkouts' tmp directories.
         const allowed = resolveLedgerCheckouts(cwd).map((root) => realpathNearestExisting(path.join(root, "tmp")));
-        if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new Error(`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`);
+        if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new WorkOrderRefusal("invalid_tmp_root",`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`, false, "operator: rerun the emitter without --tmp-root, or with the tmp directory of one listed checkout");
       }
+      // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
+      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`];
+      workOrder = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot, keys }) };
+      assertContextReads("coordinator", { requiredReads: workOrder.handoff?.requiredReads ?? [], suggestedReads: workOrder.suggestedReads }, resolveRepoRoot(cwd));
+      workOrderDigest = digestWorkOrder(workOrder);
       const unit = await materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry: values.entry, tmpRoot });
       const { workOrderRef, executionIdentity, dispatchPrompt, planPath } = unit;
       return emitResult({ ok: true, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload: buildCoordinatorDispatchPayload({ harness: values.harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides, model }), planPath },
@@ -232,7 +258,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
     return emitResult(out, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
   } catch (err) {
-    return fail(err instanceof Error ? err.message : String(err), formatCliError(err), err?.refusal ?? err?.reason, err?.detail);
+    return fail(err instanceof Error ? err.message : String(err), formatCliError(err), err?.refusal ?? err?.reason, err?.detail, err?.recovery);
   }
 }
 

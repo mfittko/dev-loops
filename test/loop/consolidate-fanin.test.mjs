@@ -27,7 +27,7 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { buildCacheTelemetryEvidence } from "@dev-loops/core/loop/cache-telemetry-evidence";
 import { buildReviewDispatchPlan, CACHE_BOUNDARY_AFTER_SHARED_PREFIX, renderBriefingPointerLine, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
-import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { pullReceiptPath, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { addLocalOrigin, initGitFixture, runNode, withTempDir } from "../_helpers.mjs";
 
@@ -1055,8 +1055,13 @@ async function writeEmitPlanReceipt(receiptTmpRoot, unit = matchingEmitPlan().un
   const { workOrderRef, workOrderDigest, executionIdentity } = receipt;
   const pulledAt = new Date(Date.now() - 60_000);
   const receiptPath = pullReceiptPath(receiptTmpRoot, unit.workOrderRef);
-  await writeJson(receiptPath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, pulledAt: pulledAt.toISOString() });
+  // Acceptance needs the pinned template digest and its matching template receipt (ADR 2482).
+  await writeJson(receiptPath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
+  const templatePath = templateReceiptPath(receiptTmpRoot, unit.workOrderRef);
+  await writeJson(templatePath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
+  // A result counts when it postdates the later of the two receipts, so both carry the pull time.
   await utimes(receiptPath, pulledAt, pulledAt);
+  await utimes(templatePath, pulledAt, pulledAt);
 }
 
 // The dispatch-prompt record the emitter leaves for a plan unit (records-floor, #2526).
@@ -1142,6 +1147,28 @@ test("consolidateGateFanin fails closed on a missing, wrong-execution, wrong-uni
       const planPath = await writeEmitPlan(planDir, matchingEmitPlan());
       // Written at the plan unit's receipt path, carrying the wrong identity.
       if (receipt) await writeEmitPlanReceipt(planDir, unit, receipt);
+      await assert.rejects(
+        () => consolidateGateFanin({ findingsDir: dir, emitPlan: planPath, gate: "review", headSha: EMIT_HEAD, tmpRoot: planDir, receiptTmpRoot: planDir }),
+        (err) => reason.test(err.message) && /incomplete delivery evidence/.test(err.message),
+      );
+    }));
+  }
+});
+
+// A7 (ADR 2482): a context receipt alone does not complete a unit; fan-in also needs a template receipt of the pinned digest.
+test("consolidateGateFanin fails closed on a missing or mismatched template receipt", async () => {
+  const unit = matchingEmitPlan().units[0];
+  for (const [mutate, reason] of [
+    [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef)), /template_receipt_missing/],
+    [async (planDir) => {
+      const file = templateReceiptPath(planDir, unit.workOrderRef);
+      await writeJson(file, { ...JSON.parse(await readFile(file, "utf8")), templateDigest: "sha256:other-template" });
+    }, /template_receipt_mismatch/],
+  ]) {
+    await withFindingsDir({ "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: EMIT_HEAD } }, (dir) => withTempDir(async (planDir) => {
+      const planPath = await writeEmitPlan(planDir, matchingEmitPlan());
+      await writeEmitPlanReceipt(planDir, unit);
+      await mutate(planDir);
       await assert.rejects(
         () => consolidateGateFanin({ findingsDir: dir, emitPlan: planPath, gate: "review", headSha: EMIT_HEAD, tmpRoot: planDir, receiptTmpRoot: planDir }),
         (err) => reason.test(err.message) && /incomplete delivery evidence/.test(err.message),
@@ -1636,6 +1663,8 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
       { cwd: workDir },
     );
     assert.equal(pulled.code, 0, pulled.stdout + pulled.stderr);
+    const templatePulled = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mjs"), ["--role", "review", unit.executionIdentity], { cwd: workDir });
+    assert.equal(templatePulled.code, 0, templatePulled.stdout + templatePulled.stderr);
 
     // Per-angle findings dir OUTSIDE the emit tmp tree, stamped for the head.
     const findingsDir = path.join(workDir, "findings");

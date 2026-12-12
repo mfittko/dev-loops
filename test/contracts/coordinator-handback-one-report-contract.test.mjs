@@ -89,16 +89,15 @@ test("the read rule keeps Claude Code bullets Claude-specific and neutral bullet
   assert.match(claude[3], /output file/);
 });
 
-test("both agent files cite the hand-back rule and embed no rule body", async () => {
-  const agent = await readRepo("agents/dev-loop.agent.md");
-  const mirror = await readRepo(".claude/agents/dev-loop.md");
-  for (const text of [agent, mirror]) assert.ok(text.includes(ONE));
+test("the coordinator template cites the hand-back rule and embeds no rule body", async () => {
+  const agent = await readRepo("agents/templates/coordinator.md");
+  assert.ok(agent.includes(ONE));
   const mainAbs = fileURLToPath(fromRepoRoot(MAIN));
   const sources = (await collectContractMarkdownFiles())
     .filter((file) => path.resolve(file) === mainAbs)
     .map((file) => ({ file, content: fs.readFileSync(file, "utf8") }));
   assert.equal(sources.length, 1);
-  for (const text of [agent, mirror]) assert.deepEqual(findEmbeddedRuleBodies(text, sources).map((def) => def.id), []);
+  assert.deepEqual(findEmbeddedRuleBodies(agent, sources).map((def) => def.id), []);
 });
 
 test("the packet list cites the hand-back rule and no hand-back goes out with a child in flight", async () => {

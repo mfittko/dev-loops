@@ -82,7 +82,7 @@ test("hand-back: the stateless-route list matches the routed read/observe classi
 // Claims and content are whitespace-normalized: a reflow must never fail a rule that is
 // still stated, only a claim that has actually been dropped.
 const RULE_PROSE = {
-  "agents/dev-loop.agent.md": [
+  "agents/templates/coordinator.md": [
     "unitBoundaries` names your report points",
     "reaches `draft_pr_opened` when it opens its draft PR",
     "reaches `gate_verdict_posted` after posting its own gate verdict",
@@ -126,8 +126,7 @@ test("hand-back contract carries no harness-specific drift (#1086)", async () =>
   // `.claude/skills/docs` copies: a claim kept only inside a `<!-- pi-only -->` region would
   // otherwise disappear from the Claude baseline while every test stayed green.
   const mirrorClaims = {
-    "agents/dev-loop.agent.md": ["## Unit coordinator report points", "COORDINATOR-CONTINUITY-SOFT-CAP", "ordered list"],
-    ".claude/agents/dev-loop.md": ["## Unit coordinator report points", "COORDINATOR-CONTINUITY-SOFT-CAP", "ordered list"],
+    "agents/templates/coordinator.md": ["## Unit coordinator report points", "COORDINATOR-CONTINUITY-SOFT-CAP", "ordered list"],
     "skills/docs/main-agent-contract.md": ["## Unit coordinator boundaries", "COORDINATOR-CONTINUITY-SOFT-CAP", "at most 10% empty wakeups, measured against root turns rather than wait duration"],
     ".claude/skills/docs/main-agent-contract.md": ["## Unit coordinator boundaries", "COORDINATOR-CONTINUITY-SOFT-CAP", "at most 10% empty wakeups, measured against root turns rather than wait duration"],
     "skills/docs/workflow-handoff-contract.md": ["## Unit coordinator boundaries", "reportAfter", "each point is reported when reached"],
@@ -143,8 +142,7 @@ test("hand-back contract carries no harness-specific drift (#1086)", async () =>
 
 // Issue 2955: report points replace the forced per-phase hand-back; 150K is advisory only.
 const MIRRORED_DOCS = [
-  "agents/dev-loop.agent.md",
-  ".claude/agents/dev-loop.md",
+  "agents/templates/coordinator.md",
   "skills/docs/main-agent-contract.md",
   ".claude/skills/docs/main-agent-contract.md",
   "skills/docs/workflow-handoff-contract.md",
@@ -186,7 +184,7 @@ test("2955: every harness mirror carries the soft-cap rule, unknown-never-zero r
     assert.match(text, /reported as "unknown", never zero/);
     assert.match(text, /context size, token traffic and billing/);
   }
-  for (const doc of ["agents/dev-loop.agent.md", ".claude/agents/dev-loop.md"]) {
+  for (const doc of ["agents/templates/coordinator.md"]) {
     assert.match(squeeze(await readRepo(doc)), /Crossing it never stops or relaunches you/);
   }
 });
@@ -234,7 +232,7 @@ test("2955: one canonical run-ending list in the shared prose, no harness-specif
     // The Claude Code one-report rule cites the list rather than restating a third one.
     assert.match(text, /final report at one of the run-ending cases in the Unit coordinator boundaries section, the one canonical list\./);
   }
-  for (const doc of ["agents/dev-loop.agent.md", ".claude/agents/dev-loop.md"]) {
+  for (const doc of ["agents/templates/coordinator.md"]) {
     const text = squeeze(await readRepo(doc));
     const list = between(text, "Hand back only at the run-ending cases", "The orchestrator never runs");
     for (const item of RUN_ENDING_CASES) assert.ok(list.includes(item), `${doc} run-ending list: ${item}`);
@@ -290,7 +288,7 @@ test("2955: envelope and work order are unchanged by unknown peak telemetry", ()
 
 test("2955: the issue-to-PR re-target caused by the unit's own draft PR is a continuation", async () => {
   const phrase = /issue-to-PR re-target caused by the unit's own draft PR is a continuation, not a changed route/;
-  for (const doc of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/main-agent-contract.md", "agents/dev-loop.agent.md", ".claude/agents/dev-loop.md", "docs/decisions/0220-coordinator-report-points-replace-per-phase-handback.md"]) {
+  for (const doc of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/main-agent-contract.md", "agents/templates/coordinator.md", "docs/decisions/0220-coordinator-report-points-replace-per-phase-handback.md"]) {
     assert.match(squeeze(await readRepo(doc)), phrase, doc);
   }
 });

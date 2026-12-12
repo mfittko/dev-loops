@@ -8,6 +8,7 @@ import { test } from "bun:test";
 import { WORK_ORDER_ROLES, WorkOrderRefusal, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { registerRoleTemplate, roleTemplateBuilder, unregisterRoleTemplate } from "../../scripts/github/_role-template.mjs";
 import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { withTempDir } from "../_helpers.mjs";
 
 const IDENTITY = "q1790000000000-abcdef12";
@@ -87,9 +88,9 @@ test("an order that pins a template passes acceptance only with a matching templ
     assert.equal((await pull()).receipt.pulledAt, first.pulledAt);
     assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_missing");
     const result = path.join(root, "result.json");
-    await writeFile(result, "{}", "utf8");
     assert.equal((await verifyPulledResult({ ...query, resultPath: result })).reason, "template_receipt_missing");
     await pull({ templateRole: "quality" });
+    await writeFile(result, "{}", "utf8"); // the result postdates both pulls
     assert.equal((await verifyPullReceipt(query)).ok, true);
     assert.equal((await verifyPulledResult({ ...query, resultPath: result })).ok, true);
     const stored = JSON.parse(await readFile(templateReceiptPath(tmp, REF), "utf8"));
@@ -108,18 +109,20 @@ test("a kept context receipt without templateDigest is rewritten for a pinned or
     const { templateDigest, ...stale } = (await pull()).receipt;
     assert.equal(templateDigest, digest);
     await writeFile(pullReceiptPath(tmp, REF), JSON.stringify(stale), "utf8");
-    assert.equal((await verifyPullReceipt(query)).ok, true, "the stale receipt alone passes acceptance");
+    assert.equal((await verifyPullReceipt(query)).reason, "template_not_pinned", "the stale receipt names no pinned template, so acceptance refuses it");
     assert.equal((await pull()).receipt.templateDigest, digest);
     assert.equal(JSON.parse(await readFile(pullReceiptPath(tmp, REF), "utf8")).templateDigest, digest);
     assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_missing");
   });
 });
 
-test("an order that pins no template passes acceptance with its context receipt alone, and refuses the template pull with role_template_not_pinned (rows E2 and E3)", async () => {
+test("an order that pins no template is refused at acceptance with template_not_pinned (row E5), and refuses the template pull with role_template_not_pinned (row E2)", async () => {
   await withDir(async (root) => {
     const { tmp, query, pull } = await seed(root, { pinned: false });
     assert.equal((await pull()).receipt.templateDigest, undefined);
-    assert.equal((await verifyPullReceipt(query)).ok, true);
+    const accepted = await verifyPullReceipt(query);
+    assert.equal(accepted.reason, "template_not_pinned");
+    assert.match(accepted.recovery, /re-emit the context/);
     const refused = await refusalOf(pull({ templateRole: "quality" }));
     assert.equal(refused.refusal, "role_template_not_pinned");
     assert.match(refused.recovery, /no template pull is needed/);
@@ -201,7 +204,8 @@ test("the lookup form builds the registered template with its digest and writes 
     const built = "# Built from this checkout\n";
     registerRoleTemplate("quality", () => ({ ok: true, text: built }));
     const lookup = await runMain(["--role", "quality"], { cwd: root, receiptTmpRoot: path.join(root, "tmp") });
-    assert.deepEqual({ status: lookup.status, stdout: lookup.stdout }, { status: 0, stdout: `digest: ${materializationHash(built)}\n\n${built}` });
+    assert.deepEqual({ status: lookup.status, stdout: lookup.stdout }, { status: 0, stdout: `digest: ${materializationHash(built)}\ntoolchainRoot: ${TOOLCHAIN_ROOT}\n\n${built}` });
+    assert.ok(path.isAbsolute(TOOLCHAIN_ROOT), "the lookup names the absolute root its contract paths resolve against");
     assert.equal(existsSync(path.join(root, "tmp")), false, "the lookup writes nothing");
     const missing = await runMain(["--role", "refiner"], { cwd: root });
     assert.equal(missing.status, 1);
@@ -214,8 +218,25 @@ test("the lookup form builds the registered template with its digest and writes 
   });
 });
 
-test("an unknown role and every other argument shape exit 2 with the usage text", async () => {
-  for (const argv of [["--role", "nobody"], ["--role", "nobody", IDENTITY], [], [IDENTITY, IDENTITY], ["--role", "quality", IDENTITY, "extra"], ["--role", "quality", "--ref", "x"], ["--role"], ["--role", "quality", "--tmp-root", "tmp"]]) {
+test("the lookup form fails closed on a malformed .devloops instead of printing a template without the repo layer", async () => {
+  await withDir(async (root) => {
+    registerRoleTemplate("quality", () => ({ ok: true, text: "# Built\n" }));
+    await writeFile(path.join(root, ".devloops"), "version: 1\nstrategy: [unterminated\n", "utf8");
+    await assert.rejects(runMain(["--role", "quality"], { cwd: root }));
+  });
+});
+
+test("an unknown role exits 1 with a usage error that lists the registered roles (A3)", async () => {
+  for (const argv of [["--role", "nobody"], ["--role", "nobody", IDENTITY]]) {
+    const result = await runMain(argv, { cwd: process.cwd() });
+    assert.equal(result.status, 1, argv.join(" "));
+    assert.match(result.stderr, /unknown --role "nobody"; the registered roles are coordinator, fixer, judge, review\n/);
+    assert.match(result.stderr, /Usage: pull-work-order\.mjs/);
+  }
+});
+
+test("every other argument shape exits 2 with the usage text", async () => {
+  for (const argv of [[], [IDENTITY, IDENTITY], ["--role", "quality", IDENTITY, "extra"], ["--role", "quality", "--ref", "x"], ["--role"], ["--role", "quality", "--tmp-root", "tmp"]]) {
     const result = await runMain(argv, { cwd: process.cwd() }).catch((err) => ({ status: 2, stderr: String(err) }));
     assert.equal(result.status, 2, argv.join(" "));
     assert.match(result.stderr, /Usage: pull-work-order\.mjs|argument/i);

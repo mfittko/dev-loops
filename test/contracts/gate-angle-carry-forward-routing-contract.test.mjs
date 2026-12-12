@@ -181,7 +181,7 @@ test("fan-in routes judged findings through the spec-bound act-list bridge", asy
 });
 
 test("the fixer persona derives no disposition from severity without a judge verdict", async () => {
-  const persona = (await readRepo("agents/fixer.agent.md")).replace(/\s+/g, " ");
+  const persona = (await readRepo("agents/templates/fixer.md")).replace(/\s+/g, " ");
   assert.match(persona, /When no judge verdict is present, the findings stay unjudged\. You derive no disposition from severity/);
   assert.doesNotMatch(persona, /severity-based disposition/);
   const contract = (await Promise.all(GATE_DOCS.map((name) => readRepo(`skills/docs/${name}`)))).join(" ").replace(/\s+/g, " ");

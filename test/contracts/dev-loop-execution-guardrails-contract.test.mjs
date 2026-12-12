@@ -63,7 +63,7 @@ test("dev-loop SKILL enforces bounded Copilot/CI watch (#1660)", async () => {
 
 test("dev-loop contract pins a bounded FOREGROUND inline probe for the Copilot/CI wait and forbids the backgrounded sleep-poll (#2065)", async () => {
   const skill = await readRepo("skills/dev-loop/SKILL.md");
-  const agent = await readRepo("agents/dev-loop.agent.md");
+  const agent = await readRepo("agents/templates/coordinator.md");
   for (const [name, doc] of [["SKILL", skill], ["agent", agent]]) {
     // the sanctioned wait names the bounded foreground inline probe scripts
     assert.match(doc, /probe-copilot-review\.mjs/, `${name} should name the bounded foreground probe script`);
@@ -100,7 +100,7 @@ test("loop-grill skill enforces the count-based AC unit + dispatch-mode guardrai
 });
 
 test("dev-loop agent contract broadens the blocking-wait invariant to CI/Copilot waits and states orchestrator-owned + fresh-context invariants (#2176)", async () => {
-  const agent = await readRepo("agents/dev-loop.agent.md");
+  const agent = await readRepo("agents/templates/coordinator.md");
   // AC1: the blocking-wait invariant enumerates CI-green and Copilot-review alongside judge/fixer/reviewer,
   // and forbids the turn-ending detached background wait.
   assert.match(

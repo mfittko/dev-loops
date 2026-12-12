@@ -56,7 +56,7 @@ test("the gate coordinator names the command on Claude Code and does not require
 });
 
 test("the join surfaces name the command and the notification join", async () => {
-  assert.match(await readRepo("agents/dev-loop.agent.md"), /On Claude Code, the gate coordinator joins .*gate wait-for-units`.*never dismissed as a repeat/);
+  assert.match(await readRepo("agents/templates/coordinator.md"), /On Claude Code, the gate coordinator joins .*gate wait-for-units`.*never dismissed as a repeat/);
   assert.match(await readRepo("skills/docs/main-agent-contract.md"), /gate coordinator's completion notification is the join signal for its round and is never dismissed as a repeat/);
   assert.match(await readRepo("skills/docs/anti-patterns.md"), /on Claude Code, one foreground `[^`]*gate wait-for-units` call per wave/);
   assert.match(await readRepo(GATE_DOC), /completion is detected under Claude Code by `[^`]*gate wait-for-units`/);

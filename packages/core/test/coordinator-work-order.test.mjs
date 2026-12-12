@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "../src/loop/handoff-envelope.mjs";
-import { buildCoordinatorWorkOrder, CoordinatorWorkOrderRefusal } from "../src/loop/coordinator-work-order.mjs";
+import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder, CoordinatorWorkOrderRefusal } from "../src/loop/coordinator-work-order.mjs";
 import { INTERNAL_DEV_LOOP_STRATEGY } from "../src/loop/public-dev-loop-routing-contract.mjs";
 
 const artifact = (kind, fields) => ({ kind, branch: null, phase: null, ...fields });
@@ -20,6 +20,29 @@ function envelopeFor(activeArtifact, { repoRoot = "/checkout-a", requiredReads, 
 }
 const issueEnvelope = (opts) => envelopeFor(artifact("issue", { issue: 2483, pr: null, linkedPr: null }), opts);
 const prEnvelope = (opts) => envelopeFor(artifact("pr", { pr: 2900, issue: null }), opts);
+
+test("a fresh order names one start identity: an issue, a pull request, a spike path, a plan-file path or an issue-less lightweight text (A8)", () => {
+  const fresh = (input) => buildFreshCoordinatorWorkOrder({ repo: "o/r", ...input }).workOrder;
+  assert.deepEqual(fresh({ issue: 7, startup: { lightweight: true } }).target, { repo: "o/r", issue: 7 });
+  assert.deepEqual(fresh({ pr: 7, startup: { review: true } }).target, { repo: "o/r", pr: 7 });
+  const spike = fresh({ startup: { spike: "/w/s.md" } });
+  assert.deepEqual({ target: spike.target, startup: spike.startup }, { target: { repo: "o/r" }, startup: { spike: "/w/s.md" } });
+  assert.deepEqual(fresh({ startup: { planFile: "/w/p.md", auto: true } }).startup, { planFile: "/w/p.md", auto: true });
+  const light = fresh({ startup: { lightweight: true, lightweightText: "fix it" } });
+  assert.deepEqual({ target: light.target, startup: light.startup }, { target: { repo: "o/r" }, startup: { lightweight: true, lightweightText: "fix it" } });
+});
+
+test("a fresh order refuses a start that loop startup rejects, with a recovery (A8)", () => {
+  const refused = (input) => { try { buildFreshCoordinatorWorkOrder({ repo: "o/r", ...input }); } catch (error) { assert.ok(error instanceof CoordinatorWorkOrderRefusal); return error; } return assert.fail(JSON.stringify(input)); };
+  for (const input of [
+    { issue: 7, pr: 8 }, { issue: 7, startup: { spike: "/s" } }, { pr: 7, startup: { planFile: "/p" } }, { startup: { spike: "/s", planFile: "/p" } },
+    { startup: { spike: "/s", lightweight: true } }, { pr: 7, startup: { lightweight: true } }, { startup: { planFile: "/p", lightweight: true } },
+    { issue: 7, startup: { review: true } }, { startup: { spike: "/s", uiReview: true } }, { pr: 7, startup: { review: true, uiReview: true } },
+    { startup: { lightweight: true } }, { startup: { lightweight: true, lightweightText: "  " } }, { startup: { lightweightText: "t" } },
+    { startup: { spike: "/s", lightweightText: "t" } }, { issue: 7, startup: { lightweight: true, lightweightText: "t" } },
+    { startup: { spike: "" } }, { startup: { planFile: 5 } }, { startup: { lightweightText: true } }, { startup: { unknown: true } }, {}, { issue: 0 }, { issue: Number.NaN },
+  ]) assert.equal(typeof refused(input).recovery, "string", JSON.stringify(input));
+});
 
 // C1
 test("C1 the order carries the resolver envelope's route, next action, stops, acceptance, reads and commands unchanged", () => {
