@@ -2,6 +2,6 @@
   "name": "dev-loops-plugin",
   "private": true,
   "dependencies": {
-    "dev-loops": "1.2.0-pre.0"
+    "dev-loops": "1.2.0-pre.1"
   }
 }

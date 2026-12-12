@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.2.0-pre.1
+
+### Changed
+
+- `pr create` and `edit-pr --sync-checklists` render the PR's Acceptance criteria and Definition of done from the issue matrix; a `Slice` column selects a slice PR's rows (#3785)
+- `pr create` refuses a tracker-backed create without `--repo`, also for a `Refs` slice PR; rerun with `--repo <owner/name>` (#3785)
+- The pre-PR scan no longer compares the Acceptance criteria and Definition of done sections, and `loop spec-lint` no longer reports `merge_condition_row` (#3785)
+- A `pr_not_open` refusal of the handoff envelope and the work-order emitter names its recovery; contracts that disagreed with shipped behavior now match it (#3952)
+
+### Fixed
+
+- A re-gate round no longer carries or re-runs a prior angle that left the gate's angle pool, so the findings-log writer stops refusing it (#3977)
+- A fixer emission no longer refuses `template_not_pinned` when its prior plan pins no role template; other receipt refusals return `original_receipt_invalid` with a recovery (#3981)
+
 ## 1.2.0-pre.0
 
 ### Added
