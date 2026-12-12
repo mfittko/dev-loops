@@ -255,7 +255,6 @@ workflow:
   requireRetrospective: false
   requireDraftFirst: true
   devModeDefault: false
-  # labelAllowlist: the labels agent-run wrappers may add or create (see below).
   # baseBranch: unset by default — the loop auto-detects the repo's default
   # branch (origin/HEAD, else main/master).
 ```
