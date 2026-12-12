@@ -148,7 +148,7 @@ test("a leftover standing-authorization line never waives and the block reason n
   const reasons = r.reasons.join("\n");
   assert.match(reasons, /Add a decision record/u);
   assert.match(reasons, /deletes the line in the GitHub UI/u);
-  assert.doesNotMatch(reasons, /waive-adr-tripwire/u);
+  assert.doesNotMatch(reasons, /pr waive-/u);
 });
 
 test("a leftover standing-authorization line is first-marker-wins like a bare marker", () => {

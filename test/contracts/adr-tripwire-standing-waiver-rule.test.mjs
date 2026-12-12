@@ -27,14 +27,14 @@ test("the rule pins the refusal surfaces and names the decision record and the o
   assert.match(row, /create-pr\.mjs[\s\S]*refuse any marker line/u);
   assert.match(row, /comment-issue\.mjs[\s\S]*edit-comment\.mjs[\s\S]*OPERATOR-OWNED-LINE/u);
   assert.match(row, /decision record[\s\S]*GitHub UI/u);
-  assert.doesNotMatch(row, /waive-adr-tripwire/u);
+  assert.doesNotMatch(row, /pr waive-/u);
 });
 
 test("the decision record contract lists four trigger classes and drops the contract-doc trigger and the standing-waiver section", () => {
   const doc = read("skills/docs/decision-record-contract.md");
   assert.match(doc, /The four trigger classes are:/u);
   assert.doesNotMatch(doc, /Standing waiver for contract-doc triggers/u);
-  assert.doesNotMatch(doc, /waive-adr-tripwire/u);
+  assert.doesNotMatch(doc, /pr waive-/u);
   assert.match(doc, /`adrTripwireWaiver` key is a hard cut/u);
 });
 
