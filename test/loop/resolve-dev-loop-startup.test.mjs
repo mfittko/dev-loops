@@ -11,6 +11,7 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { captureStream, resolverTestEnv, runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
 import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mjs";
+import { boardRunChild } from "../projects/_fixtures.mjs";
 
 import {
   buildResolveDevLoopStartupResult,
@@ -5547,4 +5548,210 @@ test("--issue --claim writes no runner state", async () => {
     assert.equal(JSON.parse(result.stdout).runnerClaim, undefined);
     assert.equal(readdirSync(tempDir).includes(".pi") && readdirSync(path.join(tempDir, ".pi")).includes("runner-coordination"), false);
   }, { prefix: "resolve-dev-loop-runner-claim-issue-" });
+});
+
+// Issue 3380: `loop startup` claims a started lane on the board, best effort. A simulated board
+// (boardRunChild) answers every Projects call, so each test reads the calls and the final Status.
+const BOARD_DEVLOOPS = "version: 1\ntracker:\n  board:\n    number: 7\n";
+const ownedIssueEntries = (facts = {}) => [
+  noLinkedPrGraphqlEntry(),
+  grillGraphqlEntry(facts),
+  { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
+  viewerEntry,
+  parentEntry(735),
+];
+const ownedPrEntries = (closing = []) => [
+  { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [{ login: "test-viewer" }], closingIssuesReferences: closing, body: "" }) },
+  viewerEntry,
+  ...closing.flatMap(({ number }) => [{ assertArgs: ["issue", "view", String(number)], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) }, parentEntry(number)]),
+];
+// Runs `loop startup` in tempDir against the simulated board; `emittedAt` is the call count when the bundle was written.
+async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn = null, env = {}, log = [], overrideAdd = null }) {
+  const stub = await writeGhStubHelper(await mkdtemp(path.join(tempDir, "stub-")), entries, { matchMode: "claims" });
+  const stdout = captureStream();
+  const stderr = captureStream();
+  let emittedAt = null;
+  const write = stdout.write;
+  stdout.write = (chunk) => { emittedAt ??= log.length; write(chunk); };
+  const previousExitCode = process.exitCode;
+  process.exitCode = undefined;
+  try {
+    const adapter = createPiAdapter({ cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined, ...env }) } });
+    const board0 = boardRunChild({ board, log, failOn, repo: "mfittko/dev-loops" });
+    // `overrideAdd` replaces the answer of the add mutation: a never-settling promise or a canned child result.
+    const runChild = overrideAdd === null ? board0 : (command, args, childEnv, stdinText, opts) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd(opts) : board0(command, args));
+    await runCli(argv, { stdout, stderr, adapter, runChild });
+    return { code: process.exitCode ?? 0, parsed: JSON.parse(stdout.get()), stderr: stderr.get(), emittedAt, log, board };
+  } finally {
+    process.exitCode = previousExitCode;
+  }
+}
+async function withBoardRepo(fn, { devloops = BOARD_DEVLOOPS } = {}) {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    if (devloops) await writeFile(path.join(tempDir, ".devloops"), devloops, "utf8");
+    await fn(tempDir);
+  }, { prefix: "resolve-dev-loop-board-claim-" });
+}
+const countKind = (log, kind) => log.filter((entry) => entry.kind === kind).length;
+const CLAIM_KINDS = ["projectItems(", "addProjectV2ItemById", "updateProjectV2ItemFieldValue"];
+const claimCalls = (log) => log.filter((entry) => CLAIM_KINDS.includes(entry.kind));
+
+for (const [label, initial, lookups, adds] of [
+  ["missing", undefined, 1, 1],
+  ["in Backlog", "Backlog", 2, 0],
+  ["in Next Up", "Next Up", 2, 0],
+  ["On hold", "On hold", 2, 0],
+  ["with no Status", null, 2, 0],
+  ["already In Progress", "In Progress", 1, 0],
+]) {
+  test(`3380: a started issue lane puts a card ${label} in In Progress, calling the add path once and the move path at most once`, async () => {
+    await withBoardRepo(async (tempDir) => {
+      const board = new Map(initial === undefined ? [] : [[735, initial]]);
+      const lane = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), board });
+      assert.equal(lane.code, 0, lane.stderr);
+      assert.equal(lane.stderr, "");
+      assert.equal(board.get(735), "In Progress");
+      assert.equal(countKind(lane.log, "projectItems("), lookups);
+      assert.equal(countKind(lane.log, "addProjectV2ItemById"), adds);
+      assert.equal(countKind(lane.log, "updateProjectV2ItemFieldValue"), initial === "In Progress" ? 0 : 1);
+      // No whole-board listing before the bundle; the startup reconcile lists the board once, after it.
+      assert.equal(lane.log.slice(0, lane.emittedAt).some((entry) => entry.kind === "items(first:100"), false);
+      assert.equal(countKind(lane.log, "items(first:100"), 1);
+    });
+  });
+}
+
+test("3380: a started PR lane claims its closing issue, or the PR when it closes none, with or without --claim", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const closing = await runBoardLane(tempDir, ["--pr", "740"], { entries: ownedPrEntries([{ number: 41 }]), board: new Map([[41, "Backlog"]]) });
+    assert.equal(closing.board.get(41), "In Progress");
+    assert.equal(closing.board.has(740), false);
+    const bare = await runBoardLane(tempDir, ["--pr", "740", "--claim"], { entries: ownedPrEntries() });
+    assert.equal(bare.board.get(740), "In Progress");
+  });
+});
+
+for (const [label, failOn, initial] of [["an add", "addProjectV2ItemById", undefined], ["a move", "updateProjectV2ItemFieldValue", "Backlog"]]) {
+  test(`3380: ${label} failure at startup writes one stderr line and leaves the bundle, exit code and next action unchanged`, async () => {
+    await withBoardRepo(async (tempDir) => {
+      const reachable = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), board: new Map(initial ? [[735, initial]] : []) });
+      const failed = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), board: new Map(initial ? [[735, initial]] : []), failOn });
+      assert.equal(failed.code, 0);
+      assert.deepEqual(failed.parsed, reachable.parsed);
+      assert.equal(failed.parsed.nextAction, reachable.parsed.nextAction);
+      assert.match(failed.stderr, /^loop startup: board claim for item 735 failed: .*gh: simulated board failure\n$/);
+      assert.equal(failed.board.get(735), initial);
+    });
+  });
+
+  test(`3380: after ${label} failure at startup, the next startup of the same lane repairs the card with no record kept`, async () => {
+    await withBoardRepo(async (tempDir) => {
+      const board = new Map(initial ? [[735, initial]] : []);
+      await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), board, failOn });
+      assert.notEqual(board.get(735), "In Progress");
+      const repaired = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), board });
+      assert.equal(repaired.stderr, "");
+      assert.equal(board.get(735), "In Progress");
+      assert.deepEqual(readdirSync(tempDir).filter((name) => !name.startsWith("stub-")).sort(), [".devloops", ".git"]);
+    });
+  });
+}
+
+test("3380: a multi-line gh error or a non-JSON gh answer at startup still writes one stderr line and leaves the bundle unchanged", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const reachable = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries() });
+    for (const [overrideAdd, expected] of [
+      [async () => ({ code: 1, stdout: "", stderr: "gh: first line\n  second line\n" }), /first line second line/],
+      [async () => ({ code: 0, stdout: "not json", stderr: "" }), /failed: [^\n]+\n$/],
+    ]) {
+      const failed = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
+      assert.equal(failed.code, 0);
+      assert.deepEqual(failed.parsed, reachable.parsed);
+      assert.match(failed.stderr, /^loop startup: board claim for item 735 failed: [^\n]+\n$/);
+      assert.match(failed.stderr, expected);
+    }
+  });
+});
+
+test("3380: a hung gh board claim times out at the startup budget, writes one stderr line and leaves the bundle unchanged", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const reachable = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries() });
+    // Shrink only the startup budget timer so the test does not wait the real 20 s.
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, ms === 20000 ? 20 : ms, ...rest);
+    try {
+      const hung = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd: () => new Promise(() => {}) });
+      assert.equal(hung.code, 0);
+      assert.deepEqual(hung.parsed, reachable.parsed);
+      assert.equal(hung.parsed.nextAction, reachable.parsed.nextAction);
+      assert.match(hung.stderr, /^loop startup: board claim for item 735 failed: [^\n]+\n$/);
+      assert.match(hung.stderr, /no answer within 20000 ms/);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
+});
+
+test("3380: a board claim whose first call answers just before the budget starts no add or move call after the deadline", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const log = [];
+    const realNow = Date.now;
+    // The clock jumps past the 20 s budget once the item lookup has answered.
+    Date.now = () => realNow() + (countKind(log, "projectItems(") >= 1 ? 25000 : 0);
+    try {
+      const late = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), log });
+      assert.equal(late.code, 0);
+      assert.equal(countKind(log, "addProjectV2ItemById"), 0);
+      assert.equal(countKind(log, "updateProjectV2ItemFieldValue"), 0);
+      assert.equal(late.board.has(735), false);
+      assert.match(late.stderr, /^loop startup: board claim for item 735 failed: [^\n]*deadline[^\n]*\n$/);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+});
+
+test("3380: the board claim passes a backoff sleep that refuses every backoff retry", async () => {
+  await withBoardRepo(async (tempDir) => {
+    let sleepOutcome = null;
+    const overrideAdd = async (opts) => {
+      sleepOutcome = await opts.sleep(30000).then(() => "resolved", (error) => error.message);
+      return { code: 0, stdout: "{}", stderr: "" };
+    };
+    await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
+    assert.match(sleepOutcome, /deadline/);
+    assert.match(sleepOutcome, /rate limit or transport failure/);
+  });
+});
+
+test("3380: no board claim runs for a review route, a grill stop, a strategy outside the ownership gate, --no-reconcile or the ownership bypass", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const cases = [
+      ["review route", ["--pr", "740", "--review"], { entries: ownedPrEntries() }],
+      ["ui_review", ["--pr", "740", "--ui-review"], { entries: ownedPrEntries() }],
+      ["grill stop", ["--issue", "735"], { entries: ownedIssueEntries({ comments: [] }) }],
+      ["--no-reconcile", ["--issue", "735", "--no-reconcile"], { entries: ownedIssueEntries() }],
+      ["ownership bypass", ["--issue", "735"], { entries: ownedIssueEntries(), env: { DEVLOOPS_OWNERSHIP_BYPASS: "1" } }],
+    ];
+    for (const [label, argv, options] of cases) {
+      const lane = await runBoardLane(tempDir, argv, options);
+      assert.deepEqual(claimCalls(lane.log), [], label);
+      assert.equal(lane.board.size, 0, label);
+      assert.equal(lane.stderr, "", label);
+    }
+    // wait_watch is the other strategy the ownership gate leaves out (ADR 0042).
+    assert.equal(ownershipGateAppliesToStrategy("wait_watch"), false);
+    assert.equal(ownershipGateAppliesToStrategy("ui_review"), false);
+  });
+});
+
+test("3380: a repo with no board configured is never blocked by the board claim", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const lane = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries() });
+    assert.equal(lane.code, 0);
+    assert.equal(lane.parsed.selectedStrategy, "local_implementation");
+    assert.deepEqual(lane.log, []);
+    assert.equal(lane.stderr, "");
+  }, { devloops: null });
 });

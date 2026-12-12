@@ -13,7 +13,7 @@ import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexCon
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { shellWord } from "../lib/timeout-flag.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
+import { requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mjs";
 import { execFileSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { ghCommandFailed } from "@dev-loops/core/github/gh";
@@ -63,7 +63,8 @@ import {
   interpretRefinementGrillState,
   parseSpecChangeFacts,
 } from "@dev-loops/core/loop/refinement-grill-state";
-import { loadBoardConfig } from "@dev-loops/core/loop/queue-board-sync";
+import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
+import { enqueueBoardItem } from "../github/create-pr.mjs";
 import { main as reconcileQueue } from "../projects/reconcile-queue.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -101,7 +102,7 @@ Required (exactly one):
 Optional modifier:
   --repo <owner/name>  Confirm the resolved repository (case-insensitive); a mismatch exits 1 with a recovery. It never selects another repository.
   --claim        With --issue <n> or --pr <n> only: if the target is open and unassigned,
-                 assign the current user (the only GitHub write; open targets only; it also writes the local run-context file), then start. An issue without a clean grill stops first, before any claim write. Pass it
+                 assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim runs separately for every started lane in a board-configured repo, with or without --claim. An issue without a clean grill stops first, before any claim write. Pass it
                  only when the user explicitly asked to start or continue that
                  exact target. With --pr, an unreadable linked issue refuses
                  the claim. Rejected with --review/--ui-review/--input/
@@ -145,7 +146,8 @@ Optional modifier:
                  issue-less PR-first at ANY change scope (the whole eligibility
                  gate is skipped; gate dispatch still resolves review depth
                  from scope on its own).
-  --no-reconcile Skip the best-effort board self-heal that normally runs after
+  --no-reconcile Skip the board claim that runs before the bundle and the
+                 best-effort board self-heal that normally runs after
                  the bundle is emitted. For read-only callers (e.g. the inspect
                  viewer's handoff-envelope preview): the self-heal is a write
                  path, and its in-flight gh fan-out keeps the process alive long
@@ -156,9 +158,17 @@ Exit codes:
   0  Success
   1  Argument error, runtime failure, or async-start contract rejection
   2  Invalid --jq filter`.trim();
-// Upper bound on the awaited best-effort startup reconcile so a slow or hung gh
-// can never delay startup completion.
+// Upper bound on each awaited best-effort startup step (the board claim before the bundle and
+// the reconcile after it) so a slow or hung gh can never delay startup completion. The claim
+// also uses it as its one deadline and kills its gh children at the time left; the reconcile does not.
 const STARTUP_RECONCILE_BUDGET_MS = 20000;
+const STARTUP_BUDGET_EXPIRED = Symbol("startup budget expired");
+// Resolves with the work's value, or STARTUP_BUDGET_EXPIRED when the budget runs out first. The
+// timer is unref'd so it never keeps the event loop alive on its own.
+const raceStartupBudget = (work) => Promise.race([
+  work,
+  new Promise((resolve) => { const t = setTimeout(() => resolve(STARTUP_BUDGET_EXPIRED), STARTUP_RECONCILE_BUDGET_MS); t.unref?.(); }),
+]);
 
 // The post-emit board self-heal is a WRITE path with its own `gh` fan-out. It
 // runs only for a target-resolving invocation, and never for the read-only
@@ -1767,7 +1777,48 @@ async function withPrRunnerClaim(result, { pr, repo, cwd }) {
   if (claim.error !== RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) throw new Error(claim.message);
   return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message, result.bundle?.pendingRetrospectives), reason: claim.error };
 }
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter() } = {}) {
+function resolveBoardRoot(cwd) {
+  try {
+    return execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  } catch {
+    return cwd;
+  }
+}
+// Best-effort board claim of a started lane: add the item when it is missing and move it to
+// In Progress. Both helpers never throw. It returns the failure text, or null on success; the
+// caller races it against the startup budget and writes the one stderr line. A failure never
+// changes the bundle or the exit code. The claim has one deadline: each board gh child is killed
+// at the time left, and no call starts after the deadline and every backoff retry is refused. Accepted residual:
+// a gh call that waits for a gh-throttle slot can start after the deadline; it then runs for at
+// most the time that was left when it was called. The cut-off write is idempotent and the next
+// `loop startup` of the lane repeats the claim, so no record of a missed write is kept.
+async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
+  let failure = null;
+  try {
+    const column = loadStateColumnMap(root).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
+    assertGithubWriteStubbedInTestMode(runChild, "startup board claim", { env });
+    const deadline = Date.now() + STARTUP_RECONCILE_BUDGET_MS;
+    const boundedRunChild = (command, args, childEnv, stdinText, opts) => {
+      if (Date.now() >= deadline) throw new Error(`board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms passed`);
+      // The gh backoff sleeps 30 s before a retry, which is the whole startup budget: refuse every retry so none starts after the deadline.
+      const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms`));
+      return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
+    };
+    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild });
+    if (!board.enqueued) {
+      failure = board.reason;
+    } else if (board.alreadyPresent && board.status !== column) {
+      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: boundedRunChild, log: () => {} });
+      if (moved.skipped) failure = moved.reason;
+    }
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+  }
+  return failure;
+}
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild } = {}) {
   const sessionCwd = adapter.getCwd();
   const options = parseResolveDevLoopStartupCliArgs(argv);
   if (options.help) {
@@ -1872,34 +1923,38 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
     return;
   }
-  // Emit the deterministic bundle FIRST, before the best-effort self-heal below,
-  // so a slow or hung gh reconcile can never delay the startup result.
+  // Board claim of a started lane (ADR 0042 scope: a review route, a grill or worktree stop, a
+  // no-strategy route, an ownership-exempt strategy and the read-only bypass start no lane).
+  const boardRoot = shouldRunStartupReconcile(options) ? resolveBoardRoot(sessionCwd) : null;
+  const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy);
+  const boardEnabled = boardRoot !== null && loadBoardConfig(boardRoot).enabled === true;
+  if (boardEnabled && startedStrategy && !ownershipGateBypassed(adapter.getEnv())) {
+    const target = input?.currentState?.target;
+    const item = target?.issue ?? target?.pr;
+    let failure = await raceStartupBudget(claimLaneOnBoard({ item, repo: detectRepoSlug(repoRoot), root: boardRoot, env: adapter.getEnv(), runChild }));
+    if (failure === STARTUP_BUDGET_EXPIRED) failure = `no answer within ${STARTUP_RECONCILE_BUDGET_MS} ms`;
+    // One line: collapse the whitespace of a multi-line gh error.
+    if (failure !== null) stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure ?? "").replace(/\s+/g, " ").trim() || "unknown error"}\n`);
+  }
+  // Emit the deterministic bundle after the bounded board claim and before the best-effort
+  // self-heal below, so a slow or hung gh reconcile can never delay the startup result.
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   // Best-effort startup self-heal — converge the board from live GitHub
   // state: it moves merged or closed items to Done and moves nothing to In
   // Progress or Next Up. Gated on a configured board so it never shells out to
   // gh in the no-.devloops unit tests; never writes stdout, never changes exit
   // code, never throws. Skips --input/--plan-file/--spike modes.
-  if (shouldRunStartupReconcile(options)) {
-    let reconcileRoot = sessionCwd;
+  if (boardEnabled) {
     try {
-      reconcileRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-        cwd: sessionCwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-      }).trim();
-    } catch { /* fall back to sessionCwd */ }
-    if (loadBoardConfig(reconcileRoot).enabled === true) {
-      try {
-        // The budget bounds startup latency; reconcile is best-effort and the
-        // board self-heals on the next entry if it doesn't finish. The timer is
-        // unref'd so it never keeps the event loop alive on its own.
-        await Promise.race([
-          reconcileQueue({ repo: detectRepoSlug(reconcileRoot) }, { env: adapter.getEnv(), cwd: reconcileRoot, skipTerminalColumn: true }),
-          new Promise((resolve) => { const t = setTimeout(resolve, STARTUP_RECONCILE_BUDGET_MS); t.unref?.(); }),
-        ]);
-      } catch { /* best-effort */ }
-    }
+      // The budget bounds startup latency; reconcile is best-effort and the
+      // board self-heals on the next entry if it doesn't finish.
+      await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(boardRoot) }, { env: adapter.getEnv(), cwd: boardRoot, skipTerminalColumn: true, runChild }));
+    } catch { /* best-effort */ }
   }
 }
+// Direct-run entry. The process ends on its own: the board claim kills its gh children at the
+// claim deadline, so none outlives the claim. The reconcile after the bundle leaves its gh
+// children unbounded, as before.
 if (isDirectCliRun(import.meta.url)) {
   runCli().catch((error) => {
     // A typed startup refusal also carries its reason and detail.

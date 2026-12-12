@@ -429,6 +429,26 @@ describe("reconcile-queue main (#1069)", () => {
       assert.equal(result.unchanged, 1);
     });
 
+    it("a missed Done move is repaired: the merged PR card and the closed issue card move to Done under the startup path and an explicit run", async () => {
+      for (const skipTerminalColumn of [true, false]) {
+        const items = [{ ...prItem(1), contentState: "MERGED" }, { itemId: "I_2", issueNumber: 2, prNumber: null, status: "In Progress", contentState: "CLOSED", url: "https://github.com/o/r/issues/2" }];
+        const moveCalls = [];
+        const result = await main(
+          { repo: "o/r", project: "7" },
+          { env: {}, runChild: noGh, cwd: tmp(), skipTerminalColumn, listItems: async () => ({ items }), moveItem: async (a) => { moveCalls.push(a); return { ok: true }; } },
+        );
+        assert.deepEqual(result.reconciled.map((e) => [e.number, e.to, e.ok]), [[1, "Done", true], [2, "Done", true]]);
+        assert.deepEqual(moveCalls.map((c) => c.item), ["P_1", "I_2"]);
+      }
+    });
+
+    it("a repo with no board configured makes no board call: reconcile stops before any gh call", async () => {
+      const calls = [];
+      const runChild = async (...args) => { calls.push(args); return { code: 0, stdout: "{}", stderr: "" }; };
+      await assert.rejects(main({ repo: "o/r" }, { env: {}, runChild, cwd: tmp() }));
+      assert.deepEqual(calls, []);
+    });
+
     it("an unreadable claim record is a fact gap while the other items still move", async () => {
       const cwd = tmp();
       const file = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 2 }, cwd);

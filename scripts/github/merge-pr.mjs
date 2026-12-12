@@ -49,6 +49,7 @@ import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
 import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 import { closingRefs } from "../loop/_slice-linkage.mjs";
+import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
 
@@ -196,14 +197,17 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   { source, sourceReviewId, sourceHeadSha, bodyDisposition }; else null
   copilotBodyDisposition: the copilot-body-disposition record that cleared a
   current-head body finding; else null
-  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason }, actions }, the
+  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason }, board: { ok, results: [{ target, ok, skipped, reason?, result? }], reason? }, actions }, the
   results of the post-merge steps run after a confirmed MERGED state, in order:
   fast-forward the main checkout's main to origin/main (a not_on_main result
   carries its diagnostic message), remove the linked worktree under
   tmp/worktrees/dev-loops/ that has the PR's head branch checked out at the
-  merged head SHA, and run the repo's postMerge.actions. Each step is
+  merged head SHA, move the board card of each same-repo closing issue (the PR
+  when it closes none) to the Done column when a board is configured (a board
+  failure is a skipped entry with its reason), and run the repo's
+  postMerge.actions. Each step is
   fail-soft and independent; none changes ok, merged, or the exit code. All
-  three steps skip with a reason when the main checkout's origin remote is not
+  four steps skip with a reason when the main checkout's origin remote is not
   --repo. The cleanup skips when the merge's cwd or this script file is inside
   the worktree. After a successful merge the command waits for these steps, so
   it can run for up to the postMerge.actions time budget.
@@ -595,9 +599,36 @@ function defaultPostMergeActions({ mainCheckout, pr, env }) {
   });
 }
 
+// Moves each same-repo closing issue, or the PR when it closes none, to the Done column. syncBoardStatus
+// is fail-open: a board failure comes back as a skipped result with its reason and is never thrown. A
+// missed move is repaired by the next startup self-heal or `queue reconcile`, which read the merged state
+// from GitHub, so no record of it is kept. The step has one 60 s deadline: each gh call is killed at
+// the time left, and no call starts after the deadline, so a hung Projects call cannot keep the CLI
+// alive. Every backoff retry is refused, because its wait plus its timeout would end at or after the deadline.
+// Accepted residual (operator decision, 2026-12-12): a gh call that waits for a gh-throttle slot can
+// start after the deadline; it then runs for at most the time that was left when it was called.
+const BOARD_MOVE_TIMEOUT_MS = 60_000;
+async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env, runChild }) {
+  const done = loadStateColumnMap(mainCheckout).columnNames[LOGICAL_COLUMN.DONE];
+  const deadline = Date.now() + BOARD_MOVE_TIMEOUT_MS;
+  const timedRunChild = (command, args, childEnv, stdinText, opts) => {
+    if (Date.now() >= deadline) throw new Error(`board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms passed`);
+    const timeoutMs = Math.max(1, deadline - Date.now());
+    // The gh backoff waits at least 30 s and a retry reuses this timeout, so every retry would end at or after the deadline.
+    const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms`));
+    return runChild(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs });
+  };
+  const results = [];
+  for (const target of closingIssues.length > 0 ? closingIssues : [pr]) {
+    results.push({ target, ...await syncBoardStatus(repo, mainCheckout, target, done, env, { runChild: timedRunChild, log: () => {} }) });
+  }
+  return { ok: true, results };
+}
+
 const DEFAULT_POST_MERGE_STEPS = {
   fastForward: defaultFastForward,
   worktreeCleanup: defaultWorktreeCleanup,
+  board: defaultBoardMove,
   actions: defaultPostMergeActions,
 };
 
@@ -605,6 +636,7 @@ const DEFAULT_POST_MERGE_STEPS = {
 const STEP_RESULT = {
   fastForward: (reason) => ({ status: "skipped", reason }),
   worktreeCleanup: (reason, ok) => ({ ok, removed: null, reason }),
+  board: (reason, ok) => ({ ok, results: [], reason }),
   actions: (reason, ok) => ({ ok, results: [], reason }),
 };
 
@@ -635,9 +667,9 @@ function testModeSkipReason(mainCheckout) {
 }
 
 // Post-merge steps, in the harness hooks' order: fast-forward the main
-// checkout, remove the merged branch's linked worktree, run the repo's
-// postMerge.actions. Each step receives { mainCheckout, cwd, repo, pr, branch,
-// headSha, env } and resolves its own result; a thrown step is recorded as a
+// checkout, remove the merged branch's linked worktree, move the board card to
+// Done, run the repo's postMerge.actions. Each step receives { mainCheckout, cwd,
+// repo, pr, branch, headSha, closingIssues, env, runChild } and resolves its own result; a thrown step is recorded as a
 // failed result, so every step is fail-soft and independent of the others.
 // No step runs when the main checkout's origin is not --repo. In test mode a
 // default (non-injected) step also refuses a main checkout outside the tmp dir.
@@ -646,7 +678,7 @@ async function runPostMergeSteps(context, injected = {}) {
   const originSkip = originMismatchReason(context);
   const testModeSkip = testModeSkipReason(context.mainCheckout);
   const result = {};
-  for (const name of ["fastForward", "worktreeCleanup", "actions"]) {
+  for (const name of ["fastForward", "worktreeCleanup", "board", "actions"]) {
     const skip = originSkip ?? (name in injected ? null : testModeSkip);
     if (skip !== null) {
       result[name] = STEP_RESULT[name](skip, true);
@@ -1248,8 +1280,9 @@ export async function mergePr(options, runtime = {}) {
     stderr.write(`merge-pr: merge record comment failed: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   const headRefName = typeof prView?.headRefName === "string" && prView.headRefName.trim().length > 0 ? prView.headRefName.trim() : null;
+  const closingIssues = (keepSameRepoClosingRefs(prView, options.repo)?.closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
   const postMerge = await runPostMergeSteps(
-    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, env },
+    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, runChild },
     postMergeSteps,
   );
 

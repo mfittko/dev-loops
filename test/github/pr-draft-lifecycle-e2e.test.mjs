@@ -197,7 +197,7 @@ test("convert-to-draft -> fan-out draft_gate post -> restore-ready composes with
 
     // Phase 3: restore ready — the transient-draft restore direction, reusing
     // ready-for-review.mjs's guards with only the CI precondition skipped.
-    const restored = await restoreReady({ repo: REPO, pr: PR }, { ...runtime, syncBoardStatus: async () => ({ ok: true, skipped: true, reason: "test seam" }) });
+    const restored = await restoreReady({ repo: REPO, pr: PR }, runtime);
     assert.equal(restored.ok, true);
     assert.equal(restored.action, "marked_ready");
 

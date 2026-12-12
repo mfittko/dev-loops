@@ -56,8 +56,8 @@ export const SANCTIONED_COMMANDS = Object.freeze({
   // Lifecycle mutations a subagent MAY perform (state transitions on the PR /
   // review). Board status transitions are deliberately NOT here — they are
   // orchestratorOwned (see below): in the current batch model the orchestrator
-  // owns board moves, and a subagent's In-Progress move rides ready-for-review.mjs,
-  // so there is no standalone subagent-sanctioned board-sync op.
+  // owns board moves, and `loop startup` makes the In-Progress move, so there is
+  // no standalone subagent-sanctioned board-sync op.
   lifecycle: Object.freeze({
     "ready-for-review": "scripts/github/ready-for-review.mjs",
     "convert-to-draft": "scripts/github/convert-to-draft.mjs",

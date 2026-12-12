@@ -23,7 +23,6 @@ function passingCommentDiscipline() {
 }
 
 import { describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
-import { syncBoardStatus as realSyncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
@@ -43,7 +42,6 @@ const runNode = async (args = [], options = {}) => {
       ghCommand: "gh",
       repoRoot: options.cwd ?? process.cwd(),
       runChild: runner,
-      syncBoardStatus: options.syncBoardStatus ?? (async () => ({ ok: true, skipped: true, reason: "test seam" })),
       coordinationSnapshotRoot: options.coordinationSnapshotRoot,
     });
     return { code: 0, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
@@ -383,15 +381,12 @@ test("refuses to mark ready when PR title contains a WIP marker", async () => {
   }
 });
 
-test("built-in In-Progress board sync runs after gh pr ready and is NON-FATAL (#1069)", async () => {
+test("marking ready on a repo with no board configured makes no board call and returns no boardSync field", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-board-sync-"));
 
   try {
-    // No .devloops in tempDir → board not configured → syncBoardStatus is a
-    // clean fail-open skip. Running with cwd: tempDir keeps the board sync from
-    // shelling out to gh, but proves the tail runs and marking ready still wins.
-    // The real size-budget fixture repo lives at the same cwd (also used as
-    // the size-budget diff's local checkout).
+    // No .devloops in tempDir. The real size-budget fixture repo lives at the
+    // same cwd (also used as the size-budget diff's local checkout).
     const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir);
     const { env, ghLogPath } = await writeGhStub(tempDir, [
       {
@@ -428,17 +423,13 @@ test("built-in In-Progress board sync runs after gh pr ready and is NON-FATAL (#
       { stdout: "" }, // gh pr ready
     ]);
 
-    // The real syncBoardStatus runs here, not the runNode test seam.
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir, syncBoardStatus: realSyncBoardStatus });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
 
     assert.equal(result.code, 0, `Expected exit 0, got ${result.code}. Stderr: ${result.stderr}`);
     const output = JSON.parse(result.stdout);
     assert.equal(output.ok, true);
     assert.equal(output.action, "marked_ready");
-    // Board sync tail ran and, with no board configured, reported a skip.
-    assert.ok(Array.isArray(output.boardSync), "boardSync should be present");
-    assert.ok(output.boardSync.length >= 1);
-    assert.ok(output.boardSync.every((r) => r.ok === true && r.skipped === true && r.reason !== "test seam"), JSON.stringify(output.boardSync));
+    assert.equal("boardSync" in output, false, "ready-for-review returns no boardSync field");
 
     // The closingIssuesReferences selection is issued as part of the PR view query.
     const calls = await readGhCalls(ghLogPath);
@@ -451,11 +442,7 @@ test("built-in In-Progress board sync runs after gh pr ready and is NON-FATAL (#
   }
 });
 
-// --- readyForReview board-sync tail: injected syncBoardStatus (#1069) ---
-//
-// Drive readyForReview directly with the gh stub (via injected env/ghCommand)
-// plus an injected fake syncBoardStatus so the board tail is observable: the
-// move target (closing issue vs PR) and the NON-FATAL swallow are verified.
+// Drive readyForReview directly with the gh stub (via injected env/ghCommand).
 function preReadyGhStub(tempDir, { closingIssueNodes = [], readyResult = { stdout: "" } } = {}) {
   return writeGhStub(tempDir, [
     {
@@ -494,79 +481,32 @@ function preReadyGhStub(tempDir, { closingIssueNodes = [], readyResult = { stdou
   ]);
 }
 
-test("final ready failure preserves stderr or an honest exit fallback and never syncs the board", async () => {
+test("final ready failure preserves stderr or an honest exit fallback", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-stderr-"));
   try {
     for (const [stderr, expected] of [["  hook refused this head\n", /hook refused this head/], [" \n", /exit code 2/]]) {
       const { env } = await preReadyGhStub(tempDir, { readyResult: { exitCode: 2, stdout: "", stderr } });
       await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, {
         env, repoRoot: tempDir, runChild: env[GH_RUNNER],
-        syncBoardStatus: async () => assert.fail("must not sync after failed ready"),
         evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline,
       }), expected);
     }
   } finally { await rm(tempDir, { recursive: true, force: true }); }
 });
 
-test("board tail targets the closing issue (not the PR) when closingIssues present (#1069)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-board-target-"));
+test("marking ready with a board configured makes no board call and returns no boardSync field", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-board-none-"));
   try {
+    await writeFile(path.join(tempDir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n", "utf8");
     const { env } = await preReadyGhStub(tempDir, { closingIssueNodes: [{ number: 55 }] });
-    const syncCalls = [];
-    const fakeSync = async (repo, repoRoot, target, column) => {
-      syncCalls.push({ repo, target, column });
-      return { ok: true, skipped: false };
-    };
     const result = await readyForReview(
       { repo: "owner/repo", pr: 17 },
-      { env, repoRoot: tempDir, runChild: env[GH_RUNNER], syncBoardStatus: fakeSync, evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline },
-    );
-    assert.equal(result.ok, true);
-    assert.equal(result.action, "marked_ready");
-    assert.equal(syncCalls.length, 1);
-    assert.equal(syncCalls[0].target, 55, "board move should target the closing issue #55, not the PR");
-    assert.equal(syncCalls[0].column, "In Progress");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("board tail falls back to the PR number when closingIssues is empty (#1069)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-board-fallback-"));
-  try {
-    const { env } = await preReadyGhStub(tempDir, { closingIssueNodes: [] });
-    const syncCalls = [];
-    const fakeSync = async (repo, repoRoot, target, column) => {
-      syncCalls.push({ target, column });
-      return { ok: true, skipped: false };
-    };
-    const result = await readyForReview(
-      { repo: "owner/repo", pr: 17 },
-      { env, repoRoot: tempDir, runChild: env[GH_RUNNER], syncBoardStatus: fakeSync, evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline },
+      { env, repoRoot: tempDir, runChild: env[GH_RUNNER], evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline },
     );
     assert.equal(result.action, "marked_ready");
-    assert.equal(syncCalls.length, 1);
-    assert.equal(syncCalls[0].target, 17, "with no closing issue the board move targets the PR number");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("board tail is NON-FATAL: a throwing syncBoardStatus never fails marking ready (#1069)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-board-throws-"));
-  try {
-    const { env } = await preReadyGhStub(tempDir, { closingIssueNodes: [{ number: 55 }] });
-    const fakeSync = async () => { throw new Error("board exploded"); };
-    const result = await readyForReview(
-      { repo: "owner/repo", pr: 17 },
-      { env, repoRoot: tempDir, runChild: env[GH_RUNNER], syncBoardStatus: fakeSync, evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline },
-    );
-    assert.equal(result.ok, true);
-    assert.equal(result.action, "marked_ready");
-    // The throw is swallowed and recorded as a skip/failure entry.
-    assert.ok(Array.isArray(result.boardSync));
-    assert.ok(result.boardSync.length >= 1);
-    assert.ok(result.boardSync.some((r) => r.skipped === true && /board exploded/.test(r.reason ?? "")));
+    assert.equal("boardSync" in result, false);
+    const calls = await readGhCalls(tempDir);
+    assert.equal(calls.some((c) => JSON.stringify(c).includes("projectV2")), false, JSON.stringify(calls));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -984,7 +924,6 @@ async function readyWithPolicyChange(comments) {
         env,
         repoRoot: tempDir,
         runChild: env[GH_RUNNER],
-        syncBoardStatus: async () => ({ ok: true, skipped: true }),
         evaluatePrSizeBudget: passingSizeBudget,
         evaluateAdrTripwire: policyChangeTripwire,
         evaluateCommentDiscipline: passingCommentDiscipline,
@@ -1037,7 +976,7 @@ function capRoundGhStub(tempDir, { bucket, withCi = true, head = "abc123def456",
     { stdout: "" },
   ]);
 }
-const draftRuntime = (env, tempDir) => ({ env, repoRoot: tempDir, runChild: env[GH_RUNNER], syncBoardStatus: async () => ({ ok: true, skipped: true }), evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline });
+const draftRuntime = (env, tempDir) => ({ env, repoRoot: tempDir, runChild: env[GH_RUNNER], evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline });
 
 // ADR 0324 (AC3): a draft PR goes ready only on clean current-head draft_gate evidence; the draft_gate review at the stubbed head is findings_present, so no cap-round proof flips it.
 test("ready-for-review refuses a draft PR with no clean current-head draft_gate verdict and never flips it", async () => {

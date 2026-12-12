@@ -424,7 +424,7 @@ The canonical checkpoint verdict comment contract is [Gate Review Comment Contra
 - **CI prerequisite:** resolve the draft gate config first (`resolveGateConfig(config, "draft")`). When `requireCi=true` (default), wait for green current-head CI before entering `draft_gate`. When `requireCi=false`, the draft gate may proceed without green CI. This draft-only override does **not** relax `pre_approval_gate` — that gate has its own separate `gates.preApproval.requireCi` knob (default `true`), which when set `false` opts the pre-approval boundary out of the CI precondition independently.
 - **Pass criteria:** all configured draft gate angles pass; every judge act item is addressed (on a round with an unjudged finding, every finding at a `blockCleanOnFindingSeverities` severity too); validation passes; no unrelated files are included.
 - **Next step after passing:** mark the PR ready for review via `scripts/github/ready-for-review.mjs` — never a raw `gh pr ready` call or the GitHub UI's "Ready for review" button, both of which bypass its gate-authored-thread guard (`RAW-GH-PR-READY-BYPASS` in [Anti-patterns](../docs/anti-patterns.md)).
-- **Board status sync (built-in, after ready-for-review):** `ready-for-review.mjs` performs the In-Progress board move as a deterministic tail (#1069); run no separate `sync-item-status` step. The move is best-effort and NON-FATAL and never blocks marking the PR ready.
+- **Board status sync:** `loop startup` makes the In-Progress board move best-effort when a lane starts, and `ready-for-review.mjs` makes no board call; run no separate `sync-item-status` step.
 - **Non-substitution rule:** a clean `draft_gate` comment only authorizes the draft → ready-for-review transition for that head SHA; cross-gate non-substitution is owned by `GATE-COMMENT-NON-SUBSTITUTION` in [Gate Review Comment Contract](../docs/gate-review-comment-contract.md).
 - **Required PR comment:** post a visible checkpoint verdict comment using the mandatory [Gate comment command](#mandatory-gate-comment-command-contract). Comment field content and validation-reporting format are owned by `GATE-COMMENT-VALIDATION-REPORTING`; the draft-boundary comment requirement is owned by `GATE-COMMENT-DRAFT-REQUIREMENTS`; posting-failure fail-closed behavior is owned by `GATE-COMMENT-FAIL-CLOSED` — all in [Gate Review Comment Contract](../docs/gate-review-comment-contract.md).
 
@@ -562,21 +562,17 @@ Loop startup reports an undischarged retrospective as `pendingRetrospectives`, a
 
 ### Post-merge board sync (best-effort)
 
-After the retrospective checkpoint write, run the post-merge board sync and archive as standard steps of the post-merge hook (see [Merge Preconditions](../docs/merge-preconditions.md) "Post-merge"):
+`merge-pr.mjs` moves the merged item's card to Done itself and reports it under `postMerge.board` (see [Merge Preconditions](../docs/merge-preconditions.md) "Post-merge"). After the retrospective checkpoint write, run the archive as a standard step of the post-merge hook:
 
 ```sh
-dev-loops-run cli/index.mjs queue sync-status --repo <owner/name> --pr <number> --item <linked-issue> --logical-column done || true
 dev-loops-run scripts/projects/archive-done-items.mjs --repo <owner/name> || true
 ```
 
-Run from the main checkout before worktree removal: `queue sync-status` resolves
-`.devloops` from cwd and has no `--repo-root`. `queue.statusColumns` maps `done` to
-the configured column; omit `--item` for a PR queue item (empty also falls back to `--pr`).
 Board/archive settings are `tracker.board` and `queue.archiveOlderThanDays` (default 7d),
-using local `gh` auth, no CI/cron/PAT. Both steps are best-effort and NON-FATAL; retain
-both `|| true` guards. Neither failure blocks merge or retrospective.
+using local `gh` auth, no CI/cron/PAT. The archive step is best-effort and NON-FATAL; retain
+the `|| true` guard. Its failure blocks neither merge nor retrospective.
 
-`dev-loops-run cli/index.mjs queue reconcile` (idempotent, run best-effort at loop startup) is the fallback when the sync above is skipped: it re-derives every item's column from live GitHub state.
+`dev-loops-run cli/index.mjs queue reconcile` (idempotent, run best-effort at loop startup) is the fallback when the Done move reports a skip: it re-derives every item's column from live GitHub state.
 
 The post-merge hook also fast-forwards the main checkout's local `main` to `origin/main` (#1596) so read-only gate scripts run current code; see [Merge Preconditions](../docs/merge-preconditions.md) "Post-merge" for the canonical step. Best-effort and non-blocking (`--ff-only` refuses a diverged main without rewriting history).
 
