@@ -135,7 +135,7 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
 }
 
 // Coordinator adapter: the ref names the unit directory; the execution index binds an execution identity to the ref.
-async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
+async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots, pull = false }) {
   const match = COORDINATOR_REF_RE.exec(ref);
   if (!match) return null;
   const [, repo, n, entry, hex] = match;
@@ -163,7 +163,8 @@ async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
     }
     // Each pinned handoff read must still hold its pinned bytes under the toolchain root the order recorded (where pinHandoffReads read it); a changed read refuses before any context prints.
     const readsRoot = plan.workOrder.roleTemplate?.toolchainRoot ?? TOOLCHAIN_ROOT;
-    for (const read of plan.workOrder.handoff?.requiredReads ?? []) {
+    // Only the pull checks them: hand-back acceptance (verifyExecutionReceipts) keeps its receipt and supersession checks without re-hashing.
+    for (const read of pull ? plan.workOrder.handoff?.requiredReads ?? [] : []) {
       if (typeof read?.sha256 !== "string") continue;
       const bytes = await readFile(path.join(readsRoot, read.path)).catch(() => null);
       if (bytes === null || createHash("sha256").update(bytes).digest("hex") !== read.sha256 || bytes.length !== read.bytes) {

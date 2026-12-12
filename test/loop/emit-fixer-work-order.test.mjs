@@ -2511,7 +2511,10 @@ test("3098: the fixer template carries the worker rule block and states validati
     assert.ok(text.includes("read the `validation.paths` map of the first existing `.devloops` family file (`.devloops`, `.devloops.yaml`, `.devloops.yml` or `.devloops.json`; a file read) and run the commands of the first rule that matches each changed path"));
     assert.ok(text.includes("VALIDATE-TARGETED-FIRST"));
     assert.ok(text.includes("replacing `{path}` with the changed path; an unmatched path, a rule with no command, an absolute path, a path that contains `..` or a backslash, or, for a rule whose command holds `{path}`, a path with a character outside `A-Za-z0-9._/-` or a segment that starts with a dash needs the full run through `node <emitting-root>/cli/index.mjs gate resolve-validation`"));
-    assert.ok(text.includes("only through `node <emitting-root>/cli/index.mjs gate resolve-validation`"));  });
+    assert.ok(text.includes("only through `node <emitting-root>/cli/index.mjs gate resolve-validation`"));
+    assert.ok(text.includes("`dev-loops-run --repo-root <mutation worktree> cli/index.mjs gate resolve-validation`"), "Claude Code launcher form for resolve-validation");
+    assert.ok(!text.includes("wait, verifier, full-validation and CI re-run"), "resolve-validation is outside the run-as-written exemption");
+  });
 });
 
 test("C1: --completion-only refuses a PR head that is neither the plan head nor the local HEAD, and writes nothing", async () => {
