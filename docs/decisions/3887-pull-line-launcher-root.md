@@ -10,6 +10,8 @@ Amends [0267](./0267-short-dispatch-pointer-and-launcher-fixer-agent-type.md) fo
 
 Amends [0106](./0106-workers-pull-deterministic-work-orders.md) for the judge's pinned pull line and its write boundary: the judge may also run the root form, and may also write its verdict file in the emitter layout under a round root.
 
+Amended by [2482](./2482-every-persona-pulls-one-work-order.md): the judge boundary and the Pi reviewer gate also accept the two root template forms, and the fixer boundary takes no root form.
+
 ## Context
 
 A `dev-loop --review` round on a pull request in repository B, started from a session whose working directory is repository A, cannot run any reviewer. `pull-work-order.mjs` searches only the `tmp/` folders of the repository it runs in, and the emitter wrote the execution index under the checkout of repository B. Every pull refuses with `dispatch_reference_mismatch`.

@@ -44,7 +44,7 @@ test("AC1 the run-ending list names the gate-round end and the fix-pass end", as
   assert.match(text, /runs `loop startup --pr <n>` before the hand-back once a PR exists and names that output/);
   assert.match(text, /the coordinator, fresh or continuing, runs the fix pass on that act list before it takes `nextAction`/);
   assert.match(text, /runs its fix pass before that `nextAction`/);
-  const agent = await readRepo("agents/dev-loop.agent.md");
+  const agent = await readRepo("agents/templates/coordinator.md");
   assert.match(agent, /packet `status` and fields, and the order before a hand-back follow `COORDINATOR-ROUND-BOUNDARY-HANDBACK`/);
   assert.match(agent, /is a new step, not a recurrence/);
   assert.doesNotMatch(agent, /hands? back at `gate_verdict_posted`/);
@@ -108,7 +108,7 @@ test("issue 3778 ac:3 every missing_fields refusal carries a recovery naming the
     assert.ok(result.recovery.startsWith(`Set ${result.missing.join(", ")} in the packet.`), result.recovery);
     assert.match(result.recovery, /pre-PR decision stop omits both pr and head/);
     assert.match(result.recovery, /non-round-boundary status/);
-    assert.match(result.recovery, /`dev-loops-run scripts\/loop\/validate-coordinator-handback\.mjs --packet <path>` again\.$/);
+    assert.match(result.recovery, /`dev-loops-run scripts\/loop\/validate-coordinator-handback\.mjs --packet <path> --execution <executionIdentity>` again\.$/);
   }
 });
 
@@ -181,7 +181,7 @@ test("AC3 validate-handback exits 0 on a valid packet and 1 on a refusal", async
       const file = path.join(dir, "packet.json");
       await writeFile(file, typeof packet === "string" ? packet : JSON.stringify(packet));
       const stdout = sink();
-      const code = await handbackCli({ argv: ["--packet", file], stdout, stderr: sink() });
+      const code = await handbackCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa"], stdout, stderr: sink(), verifyReceipts: async () => ({ ok: true }) });
       return { code, out: JSON.parse(stdout.text) };
     };
     assert.deepEqual(await run(good), { code: 0, out: { ok: true } });
@@ -196,6 +196,14 @@ test("AC3 validate-handback exits 0 on a valid packet and 1 on a refusal", async
     assert.equal(await handbackCli({ argv: ["--packet", file, "--silent", "--jq", ".refusal"], stdout: sink(), stderr: sink() }), 1);
     assert.equal((await run("not json")).code, 1);
     assert.equal(await handbackCli({ argv: [], stdout: sink(), stderr: sink() }), 1);
+    // A8: a valid packet without the coordinator's receipts is refused, and a missing receipt names its recovery.
+    await writeFile(file, JSON.stringify(good));
+    const noExecution = sink();
+    assert.equal(await handbackCli({ argv: ["--packet", file], stdout: noExecution, stderr: sink() }), 1);
+    assert.equal(JSON.parse(noExecution.text).refusal, "execution_required");
+    const noTemplate = sink();
+    assert.equal(await handbackCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa"], stdout: noTemplate, stderr: sink(), verifyReceipts: async () => ({ ok: false, reason: "template_receipt_missing", recovery: "pull the role template" }) }), 1);
+    assert.deepEqual({ refusal: JSON.parse(noTemplate.text).refusal, recovery: JSON.parse(noTemplate.text).recovery }, { refusal: "template_receipt_missing", recovery: "pull the role template" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

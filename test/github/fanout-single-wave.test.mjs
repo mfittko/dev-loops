@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 import { expandDispatchUnits, isPackedUnitName, packDispatchUnits } from "../../scripts/github/_dispatch-units.mjs";
 import { dispatchUnitScope } from "../../scripts/github/_dispatch-units.mjs";
-import { DISPATCH_POINTER_MAX_BYTES } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
 import { buildGateContextPath, mapGateToConfigKey, parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import {
   loadDevLoopConfig,
@@ -492,8 +492,8 @@ describe("no primer or lead-reviewer serialization precedes the first wave", () 
         const [holisticUnit] = holisticUnits;
         assert.ok(holisticUnit.angles.length > 1 && holisticUnit.angles.length <= REVIEWER_UNIT_MAX_ANGLES);
         assert.equal(typeof holisticUnit.group, "string");
-        const instruction = holisticUnit.workOrder.angleInstructions.find((i) => i.angle === "holistic");
-        assert.match(instruction.prompt, /holistic/i);
+        const angleText = filterTemplateSections(await readFile(holisticUnit.workOrder.roleTemplate.path, "utf8"), holisticUnit.workOrder.roleTemplate.keys);
+        assert.match(angleText.split("### Angle: holistic")[1].split("### Angle:")[0], /holistic/i);
         assert.equal(holisticUnit.workOrder.outputRefs.filter((ref) => ref.endsWith("/holistic.json")).length, 1);
         const contextDir = path.join(tmpDir, "tmp", "gate-context", "o-r", "pr-7");
         const files = await readdir(contextDir);

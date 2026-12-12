@@ -67,9 +67,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType } from "./_hook-decisions.mjs";
+import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType, parseRoleTemplatePullLine } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
-import { listCheckouts, parseFixerPullCommand, recordFixerAgentBinding } from "./_fixer-grants.mjs";
+import { listCheckouts, parseFixerPullCommand, parseTemplatePullBinding, recordFixerAgentBinding } from "./_fixer-grants.mjs";
 import {
   commandContainsGhPrMerge,
   extractPrNumberFromGhPrReadyAnywhere,
@@ -95,9 +95,12 @@ const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cw
 // agent_id (see _fixer-grants.mjs); the Write/Edit guard honors only a bound grant. The plain bound
 // template pull `--role fixer <executionIdentity>` records a second, template binding (ADR 2482).
 const isFixer = normalizeAgentType(agentType) === FIXER_AGENT_TYPE;
-const mainRoot = isFixer && isFixerPullAttempt(command) ? listCheckouts(cwd)[0]?.root : null;
-const fixerPull = mainRoot ? parseFixerPullCommand(command, mainRoot) : null;
-if (fixerPull) recordFixerAgentBinding(mainRoot, { agentId: input?.agent_id, ...fixerPull });
+// Any registered role's bound template pull records its agent the same way (row A5); the fixer's context pull records its own.
+const fixerAttempt = isFixer && isFixerPullAttempt(command);
+const checkouts = fixerAttempt || parseRoleTemplatePullLine(command)?.executionIdentity ? listCheckouts(cwd) : [];
+const mainRoot = checkouts[0]?.root ?? null;
+const fixerPull = fixerAttempt ? parseFixerPullCommand(command, mainRoot) : parseTemplatePullBinding(command, checkouts, agentType);
+if (fixerPull) recordFixerAgentBinding(fixerPull.root ?? mainRoot, { agentId: input?.agent_id, ...fixerPull });
 
 // Token deny: the whole command is a body write when its tokens, across all segments and pipes and
 // in any order, hold `gh`, `pr`, `edit|create` and a body flag (`--body*`, or a short cluster with

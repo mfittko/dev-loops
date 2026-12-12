@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { renderPiAgent } from "../../extension/pi-agent-render.mjs";
 import { buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mjs";
 
 const root = new URL("../../", import.meta.url);
 const read = (file) => readFileSync(new URL(file, root), "utf8");
@@ -40,7 +41,8 @@ test("delegated authors in Pi and Claude can open the contract in their own inst
   }
 });
 
-test("a reviewer with a pulled work order receives the emitting package's authoring contract", () => {
-  const prompt = buildAngleNamingSuffix({ angles: ["correctness"] }, "correctness", []);
-  assert.ok(prompt.includes(fileURLToPath(new URL(guide, root))));
+test("a reviewer with a pulled role template receives the authoring contract resolved against the toolchain root of its context; the unit context holds no procedure", () => {
+  assert.ok(TEMPLATE_WORKER_RULES.includes(`GitHub prose contract at \`<toolchainRoot>/${guide}\``));
+  const prompt = buildAngleNamingSuffix({ angles: ["correctness"] }, "correctness");
+  assert.equal(prompt.includes("GitHub prose contract"), false);
 });

@@ -603,7 +603,7 @@
     {
       "id": "GATE-REVIEW-SIBLING-SWEEP",
       "enforcement": "doc",
-      "enforcementNote": "write-gate-context.mjs emits the clause as the Reviewer sibling sweep section of the full prefix and every scoped variant; a test pins the byte-identical text"
+      "enforcementNote": "the review role template inlines the clause; a test pins the inlined rule text"
     },
     {
       "id": "GATE-SELF-HOST-EXPAND-CONTRACT",

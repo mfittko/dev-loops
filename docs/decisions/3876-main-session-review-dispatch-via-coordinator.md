@@ -8,6 +8,8 @@ Amends [0112](0112-gate-coordinator-agent-joins-the-agent-taxonomy.md) for its l
 
 Amended by [3878](3878-review-submit-command-and-author-default.md): the coordinator drafts the opener only at the pending result's openerPath, which a human-authored PR alone carries.
 
+Amended by [2482](2482-every-persona-pulls-one-work-order.md): the main session dispatches the coordinator as the pointer of a fresh coordinator work order, and `--auto` travels in its typed `startup` field.
+
 This record leaves ADR [0116](0116-dev-loop-keeps-pre-pr-and-delta-review-dispatches.md) (amended by ADR [0179](0179-judge-in-standalone-review.md) and ADR [0267](0267-short-dispatch-pointer-and-launcher-fixer-agent-type.md)), ADR [0179](0179-judge-in-standalone-review.md) (amended by ADR [0183](0183-judge-owns-every-disposition-verdict-and-next-action.md) and ADR [0267](0267-short-dispatch-pointer-and-launcher-fixer-agent-type.md)), ADR [0129](0129-claude-code-gate-join-is-wait-for-units.md) (amended by ADR [0292](0292-run-id-from-worktree-run-context-and-join-heartbeat.md)) and ADR [0054](0054-provable-interactivity-review-submit-modes.md) unchanged.
 
 ## Context
