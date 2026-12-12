@@ -201,6 +201,7 @@ prompt/receipt hash plus complete JSON-suffix authentication. Capture leaves the
 `work-orders/<old-execution>.md`, report, receipt and execution index unchanged; the original
 receipt still names the original canonical plan path. An unpulled emission may be archived,
 but the archive creates no receipt or completion authority and never enters pull/grant lookup.
+`preserve` authenticates a plan that pins no role template (a plan from a toolchain before ADR 2482) by its context receipt alone; a plan that pins a template keeps every template check. A receipt that fails authentication refuses `original_receipt_invalid` with an `operator:` recovery that names the execution identity, the canonical plan and the archive path.
 
 Acquire the exclusive `<canonical-plan-dir>/.fixer-emission.lock` before reading the active
 plan; hold it through capture, source/decision and file/directory identity rechecks, atomic

@@ -18,7 +18,7 @@ import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/gith
 import { decideFixerWriteGuard } from "../../.claude/hooks/_hook-decisions.mjs";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { classifyValidationCommand } from "@dev-loops/core/loop/validation-classify";
-import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, materializationHash, pullReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 // What the bound template pull prints for a context: the stored template without the keyed sections the context does not name.
 const templateOf = async (workOrder) => filterTemplateSections(await readFile(workOrder.roleTemplate.path, "utf8"), workOrder.roleTemplate.keys);
 const POLICY_HOOK_DENIAL_SPLIT = "A denial whose text ends with the `policy-hook:` marker line means run the named compliant form once and report it; a second denial stops (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`).";
@@ -2821,5 +2821,77 @@ test("a reclaiming emission whose lock is replaced before publication refuses an
       return { headRefName: "issue-1", headRefOid: head };
     } }), /emission lock ownership changed/);
     assert.deepEqual(await readFile(old.planPath), bytes);
+  });
+});
+
+// Rewrites a pulled plan as a toolchain before ADR 2482 emitted it: no roleTemplate, no templateDigest, no template receipt.
+async function makePreS1(old, root, receiptOver = {}) {
+  const plan = JSON.parse(await readFile(old.planPath));
+  const { roleTemplate: _pin, ...workOrder } = plan.workOrder;
+  const suffix = (order) => Buffer.from(`## Work order\n\n\`\`\`json\n${JSON.stringify(order, null, 2)}\n\`\`\`\n`);
+  const oldPrompt = await readFile(old.promptPath);
+  const prompt = Buffer.concat([oldPrompt.subarray(0, oldPrompt.length - suffix(plan.workOrder).length), suffix(workOrder)]);
+  await writeFile(old.promptPath, prompt);
+  await writeFile(old.planPath, JSON.stringify({ ...plan, workOrder, workOrderDigest: workOrderDigest(workOrder), materializationHash: materializationHash(prompt) }));
+  const tmp = path.join(root, "tmp");
+  const receiptPath = pullReceiptPath(tmp, old.workOrderRef);
+  const { templateDigest: _digest, ...receipt } = JSON.parse(await readFile(receiptPath));
+  await writeFile(receiptPath, JSON.stringify({ ...receipt, workOrderDigest: workOrderDigest(workOrder), materializationHash: materializationHash(prompt), ...receiptOver }));
+  await rm(templateReceiptPath(tmp, old.workOrderRef), { force: true });
+  return readFile(old.planPath);
+}
+
+test("issue 3981: a full emission supersedes a pulled plan that pins no role template and archives its bytes", async () => {
+  await withFixture(async ({ root, emit }) => {
+    const old = await emit({ phase: "full" });
+    assert.equal((await pullLocal(old, root)).status, 0);
+    const bytes = await makePreS1(old, root);
+    const archive = path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json");
+    const next = await emit({ phase: "full" });
+    assert.deepEqual(await readFile(archive), bytes);
+    assert.notEqual(next.executionIdentity, old.executionIdentity);
+    assert.notEqual(next.workOrder.roleTemplate, undefined, "the replacing plan pins its template again");
+  });
+});
+
+test("issue 3981: a pin-less plan whose receipt carries a wrong digest still refuses digest_mismatch", async () => {
+  await withFixture(async ({ root, emit }) => {
+    const old = await emit({ phase: "full" });
+    assert.equal((await pullLocal(old, root)).status, 0);
+    const bytes = await makePreS1(old, root, { workOrderDigest: `sha256:${"0".repeat(64)}` });
+    await assert.rejects(emit({ phase: "full" }), /original pull receipt failed: digest_mismatch/);
+    assert.deepEqual(await readFile(old.planPath), bytes);
+  });
+});
+
+test("issue 3981: a plan that pins a role template still needs its template receipt in preserve", async () => {
+  await withFixture(async ({ root, emit }) => {
+    const old = await emit({ phase: "full" });
+    assert.equal((await pullLocal(old, root)).status, 0);
+    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef));
+    const bytes = await readFile(old.planPath);
+    await assert.rejects(emit({ phase: "full" }), /original pull receipt failed: template_receipt_missing/);
+    assert.deepEqual(await readFile(old.planPath), bytes);
+  });
+});
+
+test("issue 3981: a refused original receipt names the operator recovery, and following it unblocks the emission", async () => {
+  await withFixture(async ({ root, wt, head, files, emit }) => {
+    const old = await emit({ phase: "full" });
+    assert.equal((await pullLocal(old, root)).status, 0);
+    await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef));
+    const bytes = await readFile(old.planPath);
+    const archive = path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json");
+    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--tmp-root", path.join(root, "tmp")], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
+    const body = JSON.parse(stdout);
+    assert.equal(code, 1);
+    assert.equal(body.refusal, "original_receipt_invalid");
+    assert.match(body.error, /^fixer emission evidence: original pull receipt failed: template_receipt_missing$/);
+    assert.match(body.recovery, /^operator: /);
+    for (const named of [old.executionIdentity, old.planPath, archive]) assert.ok(body.recovery.includes(named), `${named} is named`);
+    await mkdir(path.dirname(archive), { recursive: true });
+    await rename(old.planPath, archive);
+    assert.deepEqual(await readFile(archive), bytes);
+    assert.notEqual((await emit({ phase: "full" })).executionIdentity, old.executionIdentity);
   });
 });

@@ -19,7 +19,7 @@ export const promptEndsWithWorkOrder = (prompt, order) => {
 };
 
 // Historical prose is authenticated by its actual pull, never by the current renderer.
-export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot, emissionTmpRoot = receiptTmpRoot, requireReceipt = false, read = readFile }) {
+export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot, emissionTmpRoot = receiptTmpRoot, requireReceipt = false, requireTemplate = true, read = readFile }) {
   const order = plan.workOrder;
   const { executionIdentity, workOrderRef, workOrderDigest: digest } = plan;
   if (!/^f\d+-[a-f0-9]{8}$/.test(executionIdentity ?? "") || order?.role !== "fixer"
@@ -31,8 +31,14 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
   if (!promptEndsWithWorkOrder(prompt, order)) refuse("historical complete Work order JSON suffix differs");
   const receiptBytes = await read(pullReceiptPath(receiptTmpRoot, workOrderRef)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
   if (!receiptBytes && !requireReceipt) return order;
-  const pulled = await verifyPullReceipt({ receiptTmpRoot, role: "fixer", workOrderRef, workOrderDigest: digest, executionIdentity });
-  if (!pulled.ok) refuse(`original pull receipt failed: ${pulled.reason}`);
+  const pulled = await verifyPullReceipt({ receiptTmpRoot, role: "fixer", workOrderRef, workOrderDigest: digest, executionIdentity, requireTemplate });
+  if (!pulled.ok) {
+    const archive = path.join(path.dirname(canonical), executionIdentity, "original-fixer-emit-plan.json");
+    throw Object.assign(new Error(`fixer emission evidence: original pull receipt failed: ${pulled.reason}`), {
+      refusal: "original_receipt_invalid",
+      recovery: `operator: confirm that fixer execution ${executionIdentity} no longer runs, move ${canonical} to ${archive} and re-run the emit command`,
+    });
+  }
   const subject = pulled.receipt.subject;
   if (subject?.repo !== order.target.repo || subject.pr !== order.target.pr || subject.headSha !== order.headSha
     || subject.branch !== order.mutationAuthority?.branch || subject.phase !== order.phase
@@ -149,7 +155,7 @@ export async function beginFixerEmission(dir, { executionIdentity, reclaimStaleL
       const report = path.join(dir, plan.executionIdentity, "fixer-disposition.json");
       if (plan.promptPath !== path.join(dir, "work-orders", `${plan.executionIdentity}.md`)
         || plan.workOrder?.outputRefs?.length !== 1 || plan.workOrder.outputRefs[0] !== report) refuse("original evidence paths are not execution-derived");
-      await authenticateOriginalPlan({ plan, canonical, emissionTmpRoot, receiptTmpRoot, read: async (file) => {
+      await authenticateOriginalPlan({ plan, canonical, emissionTmpRoot, receiptTmpRoot, requireTemplate: plan.workOrder.roleTemplate !== undefined, read: async (file) => {
         const bytes = await read(file);
         if (!bytes) throw Object.assign(new Error(`missing ${file}`), { code: "ENOENT" });
         return bytes;
