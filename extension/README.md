@@ -264,6 +264,7 @@ workflow:
 - `asyncStartMode`: `required` (shipped) or `allowed`. It sets whether the async start contract is required or merely allowed
 - `requireDraftFirst`: shipped `true`. Draft-first PR creation is required workflow policy
 - `devModeDefault` — declares that local implementation should default to formal dev mode; this is config-only for now and establishes source-of-truth config plus docs for future runtime consumers
+- `labelAllowlist` — the labels that agent-run wrappers may add or create; the shipped list is in [`packages/core/src/config/extension-defaults.yaml`](../packages/core/src/config/extension-defaults.yaml) (ADR 3796).
 - `baseBranch` — repo-level base/integration branch override (bare name, e.g. `main` or `spike/shakapacker-to-vite`). When set, a full dev-loop (worktree creation, PR targeting, issue-less scope measurement) operates against it instead of the auto-detected default branch — the knob a phased migration (or any work that must stack on one long-lived integration branch and never touch `main`) needs. Unset (the default) keeps auto-detecting `origin/HEAD`, else `main`/`master`. Resolved by `resolveBaseBranch(config, { cwd })` from `@dev-loops/core/config`; `scripts/loop/ensure-worktree.mjs` and `scripts/github/create-pr.mjs` stay config-agnostic — the resolved base is injected as an explicit `--base` by the resolver's `nextAction` hint and the `local-implementation` SKILL's PR-create step.
 
 ### Config precedence
