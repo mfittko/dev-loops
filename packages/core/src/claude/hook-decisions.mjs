@@ -675,7 +675,8 @@ const inAllowedPaths = (rel, allowedPaths) => Array.isArray(allowedPaths) && all
  *
  * `targetPath` is the hook's realpath-normalized absolute target. `checkouts` are the repo's
  * listed checkouts `[{ root, branch }]` (realpath-normalized roots, bare branch names), main
- * checkout first. `grants` are `[{ branch, allowedPaths, outputRef }]` for current fixer pulls.
+ * checkout first. `grants` are `[{ branch, allowedPaths, outputRef }]` for current fixer pulls; a stale pull keeps
+ * its outputRef with empty `allowedPaths` (ADR 3961). `dropped` are `[{ executionIdentity, reason }]`, appended to every deny.
  * `symlinked` is true when the literal target crosses a dangling symlink or one that resolves
  * into a checkout. A missing or relative target, a symlinked target or an empty checkout list
  * denies fail-closed. Every non-fixer agent is allowed here (the other boundaries apply).
@@ -688,14 +689,17 @@ const inAllowedPaths = (rel, allowedPaths) => Array.isArray(allowedPaths) && all
  * @param {{ branch: string, allowedPaths: string[], outputRef: string }[]} [params.grants] - Current pull grants.
  * @returns {HookDecision}
  */
-export function decideFixerWriteGuard({ agentType = null, targetPath = null, symlinked = false, checkouts = [], grants = [] }) {
+export function decideFixerWriteGuard({ agentType = null, targetPath = null, symlinked = false, checkouts = [], grants = [], dropped = [] }) {
   if (normalizeAgentType(agentType) !== FIXER_AGENT_TYPE) return ALLOW;
+  // ADR 3961: every deny names why a bound receipt granted less than a full grant.
+  const droppedText = dropped.length === 0 ? ""
+    : ` Dropped grants: ${dropped.map((d) => `${d.executionIdentity ?? "(no execution identity)"}: ${d.reason}`).join("; ")}.`;
   const deny = (why, denyId = "FIXER_MUTATION_BOUNDARY") => ({
     decision: "deny",
     reason: withHookMarker(denyId,
       `Fixer mutation boundary (agents/fixer.agent.md, ADR 0107): refusing to write ${JSON.stringify(targetPath)}: ${why}. ` +
       "Run the dispatched `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line first. " +
-      "A fixer writes only its work order's outputRef and files under mutationAuthority.allowedPaths in a checkout of mutationAuthority.branch."),
+      `A fixer writes only its work order's outputRef and files under mutationAuthority.allowedPaths in a checkout of mutationAuthority.branch.${droppedText}`),
   });
   if (typeof targetPath !== "string" || !targetPath.startsWith("/")) return deny("the target path is missing or relative");
   if (symlinked) return deny("the target crosses a symlink");

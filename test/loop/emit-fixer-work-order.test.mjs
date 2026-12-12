@@ -1354,7 +1354,9 @@ test("F3: a threads-sourced work order pulls, and a rewritten threads file is st
     assert.equal(hook(wt, target), "allow");
     await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [] }));
     assert.equal(refusal(pull(unit, wt)), "stale_dispatch");
-    assert.equal(hook(wt, target), "deny", "a changed threads file grants nothing");
+    assert.equal(hook(wt, target), "deny", "a changed threads file grants no repository path");
+    assert.match(denyReason(wt, target), new RegExp(`${unit.executionIdentity}: required_read_changed \\(read kind [\\w-]+\\); only the outputRef stays writable`));
+    assert.equal(hook(wt, unit.workOrder.outputRefs[0]), "allow", "a stale pull keeps its outputRef");
   });
 });
 
@@ -1522,11 +1524,13 @@ for (const scenario of ["main", "linked"]) test(`review baseline pull and receip
 // F5 — the write hook binds fixer mutation to a current pull's authority
 // ---------------------------------------------------------------------------
 
-const hook = (cwd, file, agentId = AGENT, env = gitFreeEnv()) => {
+const hookOutput = (cwd, file, agentId = AGENT, env = gitFreeEnv()) => {
   const result = spawnSync("node", [HOOK], { input: JSON.stringify({ tool_name: "Write", tool_input: { file_path: file }, cwd, agent_type: "fixer", ...(agentId ? { agent_id: agentId } : {}) }), encoding: "utf8", env });
   assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput.permissionDecision : "allow";
+  return result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput : { permissionDecision: "allow", permissionDecisionReason: "" };
 };
+const hook = (...args) => hookOutput(...args).permissionDecision;
+const denyReason = (...args) => hookOutput(...args).permissionDecisionReason;
 
 test("F5: the write hook denies without a pull, with a foreign or superseded receipt and outside authority", async () => {
   await withFixture(async ({ root, wt, emit }) => {
@@ -1545,6 +1549,8 @@ test("F5: the write hook denies without a pull, with a foreign or superseded rec
     assert.equal(hook(wt, path.join(root, "tmp", "work-order-receipts", "forged.json")), "deny");
     await emit({ gate: "pre_approval_gate" });
     assert.equal(hook(wt, target), "deny", "a superseded receipt grants nothing");
+    assert.equal(hook(wt, unit.workOrder.outputRefs[0]), "deny", "a superseded plan keeps no outputRef");
+    assert.match(denyReason(wt, unit.workOrder.outputRefs[0]), new RegExp(`${unit.executionIdentity}: plan_superseded`));
   });
 });
 
@@ -1620,12 +1626,24 @@ test("F5: a pulled grant goes stale with the pull's own predicate; an edited out
     // The hook's own required-read check (not locateFixerUnit): an act list rewritten after the pull revokes the grant.
     const pinnedAct = unit.workOrder.requiredReads.find((r) => r.kind === "act-list").path;
     const actList = await readFile(pinnedAct);
+    const output = unit.workOrder.outputRefs[0];
+    // A stale pull grants no repository path, keeps its outputRef and refuses every other main tmp/ path; the deny names the cause.
+    const assertOutputOnly = (reasonRe, why) => {
+      assert.equal(hook(wt, target), "deny", why);
+      assert.match(denyReason(wt, target), reasonRe);
+      assert.match(denyReason(wt, target), /only the outputRef stays writable/);
+      assert.equal(hook(wt, output), "allow", `${why}: the outputRef stays writable`);
+      for (const other of [path.join(path.dirname(output), "other.json"), unit.planPath, pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef)]) {
+        assert.equal(hook(wt, other), "deny", `${why}: ${other} stays refused`);
+      }
+    };
     await writeFile(pinnedAct, JSON.stringify([{ ...ACT[0], line: 9 }]));
-    assert.equal(hook(wt, target), "deny", "a changed required read grants nothing");
+    assertOutputOnly(/required_read_changed \(read kind act-list\)/, "a changed required read");
     await rm(pinnedAct);
-    assert.equal(hook(wt, target), "deny", "a vanished required read grants nothing");
+    assertOutputOnly(/required_read_changed \(read kind act-list\)/, "a vanished required read");
     await writeFile(pinnedAct, actList);
     assert.equal(hook(wt, target), "allow");
+    assert.doesNotMatch(denyReason(wt, path.join(root, "tmp", "other.json")), /Dropped grants/, "a restored read leaves no dropped entry");
 
     const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
     const forged = path.join(root, "tmp", "gate-findings", "forged.json");
@@ -1637,19 +1655,19 @@ test("F5: a pulled grant goes stale with the pull's own predicate; an edited out
     const retired = path.join(root, "tmp", "retired-gate-rounds", head, "r1");
     await mkdir(retired, { recursive: true });
     await writeFile(path.join(retired, "retirement.json"), JSON.stringify({ gate: "draft_gate", retiredAt: new Date(clock).toISOString() }));
-    assert.equal(hook(wt, target), "deny", "a retired gate round grants nothing");
+    assertOutputOnly(/round_retired/, "a retired gate round");
     await rm(path.join(root, "tmp", "retired-gate-rounds"), { recursive: true });
     assert.equal(hook(wt, target), "allow");
     // retire-gate-round.mjs defaults to the cwd-relative tmp/, so a retirement run from the worktree lands there.
     const wtRetired = path.join(wt, "tmp", "retired-gate-rounds", head, "r1");
     await mkdir(wtRetired, { recursive: true });
     await writeFile(path.join(wtRetired, "retirement.json"), JSON.stringify({ gate: "draft_gate", retiredAt: new Date(clock).toISOString() }));
-    assert.equal(hook(wt, target), "deny", "a retirement under the linked worktree's tmp/ grants nothing");
+    assertOutputOnly(/round_retired/, "a retirement under the linked worktree's tmp/");
     await rm(path.join(wt, "tmp", "retired-gate-rounds"), { recursive: true });
     assert.equal(hook(wt, target), "allow");
 
     git(wt, "reset", "-q", "--hard", "HEAD~1");
-    assert.equal(hook(wt, target), "deny", "a branch that no longer contains the head grants nothing");
+    assertOutputOnly(/branch_lost_head/, "a branch that no longer contains the head");
   });
 });
 
@@ -1668,9 +1686,12 @@ test("F5: a grant binds to the agent_id that ran the pull; a replacement re-pull
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, "x\n");
     assert.equal(hook(wt, target), "allow");
+    const output = unit.workOrder.outputRefs[0];
     for (const agentId of ["agent-b", null]) {
       assert.equal(hook(wt, target, agentId), "deny", `${agentId} never pulled`);
     }
+    assert.equal(hook(wt, output, "agent-b"), "deny", "an agent that never pulled gets no outputRef");
+    assert.match(denyReason(wt, output, "agent-b"), /not_bound \(no exact pull line was run by this agent, or a replacement pull of the same unit took the binding over\)/);
     // A pull line with an execution that has no index entry binds nothing and takes nothing over.
     assert.equal(pull(unit, wt, { agentId: "agent-b", execution: "f1-0000dead" }).status, 1);
     assert.equal(hook(wt, target, "agent-b"), "deny", "a refused pull binds nothing");
@@ -1678,6 +1699,9 @@ test("F5: a grant binds to the agent_id that ran the pull; a replacement re-pull
     assert.equal(pull(unit, wt, { agentId: "agent-b" }).status, 0);
     assert.equal(hook(wt, target, "agent-b"), "allow");
     assert.equal(hook(wt, target), "deny", "the replaced agent lost the grant");
+    assert.equal(hook(wt, output), "deny", "the replaced agent lost the outputRef");
+    assert.match(denyReason(wt, output), /not_bound/);
+    assert.equal(hook(wt, output, "agent-b"), "allow", "the replacement takes the outputRef over");
     // A replacement pull that the integrity check refuses binds its marker first, yet cannot ride the old receipt.
     const text = await readFile(unit.promptPath, "utf8");
     await writeFile(unit.promptPath, `${text}tampered\n`);
@@ -1687,6 +1711,8 @@ test("F5: a grant binds to the agent_id that ran the pull; a replacement re-pull
     assert.equal(hook(wt, target, "agent-c"), "deny", "a refused pull obtains no grant from an older receipt");
     await rm(unit.promptPath);
     assert.equal(hook(wt, target, "agent-c"), "deny", "a missing materialization grants nothing");
+    assert.equal(hook(wt, output, "agent-c"), "deny", "a missing materialization grants no outputRef");
+    assert.match(denyReason(wt, output, "agent-c"), new RegExp(`${unit.executionIdentity}: materialization_changed`));
     await writeFile(unit.promptPath, text);
     assert.equal(hook(wt, target, "agent-c"), "allow", "the restored materialization matches the receipt again");
   });
@@ -1713,6 +1739,30 @@ test("F5: a plan edited in place grants nothing", async () => {
     plan.workOrder.mutationAuthority.allowedPaths = ["src"];
     await writeFile(unit.planPath, JSON.stringify(plan));
     assert.equal(hook(wt, path.join(wt, "src", "a.mjs")), "deny", "the edited plan no longer reproduces its workOrderDigest");
+    assert.equal(hook(wt, unit.workOrder.outputRefs[0]), "deny", "the edited plan keeps no outputRef");
+    assert.match(denyReason(wt, unit.workOrder.outputRefs[0]), new RegExp(`${unit.executionIdentity}: plan_digest_mismatch`));
+  });
+});
+
+test("F5: the deny names plan_not_canonical and receipt_unreadable for a bound receipt", async () => {
+  await withFixture(async ({ root, wt, emit }) => {
+    const unit = await emit();
+    assert.equal(pull(unit, wt).status, 0);
+    const receiptFile = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef);
+    const receipt = JSON.parse(await readFile(receiptFile, "utf8"));
+    const output = unit.workOrder.outputRefs[0];
+    const keyed = path.join(path.dirname(unit.planPath), "keyed-plan.json");
+    await writeFile(keyed, await readFile(unit.planPath));
+    await writeFile(receiptFile, JSON.stringify({ ...receipt, subject: { ...receipt.subject, planPath: keyed } }));
+    assert.equal(hook(wt, output), "deny");
+    assert.match(denyReason(wt, output), new RegExp(`${unit.executionIdentity}: plan_not_canonical`));
+    const plan = await readFile(unit.planPath, "utf8");
+    await writeFile(receiptFile, JSON.stringify(receipt));
+    await writeFile(unit.planPath, "not json");
+    assert.equal(hook(wt, output), "deny");
+    assert.match(denyReason(wt, output), new RegExp(`${unit.executionIdentity}: receipt_unreadable`));
+    await writeFile(unit.planPath, plan);
+    assert.equal(hook(wt, output), "allow");
   });
 });
 

@@ -1651,6 +1651,19 @@ test("decideFixerWriteGuard no-grant deny names the emitter and its three source
   assert.doesNotMatch(fixer(`${FX_WT}/test/b.test.mjs`).reason, /emit-fixer-work-order/);
 });
 
+test("decideFixerWriteGuard appends the dropped entries to every deny and nothing for an empty list (ADR 3961)", () => {
+  const dropped = [{ executionIdentity: "f1-0000abcd", reason: "round_retired; only the outputRef stays writable" }, { executionIdentity: null, reason: "not_bound" }];
+  const sentence = "Dropped grants: f1-0000abcd: round_retired; only the outputRef stays writable; (no execution identity): not_bound.";
+  for (const [target, over] of [[`${FX_MAIN}/tmp/x.json`, {}], [`${FX_WT}/src/x.mjs`, { grants: [] }], [`${FX_WT}/test/b.test.mjs`, {}]]) {
+    const d = fixer(target, { ...over, dropped });
+    assert.equal(d.decision, "deny", target);
+    assert.ok(d.reason.includes(sentence), target);
+    assert.doesNotMatch(fixer(target, over).reason, /Dropped grants/, target);
+  }
+  assert.match(fixer(`${FX_WT}/src/x.mjs`, { grants: [], dropped }).reason, /FIXER_NO_GRANT/);
+  assert.match(fixer(`${FX_MAIN}/tmp/x.json`, { dropped }).reason, /FIXER_MUTATION_BOUNDARY/);
+});
+
 test("decideFixerWriteGuard never widens authority: other path, branch, checkout or evidence roots stay denied", () => {
   assert.equal(fixer(`${FX_WT}/test/b.test.mjs`).decision, "deny");
   assert.equal(fixer(`${FX_WT}/srcx/y.mjs`).decision, "deny");

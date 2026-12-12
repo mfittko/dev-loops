@@ -145,7 +145,9 @@ test("loadFixerGrants grants a pinned order only after the same agent's template
     await mkdir(path.join(receiptsDir, "templates"), { recursive: true });
     await writeFile(path.join(receiptsDir, "receipt.json"), JSON.stringify({ ...entry, role: "fixer", materializationHash: `sha256:${createHash("sha256").update(text).digest("hex")}`, subject: { planPath } }));
     recordFixerAgentBinding(root, { agentId: "agent-a", ...entry });
-    assert.deepEqual(loadFixerGrants(root, "agent-a", [root]), [], "the context pull alone grants nothing for a pinned order");
+    const dropped = [];
+    assert.deepEqual(loadFixerGrants(root, "agent-a", [root], dropped), [], "the context pull alone grants nothing for a pinned order");
+    assert.deepEqual(dropped, [{ executionIdentity: ID, reason: "template_pull_missing" }]);
     recordFixerAgentBinding(root, { agentId: "agent-a", ...entry, template: true });
     await writeFile(path.join(receiptsDir, "templates", "receipt.json"), JSON.stringify({ ...entry, role: "fixer", templateDigest: pin.digest }));
     const grants = loadFixerGrants(root, "agent-a", [root]);
