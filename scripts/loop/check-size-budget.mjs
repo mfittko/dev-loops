@@ -83,7 +83,6 @@ Output (stdout, JSON):
     "ambiguous": false,
     "fullDiffMissing": false,
     "configErrorCount": 0,
-    "waiver": { "requested": false, "approvedBy": null, "t1Valid": false, "defaultValid": false },
     "reasons": []
   }
 
@@ -421,8 +420,6 @@ export function computeSizeBudget({
     ambiguous: diffAnalysis.ambiguous,
     fullDiffMissing: diffAnalysis.fullDiffMissing,
     configErrorCount,
-    // Kept false until the verdict poster stops reading it (slice C).
-    waiver: { requested: false, approvedBy: null, t1Valid: false, defaultValid: false },
     reasons,
   };
 }

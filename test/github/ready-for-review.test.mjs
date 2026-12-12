@@ -11,7 +11,7 @@ import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, repeatedLinesCon
 // OTHER readyForReview() logic (board sync, etc.) via direct function calls,
 // so they don't need a real git fixture just to clear the size-budget check.
 function passingSizeBudget() {
-  return { ok: true, outcome: "pass", wholeLogicLoc: 0, t1SliceLoc: 0, reasons: [], waiver: { requested: false, approvedBy: null, t1Valid: false, defaultValid: false } };
+  return { ok: true, outcome: "pass", wholeLogicLoc: 0, t1SliceLoc: 0, reasons: [] };
 }
 
 function passingAdrTripwire() {

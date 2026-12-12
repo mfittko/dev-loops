@@ -8,6 +8,8 @@ Amended by [3962](./3962-loop-comment-marker.md): slice B1, the loop comment mar
 
 Amended by [3966](./3966-pre-pr-record-takes-no-self-check-file.md): slice B2, the removal of the developer self-check record.
 
+Amended by [3969](./3969-verdict-poster-derives-size-evidence.md): slice C, the single derived size-evidence carrier and the removal of the `waiver` output object.
+
 Amends [ADR 0154](./0154-pr-create-refuses-oversize-before-creation.md), [ADR 0293](./0293-spike-pr-skips-the-pre-creation-size-refusal.md), [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md), [ADR 0263](./0263-runtime-pin-size-accounting.md) and [ADR 0212](./0212-lightweight-startup-uses-shared-light-mode-cap.md). Every other decision of these records stays in force. Removing the waiver flags follows ADR 0015 (no bypass flags on helper CLIs).
 
 ## Context
