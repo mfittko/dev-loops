@@ -58,10 +58,10 @@ export function itemsByContentResponse(items) {
   return { data: { node: { items: { nodes: items, pageInfo: { hasNextPage: false, endCursor: null } } } } };
 }
 
-// Place a listing-shaped item node on a project, as the single-item lookups
-// return it (project id + isArchived next to id/fieldValues/content).
-function onProject(node, projectId) {
-  return { isArchived: false, project: { id: projectId }, ...node };
+// Project the named Status from a listing fixture, regardless of field order.
+function onProject({ fieldValues, ...node }, projectId) {
+  const status = fieldValues?.nodes.find((value) => value.field.name === "Status");
+  return { isArchived: false, project: { id: projectId }, fieldValueByName: status ? { name: status.name } : null, ...node };
 }
 
 // The issue-side lookup envelope: `issueOrPullRequest(n).projectItems`.

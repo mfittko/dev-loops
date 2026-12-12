@@ -361,8 +361,9 @@ describe("add-queue-item", () => {
       assert.equal("requestedColumn" in result.item, false);
     });
 
-    it("finds an already-present item through its own projectItems, at any board position, and does not move it", async () => {
-      const existingItem = makeItemNode("PVTI_deep", makeContent("Issue", 10), "Done");
+    it("preserves On hold after 20 other fields through the item's own projectItems", async () => {
+      const existingItem = makeItemNode("PVTI_deep", makeContent("Issue", 10), "On hold");
+      existingItem.fieldValues.nodes.unshift(...Array(20).fill({ field: { name: "Other" } }));
       const calls = [];
       const mocked = mockRunChild([
         { payload: userPayload() },
@@ -376,12 +377,28 @@ describe("add-queue-item", () => {
         { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
       );
       assert.equal(result.item.itemId, "PVTI_deep");
+      assert.equal(result.item.status, "On hold");
+      assert.match(calls[3], /fieldValueByName\(name:\s*"Status"\)/);
       assert.equal(result.item.alreadyPresent, true);
       assert.equal(result.item.moved, false);
       assert.equal(calls.length, 4);
       assert.ok(calls[3].includes("projectItems(first:100"), "the lookup reads the item's own projectItems");
       assert.ok(!calls.some((c) => c.includes("addProjectV2ItemById") || c.includes("updateProjectV2ItemFieldValue")));
     });
+
+    for (const value of [undefined, {}, null]) {
+      it(`does not write when the Status lookup is inconclusive (${JSON.stringify(value)})`, async () => {
+        const payload = issueSideItemsResponse([{ id: "PVTI_1", fieldValueByName: value }]);
+        if (value === null) payload.errors = [{ type: "FORBIDDEN", message: "Status unavailable" }];
+        const mocked = mockRunChild([
+          { payload: userPayload() },
+          { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+          { payload: getFieldsResponse([STATUS_FIELD]) },
+          { payload },
+        ]);
+        await assert.rejects(() => main({ repo: "mfittko/dev-loops", project: "1", item: 10 }, { env: {}, runChild: mocked }), /Status lookup failed/);
+      });
+    }
 
     it("adds the item when its projectItems hold no entry on this board", async () => {
       const elsewhere = makeItemNode("PVTI_elsewhere", makeContent("Issue", 10), "Backlog");

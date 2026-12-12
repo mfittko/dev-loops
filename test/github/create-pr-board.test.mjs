@@ -148,7 +148,7 @@ test("enqueueIssuelessLightweightPr: idempotent — an already-present item is n
     await writeDevloopsProjectNumber(tempDir, 7);
     const existing = {
       id: "PVTI_existing",
-      fieldValues: { nodes: [{ field: { id: "PVTSSF_status", name: "Status" }, name: "In Progress" }] },
+      fieldValueByName: { name: "In Progress" },
       content: { __typename: "PullRequest", number: 42, repository: { nameWithOwner: "owner/repo" } },
     };
     const responses = [

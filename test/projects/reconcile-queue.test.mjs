@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { main, gatherLiveFacts } from "../../scripts/projects/reconcile-queue.mjs";
+import { boardRunChild, itemNodeResponse } from "./_fixtures.mjs";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";
 
@@ -116,6 +117,35 @@ describe("reconcile-queue main (#1069)", () => {
       assert.equal(again.moved, 0);
     }
   });
+
+  for (const status of ["On hold", undefined, null]) {
+    it(`re-reads Status by name after 20 other fields before parking (${status})`, async () => {
+      const itemId = "PVTI_1";
+      const nodes = Array(20).fill({ field: { name: "Other" } });
+      if (status) nodes.push({ field: { name: "Status" }, name: status });
+      const payload = itemNodeResponse({ id: itemId, fieldValues: { nodes }, content: { repository: { nameWithOwner: "o/r" } } });
+      if (status === undefined) payload.errors = [{ type: "NOT_FOUND", message: "Status unavailable" }];
+      const discover = boardRunChild({ board: new Map() });
+      const moves = [];
+      let lookup;
+      const result = await main({ repo: "o/r", project: "7" }, {
+        env: {},
+        listItems: async () => ({ items: [{ itemId, issueNumber: 1, prNumber: null, status: null }] }),
+        gatherFacts: async () => new Map([[itemId, UNTOUCHED]]),
+        runChild: async (cmd, args) => {
+          const query = args.find((arg) => arg.startsWith("query="));
+          if (!query.includes("... on ProjectV2Item {")) return discover(cmd, args);
+          lookup = query;
+          return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
+        },
+        moveItem: async (args) => { moves.push(args.toColumn); },
+      });
+      assert.match(lookup, /fieldValueByName\(name:\s*"Status"\)/);
+      assert.deepEqual(moves, status === null ? ["Backlog"] : []);
+      if (status === undefined) assert.match(result.reconciled[0].error, /Status lookup failed/);
+      if (status) assert.equal(result.unchanged, 1);
+    });
+  }
 
   it("a no-Status card whose re-read shows a Status is not moved; a failed re-read is a fact gap", async () => {
     const items = [{ itemId: "I_open", issueNumber: 1, prNumber: null, status: null }];
@@ -346,7 +376,7 @@ describe("reconcile-queue main (#1069)", () => {
             id: hyphenId,
             isArchived: false,
             project: { id: "PVT_proj1" },
-            fieldValues: { nodes: [{ field: { id: "PVTSSF_status", name: "Status" }, name: "Backlog" }] },
+            fieldValueByName: { name: "Backlog" },
             content: { __typename: "Issue", number: 1196, repository: { nameWithOwner: "o/r" } },
           },
         },

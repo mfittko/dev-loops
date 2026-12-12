@@ -223,8 +223,7 @@ function itemNodeResponse(node) {
   return { data: { node: { isArchived: false, project: { id: EXISTING_PROJECT.id }, ...node } } };
 }
 function makeItemNode(itemId, content, status) {
-  const fieldValues = status != null ? { nodes: [{ field: { id: "PVTSSF_status", name: "Status" }, name: status }] } : { nodes: [] };
-  return { id: itemId, fieldValues, content };
+  return { id: itemId, fieldValueByName: { name: status }, content };
 }
 function makeContent(number, repo = "acme/widgets") {
   return { __typename: "Issue", number, repository: { nameWithOwner: repo } };

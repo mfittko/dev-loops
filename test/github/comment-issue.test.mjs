@@ -199,13 +199,14 @@ test("runCli: --jq extracts the comment URL", async () => {
 const GRILL_CLEAN_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n";
 const GRILL_CLEAN_RESULTS = `${GRILL_HEADING}\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected`;
 
-async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false }) {
+async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove }) {
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-board-"));
   try {
     if (withBoard) await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
     const calls = [];
     const reordered = [];
     const inner = boardRunChild({ board, failOn, repo: "o/n" });
+    let lookups = 0;
     const run = async (cmd, args, env) => {
       calls.push(args);
       const query = args.find((arg) => arg.startsWith("query=")) ?? "";
@@ -221,6 +222,7 @@ async function postGrillResults({ labels = ["prio:1"], pr = false, board = new M
         if (failReorder) return { code: 1, stdout: "", stderr: "gh: simulated reorder failure" };
         return { code: 0, stdout: JSON.stringify({ data: { updateProjectV2ItemPosition: { clientMutationId: null } } }), stderr: "" };
       }
+      if (query.includes("projectItems(") && ++lookups === 2) beforeMove?.(board);
       return inner(cmd, args, env);
     };
     const stdout = captureStream();
@@ -245,6 +247,16 @@ test("runCli: a grill-clean prio:0 issue moves from Backlog to Next Up and to th
   assert.equal(r.board.get(7), "Next Up");
   assert.equal(r.reordered.length, 1);
 });
+
+for (const column of ["In Progress", "Done", "On hold", "Next Up"]) {
+  test(`runCli: a card that leaves Backlog for ${column} before promotion is neither moved nor reordered`, async () => {
+    const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Backlog"]]), beforeMove: (board) => board.set(7, column) });
+    assert.equal(r.board.get(7), column);
+    assert.equal(r.calls.some((args) => args.join(" ").includes("updateProjectV2ItemFieldValue")), false);
+    assert.equal(r.reordered.length, 0);
+    assert.equal(r.stderr, "");
+  });
+}
 
 test("runCli: a prio:0 card already in Next Up goes to the top", async () => {
   const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Next Up"]]) });

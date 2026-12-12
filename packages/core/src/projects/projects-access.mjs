@@ -240,12 +240,10 @@ export function classifyQueueExitCode(err) {
 // ── Status extraction ──────────────────────────────────────────────────────
 
 /**
- * Extract an item's current `Status` single-select option name from its
- * `fieldValues`, or null when the item has no Status value. Preserves the
- * exact matching used by every caller: the first field value whose owning
- * single-select field is named "Status".
+ * Read the named Status on a resolved item or scan a board listing's field values.
  */
 export function extractStatus(node) {
+  if (node?.fieldValueByName !== undefined) return node.fieldValueByName?.name ?? null;
   const fvs = node?.fieldValues?.nodes ?? [];
   for (const fv of fvs) {
     if (fv && fv.field && fv.field.name === "Status") return fv.name;
@@ -255,18 +253,10 @@ export function extractStatus(node) {
 
 // ── Single item resolution ─────────────────────────────────────────────────
 
-// Item projection shared by both lookups. It matches the board listing node
-// shape (id, fieldValues, content) so `extractStatus` works on the result.
+// Both single-item lookups need Status even when many other fields are set.
 const ITEM_FIELDS = [
   "id isArchived project { id }",
-  "fieldValues(first:20) {",
-  "  nodes {",
-  "    ... on ProjectV2ItemFieldSingleSelectValue {",
-  "      field { ... on ProjectV2SingleSelectField { id name } }",
-  "      name",
-  "    }",
-  "  }",
-  "}",
+  'fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }',
   "content {",
   "  ... on Issue { __typename number repository { nameWithOwner } }",
   "  ... on PullRequest { __typename number repository { nameWithOwner } }",
@@ -294,6 +284,14 @@ function itemNotFound(message) {
   return Object.assign(new Error(message), { code: "ITEM_NOT_FOUND" });
 }
 
+function checkedItem(node, errors) {
+  const status = node.fieldValueByName;
+  // Only an explicit null in a successful response establishes an empty Status.
+  if (status === null && !errors?.length) return node;
+  if (typeof status?.name === "string" && status.name.trim()) return node;
+  throw Object.assign(new Error(`Status lookup failed for project item ${node.id}`), { code: "GH_API_ERROR" });
+}
+
 /**
  * Throw GRAPHQL_ERROR for any GraphQL error in `payload` other than NOT_FOUND.
  * Use it on a `ghGraphql(..., { allowErrors: true })` payload where NOT_FOUND
@@ -319,7 +317,7 @@ export function assertOnlyNotFoundErrors(payload) {
  *     `projectId` and that its content is in `repo`.
  *
  * Every miss or mismatch fails closed with code ITEM_NOT_FOUND. Returns a node
- * in the listing shape: `{ id, isArchived, project, fieldValues, content }`.
+ * with a verified Status in fieldValueByName, or throws if it is inconclusive.
  *
  * @param {object} opts
  * @param {string} opts.projectId
@@ -340,10 +338,9 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
       const payload = await ghGraphql(GET_ITEMS_BY_CONTENT_NUMBER, vars, env, runChild, { allowErrors: true });
       const connection = payload?.data?.repository?.issueOrPullRequest?.projectItems;
       const match = (connection?.nodes ?? []).find((n) => n && n.project?.id === projectId && !n.isArchived);
-      // A partial response can carry errors for other boards the token cannot
-      // read (e.g. FORBIDDEN). A match on the configured board wins; the error
-      // is raised only when no page holds a match.
-      if (match) return match;
+      // Other boards can be unreadable. A populated Status on this board still
+      // wins, but a null in a partial response cannot authorize a write.
+      if (match) return checkedItem(match, payload.errors);
       const pageInfo = connection?.pageInfo ?? {};
       if (!pageInfo.hasNextPage) {
         assertOnlyNotFoundErrors(payload);
@@ -374,5 +371,5 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
   if (itemRepo !== repo) {
     throw itemNotFound(`Item "${itemRef.value}" is for repo "${itemRepo ?? "(none)"}", not "${repo}"`);
   }
-  return node;
+  return checkedItem(node, payload.errors);
 }
