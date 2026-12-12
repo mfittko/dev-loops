@@ -770,6 +770,17 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       throw parseError(error.message);
     }
     if (rendered !== body) {
+      // The render adds issue-authored text: rerun the closing reference guard on the body that reaches gh.
+      const renderedHead = sources.head
+        || resolveCurrentBranch({ cwd: runtime.cwd ?? process.cwd(), env: runtime.env ?? process.env });
+      const renderedRefusal = resolveClosingRefMismatch({
+        body: rendered,
+        expectedIssue: issue !== null ? issue : extractIssueFromBranchSlug(renderedHead),
+        allowCrossIssue: issue !== null ? false : allowCrossIssue,
+      });
+      if (renderedRefusal) {
+        throw parseError(renderedRefusal);
+      }
       body = rendered;
       // The last --body wins; a spike PR keeps its marker on the last line.
       ghArgs = [...ghArgs, "--body", spikeFile !== null && !hasSpikePrMarker(body) ? `${body}\n\n${SPIKE_PR_MARKER}\n` : body];

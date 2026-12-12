@@ -2,7 +2,7 @@
  * Deterministic issue refinement-artifact detection.
  *
  * The authoritative refined-issue artifact is the semantic AC→DoD mapping
- * MATRIX (a two-column table mapping each acceptance-criterion outcome to its
+ * MATRIX (a criterion and evidence table, with a Slice column on a multi-slice issue, mapping each acceptance-criterion outcome to its
  * required completion evidence) plus an explicit Non-goals section — or a
  * linked refinement doc that is a complete artifact on its own (the doc carries
  * the matrix). Interactive issue-side AC/DoD checklists are NOT a substitute
@@ -54,7 +54,7 @@ const REFINEMENT_ARTIFACT_FINDING = "missing_refinement_artifact";
 // not a menu where any one entry suffices. A linked refinement doc
 // remains a complete artifact on its own.
 export const REFINEMENT_ARTIFACT_SOURCES = Object.freeze([
-  "AC→DoD mapping matrix (a two-column table)",
+  "AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue)",
   "explicit Non-goals section",
   "linked refinement doc",
 ]);
@@ -1668,7 +1668,7 @@ export function decideEnqueueRefinementGate({ artifact, targetIsPickup, auto = f
   const missing = [...REFINEMENT_ARTIFACT_SOURCES];
   const reason =
     `Issue has no refinement artifact (none of: ${missing.join(", ")}). ` +
-    "Refine the issue to the authoritative AC→DoD mapping matrix (a two-column table mapping each acceptance-criterion outcome to its required completion evidence) plus an explicit Non-goals section — " +
+    "Refine the issue to the authoritative AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue, mapping each acceptance-criterion outcome to its required completion evidence) plus an explicit Non-goals section — " +
     "or link a refinement doc (tmp/refinement/*.md), which is a complete artifact on its own " +
     "(e.g. run `/dev-loops:loop-grill <issue> --auto` (or `/loop-grill <issue> --auto` in the dev-loops repo itself), or the refiner) — before it enters the pickup queue.";
   return { action: auto ? "divert" : "block", reason, missing };

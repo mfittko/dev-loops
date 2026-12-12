@@ -17,7 +17,7 @@ const USAGE = `Usage:
   detect-issue-refinement-artifact.mjs --repo <owner/name> --issue <number>
   detect-issue-refinement-artifact.mjs --input <path>
 Detect whether a GitHub issue carries the refinement floor: the
-authoritative AC→DoD mapping matrix (a two-column table) + an explicit
+authoritative AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue) + an explicit
 Non-goals section, or a complete linked refinement doc (#1951).
 Required (exactly one):
   --repo <owner/name>   Repository slug (e.g. owner/name)

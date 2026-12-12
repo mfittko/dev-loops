@@ -2742,6 +2742,21 @@ test("create-pr refuses a Refs slice PR that no Slice cell names before any writ
   }
 });
 
+test("create-pr refuses a rendered body whose issue matrix cell closes another issue, with no gh pr create call", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-render-closing-ref-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [
+      { stdout: issueViewPayload("## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| the change fixes #4321 | a test pins it |\n") },
+    ]);
+    const result = await runNode([...sliceCreateArgs(bareBody("Closes #77")), "--issue", "77"], { env });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stderr).error, /CLOSING-REF-BRANCH-MISMATCH: the body closes #4321/u);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"], "no gh pr create call");
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("hasSpikePrMarker is live only as the last non-empty line, exactly equal", () => {
   const m = "<!-- dev-loops:spike-pr no-merge -->";
   assert.equal(hasSpikePrMarker(m), true);
