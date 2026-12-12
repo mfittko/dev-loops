@@ -106,11 +106,11 @@ describe("fanoutReviewerPairingError at write time and read time", () => {
   test("fixture: the emitted grouping over the round's full angle set", async () => {
     await withRepo(async (dir) => {
       const { config } = await loadDevLoopConfig({ repoRoot: dir });
-      const angles = ["pr-checklist", "holistic", "dry", "kiss", "yagni"];
+      const angles = ["pr-checklist", "kiss", "holistic", "dry", "yagni"];
       assert.deepEqual(resolveFanoutGroups(config, "preApproval", angles), [
         { name: "process", angles: ["pr-checklist"] },
-        { name: "group:holistic+dry", angles: ["holistic", "dry"] },
-        { name: "group:kiss+yagni", angles: ["kiss", "yagni"] },
+        { name: "group:kiss+holistic", angles: ["kiss", "holistic"] },
+        { name: "group:dry+yagni", angles: ["dry", "yagni"] },
       ]);
     });
   });
@@ -118,10 +118,10 @@ describe("fanoutReviewerPairingError at write time and read time", () => {
   test("holistic sharing a reviewer with another angle of its auto-chunk unit passes both checks", async () => {
     const { write, read } = await bothChecks([
       { angle: "pr-checklist", reviewer: "r1", group: "process" },
-      { angle: "holistic", reviewer: "r2", group: "group:holistic+dry" },
-      { angle: "dry", reviewer: "r2", group: "group:holistic+dry" },
-      { angle: "kiss", reviewer: "r3", group: "group:kiss+yagni" },
-      { angle: "yagni", reviewer: "r3", group: "group:kiss+yagni" },
+      { angle: "kiss", reviewer: "r2", group: "group:kiss+holistic" },
+      { angle: "holistic", reviewer: "r2", group: "group:kiss+holistic" },
+      { angle: "dry", reviewer: "r3", group: "group:dry+yagni" },
+      { angle: "yagni", reviewer: "r3", group: "group:dry+yagni" },
     ]);
     assert.equal(write, null);
     assert.equal(read, null);
@@ -130,26 +130,26 @@ describe("fanoutReviewerPairingError at write time and read time", () => {
   test("a reviewer shared across two units fails both checks", async () => {
     const { write, read } = await bothChecks([
       { angle: "pr-checklist", reviewer: "r1", group: "process" },
-      { angle: "holistic", reviewer: "r2", group: "group:holistic+dry" },
-      { angle: "dry", reviewer: "r3", group: "group:holistic+dry" },
-      { angle: "kiss", reviewer: "r2", group: "group:holistic+dry" },
-      { angle: "yagni", reviewer: "r3", group: "group:kiss+yagni" },
+      { angle: "kiss", reviewer: "r2", group: "group:kiss+holistic" },
+      { angle: "holistic", reviewer: "r3", group: "group:kiss+holistic" },
+      { angle: "dry", reviewer: "r2", group: "group:kiss+holistic" },
+      { angle: "yagni", reviewer: "r3", group: "group:dry+yagni" },
     ]);
     assert.match(write ?? "", /does not place all of them in one group/);
     assert.match(read ?? "", /does not place all of them in one group/);
   });
 
-  // dry is carried from the prior head, the rest of the round is fresh. The
-  // emitter dispatched [holistic, dry] and [kiss, yagni]. Re-deriving from the
-  // fresh angles alone would chunk [holistic, kiss] and [yagni] and reject the
-  // honest kiss+yagni reviewer.
+  // kiss is carried from the prior head, the rest of the round is fresh. The
+  // emitter dispatched [kiss, holistic] and [dry, yagni]. Re-deriving from the
+  // fresh angles alone would chunk [holistic, dry] and [yagni] and reject the
+  // honest dry+yagni reviewer.
   test("a mixed carried and fresh round with a shared reviewer inside one unit passes both checks", async () => {
     const { write, read } = await bothChecks([
       { angle: "pr-checklist", reviewer: "r1", group: "process" },
-      { angle: "holistic", reviewer: "r2", group: "group:holistic+dry" },
-      { angle: "dry", reviewer: "r0", group: "group:holistic+dry", carriedFromHead: "abc1234" },
-      { angle: "kiss", reviewer: "r3", group: "group:kiss+yagni" },
-      { angle: "yagni", reviewer: "r3", group: "group:kiss+yagni" },
+      { angle: "kiss", reviewer: "r0", group: "group:kiss+holistic", carriedFromHead: "abc1234" },
+      { angle: "holistic", reviewer: "r2", group: "group:kiss+holistic" },
+      { angle: "dry", reviewer: "r3", group: "group:dry+yagni" },
+      { angle: "yagni", reviewer: "r3", group: "group:dry+yagni" },
     ]);
     assert.equal(write, null);
     assert.equal(read, null);
@@ -158,10 +158,10 @@ describe("fanoutReviewerPairingError at write time and read time", () => {
   test("a mixed carried and fresh round still fails both checks for a reviewer shared across units", async () => {
     const { write, read } = await bothChecks([
       { angle: "pr-checklist", reviewer: "r1", group: "process" },
-      { angle: "holistic", reviewer: "r2", group: "group:holistic+dry" },
-      { angle: "dry", reviewer: "r0", group: "group:holistic+dry", carriedFromHead: "abc1234" },
-      { angle: "kiss", reviewer: "r2", group: "group:holistic+dry" },
-      { angle: "yagni", reviewer: "r3", group: "group:kiss+yagni" },
+      { angle: "kiss", reviewer: "r0", group: "group:kiss+holistic", carriedFromHead: "abc1234" },
+      { angle: "holistic", reviewer: "r2", group: "group:kiss+holistic" },
+      { angle: "dry", reviewer: "r2", group: "group:kiss+holistic" },
+      { angle: "yagni", reviewer: "r3", group: "group:dry+yagni" },
     ]);
     assert.match(write ?? "", /does not place all of them in one group/);
     assert.match(read ?? "", /does not place all of them in one group/);
@@ -628,10 +628,10 @@ async function writeUnpacked(dir, gate, perAngle) {
 }
 
 describe("fanoutReviewerPairingError is independent of ledger order", () => {
-  test("22-angle packed draft round: reversed and shuffled perAngle pass both checks; a cross-unit share still fails", async () => {
+  test("24-angle packed draft round: reversed and shuffled perAngle pass both checks; a cross-unit share still fails", async () => {
     await withConfig(SHIPPED_DEVLOOPS, async (dir, config) => {
       const { pool } = resolveGateAngleContract(config, "draft");
-      assert.equal(pool.length, 22);
+      assert.equal(pool.length, 24);
       const plan = resolveFanoutDispatch(config, "draft", pool, { env: { CLAUDECODE: "1" } });
       const units = expandDispatchUnits(plan.groups, new Set(config.gates.fanout.groups.map((g) => g.name)));
       const perAngle = perUnitProvenance(units);

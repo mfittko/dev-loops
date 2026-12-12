@@ -6513,7 +6513,7 @@ test("upsert-checkpoint-verdict rejects a fanout_fanin verdict whose --findings-
       "--next-action", "fix then re-gate", "--execution-mode", "fanout_fanin",
     ], { env });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /missing mandatory angle\(s\): pr-description/);
+    assert.match(result.stderr, /missing mandatory angle\(s\): yagni, pr-description/);
   }, { prefix: "dev-loops-upsert-angle-coverage-missing-" });
 });
 
@@ -6525,7 +6525,7 @@ test("upsert-checkpoint-verdict rejects a fanout_fanin verdict whose --findings-
       JSON.stringify([
         { angle: "pr-checklist", verdict: "clean", findings: [] },
         { angle: "acceptance-criteria", verdict: "clean", findings: [] },
-        { angle: "yagni", verdict: "clean", findings: [] },
+        { angle: "kiss", verdict: "clean", findings: [] },
         { angle: "contradiction-lens", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [] },
         { angle: "made-up-angle", verdict: "clean", findings: [] },
@@ -6720,7 +6720,7 @@ test("upsert-checkpoint-verdict refuses a withheld fanout_fanin verdict whose --
       "--next-action", "fix then re-gate", "--execution-mode", "fanout_fanin",
     ], { env });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /findings-ledger's provenance is missing mandatory angle\(s\): pr-description/);
+    assert.match(result.stderr, /findings-ledger's provenance is missing mandatory angle\(s\): yagni, pr-description/);
   }, { prefix: "dev-loops-upsert-withheld-missing-" });
 });
 
@@ -7072,7 +7072,7 @@ test("upsert-checkpoint-verdict --findings-json structured verdict renders the g
       findingsPath,
       JSON.stringify([
         {
-          angle: "dry",
+          angle: "srp",
           verdict: "findings_present",
           findings: [{ severity: "worth-fixing-now", summary: "minor nit worth noting" }],
         },
@@ -7080,7 +7080,7 @@ test("upsert-checkpoint-verdict --findings-json structured verdict renders the g
         // a fanout_fanin verdict's structured per-angle results must cover them.
         { angle: "pr-checklist", verdict: "clean", findings: [] },
         { angle: "acceptance-criteria", verdict: "clean", findings: [] },
-        { angle: "yagni", verdict: "clean", findings: [] },
+        { angle: "kiss", verdict: "clean", findings: [] },
         { angle: "contradiction-lens", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [] },
       ]),
@@ -7147,7 +7147,7 @@ test("upsert-checkpoint-verdict --findings-json structured verdict renders the g
         assertStdinIncludes: [
           "### Gate review: `pre_approval_gate`",
           "**Execution mode:** fanout_fanin",
-          "- 🟠 medium — minor nit worth noting _(dry)_",
+          "- 🟠 medium — minor nit worth noting _(srp)_",
           // The structured single-line digest stays plain; the gateEvidenceNote
           // renders on its own labeled line, not spliced into the digest.
           "**Findings summary:** 6 angles reviewed; 1 finding (see per-angle breakdown below).",
@@ -11880,7 +11880,7 @@ test("tick: a fanout_fanin ledger whose provenance misses a mandatory angle is r
 // pre_approval_gate's mandatory angles (gates.preApproval.mandatoryAngles), each fresh.
 const FANOUT_TICK_PROVENANCE = {
   distinctReviewers: 5,
-  perAngle: ["pr-checklist", "acceptance-criteria", "yagni", "contradiction-lens", "holistic"]
+  perAngle: ["pr-checklist", "acceptance-criteria", "kiss", "contradiction-lens", "holistic"]
     .map((angle) => ({ angle, reviewer: `reviewer-${angle}` })),
 };
 
