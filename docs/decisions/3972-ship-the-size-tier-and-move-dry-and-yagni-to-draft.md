@@ -29,7 +29,7 @@ Rejected: raising `REVIEWER_UNIT_MAX_ANGLES` to 10 for every repo, because it re
 
 ## Consequences
 
-- For this repository a round without `gate:full` dispatches 2 draft units and 1 pre_approval unit. The first gate rounds that run the new packing are those of PRs that start after PR 3972 merges.
+- For this repository a round without `gate:full` that has size evidence dispatches 2 draft units and 1 pre_approval unit. A round without size evidence keeps the base grouping (point 2). Every gate context built after PR 3972 merges packs, including the next round of a PR that is already open. A same-head rebuild of an open PR picks up the tier as point 8 describes.
 - The shipped draft pool grows from 22 to 24 angles. On a round with no applied tier (a `gate:full` round with `subtractive: false`, or a static-fallback round without size evidence) the 24 angles fill the single-wave capacity of 5 units of 5 angles exactly. A consumer that adds two angles, or one angle that grows a 3-angle group to 4, gets a `GATE-EXEC-FANOUT-CAPACITY` refusal on such a round. The remedy is to raise `gates.fanout.maxConcurrent` or to disable an angle. Rounds with an applied tier pack at up to 10 angles per unit and are not affected.
 - A consumer without a `dry` or `yagni` entry in its own preApproval config loses both angles at pre_approval_gate and gets them at draft_gate under the rules of points 6 and 7.
 - The replays ran on partial sets and measure this repository only. The post-landing monitor is the binding check: over the 20 merged PRs after the release, the count of post-merge fix PRs within 7 days must not exceed the count over the 20 PRs before it. The baseline for this repository is 1. The same threshold applies to one consumer repo.
