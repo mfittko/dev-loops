@@ -93,7 +93,7 @@ describe("list-parked-unrefined-items (#1258 discovery helper)", () => {
     assert.equal(item.finding, "missing_refinement_artifact");
     assert.match(item.reason, /AC→DoD mapping matrix/i);
     assert.deepEqual(item.missing, [
-      "AC→DoD mapping matrix (a two-column table)",
+      "AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue)",
       "explicit Non-goals section",
       "linked refinement doc",
     ]);

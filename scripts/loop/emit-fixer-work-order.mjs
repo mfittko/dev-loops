@@ -62,7 +62,7 @@ It writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N
 (default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints
 { ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, prBodyItems? }; prBodyItems ([{ fingerprint, summary, authorizedRemediation? }]) is present only when the act list mixes PR-body and code items.
 A dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty, unparseable or invalid-record lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.
-A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path; recovery names the next command there); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.
+A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path, and original_receipt_invalid when the prior plan's pull receipt failed; recovery names the next command there, and for original_receipt_invalid it is an operator action); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.
 joinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.
 The work order pins its role template (the keyed section of its mode), stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.
 Each run supersedes the previous emission for this PR. Dispatch the printed
@@ -319,7 +319,8 @@ async function emitPlan({
   tmpRoot ??= resolveGateArtifactTmpRoot(cwd);
   const dir = path.resolve(buildFixerDir({ repo, pr, tmpRoot }));
   const abs = (p) => path.resolve(cwd, p);
-  const capture = await beginFixerEmission(dir, { executionIdentity, reclaimStaleLock, env }).catch((error) => { throw error.refusal ? new Refusal(error.message, error.refusal, error.recovery) : error; });
+  const asRefusal = (error) => { throw error.refusal ? new Refusal(error.message, error.refusal, error.recovery) : error; };
+  const capture = await beginFixerEmission(dir, { executionIdentity, reclaimStaleLock, env }).catch(asRefusal);
   const reclaimed = capture.staleLockReclaimed ? { staleLockReclaimed: capture.staleLockReclaimed } : {};
   // The two baseRefName reads share one gh read; the mutation-authority read below stays live.
   const prViewMemo = new Map();
@@ -341,7 +342,7 @@ async function emitPlan({
       source: await readSource(sourceKind, abs(actListFile ?? threadsFile), capture), prState: await fetchPr({ repo, pr }), executionIdentity });
     return { ...completion, ...reclaimed, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
   }
-  await capture.preserve(planPath, path.resolve(tmpRoot), resolveGateArtifactTmpRoot(cwd));
+  await capture.preserve(planPath, path.resolve(tmpRoot), resolveGateArtifactTmpRoot(cwd)).catch(asRefusal);
 
   // The review-body source is built below, once the live PR head is known.
   let source = actListFile ? await readSource("act-list", abs(actListFile), capture) : threadsFile ? await readSource("threads", abs(threadsFile), capture) : ciFile ? await readSource("ci-failure", abs(ciFile), capture) : null;

@@ -117,7 +117,7 @@ test("the PR body is compared with the linked issue: a widened issue yields hits
   const scan = async () => (await run(dir, ["--scan", "--base", "main", "--body-file", body, "--issue", "7"], { readIssueBody })).out;
   writeFileSync(body, PR_OLD);
   const stale = (await scan()).staleSurfaceHits.filter((h) => h.kind === "pr-body").map((h) => h.site).sort();
-  assert.deepEqual(stale, ["issue-body/acceptance-criteria:2", "issue-body/definition-of-done:2", "issue-body/in-scope:2", "pr-body/in-scope:2"]);
+  assert.deepEqual(stale, ["issue-body/in-scope:2", "pr-body/in-scope:2"]);
   const refused = await run(dir, [...record.filter((a) => a !== "--no-linked-issue"), "--body-file", body, "--issue", "7"], { readIssueBody });
   assert.equal(refused.err.code, "pre_pr_stale_surface_unaddressed");
   assert.match(refused.err.error, /pr-body\/in-scope:2/);

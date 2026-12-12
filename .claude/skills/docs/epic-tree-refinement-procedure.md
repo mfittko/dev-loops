@@ -20,7 +20,7 @@ sub-issue tooling.
 | **Leaf** | An issue with no sub-issue children |
 | **Phase table** | A section of the root/parent body that names each child and what it owns vs excludes |
 | **Scope boundary** | Explicit text in an issue body: `"This issue owns X. It does NOT own Y (#NNN)."` |
-| **AC/DoD matrix** | A two-column table mapping each acceptance-criterion outcome to its required completion evidence — the authoritative AC→DoD artifact (#1951). Do NOT author separate interactive issue-side AC / DoD checklists; the PR carries the derived list-form checklists |
+| **AC/DoD matrix** | A criterion and evidence table (with a `Slice` column on a multi-slice issue) mapping each acceptance-criterion outcome to its required completion evidence — the authoritative AC→DoD artifact (#1951). Do NOT author separate interactive issue-side AC / DoD checklists; the PR carries the derived list-form checklists |
 
 ---
 
@@ -151,8 +151,8 @@ stay in the GitHub sub-issues API, not prose parent/child links or a duplicated 
 checklist in parent bodies.
 
 <!-- rule: EPIC-REFINEMENT-REQUIRED-CONTRACTS -->
-Each issue in the tree MUST carry: the authoritative AC→DoD mapping matrix (a two-column
-table mapping each acceptance-criterion outcome to its required completion evidence), a
+Each issue in the tree MUST carry: the authoritative AC→DoD mapping matrix (a criterion and evidence
+table, with a `Slice` column on a multi-slice issue, mapping each acceptance-criterion outcome to its required completion evidence), a
 non-goals section, and an explicit scope boundary in the format
 `"This issue owns X. It does NOT own Y (#NNN) or Z (#MMM)."` (#1951). Interactive issue-side
 AC / DoD checklists are NOT required — the matrix is the authoritative AC→DoD artifact and
@@ -173,7 +173,7 @@ The procedure is complete when all issues in the tree satisfy [EPIC-REFINEMENT-R
 
 | Check | How to verify |
 |---|---|
-| AC/DoD matrix present + valid | Issue body contains a two-column `## AC / DoD matrix` table mapping each criterion outcome to concrete completion evidence (empty or identifier-only tables are rejected) |
+| AC/DoD matrix present + valid | Issue body contains a criterion and evidence `## AC / DoD matrix` table (with a `Slice` column on a multi-slice issue) mapping each criterion outcome to concrete completion evidence (empty or identifier-only tables are rejected) |
 | Non-goals present | Issue body contains `## Non-goals` section |
 | Scope boundary present | Issue body contains explicit `"This issue owns ... It does NOT own ..."` text |
 | No orphaned responsibilities | Each thing the parent delegates maps to exactly one child |

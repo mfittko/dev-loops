@@ -20,6 +20,9 @@ async function writeGhStub(tempDir, entries) {
 const runNode = (args, options) => runNodeWithPrePrRecord(path.resolve("scripts/github/create-pr.mjs"), args, options);
 const baseArgs = ["--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature"];
 
+// The issue read of `pr create`: a matrix whose Slice cells name m1, with the rows of CONFORMANT.
+const ISSUE_READ = { stdout: `${JSON.stringify({ body: "## AC / DoD matrix\n\n| Slice | Acceptance criterion | Completion evidence |\n|---|---|---|\n| m1 | works | tests pass |\n" })}\n` };
+
 const CONFORMANT = [
   "Refs #123 [slice: m1]", "", "## Objective", "Ship.", "", "## In scope", "- x", "",
   "## Acceptance criteria", "- [ ] works", "", "## Definition of done", "- [ ] tests pass", "", "## Non-goals", "- y", "",
@@ -43,7 +46,7 @@ test("create-pr refuses a Refs slice body that lacks the spec sections", async (
 test("create-pr main() skips the sibling-PR probe for a conformant Closes slice body", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-pr-closes-slice-pass-"));
   try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: "https://github.com/owner/repo/pull/1\n" }]);
+    const { env, ghLogPath } = await writeGhStub(tempDir, [ISSUE_READ, { stdout: "https://github.com/owner/repo/pull/1\n" }]);
     const result = await runNode([...baseArgs, "--body", CONFORMANT.replace("Refs #123", "Closes #123")], { env });
     assert.equal(result.code, 0, result.stderr);
     const log = await readFile(ghLogPath, "utf8");
@@ -56,7 +59,7 @@ test("create-pr main() skips the sibling-PR probe for a conformant Closes slice 
 test("create-pr accepts a conformant Refs slice body without the sibling-PR probe", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-pr-refs-slice-pass-"));
   try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: "https://github.com/owner/repo/pull/1\n" }]);
+    const { env, ghLogPath } = await writeGhStub(tempDir, [ISSUE_READ, { stdout: "https://github.com/owner/repo/pull/1\n" }]);
     const result = await runNode([...baseArgs, "--body", CONFORMANT], { env });
     assert.equal(result.code, 0, result.stderr);
     const log = await readFile(ghLogPath, "utf8");

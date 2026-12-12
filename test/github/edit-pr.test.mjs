@@ -507,6 +507,87 @@ test("editPr (#2898): refuses a body that unticks checked rows, naming them; --a
   assert.equal(parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--body", "x", "--allow-untick"]).allowUntick, true);
 });
 
+const SYNC_ISSUE = [
+  "## AC / DoD matrix", "",
+  "| Slice | Acceptance criterion | Completion evidence |",
+  "|---|---|---|",
+  "| pack | the pack slice packs the units | a pack test proves the units |",
+  "| judge | the judge slice drops the track | a judge test proves the drop |",
+  "",
+].join("\n");
+const syncGh = (issueBody) => makeGhStub([
+  { match: (args) => args[0] === "issue", resp: { stdout: JSON.stringify({ body: issueBody }) } },
+  { match: (args) => args[0] === "pr", resp: { stdout: "https://github.com/o/n/pull/5\n" } },
+]);
+const syncLive = (ref, ac) => `${ref}\n\n## Acceptance criteria\n\n${ac}\n\n## Definition of done\n\n- [ ] stale\n\n## Non-goals\n\n- none\n`;
+const syncOpts = { repo: "o/n", pr: 5, syncChecklists: true, addAssignees: [], removeAssignees: [] };
+const syncContext = (body) => async () => ({ headRefName: "x", closingIssuesReferences: [], body });
+
+test("editPr --sync-checklists re-renders the sections from the live body and issue and keeps ticked labels", async () => {
+  const gh = syncGh(SYNC_ISSUE);
+  await editPr(syncOpts, { run: gh.run, fetchPrContext: syncContext(syncLive("Refs #9 [slice: pack]", "- [x] the pack slice packs the units")) });
+  const edit = gh.calls.find((args) => args[0] === "pr");
+  const body = edit[edit.indexOf("--body") + 1];
+  assert.match(body, /## Acceptance criteria\n\n- \[x\] the pack slice packs the units\n\n## Definition of done\n\n- \[ \] a pack test proves the units\n/u);
+  assert.doesNotMatch(body, /judge|stale/u);
+  assert.ok(gh.calls.some((args) => args[0] === "issue" && args.includes("9")), "the issue of the slice line is read");
+});
+
+test("editPr --sync-checklists reads the closing issue first when the body also has a Refs slice line of another issue", async () => {
+  const gh = syncGh(SYNC_ISSUE);
+  await editPr(syncOpts, { run: gh.run, fetchPrContext: syncContext(syncLive("Closes #9\nRefs #10 [slice: nobody]", "- [ ] x")) });
+  assert.ok(gh.calls.some((args) => args[0] === "issue" && args.includes("9")), "issue 9 is read");
+  assert.equal(gh.calls.some((args) => args[0] === "issue" && args.includes("10")), false);
+  const edit = gh.calls.find((args) => args[0] === "pr");
+  assert.match(edit[edit.indexOf("--body") + 1], /the pack slice packs the units/u);
+});
+
+test("editPr --sync-checklists refuses a ticked label the matrix dropped unless --allow-untick", async () => {
+  const live = syncLive("Refs #9 [slice: pack]", "- [x] the pack slice packs the units\n- [x] a label the matrix dropped");
+  const refused = syncGh(SYNC_ISSUE);
+  await assert.rejects(() => editPr(syncOpts, { run: refused.run, fetchPrContext: syncContext(live) }), /untick or remove 1 checked row.*a label the matrix dropped/s);
+  assert.equal(refused.calls.some((args) => args[0] === "pr"), false, "no gh pr edit call");
+  const allowed = syncGh(SYNC_ISSUE);
+  await editPr({ ...syncOpts, allowUntick: true }, { run: allowed.run, fetchPrContext: syncContext(live) });
+  assert.equal(allowed.calls.some((args) => args[0] === "pr"), true);
+});
+
+test("editPr --sync-checklists refuses a Refs slice no Slice cell names before any gh pr edit, naming the recovery", async () => {
+  const gh = syncGh(SYNC_ISSUE);
+  await assert.rejects(
+    () => editPr(syncOpts, { run: gh.run, fetchPrContext: syncContext(syncLive("Refs #9 [slice: nobody]", "- [ ] x")) }),
+    /Recovery: add or fix the Slice cell with `issue edit`, or fix the `\[slice: <id>\]` line with `edit-pr`/u,
+  );
+  assert.equal(gh.calls.some((args) => args[0] === "pr"), false);
+});
+
+test("editPr --sync-checklists refuses an unreadable PR body with no gh call", async () => {
+  const gh = syncGh(SYNC_ISSUE);
+  await assert.rejects(() => editPr(syncOpts, { run: gh.run, fetchPrContext: async () => null }), /cannot read the body of PR #5/u);
+  assert.equal(gh.calls.length, 0);
+});
+
+test("editPr --sync-checklists refuses a PR with no resolvable linked issue with no gh call", async () => {
+  const gh = syncGh(SYNC_ISSUE);
+  await assert.rejects(() => editPr(syncOpts, { run: gh.run, fetchPrContext: syncContext("no reference here\n") }), /cannot resolve the issue PR #5 is linked to/u);
+  assert.equal(gh.calls.length, 0);
+});
+
+test("editPr --sync-checklists refuses an issue with no valid matrix before any gh pr edit", async () => {
+  const gh = syncGh("## Summary\n\nno matrix here\n");
+  await assert.rejects(
+    () => editPr(syncOpts, { run: gh.run, fetchPrContext: syncContext(syncLive("Refs #9 [slice: pack]", "- [ ] x")) }),
+    /Recovery: fix the issue matrix with `issue edit`, then rerun the sync/u,
+  );
+  assert.equal(gh.calls.some((args) => args[0] === "pr"), false);
+});
+
+test("parseEditPrCliArgs: --sync-checklists is an edit and refuses --body and --body-file", () => {
+  assert.equal(parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--sync-checklists"]).syncChecklists, true);
+  assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--sync-checklists", "--body", "x"]), /neither --body nor --body-file/);
+  assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--sync-checklists", "--body-file", "f"]), /neither --body nor --body-file/);
+});
+
 const attemptEdit = (live, body) => editPr(
   { repo: "o/n", pr: 5, body, addAssignees: [], removeAssignees: [] },
   { run: stubGh().run, fetchPrContext: async () => ({ headRefName: "x", closingIssuesReferences: [], body: live }) },

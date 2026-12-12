@@ -345,9 +345,14 @@ test("coordinator.agent.md does NOT exist as a file", async () => {
   );
 });
 
-test("ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR: merge conditions go on a prose line, not in a matrix row (#3708)", async () => {
-  assert.match(await readRepo("skills/docs/artifact-authority-contract.md"), /Merge conditions, outside the checklist:/);
-  assert.match(await readRepo("skills/loop-grill/SKILL.md"), /merge_condition_row/);
+test("ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR: merge conditions go on a prose line and a multi-slice matrix has a Slice column", async () => {
+  const floor = await readRepo("skills/docs/artifact-authority-contract.md");
+  assert.match(floor, /Merge conditions, outside the checklist:/);
+  assert.match(floor, /designer review record/);
+  assert.match(floor, /`Slice` column/);
+  const grill = await readRepo("skills/loop-grill/SKILL.md");
+  assert.match(grill, /`Slice` column/);
+  assert.doesNotMatch(grill, /merge_condition_row/);
 });
 
 test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judge and the developer checklist apply it (#3425)", async () => {
