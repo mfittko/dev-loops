@@ -319,16 +319,15 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
 
 /**
  * Acceptance by execution identity (ADR 2482, the coordinator hand-back of ADR 0274): the index entry of `execution` names its
- * ref and digest, and both the context receipt and the template receipt must match. `role` is the role of the identity prefix
- * unless the caller names another. Returns the `verifyPullReceipt` result; an unresolved execution throws a WorkOrderRefusal.
+ * ref and digest, and both the context receipt and the template receipt must match. `role` names the registered role of the hand-back.
+ * Returns the `verifyPullReceipt` result; an unresolved execution throws a WorkOrderRefusal.
  */
-export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receiptTmpRoot, role = IDENTITY_ROLES[String(execution)[0]] }) {
+export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receiptTmpRoot, role }) {
   const { workOrderRef, workOrderDigest: digest } = await resolveExecutionIndex(execution, tmpRoots, cwd);
   const check = await verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity: execution, role });
-  const locate = WORK_ORDER_ROLES.get(role)?.locate;
-  if (!check.ok || !locate) return check;
+  if (!check.ok) return check;
   // A verified hand-back also names the target of its work order, so the caller can tie the packet to it. A unit that no longer resolves was superseded by a later emission (A11): its hand-back is refused.
-  const unit = await locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots });
+  const unit = await WORK_ORDER_ROLES.get(role).locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots });
   if (!unit) throw new WorkOrderRefusal("dispatch_reference_mismatch", `execution ${execution} names ${workOrderRef}, which a later emission superseded or whose unit is gone; its hand-back is not accepted`, true, REEMIT_RECOVERY);
   return unit.workOrder?.target ? { ...check, target: unit.workOrder.target } : check;
 }

@@ -3,6 +3,7 @@
 // and acceptance (verifyPullReceipt) needs both receipts. Rows A1 to A7, A10 and A11 and row E5 of the issue.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -26,6 +27,7 @@ import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
+const BASH_HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-bash-gate.mjs");
 const run = (script, args, cwd) => {
   ensureTrustConfigCheckout(cwd, script);
   return spawnSync("node", [script, ...args], { cwd, encoding: "utf8" });
@@ -113,6 +115,12 @@ for (const role of Object.keys(emitters)) {
       // The context's first required read is the bound template pull line; it runs exactly as written.
       const line = firstReadLine(context.stdout);
       assert.match(line, new RegExp(`^dev-loops-run(?: --repo-root /\\S+)? scripts/github/pull-work-order\\.mjs --role ${role} ${unit.executionIdentity}$`));
+      // A5: on Claude, the Bash gate hook records the pulling agent_id for this line of every registered role.
+      execFileSync("git", ["init", "-q"], { cwd: root, env: gitEnvNoDirOverrides() });
+      const hook = spawnSync("node", [BASH_HOOK], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: line }, cwd: root, agent_type: role, agent_id: `agent-${role}` }), encoding: "utf8", env: gitEnvNoDirOverrides() });
+      assert.equal(hook.status, 0, hook.stderr);
+      const bindingFile = path.join(root, "tmp/work-order-receipts/fixer-agents", `${createHash("sha256").update(`${unit.workOrderRef}\n${unit.workOrderDigest}\n${unit.executionIdentity}\ntemplate`).digest("hex")}.json`);
+      assert.deepEqual(JSON.parse(readFileSync(bindingFile, "utf8")).agentId, `agent-${role}`, `${role}: the template pull binding names the agent`);
       const template = run(PULL, argsOf(line), root);
       assert.equal(template.status, 0, template.stdout + template.stderr);
       assert.ok(template.stdout.startsWith(`# ${role} role template\n`));
@@ -145,9 +153,14 @@ for (const role of Object.keys(emitters)) {
       await withRoot(async (empty) => {
         const lookup = run(PULL, ["--role", role], empty);
         assert.equal(lookup.status, 0, lookup.stdout + lookup.stderr);
-        assert.ok(lookup.stdout.startsWith(`digest: ${pin.digest}\ntoolchainRoot: ${pin.toolchainRoot}\n\n# ${role} role template\n`));
+        // The lookup builds the template of the source alone; the emitter appends the keyed angle sections of a review round (A2), so the stored bytes extend the lookup bytes.
+        const looked = roleTemplateBuilder(role)().text;
+        const header = `digest: ${materializationHash(looked)}\ntoolchainRoot: ${pin.toolchainRoot}\n\n`;
+        assert.ok(lookup.stdout.startsWith(`${header}# ${role} role template\n`));
         assert.deepEqual(await readdir(empty), [], "the lookup writes nothing");
-        assert.equal(lookup.stdout.slice(`digest: ${pin.digest}\ntoolchainRoot: ${pin.toolchainRoot}\n\n`.length), stored, "the lookup prints the bytes the emitter stored");
+        assert.equal(lookup.stdout.slice(header.length), looked, "the lookup prints the template of the source");
+        assert.ok(stored.startsWith(looked), "the emitter stored the lookup bytes, plus keyed sections only");
+        if (role !== "review") assert.equal(stored, looked, `${role} stores the lookup bytes alone`);
       });
 
       // A role other than the identity's refuses.
@@ -228,6 +241,20 @@ test("a mode key selects exactly its keyed section; a section without a key alwa
   assert.deepEqual(modes.filter((mode) => built.text.includes(titles[mode])), modes, "the stored and looked-up template holds every section");
 });
 
+test("a configured angle prompt is a keyed template section: it changes the template digest and only the unit's angles print (A2, A4, A5)", async () => {
+  await withRoot(async (root) => {
+    const unit = await emitters.review(root);
+    assert.equal("angleInstructions" in unit.workOrder, false, "the context carries angle names only");
+    assert.deepEqual(unit.workOrder.assignedAngles, ["coverage"]);
+    assert.ok(unit.workOrder.roleTemplate.keys.includes("angle:coverage"));
+    const stored = await readFile(unit.workOrder.roleTemplate.path, "utf8");
+    assert.match(filterTemplateSections(stored, unit.workOrder.roleTemplate.keys), /### Angle: coverage \(persona: review\)\nCheck whether tests cover/);
+    assert.equal(filterTemplateSections(stored, ["mode:full-pr"]).includes("### Angle: coverage"), false, "an unselected angle prints no section");
+    const pin = (body) => pinRoleTemplate({ role: "review", tmpRoot: path.join(root, "tmp-pins"), sections: [{ key: "angle:coverage", body }] });
+    assert.notEqual((await pin("the first prompt")).digest, (await pin("the second prompt")).digest, "a changed angle prompt changes the digest");
+  });
+});
+
 test("the judge template carries a clause of GATE-EXEC-JUDGE-GROUNDED-DISCOVERY, not only its first line (A2)", () => {
   assert.ok(roleTemplateBuilder("judge")().text.includes("Name the concrete dependency or ambiguity that requires widening."));
 });
@@ -262,6 +289,10 @@ test("a template holds no run value; a changed source or rule text changes its d
     assert.equal(await build(two), base, "another checkout root, the same bytes");
     assert.notEqual(await build(three, { source: "Review the angles and the head." }), base, "a changed source");
     assert.notEqual(await build(four, { rule: "the second text" }), base, "a changed rule text");
+    // The committed fixtures hold the text before the Rules heading, so an inlined rule edit changes the digest and leaves them passing.
+    const head = (root) => buildSourceTemplate("review", { docsDir: path.join(root, "skills/docs") }).text.split("\n## Rules\n")[0];
+    assert.equal(head(four), head(one), "an inlined rule edit leaves the text before the Rules heading unchanged");
+    assert.notEqual(head(three), head(one), "a source edit still changes it");
     const built = buildSourceTemplate("review", { docsDir: path.join(one, "skills/docs") });
     assert.ok(built.text.includes("### TEST-ROLE-RULE-ONE") && built.text.includes("the first text"), "the full text of a named rule is inlined");
     assert.ok(built.text.includes("2. The last clause LAST-CLAUSE-MARK."), "the last clause of a multi-line rule is inlined");
@@ -276,9 +307,11 @@ test("a template holds no run value; a changed source or rule text changes its d
   }))));
 });
 
-// A2: the bytes a bound template pull prints for a mode selection are committed per role. A missing fixture fails the test;
-// the file read below throws.
+// A2: the bytes a bound template pull prints for a mode selection are committed per role, up to the Rules heading. The inlined
+// rule bodies are not committed: the rule-ID checks below read them from the built text, so an edit of a rule in skills/docs/
+// leaves the fixtures untouched. A missing fixture fails the test; the file read below throws.
 const KEYED_SELECTIONS = { review: ["mode:full-pr"], judge: ["harness:codex"], fixer: ["mode:gate-fix"], coordinator: ["entry:fresh", "harness:pi"] };
+const beforeRules = (text) => text.split("\n## Rules\n")[0];
 test("the keyed-section selection of each role template prints bytes identical to its committed fixture (A2)", () => {
   assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).sort());
   const dir = path.join(REPO_ROOT, "test/fixtures/role-templates");
@@ -287,10 +320,10 @@ test("the keyed-section selection of each role template prints bytes identical t
     const printed = filterTemplateSections(built, keys);
     assert.equal(filterTemplateSections(roleTemplateBuilder(role)().text, keys), printed, `${role}: the build is deterministic`);
     const fixture = path.join(dir, `${role}.${keys.join("+").replace(/:/g, "-")}.txt`);
-    assert.equal(printed, readFileSync(fixture, "utf8"), `${role}: ${keys.join(", ")}`);
+    assert.equal(beforeRules(printed), readFileSync(fixture, "utf8"), `${role}: ${keys.join(", ")}`);
   }
-  // The committed bytes hold the right rule text: the snapshot alone would pass wrong bodies.
-  const ruleBody = (role, id) => readFileSync(path.join(dir, `${role}.${KEYED_SELECTIONS[role].join("+").replace(/:/g, "-")}.txt`), "utf8").split(`### ${id}\n\n`)[1]?.split("\n\n### ")[0] ?? "";
+  // The rule bodies are checked by rule ID against the built text: the snapshot above would pass wrong bodies.
+  const ruleBody = (role, id) => filterTemplateSections(roleTemplateBuilder(role)().text, KEYED_SELECTIONS[role]).split(`### ${id}\n\n`)[1]?.split("\n\n### ")[0] ?? "";
   assert.doesNotMatch(ruleBody("review", "COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING"), /consolidate-fanin/, "the reviewer briefing rule holds no coordinator step");
   assert.match(ruleBody("coordinator", "END-TURN-AND-AWAIT-WAKE"), /^`END-TURN-AND-AWAIT-WAKE` — \*\*Ending a turn/, "the turn-end rule starts with its own sentence");
   assert.match(ruleBody("coordinator", "RECOVERY-COMMAND-REQUIRED"), /^`RECOVERY-COMMAND-REQUIRED` \| Parent/, "the recovery rule is its own table row");

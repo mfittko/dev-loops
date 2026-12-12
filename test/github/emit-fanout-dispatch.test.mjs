@@ -23,7 +23,10 @@ import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/github/verify-fresh-re
 import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mjs";
 import { createHash } from "node:crypto";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { executionIndexPath, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { executionIndexPath, filterTemplateSections, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+
+// The angle sections a unit's pinned template prints (ADR 2482): the persona and focus prompt of each angle of the unit.
+const unitAngleText = async (unit) => filterTemplateSections(await readFile(unit.workOrder.roleTemplate.path, "utf8"), unit.workOrder.roleTemplate.keys);
 
 const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
 
@@ -163,7 +166,7 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     assert.match(suffix, /Resolution files: "src\/resolved\.mjs"/);
     assert.ok(suffix.includes(`Resolution merges: ${"c".repeat(40)}`));
     assert.match(suffix, /Full-review files: "src\/z\.mjs"/);
-    assert.deepEqual(scopedUnit.workOrder.roleTemplate.keys, ["resolution-scope"]);
+    assert.deepEqual(scopedUnit.workOrder.roleTemplate.keys.filter((key) => !key.startsWith("angle:")), ["resolution-scope"]);
     const template = await readFile(scopedUnit.workOrder.roleTemplate.path, "utf8");
     assert.ok(template.includes("`git diff-tree --cc --no-ext-diff -p <merge>`"));
     assert.match(template, /findings outside those hunks are out of scope for the resolution files/);
@@ -483,7 +486,8 @@ test("shares a reviewer for a configured group AND an auto-chunk bundle alike; o
       const composed = await readFile(unit.promptPath, "utf8");
       assert.ok(composed.startsWith(PREFIX_BYTES), `prefix-first for ${unit.scope}`);
       for (const angle of unit.angles) assert.match(composed, new RegExp(angle));
-      for (const instruction of unit.workOrder.angleInstructions) assert.ok(composed.includes(instruction.prompt), `${unit.scope} carries ${instruction.angle} prompt`);
+      const angleText = await unitAngleText(unit);
+      for (const angle of unit.angles) assert.ok(angleText.includes(`### Angle: ${angle} (persona:`), `${unit.scope} template prints the ${angle} section`);
       assert.ok(composed.includes(`Dispatch scope: \`${unit.scope}\``), `composed prompt for ${unit.scope} must state its own scope value verbatim`);
     }
   });
@@ -625,8 +629,7 @@ test("contradiction-lens's emitted unit leads with the invariant prefix and carr
     assert.equal(role.persona, "review");
     assert.ok(role.prompt && role.prompt.length > 0, "contradiction-lens must resolve a non-empty prompt");
     assert.match(role.prompt, /contradict/i);
-    assert.ok(composed.slice(unit.sectionBytes.prefix).includes(role.prompt), "the work order carries the resolved angle prompt in its suffix");
-    assert.deepEqual(unit.workOrder.angleInstructions, [{ angle: "contradiction-lens", persona: role.persona, prompt: role.prompt }]);
+    assert.ok((await unitAngleText(unit)).includes(`### Angle: contradiction-lens (persona: ${role.persona})\n${role.prompt}`), "the pinned template prints the resolved angle prompt");
   });
 });
 
@@ -645,9 +648,7 @@ test("emits a unit for a resolved angle the config disables (SECURITY_SENSITIVE_
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const unit = JSON.parse(result.stdout).units.find((u) => u.scope === "pre-approval-gate-threat-model");
     assert.ok(unit, "threat-model unit must be emitted");
-    const [instruction] = unit.workOrder.angleInstructions;
-    assert.equal(instruction.angle, "threat-model");
-    assert.match(instruction.prompt, /trust-boundary CHECKLIST/);
+    assert.match(await unitAngleText(unit), /### Angle: threat-model \(persona: [^)]+\)\n[\s\S]*trust-boundary CHECKLIST/);
   });
 });
 
@@ -1160,7 +1161,7 @@ test("--retry-crashed naming a unit that is not pending refuses and names the pe
 test("buildAngleNamingSuffix adds the same-head-retry instruction only when asked (#3642)", () => {
   const unit = { name: "coverage", angles: ["coverage"] };
   assert.doesNotMatch(buildAngleNamingSuffix(unit, "draft-gate-coverage"), /Same-head retry/);
-  assert.match(buildAngleNamingSuffix(unit, "draft-gate-coverage", [], [], undefined, null, undefined, [], [], [], true), /Dispatch scope: `draft-gate-coverage`[\s\S]*Same-head retry: yes/);
+  assert.match(buildAngleNamingSuffix(unit, "draft-gate-coverage", [], undefined, null, undefined, [], [], [], true), /Dispatch scope: `draft-gate-coverage`[\s\S]*Same-head retry: yes/);
 });
 
 test("--pending emits only the pendingGroups subset", async () => {
@@ -2096,14 +2097,12 @@ test("sanitizeScopeSegment collapses non-alphanumeric runs to single hyphens", (
   assert.equal(sanitizeScopeSegment("--edge--"), "edge");
 });
 
-test("buildAngleNamingSuffix names angles and carries their supplied instructions", () => {
-  const single = buildAngleNamingSuffix({ name: "coverage", angles: ["coverage"] }, "draft-gate-coverage", [{ angle: "coverage", persona: "review", prompt: "COVERAGE-PROMPT" }]);
-  assert.match(single, /coverage/);
-  assert.match(single, /COVERAGE-PROMPT/);
-  const group = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity",
-    [{ angle: "dry", persona: "review", prompt: "D" }, { angle: "kiss", persona: "review", prompt: "K" }]);
+test("buildAngleNamingSuffix names the angles and carries no angle prompt", () => {
+  const single = buildAngleNamingSuffix({ name: "coverage", angles: ["coverage"] }, "draft-gate-coverage");
+  assert.match(single, /## Your review angle: coverage/);
+  const group = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity");
   assert.match(group, /dry, kiss/);
-  assert.match(group, /### Angle: kiss/);
+  assert.doesNotMatch(group, /### Angle:/);
 });
 
 // The review template source: the procedure, bounded contract and keyed optional sections of every reviewer unit (ADR 2482).
@@ -2118,10 +2117,10 @@ test("buildAngleNamingSuffix delivers the resolution_delta resolution paths to t
   const unit = { name: "coverage", angles: ["coverage"] };
   const none = buildAngleNamingSuffix(unit, "draft-gate-coverage");
   assert.doesNotMatch(none, /Resolution files/);
-  const scoped = buildAngleNamingSuffix(unit, "draft-gate-coverage", [], [], undefined, null, undefined, ["src/foo.mjs"]);
+  const scoped = buildAngleNamingSuffix(unit, "draft-gate-coverage", [], undefined, null, undefined, ["src/foo.mjs"]);
   assert.match(scoped, /Resolution files: "src\/foo\.mjs"/);
   assert.doesNotMatch(scoped, /Full-review files/);
-  const withFull = buildAngleNamingSuffix(unit, "draft-gate-coverage", [], [], undefined, null, undefined, ["src/foo.mjs"], ["a".repeat(40)], ["src/z.mjs"]);
+  const withFull = buildAngleNamingSuffix(unit, "draft-gate-coverage", [], undefined, null, undefined, ["src/foo.mjs"], ["a".repeat(40)], ["src/z.mjs"]);
   assert.match(withFull, /Full-review files: "src\/z\.mjs"/);
   assert.match(REVIEW_TEMPLATE, /also review the PR hunks of those re-run files in full/);
 });
@@ -2144,9 +2143,10 @@ test("unitTemplateKeys names the verified-items section for every unit carrying 
     ], 1),
   ];
   assert.equal(units[3].angles.length, 3, "a packed unit holding pr-checklist with other angles");
-  for (const unit of units) assert.deepEqual(unitTemplateKeys({ angles: unit.angles }), ["verified-items"], unit.name);
+  const angleKeys = (angles) => angles.map((angle) => `angle:${angle}`);
+  for (const unit of units) assert.deepEqual(unitTemplateKeys({ angles: unit.angles }), [...angleKeys(unit.angles), "verified-items"], unit.name);
   for (const unit of [{ name: "coverage", angles: ["coverage"] }, ...packDispatchUnits([{ name: "dry", angles: ["dry"] }, { name: "kiss", angles: ["kiss"] }], 1)]) {
-    assert.deepEqual(unitTemplateKeys({ angles: unit.angles }), [], unit.name);
+    assert.deepEqual(unitTemplateKeys({ angles: unit.angles }), angleKeys(unit.angles), unit.name);
     assert.doesNotMatch(buildAngleNamingSuffix(unit, "pre-approval-gate-x"), /verifiedItems/, unit.name);
   }
   assert.match(REVIEW_TEMPLATE, /<!-- section: verified-items -->\nVerified items: in the findings artifact of each `acceptance-criteria` or `pr-checklist` angle you review/);
@@ -2162,7 +2162,7 @@ test("a packed unit carrying acceptance-criteria emits the verifiedItems instruc
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const payload = JSON.parse(result.stdout);
     const prompt = await readFile(payload.units[0].promptPath, "utf8");
-    assert.deepEqual(payload.units[0].workOrder.roleTemplate.keys, ["verified-items"]);
+    assert.deepEqual(payload.units[0].workOrder.roleTemplate.keys, [...angles.map((angle) => `angle:${angle}`), "verified-items"]);
     assert.ok(Buffer.byteLength(prompt) < REVIEWER_WORK_ORDER_MAX_BYTES, `${Buffer.byteLength(prompt)} bytes`);
   });
 });
@@ -2239,20 +2239,14 @@ test("buildAngleNamingSuffix carries the bounded reviewer contract: budget, proh
   assert.doesNotMatch(suffix, /node scripts\/github\/emit-reviewer-blocked\.mjs/);
 });
 
-test("buildAngleNamingSuffix carries each angle's resolved persona and prompt, and any unit-scoped required read", () => {
-  const instructions = [
-    { angle: "dry", persona: "review", prompt: "DRY-PROMPT-TEXT" },
-    { angle: "kiss", persona: "review", prompt: "KISS-PROMPT-TEXT" },
-  ];
-  const suffix = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity", instructions,
+test("buildAngleNamingSuffix carries any unit-scoped required read", () => {
+  const suffix = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity",
     [{ kind: "scoped-evidence", path: "/w/tmp/x.briefing-docs-only.txt", sha256: "f".repeat(64), bytes: 12, required: true }]);
-  assert.match(suffix, /### Angle: dry \(persona: review\)\nDRY-PROMPT-TEXT/);
-  assert.match(suffix, /### Angle: kiss \(persona: review\)\nKISS-PROMPT-TEXT/);
   assert.ok(suffix.includes("/w/tmp/x.briefing-docs-only.txt") && suffix.includes("f".repeat(64)));
   assert.doesNotMatch(suffix, /resolveReviewerRole/);
 });
 
-test("emitter: angleInstructions carry the merged-config resolved prompt of every covered angle, inside the prompt suffix", async () => {
+test("emitter: the pinned template carries the merged-config resolved prompt of every covered angle as a keyed section", async () => {
   await withTmpDir(async (tmpDir) => {
     await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  preApproval:\n    angles:\n      - name: kiss\n        persona: review\n        prompt: CUSTOM-KISS-PROMPT from the repo layer\n", "utf8");
     await seedBundle(tmpDir);
@@ -2262,13 +2256,11 @@ test("emitter: angleInstructions carry the merged-config resolved prompt of ever
     const { config } = await loadDevLoopConfig({ repoRoot: tmpDir });
     assert.equal(resolveReviewerRole(config, "kiss").prompt, "CUSTOM-KISS-PROMPT from the repo layer");
     for (const unit of payload.units) {
-      assert.deepEqual(unit.workOrder.angleInstructions.map((i) => i.angle), unit.angles);
-      const composed = await readFile(unit.promptPath, "utf8");
-      for (const instruction of unit.workOrder.angleInstructions) {
-        const role = resolveReviewerRole(config, instruction.angle);
-        assert.equal(instruction.prompt, role.prompt);
-        assert.equal(instruction.persona, role.persona);
-        assert.ok(composed.slice(unit.sectionBytes.prefix).includes(role.prompt), `${instruction.angle} prompt sits in the suffix`);
+      assert.equal("angleInstructions" in unit.workOrder, false);
+      const angleText = await unitAngleText(unit);
+      for (const angle of unit.angles) {
+        const role = resolveReviewerRole(config, angle);
+        assert.ok(angleText.includes(`### Angle: ${angle} (persona: ${role.persona})\n${role.prompt}`), `${angle} prompt sits in the pinned template`);
       }
     }
   });
@@ -2301,16 +2293,13 @@ test("emitter: refuses a composed prompt over the work-order ceiling or carrying
   }
 });
 
-test("emitter: an oversized consumer-configured angle prompt refuses (exit 1) naming the unit, its angles, and the byte count", async () => {
+test("emitter: an oversized consumer-configured angle prompt stays in the pinned template and out of the composed prompt", async () => {
   await withTmpDir(async (tmpDir) => {
     await writeFile(path.join(tmpDir, ".devloops"), `version: 1\ngates:\n  preApproval:\n    angles:\n      - name: kiss\n        persona: review\n        prompt: ${"k".repeat(REVIEWER_WORK_ORDER_MAX_BYTES)}\n`, "utf8");
     await seedBundle(tmpDir);
     const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
-    assert.equal(result.status, 1, result.stderr || result.stdout);
-    const { error } = JSON.parse(result.stdout);
-    assert.match(error, /unit "design-simplicity"/);
-    assert.match(error, /angles dry, kiss/);
-    assert.match(error, /is \d+ bytes \(prefix \d+, volatile \d+, suffix \d+\), over the REVIEWER_WORK_ORDER_MAX_BYTES ceiling/);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    for (const unit of JSON.parse(result.stdout).units) assert.ok(Buffer.byteLength(await readFile(unit.promptPath, "utf8")) < REVIEWER_WORK_ORDER_MAX_BYTES, unit.scope);
   });
 });
 
@@ -2385,7 +2374,7 @@ test("unitBudgetBasis counts every block when a unit mixes a docs-only angle wit
 });
 
 test("buildAngleNamingSuffix prints a scaled unit's computed budget, never the floor constants", () => {
-  const suffix = buildAngleNamingSuffix({ name: "coverage", angles: ["coverage"] }, "pre-approval-gate-coverage", [], [], { maxModelTurns: 70, maxToolCalls: 75, maxAngles: 5 });
+  const suffix = buildAngleNamingSuffix({ name: "coverage", angles: ["coverage"] }, "pre-approval-gate-coverage", [], { maxModelTurns: 70, maxToolCalls: 75, maxAngles: 5 });
   assert.match(suffix, /Budget: 70 model turns, 75 tool calls/);
   assert.doesNotMatch(suffix, /\b45 model turns|\b50 tool calls/);
 });
@@ -2878,7 +2867,7 @@ test("main(): a missing recorded bound splits the same 6-angle group at 5 and re
 
 test("buildAngleNamingSuffix names the Unit bound only above the default bound, and the template tells the reviewer to pass it to the blocked command", () => {
   const unit = { name: "design-simplicity", angles: ["dry", "kiss"] };
-  assert.match(buildAngleNamingSuffix(unit, "pre-approval-gate-group-design-simplicity", [], [], REVIEWER_UNIT_BUDGET, null, 10), /Unit bound: 10/);
+  assert.match(buildAngleNamingSuffix(unit, "pre-approval-gate-group-design-simplicity", [], REVIEWER_UNIT_BUDGET, null, 10), /Unit bound: 10/);
   assert.doesNotMatch(buildAngleNamingSuffix(unit, "pre-approval-gate-group-design-simplicity"), /Unit bound/);
   assert.match(REVIEW_TEMPLATE, /When your Unit context has a Unit bound line, add `--unit-bound <that unit bound>`/);
 });

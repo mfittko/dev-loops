@@ -172,7 +172,7 @@ test("semantic mutation refuses as semantic_identity_mismatch; a materialization
     const planPath = buildGateEmitPlanPath({ repo: "o/r", pr: "7", gate: GATE, headSha: HEAD, tmpRoot: path.join(root, "tmp") });
     const plan = JSON.parse(await readFile(planPath, "utf8"));
     const mutated = structuredClone(plan);
-    mutated.units[0].workOrder.angleInstructions[0].prompt = "Something else.";
+    mutated.units[0].workOrder.assignedAngles = ["something-else"];
     await writeFile(planPath, JSON.stringify(mutated), "utf8");
     assert.equal(refusal(pull(unit, root)).refusal, "semantic_identity_mismatch");
     assert.equal(refusal(pullShort(unit.executionIdentity, root)).refusal, "semantic_identity_mismatch");
@@ -369,7 +369,7 @@ test("a digest mismatch across two code trees names both roots, both versions an
       const planPath = buildGateEmitPlanPath({ repo: "o/r", pr: "7", gate: GATE, headSha: HEAD, tmpRoot: path.join(root, "tmp") });
       const plan = JSON.parse(await readFile(planPath, "utf8"));
       const mutated = structuredClone(plan);
-      mutated.units[0].workOrder.angleInstructions[0].prompt = "Something else.";
+      mutated.units[0].workOrder.assignedAngles = ["something-else"];
       await writeFile(planPath, JSON.stringify(mutated), "utf8");
       const plain = refusal(pullShort(unit.executionIdentity, root));
       assert.equal(plain.refusal, "semantic_identity_mismatch");

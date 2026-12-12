@@ -96,13 +96,32 @@ export function parseFixerPullCommand(command, mainRoot) {
   const template = parseRoleTemplatePullLine(command);
   const executionIdentity = template ? (template.root === null ? template.executionIdentity : null) : parseSanctionedPullLine(command)?.executionIdentity;
   if (!isFixerExecution(executionIdentity)) return null;
+  const binding = indexedBinding(mainRoot, executionIdentity, "fixer");
+  return binding && template ? { ...binding, template: true } : binding;
+}
+
+// The ref, digest and identity of the index entry of `executionIdentity` under `<mainRoot>/tmp`, when its ref names `role`; else null.
+function indexedBinding(mainRoot, executionIdentity, role) {
   try {
     const entry = JSON.parse(readFileSync(executionIndexPath(path.join(mainRoot, "tmp"), executionIdentity), "utf8"));
-    const valid = entry.executionIdentity === executionIdentity && String(entry.workOrderRef).startsWith("fixer:") && typeof entry.workOrderDigest === "string";
-    return valid ? { workOrderRef: entry.workOrderRef, workOrderDigest: entry.workOrderDigest, executionIdentity, ...(template ? { template: true } : {}) } : null;
+    const valid = entry.executionIdentity === executionIdentity && String(entry.workOrderRef).startsWith(`${role}:`) && typeof entry.workOrderDigest === "string";
+    return valid ? { workOrderRef: entry.workOrderRef, workOrderDigest: entry.workOrderDigest, executionIdentity } : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The template binding (ADR 2482, row A5) of an exact bound template pull line `--role <role> <executionIdentity>` of ANY
+ * registered role, plain or with the root prefix, so the pulling agent of a review, judge or coordinator template pull is recorded as the
+ * fixer's is. `root` is the checkout whose `tmp/` holds the index entry (the pull's own root, else `mainRoot`). Null for any other command.
+ */
+export function parseTemplatePullBinding(command, mainRoot) {
+  const pull = parseRoleTemplatePullLine(command);
+  if (!pull?.executionIdentity) return null;
+  const root = pull.root ?? mainRoot;
+  const binding = indexedBinding(root, pull.executionIdentity, pull.role);
+  return binding && { ...binding, template: true, root };
 }
 
 /**

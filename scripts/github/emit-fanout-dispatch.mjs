@@ -143,7 +143,6 @@ Output (stdout, JSON):
       "workOrderRef", "workOrderDigest", "materializationHash", "executionIdentity", "dispatchPrompt",
       "promptBytes": <n>, "sectionBytes": { "prefix": <n>, "volatile": <n>, "suffix": <n> },
       "workOrder": { "role", "target", "operation", "roundIdentity", "headSha", "configSha256", "assignedAngles",
-        "angleInstructions": [ { "angle": "...", "persona": "...", "prompt": "..." } ],
         "requiredReads", "outputRefs", "executionRules" } } ] }
   "unitBound" is present only when the round's recorded bound (fanout.unitBound)
   differs from 5; its absence means 5. "budget.maxAngles" carries the round's
@@ -205,15 +204,14 @@ export const REVIEWER_WORK_ORDER_MAX_BYTES = 30 * 1024;
 /**
  * The unit context of a dispatch unit (ADR 2482): it NAMES the unit's angle(s), states the unit's own emitted `scope` (from
  * dispatchUnitScope) and computed budget, any unit-scoped required read (a scoped evidence variant), the resolution scope of a
- * base-merge round and each angle's resolved persona and focus prompt (`angleInstructions`, resolved by the emitter via
- * resolveReviewerRole). The procedure, the bounded reviewer contract and the worker rules live in the review role template.
+ * base-merge round. The procedure, the bounded reviewer contract, the worker rules and each angle's resolved persona and
+ * focus prompt (the keyed `angle:<name>` sections, resolved by the emitter via resolveReviewerRole) live in the review role template.
  * Pure: generates no new unit/scope names. The caller MUST pass a scope already validated against VALID_SCOPE_RE, so this
  * function does not re-validate the scope shape, but it DOES fail closed if `scope` is missing entirely (not a non-empty
  * string): omitting it would otherwise render the literal string `undefined` into the unit context.
  * @param {{ name: string, angles: string[] }} unit
  * @param {string} scope this unit's emitted dispatchUnitScope value, already
  *   validated against VALID_SCOPE_RE by the caller
- * @param {{ angle: string, persona: string, prompt: string }[]} angleInstructions
  * @param {{ kind: string, path: string, sha256?: string, bytes?: number, required: boolean }[]} [unitReads]
  *   unit-scoped required reads, rendered worktree-absolute from the cwd
  * @param {{ maxModelTurns: number, maxToolCalls: number }} [budget] this unit's
@@ -221,7 +219,7 @@ export const REVIEWER_WORK_ORDER_MAX_BYTES = 30 * 1024;
  * @param {boolean} [sameHeadRetry] true for a unit named by `--pending --retry-crashed <unit>`: the unit also passes `--same-head-retry` to the sentinel check
  * @returns {string}
  */
-export function buildAngleNamingSuffix(unit, scope, angleInstructions = [], unitReads = [], budget = REVIEWER_UNIT_BUDGET, operatorFocus = null, unitBound = REVIEWER_UNIT_MAX_ANGLES, resolutionPaths = [], resolutionMerges = [], fullReviewPaths = [], sameHeadRetry = false, templatePullRead = "") {
+export function buildAngleNamingSuffix(unit, scope, unitReads = [], budget = REVIEWER_UNIT_BUDGET, operatorFocus = null, unitBound = REVIEWER_UNIT_MAX_ANGLES, resolutionPaths = [], resolutionMerges = [], fullReviewPaths = [], sameHeadRetry = false, templatePullRead = "") {
   if (typeof scope !== "string" || scope.length === 0) {
     throw new TypeError(`buildAngleNamingSuffix requires a non-empty scope string, got ${JSON.stringify(scope)}`);
   }
@@ -242,15 +240,13 @@ export function buildAngleNamingSuffix(unit, scope, angleInstructions = [], unit
     ...(resolutionPaths.length > 0 ? [`Resolution files: ${jsonList(resolutionPaths)}`, ...(resolutionMerges.length > 0 ? [`Resolution merges: ${resolutionMerges.join(", ")}`] : []), ...(fullReviewPaths.length > 0 ? [`Full-review files: ${jsonList(fullReviewPaths)}`] : [])] : []),
     ...(unitReads.length > 0 ? ["Unit required read:", ...unitReads.map((read) => renderRequiredReadLine(read, process.cwd()))] : []),
   ].join("\n");
-  const instructions = angleInstructions
-    .map(({ angle, persona, prompt }) => `### Angle: ${angle} (persona: ${persona})\n${prompt}`)
-    .join("\n\n");
-  return `${templatePullRead}${header}\n\n${unitContext}\n\n${renderOperatorFocusSection(operatorFocus)}${instructions}\n`;
+  return `${templatePullRead}${header}\n\n${unitContext}\n\n${renderOperatorFocusSection(operatorFocus)}`.trimEnd() + "\n";
 }
 
 /** The template section keys a dispatch unit's context names (ADR 2482): each optional section of the review template prints only for a unit that needs it. */
 export function unitTemplateKeys({ angles = [], unitReads = [], resolutionPaths = [], sameHeadRetry = false }) {
   return [
+    ...angles.map((angle) => `angle:${angle}`),
     ...(sameHeadRetry ? ["same-head-retry"] : []),
     ...(unitReads.length > 0 ? ["unit-read"] : []),
     ...(resolutionPaths.length > 0 ? ["resolution-scope"] : []),
@@ -869,9 +865,14 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     }
   }
   // The reviewer role template is built once for the round, stored content-addressed and pinned in every unit's context (ADR 2482).
+  // Each configured angle's persona and focus prompt is a keyed `angle:<name>` section of that template; an angle with no prompt gets none and refuses in the unit loop below.
+  const angleSections = [...new Set(dispatchUnits.flatMap((unit) => unit.angles))].flatMap((angle) => {
+    const { persona, prompt } = resolveReviewerRole(config, angle);
+    return typeof prompt === "string" && prompt.trim().length > 0 ? [{ key: `angle:${angle}`, body: `### Angle: ${angle} (persona: ${persona})\n${prompt}` }] : [];
+  });
   let roleTemplate;
   try {
-    roleTemplate = await pinRoleTemplate({ role: "review", tmpRoot });
+    roleTemplate = await pinRoleTemplate({ role: "review", tmpRoot, sections: angleSections });
   } catch (err) {
     if (!(err instanceof WorkOrderRefusal)) throw err;
     return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, recovery: err.recovery ?? "rebuild the review role template (scripts/github/_role-template.mjs), then run the emission again" }, false);
@@ -928,13 +929,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       return finish({ ok: false, error: `dispatch unit ${JSON.stringify(unit?.name)} derives scope ${JSON.stringify(scope)}, which collides with an earlier unit's scope — distinct units must dispatch under distinct scopes` }, false);
     }
     seenScopes.add(scope);
-    const angleInstructions = [];
     for (const angle of angles) {
       const role = resolveReviewerRole(config, angle);
       if (typeof role.prompt !== "string" || role.prompt.trim().length === 0) {
         return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — angle ${JSON.stringify(angle)} (unit ${JSON.stringify(unit.name)}) has no resolvable prompt in the merged .devloops and shipped defaults; give it a prompt or disable it` }, false);
       }
-      angleInstructions.push({ angle, persona: role.persona, prompt: role.prompt });
     }
     const unitReads = resolveUnitScopedReads(artifact, angles);
     const budgetBasis = unitBudgetBasis(artifact, angles, diffBlocks, resolveClassifyRules(config));
@@ -950,7 +949,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     const suffixPath = path.join(path.dirname(contextPath), `${gate}-${headSha}.angle-suffix-${scope}.txt`);
     try {
       await mkdir(path.dirname(suffixPath), { recursive: true });
-      await writeFile(suffixPath, buildAngleNamingSuffix(unit, scope, angleInstructions, unitReads, budget, operatorFocus, unitBound, resolutionDeltaPaths, resolutionDeltaMerges, resolutionDeltaFullPaths, retryEmitted.has(unit), renderTemplatePullRead(unitTemplate, `${roundId}-u${emitted.length}`)), "utf8");
+      await writeFile(suffixPath, buildAngleNamingSuffix(unit, scope, unitReads, budget, operatorFocus, unitBound, resolutionDeltaPaths, resolutionDeltaMerges, resolutionDeltaFullPaths, retryEmitted.has(unit), renderTemplatePullRead(unitTemplate, `${roundId}-u${emitted.length}`)), "utf8");
     } catch (err) {
       return failAfterRetirement(err);
     }
@@ -974,7 +973,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     // evidence leaked into the work order. Refuse rather than relay it.
     const promptBytes = Buffer.byteLength(promptText);
     if (promptBytes > REVIEWER_WORK_ORDER_MAX_BYTES) {
-      return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — the work order for unit ${JSON.stringify(unit.name)} (scope ${scope}, angles ${angles.join(", ")}) is ${promptBytes} bytes (prefix ${result.sectionBytes.prefix}, volatile ${result.sectionBytes.volatile}, suffix ${result.sectionBytes.suffix}), over the REVIEWER_WORK_ORDER_MAX_BYTES ceiling of ${REVIEWER_WORK_ORDER_MAX_BYTES}; shrink the oversized section: shorten the configured angle prompts or split the unit, and reference bulk evidence through requiredReads instead of inlining it` }, false);
+      return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — the work order for unit ${JSON.stringify(unit.name)} (scope ${scope}, angles ${angles.join(", ")}) is ${promptBytes} bytes (prefix ${result.sectionBytes.prefix}, volatile ${result.sectionBytes.volatile}, suffix ${result.sectionBytes.suffix}), over the REVIEWER_WORK_ORDER_MAX_BYTES ceiling of ${REVIEWER_WORK_ORDER_MAX_BYTES}; shrink the oversized section: split the unit, and reference bulk evidence through requiredReads instead of inlining it` }, false);
     }
     if (/^diff --git /m.test(promptText)) {
       return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — the work order for unit ${JSON.stringify(unit.name)} (scope ${scope}) carries inline diff text (a "diff --git" line); reference the diff through requiredReads instead` }, false);
@@ -988,7 +987,6 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       headSha,
       configSha256,
       assignedAngles: angles,
-      angleInstructions,
       requiredReads: (unitReads.length > 0 ? [...sharedReads.filter((read) => read.kind !== "evidence"), ...unitReads] : sharedReads).map((read) => ({ ...read, before: "review" })),
       suggestedReads: [],
       outputRefs: angles.map((angle) => path.join(findingsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`)),

@@ -174,13 +174,15 @@ export const assertPinnedKeys = (pin) => assertSectionMarkers(pin.role, readFile
  * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
  * pin for the context: `{ role, path, digest, toolchainRoot, keys?, root? }` (ADR 2482). `keys` name the keyed sections the
  * context selects; `toolchainRoot` is the emitting toolchain, which the template's worker rules resolve contracts against;
- * `rooted: false` makes the first-read line use the plain launcher. A refusal of the builder throws as a WorkOrderRefusal.
+ * `rooted: false` makes the first-read line use the plain launcher. `sections` (`[{ key, body }]`) append one keyed section
+ * each to the built text, so run-derived text such as a configured angle prompt changes the digest. A refusal of the builder throws as a WorkOrderRefusal.
  */
-export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true }) {
+export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, sections = [] }) {
   const build = roleTemplateBuilder(role);
   if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`, false, `operator: dispatch one of the roles with a template (${[...ROLE_TEMPLATES.keys()].join(", ")}), or register a template source for ${role}`);
   const built = build();
   if (!built.ok) throw new WorkOrderRefusal(built.reason, built.error, false, built.recovery);
+  built.text += sections.map(({ key, body }) => `\n<!-- section: ${key} -->\n${body}\n<!-- /section -->\n`).join("");
   assertSectionMarkers(role, built.text, keys);
   const digest = materializationHash(built.text);
   tmpRoot = path.resolve(tmpRoot);
