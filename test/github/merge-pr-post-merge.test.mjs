@@ -372,6 +372,7 @@ test("3380: the board move passes a backoff sleep that rejects once the wait wou
   await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board: new Map([[7, "In Progress"]]), sleeps }));
   assert.ok(sleeps.length > 0);
   await assert.rejects(sleeps[0](60_000), /deadline/);
+  await assert.rejects(sleeps[0](60_000), /rate limit or transport failure/);
 }));
 
 test("3380: a merge moves the card to the renamed Done column of queue.statusColumns", withRepo({}, async (repo) => {

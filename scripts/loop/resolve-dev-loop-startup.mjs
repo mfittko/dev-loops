@@ -1803,7 +1803,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
     const boundedRunChild = (command, args, childEnv, stdinText, opts) => {
       if (Date.now() >= deadline) throw new Error(`board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms passed`);
       // The gh backoff sleeps 30 s before a retry: refuse a wait that would end at the deadline so no retry starts after it.
-      const sleep = (ms) => (Date.now() + ms >= deadline ? Promise.reject(new Error(`board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms passed`)) : new Promise((resolve) => setTimeout(resolve, ms)));
+      const sleep = (ms) => (Date.now() + ms >= deadline ? Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms`)) : new Promise((resolve) => setTimeout(resolve, ms)));
       return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
     };
     const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild });

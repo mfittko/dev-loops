@@ -5721,6 +5721,7 @@ test("3380: the board claim passes a backoff sleep that rejects once the wait wo
     };
     await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
     assert.match(sleepOutcome, /deadline/);
+    assert.match(sleepOutcome, /rate limit or transport failure/);
   });
 });
 
