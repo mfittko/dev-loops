@@ -2597,7 +2597,7 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
   // exceeds single-wave capacity) keeps the multi-wave plan unchanged.
   const perAngleMode = config?.gates?.fanout?.mode === "per-angle";
   let unitBound = resolveReviewerUnitBound(requestedUnitBound);
-  // ADR 0278 size tier: an eligible small round packs whole base units, per
+  // ADR 0278 size tier: an eligible round packs whole base units, per
   // resolved model, into units of at most the tier's bound. This replaces the
   // single-wave packing below; verification re-derives the unpacked base units.
   // An applied tier still packs under `sequential: true`; only the wave scheduler serializes the units.
@@ -2709,7 +2709,7 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
   const wavePlan = scheduleFanoutWaves(groups, effectiveConcurrency);
   const pendingGroups = preflight.pendingGroups;
   const pendingWavePlan = scheduleFanoutWaves(pendingGroups, effectiveConcurrency);
-  // The plan's size-tier record (AC4): only present when sizeTiers is configured, so a repo without the key keeps today's artifact shape.
+  // The plan's size-tier record (AC4): present whenever the loaded config carries a sizeTiers list.
   const wholeLogicLoc = Number.isFinite(sizeOutcome?.wholeLogicLoc) ? sizeOutcome.wholeLogicLoc : (reusedTier && Number.isFinite(priorSizeTier?.wholeLogicLoc) ? priorSizeTier.wholeLogicLoc : null);
   const sizeTier = Array.isArray(config?.gates?.fanout?.sizeTiers)
     ? { wholeLogicLoc, tier: tierPacked ? tierDecision.tier : null, angleCount: groups.reduce((n, g) => n + g.angles.length, 0), unitCount: expandDispatchUnits(groups, dispatchGroupNames, unitBound).length, reasons: sizeTierReasons }

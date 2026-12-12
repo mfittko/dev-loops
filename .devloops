@@ -42,8 +42,12 @@ gates:
   fanout:
     maxConcurrent: 5
     # Size tier (ADR 0278): this repo inherits the shipped tier, so every draft
-    # or pre-approval round without gate:full packs same-model angles into
-    # dispatch units of up to 10. `sizeTiers: []` here restores the base grouping.
+    # or pre-approval round without gate:full that has size evidence packs
+    # same-model angles into dispatch units of up to 10. Without size evidence,
+    # with an unreadable changed file, above the tier ceiling or with a
+    # mixed-model base unit, the base grouping stays (see
+    # skills/docs/gate-coordinator-fanout-contract.md). `sizeTiers: []` here
+    # restores the base grouping.
   # Drop the generated .claude mirror trees from the required reviewer diff.
   # scripts/claude/generate-claude-assets.mjs owns every file in them, and
   # test/contracts/claude-assets-reproducible.test.mjs proves byte parity with

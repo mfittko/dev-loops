@@ -5166,6 +5166,21 @@ test("issue 3784: a recorded round with no applied tier, or an unreadable record
       assert.match(err.recovery, /retire-gate-round\.mjs/);
       return true;
     });
+    // A failed live-sentinel scan refuses on its own: with no sentinel and a readable recorded context, only a tmp/ that cannot be listed (mode 0300) stops the tier rebuild.
+    if (process.getuid?.() !== 0) {
+      await rm(sentinel);
+      await chmod(path.resolve(repoRoot, "tmp"), 0o300);
+      try {
+        await assert.rejects(write(tierPlan), (err) => {
+          assert.match(err.message, /dispatched under the old grouping/);
+          assert.match(err.recovery, /retire-gate-round\.mjs/);
+          return true;
+        });
+      } finally {
+        await chmod(path.resolve(repoRoot, "tmp"), 0o700);
+      }
+      await writeFile(sentinel, "{}\n", "utf8");
+    }
     // An unreadable recorded context refuses with its true reason and never reads as "no prior round".
     await writeFile(path.resolve(repoRoot, buildGateContextPath(id)), "{not json", "utf8");
     await assert.rejects(write(tierPlan), (err) => {
