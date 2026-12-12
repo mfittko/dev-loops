@@ -180,8 +180,8 @@ test("f) a produced blocked artifact directory cannot consolidate clean via cons
 // Copilot review (thread 2, issue 2155): the blocked artifact now writes to
 // the CANONICAL per-angle path `<angle>.json` (sanitizeScopeSegment-d for
 // filesystem safety only) — the SAME path the scoped reviewer's own normal
-// artifact for that angle uses (see agents/review.agent.md's write-path
-// invariant). Two distinct angles that sanitize-collide (e.g. "a/b" and
+// artifact for that angle uses (see the findings write path rule in agents/templates/review.md).
+// Two distinct angles that sanitize-collide (e.g. "a/b" and
 // "a-b" both sanitize to "a-b") landing in the SAME file is therefore a
 // PRE-EXISTING property of the whole per-angle artifact scheme — every
 // reviewer artifact uses `<angle>.json` — not something this producer

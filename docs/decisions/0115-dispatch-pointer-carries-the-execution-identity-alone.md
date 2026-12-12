@@ -8,6 +8,8 @@ Amends [ADR 0106](./0106-workers-pull-deterministic-work-orders.md): that record
 
 Amended by [3887](./3887-pull-line-launcher-root.md): the pointer may also carry a launcher root, `--repo-root <root>`, ahead of the script path.
 
+Amended by [2482](./2482-every-persona-pulls-one-work-order.md): the sanctioned pull line has two more forms, `--role <role> <executionIdentity>` and `--role <role>`, and the execution identity has five more prefixes.
+
 ## Context
 
 The dispatch pull line carried three values for every role. The long line invited edits. On PR 2546, every fixer appended `; echo "EXIT $?"` to it. The Bash gate records the fixer's agent binding only for the exact pull line, so the pull wrote a receipt with no binding marker. The Write/Edit guard then denied every edit with no hint about the cause.

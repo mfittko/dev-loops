@@ -34,7 +34,15 @@ async function withRound(fn) {
       assert.equal(result.status, 0, result.stderr || result.stdout);
       return JSON.parse(result.stdout);
     };
+    // A unit counts as pulled only with both receipts (ADR 2482): the context pull and the bound template pull.
     const pull = (unit) => {
+      for (const args of [[unit.executionIdentity], ["--role", "review", unit.executionIdentity]]) {
+        const result = run("scripts/github/pull-work-order.mjs", args);
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+      }
+    };
+    // A crash between the two pulls leaves the context receipt alone.
+    const pullContextOnly = (unit) => {
       const result = run("scripts/github/pull-work-order.mjs", [unit.executionIdentity]);
       assert.equal(result.status, 0, result.stdout + result.stderr);
     };
@@ -52,7 +60,7 @@ async function withRound(fn) {
       return new Map(await Promise.all(files.map(async (file) => [file, await readFile(path.join(tmpRoot, file), "utf8")])));
     };
     const readPlan = async () => JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
-    await fn({ emit, pull, fanin, write, writeSentinel, snapshot, readPlan, findingsDir });
+    await fn({ emit, pull, pullContextOnly, fanin, write, writeSentinel, snapshot, readPlan, findingsDir });
   } finally {
     await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
   }
@@ -86,7 +94,8 @@ async function replaceAndFanIn(round, third, thirdWrites) {
   assert.equal(JSON.parse(done.stdout).overallVerdict, "clean");
   const after = await snapshot();
   // The replaced unit's receipt is rewritten under its new execution identity; every sibling file stays byte-identical.
-  for (const [file, bytes] of before) if (!bytes.includes(`"${third.scope}"`)) assert.equal(after.get(file), bytes, file);
+  // Both receipts of the replaced unit name its scope (the template receipt only inside its work-order reference).
+  for (const [file, bytes] of before) if (!bytes.includes(third.scope)) assert.equal(after.get(file), bytes, file);
   assert.deepEqual(await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8"))), siblingBytes);
   assert.deepEqual((await readPlan()).units.map((unit) => unit.resumed === true), [true, true, false]);
 }
@@ -103,6 +112,16 @@ test("issue 3884: a blocked unit is replaced in the same round, the siblings sta
 test("issue 3884: a terminal unit with no pull receipt is replaced in the same round and fan-in passes", async () => {
   await withRound(async (round) => {
     const third = await finishSiblings(round);
+    await round.write("pr-description", "clean");
+    await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
+// A7 (ADR 3909): a reviewer unit that pulled its context but never its role template counts as receipt-less and is replaced.
+test("A7: a unit with a context receipt and no template receipt is refused by fan-in and replaced in the same round", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pullContextOnly(third);
     await round.write("pr-description", "clean");
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });

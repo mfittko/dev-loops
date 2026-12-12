@@ -136,7 +136,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
   assert.equal(sites([
     "packages/core/src/loop/bash-gate-decisions.mjs", "packages/core/src/claude/hook-decisions.mjs",
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
-  ]), 29);
+  ]), 30);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
   assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 23);
 });

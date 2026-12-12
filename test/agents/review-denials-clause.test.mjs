@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 
-for (const rel of ["agents/review.agent.md", ".claude/agents/review.md"]) {
+for (const rel of ["agents/templates/review.md"]) {
   test(`${rel} limits the REVIEW_READ_BOUNDARY steps to scoped angle-review mode`, () => {
     const lines = fs.readFileSync(path.join(repoRoot, rel), "utf8").split("\n");
     const denials = lines.filter((line) => line.startsWith("- Denials:"));

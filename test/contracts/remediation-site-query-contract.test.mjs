@@ -27,11 +27,11 @@ test("the remediation site query rule lives in the gate contract and names its i
   }
 });
 
-test("the judge and fixer agent definitions name the rule and their halves of it", () => {
-  const judge = readRepo("agents/judge.agent.md");
+test("the judge and fixer role templates name the rule and their halves of it", () => {
+  const judge = readRepo("agents/templates/judge.md");
   assert.ok(judge.includes("GATE-EXEC-REMEDIATION-SITE-QUERY"));
   for (const needle of ["siteQuery", "defectClass", "acceptedForms[]", "rejectedForms[]", "statedSurfaces[]", "required-rules.json"]) assert.ok(judge.includes(needle), `judge names ${needle}`);
-  const fixer = readRepo("agents/fixer.agent.md");
+  const fixer = readRepo("agents/templates/fixer.md");
   assert.ok(fixer.includes("GATE-EXEC-REMEDIATION-SITE-QUERY"));
   for (const needle of ["one test per form", "returnedSites[]", "skip reason", "ruleCitations[]", "residue"]) assert.ok(fixer.includes(needle), `fixer names ${needle}`);
 });
@@ -43,7 +43,7 @@ test("the spec-authority conflict-evidence rule names the remedy fields", () => 
 
 test("recurrence escalation is removed from the registry, the gate contract and the coordinators", () => {
   assert.equal(readRepo("skills/docs/required-rules.json").includes("GATE-EXEC-RECURRENCE-ESCALATION"), false);
-  for (const file of [GATE_CONTRACT, COORDINATOR_RULES, "agents/gate-coordinator.agent.md", "agents/dev-loop.agent.md"]) {
+  for (const file of [GATE_CONTRACT, COORDINATOR_RULES, "agents/gate-coordinator.agent.md", "agents/dev-loop.agent.md", "agents/templates/coordinator.md"]) {
     const text = readRepo(file);
     assert.equal(text.includes("GATE-EXEC-RECURRENCE-ESCALATION"), false, file);
     assert.equal(text.includes("escalationsSkipped"), false, file);
