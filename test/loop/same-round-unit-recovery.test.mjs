@@ -41,6 +41,11 @@ async function withRound(fn) {
         assert.equal(result.status, 0, result.stdout + result.stderr);
       }
     };
+    // A crash between the two pulls leaves the context receipt alone.
+    const pullContextOnly = (unit) => {
+      const result = run("scripts/github/pull-work-order.mjs", [unit.executionIdentity]);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    };
     const fanin = (...extra) => run("scripts/loop/consolidate-fanin.mjs", ["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", GATE, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot, ...extra]);
     // The full emission clears the findings directory, so each write recreates it.
     const write = async (angle, verdict) => {
@@ -55,7 +60,7 @@ async function withRound(fn) {
       return new Map(await Promise.all(files.map(async (file) => [file, await readFile(path.join(tmpRoot, file), "utf8")])));
     };
     const readPlan = async () => JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
-    await fn({ emit, pull, fanin, write, writeSentinel, snapshot, readPlan, findingsDir });
+    await fn({ emit, pull, pullContextOnly, fanin, write, writeSentinel, snapshot, readPlan, findingsDir });
   } finally {
     await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
   }
@@ -107,6 +112,16 @@ test("issue 3884: a blocked unit is replaced in the same round, the siblings sta
 test("issue 3884: a terminal unit with no pull receipt is replaced in the same round and fan-in passes", async () => {
   await withRound(async (round) => {
     const third = await finishSiblings(round);
+    await round.write("pr-description", "clean");
+    await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
+// A7 (ADR 3909): a reviewer unit that pulled its context but never its role template counts as receipt-less and is replaced.
+test("A7: a unit with a context receipt and no template receipt is refused by fan-in and replaced in the same round", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pullContextOnly(third);
     await round.write("pr-description", "clean");
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });

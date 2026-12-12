@@ -865,14 +865,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     }
   }
   // The reviewer role template is built once for the round, stored content-addressed and pinned in every unit's context (ADR 2482).
-  // Each configured angle's persona and focus prompt is a keyed `angle:<name>` section of that template; an angle with no prompt gets none and refuses in the unit loop below.
-  const angleSections = [...new Set(dispatchUnits.flatMap((unit) => unit.angles))].flatMap((angle) => {
-    const { persona, prompt } = resolveReviewerRole(config, angle);
-    return typeof prompt === "string" && prompt.trim().length > 0 ? [{ key: `angle:${angle}`, body: `### Angle: ${angle} (persona: ${persona})\n${prompt}` }] : [];
-  });
+  // Each configured angle's persona and focus prompt is a keyed `angle:<name>` section of that template, built from the config, so every round at one revision pins one digest; an angle with no prompt has none and refuses in the unit loop below.
   let roleTemplate;
   try {
-    roleTemplate = await pinRoleTemplate({ role: "review", tmpRoot, sections: angleSections });
+    roleTemplate = await pinRoleTemplate({ role: "review", tmpRoot, config });
   } catch (err) {
     if (!(err instanceof WorkOrderRefusal)) throw err;
     return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, recovery: err.recovery ?? "rebuild the review role template (scripts/github/_role-template.mjs), then run the emission again" }, false);

@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveReviewerRole } from "@dev-loops/core/config";
 import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mjs";
 import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mjs";
 import { SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
@@ -131,8 +132,24 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
   return buildRoleTemplate({ docsDir, docs: [source], pins: [], render, markedIds: new Set(defs.keys()), subject: `${role} template`, artifact: "template", source: `agents/templates/${role}.md`, rerun: "then pull the role template again." });
 }
 
-// The four roles of the contract step (S1). Later slices register theirs here.
-for (const role of ["review", "judge", "fixer", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
+/**
+ * The keyed `angle:<name>` sections of every angle the resolved `config` gives a prompt (ADR 2482), sorted by name. Every
+ * review context at one revision and config therefore pins one template, and a unit's keys select its own angles.
+ */
+function reviewAngleSections(config) {
+  const names = Object.values(config?.gates ?? {}).flatMap((gate) => (Array.isArray(gate?.angles) ? gate.angles : [])).map((entry) => (typeof entry === "string" ? entry : entry?.name));
+  return [...new Set(names.filter((name) => typeof name === "string" && name !== ""))].sort().flatMap((angle) => {
+    const { persona, prompt } = resolveReviewerRole(config, angle);
+    return typeof prompt === "string" && prompt.trim().length > 0 ? [`\n<!-- section: angle:${angle} -->\n### Angle: ${angle} (persona: ${persona})\n${prompt}\n<!-- /section -->\n`] : [];
+  });
+}
+
+// The four roles of the contract step (S1). Later slices register theirs here. A builder takes `{ config }`, the resolved dev-loops config; only the review template reads it.
+for (const role of ["judge", "fixer", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
+registerRoleTemplate("review", ({ config } = {}) => {
+  const built = buildSourceTemplate("review");
+  return built.ok ? { ...built, text: built.text + reviewAngleSections(config).join("") } : built;
+});
 
 /** The named steps of each role: the values a required read's `before` takes (ADR 2482, item 6). */
 export const ROLE_STEPS = Object.freeze({ review: ["review"], judge: ["judgment"], fixer: ["edit", "push"], coordinator: ["coordinate"] });
@@ -174,15 +191,14 @@ export const assertPinnedKeys = (pin) => assertSectionMarkers(pin.role, readFile
  * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
  * pin for the context: `{ role, path, digest, toolchainRoot, keys?, root? }` (ADR 2482). `keys` name the keyed sections the
  * context selects; `toolchainRoot` is the emitting toolchain, which the template's worker rules resolve contracts against;
- * `rooted: false` makes the first-read line use the plain launcher. `sections` (`[{ key, body }]`) append one keyed section
- * each to the built text, so run-derived text such as a configured angle prompt changes the digest. A refusal of the builder throws as a WorkOrderRefusal.
+ * `rooted: false` makes the first-read line use the plain launcher. `config` is the resolved dev-loops config the builder reads
+ * (the review template's angle sections). A refusal of the builder throws as a WorkOrderRefusal.
  */
-export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, sections = [] }) {
+export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, config }) {
   const build = roleTemplateBuilder(role);
   if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`, false, `operator: dispatch one of the roles with a template (${[...ROLE_TEMPLATES.keys()].join(", ")}), or register a template source for ${role}`);
-  const built = build();
+  const built = build({ config });
   if (!built.ok) throw new WorkOrderRefusal(built.reason, built.error, false, built.recovery);
-  built.text += sections.map(({ key, body }) => `\n<!-- section: ${key} -->\n${body}\n<!-- /section -->\n`).join("");
   assertSectionMarkers(role, built.text, keys);
   const digest = materializationHash(built.text);
   tmpRoot = path.resolve(tmpRoot);

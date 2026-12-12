@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
@@ -34,7 +35,7 @@ are searched (default: tmp/ of every checkout of this repo, current checkout fir
 --role <role> <executionIdentity> (ADR 2482) is the bound template pull: <role> is the role of the identity's
 prefix. When the verified context pins a role template, the pull prints the stored template bytes after
 the materializationHash check and writes a template receipt under tmp/work-order-receipts/templates/.
---role <role> alone prints the current template of <role>, built from this checkout, with its digest and a toolchainRoot: line (the root the template's <toolchainRoot> contract paths resolve against), and writes no receipt.
+--role <role> alone prints the current template of <role>, built from this checkout and its resolved config (the review template holds the angle sections of every configured angle), with its digest and a toolchainRoot: line (the root the template's <toolchainRoot> contract paths resolve against), and writes no receipt.
 Refusals (stdout JSON, exit 1; a refusal that names a recovery carries it in "recovery"): dispatch_reference_mismatch (retryable: a caller that
 passed --tmp-root re-runs with no --tmp-root, otherwise re-dispatch the SAME unit
 with its canonical reference), dispatch_identity_mismatch,
@@ -164,7 +165,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     process.stderr.write(`the lookup form --role <role> reads no executionIdentity and takes no --tmp-root\n${USAGE}\n`);
     return 2;
   }
-  if (lookup) return lookupRoleTemplate(values.role);
+  if (lookup) return lookupRoleTemplate(values.role, (await loadDevLoopConfig({ repoRoot: cwd })).config);
   const tmpRoots = values["tmp-root"] ? [path.resolve(cwd, values["tmp-root"])] : resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"));
   // An injected receiptTmpRoot pins where the receipt lands, which the child cannot honor: pull locally.
   const execution = positionals[0];
@@ -199,11 +200,11 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
 }
 
 /** The lookup form: print the current template of `role` from this checkout with its digest, and write no receipt. */
-function lookupRoleTemplate(role) {
+function lookupRoleTemplate(role, config) {
   const build = roleTemplateBuilder(role);
   const refused = (body) => (process.stdout.write(`${JSON.stringify({ ok: false, ...body })}\n`), 1);
   if (!build) return refused({ refusal: "role_template_missing", retryable: false, error: `role ${role} has no template source yet`, recovery: "pull the context with `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`" });
-  const built = build();
+  const built = build({ config });
   if (!built.ok) return refused({ refusal: built.reason, retryable: false, error: built.error, recovery: built.recovery });
   // A lookup has no context to carry `roleTemplate.toolchainRoot`, so the template's `<toolchainRoot>` resolves against this line.
   process.stdout.write(`digest: ${materializationHash(built.text)}\ntoolchainRoot: ${TOOLCHAIN_ROOT}\n\n${built.text}`);

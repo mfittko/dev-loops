@@ -1355,7 +1355,7 @@ test("a unit key that the review template defines no section for refuses the emi
     assert.equal(status, 1);
     const body = JSON.parse(out.join(""));
     assert.deepEqual({ refusal: body.refusal, recovery: /^operator: /.test(body.recovery) }, { refusal: "role_template_key_unknown", recovery: true });
-    assert.match(body.error, /defines no section keyed "verified-items"/);
+    assert.match(body.error, /defines no section keyed "angle:acceptance-criteria"/);
     await assert.rejects(() => readFile(buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot }), "utf8"), { code: "ENOENT" });
   });
 });

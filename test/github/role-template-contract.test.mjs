@@ -40,15 +40,15 @@ const withRoot = async (fn) => {
 // One emitter fixture per registered role. Each returns the emitted unit { workOrderRef, workOrderDigest, executionIdentity,
 // dispatchPrompt, workOrder }; `variant` changes the target (the pull request, the head) so two executions differ.
 const emitters = {
-  async review(root, variant = 0) {
+  async review(root, variant = 0, angle = "coverage") {
     const pr = 7 + variant, head = String(variant + 1).repeat(40).slice(0, 40), gate = "pre_approval_gate";
     const evidence = `## Validation results at this head\n  ${root}/tmp/validation.json\n`;
     const dir = path.join(root, "tmp", "gate-context", "o-r", `pr-${pr}`);
     await mkdir(dir, { recursive: true });
-    await writeFile(path.join(root, ".devloops"), "version: 1\ngates:\n  preApproval:\n    angles:\n      - name: coverage\n        persona: review\n        prompt: Review the coverage angle.\n", "utf8");
+    await writeFile(path.join(root, ".devloops"), "version: 1\ngates:\n  preApproval:\n    angles:\n      - name: coverage\n        persona: review\n        prompt: Review the coverage angle.\n      - name: security\n        persona: review\n        prompt: Review the security angle.\n", "utf8");
     await writeFile(path.join(dir, `${gate}-${head}.briefing-prefix.txt`), `## Invariant prefix\nfindings: ${root}/tmp/gate-reviews\n`, "utf8");
     await writeFile(path.join(dir, `${gate}-${head}.briefing-volatile.txt`), "# volatile tail\n", "utf8");
-    await writeFile(path.join(dir, `${gate}-${head}.json`), JSON.stringify({ fanout: { groups: [{ name: "coverage", angles: ["coverage"] }] }, requiredReads: [
+    await writeFile(path.join(dir, `${gate}-${head}.json`), JSON.stringify({ fanout: { groups: [{ name: angle, angles: [angle] }] }, requiredReads: [
       { kind: "evidence", path: "tmp/evidence.md", sha256: materializationHash(evidence), bytes: evidence.length, required: true },
     ] }), "utf8");
     const emitted = run(path.join(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mjs"), ["--repo", "o/r", "--pr", String(pr), "--gate", gate, "--head-sha", head], root);
@@ -81,6 +81,35 @@ const emitters = {
   },
 };
 
+// The top-level keys a role's context may hold (A4, ADR 2482 Simplest design item 4). Each key maps to a field of item 4 or to an
+// item 2 run value; a procedure string that is the same for every execution of the role belongs in the role template, not here.
+const COMMON_CONTEXT_KEYS = [
+  "role", "operation", // identifiers: the role and its operation
+  "roleTemplate", // the template reference
+  "target", "headSha", // identifiers: repo, target, head SHA
+  "requiredReads", "suggestedReads", // the step-specific reads
+];
+const CONTEXT_KEYS = {
+  review: [...COMMON_CONTEXT_KEYS,
+    "roundIdentity", "configSha256", // identifiers: gate, round and head; the config digest
+    "assignedAngles", // the angle selection, as angle names only
+    "outputRefs", "executionRules", // run values: this unit's findings paths and its computed budget
+    "operatorFocus", "operatorFocusDigest"], // findings: the operator's round context
+  judge: [...COMMON_CONTEXT_KEYS,
+    "roundIdentity", "harness", "round", "configSha256", // identifiers
+    "mediumFixWindow", "priorActItems", "closureRound", "operatorDeferred", "operatorRejected", "operatorFocus", "operatorFocusDigest", "sliceLinkage", "sliceLinkageIssues", "copilotBodyClusterId", // findings and mode of the round
+    "authority", // the spec digest and the digests of the pinned sources
+    "contracts", "citedRules", "outputSchemas", "outputRefs", "executionRules"], // pinned contract digests and per-round output run values
+  fixer: [...COMMON_CONTEXT_KEYS,
+    "phase", "source", "gate", "configSha256", // identifiers and the findings source
+    "operatorFocus", "operatorFocusDigest", "authority", // findings and the spec digest
+    "mutationAuthority", "contracts", "outputRefs", "planPath", "executionRules", // run values: the branch and paths, the pinned contracts and the plan and output paths
+    "failedChecks", "failedChecksOmitted", "prBodyFingerprints"], // findings: the failed checks and the coordinator-owned PR-body items
+  coordinator: [...COMMON_CONTEXT_KEYS,
+    "entry", "startup", "handoff", // the findings or mode key: the entry, its flags and the handoff envelope
+    "allowedFiles", "ruleReferences"], // run values: the unit's file glob and the rule references of the entry
+};
+
 // The line `## First required read` names (ADR 2482), as an argument list for the pull script.
 const firstReadLine = (context) => {
   const lines = [...context.matchAll(/## First required read\n\nBefore any other read or step, run `([^`]+)` once and follow the role template/g)];
@@ -102,6 +131,7 @@ for (const role of Object.keys(emitters)) {
       const pin = unit.workOrder.roleTemplate;
       assert.deepEqual({ role: pin.role, digestShape: /^sha256:[0-9a-f]{64}$/.test(pin.digest), absolute: path.isAbsolute(pin.path), toolchainRoot: path.isAbsolute(pin.toolchainRoot) }, { role, digestShape: true, absolute: true, toolchainRoot: true });
       assert.equal(unit.workOrderDigest.startsWith("sha256:"), true);
+      assert.deepEqual(Object.keys(unit.workOrder).filter((key) => !CONTEXT_KEYS[role].includes(key)), [], `${role}: a context key outside the item 4 allowlist belongs in the role template or needs a mapping in CONTEXT_KEYS`);
       const query = { receiptTmpRoot: receiptRoot(root), role, workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity };
 
       // The context pull: the exact line of the dispatch pointer. It prints no template section.
@@ -149,19 +179,14 @@ for (const role of Object.keys(emitters)) {
       assert.deepEqual({ reason: refused.reason, recovery: /re-emit the context/.test(refused.recovery) }, { reason: "template_not_pinned", recovery: true });
       await writeFile(contextReceiptFile, JSON.stringify(contextReceipt));
 
-      // A3: the lookup form from an empty directory prints every section with the digest and writes no receipt.
-      await withRoot(async (empty) => {
-        const lookup = run(PULL, ["--role", role], empty);
-        assert.equal(lookup.status, 0, lookup.stdout + lookup.stderr);
-        // The lookup builds the template of the source alone; the emitter appends the keyed angle sections of a review round (A2), so the stored bytes extend the lookup bytes.
-        const looked = roleTemplateBuilder(role)().text;
-        const header = `digest: ${materializationHash(looked)}\ntoolchainRoot: ${pin.toolchainRoot}\n\n`;
-        assert.ok(lookup.stdout.startsWith(`${header}# ${role} role template\n`));
-        assert.deepEqual(await readdir(empty), [], "the lookup writes nothing");
-        assert.equal(lookup.stdout.slice(header.length), looked, "the lookup prints the template of the source");
-        assert.ok(stored.startsWith(looked), "the emitter stored the lookup bytes, plus keyed sections only");
-        if (role !== "review") assert.equal(stored, looked, `${role} stores the lookup bytes alone`);
-      });
+      // A3: the lookup form, run in the checkout the context came from, prints every section with the digest the context names and writes no receipt.
+      const before = await readdir(root);
+      const lookup = run(PULL, ["--role", role], root);
+      assert.equal(lookup.status, 0, lookup.stdout + lookup.stderr);
+      const header = `digest: ${pin.digest}\ntoolchainRoot: ${pin.toolchainRoot}\n\n`;
+      assert.ok(lookup.stdout.startsWith(`${header}# ${role} role template\n`));
+      assert.deepEqual(await readdir(root), before, "the lookup writes nothing");
+      assert.equal(lookup.stdout.slice(header.length), stored, "the lookup prints the stored template of every role, review included");
 
       // A role other than the identity's refuses.
       const other = Object.values(IDENTITY_ROLES).find((candidate) => candidate !== role);
@@ -250,8 +275,25 @@ test("a configured angle prompt is a keyed template section: it changes the temp
     const stored = await readFile(unit.workOrder.roleTemplate.path, "utf8");
     assert.match(filterTemplateSections(stored, unit.workOrder.roleTemplate.keys), /### Angle: coverage \(persona: review\)\nCheck whether tests cover/);
     assert.equal(filterTemplateSections(stored, ["mode:full-pr"]).includes("### Angle: coverage"), false, "an unselected angle prints no section");
-    const pin = (body) => pinRoleTemplate({ role: "review", tmpRoot: path.join(root, "tmp-pins"), sections: [{ key: "angle:coverage", body }] });
+    const pin = (prompt) => pinRoleTemplate({ role: "review", tmpRoot: path.join(root, "tmp-pins"), config: { gates: { preApproval: { angles: [{ name: "coverage", persona: "review", prompt }] } } } });
     assert.notEqual((await pin("the first prompt")).digest, (await pin("the second prompt")).digest, "a changed angle prompt changes the digest");
+  });
+});
+
+test("two review rounds with different angle selections at one revision pin one digest that the lookup prints, and each bound pull prints only its own angle (A2, A3)", async () => {
+  await withRoot(async (root) => {
+    const [coverage, security] = [await emitters.review(root, 0, "coverage"), await emitters.review(root, 1, "security")];
+    assert.deepEqual([coverage.workOrder.assignedAngles, security.workOrder.assignedAngles], [["coverage"], ["security"]]);
+    assert.equal(coverage.workOrder.roleTemplate.digest, security.workOrder.roleTemplate.digest, "the angle selection does not change the digest");
+    const lookup = run(PULL, ["--role", "review"], root);
+    assert.equal(lookup.status, 0, lookup.stdout + lookup.stderr);
+    assert.ok(lookup.stdout.startsWith(`digest: ${coverage.workOrder.roleTemplate.digest}\n`), "the lookup digest equals the digest the emitted contexts name");
+    for (const [unit, own, other] of [[coverage, "coverage", "security"], [security, "security", "coverage"]]) {
+      assert.equal(run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), root).status, 0);
+      const printed = run(PULL, ["--role", "review", unit.executionIdentity], root);
+      assert.equal(printed.status, 0, printed.stdout + printed.stderr);
+      assert.ok(printed.stdout.includes(`### Angle: ${own} `) && !printed.stdout.includes(`### Angle: ${other} `), `the bound pull prints only the ${own} angle`);
+    }
   });
 });
 

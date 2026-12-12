@@ -1155,6 +1155,28 @@ test("consolidateGateFanin fails closed on a missing, wrong-execution, wrong-uni
   }
 });
 
+// A7 (ADR 2482): a context receipt alone does not complete a unit; fan-in also needs a template receipt of the pinned digest.
+test("consolidateGateFanin fails closed on a missing or mismatched template receipt", async () => {
+  const unit = matchingEmitPlan().units[0];
+  for (const [mutate, reason] of [
+    [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef)), /template_receipt_missing/],
+    [async (planDir) => {
+      const file = templateReceiptPath(planDir, unit.workOrderRef);
+      await writeJson(file, { ...JSON.parse(await readFile(file, "utf8")), templateDigest: "sha256:other-template" });
+    }, /template_receipt_mismatch/],
+  ]) {
+    await withFindingsDir({ "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: EMIT_HEAD } }, (dir) => withTempDir(async (planDir) => {
+      const planPath = await writeEmitPlan(planDir, matchingEmitPlan());
+      await writeEmitPlanReceipt(planDir, unit);
+      await mutate(planDir);
+      await assert.rejects(
+        () => consolidateGateFanin({ findingsDir: dir, emitPlan: planPath, gate: "review", headSha: EMIT_HEAD, tmpRoot: planDir, receiptTmpRoot: planDir }),
+        (err) => reason.test(err.message) && /incomplete delivery evidence/.test(err.message),
+      );
+    }));
+  }
+});
+
 // docs.json is a stale prior-round result (mtime before the pull), so it must not count.
 test("consolidateGateFanin classifies a matching receipt without a post-pull result artifact as an interrupted reviewer, never complete", async () => {
   await withFindingsDir({ "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: EMIT_HEAD }, "docs.json": { angle: "docs", verdict: "clean", findings: [], headSha: EMIT_HEAD } }, (dir) => withTempDir(async (planDir) => {
