@@ -1912,7 +1912,7 @@ test("writeGateFindingsLog records provenance in the ledger when passed", async 
       // angles (pr-checklist, holistic) and stay within its configured pool —
       // this test isolates repoRoot from any repo-local .devloops via tmpDir,
       // but the packaged extension defaults still apply regardless of repoRoot.
-      provenance: JSON.stringify({ distinctReviewers: 4, perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }, { angle: "holistic", reviewer: "review-d" }] }),
+      provenance: JSON.stringify({ distinctReviewers: 4, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }, { angle: "holistic", reviewer: "review-d" }] }),
       tmpRoot: tmpDir,
     }, { repoRoot: tmpDir });
     const fullPath = path.join(tmpDir, "gate-findings", "owner-repo", "pr-7", "pre_approval_gate-abc1234567890abcdef000000000000000000000.json");

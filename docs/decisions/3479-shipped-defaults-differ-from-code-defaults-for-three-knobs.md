@@ -8,6 +8,8 @@ Amends [0017](0017-devloops-root-config-layered-precedence.md) for its parity cl
 
 Amends [0026](0026-light-mode-inline-micro-prs.md) for the shipped `lightMode` default
 
+Amended by [3972](./3972-ship-the-size-tier-and-move-dry-and-yagni-to-draft.md): the size tier ships as a default, and this repository inherits the shipped tier.
+
 ## Context
 
 [ADR 0017](0017-devloops-root-config-layered-precedence.md) requires the shipped defaults in `packages/core/src/config/extension-defaults.yaml` to stay permissive and byte-equivalent in effect to the code defaults in `BUILT_IN_DEFAULTS`. It calls any gap between them a bug. [ADR 0026](0026-light-mode-inline-micro-prs.md) states that the built-in `lightMode` default ships `enabled: false`.

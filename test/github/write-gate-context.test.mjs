@@ -1717,7 +1717,8 @@ test("CLI without --base and without --angles: static fallback pool + CLI/API pa
   // falls back to the full static configured pool (mandatory floor + angles).
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-nobase-noangles-"));
   try {
-    await writeDraftDevLoops(repoRoot); // dynamicAngles: true
+    // No "docs": `docs` grows the docs-surface group to 4 and the 24-angle pool no longer packs into one wave.
+    await writeDraftDevLoops(repoRoot, { angles: ["scope", "coverage", "correctness", "link-check", "config-drift"] }); // dynamicAngles: true
     await main([
       "--repo", "owner/repo", "--pr", "60", "--gate", "draft_gate",
       "--head-sha", "abc1234567890",
@@ -1733,7 +1734,7 @@ test("CLI without --base and without --angles: static fallback pool + CLI/API pa
     // despite dynamicAngles:true. This repo's own shipped extension-defaults.yaml
     // also configures the draft gate (merged by name, D3), so the resolved set
     // is a superset of this fixture's own angles rather than an exact list.
-    for (const a of ["gate-evidence", "scope", "coverage", "correctness", "docs", "link-check", "config-drift"]) {
+    for (const a of ["gate-evidence", "scope", "coverage", "correctness", "link-check", "config-drift"]) {
       assert.ok(cliArtifact.resolvedAngles.includes(a), `${a} present in the static fallback pool`);
     }
 
@@ -4939,6 +4940,95 @@ test("writeGateContext REFUSES, naming the retirement command and the briefed re
         return true;
       },
     );
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("issue 3784: a same-head rebuild of a round dispatched under the old grouping resumes on it or refuses with a retire recovery, never mixing both plans", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-old-grouping-"));
+  const fullSha = "abc1234567890def".padEnd(40, "0");
+  try {
+    const angles = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    const args = ["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", fullSha, "--angles", JSON.stringify(angles), "--acceptance-criteria", "#9", "--issue-body", "Body."];
+    const evidence = { env: {}, sizeOutcome: { outcome: "pass", wholeLogicLoc: 30, tierLogicLoc: { t1: 0 } }, changedFiles: ["docs/a.md"] };
+    const oldPlan = resolveFanoutDispatch({ version: 1 }, "draft", angles, evidence);
+    const tierPlan = resolveFanoutDispatch({ version: 1, gates: { fanout: { sizeTiers: [{ maxWholeLogicLoc: 100, maxAnglesPerUnit: 10 }] } } }, "draft", angles, evidence);
+    assert.equal("sizeTier" in oldPlan, false, "the old plan records no size tier");
+    assert.notEqual(tierPlan.sizeTier.tier, null);
+    assert.notDeepEqual(tierPlan.groups, oldPlan.groups);
+    const write = (fanoutDispatch) => writeGateContext({ ...parseWriteGateContextCliArgs(args), fanoutDispatch }, { repoRoot });
+    const recordedGroups = async () => (await readGateContext({ repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: fullSha }, { repoRoot })).fanout.groups;
+    await write(oldPlan);
+    assert.deepEqual(await recordedGroups(), oldPlan.groups);
+    const sentinel = path.resolve(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-scope-${fullSha}.json`);
+    await mkdir(path.dirname(sentinel), { recursive: true });
+    await writeFile(sentinel, "{}\n", "utf8");
+    // A live round under the old grouping refuses the tier plan and names the retire command.
+    await assert.rejects(write(tierPlan), (err) => {
+      assert.match(err.message, /dispatched under the old grouping/);
+      assert.match(err.recovery, /retire-gate-round\.mjs/);
+      return true;
+    });
+    assert.deepEqual(await recordedGroups(), oldPlan.groups, "the refusal left the recorded membership");
+    // Resuming on the recorded old plan stays allowed.
+    await write(oldPlan);
+    assert.deepEqual(await recordedGroups(), oldPlan.groups);
+    // After the retire the tier plan is the round's only plan.
+    await rm(sentinel);
+    await write(tierPlan);
+    assert.deepEqual(await recordedGroups(), tierPlan.groups);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("issue 3784: a recorded round with no applied tier, or an unreadable recorded context, refuses a same-head tier rebuild while a sentinel is live", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-no-applied-tier-"));
+  const fullSha = "abc1234567890def".padEnd(40, "0");
+  try {
+    const angles = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    const id = { repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: fullSha };
+    const args = ["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", fullSha, "--angles", JSON.stringify(angles), "--acceptance-criteria", "#9", "--issue-body", "Body."];
+    const tierConfig = { version: 1, gates: { fanout: { sizeTiers: [{ maxWholeLogicLoc: 100, maxAnglesPerUnit: 10 }] } } };
+    const evidence = { env: {}, sizeOutcome: { outcome: "pass", wholeLogicLoc: 30, tierLogicLoc: { t1: 0 } }, changedFiles: ["docs/a.md"] };
+    const flooredPlan = resolveFanoutDispatch(tierConfig, "draft", angles, { env: {}, changedFiles: ["docs/a.md"] });
+    const tierPlan = resolveFanoutDispatch(tierConfig, "draft", angles, evidence);
+    assert.equal(flooredPlan.sizeTier.tier, null, "the recorded round applied no tier");
+    assert.notEqual(tierPlan.sizeTier.tier, null);
+    const write = (fanoutDispatch) => writeGateContext({ ...parseWriteGateContextCliArgs(args), fanoutDispatch }, { repoRoot });
+    await write(flooredPlan);
+    const sentinel = path.resolve(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-scope-${fullSha}.json`);
+    await mkdir(path.dirname(sentinel), { recursive: true });
+    await writeFile(sentinel, "{}\n", "utf8");
+    await assert.rejects(write(tierPlan), (err) => {
+      assert.match(err.message, /dispatched under the old grouping/);
+      assert.match(err.recovery, /retire-gate-round\.mjs/);
+      return true;
+    });
+    // A failed live-sentinel scan refuses on its own: with no sentinel and a readable recorded context, only a tmp/ that cannot be listed (mode 0300) stops the tier rebuild.
+    if (process.getuid?.() !== 0) {
+      await rm(sentinel);
+      await chmod(path.resolve(repoRoot, "tmp"), 0o300);
+      try {
+        await assert.rejects(write(tierPlan), (err) => {
+          assert.match(err.message, /dispatched under the old grouping/);
+          assert.match(err.recovery, /retire-gate-round\.mjs/);
+          return true;
+        });
+      } finally {
+        await chmod(path.resolve(repoRoot, "tmp"), 0o700);
+      }
+      await writeFile(sentinel, "{}\n", "utf8");
+    }
+    // An unreadable recorded context refuses with its true reason and never reads as "no prior round".
+    await writeFile(path.resolve(repoRoot, buildGateContextPath(id)), "{not json", "utf8");
+    await assert.rejects(write(tierPlan), (err) => {
+      assert.match(err.message, /recorded context could not be read/);
+      assert.doesNotMatch(err.message, /dispatched under the old grouping/);
+      assert.match(err.recovery, /retire-gate-round\.mjs/);
+      return true;
+    });
   } finally {
     await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
   }
