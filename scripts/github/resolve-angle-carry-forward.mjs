@@ -34,7 +34,7 @@ import {
   resolveAngleCarryForward,
   resolveConvergenceCarryForward,
 } from "@dev-loops/core/loop/gate-carry-forward";
-import { baseAngleName, ledgerAngleNames, orderAnglesByCatalog, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
+import { baseAngleName, checkFanoutAngleCoverage, ledgerAngleNames, orderAnglesByCatalog, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
@@ -583,13 +583,16 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     }
     const fixedAngles = [...alwaysRerun, ...resolvedAngles].map(baseAngleName);
     const deriveUnits = (angles) => resolveFanoutGroups(config, catalogKey, orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
-    const rawPlan = planOverWriterUnits({
-      priorAngles: ledgerAngleNames(log.provenance?.perAngle, pool), fixedAngles, deriveUnits,
+    // ADR 3977: the plan stays inside the gate's contract pool, the pool the findings-log writer checks (an empty pool skips the check, as in the writer).
+    const inGatePool = (angle) => checkFanoutAngleCoverage([{ angle }], { pool }).foreignAngles.length === 0;
+    const poolPlan = planOverWriterUnits({
+      priorAngles: ledgerAngleNames(log.provenance?.perAngle, pool).filter(inGatePool), fixedAngles, deriveUnits,
       buildPlan: (baseUnits) => buildCarryForwardPlan({
         log, changedFiles: partial ? baseMerge.rerunPaths : changedFiles, incrementalFiles, alwaysRerun,
         deltaComplete: partial || reduced, rules, rerunAngles: options.rerunAngles, baseUnits, freshAngles: resolvedAngles,
       }),
     });
+    const rawPlan = { ...poolPlan, carried: poolPlan.carried.filter((c) => inGatePool(c.angle)), mustRerun: poolPlan.mustRerun.filter((m) => inGatePool(m.angle)) };
     // AC1 (ADR 0061): optional --spec-authority stamps the pinned revision
     // identity onto the plan via the ONE shared helper. Pure no-op when absent.
     // Resolved against `repoRoot` (default process.cwd()) — matching every
