@@ -198,7 +198,8 @@ function isStale(mainRoot, checkoutRoots, order, executionIdentity) {
  * Current fixer grants `[{ branch, allowedPaths, outputRef }]` of the main checkout `mainRoot`:
  * a receipt with role "fixer" whose plan lives under `<mainRoot>/tmp/gate-fixer/`, still names
  * the same ref, digest and execution, still reproduces that digest, whose materialized work order
- * still matches the receipt's materializationHash, that is not stale by the pull's own predicate, and whose binding marker names `agentId` (the pulling fixer). The outputRef is
+ * still matches the receipt's materializationHash and whose binding marker names `agentId` (the pulling fixer).
+ * A receipt that is stale by the pull's own predicate yields an outputRef-only grant (`allowedPaths: []`, ADR 3961). The outputRef is
  * derived from the plan location and execution, never read from the plan's unbound outputRefs
  * field. Any other receipt grants nothing; a missing agentId grants nothing. `checkoutRoots` are
  * every listed checkout root; the retirement check scans each root's tmp/, as the pull does.
@@ -235,10 +236,14 @@ export function loadFixerGrants(mainRoot, agentId, checkoutRoots, dropped = []) 
       // is the authority. A missing or changed materialization grants nothing, so a refused re-pull whose
       // binding marker was already written cannot ride an older receipt.
       let order = null;
+      let text = null;
       try {
-        const text = readFileSync(path.join(path.dirname(planPath), "work-orders", `${plan.executionIdentity}.md`), "utf8");
-        if (`sha256:${sha256(text)}` === receipt.materializationHash) order = JSON.parse(text.slice(text.lastIndexOf("\n```json\n") + "\n```json\n".length, text.lastIndexOf("\n```")));
-      } catch { /* missing or unreadable: materialization_changed */ }
+        text = readFileSync(path.join(path.dirname(planPath), "work-orders", `${plan.executionIdentity}.md`), "utf8");
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error; // unreadable: receipt_unreadable; a missing file is materialization_changed
+      }
+      // A work order that hashes to the receipt but does not parse throws: receipt_unreadable.
+      if (text !== null && `sha256:${sha256(text)}` === receipt.materializationHash) order = JSON.parse(text.slice(text.lastIndexOf("\n```json\n") + "\n```json\n".length, text.lastIndexOf("\n```")));
       if (!order || workOrderDigest(order) !== receipt.workOrderDigest) { drop("materialization_changed"); continue; }
       const staleReason = isStale(mainRoot, checkoutRoots, order, plan.executionIdentity);
       if (!templateRequirementMet(mainRoot, receipt, order, agentId, name)) { drop("template_pull_missing"); continue; }

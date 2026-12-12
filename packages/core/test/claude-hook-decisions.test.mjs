@@ -1653,7 +1653,7 @@ test("decideFixerWriteGuard no-grant deny names the emitter and its three source
 
 test("decideFixerWriteGuard appends the dropped entries to every deny and nothing for an empty list (ADR 3961)", () => {
   const dropped = [{ executionIdentity: "f1-0000abcd", reason: "round_retired; only the outputRef stays writable" }, { executionIdentity: null, reason: "not_bound" }];
-  const sentence = "Dropped grants: f1-0000abcd: round_retired; only the outputRef stays writable; (no execution identity): not_bound.";
+  const sentence = "Dropped grants: f1-0000abcd: round_retired; only the outputRef stays writable | (no execution identity): not_bound.";
   for (const [target, over] of [[`${FX_MAIN}/tmp/x.json`, {}], [`${FX_WT}/src/x.mjs`, { grants: [] }], [`${FX_WT}/test/b.test.mjs`, {}]]) {
     const d = fixer(target, { ...over, dropped });
     assert.equal(d.decision, "deny", target);

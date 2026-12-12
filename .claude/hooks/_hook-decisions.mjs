@@ -688,13 +688,14 @@ const inAllowedPaths = (rel, allowedPaths) => Array.isArray(allowedPaths) && all
  * @param {boolean} [params.symlinked] - The literal target crosses a guarded symlink.
  * @param {{ root: string, branch: string|null }[]} [params.checkouts] - Listed checkouts, main first.
  * @param {{ branch: string, allowedPaths: string[], outputRef: string }[]} [params.grants] - Current pull grants.
+ * @param {{ executionIdentity: string|null, reason: string }[]} [params.dropped] - Why a bound receipt granted less than a full grant.
  * @returns {HookDecision}
  */
 export function decideFixerWriteGuard({ agentType = null, targetPath = null, symlinked = false, checkouts = [], grants = [], dropped = [] }) {
   if (normalizeAgentType(agentType) !== FIXER_AGENT_TYPE) return ALLOW;
   // ADR 3961: every deny names why a bound receipt granted less than a full grant.
   const droppedText = dropped.length === 0 ? ""
-    : ` Dropped grants: ${dropped.map((d) => `${d.executionIdentity ?? "(no execution identity)"}: ${d.reason}`).join("; ")}.`;
+    : ` Dropped grants: ${dropped.map((d) => `${d.executionIdentity ?? "(no execution identity)"}: ${d.reason}`).join(" | ")}.`;
   const deny = (why, denyId = "FIXER_MUTATION_BOUNDARY") => ({
     decision: "deny",
     reason: withHookMarker(denyId,

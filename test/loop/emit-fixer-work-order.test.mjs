@@ -1632,6 +1632,7 @@ test("F5: a pulled grant goes stale with the pull's own predicate; an edited out
       assert.equal(hook(wt, target), "deny", why);
       assert.match(denyReason(wt, target), reasonRe);
       assert.match(denyReason(wt, target), /only the outputRef stays writable/);
+      assert.match(denyReason(wt, target), /stop: escalate; FIXER_MUTATION_BOUNDARY/);
       assert.equal(hook(wt, output), "allow", `${why}: the outputRef stays writable`);
       for (const other of [path.join(path.dirname(output), "other.json"), unit.planPath, pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef)]) {
         assert.equal(hook(wt, other), "deny", `${why}: ${other} stays refused`);
@@ -1658,12 +1659,22 @@ test("F5: a pulled grant goes stale with the pull's own predicate; an edited out
     assertOutputOnly(/round_retired/, "a retired gate round");
     await rm(path.join(root, "tmp", "retired-gate-rounds"), { recursive: true });
     assert.equal(hook(wt, target), "allow");
+    assert.doesNotMatch(denyReason(wt, path.join(root, "tmp", "other.json")), /Dropped grants/, "a removed retirement record leaves no dropped entry");
     // retire-gate-round.mjs defaults to the cwd-relative tmp/, so a retirement run from the worktree lands there.
     const wtRetired = path.join(wt, "tmp", "retired-gate-rounds", head, "r1");
     await mkdir(wtRetired, { recursive: true });
     await writeFile(path.join(wtRetired, "retirement.json"), JSON.stringify({ gate: "draft_gate", retiredAt: new Date(clock).toISOString() }));
     assertOutputOnly(/round_retired/, "a retirement under the linked worktree's tmp/");
     await rm(path.join(wt, "tmp", "retired-gate-rounds"), { recursive: true });
+    assert.equal(hook(wt, target), "allow");
+    assert.doesNotMatch(denyReason(wt, path.join(root, "tmp", "other.json")), /Dropped grants/, "a removed worktree retirement record leaves no dropped entry");
+    // A malformed retirement record fails closed: the receipt grants nothing, its outputRef included.
+    await mkdir(retired, { recursive: true });
+    await writeFile(path.join(retired, "retirement.json"), "not json");
+    assert.equal(hook(wt, target), "deny", "a malformed retirement record grants nothing");
+    assert.equal(hook(wt, output), "deny", "a malformed retirement record drops the outputRef too");
+    assert.match(denyReason(wt, output), /receipt_unreadable/);
+    await rm(path.join(root, "tmp", "retired-gate-rounds"), { recursive: true });
     assert.equal(hook(wt, target), "allow");
 
     git(wt, "reset", "-q", "--hard", "HEAD~1");

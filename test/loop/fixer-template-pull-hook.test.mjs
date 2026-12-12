@@ -8,6 +8,7 @@ import { mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { loadFixerGrants, parseFixerPullCommand, parseTemplatePullBinding, recordFixerAgentBinding, templateRequirementMet } from "../../.claude/hooks/_fixer-grants.mjs";
+import { decideFixerWriteGuard } from "../../.claude/hooks/_hook-decisions.mjs";
 import { workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 
@@ -148,6 +149,8 @@ test("loadFixerGrants grants a pinned order only after the same agent's template
     const dropped = [];
     assert.deepEqual(loadFixerGrants(root, "agent-a", [root], dropped), [], "the context pull alone grants nothing for a pinned order");
     assert.deepEqual(dropped, [{ executionIdentity: ID, reason: "template_pull_missing" }]);
+    const deny = decideFixerWriteGuard({ agentType: "fixer", targetPath: path.join(root, "tmp", "gate-fixer", "plan", ID, "fixer-disposition.json"), checkouts: [{ root, branch: "main" }], grants: [], dropped });
+    assert.match(deny.reason, /template_pull_missing/, "the deny text names the cause on the outputRef");
     recordFixerAgentBinding(root, { agentId: "agent-a", ...entry, template: true });
     await writeFile(path.join(receiptsDir, "templates", "receipt.json"), JSON.stringify({ ...entry, role: "fixer", templateDigest: pin.digest }));
     const grants = loadFixerGrants(root, "agent-a", [root]);

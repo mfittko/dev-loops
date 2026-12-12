@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-12 ([issue 3961](https://github.com/mfittko/dev-loops/issues/3961)).
 
-Amends [ADR 0107](./0107-fixer-mutation-authority-bound-to-pulled-work-order.md) for one clause. ADR 0107 states that the guard grants authority only from a receipt that "must pass the pull's own staleness checks". Staleness now removes the mutation authority and keeps the derived `outputRef`. The same record states that the deny names each drop reason. The other amendments of ADR 0107 stay in force: [ADR 0233](./0233-fixer-work-order-from-review-body.md) (the `review-body` source), [ADR 0267](./0267-short-dispatch-pointer-and-launcher-fixer-agent-type.md) (the launcher fixer agent type) and [ADR 0235](./0235-ci-failure-source-and-delta-findings-intake.md) (the `ci-failure` source). [ADR 2482](./2482-every-persona-pulls-one-work-order.md) stays in force: an order that pins a role template grants nothing, the `outputRef` included, until the same agent's template pull.
+Amends [ADR 0107](./0107-fixer-mutation-authority-bound-to-pulled-work-order.md) for one clause. ADR 0107 states that the guard grants authority only from a receipt that "must pass the pull's own staleness checks". Staleness now removes the mutation authority and keeps the derived `outputRef`. The same record states that the deny names each drop reason. The other amendments of ADR 0107 stay in force: [ADR 0233](./0233-fixer-work-order-from-review-body.md) (the `review-body` source), [ADR 0267](./0267-short-dispatch-pointer-and-launcher-fixer-agent-type.md) (the launcher fixer agent type) and [ADR 0235](./0235-ci-failure-source-and-delta-findings-intake.md) (the `ci-failure` source). [ADR 0240](./0240-copilot-reviewer-matched-by-exact-login.md) and [ADR 3887](./3887-pull-line-launcher-root.md) stay in force. [ADR 2482](./2482-every-persona-pulls-one-work-order.md) stays in force: an order that pins a role template grants nothing, the `outputRef` included, until the same agent's template pull.
 
 ## Context
 
@@ -21,8 +21,9 @@ Rejected alternatives:
 - Derive the `outputRef` from the receipt alone, so a superseded plan also keeps it. The coordinator joins on the newer unit, so the handoff of a superseded unit has no reader.
 - Recover through `--completion-only` re-emission. It refuses on the same drift that stales the grant.
 - Let the coordinator write the handoff. The handoff is the fixer's evidence.
+- Keep the earlier binding marker to detect a takeover per receipt. A replacement pull overwrites the marker in place, so a second marker per receipt adds state for one more drop reason. The `not_bound` entry names both causes instead.
 - Persist the drop reasons in a file under `tmp/`. The deny text reaches the fixer's hand-back and the coordinator's escalation without new state.
 
 ## Consequences
 
-A fixer whose pull went stale after its push writes its disposition and `gate wait-for-units` completes. `verify-fixer-disposition.mjs` still checks the plan, the receipt, the `outputRef` location, the mtime and the live PR head. Every other path under the main checkout's `tmp/` stays refused. The next incident of a dropped grant names its own cause. Pi is unchanged: it has no tool-gating surface for this boundary.
+A fixer whose pull went stale after its push writes its disposition and `gate wait-for-units` completes. `verify-fixer-disposition.mjs` still checks the plan, the receipt, the `outputRef` location, the mtime and the live PR head. Every other path under the main checkout's `tmp/` stays refused. A stale-pull edit of a repository path now denies with `FIXER_MUTATION_BOUNDARY` (`stop: escalate`) instead of `FIXER_NO_GRANT`. The next incident of a dropped grant names its own cause. Pi is unchanged: it has no tool-gating surface for this boundary.
