@@ -5104,6 +5104,44 @@ test("writeGateContext REFUSES, naming the retirement command and the briefed re
   }
 });
 
+test("issue 3784: a same-head rebuild of a round dispatched under the old grouping resumes on it or refuses with a retire recovery, never mixing both plans", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-old-grouping-"));
+  const fullSha = "abc1234567890def".padEnd(40, "0");
+  try {
+    const angles = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    const args = ["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", fullSha, "--angles", JSON.stringify(angles), "--acceptance-criteria", "#9", "--issue-body", "Body."];
+    const evidence = { env: {}, sizeOutcome: { outcome: "pass", wholeLogicLoc: 30, tierLogicLoc: { t1: 0 } }, changedFiles: ["docs/a.md"] };
+    const oldPlan = resolveFanoutDispatch({ version: 1 }, "draft", angles, evidence);
+    const tierPlan = resolveFanoutDispatch({ version: 1, gates: { fanout: { sizeTiers: [{ maxWholeLogicLoc: 100, maxAnglesPerUnit: 10 }] } } }, "draft", angles, evidence);
+    assert.equal("sizeTier" in oldPlan, false, "the old plan records no size tier");
+    assert.notEqual(tierPlan.sizeTier.tier, null);
+    assert.notDeepEqual(tierPlan.groups, oldPlan.groups);
+    const write = (fanoutDispatch) => writeGateContext({ ...parseWriteGateContextCliArgs(args), fanoutDispatch }, { repoRoot });
+    const recordedGroups = async () => (await readGateContext({ repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: fullSha }, { repoRoot })).fanout.groups;
+    await write(oldPlan);
+    assert.deepEqual(await recordedGroups(), oldPlan.groups);
+    const sentinel = path.resolve(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-scope-${fullSha}.json`);
+    await mkdir(path.dirname(sentinel), { recursive: true });
+    await writeFile(sentinel, "{}\n", "utf8");
+    // A live round under the old grouping refuses the tier plan and names the retire command.
+    await assert.rejects(write(tierPlan), (err) => {
+      assert.match(err.message, /dispatched under the old grouping/);
+      assert.match(err.recovery, /retire-gate-round\.mjs/);
+      return true;
+    });
+    assert.deepEqual(await recordedGroups(), oldPlan.groups, "the refusal left the recorded membership");
+    // Resuming on the recorded old plan stays allowed.
+    await write(oldPlan);
+    assert.deepEqual(await recordedGroups(), oldPlan.groups);
+    // After the retire the tier plan is the round's only plan.
+    await rm(sentinel);
+    await write(tierPlan);
+    assert.deepEqual(await recordedGroups(), tierPlan.groups);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
 test("issue 3416: a rebuild at a full head retires the partial round and reports retiredRound; a recorded verdict refuses with a recovery", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-rebuild-retire-"));
   const fullSha = "abc1234567890def".padEnd(40, "0");

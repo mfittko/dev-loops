@@ -10,7 +10,8 @@ import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScop
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey, parseWriteGateContextCliArgs, readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
+import { fileURLToPath } from "node:url";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { countFreshDispatchUnits } from "@dev-loops/core/loop/gate-fanin";
 import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mjs";
@@ -2725,7 +2726,7 @@ test("packDispatchUnits: the recorded bound sets bin capacity, a missing bound m
   assert.equal(packDispatchUnits([unit("p", 4), unit("q", 6)], 1), null);
 });
 
-const BOUND_ANGLES = ["srp", "soc", "ocp", "lsp", "isp", "dip", "dry", "kiss", "yagni", "deep", "determinism"];
+const BOUND_ANGLES = ["srp", "soc", "ocp", "lsp", "isp", "dip", "docs", "kiss", "correctness-final", "deep", "determinism"];
 
 // Writes a real context whose one configured group holds `groupAngles`, then
 // stamps the recorded bound on the artifact's fanout plan like the producer.
@@ -2880,6 +2881,115 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) {
     });
   });
 }
+
+// issue 3784 slice pack: the shipped size tier packs this repo's resolved draft and pre-approval sets.
+const PACK_REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const { config: PACK_CONFIG } = await loadDevLoopConfig({ repoRoot: PACK_REPO_ROOT });
+const RISK_FILE = "scripts/loop/consolidate-fanin.mjs";
+const packDiff = (files, lines, seam) => ({
+  nameStatusOutput: files.map((file) => `M\t${file}\n`).join(""),
+  diffOutput: files.map((file) => {
+    const body = file.endsWith(".md") ? Array.from({ length: 3 }, (_, i) => `+Line ${i} of the guide.`) : [...(seam ? ['+spawnSync("git", ["status"]);'] : []), ...Array.from({ length: lines }, (_, i) => `+const v${i} = ${i} * 2;`)];
+    return `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,${body.length} @@\n${body.join("\n")}\n`;
+  }).join(""),
+});
+const packSize = (wholeLogicLoc) => ({ outcome: wholeLogicLoc > 400 ? "escalate" : "pass", wholeLogicLoc, tierLogicLoc: { t1: 0 } });
+const packEnv = (harness) => {
+  const env = { ...process.env };
+  delete env.CLAUDECODE;
+  delete env.CODEX_THREAD_ID;
+  if (harness === "claude") env.CLAUDECODE = "1";
+  if (harness === "codex") env.CODEX_THREAD_ID = "codex-thread-1";
+  return env;
+};
+const packUnits = (plan) => expandDispatchUnits(plan.groups, new Set(), plan.unitBound);
+async function packRound(config, key, { files = [RISK_FILE], lines = 30, seam = false, fullLabel = false, harness = "pi" } = {}) {
+  const sizeOutcome = packSize(lines);
+  const resolved = await resolveGateAnglesDynamic(config, key, { diff: packDiff(files, lines, seam), hasFullLabel: fullLabel, checkFloors: true, sizeOutcome, seamFirstRound: true });
+  const angles = resolved.recommendedAngles ?? resolveGateAngles(config, key);
+  const plan = resolveFanoutDispatch(config, key, angles, { env: packEnv(harness), harness, fullLabel, sizeOutcome, changedFiles: files });
+  return { angles, plan };
+}
+
+for (const lines of [30, 900]) {
+  test(`issue 3784: a default draft_gate on a ${lines}-line risk-path diff packs every resolved angle into 2 dispatch units of at most 10`, async () => {
+    const { angles, plan } = await packRound(PACK_CONFIG, "draft", { lines });
+    const units = packUnits(plan);
+    assert.equal(units.length, 2);
+    assert.ok(units.every((unit) => unit.angles.length <= 10));
+    assert.deepEqual(units.flatMap((unit) => unit.angles).sort(), [...angles].sort());
+    assert.equal(plan.sizeTier.tier.maxAnglesPerUnit, 10);
+    assert.ok(angles.includes("dry"), "dry is a normal draft pool angle");
+    assert.ok(!angles.includes("threat-model"), "no seam, no threat-model");
+  });
+}
+
+test("issue 3784: a security-seam diff adds threat-model inside the packed draft units", async () => {
+  const { angles, plan } = await packRound(PACK_CONFIG, "draft", { seam: true });
+  assert.ok(angles.includes("threat-model"));
+  assert.ok(packUnits(plan).some((unit) => unit.angles.includes("threat-model")));
+  assert.ok(packUnits(plan).length <= 2);
+});
+
+test("issue 3784: gate:full resolves the full draft pool, records no applied tier and fits one wave", async () => {
+  const angles = resolveGateAngles(PACK_CONFIG, "draft");
+  assert.ok(angles.includes("dry") && angles.length >= 20, "the full pool");
+  const plan = resolveFanoutDispatch(PACK_CONFIG, "draft", angles, { env: packEnv("pi"), fullLabel: true, sizeOutcome: packSize(30), changedFiles: [RISK_FILE] });
+  assert.equal(plan.sizeTier.tier, null);
+  assert.deepEqual(plan.sizeTier.reasons, ["gate_full_label"]);
+  assert.equal(plan.unitBound, 5);
+  assert.equal(plan.wavePlan.length, 1);
+});
+
+for (const seam of [false, true]) {
+  test(`issue 3784: pre_approval_gate dispatches its six angles${seam ? " plus threat-model" : ""} in one dispatch unit, with neither dry nor yagni`, async () => {
+    const { angles, plan } = await packRound(PACK_CONFIG, "preApproval", { seam, files: [RISK_FILE, "docs/guide.md"] });
+    for (const angle of ["docs", "pr-checklist", "holistic", "contradiction-lens", "acceptance-criteria", "renderer-security"]) assert.ok(angles.includes(angle), angle);
+    assert.ok(!angles.includes("dry") && !angles.includes("yagni"));
+    if (seam) assert.ok(angles.includes("threat-model"));
+    assert.equal(packUnits(plan).length, 1);
+    assert.deepEqual(packUnits(plan)[0].angles.slice().sort(), [...angles].sort());
+  });
+}
+
+test("issue 3784: a logic-change fixture under this repo's dynamic.subtractive resolves dry at draft_gate and packs it into a unit", async () => {
+  assert.equal(PACK_CONFIG.gates.draft.dynamic.subtractive, true);
+  const { angles, plan } = await packRound(PACK_CONFIG, "draft", { lines: 60 });
+  assert.ok(angles.includes("dry"));
+  assert.ok(packUnits(plan).some((unit) => unit.angles.includes("dry")));
+});
+
+// A consumer with no gates.fanout keys and no angle entries inherits the shipped tier, pool and groups on every harness.
+for (const harness of ["pi", "claude", "codex"]) {
+  test(`issue 3784 (${harness}): a consumer config with no fanout keys packs the same memberships, resolves dry at draft_gate and neither dry nor yagni at pre_approval_gate`, async () => {
+    await withTmpDir(async (consumerRoot) => {
+      const { config, errors } = await loadDevLoopConfig({ repoRoot: consumerRoot });
+      assert.deepEqual(errors, []);
+      const draft = await packRound(config, "draft", { files: ["src/app.mjs"], harness });
+      assert.ok(draft.angles.includes("dry"));
+      assert.equal(draft.plan.unitBound, 10);
+      assert.ok(packUnits(draft.plan).every((unit) => unit.angles.length <= 10));
+      assert.deepEqual(packUnits(draft.plan).flatMap((unit) => unit.angles).sort(), [...draft.angles].sort());
+      const reference = await packRound(config, "draft", { files: ["src/app.mjs"], harness: "pi" });
+      assert.deepEqual(draft.plan.groups.map((g) => [...g.angles].sort()), reference.plan.groups.map((g) => [...g.angles].sort()), "the same memberships on every harness");
+      const preApproval = await packRound(config, "preApproval", { files: ["src/app.mjs"], harness });
+      assert.ok(!preApproval.angles.includes("dry") && !preApproval.angles.includes("yagni"));
+      assert.equal(packUnits(preApproval.plan).length, 1);
+    });
+  });
+}
+
+test("issue 3784: a consumer whose angles resolve to two model tiers keeps existing grouping with mixed_model_base_unit", async () => {
+  await withTmpDir(async (consumerRoot) => {
+    await writeFile(path.join(consumerRoot, ".devloops"), JSON.stringify({ version: 1, models: { tiers: { low: { claude: "sonnet" }, high: { claude: "opus" } } }, gates: { draft: { angles: [{ name: "link-check", tier: "low" }] } } }));
+    const { config, errors } = await loadDevLoopConfig({ repoRoot: consumerRoot });
+    assert.deepEqual(errors, []);
+    const plan = resolveFanoutDispatch(config, "draft", ["link-check", "config-drift"], { env: packEnv("claude"), harness: "claude", sizeOutcome: packSize(30), changedFiles: ["src/app.mjs"] });
+    assert.deepEqual(plan.sizeTier.reasons, ["mixed_model_base_unit"]);
+    assert.equal(plan.sizeTier.tier, null);
+    assert.equal(plan.unitBound, 5);
+  });
+});
 
 test("a multi-part filtered diff: the unit prompt lists every diff part with its size, in order, and the budget counts the whole diff", async () => {
   await withTmpDir(async (tmpDir) => {

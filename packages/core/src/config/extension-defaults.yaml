@@ -173,6 +173,10 @@ gates:
       - name: semantic-drift
         persona: review
         prompt: Review this change for semantic drift between code and its documented behavior. Compare the diff's actual logic against the intent stated in touched docs, contracts, and comments. Flag a documented behavior that no longer matches what the code does, or code whose behavior no longer matches what a touched doc or contract claims.
+      - name: dry
+        categories: [LOGIC_CHANGE]
+        persona: review
+        prompt: Flag duplicated logic, repeated patterns, and copy-pasted code. Prefer one canonical path. Check for restated policies across docs and skills.
       - name: pr-description
         developer-checklist:
           - "P1: Write each Validation line as the exact targeted command naming every changed test file, plus pass or fail; nothing volatile."
@@ -272,6 +276,15 @@ gates:
   fanout:
     maxAnglesPerGroup: 5
     maxConcurrent: 5
+    # Size tier (ADR 0278, shipped as a default): every draft and pre-approval
+    # round packs whole base units into dispatch units of up to 10 angles, up to
+    # the whole-logic-LOC ceiling (the shipped size.absoluteHardLoc). A repo
+    # restores the base grouping at the default bound of 5 with
+    # `gates.fanout.sizeTiers: []`. `gate:full`, `mode: per-angle` and a round
+    # without size evidence keep the base grouping.
+    sizeTiers:
+      - maxWholeLogicLoc: 2000
+        maxAnglesPerUnit: 10
     # The table is global; a group is only emitted for a gate that actually
     # resolves at least one of its angles, so a group naming preApproval-only
     # angles is inert for the draft/spike gates (their angle sets never include
@@ -308,15 +321,9 @@ gates:
     maxBytes: 98304
   preApproval:
     angles:
-      - name: dry
-        persona: review
-        prompt: Flag duplicated logic, repeated patterns, and copy-pasted code. Prefer one canonical path. Check for restated policies across docs and skills.
       - name: kiss
         persona: review
         prompt: Flag over-engineering and unnecessary complexity. Prefer simple solutions. Question extra layers, abstractions, and indirection that don't earn their keep.
-      - name: yagni
-        persona: review
-        prompt: Flag speculative features, future-proofing, and compatibility shims not required by the current acceptance criteria. YAGNI = You Aren't Gonna Need It.
       - name: srp
         persona: review
         prompt: "Single Responsibility Principle: check that each module, file, class, and function has exactly one reason to change. Flag multi-concern files, god objects, mixed abstractions, and modules that own unrelated responsibilities."

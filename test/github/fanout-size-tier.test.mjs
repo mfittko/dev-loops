@@ -30,7 +30,7 @@ const codexEnv = () => {
 const TIER = { maxWholeLogicLoc: 40, maxAnglesPerUnit: 10 };
 const SIZE = (wholeLogicLoc, extra = {}) => ({ outcome: "pass", wholeLogicLoc, tierLogicLoc: { t1: 0 }, ...extra });
 const FILES = ["docs/guide.md", "test/a.test.mjs"];
-// Light mode off: a light-eligible round is treated as escalated, which the escalation tests opt into.
+// Light mode off here; LIGHT_CONFIG turns it on to prove a light-eligible round still packs.
 const BASE_CONFIG = { ...REPO_CONFIG, localImplementation: { ...REPO_CONFIG.localImplementation, lightMode: { ...REPO_CONFIG.localImplementation?.lightMode, enabled: false } } };
 const LIGHT_CONFIG = { ...REPO_CONFIG, localImplementation: { ...REPO_CONFIG.localImplementation, lightMode: { enabled: true, maxFiles: 3, maxLines: 200 } } };
 const withFanout = (fanout, config = BASE_CONFIG) => ({ ...config, gates: { ...config.gates, fanout: { ...config.gates.fanout, ...fanout } } });
@@ -46,15 +46,18 @@ describe("gates.fanout.sizeTiers schema (AC4, AC1)", () => {
   test("accepts ordered tiers with an optional maxFiles", () => {
     assert.equal(parse({ sizeTiers: [TIER, { maxWholeLogicLoc: 80, maxAnglesPerUnit: 6, maxFiles: 3 }] }).success, true);
   });
+  test("accepts per-angle mode together with sizeTiers", () => assert.equal(parse({ mode: "per-angle", sizeTiers: [TIER] }).success, true));
+  test("accepts an empty sizeTiers list", () => assert.equal(parse({ sizeTiers: [] }).success, true));
+  test("the shipped defaults carry one tier at the shipped absoluteHardLoc with a bound of 10", () => {
+    assert.deepEqual(REPO_CONFIG.gates.fanout.sizeTiers, [{ maxWholeLogicLoc: REPO_CONFIG.gates.size.absoluteHardLoc, maxAnglesPerUnit: 10 }]);
+  });
   for (const [label, fanout] of [
-    ["per-angle mode together with sizeTiers", { mode: "per-angle", sizeTiers: [TIER] }],
     ["unordered tiers", { sizeTiers: [{ maxWholeLogicLoc: 80, maxAnglesPerUnit: 5 }, TIER] }],
     ["equal tier ceilings", { sizeTiers: [TIER, TIER] }],
     ["a non-integer maxWholeLogicLoc", { sizeTiers: [{ maxWholeLogicLoc: 40.5, maxAnglesPerUnit: 5 }] }],
     ["a non-integer maxAnglesPerUnit", { sizeTiers: [{ maxWholeLogicLoc: 40, maxAnglesPerUnit: 2.5 }] }],
     ["a maxAnglesPerUnit above 10", { sizeTiers: [{ maxWholeLogicLoc: 40, maxAnglesPerUnit: 11 }] }],
     ["a maxAnglesPerUnit of 4", { sizeTiers: [{ maxWholeLogicLoc: 40, maxAnglesPerUnit: 4 }] }],
-    ["an empty sizeTiers list", { sizeTiers: [] }],
   ]) {
     test(`rejects ${label}`, () => assert.equal(parse(fanout).success, false));
   }
@@ -78,21 +81,30 @@ describe("resolveFanoutSizeTier eligibility (AC4, AC5)", () => {
     assert.equal(apply({ changedFiles: ["test/a.test.mjs", "test/b.test.mjs"] }, two).reason, "over_tier_max_files");
     assert.equal(apply({ changedFiles: ["test/a.test.mjs", "test/b.test.mjs", "test/c.test.mjs"] }).reason, "size_tier_applied");
   });
+  // The six former floors no longer refuse a configured tier (AC 5).
+  for (const [label, gate, over] of [
+    ["a risk-path touch", "draft", { changedFiles: ["packages/core/src/config/config.mjs"] }],
+    ["a config-source touch", "preApproval", { changedFiles: [".devloops"] }],
+    ["an unclassifiable file", "draft", { changedFiles: ["docs/a.md", "mystery.zzz"] }],
+    ["a size outcome other than pass", "draft", { sizeOutcome: SIZE(10, { outcome: "escalate" }) }],
+    ["a T1 outcome", "preApproval", { sizeOutcome: SIZE(10, { tierLogicLoc: { t1: 3 } }) }],
+  ]) {
+    test(`applies on ${label} (${gate})`, () => {
+      const result = apply(over, TIERED, gate);
+      assert.equal(result.reason, "size_tier_applied");
+      assert.deepEqual(result.tier, TIER);
+    });
+  }
   for (const [reason, config, gate, over] of [
     ["size_tiers_unconfigured", withFanout({ sizeTiers: undefined }), "draft", {}],
+    ["size_tiers_unconfigured", withFanout({ sizeTiers: [] }), "draft", {}],
     ["per_angle_mode", withFanout({ sizeTiers: [TIER], mode: "per-angle" }), "draft", {}],
     ["gate_not_tiered", TIERED, "review", {}],
     ["gate_full_label", TIERED, "draft", { hasFullLabel: true }],
-    ["escalated", TIERED, "preApproval", { escalated: true }],
     ["size_outcome_unavailable", TIERED, "draft", { sizeOutcome: null }],
     ["size_outcome_unavailable", TIERED, "draft", { sizeOutcome: SIZE(Number.NaN) }],
     ["size_outcome_unavailable", TIERED, "draft", { sizeOutcome: SIZE(-1) }],
-    ["size_outcome_not_pass", TIERED, "draft", { sizeOutcome: SIZE(10, { outcome: "escalate" }) }],
-    ["size_outcome_t1", TIERED, "draft", { sizeOutcome: SIZE(10, { tierLogicLoc: { t1: 3 } }) }],
     ["changed_files_unavailable", TIERED, "draft", { changedFiles: null }],
-    ["risk_path_touch", TIERED, "draft", { changedFiles: ["packages/core/src/config/config.mjs"] }],
-    ["config_source_touch", TIERED, "draft", { changedFiles: [".devloops"] }],
-    ["unclassifiable_diff", TIERED, "draft", { changedFiles: ["docs/a.md", "mystery.zzz"] }],
   ]) {
     test(`${reason} keeps existing grouping (${gate})`, () => {
       const result = apply(over, config, gate);
@@ -118,24 +130,46 @@ describe("tier packing in resolveFanoutDispatch (AC1, AC4, AC6, AC7, AC9)", () =
     }
   }
 
-  test("a light-eligible round (reachable only through an inline escalation) keeps existing grouping with the escalated reason, no flag needed", () => {
+  test("a light-eligible round (reachable only through an inline escalation) packs the tier", () => {
+    const plan = dispatch(withFanout({ sizeTiers: [TIER] }, LIGHT_CONFIG), "draft", POOL.slice(0, 9), piEnv());
+    assert.equal(plan.unitBound, 10);
+    assert.equal(units(plan).length, 1);
+    assert.deepEqual(plan.sizeTier.reasons, ["size_tier_applied"]);
+  });
+
+  for (const [label, over] of [
+    ["a risk-path touch", { changedFiles: ["packages/core/src/config/config.mjs"] }],
+    ["a config-source touch", { changedFiles: [".devloops"] }],
+    ["an unclassifiable file", { changedFiles: ["docs/a.md", "mystery.zzz"] }],
+    ["a size outcome other than pass", { sizeOutcome: SIZE(10, { outcome: "escalate" }) }],
+    ["a T1 outcome", { sizeOutcome: SIZE(10, { tierLogicLoc: { t1: 3 } }) }],
+  ]) {
+    test(`${label} packs the tier`, () => {
+      const plan = dispatch(TIERED, "draft", POOL.slice(0, 9), piEnv(), over);
+      assert.equal(plan.unitBound, 10);
+      assert.equal(units(plan).length, 1);
+      assert.deepEqual(plan.sizeTier.reasons, ["size_tier_applied"]);
+    });
+  }
+
+  test("a per-angle config under a tier keeps one unit per angle with per_angle_mode", () => {
+    const angles = POOL.slice(0, 3);
+    const plan = dispatch(withFanout({ sizeTiers: [TIER], mode: "per-angle" }), "draft", angles, piEnv());
+    assert.equal(plan.unitBound, 5);
+    assert.equal(units(plan).length, angles.length);
+    assert.deepEqual(plan.sizeTier.reasons, ["per_angle_mode"]);
+  });
+
+  test("an empty sizeTiers list dispatches today's grouping at the default bound with size_tiers_unconfigured", () => {
     const angles = POOL.slice(0, 9);
-    const baseline = dispatch(withFanout({ sizeTiers: undefined }, LIGHT_CONFIG), "draft", angles, piEnv());
-    const plan = dispatch(withFanout({ sizeTiers: [TIER] }, LIGHT_CONFIG), "draft", angles, piEnv());
+    const baseline = dispatch(withFanout({ sizeTiers: undefined }), "draft", angles, piEnv());
+    const plan = dispatch(withFanout({ sizeTiers: [] }), "draft", angles, piEnv());
     assert.deepEqual(plan.groups, baseline.groups);
     assert.equal(plan.unitBound, 5);
-    assert.deepEqual(plan.sizeTier.reasons, ["escalated"]);
+    assert.deepEqual(plan.sizeTier.reasons, ["size_tiers_unconfigured"]);
   });
 
-  test("a light-eligible round with an unclassifiable file records unclassifiable_diff, not escalated", () => {
-    const angles = POOL.slice(0, 9);
-    const light = withFanout({ sizeTiers: [TIER] }, LIGHT_CONFIG);
-    const plan = dispatch(light, "draft", angles, piEnv(), { changedFiles: ["docs/a.md", "mystery.zzz"], sizeOutcome: SIZE(10) });
-    assert.deepEqual(plan.sizeTier.reasons, ["unclassifiable_diff"]);
-    assert.equal(plan.unitBound, 5);
-  });
-
-  test("a light-mode round with empty changedFiles is not escalated and reuses the recorded tier", () => {
+  test("a light-mode round with empty changedFiles reuses the recorded tier", () => {
     const angles = POOL.slice(0, 9);
     const first = dispatch(TIERED, "draft", angles, piEnv());
     const light = withFanout({ sizeTiers: [TIER] }, LIGHT_CONFIG);

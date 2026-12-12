@@ -22,7 +22,7 @@ gates:
   requireFanoutProvenance: true
   # Bounded-parallel fan-out concurrency: dispatch up to 5 dispatch units
   # concurrently per wave via blocking joins. write-gate-context.mjs packs
-  # whole units so every round, including the full 22-angle draft pool, is
+  # whole units so every round, including the full 23-angle draft pool, is
   # one wave of at most 5 units x 5 angles. This matches the Claude harness
   # cap (5), so the Claude clamp is a no-op here. The two knobs are
   # independent: queue.maxParallel below stays 3, so the combined peak is
@@ -41,12 +41,9 @@ gates:
   # sequential: false (ADR 0095).
   fanout:
     maxConcurrent: 5
-    # Size tier (ADR 0278): a small, non-risky draft or pre-approval round with
-    # weighted logic LOC at or below 40 packs same-model angles into units of up
-    # to 10. maxFiles is omitted on purpose: no file-count limit for the tier.
-    sizeTiers:
-      - maxWholeLogicLoc: 40
-        maxAnglesPerUnit: 10
+    # Size tier (ADR 0278): this repo inherits the shipped tier, so every draft
+    # or pre-approval round without gate:full packs same-model angles into
+    # dispatch units of up to 10. `sizeTiers: []` here restores the base grouping.
   # Drop the generated .claude mirror trees from the required reviewer diff.
   # scripts/claude/generate-claude-assets.mjs owns every file in them, and
   # test/contracts/claude-assets-reproducible.test.mjs proves byte parity with
@@ -161,8 +158,6 @@ gates:
         mandatory: true
         persona: review
         prompt: Verify that each acceptance criterion and definition-of-done item from the linked issue/PR is actually satisfied by the implementation — not merely listed. For every criterion, cite the concrete code/test/behavior evidence that meets it; flag any criterion that is unmet, only partially met, or unverifiable from the diff as a blocking finding. Confirm definition-of-done items (tests, docs, validation) are done and that declared non-goals are respected (no scope creep).
-      - name: yagni
-        mandatory: true
       - name: contradiction-lens
         mandatory: true
       - name: renderer-security
