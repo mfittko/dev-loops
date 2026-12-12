@@ -5566,7 +5566,7 @@ const ownedPrEntries = (closing = []) => [
   ...closing.flatMap(({ number }) => [{ assertArgs: ["issue", "view", String(number)], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) }, parentEntry(number)]),
 ];
 // Runs `loop startup` in tempDir against the simulated board; `emittedAt` is the call count when the bundle was written.
-async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn = null, env = {}, log = [] }) {
+async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn = null, env = {}, log = [], overrideAdd = null }) {
   const stub = await writeGhStubHelper(await mkdtemp(path.join(tempDir, "stub-")), entries, { matchMode: "claims" });
   const stdout = captureStream();
   const stderr = captureStream();
@@ -5577,7 +5577,10 @@ async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn 
   process.exitCode = undefined;
   try {
     const adapter = createPiAdapter({ cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined, ...env }) } });
-    await runCli(argv, { stdout, stderr, adapter, runChild: boardRunChild({ board, log, failOn, repo: "mfittko/dev-loops" }) });
+    const board0 = boardRunChild({ board, log, failOn, repo: "mfittko/dev-loops" });
+    // `overrideAdd` replaces the answer of the add mutation: a never-settling promise or a canned child result.
+    const runChild = overrideAdd === null ? board0 : (command, args) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd() : board0(command, args));
+    await runCli(argv, { stdout, stderr, adapter, runChild });
     return { code: process.exitCode ?? 0, parsed: JSON.parse(stdout.get()), stderr: stderr.get(), emittedAt, log, board };
   } finally {
     process.exitCode = previousExitCode;
@@ -5654,6 +5657,39 @@ for (const [label, failOn, initial] of [["an add", "addProjectV2ItemById", undef
     });
   });
 }
+
+test("3380: a multi-line gh error or a non-JSON gh answer at startup still writes one stderr line and leaves the bundle unchanged", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const reachable = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries() });
+    for (const overrideAdd of [
+      async () => ({ code: 1, stdout: "", stderr: "gh: first line\n  second line\n" }),
+      async () => ({ code: 0, stdout: "not json", stderr: "" }),
+    ]) {
+      const failed = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
+      assert.equal(failed.code, 0);
+      assert.deepEqual(failed.parsed, reachable.parsed);
+      assert.match(failed.stderr, /^loop startup: board claim for item 735 failed: [^\n]+\n$/);
+    }
+  });
+});
+
+test("3380: a hung gh board claim times out at the startup budget, writes one stderr line and leaves the bundle unchanged", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const reachable = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries() });
+    // Shrink only the startup budget timer so the test does not wait the real 20 s.
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, ms === 20000 ? 20 : ms, ...rest);
+    try {
+      const hung = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd: () => new Promise(() => {}) });
+      assert.equal(hung.code, 0);
+      assert.deepEqual(hung.parsed, reachable.parsed);
+      assert.equal(hung.parsed.nextAction, reachable.parsed.nextAction);
+      assert.match(hung.stderr, /^loop startup: board claim for item 735 failed: [^\n]+\n$/);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
+});
 
 test("3380: no board claim runs for a review route, a grill stop, a strategy outside the ownership gate, --no-reconcile or the ownership bypass", async () => {
   await withBoardRepo(async (tempDir) => {

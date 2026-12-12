@@ -157,9 +157,16 @@ Exit codes:
   0  Success
   1  Argument error, runtime failure, or async-start contract rejection
   2  Invalid --jq filter`.trim();
-// Upper bound on the awaited best-effort startup reconcile so a slow or hung gh
-// can never delay startup completion.
+// Upper bound on each awaited best-effort startup step (the board claim before the bundle and
+// the reconcile after it) so a slow or hung gh can never delay startup completion.
 const STARTUP_RECONCILE_BUDGET_MS = 20000;
+const STARTUP_BUDGET_EXPIRED = Symbol("startup budget expired");
+// Resolves with the work's value, or STARTUP_BUDGET_EXPIRED when the budget runs out first. The
+// timer is unref'd so it never keeps the event loop alive on its own.
+const raceStartupBudget = (work) => Promise.race([
+  work,
+  new Promise((resolve) => { const t = setTimeout(() => resolve(STARTUP_BUDGET_EXPIRED), STARTUP_RECONCILE_BUDGET_MS); t.unref?.(); }),
+]);
 
 // The post-emit board self-heal is a WRITE path with its own `gh` fan-out. It
 // runs only for a target-resolving invocation, and never for the read-only
@@ -1778,10 +1785,11 @@ function resolveBoardRoot(cwd) {
   }
 }
 // Best-effort board claim of a started lane: add the item when it is missing and move it to
-// In Progress. Both helpers never throw. A failure writes one stderr line and never changes
+// In Progress. Both helpers never throw. It returns the failure text, or null on success; the
+// caller bounds it by the startup budget and writes the one stderr line. A failure never changes
 // the bundle or the exit code. The next `loop startup` of the lane repeats the idempotent
 // claim, so no record of a missed write is kept.
-async function claimLaneOnBoard({ item, repo, root, env, runChild, stderr }) {
+async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
   const column = loadStateColumnMap(root).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
   let failure = null;
   try {
@@ -1796,7 +1804,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild, stderr }) {
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
   }
-  if (failure !== null) stderr.write(`loop startup: board claim for item ${item} failed: ${failure}\n`);
+  return failure;
 }
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild } = {}) {
   const sessionCwd = adapter.getCwd();
@@ -1909,10 +1917,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy);
   if (boardRoot !== null && startedStrategy && !ownershipGateBypassed(adapter.getEnv()) && loadBoardConfig(boardRoot).enabled === true) {
     const target = input?.currentState?.target;
-    await claimLaneOnBoard({ item: target?.issue ?? target?.pr, repo: detectRepoSlug(repoRoot), root: boardRoot, env: adapter.getEnv(), runChild, stderr });
+    const item = target?.issue ?? target?.pr;
+    let failure = await raceStartupBudget(claimLaneOnBoard({ item, repo: detectRepoSlug(repoRoot), root: boardRoot, env: adapter.getEnv(), runChild }));
+    if (failure === STARTUP_BUDGET_EXPIRED) failure = `no answer within ${STARTUP_RECONCILE_BUDGET_MS} ms`;
+    // One line: collapse the whitespace of a multi-line gh error.
+    if (failure !== null) stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure).replace(/\s+/g, " ").trim()}\n`);
   }
-  // Emit the deterministic bundle FIRST, before the best-effort self-heal below,
-  // so a slow or hung gh reconcile can never delay the startup result.
+  // Emit the deterministic bundle after the bounded board claim and before the best-effort
+  // self-heal below, so a slow or hung gh reconcile can never delay the startup result.
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   // Best-effort startup self-heal — converge the board from live GitHub
   // state: it moves merged or closed items to Done and moves nothing to In
@@ -1923,12 +1935,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (loadBoardConfig(boardRoot).enabled === true) {
       try {
         // The budget bounds startup latency; reconcile is best-effort and the
-        // board self-heals on the next entry if it doesn't finish. The timer is
-        // unref'd so it never keeps the event loop alive on its own.
-        await Promise.race([
-          reconcileQueue({ repo: detectRepoSlug(boardRoot) }, { env: adapter.getEnv(), cwd: boardRoot, skipTerminalColumn: true, runChild }),
-          new Promise((resolve) => { const t = setTimeout(resolve, STARTUP_RECONCILE_BUDGET_MS); t.unref?.(); }),
-        ]);
+        // board self-heals on the next entry if it doesn't finish.
+        await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(boardRoot) }, { env: adapter.getEnv(), cwd: boardRoot, skipTerminalColumn: true, runChild }));
       } catch { /* best-effort */ }
     }
   }
