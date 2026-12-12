@@ -5993,11 +5993,11 @@ test("resolveCapBrakes does not count a pre_approval_gate round forced by a base
 });
 
 // GATE-EXEC-CAP-BRAKES (AC7): an unreadable cap-brakes ledger read is advisory; a sealed-ledger tamper still propagates.
-async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, withFocusFile = false } = {}) {
+async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, freshRounds = 0, withFocusFile = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-cap-brakes-warning-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
-    await writeFile(path.join(tempDir, ".devloops.json"), JSON.stringify({ version: 1 }));
+    await writeFile(path.join(tempDir, ".devloops.json"), JSON.stringify(freshRounds ? { version: 1, refinement: { maxCopilotRounds: 0 } } : { version: 1 }));
     const headSha = "abc1234567".repeat(4);
     const findings = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10");
     await mkdir(findings, { recursive: true });
@@ -6006,11 +6006,13 @@ async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = fa
     const act = { severity: "medium", summary: headSummary, file: "src/x.mjs", line: 1, judgeDisposition: "act", judgeFix: "fix x" };
     if (corrupt) await writeFile(path.join(findings, `draft_gate-${"1".repeat(40)}.json`), "{ not json");
     // Past the pre_approval_gate ceiling (cap 2 plus two scoped rounds): four prior rounds with distinct act summaries, then the current head.
-    else for (const [i, c] of (pastCap ? ["1", "2", "3", "4"] : ["1"]).entries()) await ledger(c.repeat(40), `2026-11-15T00:0${i + 1}:00.000Z`, pastCap ? [{ ...act, summary: `prior ${i}` }] : []);
-    await ledger(headSha, "2026-11-16T00:00:00.000Z", [act]);
+    else if (freshRounds) {
+      for (let i = 1; i <= freshRounds; i++) await ledger(String(i).repeat(40), `2026-11-15T00:0${i}:00.000Z`, [act]);
+    } else for (const [i, c] of (pastCap ? ["1", "2", "3", "4"] : ["1"]).entries()) await ledger(c.repeat(40), `2026-11-15T00:0${i + 1}:00.000Z`, pastCap ? [{ ...act, summary: `prior ${i}` }] : []);
+    if (!freshRounds) await ledger(headSha, "2026-11-16T00:00:00.000Z", [act]);
     let operatorFocusFile;
     if (withFocusFile) {
-      const { items } = await resolveCapBrakes({ repo: "owner/repo", pr: 10, currentHeadSha: headSha, prData: { isDraft: !pastCap } }, { repoRoot: tempDir, config: { version: 1 } });
+      const { items } = await resolveCapBrakes({ repo: "owner/repo", pr: 10, currentHeadSha: freshRounds ? String(freshRounds).repeat(40) : headSha, prData: { isDraft: !pastCap } }, { repoRoot: tempDir, config: { version: 1 } });
       operatorFocusFile = path.join(tempDir, "focus.json");
       await writeFile(operatorFocusFile, JSON.stringify({ items: items.map((item) => ({ fingerprint: item.slice(0, 16), decision: "fix it" })) }), "utf8");
     }
@@ -6018,7 +6020,7 @@ async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = fa
       const file = path.join(findings, `draft_gate-${"1".repeat(40)}.json`);
       await writeFile(file, (await readFile(file, "utf8")).replace("2026-11-15", "2026-11-14"));
     }
-    const body = renderGateReviewCommentBody({ gate, headSha, verdict: "findings_present", findingsSummary: "1 finding", nextAction: "fix" });
+    const body = renderGateReviewCommentBody({ gate: freshRounds ? "draft_gate" : gate, headSha, verdict: freshRounds ? "clean" : "findings_present", findingsSummary: "1 finding", nextAction: "fix" });
     const env = await capFixedDetectorEnv(tempDir, { isDraft: !pastCap, headSha, draftGateBody: body });
     return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE }));
   } finally {
@@ -6228,7 +6230,7 @@ test("an operator focus file deciding every act fingerprint clears the scoped-fi
 
 // GATE-EXEC-CAP-BRAKES: one operator-clear predicate feeds the refusal and the fixer route of a draft PR.
 // `sets` are the act keys of each round, one head per entry; with `forcedLast` the last head is a pure base merge of the one before, so it is a forced round (effective latest set: the one before).
-async function detectDraftPastScope({ sets, forcedLast = false, decide }) {
+async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, decide }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-draft-past-scope-"));
   try {
     initGitFixture(tempDir, { branch: "main", commit: null });
@@ -6267,12 +6269,35 @@ async function detectDraftPastScope({ sets, forcedLast = false, decide }) {
       await writeFile(operatorFocusFile, JSON.stringify({ items: decide(fingerprints).map((fingerprint) => ({ fingerprint, decision: "fix it" })) }), "utf8");
     }
     const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "blocked", findingsSummary: "1 finding", nextAction: "stop" });
-    const env = await capFixedDetectorEnv(tempDir, { isDraft: true, headSha, draftGateBody: body });
+    const env = await capFixedDetectorEnv(tempDir, { isDraft: true, headSha: fresh ? await commit("src/fixed.mjs", "export const fixed = true;", "fix") : headSha, draftGateBody: body });
     return { result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE })), fingerprints };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 }
+
+test("the draft detector reports an exhausted focus file after cap+3", async () => {
+  const { result } = await detectDraftPastScope({ fresh: true, sets: [["a"], ["b"], ["c"], ["d"]] });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.match(result.reason, /no longer clears/);
+});
+
+test("a fresh ready head after cap+2 requires a covering focus file for one more pre-approval round", async () => {
+  const options = { pastCap: true, freshRounds: 4 };
+  const stopped = await detectWithPriorLedger("x", options);
+  assert.equal(stopped.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, stopped.reason);
+  assert.match(stopped.reason, /pre_approval_gate.*round_cap_reached.*Open act items: [a-f0-9]{16}/);
+  const cleared = await detectWithPriorLedger("x", { ...options, withFocusFile: true });
+  assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, cleared.reason);
+  const spent = await detectWithPriorLedger("x", { ...options, freshRounds: 5, withFocusFile: true });
+  assert.match(spent.reason, /no longer clears/);
+});
+
+test("the detector warns when it cannot fingerprint the latest refused round", async () => {
+  const result = await detectWithPriorLedger({ toString: 1 }, { pastCap: true, freshRounds: 5 });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.match(result.capBrakesWarning, /could not read open act fingerprints: [^)]+\)/);
+});
 
 test("a repeated draft act set past the ceiling is refused without a focus file and cleared by a full one, with no once-per-set reason", async () => {
   const sets = [["a"], ["c"], ["c"], ["c"]];

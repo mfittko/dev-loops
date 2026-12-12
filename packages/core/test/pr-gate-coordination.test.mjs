@@ -4786,7 +4786,7 @@ test("security floor: a security high past the cap round reports blocked on the 
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: blockedVerdict, draftGateMarker: blockedVerdict };
   const floor = { kind: "round_cap_reached", reason: "new_act", item: "[high] forged approval (new_act)" };
   // The poster composes blocked for a round with a security-floor blocker (upsert-checkpoint-verdict.mjs), so that is the posted verdict the stop reads.
-  const stopped = evaluatePrGateCoordination({ ...base, capBrakes: undefined, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
+  const stopped = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round: 3, cap: 2 }, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
   assert.deepEqual({ next: stopped.nextAction, on: stopped.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
   assert.match(stopped.reason, /forged approval/);
   assert.match(stopped.reason, /--operator-focus-file <path> with a decision for every open act fingerprint of the latest closed round to loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
@@ -4794,6 +4794,13 @@ test("security floor: a security high past the cap round reports blocked on the 
   const named = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round: 3, cap: 2, items: ["abcdef0123456789 [high] forged approval"] }, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
   assert.equal(named.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, named.reason);
   assert.match(named.reason, /Open act fingerprints: abcdef0123456789\./);
+  const closed = { ...floor, reason: "severity_disagreement", item: "[high] rejected (severity_disagreement)" };
+  for (const round of [2, 3]) {
+    const blocked = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round, cap: 2 }, draftOpenActList: { headSha: head, openActCount: 1, blockers: round === 2 ? [closed] : [floor, closed] } });
+    assert.equal(blocked.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
+    assert.match(blocked.reason, /rejected/);
+    assert.doesNotMatch(blocked.reason, /--operator-focus-file/);
+  }
   // A findings_present verdict with the same blocker takes the same exit.
   const posted = { ...blockedVerdict, verdict: "findings_present" };
   assert.equal(evaluatePrGateCoordination({ ...base, draftGate: posted, draftGateMarker: posted, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);

@@ -52,6 +52,17 @@ describe("draft_gate round cap", () => {
       assert.deepEqual(blockerReasons([act("high", { angle: "threat-model" })], { round: 5, cap: 0 }), []);
     });
 
+    for (const angle of ["threat-model", "Threat-Model", "Threat-Model-delta-at-abcdef123456", "renderer-security", "Renderer-Security", "Renderer-Security-delta-at-abcdef123456"]) {
+      test(`the security floor accepts ${angle}`, () => {
+        assert.deepEqual(blockerReasons([act("high", { angle })], at(5)), ["new_act"]);
+      });
+    }
+    for (const angle of ["holistic", "correctness", "notsecurity", "securityish"]) {
+      test(`the security floor excludes ${angle}`, () => {
+        assert.deepEqual(blockerReasons([act("high", { angle })], at(5)), []);
+      });
+    }
+
     test("a question-severity act item never blocks, below the cap, at it and after it", () => {
       for (const round of [3, 4, 5, 6]) assert.deepEqual(pastCapBlockers([act("question", fix), act("question")], at(round)), [], String(round));
     });

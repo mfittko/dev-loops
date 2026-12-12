@@ -1634,6 +1634,7 @@ export function buildGateCoordinationEvaluatorInput({
   designerReviewEvidence = null,
   earlySurface = null,
   draftRoundRefused = false,
+  preApprovalRefusal = null,
   draftFocusSpent = false,
   draftRefusedItems = [],
   draftOpenActList = null,
@@ -1705,6 +1706,7 @@ export function buildGateCoordinationEvaluatorInput({
     refinementArtifact: context.refinementArtifact,
     postConvergenceSignificantChange,
     draftRoundRefused,
+    preApprovalRefusal,
     draftFocusSpent,
     draftRefusedItems,
     draftOpenActList,
@@ -1818,25 +1820,31 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   const draftGateSpecStale = earlySurface?.adrTripwire?.outcome === "block" && typeof context.linkedIssueBody === "string"
     ? await detectDraftGateSpecStale(context, earlySurface.adrTripwire, repoRoot, runtime)
     : false;
-  // GATE-EXEC-CAP-BRAKES: the round after the scoped final round is refused unless the operator cleared it; round cap+1 is the scoped round.
-  const draftRound = { repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: context.currentHeadSha, operatorFocusFile };
-  let draftFocusSpent = false;
-  const draftRoundRefused = context.prData?.isDraft === true
-    && await countCapRounds(draftRound, { repoRoot, prBase: prBaseRefName, includeLiveCurrentHead: true })
-      .then(async (round) => {
-        const cap = draftGateConfig.maxReviewRounds ?? 0;
-        const refused = await refusesPastScopedRound(draftRound, { repoRoot, cap, round, includeLiveCurrentHead: true });
-        draftFocusSpent = refused && isFocusFileSpent(round, cap);
-        return refused;
-      }, () => false);
-  // The refusal names the open act fingerprints of the latest closed round, the items the operator focus decision must cover.
-  const draftRefusedItems = draftRoundRefused ? await latestActFingerprints(draftRound, { repoRoot }).catch(() => []) : [];
+  // Probe the next review independently of the posted round, including a fresh head after a fixer push.
+  const isDraft = context.prData?.isDraft;
+  const gate = isDraft ? "draft_gate" : "pre_approval_gate";
+  const review = { repo: context.repo, pr: context.pr, gate, headSha: context.currentHeadSha, operatorFocusFile };
+  const cap = (isDraft ? draftGateConfig : preApprovalGateConfig).maxReviewRounds ?? 0;
   let capBrakesError = null;
+  const round = typeof isDraft === "boolean" && cap > 0
+    ? await countCapRounds(review, { repoRoot, prBase: prBaseRefName, includeLiveCurrentHead: true }).catch((error) => {
+        if (error?.code === OUT_OF_BAND_WRITE) throw error;
+        capBrakesError = error;
+        return null;
+      })
+    : null;
+  const refused = round !== null && await refusesPastScopedRound(review, { repoRoot, cap, round, includeLiveCurrentHead: true });
+  const spent = refused && isFocusFileSpent(round, cap);
+  const items = refused ? await latestActFingerprints(review, { repoRoot }).catch((error) => {
+    if (error?.code === OUT_OF_BAND_WRITE) throw error;
+    capBrakesError = new Error(`could not read open act fingerprints: ${error.message}`);
+    return [];
+  }) : [];
   const baseRefresher = runtime.checkBaseFreshness ?? (runtime.runChild ? null : checkBaseFreshness);
   const refreshBase = baseRefresher ? (base, head) => baseRefresher({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" })) : null;
   const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; return null; });
-  const draftOpenActList = typeof context.prData?.isDraft === "boolean"
-    ? await resolveDraftOpenActList(context, { repoRoot, cap: (context.prData.isDraft ? draftGateConfig : preApprovalGateConfig).maxReviewRounds ?? 0, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate: context.prData.isDraft ? "draft_gate" : "pre_approval_gate" }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
+  const draftOpenActList = typeof isDraft === "boolean"
+    ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
     : null;
   const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
   const result = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
@@ -1854,8 +1862,10 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
     }),
     designerReviewEvidence,
     earlySurface,
-    draftRoundRefused,
-    draftRefusedItems,
+    draftRoundRefused: isDraft && refused,
+    draftFocusSpent: spent,
+    draftRefusedItems: items,
+    preApprovalRefusal: !isDraft && refused ? { spent, items } : null,
     draftOpenActList,
     bodyOnlyRetire,
     draftGateSpecStale,

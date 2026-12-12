@@ -1434,7 +1434,9 @@ export function pastCapBlockers(findings, { round, cap } = {}) {
       if (!hasSeverityText(f)) {
         // The fixer act-list matcher refuses a missing or blank severity, so the item is an evidence-integrity blocker.
         blockers.push({ kind: "round_cap_reached", reason: "severity_disagreement", item: label(f, "severity_disagreement") });
-      } else if (pastCap && severity === "high" && (baseAngleName(String(f.angle ?? "")) === "threat-model" || isSecurityAngle(f.angle))) {
+      } else if (pastCap && severity === "high") {
+        const angle = normalizeAngleBase(f.angle);
+        if (angle !== "threat-model" && !isSecurityAngle(angle)) continue;
         const reason = f.resurfaces ? "resurfaced" : "new_act";
         blockers.push({ kind: "round_cap_reached", reason, item: label(f, reason) });
       }
