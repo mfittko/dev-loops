@@ -117,7 +117,7 @@ export async function fetchIssueBody(
  * (`pr create` and `edit-pr --sync-checklists`). An unreadable issue or a slice the matrix does not name throws, the latter
  * with `recovery`. An issue with no valid matrix leaves the body unchanged: the pre-PR scan reports that matrix hit.
  */
-export async function renderPrBodyFromIssue({ prBody, repo, issue, recovery }, fetchOptions) {
+export async function renderPrBodyFromIssue({ prBody, repo, issue, recovery, strictMatrix = false }, fetchOptions) {
   let issueBody;
   try {
     issueBody = await fetchIssueBody({ repo, issue }, fetchOptions);
@@ -127,6 +127,8 @@ export async function renderPrBodyFromIssue({ prBody, repo, issue, recovery }, f
   try {
     return renderPrChecklistSections({ prBody, issueBody });
   } catch (error) {
+    // `strictMatrix` (edit-pr --sync-checklists) has no pre-PR scan to report the matrix, so it refuses.
+    if (error.code === "MALFORMED_MATRIX_SOURCE" && strictMatrix) throw new Error(`${error.message}. Recovery: fix the issue matrix with \`issue edit\`, then rerun the sync.`, { cause: error });
     if (error.code === "MALFORMED_MATRIX_SOURCE") return prBody;
     if (error.code === "SLICE_UNRESOLVED") throw new Error(`${error.message}. Recovery: ${recovery}`, { cause: error });
     throw error;

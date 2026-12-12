@@ -484,7 +484,11 @@ function resolveMatrixColumns(headerCells, underHeading) {
   if (criterionCol >= 0 && evidenceCol >= 0 && criterionCol !== evidenceCol) {
     return { criterionCol, evidenceCol, sliceCol };
   }
-  if (underHeading) return { criterionCol: 0, evidenceCol: 1, sliceCol };
+  if (underHeading) {
+    // The positions skip the Slice column the grill writes first.
+    const [positionalCriterion, positionalEvidence] = headerCells.map((_, i) => i).filter((i) => i !== sliceCol);
+    return { criterionCol: positionalCriterion ?? 0, evidenceCol: positionalEvidence ?? 1, sliceCol };
+  }
   return null;
 }
 
@@ -712,7 +716,17 @@ function replaceOrAppendSection(body, patterns, text) {
   const next = sections.slice(index + 1).find((s) => s.level <= sections[index].level);
   const end = next ? next.line : lines.length;
   // Keep what the render does not own: a closing or slice reference line, a spike marker, other prose.
-  const kept = lines.slice(sections[index].line + 1, end).filter((line) => line.trim() !== "" && !/^\s*[-*+]\s/u.test(line) && !line.startsWith("Gate and merge outcomes are not checkboxes;"));
+  let afterDropped = false;
+  const kept = [];
+  for (const line of lines.slice(sections[index].line + 1, end)) {
+    const isRow = /^\s*[-*+]\s/u.test(line) || CHECKBOX_ROW_RE.test(line);
+    // An indented line right after a dropped row continues that row.
+    const drop = isRow || (afterDropped && /^\s+\S/u.test(line)) || line.startsWith("Gate and merge outcomes are not checkboxes;");
+    afterDropped = drop;
+    // Keep one blank line between kept lines; the ends are trimmed below.
+    if (!drop && (line.trim() !== "" || (kept.length > 0 && kept.at(-1) !== ""))) kept.push(line.trim() === "" ? "" : line);
+  }
+  while (kept.at(-1) === "") kept.pop();
   return [...lines.slice(0, sections[index].line), ...text.trimEnd().split("\n"), ...(kept.length > 0 ? ["", ...kept] : []), "", ...lines.slice(end)].join("\n");
 }
 

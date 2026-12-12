@@ -50,8 +50,9 @@ At least one edit:
                                 ticked while the render holds it; a ticked label the matrix no
                                 longer holds is refused unless --allow-untick. Refuses --body and
                                 --body-file in the same call. A \`Refs\` slice PR on a matrix with no
-                                \`Slice\` column or no cell that names its id is refused before the
-                                write (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or
+                                \`Slice\` column, or any slice PR whose id no \`Slice\` cell names, is
+                                refused before the write; a \`pr-<N>\` slice id renders every row
+                                (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or
                                 fix the \`[slice: <id>]\` line with \`edit-pr\`).
   --allow-untick                Allow a body that unticks or removes a checked
                                 \`[x]\` checkbox row (a flip to \`[ ]\`, a delete,
@@ -406,7 +407,7 @@ export async function editPr(
       throw new Error(`--sync-checklists cannot resolve the issue PR #${options.pr} is linked to (no slice line, closing reference, issue branch or closing issue); an issue-less PR has no matrix to render.`);
     }
     const body = await renderPrBodyFromIssue(
-      { prBody: ctx.body, repo: options.repo, issue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr`" },
+      { prBody: ctx.body, repo: options.repo, issue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr`", strictMatrix: true },
       { env, ghCommand, runChild: run },
     );
     options = { ...options, body };

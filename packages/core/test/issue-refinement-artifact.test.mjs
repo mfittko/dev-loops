@@ -464,6 +464,20 @@ test("renderPrChecklistSections keeps a closing or slice reference line that fol
   }
 });
 
+test("renderPrChecklistSections drops ordered and blockquote checkbox rows of the old section and keeps paragraph separation", () => {
+  const prBody = "## Acceptance criteria\n\n1. [ ] old ordered\n   wrapped continuation\n2) [x] old paren\n> - [ ] old quote\n- plain old bullet\n\n## Definition of done\n\n- [ ] old\n\nfirst kept paragraph\n\nsecond kept paragraph\n\n---\n";
+  const rendered = renderPrChecklistSections({ prBody, issueBody: MATRIX });
+  assert.doesNotMatch(rendered, /old ordered|old paren|old quote|plain old bullet|wrapped continuation/u);
+  assert.match(rendered, /first kept paragraph\n\nsecond kept paragraph\n\n---\n/u);
+  assert.equal(renderPrChecklistSections({ prBody: rendered, issueBody: MATRIX }), rendered, "a render is idempotent");
+});
+
+test("detectAcDodMatrix positional fallback skips the Slice column", () => {
+  const body = "## AC / DoD matrix\n\n| Slice | Outcome | Proof |\n|---|---|---|\n| pack | the units pack | a test proves it |\n|  | the whole issue holds | a doc proves it |\n";
+  const { rows } = detectAcDodMatrix(body);
+  assert.deepEqual(rows.map((r) => [r.slice, r.criterion, r.evidence]), [["pack", "the units pack", "a test proves it"], ["", "the whole issue holds", "a doc proves it"]]);
+});
+
 test("derivePrChecklistsFromIssueMatrix treats a pr-N slice id as no slice selection", () => {
   assert.equal(derivePrChecklistsFromIssueMatrix({ body: SLICE_MATRIX, slice: { keyword: "Refs", sliceId: "pr-12" } }).acChecklist.length, 3);
 });

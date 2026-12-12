@@ -385,7 +385,9 @@ gates:
           code/test/behavior evidence; flag a dishonestly-ticked box as a blocking finding. Verify the
           PR checklists faithfully reflect the issue matrix (every matrix row of the PR's slice, named
           by its `[slice: <id>]` line, is represented, nothing invented or dropped; the rows of other
-          slices belong to other PRs) and that declared non-goals are respected (no scope creep). Rule:
+          slices belong to other PRs; a closing slice PR also holds every row with an empty Slice
+          cell, a `Refs` slice PR does not, and a matrix without a Slice column or a PR without a
+          slice line holds every row) and that declared non-goals are respected (no scope creep). Rule:
           gate-outcome and merge-condition items are never checkboxes. A matrix row whose satisfaction
           depends on a gate or merge being evaluated appears as a prose statement outside the AC/DoD
           checklists, in any wording (for example the generator line "Gate and merge outcomes are not
