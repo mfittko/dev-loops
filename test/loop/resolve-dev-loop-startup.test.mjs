@@ -5712,7 +5712,7 @@ test("3380: a board claim whose first call answers just before the budget starts
   });
 });
 
-test("3380: the board claim passes a backoff sleep that rejects once the wait would end at the deadline", async () => {
+test("3380: the board claim passes a backoff sleep that refuses every backoff retry", async () => {
   await withBoardRepo(async (tempDir) => {
     let sleepOutcome = null;
     const overrideAdd = async (opts) => {

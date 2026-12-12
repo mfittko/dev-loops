@@ -1790,7 +1790,7 @@ function resolveBoardRoot(cwd) {
 // In Progress. Both helpers never throw. It returns the failure text, or null on success; the
 // caller races it against the startup budget and writes the one stderr line. A failure never
 // changes the bundle or the exit code. The claim has one deadline: each board gh child is killed
-// at the time left, and no call and no backoff retry starts after the deadline. Accepted residual:
+// at the time left, and no call starts after the deadline and every backoff retry is refused. Accepted residual:
 // a gh call that waits for a gh-throttle slot can start after the deadline; it then runs for at
 // most the time that was left when it was called. The cut-off write is idempotent and the next
 // `loop startup` of the lane repeats the claim, so no record of a missed write is kept.
@@ -1802,8 +1802,8 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
     const deadline = Date.now() + STARTUP_RECONCILE_BUDGET_MS;
     const boundedRunChild = (command, args, childEnv, stdinText, opts) => {
       if (Date.now() >= deadline) throw new Error(`board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms passed`);
-      // The gh backoff sleeps 30 s before a retry: refuse a wait that would end at the deadline so no retry starts after it.
-      const sleep = (ms) => (Date.now() + ms >= deadline ? Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms`)) : new Promise((resolve) => setTimeout(resolve, ms)));
+      // The gh backoff sleeps 30 s before a retry, which is the whole startup budget: refuse every retry so none starts after the deadline.
+      const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms`));
       return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
     };
     const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild });

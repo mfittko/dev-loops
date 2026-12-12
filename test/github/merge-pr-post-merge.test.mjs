@@ -367,7 +367,7 @@ test("3380: every board child of the merge gets a timeoutMs of at most the 60 s 
   assert.equal(board.get(7), "In Progress");
 }));
 
-test("3380: the board move passes a backoff sleep that rejects once the wait would end at the deadline", withRepo({}, async (repo) => {
+test("3380: the board move passes a backoff sleep that refuses every backoff retry", withRepo({}, async (repo) => {
   const sleeps = [];
   await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board: new Map([[7, "In Progress"]]), sleeps }));
   assert.ok(sleeps.length > 0);
