@@ -896,12 +896,12 @@ test("GATE-EXEC-ROUND-CAP: the cap round is refused when the current-head round 
     // A failOpen finding the judge rejected in the same round blocks it.
     await current([medium, { severity: "low", angle: "x", summary: "fail open", judgeDisposition: "reject", judgeReason: "n/a", failOpen: true }]);
     await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached" && /no fixer order follows/.test(e.message));
-    // A question-severity act item never blocks (issue 3723); a high act item without a judgeFix does.
+    // A question-severity act item never blocks (issue 3723), and neither does a high act item without a judgeFix.
     await current([]);
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "question", judgeFix: "ask" })]));
     assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "high" })]));
-    await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached");
+    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
     // An unreadable current-head log fails closed.
     await writeFile(path.join(dir, `draft_gate-${head}.json`), "{not json");
     await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached");
@@ -930,15 +930,15 @@ test("ADR 0188: the round count comes from the --tmp-root the ledger writer uses
     await writeFile(customPrior, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
     await writeCurrentLog(custom, head);
     await writeCurrentLog(path.join(root, "tmp"), head);
-    // The custom root holds a second closed round, so its count passes the cap; the canonical root stays at the cap round, where a low is fixed.
-    await writeFile(path.join(custom, "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${"e".repeat(40)}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "e".repeat(40), verdict: "findings_present", findings: [] }));
+    // The custom root holds four closed rounds, so its count passes the ceiling (cap 2 plus two scoped rounds); the canonical root stays at the cap round, where a low is fixed.
+    for (const sha of ["e", "f", "1"]) await writeFile(path.join(custom, "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${sha.repeat(40)}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha.repeat(40), verdict: "findings_present", findings: [] }));
     await assert.rejects(emit({ tmpRoot: custom }), (e) => e.refusal === "round_cap_reached");
     assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
     // A subdirectory cwd reads the repo cap, not the default 4.
     const sub = path.join(wt, "scripts");
     await mkdir(sub, { recursive: true });
-    // Round 3 is past the repo cap 2 and below the default cap 4, so only a repo-cap read refuses.
-    await writeFile(path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${"e".repeat(40)}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "e".repeat(40), verdict: "findings_present", findings: [] }));
+    // Round 5 is past the repo ceiling 4 and below the default cap 4's ceiling 6, so only a repo-cap read refuses.
+    for (const sha of ["e", "f", "1"]) await writeFile(path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${sha.repeat(40)}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha.repeat(40), verdict: "findings_present", findings: [] }));
     await assert.rejects(emit({ cwd: sub }), (e) => e.refusal === "round_cap_reached");
   });
 });
@@ -2721,13 +2721,13 @@ test("a draft_gate act list at a ledgerless base-merged head reads the cap-round
 // Issue 3691: a conflicted merge after a decided draft_gate round past the cap is a merges-only round, so the emitter reads the cap-round ledger and the focus decisions bind to its act list.
 test("3691: a draft_gate act list at a ledgerless conflicted-merge head past the cap writes a work order with a decision per fingerprint, and refuses round_cap_reached without one", async () => {
   await withFixture(async (fx) => {
-    const { origin, over } = await mergedDraftScenario(fx, { conflicted: true, earlierRounds: ["c".repeat(40)] });
+    const { origin, over } = await mergedDraftScenario(fx, { conflicted: true, earlierRounds: ["a", "b", "c"].map((c) => c.repeat(40)) });
     const act = JSON.parse(await readFile(fx.files.actList, "utf8"))[0];
     // The cap-round ledger also holds a judge-rejected finding, which the operator decides alongside the act item.
     const rejected = { severity: "low", angle: "x", summary: "judge-rejected nit", judgeDisposition: "reject", judgeReason: "out of scope" };
     const rejectedFp = fingerprintFinding(rejected);
     const ledgerFile = path.join(fx.root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${origin}.json`);
-    await writeFile(ledgerFile, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: origin, verdict: "findings_present", loggedAt: "2026-11-03T00:00:00.000Z", findings: [act, rejected] }));
+    await writeFile(ledgerFile, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: origin, verdict: "findings_present", loggedAt: "2026-11-09T00:00:00.000Z", findings: [act, rejected] }));
     const focusFile = path.join(fx.root, "tmp", "focus.json");
     await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-CAP-BRAKES/.test(e.message) && e.message.includes(act.fingerprint));
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }, { fingerprint: rejectedFp, decision: "Fix it in this PR" }] }));

@@ -410,7 +410,7 @@ const GateConfig = z.strictObject({
 // Only the draft and preApproval gates read maxReviewRounds, so only they accept it.
 // No schema-level `.default()` (same layer-shadowing hazard); resolveGateConfig applies 2 on both.
 const DraftGateConfig = GateConfig.extend({
-  maxReviewRounds: z.number().int().nonnegative().optional().describe("Round cap for the draft and pre-approval gates: a round whose count of completed judged rounds reaches this number is past the cap, and at the cap round only a named human decision blocks with round_cap_reached (GATE-EXEC-SOFT-CAP); other act items go to the fixer, and on both gates the round after the cap round runs as the scoped final round within gates.capFixMaxLines (GATE-EXEC-CAP-BRAKES). 0 disables the cap. Default 2."),
+  maxReviewRounds: z.number().int().nonnegative().optional().describe("Round cap for the draft and pre-approval gates: a round whose count of completed judged rounds reaches this number is past the cap, and past the cap round only a security high or a named human decision blocks with round_cap_reached (GATE-EXEC-SOFT-CAP); other act items go to the fixer, and on both gates the two rounds after the cap round run as scoped rounds and a later round goes to the operator (GATE-EXEC-CAP-BRAKES). 0 disables the cap. Default 2."),
 });
 
 // One named group of angles dispatched together onto a single reviewer under
@@ -1015,7 +1015,7 @@ const FileGatesConfig = z.strictObject({
   fanout: FanoutConfig.partial().superRefine(rejectInvalidFanoutGroupNames).superRefine(rejectInvalidFanoutSizeTiers).describe("Grouped vs per-angle fan-out dispatch policy + static grouping table (global, not per-gate).").optional(),
   reviewDiff: ReviewDiffConfig.partial().describe("Reviewer-diff shaping (global, applies on every gate): excludeGlobs drops matching file blocks from the required filtered diff read.").optional(),
   contextExpansion: ContextExpansionConfig.partial().describe("Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers and sibling functions added per round.").optional(),
-  capFixMaxLines: z.number().int().nonnegative().describe("Fix budget past the round cap, read by pre_approval_gate in this slice (draft_gate follows in issue 3464): the most logic LOC the PR-own diff since the cap-round head may add before the fix goes to the operator (GATE-EXEC-CAP-BRAKES). Default 60.").optional(),
+  capFixMaxLines: z.number().int().nonnegative().describe("Has no effect: the cap fix budget is deleted (GATE-EXEC-CAP-BRAKES). The key still loads so an existing .devloops stays valid.").optional(),
 });
 
 // ============================================================================
@@ -2393,11 +2393,6 @@ export function resolveGateConfig(config, gate) {
  */
 export function resolveRequireFanoutEvidence(config) {
   return config?.gates?.requireFanoutEvidence !== false;
-}
-
-/** The post-cap fix budget in logic LOC (`gates.capFixMaxLines`, default 60). */
-export function resolveCapFixMaxLines(config) {
-  return config?.gates?.capFixMaxLines ?? 60;
 }
 
 /**

@@ -31,6 +31,7 @@ import { scheduleParallelWaves } from "./queue-parallel.mjs";
 import { trimmedOrNull } from "./normalize.mjs";
 import { clusterFindings } from "./finding-cluster.mjs";
 import { resolveReviewerUnitBound } from "./reviewer-unit-bound.mjs";
+import { isSecurityAngle } from "./fixer-disposition.mjs";
 
 /**
  * Schedule fan-out dispatch units into bounded-concurrency waves: each wave
@@ -1417,25 +1418,23 @@ export function capClosedFor(finding, { round, cap }) {
 
 /**
  * Blockers a past-cap draft_gate round composes into `blocked` (GATE-EXEC-SOFT-CAP, ADR 0251). A blocker exists only for a named human decision:
- * a `high` act item without a non-blank `judgeFix` (at the cap round a high with a `judgeFix` goes to the fixer; after it a high always blocks),
+ * an open `high` act item from a security angle past the cap round (`threat-model` or `isSecurityAngle`; the security floor of GATE-EXEC-CAP-BRAKES),
  * a `failOpen: true` or `high` finding the judge defers or rejects, and a finding with no valid disposition or severity
- * and an act item with a missing or blank severity (evidence integrity, `severity_disagreement`). Medium, low, nit and unknown-severity act items and a medium defer or reject without `failOpen` never block: they reach the fixer.
- * `scoped: true` (the scoped final round of a gate past its cap, GATE-EXEC-CAP-BRAKES) makes every open act item a blocker: each finding of that round goes to the operator.
+ * and an act item with a missing or blank severity (evidence integrity, `severity_disagreement`). Every other act item and a medium defer or reject without `failOpen` never block: they reach the fixer.
  * @returns {Array<{ kind: "round_cap_reached", reason: "new_act"|"resurfaced"|"severity_disagreement", item: string }>}
  */
-export function pastCapBlockers(findings, { round, cap, scoped = false } = {}) {
-  const atCap = cap > 0 && round === cap;
+export function pastCapBlockers(findings, { round, cap } = {}) {
+  const pastCap = cap > 0 && round > cap;
   const list = Array.isArray(findings) ? findings : [];
   const label = (f, reason) => `[${normalizeSeverity(f?.severity)}] ${String(f?.summary ?? "").trim()} (${reason})`;
   const blockers = [];
   for (const f of list) {
     const severity = normalizeSeverity(f?.severity);
     if (isOpenActItem(f)) {
-      const hasFix = typeof f.judgeFix === "string" && f.judgeFix.trim().length > 0;
       if (!hasSeverityText(f)) {
         // The fixer act-list matcher refuses a missing or blank severity, so the item is an evidence-integrity blocker.
         blockers.push({ kind: "round_cap_reached", reason: "severity_disagreement", item: label(f, "severity_disagreement") });
-      } else if (scoped || (severity === "high" && !(atCap && hasFix))) {
+      } else if (pastCap && severity === "high" && (baseAngleName(String(f.angle ?? "")) === "threat-model" || isSecurityAngle(f.angle))) {
         const reason = f.resurfaces ? "resurfaced" : "new_act";
         blockers.push({ kind: "round_cap_reached", reason, item: label(f, reason) });
       }

@@ -4940,7 +4940,8 @@ test("GATE-EXEC-CAP-BRAKES: a draft round forced by a base merge never counts, s
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
     assert.match(result.agentRemedy.command, new RegExp(`--head-sha ${h3} `));
     assert.deepEqual(await resolveDraftOpenActList({ repo: "owner/repo", pr: 10, currentHeadSha: h3, prData: { baseRefName: "main" } }, { repoRoot: dir, cap: 2 }), { headSha: h3, openActCount: 1, blockers: [] });
-    assert.equal(await resolveDraftOpenActList({ repo: "owner/repo", pr: 10, currentHeadSha: h3 }, { repoRoot: dir, cap: 2 }), null, "without the PR base the raw round 3 is past the cap");
+    assert.equal((await resolveDraftOpenActList({ repo: "owner/repo", pr: 10, currentHeadSha: h3 }, { repoRoot: dir, cap: 2 }))?.openActCount, 1, "without the PR base the raw round 3 is the first scoped round, which also routes to the fixer");
+    assert.equal(await resolveDraftOpenActList({ repo: "owner/repo", pr: 10, currentHeadSha: h3 }, { repoRoot: dir, cap: 0 }).then((l) => l?.openActCount), 1);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -4973,13 +4974,18 @@ test("3105 AC15 / 3611: an all-PR-body act list is a body-only list below the ca
   } finally { await rm(mixed.tempDir, { recursive: true, force: true }); }
 });
 
-test("3611: an all-PR-body act list past the cap is null", async () => {
+test("3611: an all-PR-body act list is a body-only list through the scoped rounds and null past the ceiling", async () => {
   const fixture = await actListFixture({ "": { findings: [BODY_ACT] } });
   try {
-    const prior = "1".repeat(40);
-    await writeSealed(path.join(fixture.findingsDir, `draft_gate-${prior}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: prior, verdict: "findings_present", loggedAt: "2026-11-15T00:00:00.000Z", findings: [{ ...ACT, summary: "earlier" }] }));
     const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha };
-    assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1 }), null);
+    const prior = (c) => c.repeat(40);
+    // Cap 1: the ledger at the head is round 2 (cap+1), then 3 (cap+2): both are scoped rounds below the ceiling.
+    for (const c of ["1"]) await writeSealed(path.join(fixture.findingsDir, `draft_gate-${prior(c)}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: prior(c), verdict: "findings_present", loggedAt: `2026-11-1${c}T00:00:00.000Z`, findings: [{ ...ACT, summary: "earlier" }] }));
+    assert.equal((await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1 }))?.bodyOnly, true, "round cap+1");
+    await writeSealed(path.join(fixture.findingsDir, `draft_gate-${prior("2")}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: prior("2"), verdict: "findings_present", loggedAt: "2026-11-12T00:00:00.000Z", findings: [{ ...ACT, summary: "earlier 2" }] }));
+    assert.equal((await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1 }))?.bodyOnly, true, "round cap+2");
+    await writeSealed(path.join(fixture.findingsDir, `draft_gate-${prior("3")}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: prior("3"), verdict: "findings_present", loggedAt: "2026-11-13T00:00:00.000Z", findings: [{ ...ACT, summary: "earlier 3" }] }));
+    assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1 }), null, "round cap+3 is past the ceiling");
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -5085,8 +5091,8 @@ test("3691: resolveCapBrakes reads the latest round at a ledgerless conflicted-m
   }
 });
 
-// Issue 3691 (GATE-EXEC-CAP-BRAKES): a base merge never turns a once-per-set operator-only stop into an operator clear.
-test("3691: a held act set is notClearable at the round head and null at a ledgerless merges-only head, even with a full focus file", async () => {
+// Issue 3691 (GATE-EXEC-CAP-BRAKES): the once-per-set rule is deleted, so a repeated act set is cleared by a full focus file at the round head and at a merges-only head.
+test("3691: a repeated act set reports no notClearable fact, and a full focus file clears it at the round head and at a ledgerless merges-only head", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "cap-brakes-held-"));
   try {
     const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } }).trim();
@@ -5113,8 +5119,13 @@ test("3691: a held act set is notClearable at the round head and null at a ledge
     const facts = await brakes(rounds.at(-1));
     const full = path.join(dir, "full.json");
     await writeFile(full, JSON.stringify({ items: facts.items.map((item) => ({ fingerprint: item.slice(0, 16), decision: "fix it" })) }), "utf8");
-    assert.equal((await brakes(rounds.at(-1), full)).notClearable, true, "the round head reports the held set");
-    assert.equal(await brakes(merged, full), null, "the merges-only head keeps the forced round");
+    const atHead = await brakes(rounds.at(-1), full);
+    assert.equal(atHead.notClearable, undefined, "no once-per-set fact");
+    assert.equal(atHead.operatorCleared, true);
+    const carried = await brakes(merged, full);
+    assert.equal(carried.operatorCleared, true, "the merges-only head carries the decided round");
+    assert.equal(carried.round, atHead.round, "a merge-forced head is the same round");
+    assert.equal(await brakes(merged), null, "an undecided merges-only head keeps the forced round");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -5226,12 +5237,19 @@ async function detectCapFixture({ cap, priorRounds, finding, extraFindings = [],
   }
 }
 
-test("3105 AC15: a cap-round high act item without judgeFix reports blocked on an operator decision", async () => {
-  const result = await detectCapFixture({ cap: 2, priorRounds: 1, finding: { severity: "high", summary: "decide the auth model" } });
-  assert.equal(result.ok, true);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-  assert.equal(result.blockedOn, "operator_decision");
-  assert.match(result.reason, /decide the auth model/);
+test("3105 AC15: a security high act item past the cap round reports blocked on an operator decision, and a non-security high goes to the fixer", async () => {
+  for (const priorRounds of [2, 3]) {
+    const result = await detectCapFixture({ cap: 2, priorRounds, finding: { severity: "high", angle: "threat-model", summary: "decide the auth model", judgeFix: "add the check" } });
+    assert.equal(result.ok, true);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
+    assert.equal(result.blockedOn, "operator_decision");
+    assert.match(result.reason, /decide the auth model/);
+    const other = await detectCapFixture({ cap: 2, priorRounds, finding: { severity: "high", angle: "holistic", summary: "decide the auth model" } });
+    assert.equal(other.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, other.reason);
+  }
+  // At the cap round itself the floor does not apply yet, and a high without a judgeFix goes to the fixer.
+  const atCap = await detectCapFixture({ cap: 2, priorRounds: 1, finding: { severity: "high", angle: "threat-model", summary: "decide the auth model" } });
+  assert.equal(atCap.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, atCap.reason);
 });
 
 // Pins the round offset: the cap round is the one at which a high without judgeFix blocks.
@@ -5245,9 +5263,14 @@ test("3105 AC15: a high act item without judgeFix one round below the cap goes t
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
 });
 
-// The emitter refuses every act list past the cap (round_cap_reached), so no fixer route follows it.
-test("3105 AC15: a past-cap current-head round keeps the cap-round refusal", async () => {
-  const result = await detectCapFixture({ cap: 2, priorRounds: 2, finding: { severity: "medium", summary: "fix x", judgeFix: "fix x" } });
+// The two scoped rounds route to the fixer; the emitter refuses every act list past the ceiling (round_cap_reached), so no fixer route follows it.
+test("3105 AC15: the scoped rounds cap+1 and cap+2 route to the fixer, and a round past the ceiling keeps the refusal", async () => {
+  for (const priorRounds of [2, 3]) {
+    const result = await detectCapFixture({ cap: 2, priorRounds, finding: { severity: "medium", summary: "fix x", judgeFix: "fix x" } });
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
+    assert.match(result.agentRemedy?.command ?? "", /emit-fixer-work-order/);
+  }
+  const result = await detectCapFixture({ cap: 2, priorRounds: 4, finding: { severity: "medium", summary: "fix x", judgeFix: "fix x" } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
   assert.match(result.reason, /round_cap_reached/);
   assert.doesNotMatch(result.agentRemedy?.command ?? "", /emit-fixer-work-order/);
@@ -5802,10 +5825,10 @@ test("resolveCapBrakes returns the round facts and the named items of the head's
     await write("draft_gate", heads[1], 4, 2);
     const ctx = (head, isDraft) => ({ repo: "owner/repo", pr: 10, currentHeadSha: head, prData: { isDraft } });
     const pre = await resolveCapBrakes(ctx(heads[2], false), { repoRoot: tempDir, config: { version: 1 } });
-    assert.deepEqual({ gate: pre.gate, round: pre.round, cap: pre.cap, items: pre.items.length }, { gate: "pre_approval_gate", round: 4, cap: 2, items: 2 });
+    assert.deepEqual({ gate: pre.gate, round: pre.round, cap: pre.cap, items: pre.items.length }, { gate: "pre_approval_gate", round: 3, cap: 2, items: 2 }, "round is the posted round of the head");
     assert.match(pre.items[0], /^[0-9a-f]{16} \[medium\] defect \d$/);
     const draft = await resolveCapBrakes(ctx(heads[1], true), { repoRoot: tempDir, config: { version: 1 } });
-    assert.deepEqual({ gate: draft.gate, round: draft.round, cap: draft.cap }, { gate: "draft_gate", round: 3, cap: 2 });
+    assert.deepEqual({ gate: draft.gate, round: draft.round, cap: draft.cap }, { gate: "draft_gate", round: 2, cap: 2 });
     // A head with no judged round of its own carries no facts.
     assert.equal(await resolveCapBrakes(ctx("9".repeat(40), false), { repoRoot: tempDir, config: { version: 1 } }), null);
   } finally {
@@ -5958,8 +5981,8 @@ test("resolveCapBrakes does not count a pre_approval_gate round forced by a base
     }
     const ctx = (baseRefName) => ({ repo: "owner/repo", pr: 10, currentHeadSha: merged, prData: { isDraft: false, baseRefName } });
     const forced = await resolveCapBrakes(ctx("main"), { repoRoot: dir, config: { version: 1 } });
-    assert.equal(forced.round, 2, "the merge-forced round does not count");
-    assert.equal((await resolveCapBrakes(ctx(undefined), { repoRoot: dir, config: { version: 1 } })).round, 3, "without the PR base the raw count stands");
+    assert.equal(forced.round, 1, "the merge-forced round does not count: the posted round is the one before it");
+    assert.equal((await resolveCapBrakes(ctx(undefined), { repoRoot: dir, config: { version: 1 } })).round, 2, "without the PR base the raw count stands");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -5978,8 +6001,8 @@ async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = fa
     const ledger = (head, loggedAt, list) => writeSealed(path.join(findings, `${gate}-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate, headSha: head, verdict: "findings_present", loggedAt, findings: list }));
     const act = { severity: "medium", summary: headSummary, file: "src/x.mjs", line: 1, judgeDisposition: "act", judgeFix: "fix x" };
     if (corrupt) await writeFile(path.join(findings, `draft_gate-${"1".repeat(40)}.json`), "{ not json");
-    // Past the pre_approval_gate cap (2): three prior rounds with distinct act summaries, then the current head.
-    else for (const [i, c] of (pastCap ? ["1", "2", "3"] : ["1"]).entries()) await ledger(c.repeat(40), `2026-11-15T00:0${i + 1}:00.000Z`, pastCap ? [{ ...act, summary: `prior ${i}` }] : []);
+    // Past the pre_approval_gate ceiling (cap 2 plus two scoped rounds): four prior rounds with distinct act summaries, then the current head.
+    else for (const [i, c] of (pastCap ? ["1", "2", "3", "4"] : ["1"]).entries()) await ledger(c.repeat(40), `2026-11-15T00:0${i + 1}:00.000Z`, pastCap ? [{ ...act, summary: `prior ${i}` }] : []);
     await ledger(headSha, "2026-11-16T00:00:00.000Z", [act]);
     let operatorFocusFile;
     if (withFocusFile) {
@@ -6142,8 +6165,10 @@ async function detectPastScopedRound({ withFocusFile }) {
     await mkdir(findings, { recursive: true });
     const act = (k) => ({ severity: "medium", summary: `defect ${k}`, file: `src/${k}.mjs`, line: 1, judgeDisposition: "act", judgeFix: "fix it" });
     const ledger = (head, loggedAt, list) => writeSealed(path.join(findings, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt, findings: list }));
+    // Cap 1: the head's ledger is round 4, past the ceiling of 3.
     await ledger("1".repeat(40), "2026-11-14T00:00:00.000Z", [act("a")]);
     await ledger("2".repeat(40), "2026-11-15T00:00:00.000Z", [act("b")]);
+    await ledger("3".repeat(40), "2026-11-15T12:00:00.000Z", [act("d")]);
     await ledger(headSha, "2026-11-16T00:00:00.000Z", [act("c")]);
     let operatorFocusFile;
     if (withFocusFile) {
@@ -6215,20 +6240,25 @@ async function detectDraftPastScope({ sets, forcedLast = false, decide }) {
   }
 }
 
-test("a draft act set that already had its one re-open stays refused with the one-re-open reason, whatever a focus file decides", async () => {
-  const { result } = await detectDraftPastScope({ sets: [["a"], ["c"], ["c"]], decide: (fps) => fps });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-  assert.match(result.reason, /already had its one re-open/);
+test("a repeated draft act set past the ceiling is refused without a focus file and cleared by a full one, with no once-per-set reason", async () => {
+  const sets = [["a"], ["c"], ["c"], ["c"]];
+  const refused = await detectDraftPastScope({ sets });
+  assert.equal(refused.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, refused.result.reason);
+  assert.match(refused.result.reason, /round_cap_reached/);
+  assert.doesNotMatch(refused.result.reason, /already had its one re-open/);
+  const { result } = await detectDraftPastScope({ sets, decide: (fps) => fps });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
 });
 
-test("a base-merge-forced latest draft round past the scoped round is cleared only when the focus file decides the forced and the effective latest set", async () => {
-  const sets = [["a"], ["b"], ["c"], ["d"]];
-  // fingerprints: the forced latest set (d) first, then the effective latest set (c).
-  const partial = await detectDraftPastScope({ sets, forcedLast: true, decide: (fps) => fps.slice(0, 1) });
-  assert.equal(partial.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, partial.result.reason);
-  assert.match(partial.result.reason, /round_cap_reached/);
-  const union = await detectDraftPastScope({ sets, forcedLast: true, decide: (fps) => fps });
-  assert.equal(union.result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, union.result.reason);
+test("a base-merge-forced latest draft round past the ceiling is cleared when the focus file decides the latest closed round's set alone, with no union", async () => {
+  const sets = [["a"], ["b"], ["c"], ["d"], ["e"]];
+  // The forced latest head holds the set e; the effective rounds are four, past the ceiling of cap 1.
+  const undecided = await detectDraftPastScope({ sets, forcedLast: true, decide: () => [] });
+  assert.equal(undecided.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, undecided.result.reason);
+  assert.match(undecided.result.reason, /round_cap_reached/);
+  assert.equal(undecided.fingerprints.length, 1, "only the latest closed round's set is named");
+  const decided = await detectDraftPastScope({ sets, forcedLast: true, decide: (fps) => fps });
+  assert.equal(decided.result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, decided.result.reason);
 });
 
 test("a cap-brakes read that throws a non-tamper error sets capBrakesWarning and keeps the route", async () => {
@@ -6269,7 +6299,7 @@ async function capBrakesLedgers(gate, heads, { sets = heads.map(() => ["a", "b"]
   return { dir, head, brakes, fingerprints, focus };
 }
 
-test("resolveCapBrakes sets operatorCleared only when every act fingerprint has a decision, from the focus file or the issued fixer plan", async () => {
+test("resolveCapBrakes sets operatorCleared only when every act fingerprint has a decision in the direct focus file; an issued fixer plan alone clears nothing", async () => {
   const heads = ["1", "2", "3"].map((c) => c.repeat(40));
   const t = await capBrakesLedgers("pre_approval_gate", heads, { sets: [["a", "b", "c"], ["a", "b"], ["a", "b"]] });
   try {
@@ -6280,7 +6310,7 @@ test("resolveCapBrakes sets operatorCleared only when every act fingerprint has 
     const plan = path.join(t.dir, "tmp", "gate-fixer", "owner-repo", "pr-10", "fixer-emit-plan.json");
     await mkdir(path.dirname(plan), { recursive: true });
     await writeFile(plan, JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
-    assert.equal((await t.brakes()).operatorCleared, true, "a decision only in the issued fixer plan");
+    assert.equal((await t.brakes()).operatorCleared, undefined, "a decision only in the issued fixer plan clears nothing");
   } finally {
     await rm(t.dir, { recursive: true, force: true });
   }
@@ -6308,23 +6338,23 @@ test("resolveCapBrakes: a repeat that sits only at the cap round is outside the 
   }
 });
 
-test("resolveCapBrakes: the once-per-set rule holds past the cap on pre_approval_gate, while a repeated draft_gate set with cap 0 still clears", async () => {
+test("resolveCapBrakes: the once-per-set rule is deleted, so a repeated act set clears on both gates and carries no notClearable fact", async () => {
   const pre = await capBrakesLedgers("pre_approval_gate", ["1", "2", "3", "4"].map((c) => c.repeat(40)));
   const draft = await capBrakesLedgers("draft_gate", ["1", "2", "3"].map((c) => c.repeat(40)));
   try {
-    assert.equal((await pre.brakes(await pre.focus(pre.fingerprints))).operatorCleared, undefined, "the set repeats past the scoped final round");
-    assert.equal((await pre.brakes(await pre.focus(pre.fingerprints))).notClearable, true, "the repeated set is marked not clearable");
-    assert.equal((await draft.brakes(await draft.focus(draft.fingerprints))).notClearable, undefined, "a clearable set carries no fact");
-    assert.equal((await draft.brakes(await draft.focus(draft.fingerprints))).operatorCleared, true, "cap 0 never runs the once-per-set check");
+    assert.equal((await pre.brakes(await pre.focus(pre.fingerprints))).operatorCleared, true, "the set repeats past the ceiling and still clears");
+    assert.equal((await pre.brakes(await pre.focus(pre.fingerprints))).notClearable, undefined, "no notClearable fact");
+    assert.equal((await draft.brakes(await draft.focus(draft.fingerprints))).notClearable, undefined, "no notClearable fact");
+    assert.equal((await draft.brakes(await draft.focus(draft.fingerprints))).operatorCleared, true);
   } finally {
     await rm(pre.dir, { recursive: true, force: true });
     await rm(draft.dir, { recursive: true, force: true });
   }
 });
 
-// pre_approval_gate drops the base-merge round from the effective rounds; draft_gate has no such filter, so the direct file decides it.
+// The direct file decides the latest closed round's set alone. The pre_approval_gate round holds two items and a decision on one clears nothing; the draft_gate round holds one item, so its decision clears.
 // The third case runs at cap 1 (round_cap_reached): the forced latest round clears from the full file there too.
-for (const [gate, expected, config] of [["pre_approval_gate", undefined, { version: 1 }], ["draft_gate", undefined, { version: 1 }], ["pre_approval_gate", undefined, { version: 1, gates: { preApproval: { maxReviewRounds: 1 } } }]]) test(`resolveCapBrakes: a focus file that decides only a base-merge current-head round ${expected ? "clears" : "does not clear"} the ${gate} stop at cap ${config.gates?.preApproval?.maxReviewRounds ?? "default"}`, async () => {
+for (const [gate, expected, config] of [["pre_approval_gate", undefined, { version: 1 }], ["draft_gate", true, { version: 1 }], ["pre_approval_gate", undefined, { version: 1, gates: { preApproval: { maxReviewRounds: 1 } } }]]) test(`resolveCapBrakes: a focus file that decides only a base-merge current-head round ${expected ? "clears" : "does not clear"} the ${gate} stop at cap ${config.gates?.preApproval?.maxReviewRounds ?? "default"}`, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "cap-brakes-forced-"));
   try {
     initGitFixture(dir, { branch: "main", commit: null });
@@ -6357,17 +6387,17 @@ for (const [gate, expected, config] of [["pre_approval_gate", undefined, { versi
     const focus = path.join(dir, "focus.json");
     await writeFile(focus, JSON.stringify({ items: [{ fingerprint: forced, decision: "fix it" }] }), "utf8");
     assert.equal((await brakes(focus)).operatorCleared, expected);
-    // pre_approval_gate lists the forced round and the effective latest round, and the direct file clears only when it decides both sets.
+    // Only the latest closed round's set is listed and decided; there is no union with an earlier effective round.
     if (gate === "pre_approval_gate") {
-      assert.equal(fingerprints.length, 3, "the forced round and the effective latest round are listed, a shared fingerprint once");
+      assert.equal(fingerprints.length, 2, "the latest closed round's two items are listed");
       await writeFile(focus, JSON.stringify({ items: fingerprints.map((fingerprint) => ({ fingerprint, decision: "fix it" })) }), "utf8");
       assert.equal((await brakes(focus)).operatorCleared, true);
-      // The issued fixer plan clears the forced set alone, with no focus file (GATE-EXEC-CAP-BRAKES).
-      const workOrder = { gate, headSha: mergedHead, operatorFocus: { items: fingerprints.slice(0, 2).map((fingerprint) => ({ fingerprint, decision: "fix it" })) } };
+      // An issued fixer plan alone clears nothing (GATE-EXEC-CAP-BRAKES).
+      const workOrder = { gate, headSha: mergedHead, operatorFocus: { items: fingerprints.map((fingerprint) => ({ fingerprint, decision: "fix it" })) } };
       const plan = path.join(dir, "tmp", "gate-fixer", "owner-repo", "pr-10", "fixer-emit-plan.json");
       await mkdir(path.dirname(plan), { recursive: true });
       await writeFile(plan, JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
-      assert.equal((await brakes()).operatorCleared, true, "a plan that decides only the forced set clears");
+      assert.equal((await brakes()).operatorCleared, undefined, "a plan alone clears nothing");
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

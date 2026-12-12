@@ -4756,26 +4756,40 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
   const fixer = `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo o/r --pr 9 --head-sha ${head} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`;
   // PR 3221 (round 2, 5 act items) and PR 3239 (cap round, no high, no fixer pass); the PR 3234 stale-base shape is the detector case.
-  // A round up to the cap (PR 3221) routes to the fixer; a round past the scoped final round never does (GATE-EXEC-CAP-BRAKES, ADR 0324).
+  // A round up to the ceiling (PR 3221) routes to the fixer; a draft round past the two scoped rounds never does (GATE-EXEC-CAP-BRAKES).
   const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 5, blockers: [] } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
   assert.equal(result.agentRemedy.command, fixer);
   assert.match(result.agentRemedy.summary, /apply each `prBodyItems` entry the emitter prints with scripts\/github\/edit-pr\.mjs \(GATE-EXEC-THREAD-DISPOSITION\)/);
   assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
   const open = { headSha: head, openActCount: 2, blockers: [] };
-  const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftOpenActList: open });
+  // The head's act list of round cap+2 still routes to the fixer although the next round is refused; the refusal shows at the next head.
+  const toFixer = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftOpenActList: open });
+  assert.equal(toFixer.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, toFixer.reason);
+  const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true });
   assert.deepEqual({ next: refused.nextAction, on: refused.blockedOn, remedy: refused.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined });
-  assert.match(refused.reason, /operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> on loop gate-coordination/);
-  const held = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftOpenActList: open, draftSetHeld: true });
-  assert.deepEqual({ next: held.nextAction, on: held.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
-  assert.match(held.reason, /already had its one re-open, so a focus file does not clear it/);
-  assert.doesNotMatch(held.reason, /operator clears it/);
+  assert.match(refused.reason, /operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
+  const named = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftRefusedItems: ["abcdef0123456789", "0123456789abcdef"] });
+  assert.match(named.reason, /Open act items: abcdef0123456789, 0123456789abcdef\./);
   // A blocked verdict is no findings_present verdict, so the act list never changes its routing.
   const blockedVerdict = { ...verdict, verdict: "blocked" };
   const blockedInput = { ...base, draftGate: blockedVerdict, draftGateMarker: blockedVerdict };
   const blocked = evaluatePrGateCoordination({ ...blockedInput, draftOpenActList: open });
   assert.equal(blocked.nextAction, evaluatePrGateCoordination(blockedInput).nextAction, blocked.reason);
   assert.equal(blocked.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, blocked.reason);
+});
+
+test("security floor: a security high past the cap round reports blocked on the operator, and an operator focus decision routes it to the fixer", () => {
+  const head = "ab".repeat(20);
+  const blockedVerdict = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: blockedVerdict, draftGateMarker: blockedVerdict };
+  const floor = { kind: "round_cap_reached", reason: "new_act", item: "[high] forged approval (new_act)" };
+  const posted = { ...blockedVerdict, verdict: "findings_present" };
+  const stopped = evaluatePrGateCoordination({ ...base, draftGate: posted, draftGateMarker: posted, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
+  assert.deepEqual({ next: stopped.nextAction, on: stopped.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
+  assert.match(stopped.reason, /forged approval/);
+  const cleared = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 1, blockers: [], operatorCleared: true } });
+  assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, cleared.reason);
 });
 
 test("an act-list fix pass pushed in the full phase routes the pushed head to the next gate round from an input that carries no delta-record field", () => {
@@ -5131,19 +5145,21 @@ test("draft PR with red CI and no repo names the operator and no recovery (issue
 });
 
 // GATE-EXEC-CAP-BRAKES: a cap brake stop is a report_blocked with blockedOn operator_decision, the numbers and the named items.
-test("cap brakes: a round past the pre_approval_gate scoped final round stops with round_cap_reached and the named items, while the scoped round itself runs", () => {
+test("cap brakes: a pre_approval_gate round posted past the ceiling stops with round_cap_reached and the named items, while the scoped rounds themselves run", () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
   const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", maxCopilotRounds: 0, draftGate: clean, draftGateMarker: clean, preApprovalGate: verdict, preApprovalGateMarker: verdict };
-  const stop = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round: 4, cap: 2, items: ["[medium] guard is missing (new_act)"] } });
+  const stop = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round: 5, cap: 2, items: ["[medium] guard is missing (new_act)"] } });
   assert.deepEqual({ next: stop.nextAction, on: stop.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
-  assert.match(stop.reason, /round_cap_reached.*round 4 is past the round cap of 2/);
+  assert.match(stop.reason, /round_cap_reached.*round 5 is past the round ceiling of 4/);
   assert.match(stop.reason, /\[medium\] guard is missing/);
-  // The scoped final round itself (round cap+1) is not stopped by the cap.
-  const scoped = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round: 3, cap: 2, items: [] } });
-  assert.doesNotMatch(scoped.reason, /round_cap_reached/);
-  assert.equal(scoped.nextAction, "run_pre_approval_gate", scoped.reason);
+  // The scoped rounds (cap+1 and cap+2) are not stopped by the cap.
+  for (const round of [3, 4]) {
+    const scoped = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round, cap: 2, items: [] } });
+    assert.doesNotMatch(scoped.reason, /round_cap_reached/);
+    assert.equal(scoped.nextAction, "run_pre_approval_gate", scoped.reason);
+  }
 });
 
 // Issue 3604: a posted round whose open act items are all PR-body items, with the PR body edited since, returns the gate round on a draft and a ready PR, below and past the cap.
@@ -5164,17 +5180,19 @@ test("body-only retirement (issue 3604): the gate round runs on a ready PR and o
 });
 
 // Issue 3464 AC2, AC5, AC7: the draft cap and the growth brake, both gates, through the one policy.
-test("cap brakes: a draft_gate round past the scoped final round stops with round_cap_reached, while the scoped round itself runs (cap 2)", () => {
+test("cap brakes: a draft_gate round posted past the ceiling stops with round_cap_reached, while the scoped rounds cap+1 and cap+2 route to the fixer (cap 2)", () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict, draftOpenActList: { headSha: head, openActCount: 1, blockers: [] } };
   const items = ["[medium] guard is missing (new_act)"];
-  const stop = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round: 4, cap: 2, actCounts: [3, 2, 1], items } });
+  const stop = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round: 5, cap: 2, actCounts: [3, 2, 1], items } });
   assert.deepEqual({ next: stop.nextAction, on: stop.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
-  assert.match(stop.reason, /round_cap_reached.*round 4 is past the round cap of 2.*draft_gate/);
-  const scoped = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round: 3, cap: 2, actCounts: [3, 2], items } });
-  assert.doesNotMatch(scoped.reason, /round_cap_reached/);
-  assert.equal(scoped.nextAction, "address_review_feedback", scoped.reason);
+  assert.match(stop.reason, /round_cap_reached.*round 5 is past the round ceiling of 4.*draft_gate/);
+  for (const round of [3, 4]) {
+    const scoped = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round, cap: 2, actCounts: [3, 2], items } });
+    assert.doesNotMatch(scoped.reason, /round_cap_reached/);
+    assert.equal(scoped.nextAction, "address_review_feedback", scoped.reason);
+  }
   // DoD row 2: a clean scoped final round is the draft exit.
   const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
   const cleanScoped = evaluatePrGateCoordination({ ...base, draftGate: clean, draftGateMarker: clean, draftOpenActList: undefined, capBrakes: { gate: "draft_gate", round: 3, cap: 2, actCounts: [3, 0], items: [] } });
@@ -5196,6 +5214,7 @@ test("cap brakes: growth stops both gates above twice the forecast, with both nu
     assert.deepEqual({ next: above.nextAction, on: above.blockedOn, remedy: above.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined }, gate);
     assert.match(above.reason, /growth_past_forecast.*wholeLogicLoc 761 is above 2 times the forecast wloc 380/, gate);
     assert.match(above.reason, /operator focus item whose decision names the act items by fingerprint/, gate);
+    assert.match(above.reason, /forecast line under `## Size forecast` of the linked issue/, `${gate} names the forecast edit exit`);
     // A clear at head A does not carry to the next judged head, which stops again while it stays above twice the forecast (AC7).
     assert.doesNotMatch(evaluatePrGateCoordination({ ...base, capBrakes: { ...brakes(761, 380), operatorCleared: true } }).reason, /growth_past_forecast/, `${gate} cleared at head A`);
     const next = evaluatePrGateCoordination({ ...base, capBrakes: brakes(900, 380) });
@@ -5218,33 +5237,18 @@ test("cap brakes: operatorCleared routes past each operator stop; without it the
   const items = ["abcdef0123456789 [medium] body wording (new_act)", "0123456789abcdef [low] PR description validation evidence (pr_body)"];
   const cases = {
     growth_past_forecast: { gate: "pre_approval_gate", round: 3, cap: 2, wholeLogicLoc: 810, forecastWloc: 380, items },
-    round_cap_reached: { gate: "pre_approval_gate", round: 4, cap: 2, items },
+    round_cap_reached: { gate: "pre_approval_gate", round: 5, cap: 2, items },
   };
   for (const [reason, brakes] of Object.entries(cases)) {
     const stopped = evaluatePrGateCoordination({ ...base, capBrakes: brakes });
     assert.deepEqual({ next: stopped.nextAction, on: stopped.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION }, reason);
     assert.match(stopped.reason, new RegExp(reason));
     for (const item of items) assert.ok(stopped.reason.includes(item), reason);
-    assert.match(stopped.reason, /--operator-focus-file <path> on loop gate-coordination/, reason);
+    assert.match(stopped.reason, /--operator-focus-file <path> to loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/, reason);
     const cleared = evaluatePrGateCoordination({ ...base, capBrakes: { ...brakes, operatorCleared: true } });
     assert.equal(cleared.nextAction, evaluatePrGateCoordination(base).nextAction, `${reason}: a cleared stop routes as if no brake applied`);
     assert.notEqual(cleared.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, `${reason}: ${cleared.reason}`);
   }
-});
-
-// Issue 3597 (GATE-EXEC-NO-DEAD-END): a set that already had its one re-open names the operator-only step, never the focus file.
-test("cap brakes: notClearable keeps the Items list and says a focus file does not clear the set", () => {
-  const head = "ab".repeat(20);
-  const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
-  const verdict = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
-  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", maxCopilotRounds: 0, draftGate: clean, draftGateMarker: clean, preApprovalGate: verdict, preApprovalGateMarker: verdict };
-  const item = "abcdef0123456789 [medium] repeated set";
-  const stopped = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round: 4, cap: 2, items: [item], notClearable: true } });
-  assert.deepEqual({ next: stopped.nextAction, on: stopped.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
-  assert.ok(stopped.reason.includes(item));
-  assert.match(stopped.reason, /already had its one re-open, so a focus file does not clear it and the decision stays with the operator/);
-  assert.doesNotMatch(stopped.reason, /Clear it with --operator-focus-file/);
-  assert.doesNotMatch(stopped.reason, /clears it with an operator focus item/);
 });
 
 // A fix pass moved the head past a gate round whose judge-act threads are all that is open: the round itself is next, not the fixer.

@@ -29,7 +29,7 @@ import { parseArgs } from "node:util";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
 import { readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 
-import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveCapFixMaxLines, resolveGateConfig, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
+import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveGateConfig, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
@@ -61,12 +61,11 @@ import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_c
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
-import { decideCapRound, describeCapStop } from "@dev-loops/core/loop/review-round-cap";
-import { workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
+import { OPERATOR_FOCUS_COMMANDS, decideCapRound, describeCapStop } from "@dev-loops/core/loop/review-round-cap";
 import { captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, runGitCommand } from "../lib/git-delta.mjs";
 import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -1986,12 +1985,13 @@ export function closureFromHeadOf(closed) {
 }
 
 /**
- * The one past-cap closure round (GATE-EXEC-ROUND-CAP, GATE-EXEC-CAP-BRAKES): a round of `options.gate` whose cap-round count is cap+1.
+ * The one past-cap closure round (GATE-EXEC-ROUND-CAP, GATE-EXEC-CAP-BRAKES): a round of `options.gate` whose cap-round count is cap+1 or cap+2.
  * Returns null for any other round; otherwise the head of the latest closed prior round (the fix delta starts there) and the prior act items to verify.
  */
 export async function resolveClosureRound(options, { repoRoot, cap, round }) {
   if (!(cap > 0)) return null;
-  if ((round ?? await countCapRounds(options, { repoRoot })) !== cap + 1) return null;
+  const count = round ?? await countCapRounds(options, { repoRoot });
+  if (count !== cap + 1 && count !== cap + 2) return null;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot });
   return { fromHead: closureFromHeadOf(closed), priorActItems: await listPriorActItems(options, { repoRoot }) };
 }
@@ -2031,25 +2031,6 @@ export async function closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, ru
   return { conflicted: virtual.code === 1 && !virtual.signal, merged: virtual.code === 0, from: virtual.code === 0 ? virtual.stdout.split("\n")[0].trim() || fromHead : fromHead };
 }
 
-/** The fix-budget facts of the PR-own diff from `fromHead` to `headSha`: its logic LOC and its added files. An unproven PR-own delta refuses. */
-export async function capFixBudgetFacts({ fromHead, headSha, prBase, repoRoot, runGit = runGitCommand }) {
-  const own = await captureMainRelativeChangedFilesSince({ base: fromHead, head: headSha, mainRef: `origin/${prBase}`, repoRoot });
-  if (!own.reduced) throw new Error(`closure_delta_no_pr_own_change: the PR-own delta since ${fromHead} is unproven (origin/${prBase} does not resolve); the fix budget cannot be measured (GATE-EXEC-CAP-BRAKES).`);
-  // An empty PR-own delta is refused later with its own reason (closure_delta_no_pr_own_change).
-  if (own.changedFiles.length === 0) return { logicLoc: 0, addedFiles: 0 };
-  const virtualFrom = await closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, runGit });
-  // A conflicted merge of the base has no fix budget: its resolution is not a fix.
-  if (virtualFrom.conflicted) return { logicLoc: 0, addedFiles: 0 };
-  const from = virtualFrom.from;
-  const { wholeLogicLoc } = await evaluatePrSizeBudget({ base: from, head: headSha, repoRoot, paths: own.changedFiles, twoDot: true });
-  const added = await runGit(["diff", "--name-status", "--diff-filter=A", `${from}..${headSha}`, "--", ...own.changedFiles], { repoRoot });
-  // runGitCommand resolves on a nonzero exit: an unmeasured added-file count refuses like an unproven PR-own delta, never reads as zero.
-  if (added.code !== 0) throw new Error(`closure_delta_added_files_unmeasured: git diff --diff-filter=A since ${fromHead} exited ${added.code} (${String(added.stderr ?? "").trim()}); the fix budget cannot be measured (GATE-EXEC-CAP-BRAKES).`);
-  // An added docs/decisions/*.md record is no added file: the ADR tripwire or an operator decision requires it.
-  const addedPaths = added.stdout.split("\n").filter(Boolean).map((line) => line.split("\t").at(-1)).filter((p) => !/^docs\/decisions\/[^/]+\.md$/.test(p));
-  return { logicLoc: wholeLogicLoc, addedFiles: addedPaths.length };
-}
-
 /** Sorted fingerprints of the acted clusters of one round ledger: the act list's unit (capRoundActList), the only fingerprints the emitter binds a focus item to. */
 export const actFingerprintSet = (log) => capRoundActList(log.findings, log.headSha).map((a) => a.fingerprint).sort();
 
@@ -2072,97 +2053,48 @@ export async function effectiveRounds(closed, { prBase, repoRoot }) {
   return closed.filter((_, i) => keep[i]);
 }
 
-/** Whether the direct operator focus file (`options.operatorFocusFile`) or the issued fixer plan (bound to the latest closed round's head, to the gate and to its digest) holds an operator focus decision for each act fingerprint `last` of that round. */
-export async function operatorDecidedLatestRound(options, { repoRoot, latest, last }) {
+/** Whether the direct operator focus file (`options.operatorFocusFile`) holds an operator focus decision for each act fingerprint `last` of the latest closed round. An issued fixer plan decides nothing. */
+export async function operatorDecidedLatestRound(options, { repoRoot, last }) {
   const decided = new Set(((await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined))?.items ?? []).filter((item) => item.decision !== undefined).map((item) => item.fingerprint));
-  const planPath = path.join(resolveGateArtifactTmpRoot(repoRoot), "gate-fixer", repoSlugFor(options.repo), `pr-${options.pr}`, "fixer-emit-plan.json");
-  try {
-    const plan = JSON.parse(await readFile(planPath, "utf8")), issued = plan?.workOrder;
-    if (issued && issued.gate === options.gate && String(issued.headSha).trim().toLowerCase() === String(latest.headSha).trim().toLowerCase() && workOrderDigest(issued) === plan.workOrderDigest) {
-      for (const item of issued.operatorFocus?.items ?? []) if (item.decision !== undefined) decided.add(item.fingerprint);
-    }
-  } catch { /* no issued plan: only the direct file decides */ }
   return last.length > 0 && last.every((fp) => decided.has(fp));
 }
 
 /**
- * The one once-per-set predicate (GATE-EXEC-CAP-BRAKES): whether the latest of the closed `logs` holds an act set that an earlier effective round (`effective`, see {@link effectiveRounds})
- * already held from the round after the cap round on, so no focus file re-opens it. The detector's notClearable fact and its refusal reason both read it.
+ * GATE-EXEC-CAP-BRAKES: the one operator-clear predicate of the cap stops. Whether the direct operator focus file covers every act fingerprint of the latest of the closed `logs`.
+ * The decision names the round's own act items by fingerprint; nothing else is read, so a rerun at the same head gives the same answer.
  */
-export function actSetHeld({ logs, effective, cap }) {
-  const latest = logs.at(-1), last = latest ? actFingerprintSet(latest) : [];
-  return last.length > 0 && effective.slice(cap).some((log) => log !== latest && actFingerprintSet(log).join() === last.join());
+export const operatorClearsCapStop = (options, { repoRoot, logs }) => operatorDecidedLatestRound(options, { repoRoot, last: actFingerprintSet(logs.at(-1)) });
+
+/** The act fingerprints of the latest closed round: the items a past-ceiling refusal names for the operator decision. */
+export async function latestActFingerprints(options, { repoRoot }) {
+  const latest = (await readClosedPriorRoundLogs(options, { repoRoot })).at(-1);
+  return latest ? actFingerprintSet(latest) : [];
 }
+
+/** The `recovery` of a `round_cap_reached` refusal past the ceiling: the open act fingerprints of the latest closed round and the commands that take the operator focus file. */
+export const roundCapRecovery = (fingerprints) => `stop: report_blocked with blockedOn operator_decision (round_cap_reached); the operator writes a focus file with a decision for each open act fingerprint of the latest closed round (${fingerprints.join(", ") || "none recorded"}) and passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; one such file allows one more scoped round (GATE-EXEC-CAP-BRAKES)`;
 
 /**
- * The act fingerprints a cap stop names (the latest closed round's set unioned with the effective latest, as operatorClearsCapStop decides them) and whether
- * no focus file can clear it (the set is held, see {@link actSetHeld}).
- */
-export async function capStopFacts(options, { repoRoot, prBase, cap, requireActItems = false }) {
-  const closed = decisiveBasis(await readClosedPriorRoundLogs(options, { repoRoot }), requireActItems);
-  if (!closed || closed.length === 0) return { fingerprints: [], notClearable: false };
-  const effective = await effectiveRounds(closed, { prBase, repoRoot });
-  return {
-    fingerprints: [...new Set([...actFingerprintSet(closed.at(-1)), ...actFingerprintSet(effective.at(-1))])],
-    notClearable: actSetHeld({ logs: closed, effective, cap }),
-  };
-}
-
-/**
- * The closed logs whose latest round decides a cap stop. With `requireActItems` and an act-free latest round, the logs up to the most recent earlier round with act items (the cap round's items);
- * null when no round holds act items. Otherwise `closed` itself.
- */
-function decisiveBasis(closed, requireActItems) {
-  if (!requireActItems || closed.length === 0 || actFingerprintSet(closed.at(-1)).length > 0) return closed;
-  const idx = closed.findLastIndex((log) => actFingerprintSet(log).length > 0);
-  return idx < 0 ? null : closed.slice(0, idx + 1);
-}
-
-/** {@link actSetHeld} over the closed round logs of `options`. */
-export async function actSetAlreadyHeld(options, { repoRoot, cap, prBase, includeLiveCurrentHead = false }) {
-  const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeLiveCurrentHead });
-  return actSetHeld({ logs: closed, effective: await effectiveRounds(closed, { prBase, repoRoot }), cap });
-}
-
-/**
- * GATE-EXEC-CAP-BRAKES: the one operator-clear predicate of the cap stops. Whether an operator decision (`options.operatorFocusFile` or the issued fixer plan) covers every act fingerprint of the
- * latest closed round; a base-merge-forced latest round clears from the issued plan, or from the direct file when it decides the forced set and the effective latest set.
- */
-export async function operatorClearsCapStop(options, { repoRoot, logs, effective }) {
-  const last = logs.at(-1), fingerprints = actFingerprintSet(last);
-  if (effective.at(-1) === last) return operatorDecidedLatestRound(options, { repoRoot, latest: last, last: fingerprints });
-  if (await operatorDecidedLatestRound({ ...options, operatorFocusFile: undefined }, { repoRoot, latest: last, last: fingerprints })) return true;
-  return operatorDecidedLatestRound(options, { repoRoot, latest: last, last: [...new Set([...fingerprints, ...actFingerprintSet(effective.at(-1))])] });
-}
-
-/**
- * The operator clear of a draft_gate or pre_approval_gate round past the scoped round (GATE-EXEC-CAP-BRAKES). The latest closed round's act items count as cleared when the direct
- * operator focus file or the issued fixer plan (bound to that round's head, to `options.gate` and to its digest) holds an operator focus decision for each fingerprint. A set already held by an
- * earlier round from the round after the effective cap round on was re-opened once: it stays with the operator.
+ * The operator clear of the one round past the ceiling (GATE-EXEC-CAP-BRAKES). The latest closed round's act items count as cleared when the direct
+ * operator focus file holds an operator focus decision for each fingerprint; a latest round with no act items has nothing to decide.
  * Returns the scoped round input `{ fromHead, priorActItems }`, or null.
  */
-async function resolveOperatorClearedRound(options, { repoRoot, cap, prBase, includeLiveCurrentHead = false, requireActItems = false }) {
+async function resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead = false }) {
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeLiveCurrentHead });
   if (closed.length === 0) return null;
-  // A latest round with no act items has nothing to decide: the next round is the scoped round over the PR-own delta (the exit after a clean round).
-  // With requireActItems (an over-budget fix) and a clean latest round, nothing decides; only the smaller fix or a larger budget exits.
-  if (requireActItems && actFingerprintSet(closed.at(-1)).length === 0) return null;
-  if (actFingerprintSet(closed.at(-1)).length > 0) {
-    const effective = await effectiveRounds(closed, { prBase, repoRoot });
-    if (actSetHeld({ logs: closed, effective, cap })) return null;
-    if (!(await operatorClearsCapStop(options, { repoRoot, logs: closed, effective }))) return null;
-  }
+  if (actFingerprintSet(closed.at(-1)).length > 0 && !(await operatorClearsCapStop(options, { repoRoot, logs: closed }))) return null;
   return { fromHead: closureFromHeadOf(closed), priorActItems: await listPriorActItems(options, { repoRoot }) };
 }
 
 /**
- * Whether `round` of a gate with cap `cap` is past the scoped final round and not cleared by the operator (GATE-EXEC-CAP-BRAKES): the shared refusal
- * of the draft_gate poster and detector, so the round cap+1 is never refused. `round` is a {@link countCapRounds} count.
+ * Whether `round` of a gate with cap `cap` is past the ceiling (cap+2) and not cleared by the operator (GATE-EXEC-CAP-BRAKES): the shared refusal
+ * of the draft_gate poster and detector, so the scoped rounds cap+1 and cap+2 are never refused. A clear opens round cap+3 only. `round` is a {@link countCapRounds} count.
  */
-export async function refusesPastScopedRound(options, { repoRoot, prBase, cap, round, includeLiveCurrentHead = false, bodySha256 = null }) {
+export async function refusesPastScopedRound(options, { repoRoot, cap, round, includeLiveCurrentHead = false, bodySha256 = null }) {
   // A poster passes the digest the rerun read: the retained round it superseded makes the post a body-only rerun, which is no cap round (GATE-EXEC-BODY-ONLY-RERUN).
-  const bodyOnlyRerun = await isBodyOnlyRerun(options, { repoRoot, bodySha256, includeLiveCurrentHead });  const decision = decideCapRound({ round, cap, fixBudget: { logicLoc: 0, addedFiles: 0, maxLines: 0 }, bodyOnlyRerun });
-  return decision.reason === "round_cap_reached" && !(await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, includeLiveCurrentHead }));
+  const bodyOnlyRerun = await isBodyOnlyRerun(options, { repoRoot, bodySha256, includeLiveCurrentHead });
+  const decision = decideCapRound({ round, cap, bodyOnlyRerun });
+  return decision.reason === "round_cap_reached" && !(round === cap + 3 && await resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead }));
 }
 
 /**
@@ -2202,43 +2134,17 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   const round = await countCapRounds(options, { repoRoot, prBase, includeLiveCurrentHead: true });
   // Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round and has no fix to budget.
   if (await isBodyOnlyRerun(options, { repoRoot })) return null;
-  const closure = round === cap + 1 ? await resolveClosureRound(options, { repoRoot, cap, round }) : null;
-  const facts = closure ? await capFixBudgetFacts({ fromHead: closure.fromHead, headSha: options.headSha, prBase, repoRoot }) : { logicLoc: 0, addedFiles: 0 };
-  const fixBudget = { ...facts, maxLines: resolveCapFixMaxLines(config) };
-  let decision = decideCapRound({ round, cap, fixBudget });
-  if (decision.action === "operator" && ["round_cap_reached", "cap_fix_over_budget"].includes(decision.reason)) {
-    // GATE-EXEC-CAP-BRAKES: an operator clear of the latest round's act items opens one more scoped round, once per distinct act-item set.
-    // An over-budget fix needs the latest round's act items to decide; with a clean latest round nothing decides and only a smaller fix or a larger budget exits.
-    const overBudget = decision.reason === "cap_fix_over_budget";
-    const cleared = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: overBudget });
-    if (cleared && overBudget) return cleared;
-    if (cleared) {
-      const clearedFacts = await capFixBudgetFacts({ fromHead: cleared.fromHead, headSha: options.headSha, prBase, repoRoot });
-      decision = decideCapRound({ round: cap + 1, cap, fixBudget: { ...clearedFacts, maxLines: fixBudget.maxLines } });
-      // The operator decision clears an over-budget fix at round cap+2 as it clears round_cap_reached.
-      if (decision.action === "scoped_final_round") return cleared;
-      // Only decided act items of the latest round clear the over-budget fix.
-      if (decision.reason === "cap_fix_over_budget") {
-        const decided = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: true });
-        if (decided) return decided;
-      }
-    }
-  }
+  const decision = decideCapRound({ round, cap });
   if (decision.action === "operator") {
-    // The refusal names the open act items of the latest closed round; an over-budget fix also keeps its smaller-fix and raised-budget exits.
-    // A base-merge-forced latest round needs the union of its own and the effective latest set decided (operatorClearsCapStop), so the refusal names the union.
-    const { fingerprints } = await capStopFacts(options, { repoRoot, prBase, cap, requireActItems: decision.reason === "cap_fix_over_budget" });
-    const clear = "the operator clears it with an operator focus item whose decision names the act items by fingerprint";
-    const shrink = `shrink the fix to at most ${fixBudget.maxLines} PR-own logic LOC with no added file other than a docs/decisions/*.md record, or the operator raises gates.capFixMaxLines`;
-    // Past a clean latest round an over-budget fix offers only the shrink exits (resolveOperatorClearedRound returns null).
-    const closed = decision.reason === "cap_fix_over_budget" ? await readClosedPriorRoundLogs(options, { repoRoot }) : [];
-    const fellBack = closed.length > 0 && decisiveBasis(closed, true) !== closed;
-    const clearable = decision.reason !== "cap_fix_over_budget" || (fingerprints.length > 0 && !fellBack);
-    const clearedBy = clearable ? (decision.reason === "cap_fix_over_budget" ? `${clear}; or ${shrink}` : clear) : shrink;
+    // GATE-EXEC-CAP-BRAKES: an operator clear of the latest round's act items opens exactly one more scoped round (round cap+3); a later round is refused again.
+    const cleared = round === cap + 3 ? await resolveOperatorClearedRound(options, { repoRoot }) : null;
+    if (cleared) return cleared;
+    // The refusal names the open act items of the latest closed round and every command that takes the operator focus file.
+    const fingerprints = await latestActFingerprints(options, { repoRoot });
     const named = fingerprints.length > 0 ? ` Open act items: ${fingerprints.join(", ")}.` : "";
-    throw Object.assign(new Error(`${describeCapStop(decision, { clearable })}.${named} Report blocked with blockedOn operator_decision.`), { recovery: `stop: report_blocked with blockedOn operator_decision (${decision.reason}); ${clearedBy} (GATE-EXEC-CAP-BRAKES)` });
+    throw Object.assign(new Error(`${describeCapStop(decision)}.${named} Report blocked with blockedOn operator_decision.`), { recovery: roundCapRecovery(fingerprints) });
   }
-  return decision.action === "scoped_final_round" ? closure : null;
+  return decision.action === "scoped_final_round" ? await resolveClosureRound(options, { repoRoot, cap, round }) : null;
 }
 
 /**
