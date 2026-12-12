@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [3793](3793-one-round-ceiling-replaces-the-cap-clear-machinery.md) — 2026-12-12 ([issue 3793](https://github.com/mfittko/dev-loops/issues/3793))
+
 Accepted — 2026-11-26 ([issue 3589](https://github.com/mfittko/dev-loops/issues/3589), [issue 3597](https://github.com/mfittko/dev-loops/issues/3597)); operator mfittko, ask tool.
 
 Amends [0322](./0322-cap-brakes-and-the-scoped-final-round.md) for the clear of an operator stop. ADR 0322 stays unedited.
