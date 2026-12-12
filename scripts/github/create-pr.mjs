@@ -25,6 +25,7 @@ import { evaluateEarlySurface } from "../loop/early-surface-checks.mjs";
 import { PRE_PR_REVIEW_MISSING, validatePrePrReview } from "../loop/_pre-pr-review-record.mjs";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mjs";
 import { createGitClient, main as validateChangelog } from "../docs/validate-changelog-completeness.mjs";
 import { readFileSync } from "node:fs";
 import { validateSpikeExplorationSections } from "../refine/validate-spike-file.mjs";
@@ -80,6 +81,7 @@ Behavior:
   - refuses with \`head_unresolvable\` (a defensive fallback; the earlier pre-PR record guard normally refuses the same input with \`pre_pr_review_missing\`, which also names \`git fetch origin\`) when \`origin/<base>\` resolves but \`--head\` resolves neither locally nor as \`origin/<branch>\`; run \`git fetch origin\` and retry
   - refuses any \`adr-tripwire:allow\` line in the body, and \`--fill\`/\`--fill-verbose\`/\`--fill-first\`/\`--template\` without \`--body\`/\`--body-file\`, and \`--recover\`/\`--editor\`/\`--web\` always (gh would source a body this wrapper cannot check); write a waiver only through \`dev-loops pr waive-adr-tripwire\`
   - refuses an empty, whitespace-only or literal \`null\` \`--body\`/\`--body-file\` (a failed read written back); \`--allow-empty-body\` (boolean: bare or \`=value\`, never a space-separated value; consumed here, never forwarded to \`gh\`) overrides all of these refusals
+  - on a tracker-backed PR (a closing reference or a \`Refs #N [slice: <id>]\` line) with \`--repo\`, reads the issue and replaces or inserts the \`## Acceptance criteria\` and \`## Definition of done\` sections and the issue's \`Merge conditions, outside the checklist:\` line in the body from the issue's AC / DoD matrix before the PR-body spec check; a \`Slice\` column limits the rows to the PR's \`[slice: <id>]\` line, and a \`Refs\` slice PR on a matrix with no \`Slice\` column or no cell that names its id is refused before any write (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or fix the \`[slice: <id>]\` line in the \`--body-file\` and rerun)
   - forwards every other argument to \`gh pr create\` unchanged
   - preserves the underlying \`gh pr create\` stdout, stderr, and exit code
   - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
@@ -566,7 +568,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   if (sources.body !== null && sources.bodyFile !== null) {
     throw parseError("--body and --body-file are mutually exclusive; pass only one");
   }
-  const body = await resolveBody(forwardedArgv, allowEmptyBody);
+  let body = await resolveBody(forwardedArgv, allowEmptyBody);
   if (forwardedArgv.some((token) => token === "--recover" || token.startsWith("--recover="))) {
     throw parseError("ADR-TRIPWIRE-STANDING-WAIVER: --recover loads a saved body that this wrapper cannot check, even with --body or --body-file; remove --recover");
   }
@@ -752,6 +754,26 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   const refsSlice = extractSliceRef(body);
   const linkedIssue = closingIssue ?? (refsSlice?.keyword === "Refs" ? refsSlice.issue : null);
   if (linkedIssue !== null) {
+    // Render the Acceptance criteria and Definition of done sections and the Merge conditions line from the issue
+    // matrix before validation. shortcut: without --repo the issue cannot be read, so the hand-written body is
+    // validated as given; the linked-PR guard below refuses a closing PR without --repo.
+    const repo = getFlagValue(forwardedArgv, REPO_FLAG_PATTERN);
+    if (repo !== null && repo.trim() !== "") {
+      let rendered;
+      try {
+        rendered = await renderPrBodyFromIssue(
+          { prBody: body, repo, issue: linkedIssue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line in the --body-file and rerun `pr create`" },
+          { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild },
+        );
+      } catch (error) {
+        throw parseError(error.message);
+      }
+      if (rendered !== body) {
+        body = rendered;
+        // The last --body wins; a spike PR keeps its marker on the last line.
+        ghArgs = [...ghArgs, "--body", spikeFile !== null && !hasSpikePrMarker(body) ? `${body}\n\n${SPIKE_PR_MARKER}\n` : body];
+      }
+    }
     // PR-description spec contract at CREATE time: a tracker-backed PR (a
     // closing issue is present via --issue or a `Closes #N` keyword) must
     // independently carry the spec-of-record sections the ready boundary

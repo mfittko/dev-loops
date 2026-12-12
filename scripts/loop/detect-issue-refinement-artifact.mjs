@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import {
   detectIssueRefinementArtifact,
   REFINEMENT_SOURCE,
+  renderPrChecklistSections,
 } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 const USAGE = `Usage:
@@ -110,6 +111,26 @@ export async function fetchIssueBody(
     throw new Error("Invalid gh issue view payload: missing body");
   }
   return typeof payload.body === "string" ? payload.body : "";
+}
+/**
+ * The PR body with its Acceptance criteria, Definition of done and Merge conditions line rendered from the issue matrix
+ * (`pr create` and `edit-pr --sync-checklists`). An unreadable issue or a slice the matrix does not name throws, the latter
+ * with `recovery`. An issue with no valid matrix leaves the body unchanged: the pre-PR scan reports that matrix hit.
+ */
+export async function renderPrBodyFromIssue({ prBody, repo, issue, recovery }, fetchOptions) {
+  let issueBody;
+  try {
+    issueBody = await fetchIssueBody({ repo, issue }, fetchOptions);
+  } catch (error) {
+    throw new Error(`cannot read issue ${issue} to render the Acceptance criteria and Definition of done sections: ${error.message}`, { cause: error });
+  }
+  try {
+    return renderPrChecklistSections({ prBody, issueBody });
+  } catch (error) {
+    if (error.code === "MALFORMED_MATRIX_SOURCE") return prBody;
+    if (error.code === "SLICE_UNRESOLVED") throw new Error(`${error.message}. Recovery: ${recovery}`, { cause: error });
+    throw error;
+  }
 }
 async function loadInputPayload(inputPath) {
   const text = await readFile(inputPath, "utf8");

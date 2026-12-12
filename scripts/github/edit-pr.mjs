@@ -5,9 +5,12 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { CHECKBOX_ROW_RE, checklistLineScopes, detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
   detectClosingKeyword,
+  extractClosingIssueNumber,
+  extractSliceRef,
   resolveExpectedIssueFromPrContext,
   resolveClosingRefMismatch,
 } from "@dev-loops/core/github/closing-ref-guard";
+import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mjs";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
 import { hasSpikePrMarker } from "./_spike-pr-marker.mjs";
@@ -40,6 +43,16 @@ At least one edit:
                                 refuse a body that embeds grill
                                 transcript/synthesis/Q&A headings.
   --allow-empty-body            Allow a --body or --body-file that is only \`null\`, or an empty --body-file.
+  --sync-checklists             Re-render the \`## Acceptance criteria\` and \`## Definition
+                                of done\` sections and the \`Merge conditions, outside the
+                                checklist:\` line from the live issue matrix and the live PR
+                                body, then write that body. A label the PR body ticks stays
+                                ticked while the render holds it; a ticked label the matrix no
+                                longer holds is refused unless --allow-untick. Refuses --body and
+                                --body-file in the same call. A \`Refs\` slice PR on a matrix with no
+                                \`Slice\` column or no cell that names its id is refused before the
+                                write (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or
+                                fix the \`[slice: <id>]\` line with \`edit-pr\`).
   --allow-untick                Allow a body that unticks or removes a checked
                                 \`[x]\` checkbox row (a flip to \`[ ]\`, a delete,
                                 a reworded label, or a heading edit that moves
@@ -90,6 +103,7 @@ export function parseEditPrCliArgs(argv) {
       "enforce-grill": { type: "boolean" },
       "allow-cross-issue": { type: "boolean" },
       "allow-untick": { type: "boolean" },
+      "sync-checklists": { type: "boolean" },
       "allow-empty-body": { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
@@ -111,6 +125,7 @@ export function parseEditPrCliArgs(argv) {
     enforceGrill: false,
     allowCrossIssue: false,
     allowUntick: false,
+    syncChecklists: false,
     allowEmptyBody: false,
     jq: undefined,
     silent: false,
@@ -208,6 +223,10 @@ export function parseEditPrCliArgs(argv) {
       options.allowUntick = booleanFlagValue(token.value);
       continue;
     }
+    if (token.name === "sync-checklists") {
+      options.syncChecklists = booleanFlagValue(token.value);
+      continue;
+    }
     if (token.name === "allow-cross-issue") {
       // Boolean flag: bare enables; parseArgs also accepts `=value` for a
       // boolean, so honor an explicit `=false`/`=0` (disable) rather than
@@ -225,7 +244,11 @@ export function parseEditPrCliArgs(argv) {
   if (options.body !== undefined && options.bodyFile !== undefined) {
     throw parseError("--body and --body-file are mutually exclusive; pass only one");
   }
+  if (options.syncChecklists && (options.body !== undefined || options.bodyFile !== undefined)) {
+    throw parseError("--sync-checklists writes the rendered body itself; pass neither --body nor --body-file");
+  }
   const hasEdit =
+    options.syncChecklists ||
     options.title !== undefined ||
     options.body !== undefined ||
     options.bodyFile !== undefined ||
@@ -234,7 +257,7 @@ export function parseEditPrCliArgs(argv) {
     options.milestone !== undefined ||
     options.base !== undefined;
   if (!hasEdit) {
-    throw parseError("Editing a PR requires at least one of --title/--body/--body-file/--add-assignee/--remove-assignee/--milestone/--base");
+    throw parseError("Editing a PR requires at least one of --title/--body/--body-file/--sync-checklists/--add-assignee/--remove-assignee/--milestone/--base");
   }
   try {
     parseRepoSlug(options.repo);
@@ -379,6 +402,23 @@ export async function editPr(
   // resolvable issue (issue-less), and --allow-cross-issue all pass. Resolving
   // the body here also consumes `--body-file -` (stdin) once; it is forwarded
   // inline so the grill check and buildEditArgs never re-read the exhausted fd 0.
+  // --sync-checklists: the body to write is the live PR body with its checklist sections re-rendered from the
+  // live issue matrix; it then passes every body guard below, the untick guard included.
+  if (options.syncChecklists) {
+    const ctx = await readPrContext();
+    if (ctx === null || typeof ctx.body !== "string") {
+      throw new Error(`--sync-checklists cannot read the body of PR #${options.pr} (gh pr view failed), so the checklists cannot be re-rendered — refusing on ambiguity (fail closed).`);
+    }
+    const issue = extractSliceRef(ctx.body)?.issue ?? extractClosingIssueNumber(ctx.body) ?? resolveExpectedIssueFromPrContext(ctx);
+    if (issue === null) {
+      throw new Error(`--sync-checklists cannot resolve the issue PR #${options.pr} is linked to (no slice line, closing reference, issue branch or closing issue); an issue-less PR has no matrix to render.`);
+    }
+    const body = await renderPrBodyFromIssue(
+      { prBody: ctx.body, repo: options.repo, issue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr`" },
+      { env, ghCommand, runChild: run },
+    );
+    options = { ...options, body };
+  }
   let guardBody;
   if (options.body !== undefined || options.bodyFile !== undefined) {
     guardBody = await resolveBody(options);

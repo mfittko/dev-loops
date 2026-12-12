@@ -18,6 +18,7 @@ import {
   extractUncheckedChecklistItems,
   isGateOutcomeItem,
   parseMarkdownSections,
+  renderPrChecklistSections,
   validatePrBodySpec,
 } from "../src/loop/issue-refinement-artifact.mjs";
 
@@ -307,14 +308,14 @@ test("derivePrChecklistsFromIssueMatrix renders gate and merge outcomes as prose
     "",
   ].join("\n");
   const { acChecklist, dodChecklist, gateOutcomes, markdown } = derivePrChecklistsFromIssueMatrix({ body });
-  assert.deepEqual(gateOutcomes, [gateRow]);
+  assert.deepEqual(gateOutcomes, ["the change is reviewed", gateRow], "the whole row moves to the prose");
   assert.equal(dodChecklist.includes(gateRow), false);
   assert.ok(acChecklist.includes("the `pre_approval_gate` next-action row in the contract describes the automatic tick"));
   // No generated checkbox depends on a gate being evaluated.
   const checkboxes = markdown.split("\n").filter((line) => /^- \[ \] /.test(line));
   assert.ok(checkboxes.length > 0);
   for (const line of checkboxes) assert.equal(isGateOutcomeItem(line.slice(6)), false, line);
-  assert.match(markdown, /\nGate and merge outcomes are not checkboxes; the gates and merge-pr enforce them: draft_gate and pre_approval_gate pass on the final head; merge only on a full gate pass\.\n/);
+  assert.match(markdown, /\nGate and merge outcomes are not checkboxes; the gates and merge-pr enforce them: the change is reviewed; draft_gate and pre_approval_gate pass on the final head; merge only on a full gate pass\.\n/);
 });
 
 test("isGateOutcomeItem stays narrow: no row of a real tool-behavior matrix is a gate outcome", async () => {
@@ -392,6 +393,72 @@ test("derivePrChecklistsFromIssueMatrix fails closed when a checklist would hold
       (err) => err.code === "MALFORMED_MATRIX_SOURCE" && /would be empty/.test(err.message),
     );
   }
+});
+
+// A multi-slice matrix shaped like the issue 3783 and issue 3784 matrices: a Slice column, one row of the whole issue (empty cell) and a Merge conditions line.
+const SLICE_MATRIX = [
+  "## AC / DoD matrix", "",
+  "| Slice | Acceptance criterion | Completion evidence |",
+  "|---|---|---|",
+  "| pack | the pack slice packs the units | a pack test proves the units |",
+  "| judge | the judge slice drops the track | a judge test proves the drop |",
+  "|  | each slice PR carries its source and tests | the slice PR diff shows source and tests |",
+  "",
+  "Merge conditions, outside the checklist: draft_gate and pre_approval_gate pass on each slice PR's final head.",
+  "",
+].join("\n");
+
+test("detectAcDodMatrix returns each row's Slice cell only when the matrix has a Slice column", () => {
+  assert.deepEqual(detectAcDodMatrix(SLICE_MATRIX).rows.map((r) => r.slice), ["pack", "judge", ""]);
+  assert.ok(detectAcDodMatrix(MATRIX).rows.every((r) => !("slice" in r)));
+});
+
+test("derivePrChecklistsFromIssueMatrix selects the rows of the PR's slice", () => {
+  const acOf = (slice) => derivePrChecklistsFromIssueMatrix({ body: SLICE_MATRIX, slice }).acChecklist;
+  assert.equal(acOf(null).length, 3, "a PR without a slice line renders every row");
+  assert.deepEqual(acOf({ keyword: "Refs", sliceId: "pack" }), ["the pack slice packs the units"]);
+  assert.deepEqual(acOf({ keyword: "Closes", sliceId: "pack" }), ["the pack slice packs the units", "each slice PR carries its source and tests"]);
+  assert.equal(derivePrChecklistsFromIssueMatrix({ body: "## Problem\n\nX\n" + MATRIX, slice: { keyword: "Closes", sliceId: "pack" } }).acChecklist.length, 2, "no Slice column renders every row");
+});
+
+test("derivePrChecklistsFromIssueMatrix refuses a Refs slice PR the matrix cannot place", () => {
+  const refused = (body, slice) => assert.throws(() => derivePrChecklistsFromIssueMatrix({ body, slice }), (err) => err.code === "SLICE_UNRESOLVED");
+  refused("## Problem\n\nX\n" + MATRIX, { keyword: "Refs", sliceId: "pack" });
+  refused(SLICE_MATRIX, { keyword: "Refs", sliceId: "nobody" });
+  refused(SLICE_MATRIX, { keyword: "Closes", sliceId: "nobody" });
+});
+
+test("derivePrChecklistsFromIssueMatrix moves a whole row to the outcome prose when either cell is a merge condition", () => {
+  const body = [
+    "## AC / DoD matrix", "",
+    "| Criterion outcome | Required completion evidence |",
+    "|---|---|",
+    "| the feature works end to end | a focused test proves the feature works |",
+    "| DoD: Gate evidence at the final head. | Clean draft_gate and pre_approval_gate verdicts. |",
+    "| Operator's size approval is recorded. | The approve-merge marker names the head. |",
+    "",
+  ].join("\n");
+  const { acChecklist, dodChecklist, gateOutcomes, markdown } = derivePrChecklistsFromIssueMatrix({ body });
+  assert.deepEqual(acChecklist, ["the feature works end to end"]);
+  assert.deepEqual(dodChecklist, ["a focused test proves the feature works"]);
+  assert.equal(gateOutcomes.length, 4);
+  assert.equal(markdown.split("\n").filter((line) => line.startsWith("- [ ] ")).length, 2);
+  assert.equal(isGateOutcomeItem("the operator’s size approval is recorded"), true);
+});
+
+test("renderPrChecklistSections replaces the sections, keeps ticked labels the render holds and writes the Merge conditions line", () => {
+  const prBody = "Refs #7 [slice: pack]\n\n## Objective\n\nShip.\n\n## Acceptance criteria\n\n- [x] the pack slice packs the units\n- [x] a label the matrix dropped\n\n## Definition of done\n\n- [ ] hand written\n\nMerge conditions, outside the checklist: stale.\n\n## Non-goals\n\n- none\n";
+  const rendered = renderPrChecklistSections({ prBody, issueBody: SLICE_MATRIX });
+  assert.match(rendered, /## Acceptance criteria\n\n- \[x\] the pack slice packs the units\n\n/u);
+  assert.doesNotMatch(rendered, /a label the matrix dropped|hand written|stale/u);
+  assert.match(rendered, /## Definition of done\n\n- \[ \] a pack test proves the units\n\nMerge conditions, outside the checklist: draft_gate and pre_approval_gate pass on each slice PR's final head\.\n\n## Non-goals\n\n- none\n/u);
+  assert.equal(renderPrChecklistSections({ prBody: rendered, issueBody: SLICE_MATRIX }), rendered, "a render is idempotent");
+});
+
+test("renderPrChecklistSections inserts the sections a body lacks and refuses an unplaceable slice", () => {
+  const rendered = renderPrChecklistSections({ prBody: "Closes #7\n\n## Objective\n\nShip.\n", issueBody: "## Problem\n\nX\n" + MATRIX });
+  assert.match(rendered, /\n## Acceptance criteria\n\n- \[ \] AC1 —[\s\S]*\n## Definition of done\n\n- \[ \] D1 —/u);
+  assert.throws(() => renderPrChecklistSections({ prBody: "Refs #7 [slice: nobody]\n", issueBody: SLICE_MATRIX }), (err) => err.code === "SLICE_UNRESOLVED");
 });
 
 // ---------------------------------------------------------------------------
@@ -1300,13 +1367,18 @@ test("diffPrBodyAgainstIssue yields no hits for a matching PR body", () => {
   assert.deepEqual(diffPrBodyAgainstIssue({ prBody: prWith(), issueBody: issueWith() }), []);
 });
 
-test("diffPrBodyAgainstIssue flags a widened issue: missing AC row and stale In scope line", () => {
+test("diffPrBodyAgainstIssue flags a stale In scope line and compares no Acceptance criteria or Definition of done row", () => {
   const matrix = MATRIX + "| AC3 — the widened case is handled | D3 — a test pins the widened case |\n";
   const hits = diffPrBodyAgainstIssue({ prBody: prWith({ scope: "- Alpha\n- Beta" }), issueBody: issueWith({ matrix }) });
   const sites = hits.map((h) => h.site).sort();
-  assert.deepEqual(sites, ["issue-body/acceptance-criteria:3", "issue-body/definition-of-done:3", "issue-body/in-scope:2", "pr-body/in-scope:2"]);
+  assert.deepEqual(sites, ["issue-body/in-scope:2", "pr-body/in-scope:2"]);
   assert.ok(hits.every((h) => h.kind === "pr-body" && h.file === h.site.replace(/:\d+$/u, "")));
-  assert.ok(hits.some((h) => h.needle.includes("widened case is handled")));
+});
+
+test("diffPrBodyAgainstIssue returns no AC or DoD hit for a slice PR body that holds one row of a multi-slice matrix", () => {
+  const matrix = "## AC / DoD matrix\n\n| Slice | Criterion outcome | Required completion evidence |\n|---|---|---|\n| a | the first slice works | a first test proves it |\n| b | the second slice works | a second test proves it |\n";
+  const prBody = prWith({ ac: "- [ ] the first slice works", dod: "- [ ] a first test proves it" });
+  assert.deepEqual(diffPrBodyAgainstIssue({ prBody, issueBody: issueWith({ matrix }) }), []);
 });
 
 test("diffPrBodyAgainstIssue ignores markers, case and whitespace, and skips a missing issue In scope section", () => {
@@ -1355,8 +1427,6 @@ test("diffPrBodyAgainstIssue reads content under deeper sub-headings of a spec s
   assert.deepEqual(diffPrBodyAgainstIssue({ prBody: prWith({ scope: "- Alpha\n\n### Platforms\n\n- Beta wide" }), issueBody }), []);
   const drift = diffPrBodyAgainstIssue({ prBody: prWith({ scope: "- Alpha\n- Beta wide" }), issueBody: issueWith({ scope: "- Alpha\n- Beta wide\n\n### Platforms\n\n- Gamma" }) });
   assert.deepEqual(drift.map((h) => h.site), ["issue-body/in-scope:3"]);
-  const nested = prWith().replace("## Acceptance criteria\n", "## Acceptance criteria\n\n### Details\n");
-  assert.deepEqual(diffPrBodyAgainstIssue({ prBody: nested, issueBody: issueWith() }), []);
 });
 
 test("diffPrBodyAgainstIssue reads AC/DoD-named sub-headings under In scope on the issue side", () => {
@@ -1383,9 +1453,11 @@ test("diffPrBodyAgainstIssue yields no hits for a projected PR body with gate an
   assert.deepEqual(diffPrBodyAgainstIssue({ prBody, issueBody }), []);
 });
 
-test("diffPrBodyAgainstIssue reads decorated AC and DoD headings on the PR side", () => {
+test("renderPrChecklistSections replaces decorated AC and DoD headings and compares clean against the issue", () => {
   const prBody = prWith().replace("## Acceptance criteria", "## Acceptance criteria (v2)").replace("## Definition of done", "## DoD (v2)");
-  assert.deepEqual(diffPrBodyAgainstIssue({ prBody, issueBody: issueWith() }), []);
+  const rendered = renderPrChecklistSections({ prBody, issueBody: issueWith() });
+  assert.doesNotMatch(rendered, /\(v2\)/u);
+  assert.deepEqual(diffPrBodyAgainstIssue({ prBody: rendered, issueBody: issueWith() }), []);
 });
 
 test("CHECKBOX_ROW_RE is the one checkbox-row grammar (#2898)", async () => {

@@ -13,6 +13,12 @@ Required sections (each must be present and non-empty):
   - Non-goals (or Out of scope)
   - A closing reference: `Closes #N` (or Fixes/Resolves #N) matching the issue
 
+`pr create` and `edit-pr --sync-checklists` render the Acceptance criteria and
+Definition of done sections and the issue's `Merge conditions, outside the
+checklist:` line from the issue's AC / DoD matrix, replacing or inserting them
+before validation. The rendered items are copies of the matrix rows of the PR's
+slice; write the sections as the placeholders below and let the render replace them.
+
 State gate and merge outcomes (for example "draft_gate and pre_approval_gate
 pass on the final head; merge only on a full gate pass") as prose, never as an
 AC/DoD checkbox. The gates and merge-pr enforce them, and an unchecked box

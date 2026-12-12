@@ -288,3 +288,9 @@ test("PRE-PR-STALE-SURFACE-SWEEP is cited on both the Pi and the Claude surfaces
     assert.ok(readRepo(rel).includes("PRE-PR-STALE-SURFACE-SWEEP"), `${rel} must cite PRE-PR-STALE-SURFACE-SWEEP`);
   }
 });
+
+test("PRE-PR-STALE-SURFACE-SWEEP compares only In scope and Non-goals, because pr create renders the AC and DoD sections", () => {
+  const sweep = readRepo("skills/docs/pre-pr-review-contract.md");
+  assert.match(sweep, /compares the PR body's In scope and Non-goals items with the linked issue body/);
+  assert.doesNotMatch(sweep, /In scope, Acceptance criteria, Definition of done and Non-goals items/);
+});

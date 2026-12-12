@@ -479,10 +479,12 @@ function rowIsSemantic(criterion, evidence) {
 function resolveMatrixColumns(headerCells, underHeading) {
   const criterionCol = headerCells.findIndex((h) => MATRIX_CRITERION_HEADER.test(h ?? ""));
   const evidenceCol = headerCells.findIndex((h) => MATRIX_EVIDENCE_HEADER.test(h ?? ""));
+  // The optional `Slice` column names the slice that owns each row; an empty cell is a whole-issue row.
+  const sliceCol = headerCells.findIndex((h) => /^slice$/iu.test(h ?? ""));
   if (criterionCol >= 0 && evidenceCol >= 0 && criterionCol !== evidenceCol) {
-    return { criterionCol, evidenceCol };
+    return { criterionCol, evidenceCol, sliceCol };
   }
-  if (underHeading) return { criterionCol: 0, evidenceCol: 1 };
+  if (underHeading) return { criterionCol: 0, evidenceCol: 1, sliceCol };
   return null;
 }
 
@@ -548,7 +550,9 @@ function parseMarkdownTables(body) {
  * malformed.
  *
  * @param {string} [body]
- * @returns {{ found: boolean, valid: boolean, rowCount: number, rows: { criterion: string, evidence: string, rowNumber: number }[], reason: string }}
+ * A matrix with a `Slice` column also returns each row's `slice` cell ("" for a whole-issue row).
+ *
+ * @returns {{ found: boolean, valid: boolean, rowCount: number, rows: { criterion: string, evidence: string, rowNumber: number, slice?: string }[], reason: string }}
  */
 export function detectAcDodMatrix(body = "") {
   const tables = parseMarkdownTables(body);
@@ -574,7 +578,7 @@ export function detectAcDodMatrix(body = "") {
       const criterion = cells[criterionCol] ?? "";
       const evidence = cells[evidenceCol] ?? "";
       if (rowIsSemantic(criterion, evidence)) {
-        semanticRows.push({ criterion, evidence, rowNumber: rowIndex + 1 });
+        semanticRows.push({ criterion, evidence, rowNumber: rowIndex + 1, ...(table.sliceCol >= 0 ? { slice: cells[table.sliceCol] ?? "" } : {}) });
       }
     }
     if (semanticRows.length > 0) {
@@ -615,6 +619,8 @@ export function detectAcDodMatrix(body = "") {
 // gate-outcome marker in the issue matrix instead of text matching.
 const GATE_OUTCOME_RE = /^\s*(?:the\s+|both\s+)?`?(?:draft_gate|pre_approval_gate)`?(?:\s*(?:,|and|or)\s*`?(?:draft_gate|pre_approval_gate)`?)*\s+(?:both\s+)?(?:pass(?:es|ed)?|succeeds?|(?:is|are|stays?|closes?)\s+clean)(?:\s+(?:on|at)\s+(?:the\s+)?(?:(?:final|current|latest|pushed)\s+)?head)?\.?\s*$/i;
 const MERGE_OUTCOME_RE = /^\s*(?:the\s+)?(?:PR\s+)?(?:merges?\s+(?:happens\s+)?|is\s+merged\s+)only\s+(?:on|after)\s+(?:an?\s+|the\s+)?(?:(?:full|clean)\s+)?(?:gate\s+pass|`?(?:draft_gate|pre_approval_gate)`?(?:\s+pass)?)\.?\s*$/i;
+// A clause that holds either phrase is a merge condition only the operator's merge-time approval or the gate verdict satisfies.
+const MERGE_CONDITION_RE = /operator['’]s size approval|gate evidence at the final head/i;
 
 /**
  * True when a matrix item's satisfaction depends on a gate or merge being
@@ -626,8 +632,29 @@ const MERGE_OUTCOME_RE = /^\s*(?:the\s+)?(?:PR\s+)?(?:merges?\s+(?:happens\s+)?|
  */
 export function isGateOutcomeItem(item) {
   const clauses = String(item).split(";").filter((clause) => clause.trim() !== "");
-  return clauses.length > 0 && clauses.every((clause) => GATE_OUTCOME_RE.test(clause) || MERGE_OUTCOME_RE.test(clause));
+  return clauses.length > 0 && clauses.every((clause) => GATE_OUTCOME_RE.test(clause) || MERGE_OUTCOME_RE.test(clause) || MERGE_CONDITION_RE.test(clause));
 }
+
+const sliceRefusal = (message) => Object.assign(new Error(`derivePrChecklistsFromIssueMatrix: ${message}`), { code: "SLICE_UNRESOLVED" });
+
+// The rows a PR renders: no Slice column or no slice line renders every row; a slice PR renders its own rows, and a closing PR also the whole-issue rows.
+function selectSliceRows(rows, slice) {
+  if (!slice) return rows;
+  const hasColumn = rows.some((r) => "slice" in r);
+  if (!hasColumn) {
+    if (slice.keyword === "Refs") throw sliceRefusal(`the PR names slice "${slice.sliceId}" but the issue matrix has no Slice column`);
+    return rows;
+  }
+  const own = rows.filter((r) => r.slice === slice.sliceId);
+  if (own.length === 0) throw sliceRefusal(`no Slice cell of the issue matrix names slice "${slice.sliceId}"`);
+  return slice.keyword === "Closes" ? rows.filter((r) => r.slice === slice.sliceId || r.slice === "") : own;
+}
+
+const checklistSection = (heading, items, ticked = new Set()) =>
+  `## ${heading}\n\n${items.map((t) => `- [${ticked.has(t) ? "x" : " "}] ${t}`).join("\n")}\n`;
+const outcomeProse = (gateOutcomes) => gateOutcomes.length > 0
+  ? `\nGate and merge outcomes are not checkboxes; the gates and merge-pr enforce them: ${gateOutcomes.map((t) => t.replace(/[.;]+$/, "")).join("; ")}.\n`
+  : "";
 
 /**
  * Project an issue's AC→DoD mapping matrix into self-contained list-form PR
@@ -637,13 +664,17 @@ export function isGateOutcomeItem(item) {
  * ({@link isGateOutcomeItem}) are never checkboxes: they are returned in
  * `gateOutcomes` and rendered as a prose paragraph stating that the gates and
  * merge-pr enforce them. Accepts a pre-parsed `matrix` (from
- * {@link detectAcDodMatrix}) or a raw `body` to parse. Fails closed on a
- * missing/malformed matrix rather than emitting empty checklists.
+ * {@link detectAcDodMatrix}) or a raw `body` to parse. A row moves to the
+ * outcome prose whole when either of its cells is an outcome. An optional
+ * `slice` (the {@link extractSliceRef} result of the PR body) selects the rows
+ * of the PR's slice; a `Refs` slice that no `Slice` cell names throws
+ * `SLICE_UNRESOLVED`. Fails closed on a missing/malformed matrix rather than
+ * emitting empty checklists.
  *
- * @param {{ matrix?: ReturnType<typeof detectAcDodMatrix>, body?: string }} input
+ * @param {{ matrix?: ReturnType<typeof detectAcDodMatrix>, body?: string, slice?: { keyword: string, sliceId: string } | null }} input
  * @returns {{ acChecklist: string[], dodChecklist: string[], gateOutcomes: string[], markdown: string }}
  */
-export function derivePrChecklistsFromIssueMatrix({ matrix = null, body = "" } = {}) {
+export function derivePrChecklistsFromIssueMatrix({ matrix = null, body = "", slice = null } = {}) {
   const m = matrix ?? detectAcDodMatrix(body);
   if (!m || !m.found || !m.valid || !Array.isArray(m.rows) || m.rows.length === 0) {
     throw Object.assign(
@@ -652,24 +683,54 @@ export function derivePrChecklistsFromIssueMatrix({ matrix = null, body = "" } =
     );
   }
   const dedupe = (items) => [...new Set(items.map((s) => s.trim()).filter((s) => s.length > 0))];
-  const allAc = dedupe(m.rows.map((r) => r.criterion));
-  const allDod = dedupe(m.rows.map((r) => r.evidence));
-  const acChecklist = allAc.filter((t) => !isGateOutcomeItem(t));
-  const dodChecklist = allDod.filter((t) => !isGateOutcomeItem(t));
-  const gateOutcomes = dedupe([...allAc, ...allDod].filter(isGateOutcomeItem));
+  const rows = selectSliceRows(m.rows, slice);
+  const isOutcomeRow = (r) => isGateOutcomeItem(r.criterion) || isGateOutcomeItem(r.evidence);
+  const acChecklist = dedupe(rows.filter((r) => !isOutcomeRow(r)).map((r) => r.criterion));
+  const dodChecklist = dedupe(rows.filter((r) => !isOutcomeRow(r)).map((r) => r.evidence));
+  const gateOutcomes = dedupe(rows.filter(isOutcomeRow).flatMap((r) => [r.criterion, r.evidence]));
   if (acChecklist.length === 0 || dodChecklist.length === 0) {
     throw Object.assign(
       new Error("derivePrChecklistsFromIssueMatrix: every Acceptance criteria or Definition of done item is a gate or merge outcome, so a checklist would be empty"),
       { code: "MALFORMED_MATRIX_SOURCE" },
     );
   }
-  const render = (heading, items) =>
-    `## ${heading}\n\n${items.map((t) => `- [ ] ${t}`).join("\n")}\n`;
-  const outcomes = gateOutcomes.length > 0
-    ? `\nGate and merge outcomes are not checkboxes; the gates and merge-pr enforce them: ${gateOutcomes.map((t) => t.replace(/[.;]+$/, "")).join("; ")}.\n`
-    : "";
-  const markdown = `${render("Acceptance criteria", acChecklist)}\n${render("Definition of done", dodChecklist)}${outcomes}`;
+  const markdown = `${checklistSection("Acceptance criteria", acChecklist)}\n${checklistSection("Definition of done", dodChecklist)}${outcomeProse(gateOutcomes)}`;
   return { acChecklist, dodChecklist, gateOutcomes, markdown };
+}
+
+const MERGE_CONDITIONS_LINE_RE = /^Merge conditions, outside the checklist:.*$/mu;
+
+// Replace the section a pattern family names with `text`, or append `text` when the body has none. The old section runs to the next heading of the same or a shallower level.
+function replaceOrAppendSection(body, patterns, text) {
+  const lines = body.split(/\r?\n/u);
+  const sections = parseMarkdownSections(body);
+  const index = findSpecSectionIndex(sections, patterns);
+  if (index === -1) return `${body.trimEnd()}\n\n${text.trimEnd()}\n`;
+  const next = sections.slice(index + 1).find((s) => s.level <= sections[index].level);
+  return [...lines.slice(0, sections[index].line), ...text.trimEnd().split("\n"), "", ...lines.slice(next ? next.line : lines.length)].join("\n");
+}
+
+/**
+ * Render the `## Acceptance criteria` and `## Definition of done` sections of a PR body from the issue matrix,
+ * with the issue's `Merge conditions, outside the checklist:` line, replacing or appending each. The PR's own
+ * `[slice: <id>]` line selects the rows ({@link derivePrChecklistsFromIssueMatrix}). A label the PR body already
+ * ticks stays ticked while the render still holds it. Pure; throws the derive errors.
+ *
+ * @param {{ prBody: string, issueBody: string }} input
+ * @returns {string}
+ */
+export function renderPrChecklistSections({ prBody, issueBody }) {
+  const { acChecklist, dodChecklist, gateOutcomes } = derivePrChecklistsFromIssueMatrix({ body: issueBody, slice: extractSliceRef(prBody) });
+  const sections = parseMarkdownSections(prBody);
+  const ticked = (patterns) => {
+    const section = sections[findSpecSectionIndex(sections, patterns)];
+    return new Set(section ? parseChecklistItems(section.bodyLines.join("\n")).filter((item) => item.checked === true).map((item) => item.text) : []);
+  };
+  const mergeConditions = MERGE_CONDITIONS_LINE_RE.exec(issueBody)?.[0];
+  const withoutMergeLine = prBody.split(/\r?\n/u).filter((line) => !MERGE_CONDITIONS_LINE_RE.test(line)).join("\n");
+  const ac = checklistSection("Acceptance criteria", acChecklist, ticked(ACCEPTANCE_SECTION_PATTERNS));
+  const dod = `${checklistSection("Definition of done", dodChecklist, ticked(DOD_SECTION_PATTERNS))}${outcomeProse(gateOutcomes)}${mergeConditions ? `\n${mergeConditions}\n` : ""}`;
+  return replaceOrAppendSection(replaceOrAppendSection(withoutMergeLine, ACCEPTANCE_SECTION_PATTERNS, ac), DOD_SECTION_PATTERNS, dod);
 }
 
 /**
@@ -1679,12 +1740,13 @@ const normalizeSpecItem =(text) =>
   String(text).replace(/^\s*(?:[-*+]|\d+[.)])\s+/u, "").replace(/^\[[ xX]\]\s*/u, "").replace(/\s+/gu, " ").trim().toLowerCase();
 
 /**
- * Compare the PR body's In scope, Acceptance criteria, Definition of done and Non-goals items with the
- * linked issue body. Returns stale-surface-shaped hits `{ kind: "pr-body", side, needle, file, line, site }`
+ * Compare the PR body's In scope and Non-goals items with the linked issue body. Returns
+ * stale-surface-shaped hits `{ kind: "pr-body", side, needle, file, line, site }`
  * for every PR item the issue lacks and every issue item the PR lacks. `file` is `pr-body/<section-slug>`
  * for a PR-side hit and `issue-body/<section-slug>` for an issue-side hit, so the two sides never share a
- * site. `line` is the 1-based index in the list that holds the item, `site` is `file:line`. Issue AC and
- * DoD come from the issue matrix; an issue without a valid matrix yields one `issue-body/issue-matrix` hit. Pure.
+ * site. `line` is the 1-based index in the list that holds the item, `site` is `file:line`. The AC and DoD
+ * sections are not compared: `pr create` renders them from the issue matrix. An issue without a valid
+ * matrix yields one `issue-body/issue-matrix` hit. Pure.
  *
  * @param {{ prBody?: string, issueBody?: string }} input
  */
@@ -1712,9 +1774,7 @@ export function diffPrBodyAgainstIssue({ prBody = "", issueBody = "" } = {}) {
     compare("in-scope", prList(inScopePatterns), issueList(inScopePatterns));
   }
   try {
-    const { acChecklist, dodChecklist } = derivePrChecklistsFromIssueMatrix({ body: issueBody });
-    compare("acceptance-criteria", prList(ACCEPTANCE_SECTION_PATTERNS), acChecklist);
-    compare("definition-of-done", prList(DOD_SECTION_PATTERNS), dodChecklist);
+    derivePrChecklistsFromIssueMatrix({ body: issueBody });
   } catch (error) {
     hits.push({ kind: "pr-body", side: "issue", needle: error.message, file: "issue-body/issue-matrix", line: 0, site: "issue-body/issue-matrix" });
   }
