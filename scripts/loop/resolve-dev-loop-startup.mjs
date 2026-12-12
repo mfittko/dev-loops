@@ -13,7 +13,7 @@ import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexCon
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { shellWord } from "../lib/timeout-flag.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
+import { requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mjs";
 import { execFileSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { ghCommandFailed } from "@dev-loops/core/github/gh";
@@ -159,9 +159,8 @@ Exit codes:
   1  Argument error, runtime failure, or async-start contract rejection
   2  Invalid --jq filter`.trim();
 // Upper bound on each awaited best-effort startup step (the board claim before the bundle and
-// the reconcile after it) so a slow or hung gh can never delay startup completion. Neither step
-// kills its gh children at the bound: the direct-run `loop startup` process exits after the
-// reconcile budget has ended, which ends any late child.
+// the reconcile after it) so a slow or hung gh can never delay startup completion. The claim
+// also uses it as its one deadline and kills its gh children at the time left; the reconcile does not.
 const STARTUP_RECONCILE_BUDGET_MS = 20000;
 const STARTUP_BUDGET_EXPIRED = Symbol("startup budget expired");
 // Resolves with the work's value, or STARTUP_BUDGET_EXPIRED when the budget runs out first. The
@@ -1790,20 +1789,28 @@ function resolveBoardRoot(cwd) {
 // Best-effort board claim of a started lane: add the item when it is missing and move it to
 // In Progress. Both helpers never throw. It returns the failure text, or null on success; the
 // caller races it against the startup budget and writes the one stderr line. A failure never
-// changes the bundle or the exit code. A claim cut off by the budget may leave a gh child
-// running: the direct-run `loop startup` process exits after the budget, which ends it. The cut-off
-// write is idempotent and the next `loop startup` of the lane repeats the claim, so no record of
-// a missed write is kept.
+// changes the bundle or the exit code. The claim has one deadline: each board gh child is killed
+// at the time left, and no call and no backoff retry starts after the deadline. Accepted residual:
+// a gh call that waits for a gh-throttle slot can start after the deadline; it then runs for at
+// most the time that was left when it was called. The cut-off write is idempotent and the next
+// `loop startup` of the lane repeats the claim, so no record of a missed write is kept.
 async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
   let failure = null;
   try {
     const column = loadStateColumnMap(root).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
     assertGithubWriteStubbedInTestMode(runChild, "startup board claim", { env });
-    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild });
+    const deadline = Date.now() + STARTUP_RECONCILE_BUDGET_MS;
+    const boundedRunChild = (command, args, childEnv, stdinText, opts) => {
+      if (Date.now() >= deadline) throw new Error(`board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms passed`);
+      // The gh backoff sleeps 30 s before a retry: refuse a wait that would end at the deadline so no retry starts after it.
+      const sleep = (ms) => (Date.now() + ms >= deadline ? Promise.reject(new Error(`board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms passed`)) : new Promise((resolve) => setTimeout(resolve, ms)));
+      return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
+    };
+    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild });
     if (!board.enqueued) {
       failure = board.reason;
     } else if (board.alreadyPresent && board.status !== column) {
-      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild, log: () => {} });
+      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: boundedRunChild, log: () => {} });
       if (moved.skipped) failure = moved.reason;
     }
   } catch (error) {
@@ -1945,18 +1952,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     } catch { /* best-effort */ }
   }
 }
-// Direct-run entry: the process exits once runCli returns. The bundle is out and the reconcile
-// budget has ended by then, so a gh child of a cut-off board claim or reconcile cannot outlive
-// the process. runCli itself never exits (tests call it in-process). Both streams drain first, so
-// the bundle is not lost on a pipe.
-export async function runCliThenExit({ run = runCli, exit = (code) => process.exit(code) } = {}) {
-  await run().catch((error) => {
+// Direct-run entry. The process ends on its own: the board claim kills its gh children at the
+// claim deadline, so none outlives the claim. The reconcile after the bundle leaves its gh
+// children unbounded, as before.
+if (isDirectCliRun(import.meta.url)) {
+  runCli().catch((error) => {
     // A typed startup refusal also carries its reason and detail.
     const text = formatCliError(error);
     process.stderr.write(`${error?.reason ? JSON.stringify({ ...JSON.parse(text), reason: error.reason, detail: error.detail }) : text}\n`);
     process.exitCode = 1;
   });
-  await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => stream.write("", resolve))));
-  exit(process.exitCode ?? 0);
 }
-if (isDirectCliRun(import.meta.url)) await runCliThenExit();

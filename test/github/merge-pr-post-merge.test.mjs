@@ -333,7 +333,7 @@ test("a merged PR without a reported head branch skips the cleanup with a reason
 }));
 
 // Issue 3380: the merge moves the board card to Done. boardRunChild simulates the Projects calls of the move.
-function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done", timeouts = [], hang = false }) {
+function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done", timeouts = [], sleeps = [], hang = false }) {
   const columns = done === "Done" ? "" : `queue:\n  statusColumns:\n    done: ${done}\n`;
   writeFileSync(path.join(repo.mainCheckout, ".devloops"), `version: 1\ntracker:\n  board:\n    number: 7\n${columns}`);
   const boardChild = boardRunChild({ board, log, failOn, repo: OPTIONS.repo, done });
@@ -343,12 +343,13 @@ function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done
     runChild: (command, args, env, stdin, opts) => {
       if (args[0] !== "api" || args[1] !== "graphql") return gh(command, args, env, stdin, opts);
       timeouts.push(opts?.timeoutMs);
+      sleeps.push(opts?.sleep);
       return hang ? { code: null, timedOut: true, stdout: "", stderr: "" } : boardChild(command, args, env);
     },
   };
 }
 
-test("3380: every board child of the merge gets a 60 s timeoutMs, and a timeout leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
+test("3380: every board child of the merge gets a timeoutMs of at most the 60 s deadline, and a timeout leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
   const board = new Map([[7, "In Progress"]]);
   const timeouts = [];
   const stdout = captureStream();
@@ -361,9 +362,16 @@ test("3380: every board child of the merge gets a 60 s timeoutMs, and a timeout 
   assert.equal(result.ok, true);
   assert.equal(result.merged, true);
   assert.ok(timeouts.length > 0);
-  assert.ok(timeouts.every((ms) => ms === 60_000), `timeoutMs ${timeouts}`);
+  assert.ok(timeouts.every((ms) => ms > 0 && ms <= 60_000), `timeoutMs ${timeouts}`);
   assert.equal(result.postMerge.board.results[0].skipped, true);
   assert.equal(board.get(7), "In Progress");
+}));
+
+test("3380: the board move passes a backoff sleep that rejects once the wait would end at the deadline", withRepo({}, async (repo) => {
+  const sleeps = [];
+  await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board: new Map([[7, "In Progress"]]), sleeps }));
+  assert.ok(sleeps.length > 0);
+  await assert.rejects(sleeps[0](60_000), /deadline/);
 }));
 
 test("3380: a merge moves the card to the renamed Done column of queue.statusColumns", withRepo({}, async (repo) => {
