@@ -394,14 +394,6 @@ export async function editPr(
     if (prContext === undefined) prContext = await fetchPrContext(options, { run, ghCommand, env });
     return prContext;
   };
-  // CLOSING-REF-BRANCH-MISMATCH: when the edit sets a body carrying a
-  // `Closes`/`Fixes` reference, refuse it when that reference disagrees with the
-  // issue the PR is expected to close (resolved from its branch slug, else its
-  // closingIssuesReferences) so a swapped body cannot silently re-point the PR
-  // at the wrong issue. A body with no closing reference, a PR with no
-  // resolvable issue (issue-less), and --allow-cross-issue all pass. Resolving
-  // the body here also consumes `--body-file -` (stdin) once; it is forwarded
-  // inline so the grill check and buildEditArgs never re-read the exhausted fd 0.
   // --sync-checklists: the body to write is the live PR body with its checklist sections re-rendered from the
   // live issue matrix; it then passes every body guard below, the untick guard included.
   if (options.syncChecklists) {
@@ -419,6 +411,14 @@ export async function editPr(
     );
     options = { ...options, body };
   }
+  // CLOSING-REF-BRANCH-MISMATCH: when the edit sets a body carrying a
+  // `Closes`/`Fixes` reference, refuse it when that reference disagrees with the
+  // issue the PR is expected to close (resolved from its branch slug, else its
+  // closingIssuesReferences) so a swapped body cannot silently re-point the PR
+  // at the wrong issue. A body with no closing reference, a PR with no
+  // resolvable issue (issue-less), and --allow-cross-issue all pass. Resolving
+  // the body here also consumes `--body-file -` (stdin) once; it is forwarded
+  // inline so the grill check and buildEditArgs never re-read the exhausted fd 0.
   let guardBody;
   if (options.body !== undefined || options.bodyFile !== undefined) {
     guardBody = await resolveBody(options);

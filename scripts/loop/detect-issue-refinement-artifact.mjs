@@ -122,7 +122,7 @@ export async function renderPrBodyFromIssue({ prBody, repo, issue, recovery }, f
   try {
     issueBody = await fetchIssueBody({ repo, issue }, fetchOptions);
   } catch (error) {
-    throw new Error(`cannot read issue ${issue} to render the Acceptance criteria and Definition of done sections: ${error.message}`, { cause: error });
+    throw new Error(`cannot read issue ${issue} to render the Acceptance criteria and Definition of done sections: ${error.message}. Recovery: check \`gh auth status\` and the issue number, then rerun.`, { cause: error });
   }
   try {
     return renderPrChecklistSections({ prBody, issueBody });

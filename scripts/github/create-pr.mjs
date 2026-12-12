@@ -755,24 +755,24 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   const linkedIssue = closingIssue ?? (refsSlice?.keyword === "Refs" ? refsSlice.issue : null);
   if (linkedIssue !== null) {
     // Render the Acceptance criteria and Definition of done sections and the Merge conditions line from the issue
-    // matrix before validation. shortcut: without --repo the issue cannot be read, so the hand-written body is
-    // validated as given; the linked-PR guard below refuses a closing PR without --repo.
+    // matrix before validation. The issue cannot be read without --repo, so a tracker-backed create without it is refused.
     const repo = getFlagValue(forwardedArgv, REPO_FLAG_PATTERN);
-    if (repo !== null && repo.trim() !== "") {
-      let rendered;
-      try {
-        rendered = await renderPrBodyFromIssue(
-          { prBody: body, repo, issue: linkedIssue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line in the --body-file and rerun `pr create`" },
-          { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild },
-        );
-      } catch (error) {
-        throw parseError(error.message);
-      }
-      if (rendered !== body) {
-        body = rendered;
-        // The last --body wins; a spike PR keeps its marker on the last line.
-        ghArgs = [...ghArgs, "--body", spikeFile !== null && !hasSpikePrMarker(body) ? `${body}\n\n${SPIKE_PR_MARKER}\n` : body];
-      }
+    if (repo === null || repo.trim() === "") {
+      throw parseError(`a tracker-backed PR (issue ${linkedIssue}) needs --repo to read the issue and render the Acceptance criteria and Definition of done sections. Recovery: rerun \`pr create\` with --repo <owner/name>`);
+    }
+    let rendered;
+    try {
+      rendered = await renderPrBodyFromIssue(
+        { prBody: body, repo, issue: linkedIssue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line in the --body-file and rerun `pr create`" },
+        { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild },
+      );
+    } catch (error) {
+      throw parseError(error.message);
+    }
+    if (rendered !== body) {
+      body = rendered;
+      // The last --body wins; a spike PR keeps its marker on the last line.
+      ghArgs = [...ghArgs, "--body", spikeFile !== null && !hasSpikePrMarker(body) ? `${body}\n\n${SPIKE_PR_MARKER}\n` : body];
     }
     // PR-description spec contract at CREATE time: a tracker-backed PR (a
     // closing issue is present via --issue or a `Closes #N` keyword) must

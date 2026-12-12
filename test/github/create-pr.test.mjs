@@ -1401,8 +1401,7 @@ test("create-pr fails closed on ambiguity when the linked-PR probe has no --repo
     ], { env });
     assert.equal(result.code, 1);
     const stderrPayload = JSON.parse(result.stderr);
-    assert.match(stderrPayload.error, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
-    assert.match(stderrPayload.error, /--repo owner\/name was not provided/);
+    assert.match(stderrPayload.error, /needs --repo to read the issue/);
     assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {
@@ -1426,8 +1425,7 @@ test("create-pr fails closed on ambiguity when --repo is empty/whitespace (#1629
     ], { env });
     assert.equal(result.code, 1);
     const stderrPayload = JSON.parse(result.stderr);
-    assert.match(stderrPayload.error, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
-    assert.match(stderrPayload.error, /--repo owner\/name was not provided/);
+    assert.match(stderrPayload.error, /needs --repo to read the issue/);
     assert.doesNotMatch(stderrPayload.error, /API was unavailable/);
     assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
     assert.deepEqual(await readGhCalls(ghLogPath), []);
@@ -1477,6 +1475,38 @@ test("create-pr fails closed on ambiguity when the GitHub API is unavailable for
     const stderrPayload = JSON.parse(result.stderr);
     assert.match(stderrPayload.error, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
     assert.match(stderrPayload.error, /API was unavailable/);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr refuses a failed issue read with a recovery and makes no further gh call", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-read-down-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: "", stderr: "gh: API down", exitCode: 1 }]);
+    const result = await runNode([
+      "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature",
+      "--body", conformantBody("Closes #85"),
+    ], { env });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stderr).error, /cannot read issue 85[\s\S]*Recovery: check `gh auth status`/u);
+    assert.equal((await readGhCalls(ghLogPath)).length, 1);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr refuses a tracker-backed create without --repo, naming the recovery, before any gh call", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-no-repo-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, []);
+    const result = await runNode([
+      "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature",
+      "--body", conformantBody("Refs #85 [slice: pack]"),
+    ], { env });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stderr).error, /needs --repo[\s\S]*--repo <owner\/name>/u);
+    assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2318,7 +2348,7 @@ for (const [label, flagArgs] of [
       await writeFile(bodyPath, text, "utf8");
       const { env, ghLogPath } = await writeGhStub(tempDir, [
         { stdout: issueViewPayload() },
-      { stdout: graphqlNoLinkedPrPayload() },
+        { stdout: graphqlNoLinkedPrPayload() },
         { stdout: "https://github.com/owner/repo/pull/17\n" },
       ]);
 

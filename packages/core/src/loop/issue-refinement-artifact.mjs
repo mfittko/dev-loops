@@ -607,12 +607,14 @@ export function detectAcDodMatrix(body = "") {
 // a merge outcome ("merge only on a full gate pass") can only become true after
 // the gate that checks the PR-body boxes has already run, so as a checkbox it
 // would block that gate forever.
-// ponytail: anchored keyword heuristic. The item is split on ";" and every
+// ponytail: keyword heuristic. The item is split on ";" and every
 // clause must be, as a whole, either "<named gate>[ and <named gate>] [both]
 // pass/is clean [on|at [the] [final|current|latest|pushed] head]" or "[the]
 // [PR] merge [happens]|is merged only on|after [a|the] [full|clean] gate
-// pass|<named gate> [pass]". A gate named inside a longer behavioral sentence, or a head
-// phrase followed by any further clause, never matches (fail closed: the item
+// pass|<named gate> [pass]" (both anchored), or a clause that merely contains a
+// merge-condition phrase (MERGE_CONDITION_RE, unanchored). A gate named inside a
+// longer behavioral sentence, or a head phrase followed by any further clause,
+// never matches the anchored forms (fail closed: the item
 // stays a checkbox). It misses
 // paraphrases such as "approval succeeds", "the gates pass" (no named gate) or
 // "the PR is merged after a full gate pass" (no "only"). Upgrade path: an explicit
@@ -639,7 +641,8 @@ const sliceRefusal = (message) => Object.assign(new Error(`derivePrChecklistsFro
 
 // The rows a PR renders: no Slice column or no slice line renders every row; a slice PR renders its own rows, and a closing PR also the whole-issue rows.
 function selectSliceRows(rows, slice) {
-  if (!slice) return rows;
+  // A `pr-<digits>` id is the deferral release's slice id, never a Slice cell.
+  if (!slice || /^pr-\d+$/u.test(slice.sliceId)) return rows;
   const hasColumn = rows.some((r) => "slice" in r);
   if (!hasColumn) {
     if (slice.keyword === "Refs") throw sliceRefusal(`the PR names slice "${slice.sliceId}" but the issue matrix has no Slice column`);
@@ -707,7 +710,10 @@ function replaceOrAppendSection(body, patterns, text) {
   const index = findSpecSectionIndex(sections, patterns);
   if (index === -1) return `${body.trimEnd()}\n\n${text.trimEnd()}\n`;
   const next = sections.slice(index + 1).find((s) => s.level <= sections[index].level);
-  return [...lines.slice(0, sections[index].line), ...text.trimEnd().split("\n"), "", ...lines.slice(next ? next.line : lines.length)].join("\n");
+  const end = next ? next.line : lines.length;
+  // Keep what the render does not own: a closing or slice reference line, a spike marker, other prose.
+  const kept = lines.slice(sections[index].line + 1, end).filter((line) => line.trim() !== "" && !/^\s*[-*+]\s/u.test(line) && !line.startsWith("Gate and merge outcomes are not checkboxes;"));
+  return [...lines.slice(0, sections[index].line), ...text.trimEnd().split("\n"), ...(kept.length > 0 ? ["", ...kept] : []), "", ...lines.slice(end)].join("\n");
 }
 
 /**

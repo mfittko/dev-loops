@@ -455,6 +455,19 @@ test("renderPrChecklistSections replaces the sections, keeps ticked labels the r
   assert.equal(renderPrChecklistSections({ prBody: rendered, issueBody: SLICE_MATRIX }), rendered, "a render is idempotent");
 });
 
+test("renderPrChecklistSections keeps a closing or slice reference line that follows the Definition of done items", () => {
+  for (const [line, issueBody] of [["Closes #7", SLICE_MATRIX], ["Refs #7 [slice: pack]", SLICE_MATRIX]]) {
+    const prBody = `## Acceptance criteria\n\n- [ ] old\n\n## Definition of done\n\n- [ ] old\n${line}\n`;
+    const rendered = renderPrChecklistSections({ prBody, issueBody });
+    assert.ok(rendered.split("\n").includes(line), line);
+    assert.equal(renderPrChecklistSections({ prBody: rendered, issueBody }), rendered, "a render is idempotent");
+  }
+});
+
+test("derivePrChecklistsFromIssueMatrix treats a pr-N slice id as no slice selection", () => {
+  assert.equal(derivePrChecklistsFromIssueMatrix({ body: SLICE_MATRIX, slice: { keyword: "Refs", sliceId: "pr-12" } }).acChecklist.length, 3);
+});
+
 test("renderPrChecklistSections inserts the sections a body lacks and refuses an unplaceable slice", () => {
   const rendered = renderPrChecklistSections({ prBody: "Closes #7\n\n## Objective\n\nShip.\n", issueBody: "## Problem\n\nX\n" + MATRIX });
   assert.match(rendered, /\n## Acceptance criteria\n\n- \[ \] AC1 —[\s\S]*\n## Definition of done\n\n- \[ \] D1 —/u);
