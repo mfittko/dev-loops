@@ -190,7 +190,7 @@ async function promoteGrillClean({ repo, issue, cwd, env, run }) {
     let status = board.status;
     if (board.alreadyPresent && status !== nextUp) {
       if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], "On hold"].includes(status)) return null;
-      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {} });
+      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd });
       if (moved.skipped) return moved.reason;
       status = moved.result?.item?.newColumn;
     }

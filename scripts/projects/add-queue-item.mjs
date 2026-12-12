@@ -59,7 +59,7 @@ Output (stdout):
 ${JQ_OUTPUT_USAGE}
 
 Exit codes:
-  0 — success (or no-op when already present)
+  0 — success (or no-op when already present with a Status)
   1 — usage or argument error
   2 — GitHub API error / invalid --jq filter
   3 — project, field, column, or issue/PR not found

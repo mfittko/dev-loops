@@ -336,7 +336,7 @@ export async function syncBoardStatus(
       // resolveProjectNumber yields a number and itemNumber is numeric, so
       // stringify both.
       { repo, project: String(projectNumber), item: String(itemNumber), toColumn: targetColumn },
-      { env, runChild: dependencies.runChild },
+      { env, runChild: dependencies.runChild, cwd: dependencies.cwd },
     );
     return { ok: true, skipped: false, result };
   } catch (err) {

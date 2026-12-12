@@ -117,6 +117,24 @@ test("syncBoardStatus moves item when configured", async () => {
   }
 });
 
+// QUEUE-ENQUEUE-REFINEMENT-GATE: the move runs the gate only when it receives cwd.
+test("syncBoardStatus forwards dependencies.cwd to the move (gate) and omits it otherwise", async () => {
+  const dir = await makeRepo("tracker:\n  board:\n    number: 5\n");
+  try {
+    const contexts = [];
+    const moveQueueItem = async (_args, ctx) => {
+      contexts.push(ctx);
+      return { ok: true };
+    };
+    await syncBoardStatus("owner/repo", dir, 42, "Next Up", {}, { moveQueueItem, cwd: dir });
+    await syncBoardStatus("owner/repo", dir, 42, "Next Up", {}, { moveQueueItem });
+    assert.equal(contexts[0].cwd, dir);
+    assert.equal(contexts[1].cwd, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // AC #5 (#874): both dev-loop transitions move the item. "In Progress" is
 // covered above (PR-ready); this covers the merge → "Done" transition with the
 // same stringified-ref contract.

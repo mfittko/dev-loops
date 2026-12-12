@@ -199,7 +199,7 @@ test("runCli: --jq extracts the comment URL", async () => {
 const GRILL_CLEAN_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n";
 const GRILL_CLEAN_RESULTS = `${GRILL_HEADING}\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected`;
 
-async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null }) {
+async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false }) {
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-board-"));
   try {
     if (withBoard) await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
@@ -210,6 +210,7 @@ async function postGrillResults({ labels = ["prio:1"], pr = false, board = new M
       calls.push(args);
       const query = args.find((arg) => arg.startsWith("query=")) ?? "";
       if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args[0] === "api" && args[1] === "repos/o/n/issues/7" && failLabels) return { code: 1, stdout: "", stderr: "gh: simulated labels failure" };
       if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr, labels }), stderr: "" };
       if (query.includes("lastEditedAt")) {
         const comments = clean ? [{ body: GRILL_CLEAN_RESULTS, createdAt: "2026-12-01T00:00:00Z" }] : [];
@@ -217,6 +218,7 @@ async function postGrillResults({ labels = ["prio:1"], pr = false, board = new M
       }
       if (query.includes("updateProjectV2ItemPosition")) {
         reordered.push(args);
+        if (failReorder) return { code: 1, stdout: "", stderr: "gh: simulated reorder failure" };
         return { code: 0, stdout: JSON.stringify({ data: { updateProjectV2ItemPosition: { clientMutationId: null } } }), stderr: "" };
       }
       return inner(cmd, args, env);
@@ -261,6 +263,7 @@ for (const column of ["In Progress", "Done", "On hold"]) {
 
 for (const [name, opts] of [
   ["prio:2", { labels: ["prio:2"] }],
+  ["prio:3", { labels: ["prio:3"] }],
   ["no priority", { labels: ["bug"] }],
   ["a state other than grill_clean", { labels: ["prio:0"], clean: false }],
   ["a PR number", { labels: ["prio:0"], pr: true }],
@@ -281,6 +284,20 @@ test("runCli: a board failure writes one stderr line and the post still exits 0 
   assert.equal(r.stderr.trim().split("\n").length, 1);
   assert.match(r.stderr, /board: grill-clean promotion failed: .*simulated board failure/);
 });
+
+for (const [name, opts, pattern] of [
+  ["a move failure on a present card", { labels: ["prio:1"], board: new Map([[7, "Backlog"]]), failOn: "updateProjectV2ItemFieldValue" }, /simulated board failure/],
+  ["a reorder failure after a successful move", { labels: ["prio:0"], board: new Map([[7, "Backlog"]]), failReorder: true }, /simulated reorder failure/],
+  ["a failed labels read", { labels: ["prio:0"], failLabels: true }, /simulated labels failure/],
+]) {
+  test(`runCli: ${name} writes one stderr line and exits 0`, async () => {
+    const r = await postGrillResults(opts);
+    assert.equal(r.code, 0);
+    assert.equal(JSON.parse(r.stdout).commentUrl, COMMENT_URL);
+    assert.equal(r.stderr.trim().split("\n").length, 1);
+    assert.match(r.stderr, new RegExp(`board: grill-clean promotion failed: .*${pattern.source}`));
+  });
+}
 
 test("runCli: a repo with no board configured makes only the comment call", async () => {
   const r = await postGrillResults({ labels: ["prio:0"], withBoard: false });
