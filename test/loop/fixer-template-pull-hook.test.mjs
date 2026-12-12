@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { loadFixerGrants, parseFixerPullCommand, recordFixerAgentBinding, templateRequirementMet } from "../../.claude/hooks/_fixer-grants.mjs";
+import { loadFixerGrants, parseFixerPullCommand, parseTemplatePullBinding, recordFixerAgentBinding, templateRequirementMet } from "../../.claude/hooks/_fixer-grants.mjs";
 import { workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 
@@ -19,8 +19,8 @@ const PULL = "dev-loops-run scripts/github/pull-work-order.mjs";
 const markerPath = (root, { workOrderRef, workOrderDigest, executionIdentity }, template) =>
   path.join(root, "tmp", "work-order-receipts", "fixer-agents", `${createHash("sha256").update(`${workOrderRef}\n${workOrderDigest}\n${executionIdentity}${template ? "\ntemplate" : ""}`).digest("hex")}.json`);
 
-const bash = (cwd, command, agentId = "agent-a") => {
-  const result = spawnSync("node", [BASH_HOOK], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd, agent_type: "fixer", agent_id: agentId }), encoding: "utf8", env: env() });
+const bash = (cwd, command, agentId = "agent-a", agentType = "fixer") => {
+  const result = spawnSync("node", [BASH_HOOK], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd, agent_type: agentType, agent_id: agentId }), encoding: "utf8", env: env() });
   assert.equal(result.status, 0, result.stderr);
   const out = result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput : null;
   return { decision: out?.permissionDecision ?? "allow", reason: out?.permissionDecisionReason ?? "" };
@@ -58,6 +58,29 @@ test("the lookup form, a modified bound pull and a mismatched role record no bin
     }
     assert.equal(existsSync(markerPath(root, ENTRY, true)), false);
     assert.equal(existsSync(markerPath(root, ENTRY, false)), false);
+  });
+});
+
+test("a review agent running the fixer's template pull line records nothing and leaves the fixer's binding intact", async () => {
+  await withRepo(async (root) => {
+    assert.equal(bash(root, `${PULL} --role fixer ${ID}`, "agent-a").decision, "allow");
+    bash(root, `${PULL} --role fixer ${ID}`, "agent-review", "review");
+    assert.equal(JSON.parse(readFileSync(markerPath(root, ENTRY, true), "utf8")).agentId, "agent-a");
+    assert.equal(parseTemplatePullBinding(`${PULL} --role fixer ${ID}`, [{ root }], "review"), null);
+    assert.equal(parseTemplatePullBinding(`${PULL} --role fixer ${ID}`, [{ root }], "fixer").root, root);
+  });
+});
+
+test("a template pull line whose root is not a known checkout records nothing and writes no file there", async () => {
+  await withRepo(async (root) => {
+    const outside = path.join(path.dirname(root), "outside");
+    await writeExecutionIndex(path.join(outside, "tmp"), ENTRY);
+    const line = `dev-loops-run --repo-root ${outside} scripts/github/pull-work-order.mjs --role fixer ${ID}`;
+    assert.equal(parseTemplatePullBinding(line, [{ root }], "fixer"), null);
+    bash(root, line);
+    assert.equal(existsSync(path.join(outside, "tmp", "work-order-receipts")), false);
+    assert.equal(existsSync(markerPath(root, ENTRY, true)), false);
+    assert.equal(parseTemplatePullBinding(line.replace(outside, root), [{ root }], "fixer").root, root);
   });
 });
 

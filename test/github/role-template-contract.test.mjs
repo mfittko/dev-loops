@@ -117,7 +117,7 @@ for (const role of Object.keys(emitters)) {
       assert.match(line, new RegExp(`^dev-loops-run(?: --repo-root /\\S+)? scripts/github/pull-work-order\\.mjs --role ${role} ${unit.executionIdentity}$`));
       // A5: on Claude, the Bash gate hook records the pulling agent_id for this line of every registered role.
       execFileSync("git", ["init", "-q"], { cwd: root, env: gitEnvNoDirOverrides() });
-      const hook = spawnSync("node", [BASH_HOOK], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: line }, cwd: root, agent_type: role, agent_id: `agent-${role}` }), encoding: "utf8", env: gitEnvNoDirOverrides() });
+      const hook = spawnSync("node", [BASH_HOOK], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: line }, cwd: root, agent_type: role === "coordinator" ? "dev-loop" : role, agent_id: `agent-${role}` }), encoding: "utf8", env: gitEnvNoDirOverrides() });
       assert.equal(hook.status, 0, hook.stderr);
       const bindingFile = path.join(root, "tmp/work-order-receipts/fixer-agents", `${createHash("sha256").update(`${unit.workOrderRef}\n${unit.workOrderDigest}\n${unit.executionIdentity}\ntemplate`).digest("hex")}.json`);
       assert.deepEqual(JSON.parse(readFileSync(bindingFile, "utf8")).agentId, `agent-${role}`, `${role}: the template pull binding names the agent`);

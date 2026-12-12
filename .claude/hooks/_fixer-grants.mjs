@@ -10,7 +10,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import path from "node:path";
 
 import { findRetirementAfter } from "./_gate-round-retirement.mjs";
-import { parseRoleTemplatePullLine, parseSanctionedPullLine } from "./_hook-decisions.mjs";
+import { DEV_LOOP_AGENT_TYPE, normalizeAgentType, parseRoleTemplatePullLine, parseSanctionedPullLine } from "./_hook-decisions.mjs";
 import { realpathNearestExisting } from "./_worktree-guard.mjs";
 import { EXECUTION_IDENTITY_RE, executionIndexPath, workOrderDigest } from "./_work-order-digest.mjs";
 
@@ -114,14 +114,18 @@ function indexedBinding(mainRoot, executionIdentity, role) {
 /**
  * The template binding (ADR 2482, row A5) of an exact bound template pull line `--role <role> <executionIdentity>` of ANY
  * registered role, plain or with the root prefix, so the pulling agent of a review, judge or coordinator template pull is recorded as the
- * fixer's is. `root` is the checkout whose `tmp/` holds the index entry (the pull's own root, else `mainRoot`). Null for any other command.
+ * fixer's is. The calling `agentType` must be the pulled role's agent (the coordinator role is the `dev-loop` agent). `root` comes only from
+ * the known `checkouts`: the first one whose `tmp/` holds the index entry, limited to the pull's own root when it names one. Null for any other command.
  */
-export function parseTemplatePullBinding(command, mainRoot) {
+export function parseTemplatePullBinding(command, checkouts, agentType) {
   const pull = parseRoleTemplatePullLine(command);
-  if (!pull?.executionIdentity) return null;
-  const root = pull.root ?? mainRoot;
-  const binding = indexedBinding(root, pull.executionIdentity, pull.role);
-  return binding && { ...binding, template: true, root };
+  if (!pull?.executionIdentity || normalizeAgentType(agentType) !== (pull.role === "coordinator" ? DEV_LOOP_AGENT_TYPE : pull.role)) return null;
+  const named = pull.root === null ? null : realpathNearestExisting(pull.root);
+  for (const { root } of checkouts) {
+    const binding = (named === null || root === named) && indexedBinding(root, pull.executionIdentity, pull.role);
+    if (binding) return { ...binding, template: true, root };
+  }
+  return null;
 }
 
 /**
