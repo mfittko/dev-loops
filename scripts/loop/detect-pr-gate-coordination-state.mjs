@@ -17,7 +17,6 @@ import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/cl
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { buildSnapshotFromPrFacts, DISPOSITION, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mjs";
-import { defaultFetchIssueBodyHistory, defaultReadRecordedSpecDigest, draftGateLedgerHead, specDigestCurrency } from "../github/waive-adr-tripwire.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
 import { forecastWlocs } from "./spec-lint.mjs";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
@@ -1310,8 +1309,6 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     { repo: options.repo, prData, prDraft: isDraft, prClosed: isClosed, prMerged: isMerged, expectedIssue: options.expectedIssue, issueBodies },
     runtime,
   );
-  // ADR-TRIPWIRE-EARLY-SURFACE: the body feeds the matrix check only when the PR links exactly one issue.
-  const linkedIssueBody = issueBodies.size === 1 && resolveLinkedIssuesFromPr(prData).length === 1 ? [...issueBodies.values()][0] : undefined;
   // postConvergenceReviewSuppressed comes from the shared
   // _copilot-convergence-carry.mjs resolvers (operator marker path, then
   // carried convergence) with the same request-status and thread facts the
@@ -1372,7 +1369,6 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     disposition,
     copilotBodyConvergence,
     refinementArtifact,
-    ...(linkedIssueBody === undefined ? {} : { linkedIssueBody }),
     refinementConfig: interpreterRefinementConfig,
     postConvergenceReviewSuppressed,
     carriedConvergence,
@@ -1633,7 +1629,6 @@ export function buildGateCoordinationEvaluatorInput({
   draftSetHeld = false,
   draftOpenActList = null,
   bodyOnlyRetire = false,
-  draftGateSpecStale = false,
   capBrakes = null,
 }) {
   return {
@@ -1702,36 +1697,10 @@ export function buildGateCoordinationEvaluatorInput({
     draftRoundRefused,
     draftSetHeld,
     draftOpenActList,
-    draftGateSpecStale,
     ...(bodyOnlyRetire ? { bodyOnlyRetire } : {}),
     ...(capBrakes ? { capBrakes } : {}),
     ...(earlySurface ?? {}),
   };
-}
-
-/**
- * True when the recorded draft_gate specDigest differs from the linked issue's current spec by more than the ADR 0301 tolerance.
- * A missing ledger digest, an unreadable spec, a failed history read or a hermetic runtime without a history reader all read as not stale.
- */
-async function detectDraftGateSpecStale(context, adrTripwire, repoRoot, runtime) {
-  const issue = resolveLinkedIssuesFromPr(context.prData)[0];
-  const fetchHistory = runtime.fetchIssueBodyHistory ?? (runtime.runChild ? null : defaultFetchIssueBodyHistory);
-  if (!Number.isInteger(issue) || !fetchHistory) return false;
-  const readDigest = runtime.readRecordedSpecDigest ?? defaultReadRecordedSpecDigest;
-  const gh = { env: runtime.env ?? process.env, ghCommand: runtime.ghCommand ?? "gh", runChild: runtime.runChild ?? defaultRunChild };
-  try {
-    const recordedDigest = await readDigest({ repo: context.repo, pr: context.pr, headSha: draftGateLedgerHead(context.gateEvidence?.draftGateMarker, context.currentHeadSha), repoRoot });
-    if (typeof recordedDigest !== "string") return false;
-    const { since } = await specDigestCurrency({
-      recordedDigest,
-      issueBody: context.linkedIssueBody,
-      triggerPaths: adrTripwire.triggers.filter((t) => t.type === "contract-doc").map((t) => t.path),
-      fetchHistory: () => fetchHistory({ repo: context.repo, issue }, gh),
-    });
-    return since === "edit_goes_beyond" || since === "no_prior_revision";
-  } catch {
-    return false;
-  }
 }
 
 export async function detectPrGateCoordinationState(options, runtime = {}) {
@@ -1805,13 +1774,8 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
         baseRefName: prBaseRefName,
         head: context.currentHeadSha,
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
-        ...(typeof context.linkedIssueBody === "string" ? { issueBody: context.linkedIssueBody } : {}),
         repoRoot,
       });
-  // A tripwire block on a draft PR with one linked issue: a draft_gate verdict whose recorded spec is stale beyond the ADR 0301 tolerance is not current evidence.
-  const draftGateSpecStale = earlySurface?.adrTripwire?.outcome === "block" && typeof context.linkedIssueBody === "string"
-    ? await detectDraftGateSpecStale(context, earlySurface.adrTripwire, repoRoot, runtime)
-    : false;
   // GATE-EXEC-CAP-BRAKES: the round after the scoped final round is refused unless the operator cleared it; round cap+1 is the scoped round.
   const draftRound = { repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: context.currentHeadSha, operatorFocusFile };
   const draftRoundRefused = context.prData?.isDraft === true
@@ -1846,7 +1810,6 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
     draftSetHeld,
     draftOpenActList,
     bodyOnlyRetire,
-    draftGateSpecStale,
     ...(capBrakes ? { capBrakes } : {}),
   }));
   // Copilot review request guard: when Copilot has reviewed the PR but no

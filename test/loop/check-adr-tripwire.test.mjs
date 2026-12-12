@@ -121,37 +121,44 @@ No modality keyword on this line.
 // computeAdrTripwire — fail-closed paths (issue AC 1)
 // ---------------------------------------------------------------------------
 
-test("contract-doc touch without ADR or waiver blocks", () => {
-  const r = computeAdrTripwire({
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
-    prBody: "",
-  });
-  assert.equal(r.outcome, "block");
-  assert.deepEqual(r.triggers, [{ type: "contract-doc", path: CONTRACT_DOC }]);
-  assert.deepEqual(r.adrFiles, []);
-  assert.equal(r.waiver.valid, false);
-  assert.ok(r.reasons.length > 0);
+const STANDING_LINE = `adr-tripwire:allow standing-authorization head=${"a".repeat(40)} issue=7 granted-by=operator expires=2099-12-01 paths=${CONTRACT_DOC}`;
+
+test("a contract-doc edit passes with no waiver and no decision record (issue 3782)", () => {
+  for (const prBody of ["", `Body\n\n${STANDING_LINE}\n`]) {
+    const r = computeAdrTripwire({
+      nameStatusOutput: ns(["M\t" + CONTRACT_DOC]),
+      baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
+      headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
+      prBody,
+    });
+    assert.equal(r.outcome, "pass");
+    assert.deepEqual(r.triggers, []);
+  }
 });
 
-test("the waiver remedy follows the injected env, not process.env", () => {
-  const input = {
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
-    prBody: "",
-  };
-  const saved = process.env.CLAUDECODE;
-  delete process.env.CLAUDECODE;
-  try {
-    const claude = computeAdrTripwire({ ...input, env: { CLAUDECODE: "1" } }).reasons.join("\n");
-    assert.match(claude, /dev-loops-run --repo-root <checkout> cli\/index\.mjs pr waive-adr-tripwire/);
-    const plain = computeAdrTripwire({ ...input, env: {} }).reasons.join("\n");
-    assert.doesNotMatch(plain, /dev-loops-run/);
-  } finally {
-    if (saved !== undefined) process.env.CLAUDECODE = saved;
-  }
+test("a leftover standing-authorization line never waives and the block reason names the recovery", () => {
+  const r = computeAdrTripwire({
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG]),
+    baseContents: {},
+    headContents: {},
+    prBody: `${STANDING_LINE}\n`,
+  });
+  assert.equal(r.outcome, "block");
+  assert.equal(r.waiver.valid, false);
+  const reasons = r.reasons.join("\n");
+  assert.match(reasons, /Add a decision record/u);
+  assert.match(reasons, /deletes the line in the GitHub UI/u);
+  assert.doesNotMatch(reasons, /waive-adr-tripwire/u);
+});
+
+test("a leftover standing-authorization line is first-marker-wins like a bare marker", () => {
+  const r = computeAdrTripwire({
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG]),
+    baseContents: {},
+    headContents: {},
+    prBody: `${STANDING_LINE}\nadr-tripwire:allow real reason here\n`,
+  });
+  assert.equal(r.outcome, "block");
 });
 
 test("gate-config touch without ADR or waiver blocks", () => {
@@ -349,9 +356,9 @@ test("changed rule-bearing doc with unresolvable base+head content fails closed"
 
 test("waiver marker without a reason is invalid — still blocks", () => {
   const r = computeAdrTripwire({
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG]),
+    baseContents: {},
+    headContents: {},
     prBody: "Some body\nadr-tripwire:allow\nmore",
   });
   assert.equal(r.outcome, "block");
@@ -362,16 +369,16 @@ test("waiver marker without a reason is invalid — still blocks", () => {
 // Satisfaction paths (issue AC 2)
 // ---------------------------------------------------------------------------
 
-test("waiver marker with a reason passes a contract-doc touch", () => {
+test("waiver marker with a reason passes a gate-config touch and records the reason", () => {
   const r = computeAdrTripwire({
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
-    prBody: "Body text.\nadr-tripwire:allow deliberate advisory-only contract tweak\nEnd.",
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG]),
+    baseContents: {},
+    headContents: {},
+    prBody: "Body text.\nadr-tripwire:allow deliberate advisory-only tweak\nEnd.",
   });
   assert.equal(r.outcome, "pass");
   assert.equal(r.satisfiedBy, "waiver");
-  assert.equal(r.waiver.reason, "deliberate advisory-only contract tweak");
+  assert.equal(r.waiver.reason, "deliberate advisory-only tweak");
 });
 
 test("waiver with reason passes a gate-config touch", () => {
@@ -387,9 +394,9 @@ test("waiver with reason passes a gate-config touch", () => {
 
 test("adding an ADR file satisfies a decision-shaped touch", () => {
   const r = computeAdrTripwire({
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC, "A\t" + ADR_FILE]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG, "A\t" + ADR_FILE]),
+    baseContents: {},
+    headContents: {},
     prBody: "",
   });
   assert.equal(r.outcome, "pass");
@@ -491,9 +498,9 @@ test("keyword stripped from a rule (marker stays, modality gone) is a reversal (
 
 test("a deleted ADR record row never satisfies the tripwire (round-2 medium fix)", () => {
   const r = computeAdrTripwire({
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC, "D\tdocs/decisions/0051-net-reduction-disposition-policy.md"]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG, "D\tdocs/decisions/0051-net-reduction-disposition-policy.md"]),
+    baseContents: {},
+    headContents: {},
     prBody: "",
   });
   assert.equal(r.outcome, "block");
@@ -503,9 +510,9 @@ test("a deleted ADR record row never satisfies the tripwire (round-2 medium fix)
 
 test("waiver marker buried mid-sentence does not waive (round-2 medium fix — line-anchored)", () => {
   const r = computeAdrTripwire({
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG]),
+    baseContents: {},
+    headContents: {},
     prBody: "This PR does not need adr-tripwire:allow because the change is minor.",
   });
   assert.equal(r.outcome, "block");
@@ -534,15 +541,15 @@ test("unquoteGitPath: plain paths pass through, octal and quote escapes decode",
   assert.equal(unquoteGitPath('"skills/docs/a\\"b-contract.md"'), 'skills/docs/a"b-contract.md');
 });
 
-test("rename OUT of the contract surface triggers via origPath (gate-review finding M2)", () => {
+test("a rename out of the contract surface yields no trigger (issue 3782)", () => {
   const r = computeAdrTripwire({
     nameStatusOutput: ns(["R100\tskills/docs/old-contract.md\tskills/docs/old.md"]),
-    baseContents: { "skills/docs/old-contract.md": BASE_CONTRACT },
-    headContents: { "skills/docs/old.md": "Renamed away from contract shape.\n" },
+    baseContents: { "skills/docs/old-contract.md": "# Prose only\n" },
+    headContents: { "skills/docs/old.md": "# Prose only\n" },
     prBody: "",
   });
-  assert.equal(r.outcome, "block");
-  assert.ok(r.triggers.some((t) => t.type === "contract-doc" && t.path === "skills/docs/old-contract.md"));
+  assert.equal(r.outcome, "pass");
+  assert.deepEqual(r.triggers, []);
 });
 
 test("extractRuleModalities: adjacent markers without blank line do not cross-inherit modality (gate-review finding L2)", () => {
@@ -567,15 +574,15 @@ test("one-side-unreadable rule-bearing doc fails closed (base readable, head abs
 // Renamed contract docs
 // ---------------------------------------------------------------------------
 
-test("renamed contract doc triggers via its new path", () => {
+test("a renamed contract doc with unchanged rule modalities yields no trigger", () => {
   const r = computeAdrTripwire({
     nameStatusOutput: ns(["R100\told-name.md\tskills/docs/renamed-contract.md"]),
     baseContents: { "old-name.md": BASE_CONTRACT },
     headContents: { "skills/docs/renamed-contract.md": HEAD_CONTRACT_PROSE_ONLY },
     prBody: "",
   });
-  assert.equal(r.outcome, "block");
-  assert.ok(r.triggers.some((t) => t.type === "contract-doc" && t.path === "skills/docs/renamed-contract.md"));
+  assert.equal(r.outcome, "pass");
+  assert.deepEqual(r.triggers, []);
 });
 
 // ---------------------------------------------------------------------------
@@ -599,9 +606,9 @@ test("runCli: block outcome exits 1 and reports ok:false", async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "adr-cli-block-"));
   try {
     const fixture = path.join(tmp, "repo");
-    await mkdir(path.join(fixture, "skills/docs"), { recursive: true });
+    await mkdir(path.join(fixture, "packages/core/src/config"), { recursive: true });
     execSync("git init -q -b main && git config user.email t@t && git config user.name t && echo base > base.md && git add . && git commit -qm base && git branch base", { cwd: fixture, stdio: "ignore" });
-    await writeFile(path.join(fixture, "skills/docs/new-contract.md"), "# New contract\n\nSome prose.\n");
+    await writeFile(path.join(fixture, "packages/core/src/config/extension-defaults.yaml"), "version: 1\n");
     execSync("git add . && git commit -qm head", { cwd: fixture, stdio: "ignore" });
     const chunks = [];
     const stdout = new Writable({ write(c, _e, cb) { chunks.push(c); cb(); } });
@@ -697,9 +704,9 @@ test("round-3 fixes: rule-bearing doc renamed OUT of skills/docs still scans (or
 
 test("round-3 low fix: the reserved 0000-template row never satisfies the tripwire", () => {
   const r = computeAdrTripwire({
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC, "A\tdocs/decisions/0000-template.md"]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG, "A\tdocs/decisions/0000-template.md"]),
+    baseContents: {},
+    headContents: {},
     prBody: "",
   });
   assert.equal(r.outcome, "block");
@@ -719,9 +726,9 @@ test("round-3 medium fix: CLI usage error exits 2", () => {
 
 test("round-4 low fix: a bare marker earlier in the body invalidates a later valid marker", () => {
   const r = computeAdrTripwire({
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG]),
+    baseContents: {},
+    headContents: {},
     prBody: "adr-tripwire:allow\nadr-tripwire:allow real reason here",
   });
   assert.equal(r.outcome, "block");
@@ -745,75 +752,18 @@ test("round-5 fix pinned: same-line following marker bounds the modality window"
 // ---------------------------------------------------------------------------
 
 const HEAD_A = "a".repeat(40);
-const HEAD_B = "b".repeat(40);
 const standingLine = (head) => `adr-tripwire:allow standing-authorization head=${head} issue=7 granted-by=operator expires=2026-12-01 paths=${CONTRACT_DOC}`;
-const contractTouch = (prBody, headSha, now = new Date("2026-10-04T12:00:00Z")) => computeAdrTripwire({
-  nameStatusOutput: ns(["M\t" + CONTRACT_DOC]),
-  baseContents: { [CONTRACT_DOC]: BASE_CONTRACT },
-  headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY },
-  prBody,
-  headSha,
-  now,
-});
 
-test("a standing-authorization line is valid through its expires day (UTC) and stale after", () => {
-  assert.equal(contractTouch(`${standingLine(HEAD_A)}\n`, HEAD_A, new Date("2026-12-01T23:59:59Z")).outcome, "pass");
-  const stale = contractTouch(`${standingLine(HEAD_A)}\n`, HEAD_A, new Date("2026-12-02T00:00:00Z"));
-  assert.equal(stale.outcome, "block");
-  assert.equal(stale.waiver.stale, true);
-});
-
-test("a standing-authorization line with a missing or invalid expires blocks as stale", () => {
-  for (const expires of ["", "expires=soon", "expires=2026-02-30", "expires=2026-12-01T00:00:00Z", "expires=12/01/2026"]) {
-    const line = `adr-tripwire:allow standing-authorization head=${HEAD_A} issue=7 granted-by=operator ${expires} paths=${CONTRACT_DOC}`;
-    const r = contractTouch(`${line}\n`, HEAD_A);
-    assert.equal(r.outcome, "block", expires);
-    assert.equal(r.waiver.stale, true, expires);
-  }
-});
-
-test("a standing-authorization waiver passes at the head it names", () => {
-  const r = contractTouch(`Body\n\n${standingLine(HEAD_A)}\n`, HEAD_A);
-  assert.equal(r.outcome, "pass");
-  assert.equal(r.satisfiedBy, "waiver");
-  assert.equal(r.waiver.standing, true);
-});
-
-test("a standing-authorization waiver blocks at a different head (a later push makes it stale)", () => {
-  const r = contractTouch(`Body\n\n${standingLine(HEAD_A)}\n`, HEAD_B);
-  assert.equal(r.outcome, "block");
-  assert.equal(r.waiver.stale, true);
-  assert.ok(r.reasons.some((x) => /waive-adr-tripwire/.test(x)));
-});
-
-test("a standing-authorization line at the right head blocks when a current trigger is unlisted or not a contract-doc", () => {
-  const other = "skills/docs/other-contract.md";
-  const run = (extra, contents = {}) => computeAdrTripwire({
-    nameStatusOutput: ns(["M\t" + CONTRACT_DOC, ...extra]),
-    baseContents: { [CONTRACT_DOC]: BASE_CONTRACT, ...contents },
-    headContents: { [CONTRACT_DOC]: HEAD_CONTRACT_PROSE_ONLY, ...contents },
-    prBody: `${standingLine(HEAD_A)}\n`,
-    headSha: HEAD_A,
-    now: new Date("2026-10-04T12:00:00Z"),
+test("a hand-written adr-tripwire:allow <reason> line waives a gate-config touch", () => {
+  const r = computeAdrTripwire({
+    nameStatusOutput: ns(["M\t" + GATE_CONFIG]),
+    baseContents: {},
+    headContents: {},
+    prBody: "adr-tripwire:allow operator reviewed this gate edit\n",
   });
-  for (const extra of [["M\t" + other], ["M\tpackages/core/src/config/extension-defaults.yaml"]]) {
-    const r = run(extra, { [other]: BASE_CONTRACT });
-    assert.equal(r.outcome, "block", extra[0]);
-    assert.equal(r.waiver.stale, true, extra[0]);
-  }
-});
-
-test("a standing-authorization line with no well-formed head, or no evaluated head, blocks (fail closed)", () => {
-  assert.equal(contractTouch("adr-tripwire:allow standing-authorization issue=7\n", HEAD_A).outcome, "block");
-  assert.equal(contractTouch(`${standingLine(HEAD_A)}\n`, null).outcome, "block");
-  assert.equal(contractTouch(`${standingLine(HEAD_A)}\n`, undefined).outcome, "block");
-});
-
-test("a hand-written adr-tripwire:allow <reason> line keeps today's semantics at any head", () => {
-  const r = contractTouch("adr-tripwire:allow operator reviewed this contract edit\n", HEAD_B);
   assert.equal(r.outcome, "pass");
   assert.equal(r.satisfiedBy, "waiver");
-  assert.deepEqual(r.waiver, { requested: true, valid: true, reason: "operator reviewed this contract edit" });
+  assert.deepEqual(r.waiver, { requested: true, valid: true, reason: "operator reviewed this gate edit" });
 });
 
 const POLICY_HEAD = "version: 1\nstandingAuthorizations:\n  adrTripwireWaiver:\n    grantedBy: operator\n    grantedAt: '2026-10-01'\n    expires: '2026-12-01'\n    reason: contract edits\n";
@@ -844,24 +794,6 @@ test("a .devloops change that leaves the standingAuthorizations block untouched 
   });
   assert.equal(r.outcome, "pass");
   assert.deepEqual(r.triggers, []);
-});
-
-test("evaluateAdrTripwire resolves the head ref to its full SHA for the standing-line pin", async () => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), "adr-standing-"));
-  try {
-    const fixture = path.join(tmp, "repo");
-    await mkdir(path.join(fixture, "skills/docs"), { recursive: true });
-    execSync("git init -q -b main && git config user.email t@t && git config user.name t && echo base > base.md && git add . && git commit -qm base && git branch base", { cwd: fixture, stdio: "ignore" });
-    await writeFile(path.join(fixture, "skills/docs/new-contract.md"), "# New contract\n\nProse.\n");
-    execSync("git add . && git commit -qm head", { cwd: fixture, stdio: "ignore" });
-    const sha = execSync("git rev-parse HEAD", { cwd: fixture }).toString().trim();
-    const atHead = await evaluateAdrTripwire({ base: "base", head: "HEAD", repoRoot: fixture, prBody: `${standingLine(sha)}`.replace(CONTRACT_DOC, "skills/docs/new-contract.md") + "\n", now: new Date("2026-10-04T12:00:00Z") });
-    assert.equal(atHead.outcome, "pass");
-    const stale = await evaluateAdrTripwire({ base: "base", head: "HEAD", repoRoot: fixture, prBody: `${standingLine(HEAD_B)}\n`, now: new Date("2026-10-04T12:00:00Z") });
-    assert.equal(stale.outcome, "block");
-  } finally {
-    await rm(tmp, { recursive: true, force: true });
-  }
 });
 
 test("deleting a shadowing .devloops that exposes a shadowed standingAuthorizations record is a policy trigger", () => {

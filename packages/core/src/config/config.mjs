@@ -973,16 +973,11 @@ const PostMergeConfig = z.strictObject({
 });
 
 /**
- * `standingAuthorizations`: operator-recorded standing human authorizations.
- * `adrTripwireWaiver` is read by waive-adr-tripwire.mjs ONLY from the default
- * branch's `.devloops` (never the worktree or a PR head). Its fields
- * (grantedBy, grantedAt, expires, reason) are validated there, fail closed: a
- * malformed record means no authorization is in force, so the schema here
- * stays lenient and a malformed record never breaks config load.
+ * `standingAuthorizations`: the block holds no key (ADR 3782). The former
+ * `adrTripwireWaiver` key is a hard cut: a `.devloops` that still sets it fails
+ * config load naming the key, and the recovery is to delete the key.
  */
-const StandingAuthorizationsConfig = z.strictObject({
-  adrTripwireWaiver: z.unknown().optional().describe("Standing authorization for the ADR tripwire waiver writer: { grantedBy (GitHub login), grantedAt (ISO date), expires (ISO date, at most 90 days after grantedAt), reason (non-empty) }. Read only from the default branch's .devloops."),
-});
+const StandingAuthorizationsConfig = z.strictObject({});
 
 /**
  * `trust`: extra comment authors trusted by the shared predicate. Read only from
@@ -1173,7 +1168,7 @@ export const FileConfigSchema = z.strictObject({
   worktree: WorktreeConfig.partial().describe("Worktree provisioning: gitignored files/dirs copied or symlinked into fresh worktrees.").optional(),
   uiReview: UiReviewConfig.partial().describe("UI-review route recipes: per-project run/boot, dev-login, driven flows, and caps.").optional(),
   postMerge: PostMergeConfig.partial().describe("Post-merge local hook actions (postMerge.actions): consumer-declared commands run sequentially, in order, after a merge succeeds — optionally scoped to changed-file substrings (onlyIfChanged) and polled for readiness (verify).").optional(),
-  standingAuthorizations: StandingAuthorizationsConfig.describe("Operator-recorded standing human authorizations (adrTripwireWaiver), read only from the default branch's .devloops.").optional(),
+  standingAuthorizations: StandingAuthorizationsConfig.describe("Operator-recorded standing human authorizations. The block holds no key; the former adrTripwireWaiver key is removed (delete it).").optional(),
   trust: TrustConfig.describe("Extra trusted comment authors (githubActionsBot, reviewers), read only from the default branch's .devloops.").optional(),
   classify: ClassifyConfig.optional(),
   validation: ValidationConfig.optional(),

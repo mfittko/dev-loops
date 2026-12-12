@@ -72,7 +72,7 @@ At least one edit:
                                 and checks every reference in the body.
 ADR tripwire waiver lines: a body that adds, changes or removes an
 \`adr-tripwire:allow\` line (compared with the PR's current body) is refused.
-Use \`dev-loops pr waive-adr-tripwire\` (ADR-TRIPWIRE-STANDING-WAIVER).
+Add a decision record instead; the operator writes a waiver in the GitHub UI (ADR-TRIPWIRE-STANDING-WAIVER).
 Spike no-merge marker (ADR 0293): a body that removes the
 \`dev-loops:spike-pr no-merge\` marker from a spike PR, or moves it off the last non-empty body line, is refused, and so is a
 body that adds it to a PR without it. Only \`pr create --spike-file\` binds it.
@@ -281,15 +281,14 @@ function assertSpikeMarkerUnchanged({ baseline, body, subject }) {
 }
 
 // The shared body-write guard of edit-pr and edit-issue: the baseline body must be readable and, unless
-// the caller is the waiver writer, the body may not change an `adr-tripwire:allow` line or untick a
+// the body may not change an `adr-tripwire:allow` line or untick a
 // checked row. `subject` names the target.
-export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, waiverWriter = false, allowUntick = false }) {
+export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, allowUntick = false }) {
   if (typeof baseline !== "string") {
     throw new Error(
       `ADR-TRIPWIRE-STANDING-WAIVER: cannot read the current body of ${subject} (${viewCommand} failed), so its \`adr-tripwire:allow\` lines cannot be compared — refusing on ambiguity (fail closed).`,
     );
   }
-  if (waiverWriter) return;
   const waiverRefusal = waiverLineChangeRefusal({ currentBody: baseline, nextBody: body, action: "write" });
   if (waiverRefusal) throw new Error(waiverRefusal);
   const unticked = untickedRows(baseline, body);
@@ -383,12 +382,11 @@ export function untickedRows(currentBody, nextBody) {
 
 export async function editPr(
   options,
-  { env = process.env, ghCommand = "gh", run = runChild, fetchPrContext = defaultFetchPrContext, waiverWriter = false, currentBody } = {},
+  { env = process.env, ghCommand = "gh", run = runChild, fetchPrContext = defaultFetchPrContext, currentBody } = {},
 ) {
   assertGithubWriteStubbedInTestMode(run, "pr edit/close", { env });
   // ADR-TRIPWIRE-STANDING-WAIVER: a body edit may not add, change or remove an
-  // `adr-tripwire:allow` line. `waiverWriter` is a runtime-only seam (no CLI
-  // flag) that only waive-adr-tripwire.mjs sets. `currentBody` lets a caller
+  // `adr-tripwire:allow` line. `currentBody` lets a caller
   // that just read the body (checkbox ticking) skip the baseline fetch.
   let prContext;
   const readPrContext = async () => {
@@ -424,9 +422,9 @@ export async function editPr(
   if (options.body !== undefined || options.bodyFile !== undefined) {
     guardBody = await resolveBody(options);
     const baseline = typeof currentBody === "string" ? currentBody : (await readPrContext())?.body;
-    // ADR 0293: the spike marker guard applies to every PR body write, the waiver writer included.
+    // ADR 0293: the spike marker guard applies to every PR body write.
     assertSpikeMarkerUnchanged({ baseline, body: guardBody, subject: `PR #${options.pr}` });
-    assertBodyWriteAllowed({ baseline, body: guardBody, subject: `PR #${options.pr}`, viewCommand: "gh pr view", waiverWriter, allowUntick: options.allowUntick });
+    assertBodyWriteAllowed({ baseline, body: guardBody, subject: `PR #${options.pr}`, viewCommand: "gh pr view", allowUntick: options.allowUntick });
     if (!options.allowCrossIssue && detectClosingKeyword(guardBody)) {
       const ctx = await readPrContext();
       if (ctx === null) {

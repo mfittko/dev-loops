@@ -329,11 +329,13 @@ test("editPr: a body with no closing reference edits normally after one context 
 const WAIVER = "adr-tripwire:allow contract doc edit named in the issue matrix";
 const withCurrentBody = (body) => async () => ({ headRefName: "x", closingIssuesReferences: [], body });
 
-test("editPr: refuses a body that ADDS an adr-tripwire:allow line and names the sanctioned writer", async () => {
+const WAIVER_REMEDY = /decision record.*GitHub UI/s;
+
+test("editPr: refuses a body that ADDS an adr-tripwire:allow line and names the decision record and the operator's GitHub UI edit", async () => {
   const { run, calls } = stubGh();
   await assert.rejects(
     () => editPr(editOpts({ body: `Body\n\n${WAIVER}\n` }), { run, fetchPrContext: withCurrentBody("Body\n") }),
-    /ADR-TRIPWIRE-STANDING-WAIVER.*dev-loops pr waive-adr-tripwire/s,
+    /ADR-TRIPWIRE-STANDING-WAIVER.*decision record.*GitHub UI/s,
   );
   assert.equal(calls.length, 0, "refused before gh pr edit runs");
 });
@@ -342,7 +344,7 @@ test("editPr: refuses a body that CHANGES an existing adr-tripwire:allow line", 
   const { run } = stubGh();
   await assert.rejects(
     () => editPr(editOpts({ body: "Body\n\nadr-tripwire:allow another reason\n" }), { run, fetchPrContext: withCurrentBody(`Body\n\n${WAIVER}\n`) }),
-    /dev-loops pr waive-adr-tripwire/,
+    WAIVER_REMEDY,
   );
 });
 
@@ -350,7 +352,7 @@ test("editPr: refuses a body that REMOVES an existing adr-tripwire:allow line", 
   const { run } = stubGh();
   await assert.rejects(
     () => editPr(editOpts({ body: "Body\n" }), { run, fetchPrContext: withCurrentBody(`Body\n\n${WAIVER}\n`) }),
-    /dev-loops pr waive-adr-tripwire/,
+    WAIVER_REMEDY,
   );
 });
 
@@ -359,7 +361,7 @@ test("editPr: refuses the same standing-authorization waiver line when written b
   const line = `adr-tripwire:allow standing-authorization head=${"a".repeat(40)} issue=7 granted-by=op expires=2026-12-01 paths=skills/docs/x-contract.md`;
   await assert.rejects(
     () => editPr(editOpts({ body: `Body\n\n${line}\n` }), { run, fetchPrContext: withCurrentBody("Body\n") }),
-    /dev-loops pr waive-adr-tripwire/,
+    WAIVER_REMEDY,
   );
 });
 
@@ -407,11 +409,10 @@ test("editPr: accepts an edit that preserves the existing waiver lines", async (
   assert.equal(calls.length, 1);
 });
 
-test("editPr: the waiverWriter runtime seam may change the waiver line (no CLI flag exists)", async () => {
+test("editPr: no CLI flag may change the waiver line", async () => {
   const { run, calls } = stubGh();
-  const result = await editPrRaw(editOpts({ body: `Body\n\n${WAIVER}\n` }), { run, waiverWriter: true, currentBody: "Body\n" });
-  assert.deepEqual(result.edited, ["body"]);
-  assert.equal(calls.length, 1);
+  await assert.rejects(() => editPrRaw(editOpts({ body: `Body\n\n${WAIVER}\n` }), { run, currentBody: "Body\n" }), WAIVER_REMEDY);
+  assert.equal(calls.length, 0);
   assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "1", "--body", "x", "--waiver-writer"]), /Unknown argument/);
 });
 
@@ -473,7 +474,7 @@ test("editPr: a caller-supplied currentBody is the waiver baseline and skips the
   assert.equal(calls.length, 1);
   await assert.rejects(
     () => editPrRaw(editOpts({ body: "Ticked\n" }), { run, fetchPrContext, currentBody: `Unticked\n\n${WAIVER}\n` }),
-    /dev-loops pr waive-adr-tripwire/,
+    WAIVER_REMEDY,
   );
 });
 
@@ -482,10 +483,6 @@ test("editPr: the closing-reference refusal still fails closed when currentBody 
   const fetchPrContext = async () => null;
   await assert.rejects(
     () => editPr(editOpts({ body: "Closes #2071" }), { run, fetchPrContext, currentBody: "" }),
-    /CLOSING-REF-BRANCH-MISMATCH.*fail closed/s,
-  );
-  await assert.rejects(
-    () => editPr(editOpts({ body: "Closes #2071" }), { run, fetchPrContext, currentBody: "", waiverWriter: true }),
     /CLOSING-REF-BRANCH-MISMATCH.*fail closed/s,
   );
 });
@@ -674,15 +671,6 @@ test("editPr (#2898): tick-verified-checkboxes and the untick guard agree on one
   assert.equal(ticked.body, live.replaceAll("[ ]", "[x]"));
   // the guard sees the same three rows: unticking them again is refused for each
   await assert.rejects(() => attemptEdit(ticked.body, live), /untick or remove 3 checked row/);
-});
-
-test("editPr: the waiverWriter seam still refuses to move the spike marker off the last line", async () => {
-  const marker = "<!-- dev-loops:spike-pr no-merge -->";
-  const { run } = stubGh();
-  await assert.rejects(
-    () => editPrRaw(editOpts({ body: `Body\n\n${marker}\n\n${WAIVER}\n` }), { run, waiverWriter: true, currentBody: `Body\n\n${marker}\n` }),
-    /spike no-merge marker/,
-  );
 });
 
 test("editPr: refuses a literal `null` body (also padded) unless --allow-empty-body", async () => {

@@ -3,23 +3,21 @@
  * check-adr-tripwire
  *
  * Fail-closed ADR tripwire for decision-shaped PRs. A lazy
- * tripwire, not an ADR-worthiness classifier: it detects the five
+ * tripwire, not an ADR-worthiness classifier: it detects the four
  * highest-signal mechanical surfaces and requires an ADR (or an explicit
  * waiver) alongside them, converting the advisory-first remainder of
  * `ADR-WORTHY-PERSIST` into a fail-closed gate for exactly those cases.
+ * A contract-doc edit is not a trigger (ADR 3782).
  *
  * Trigger classes (any one trips the check):
- *  1. contract-doc: an added/modified/deleted path under `skills/docs/`
- *     ending `-contract.md` (the generated `.claude/skills/docs` mirror is
- *     deliberately NOT a trigger — only the canonical surface is).
- *  2. gate-config: the shared gate defaults
+ *  1. gate-config: the shared gate defaults
  *     `packages/core/src/config/extension-defaults.yaml`.
- *  3. rule-modality reversal: the same `<!-- rule: ID -->` marker whose
+ *  2. rule-modality reversal: the same `<!-- rule: ID -->` marker whose
  *     RFC-2119 modality family (MUST/SHALL vs SHOULD vs MAY) changed between
  *     the base and head content of a changed `skills/docs/*.md` file. A
  *     changed rule-bearing file whose base+head content cannot BOTH be read
  *     fails closed (unresolvable-rule-scan) rather than silently passing.
- *  4. devloops-proportionality: a changed repo-root devloops config source
+ *  3. devloops-proportionality: a changed repo-root devloops config source
  *     (`.devloops` or its `.yaml`/`.yml`/`.json` variant — the same family
  *     loadDevLoopConfig itself probes, see DEVLOOPS_CONFIG_PATHS) whose
  *     GATE-EXEC-PROPORTIONALITY fields (`localImplementation.lightMode.`
@@ -30,14 +28,12 @@
  *     ANY change (looser OR stricter) is decision-shaped. A changed devloops
  *     config source whose base+head content cannot BOTH be parsed as YAML
  *     fails closed (unresolvable-devloops-scan) rather than silently passing.
- *  5. standing-authorizations-change: the `standingAuthorizations` block of a
+ *  4. standing-authorizations-change: the `standingAuthorizations` block of a
  *     changed devloops config source differs between base and head. Only a
  *     docs/decisions record satisfies it; no waiver applies.
  *
- * Standing-authorization waiver lines (`adr-tripwire:allow standing-
- * authorization head=<sha> ... expires=<YYYY-MM-DD> ...`) are valid only when
- * `head=` equals the evaluated head, `expires=` has not passed (UTC) and every current
- * trigger is a contract-doc listed in `paths=`.
+ * A leftover `adr-tripwire:allow standing-authorization ...` line never
+ * waives: it is an invalid marker, like a bare one.
  *
  * Satisfaction: the diff adds or updates a `docs/decisions/NNNN-*.md` record,
  * or the PR body carries a one-line waiver marker
@@ -59,16 +55,14 @@ import { parse as parseYaml } from "yaml";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
-import { classifyWaiverReason } from "./adr-waiver-markers.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { renderCliText } from "@dev-loops/core/loop/cli-command";
 
 const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>]
 
 Fail-closed ADR tripwire for decision-shaped PRs (issue #1867): a diff
-touching one of five decision-shaped surfaces must also add or update a
-docs/decisions/NNNN-*.md record. The surfaces are skills/docs/*-contract.md,
+touching one of four decision-shaped surfaces must also add or update a
+docs/decisions/NNNN-*.md record. The surfaces are
 the shared gate config extension-defaults.yaml, a rule-modality
 (MUST/SHOULD/MAY) reversal on an existing <!-- rule: ID -->, a changed
 devloops config source (.devloops or its .yaml/.yml/.json variant) whose
@@ -87,7 +81,7 @@ Optional:
                         no body — a waiver can then never be honored
 
 A standingAuthorizations change is satisfied only by a docs/decisions record; a
-standing-authorization waiver line is valid only at its head=, until its expires= day, and when every current trigger is a contract-doc listed in paths=.
+leftover standing-authorization line never waives.
 
 Exit codes:
    0  pass (no trigger, or trigger satisfied by an ADR / valid waiver)
@@ -100,12 +94,11 @@ Output (stdout, JSON):
                                // 0 on pass, 2 on a usage error (fail-closed)
     "outcome": "pass"|"block",
     "satisfiedBy": "adr"|"waiver"|null,
-    "triggers": [{ "type": "contract-doc"|"gate-config"|"rule-modality-reversal"|"unresolvable-rule-scan"|"devloops-proportionality"|"standing-authorizations-change"|"unresolvable-devloops-scan", "path": "...", ... }],
+    "triggers": [{ "type": "gate-config"|"rule-modality-reversal"|"unresolvable-rule-scan"|"devloops-proportionality"|"standing-authorizations-change"|"unresolvable-devloops-scan", "path": "...", ... }],
     "adrFiles": ["docs/decisions/0052-..."],
     "waiver": { "requested": false, "valid": false, "reason": null },
-                               // a standing-authorization line also sets
-                               // "standing": true, and "stale": true when it
-                               // misses the evaluated head, has expired, or does not list every current trigger in paths=
+                               // a leftover standing-authorization line sets
+                               // "standing": true and is never valid
     "reasons": []
   }
 
@@ -145,6 +138,7 @@ export const DEVLOOPS_PROPORTIONALITY_FIELD_PATHS = Object.freeze([
   ["gates", "preApproval", "tiers"],
 ]);
 const WAIVER_RE = /^\s*adr-tripwire:allow[ \t]+(\S.*?)\s*$/u;
+const STANDING_REASON_RE = /^standing-authorization(?:\s|$)/u;
 
 /** True when the path is a markdown doc under skills/docs (rule-marker scan surface). */
 function isSkillsDocsMarkdown(p) {
@@ -287,30 +281,17 @@ export function unquoteGitPath(p) {
  * @param {Object<string,string>} [input.baseContents] — path → file content at base
  * @param {Object<string,string>} [input.headContents] — path → file content at head
  * @param {string} [input.prBody] — PR body text (the waiver surface)
- * @param {string|null} [input.headSha] — full head SHA a standing-authorization
- *   waiver line must name; null makes every such line stale (fail closed)
- * @param {Date} [input.now] — a standing-authorization line is stale once its
- *   `expires=` day is before today (UTC) or is not a valid YYYY-MM-DD
  */
 export function computeAdrTripwire({
   nameStatusOutput = "",
   baseContents = {},
   headContents = {},
   prBody = "",
-  headSha = null,
-  now = new Date(),
-  env = process.env,
 } = {}) {
   const files = parseNameStatus(nameStatusOutput);
   const triggers = [];
 
   for (const file of files) {
-    if (CONTRACT_DOC_RE.test(file.path) || (file.origPath && CONTRACT_DOC_RE.test(file.origPath))) {
-      // origPath too: a rename OUT of the surface (skills/docs/x-contract.md
-      // → skills/docs/x.md) deletes a contract path — as decision-shaped as
-      // an in-place edit and must trip the same trigger.
-      triggers.push({ type: "contract-doc", path: file.origPath && CONTRACT_DOC_RE.test(file.origPath) ? file.origPath : file.path });
-    }
     if (file.path === GATE_CONFIG_PATH || file.origPath === GATE_CONFIG_PATH) {
       triggers.push({ type: "gate-config", path: file.origPath === GATE_CONFIG_PATH ? file.origPath : file.path });
     }
@@ -426,16 +407,9 @@ export function computeAdrTripwire({
       const m = WAIVER_RE.exec(line);
       if (bare || m) {
         const reason = m ? m[1].trim() : "";
-        const kind = classifyWaiverReason(reason);
-        if (kind.standing) {
-          // A standing-authorization line is valid only at the head it names;
-          // a later push makes it stale until the sanctioned writer re-runs.
-          const unexpired = kind.expires !== null && kind.expires >= now.toISOString().slice(0, 10);
-          // The line pins the head, not the base: a base retarget at the same head can add
-          // triggers the writer never saw, so every current trigger must be a listed contract-doc.
-          const inScope = triggers.every((t) => t.type === "contract-doc" && kind.paths.includes(t.path));
-          const atHead = unexpired && inScope && kind.head !== null && typeof headSha === "string" && kind.head === headSha.toLowerCase();
-          waiver = { requested: true, valid: atHead, reason, standing: true, ...(atHead ? {} : { stale: true }) };
+        if (STANDING_REASON_RE.test(reason)) {
+          // A leftover standing-authorization line (the writer is deleted) is an invalid marker, like a bare one.
+          waiver = { requested: true, valid: false, reason, standing: true };
         } else {
           waiver = { requested: true, valid: reason.length > 0, reason: reason.length > 0 ? reason : null };
         }
@@ -465,15 +439,12 @@ export function computeAdrTripwire({
     if (t.type === "unresolvable-rule-scan") return `${t.path}: rule-bearing doc changed but base+head content not both readable (fail-closed)`;
     if (t.type === "devloops-proportionality") return `${t.path}: GATE-EXEC-PROPORTIONALITY field(s) changed (${t.fields.join(", ")})`;
     if (t.type === "unresolvable-devloops-scan") return `${t.path}: changed but base+head content not both parsable as YAML (fail-closed)`;
-    return `${t.path}: decision-shaped contract doc touched`;
+    return `${t.path}: decision-shaped surface touched`;
   });
-  if (waiver.standing && waiver.stale) {
-    reasons.push(renderCliText(`The standing-authorization waiver line does not name the evaluated head, has expired, or does not list every current trigger as a contract-doc in its paths=${headSha ? ` ${headSha}` : ""}; re-run \`dev-loops pr waive-adr-tripwire\` for the current head.`, { env }));
+  if (waiver.standing) {
+    reasons.push("The `adr-tripwire:allow standing-authorization ...` line in the PR body never waives. Add a decision record, or the operator deletes the line in the GitHub UI.");
   }
-  reasons.push(renderCliText(
-    "ADR tripwire: a decision-shaped surface was touched without adding/updating a docs/decisions/NNNN-*.md record and without a valid `adr-tripwire:allow <reason>` waiver in the PR body. Do not hand-write the waiver: run `dev-loops pr waive-adr-tripwire` (an operator can still add one in the GitHub UI).",
-    { env },
-  ));
+  reasons.push("ADR tripwire: a decision-shaped surface was touched without adding/updating a docs/decisions/NNNN-*.md record and without a valid `adr-tripwire:allow <reason>` waiver in the PR body. Add a decision record. No agent hand-writes the waiver; the operator adds one in the GitHub UI.");
   return { ok: false, outcome: "block", satisfiedBy: null, triggers, adrFiles, waiver, reasons };
 }
 
@@ -501,7 +472,6 @@ export async function evaluateAdrTripwire({
   prBody = "",
   repoRoot = process.cwd(),
   env = process.env,
-  now = new Date(),
 } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
@@ -535,9 +505,7 @@ export async function evaluateAdrTripwire({
       }
     }
   }
-  let headSha = null;
-  try { headSha = runGit(["rev-parse", "--verify", `${head}^{commit}`], { repoRoot, env: gitEnv }).trim().toLowerCase(); } catch { /* unresolvable head: standing lines stay stale */ }
-  return computeAdrTripwire({ nameStatusOutput, baseContents, headContents, prBody, headSha, now, env });
+  return computeAdrTripwire({ nameStatusOutput, baseContents, headContents, prBody });
 }
 
 // ---------------------------------------------------------------------------

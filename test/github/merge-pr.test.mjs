@@ -155,10 +155,9 @@ test("parse: --human-approved-by is mandatory and login-validated", () => {
   assert.equal(parseMergePrCliArgs(["--repo", "o/r", "--pr", "5", "--human-approved-by", "mfittko", "--stable-release=0"]).stableRelease, false);
 });
 
-const STALE_BLOCK = { outcome: "block", waiver: { standing: true, stale: true }, reasons: ["stale"] };
 const mergeCalls = (calls) => calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge");
 
-test("adr_tripwire refuses a block that is not a stale waiver, never merging", async () => {
+test("adr_tripwire refuses a block, never merging", async () => {
   const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
   runtime.evaluateAdrTripwire = async () => ({ outcome: "block", waiver: { requested: false }, reasons: ["no record"] });
   await assert.rejects(() => mergePr(baseOptions(), runtime), /adr_tripwire \(the ADR tripwire blocks.*no record/);
@@ -170,21 +169,6 @@ test("adr_tripwire fails closed when the evaluator throws", async () => {
   runtime.evaluateAdrTripwire = () => { throw new Error("git exploded"); };
   await assert.rejects(() => mergePr(baseOptions(), runtime), /adr_tripwire \(.*unevaluable.*git exploded/);
   assert.equal(mergeCalls(calls).length, 0);
-});
-
-test("adr_tripwire re-issues a stale covered waiver through the writer, re-reads the body, and merges", async () => {
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "old" } });
-  const bodies = [];
-  runtime.evaluateAdrTripwire = async ({ prBody }) => { bodies.push(prBody); return prBody === "old" ? STALE_BLOCK : { outcome: "pass" }; };
-  const written = [];
-  runtime.waiveAdrTripwire = async (opts) => { written.push(opts); return { ok: true, action: "waiver_written" }; };
-  const base = runtime.ghJson;
-  runtime.ghJson = async (args) => (args.join(" ").endsWith("--json body") ? { body: "new" } : base(args));
-  const result = await mergePr(baseOptions(), runtime);
-  assert.equal(result.merged, true);
-  assert.deepEqual(written, [{ repo: "mfittko/dev-loops", pr: 5 }]);
-  assert.deepEqual(bodies, ["old", "new"]);
-  assert.equal(mergeCalls(calls).length, 1);
 });
 
 // ADR 3892, merge-preconditions.md item 17 (deferral_target_closing): a closing issue that holds a trusted deferral comment from this PR refuses the merge.
@@ -355,24 +339,6 @@ test("base_not_integrated refuses when the checkout origin is not --repo or unre
     assert.equal(fetched, false);
     assert.equal(mergeCalls(calls).length, 0);
   }
-});
-
-test("adr_tripwire still refuses when the writer succeeds but the re-read body still blocks", async () => {
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "old" } });
-  runtime.evaluateAdrTripwire = async () => STALE_BLOCK;
-  runtime.waiveAdrTripwire = async () => ({ ok: true, action: "waiver_written" });
-  const base = runtime.ghJson;
-  runtime.ghJson = async (args) => (args.join(" ").endsWith("--json body") ? { body: "new" } : base(args));
-  await assert.rejects(() => mergePr(baseOptions(), runtime), /adr_tripwire \(the ADR tripwire blocks/);
-  assert.equal(mergeCalls(calls).length, 0);
-});
-
-test("adr_tripwire quotes the writer's typed reason when the re-issue is refused", async () => {
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main" } });
-  runtime.evaluateAdrTripwire = async () => STALE_BLOCK;
-  runtime.waiveAdrTripwire = async () => ({ ok: false, refused: true, reason: "contract_doc_not_in_matrix", detail: "skills/docs/x.md" });
-  await assert.rejects(() => mergePr(baseOptions(), runtime), /adr_tripwire \(.*re-issue was refused \(contract_doc_not_in_matrix: skills\/docs\/x\.md\)/);
-  assert.equal(mergeCalls(calls).length, 0);
 });
 
 test("a config load/validation error fails closed (cannot verify humanMergeOnly or standing auth)", async () => {
@@ -1567,22 +1533,6 @@ test("defaultFetchPrHead fetches the base with an explicit refspec so a restrict
   assert.deepEqual(calls[1], ["git", "fetch", "origin", "--", "pull/7/head"]);
 });
 
-test("ancestry is rechecked after the ADR tripwire base refresh", async () => {
-  // The waiver writer refreshes the base and advances it past the head; the single post-ADR ancestry check must refuse.
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "old" } });
-  let advanced = false;
-  runtime.isAncestor = () => !advanced;
-  runtime.evaluateAdrTripwire = async ({ prBody }) => (prBody === "old" ? STALE_BLOCK : { outcome: "pass" });
-  runtime.waiveAdrTripwire = async () => { advanced = true; return { ok: true, action: "waiver_written" }; };
-  const base = runtime.ghJson;
-  runtime.ghJson = async (args) => (args.join(" ").endsWith("--json body") ? { body: "new" } : base(args));
-  const error = await mergePr(baseOptions(), runtime).catch((e) => e);
-  assert.match(error.message, /base_not_integrated \(.*does not contain origin\/main/);
-  assert.equal(error.mergePrFailure.failures[0].precondition, "base_not_integrated");
-  assert.equal(advanced, true);
-  assert.equal(mergeCalls(calls).length, 0);
-});
-
 test("the refusal ancestry check runs after the ADR step and the single fetch; the patch-id gate reads it right after the fetch", async () => {
   const { runtime } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
   const order = [];
@@ -1893,16 +1843,13 @@ test("--check nulls mergeClass and sizeClass when the evidence belongs to anothe
   assert.ok(result.failures.some((f) => f.precondition === "gate_evidence"));
 });
 
-test("--check with a stale standing ADR waiver reports adr_tripwire check_read_only and writes nothing", async () => {
+test("--check reports an adr_tripwire block and writes nothing", async () => {
   const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "old" } });
-  runtime.evaluateAdrTripwire = async () => STALE_BLOCK;
-  let waived = false;
-  runtime.waiveAdrTripwire = async () => { waived = true; return { ok: true, action: "waiver_written" }; };
+  runtime.evaluateAdrTripwire = async () => ({ outcome: "block", reasons: ["no record"] });
   const result = await mergePr(baseOptions({ check: true }), runtime);
   const failure = result.failures.find((f) => f.precondition === "adr_tripwire");
   assert.ok(failure, JSON.stringify(result.failures));
-  assert.match(failure.reason, /check_read_only/);
-  assert.equal(waived, false);
+  assert.match(failure.reason, /no record/);
   assert.equal(calls.runChild.length, 0, "no pr edit or merge");
 });
 

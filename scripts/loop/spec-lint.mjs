@@ -16,14 +16,11 @@ import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug"
 import { extractSection, stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { pathsMissingFromMatrix } from "../github/waive-adr-tripwire.mjs";
-import { CONTRACT_DOC_RE } from "./check-adr-tripwire.mjs";
 import {
   FORWARD_RULE_REFERENCES,
   NON_RULE_TOKENS,
   RULE_ID_CITATION_RE,
   RULE_ID_SHAPE_RE,
-  ruleOwnerIndex,
   normalizeRuleEntry,
 } from "../docs/validate-rule-ownership.mjs";
 import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../docs/validate-decision-records.mjs";
@@ -51,7 +48,6 @@ check-size-budget formula: added code + deletionDiscount * removed code + testDi
 a list item that starts with the word "forecast" or contains "wloc=" and does not parse is
 size_forecast_malformed, not disposable; non-list lines are never claimed),
 simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast" section and no "## Simplest design" section),
-contract_doc_not_in_matrix (a contract doc in a forecast files= list that no row of a valid AC / DoD matrix names in backticks, or a contract doc owning a rule ID cited in a matrix row and named by no row; a body without a valid matrix is not flagged),
 state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
 adr_required_read (an accepted record, uncited by the body, whose text names a forecast files= path (matched as a repo-relative literal string) or a registered rule ID cited in a valid AC / DoD matrix row (matched as a registered ID); a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).
 ADR citation forms: "ADR NNNN", "ADR-<digits>" and docs/decisions/NNNN-*.md links.
@@ -247,7 +243,7 @@ export function lintAdrRequiredReads(body, records, knownRuleIds = new Set()) {
   const forecast = extractSection(stripFencedCode(body), "Size forecast") ?? "";
   const matrix = detectAcDodMatrix(body);
   const ruleText = matrix.found && matrix.valid ? matrix.rows.map((row) => `${row.criterion}\n${row.evidence}`).join("\n") : "";
-  // Rule names read tokens as lintRuleOwnerDocsInMatrix does, keeping only registered IDs.
+  // Rule names keep only registered IDs.
   const ruleNames = (ruleText.match(RULE_ID_CITATION_RE) ?? []).flatMap((token) => knownRuleIds.has(token) ? [token] : (token.match(RULE_ID_SHAPE_RE) ?? []).filter((id) => knownRuleIds.has(id)));
   const pathNames = forecast.split(/\r?\n/).flatMap((line) => FORECAST_LINE_RE.exec(line)?.[3]?.split(",") ?? []).filter(Boolean);
   const matchers = new Map([
@@ -296,21 +292,6 @@ export function lintSimplestDesign(body) {
   return [{ kind: "simplest_design_missing", id: "simplest-design", detail: { reason: "no `## Simplest design` section (minimal approach, rejected alternatives, cost comparison)" } }];
 }
 
-/** A contract doc in the forecast `files=` list must be named, backticked, in the AC / DoD matrix so the spec digest covers it. */
-export function lintContractDocsInMatrix(body) {
-  const section = extractSection(stripFencedCode(body), "Size forecast") ?? "";
-  const docs = section.split(/\r?\n/)
-    .map((line) => FORECAST_LINE_RE.exec(line)?.[3])
-    .filter(Boolean)
-    .flatMap((files) => files.split(","))
-    .filter((file) => CONTRACT_DOC_RE.test(file));
-  if (docs.length === 0) return [];
-  const { matrixInvalid, missing } = pathsMissingFromMatrix([...new Set(docs)], body);
-  if (matrixInvalid) return [];
-  return missing
-    .map((doc) => ({ kind: "contract_doc_not_in_matrix", id: doc, detail: { reason: `contract doc \`${doc}\` is in the Size forecast files but no AC / DoD matrix row names it in backticks` } }));
-}
-
 const STATE_RE = /\b(?:lock(?:file)?|sentinel|receipt|cache|marker file|plan file)s?\b/i;
 const REFUSAL_RE = /\bfail(?:s|ed|ing)?[- ]closed\b/i;
 const RECOVERY_ROW_RES = [
@@ -330,26 +311,6 @@ export function lintStateRecoveryRows(body) {
     ...(criteria.some((c) => REFUSAL_RE.test(c)) && !/\brecovery\b/i.test(text) ? ["named recovery"] : []),
   ];
   return missing.map((name) => ({ kind: "state_recovery_rows_missing", id: name, detail: { reason: `the matrix adds persistent state or a fail-closed refusal but no row covers: ${name} (REFINE-STATE-RECOVERY-ROWS)` } }));
-}
-
-/** A rule ID cited in a matrix row whose owner is a contract doc needs that doc named, backticked, in a matrix row. */
-export async function lintRuleOwnerDocsInMatrix(body, repoRoot) {
-  const matrix = detectAcDodMatrix(body);
-  if (!matrix.found || !matrix.valid) return [];
-  const cited = new Set(matrix.rows.flatMap((row) => `${row.criterion}\n${row.evidence}`.match(RULE_ID_CITATION_RE) ?? []));
-  if (cited.size === 0) return [];
-  const owners = await ruleOwnerIndex(repoRoot);
-  const byDoc = new Map();
-  for (const token of cited) {
-    // Mirror lintRuleIds: the whole token first, the rule-shaped matches inside it only when the token has no owner.
-    const ids = owners.has(token) ? [token] : token.match(RULE_ID_SHAPE_RE) ?? [];
-    for (const id of ids) {
-      const doc = owners.get(id)?.doc;
-      if (doc && CONTRACT_DOC_RE.test(doc)) byDoc.set(doc, byDoc.get(doc) ?? id);
-    }
-  }
-  const { missing } = pathsMissingFromMatrix([...byDoc.keys()], body);
-  return missing.map((doc) => ({ kind: "contract_doc_not_in_matrix", id: doc, detail: { reason: `rule \`${byDoc.get(doc)}\` is cited in the AC / DoD matrix and owned by contract doc \`${doc}\`, but no matrix row names that doc in backticks` } }));
 }
 
 export async function lintSpec({ body, repoRoot, issue }) {
@@ -372,10 +333,7 @@ export async function lintSpec({ body, repoRoot, issue }) {
   findings.push(...lintSizeForecast(body));
   checks.sizeForecast = { status: "ran" };
   findings.push(...lintSimplestDesign(body));
-  findings.push(...lintContractDocsInMatrix(body));
   findings.push(...lintStateRecoveryRows(body));
-  const forecastDocs = new Set(findings.filter((f) => f.kind === "contract_doc_not_in_matrix").map((f) => f.id));
-  findings.push(...(await lintRuleOwnerDocsInMatrix(body, repoRoot)).filter((f) => !forecastDocs.has(f.id)));
   const decisionsDir = path.join(repoRoot, "docs", "decisions");
   const records = await indexDecisionRecords(decisionsDir);
   if (records) {
