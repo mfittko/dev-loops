@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
-import { resolveFanoutGroups } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveFanoutGroups } from "@dev-loops/core/config";
 import { orderAnglesByCatalog } from "@dev-loops/core/loop/gate-fanin";
 
 import {
@@ -17,7 +17,7 @@ import {
   runGitCommand,
 } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { buildLogPath, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildLogPath, checkProvenanceAngleCoverage, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildCarryForwardPlanPath, main as writeGateContextMain, readFullLabel, readGateContext, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mjs";
 
 // Scrub inherited global/system git config and any leaked GIT_DIR/GIT_WORK_TREE
@@ -122,7 +122,8 @@ async function makeCarryForwardRepo({ mandatoryAngles = [], optionalAngles = [],
   git(repoRoot, ["config", "user.name", "Test"]);
   const angleEntries = [
     ...mandatoryAngles.map((name) => `      - name: ${name}\n        mandatory: true`),
-    ...optionalAngles.map((name) => `      - name: ${name}`),
+    // ADR 3977: every prior angle the fixture records sits in the draft pool, or the plan drops it.
+    ...[...new Set([...optionalAngles, ...perAngle.map((a) => a.angle)])].filter((name) => !mandatoryAngles.includes(name)).map((name) => `      - name: ${name}`),
   ];
   const angleLines = angleEntries.length > 0 ? angleEntries.join("\n") : "      []";
   await writeFile(
@@ -497,12 +498,12 @@ test("CLI re-runs all angles when reviewed config is reverted to base", async ()
     git(repoRoot, ["config", "user.email", "test@example.com"]);
     git(repoRoot, ["config", "user.name", "Test"]);
     const configPath = path.join(repoRoot, ".devloops.yaml");
-    const baseConfig = "version: 1\ngates:\n  draft: {}\n";
+    const baseConfig = "version: 1\ngates:\n  draft:\n    angles:\n      - name: docs\n";
     await writeFile(configPath, baseConfig);
     git(repoRoot, ["add", "-A"]);
     git(repoRoot, ["commit", "-q", "-m", "base"]);
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    await writeFile(configPath, "version: 1\ngates:\n  draft: {}\n  preApproval: {}\n");
+    await writeFile(configPath, `${baseConfig}  preApproval: {}\n`);
     git(repoRoot, ["add", "-A"]);
     git(repoRoot, ["commit", "-q", "-m", "reviewed config"]);
     const prevHead = git(repoRoot, ["rev-parse", "HEAD"]).trim().toLowerCase();
@@ -1707,7 +1708,7 @@ async function sameFileBaseMergeRepo({ conflict, ownEdit = false, ownFooEdit = f
   git(repoRoot, ["init", "-q", "-b", "main"]);
   git(repoRoot, ["config", "user.email", "test@example.com"]);
   git(repoRoot, ["config", "user.name", "Test"]);
-  await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\ngates:\n  draft: {}\n", "utf8");
+  await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\ngates:\n  draft:\n    angles:\n      - name: docs\n", "utf8");
   await mkdir(path.join(repoRoot, "src"), { recursive: true });
   await mkdir(path.join(repoRoot, "docs"), { recursive: true });
   await writeFile(path.join(repoRoot, "src/foo.mjs"), lines, "utf8");
@@ -2006,3 +2007,71 @@ for (const [name, plan, gate, want] of [
     });
   });
 }
+
+// The plan names no angle outside the gate's contract pool (ADR 3977).
+const POOL_ANGLES = ["acceptance-criteria", "contradiction-lens", "docs", "holistic", "renderer-security"];
+async function poolBoundRepo(deltaPath, priorAngles, { maxAnglesPerGroup, withBaseRef = true } = {}) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "carry-forward-pool-"));
+  git(repoRoot, ["init", "-q", "-b", "main"]);
+  git(repoRoot, ["config", "user.email", "test@example.com"]);
+  git(repoRoot, ["config", "user.name", "Test"]);
+  const poolYaml = POOL_ANGLES.map((name) => `      - name: ${name}\n        persona: review\n        prompt: p`).join("\n");
+  await writeFile(path.join(repoRoot, ".devloops.yaml"), `version: 1\ngates:\n${maxAnglesPerGroup ? `  fanout:\n    maxAnglesPerGroup: ${maxAnglesPerGroup}\n    groups: []\n` : ""}  preApproval:\n    angles:\n${poolYaml}\n`, "utf8");
+  await mkdir(path.join(repoRoot, path.dirname(deltaPath)), { recursive: true });
+  await writeFile(path.join(repoRoot, deltaPath), "a\n", "utf8");
+  git(repoRoot, ["add", "-A"]);
+  git(repoRoot, ["commit", "-q", "-m", "base"]);
+  if (withBaseRef) git(repoRoot, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+  const prevHead = git(repoRoot, ["rev-parse", "HEAD"]).trim().toLowerCase();
+  await writeFile(path.join(repoRoot, deltaPath), "b\n", "utf8");
+  git(repoRoot, ["add", "-A"]);
+  git(repoRoot, ["commit", "-q", "-m", "delta"]);
+  const headSha = git(repoRoot, ["rev-parse", "HEAD"]).trim().toLowerCase();
+  const logPath = path.join(repoRoot, buildLogPath({ repo: "o/n", pr: 7, gate: "pre_approval_gate", headSha: prevHead, tmpRoot: "tmp" }));
+  await mkdir(path.dirname(logPath), { recursive: true });
+  const perAngle = priorAngles.map((angle) => ({ angle, reviewer: `review-${angle}` }));
+  await writeFile(logPath, JSON.stringify({ headSha: prevHead, verdict: "clean", provenance: { distinctReviewers: perAngle.length, perAngle } }), "utf8");
+  return { repoRoot, args: ["--repo", "o/n", "--pr", "7", "--gate", "pre_approval_gate", "--prev-head", prevHead, "--head-sha", headSha, "--tmp-root", "tmp"], headSha };
+}
+
+test("CLI plan drops prior angles outside the gate pool: the PR 3974 selection dispatches 7 angles the writer accepts (issue 3977)", async () => {
+  const prior = ["dry", "yagni", ...POOL_ANGLES, "threat-model", "pr-checklist"];
+  const { repoRoot, args, headSha } = await poolBoundRepo("packages/core/src/config/extension-defaults.yaml", prior);
+  try {
+    const result = await runMain(args, { repoRoot });
+    assert.deepEqual(result.mustRerun.map((m) => m.angle).sort(), [...POOL_ANGLES, "pr-checklist", "threat-model"].sort());
+    assert.deepEqual(result.carried, []);
+    const { config } = await loadDevLoopConfigStrict({ repoRoot });
+    const union = await unionMustRerunAngles([], { repo: "o/n", pr: 7, gate: "pre_approval_gate", headSha, tmpRoot: "tmp" }, { repoRoot, config });
+    assert.equal(union.angles.length, 7);
+    assert.deepEqual(await checkProvenanceAngleCoverage({ perAngle: union.angles.map((angle) => ({ angle })) }, "pre_approval_gate", { repoRoot }), { warning: null });
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("CLI plan never carries a clean prior angle outside the gate pool (issue 3977)", async () => {
+  const { repoRoot, args } = await poolBoundRepo("docs/guide.md", ["dry", "docs", "holistic"]);
+  try {
+    const result = await runMain(args, { repoRoot });
+    const names = [...result.carried, ...result.mustRerun].map((entry) => entry.angle);
+    assert.ok(!names.includes("dry"));
+    assert.ok(names.includes("holistic"));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("CLI plan keeps a clean in-pool angle carried in its unit when a re-run angle outside the pool shares it (issue 3977)", async () => {
+  const { repoRoot, args } = await poolBoundRepo("src/a.mjs", ["dry", "docs"], { maxAnglesPerGroup: 2, withBaseRef: false });
+  try {
+    const result = await runMain(args, { repoRoot });
+    assert.ok(!result.mustRerun.some((m) => m.angle === "dry"), JSON.stringify(result));
+    assert.ok(!result.carried.some((c) => c.angle === "dry"));
+    // The carried angle keeps its unit: it is not demoted to a base_unit_rerun.
+    assert.ok(result.carried.some((c) => c.angle === "docs"), JSON.stringify(result));
+    assert.ok(!result.mustRerun.some((m) => m.angle === "docs"), JSON.stringify(result));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
