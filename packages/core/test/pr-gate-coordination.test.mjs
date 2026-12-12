@@ -4769,9 +4769,10 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true });
   assert.deepEqual({ next: refused.nextAction, on: refused.blockedOn, remedy: refused.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined });
   assert.match(refused.reason, /operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
+  assert.match(refused.reason, /allows one more scoped round once; a round after it is refused again, and the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/);
   const named = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftRefusedItems: ["abcdef0123456789", "0123456789abcdef"] });
   assert.match(named.reason, /Open act items: abcdef0123456789, 0123456789abcdef\./);
-  // A blocked verdict is no findings_present verdict, so the act list never changes its routing.
+  // A blocked verdict with no blocker and no operator clear is no act-list verdict, so the act list never changes its routing.
   const blockedVerdict = { ...verdict, verdict: "blocked" };
   const blockedInput = { ...base, draftGate: blockedVerdict, draftGateMarker: blockedVerdict };
   const blocked = evaluatePrGateCoordination({ ...blockedInput, draftOpenActList: open });
@@ -4784,10 +4785,18 @@ test("security floor: a security high past the cap round reports blocked on the 
   const blockedVerdict = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: blockedVerdict, draftGateMarker: blockedVerdict };
   const floor = { kind: "round_cap_reached", reason: "new_act", item: "[high] forged approval (new_act)" };
-  const posted = { ...blockedVerdict, verdict: "findings_present" };
-  const stopped = evaluatePrGateCoordination({ ...base, draftGate: posted, draftGateMarker: posted, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
+  // The poster composes blocked for a round with a security-floor blocker (upsert-checkpoint-verdict.mjs), so that is the posted verdict the stop reads.
+  const stopped = evaluatePrGateCoordination({ ...base, capBrakes: undefined, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
   assert.deepEqual({ next: stopped.nextAction, on: stopped.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
   assert.match(stopped.reason, /forged approval/);
+  assert.match(stopped.reason, /--operator-focus-file <path> with a decision for every open act fingerprint of the latest closed round to loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
+  assert.doesNotMatch(stopped.reason, /round cap \(ADR 0208\)/);
+  const named = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round: 3, cap: 2, items: ["abcdef0123456789 [high] forged approval"] }, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
+  assert.equal(named.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, named.reason);
+  assert.match(named.reason, /Open act fingerprints: abcdef0123456789\./);
+  // A findings_present verdict with the same blocker takes the same exit.
+  const posted = { ...blockedVerdict, verdict: "findings_present" };
+  assert.equal(evaluatePrGateCoordination({ ...base, draftGate: posted, draftGateMarker: posted, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   const cleared = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 1, blockers: [], operatorCleared: true } });
   assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, cleared.reason);
 });
@@ -4859,7 +4868,7 @@ test("a draft cap-round act list with a non-body-only blocker routes to report_b
   const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 1, blockers: [{ kind: "round_cap_reached", item: "[high] x" }] } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
   assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
-  assert.match(result.reason, /names a human decision \(GATE-EXEC-SOFT-CAP\): \[high\] x\./);
+  assert.match(result.reason, /names a human decision \(GATE-EXEC-SOFT-CAP, GATE-EXEC-CAP-BRAKES\): \[high\] x\./);
   assert.ok(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
 });
 
@@ -5283,6 +5292,15 @@ test("3651: a ready PR whose every open pre_approval_gate act item is declined n
   assert.doesNotMatch(declined.agentRemedy.command, /--operator-focus-file/);
   assert.notEqual(evaluatePrGateCoordination({ ...base, unresolvedUndeferredGateThreadCount: 1 }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.notEqual(evaluatePrGateCoordination({ ...base, draftOpenActList: null }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+});
+
+test("security floor on pre_approval_gate: a posted blocked verdict with a security-floor blocker never routes to the fixer or a new gate round", () => {
+  const head = "ab".repeat(20);
+  const blocked = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
+  const floor = { kind: "round_cap_reached", reason: "new_act", item: "[high] forged approval (new_act)" };
+  const result = evaluatePrGateCoordination({ pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: { visible: true, headSha: head, verdict: "clean", contractComplete: true }, preApprovalGate: blocked, preApprovalGateMarker: blocked, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
+  assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
 });
 
 test("3652: a draft PR whose every open act item is deferred names the clean-verdict poster; a clean marker offers mark_ready; open items still route the fixer", () => {

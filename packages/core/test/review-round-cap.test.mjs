@@ -45,5 +45,7 @@ describe("decideCapRound (GATE-EXEC-CAP-BRAKES)", () => {
     const text = describeCapStop({ reason: "round_cap_reached", numbers: { round: 7, cap: 4 } });
     expect(text).toContain("round 7 is past the round ceiling of 6");
     expect(text).not.toContain("Size forecast");
+    expect(text).toContain("allows one more scoped round once; a round after it is refused again");
+    expect(text).toContain("`gates.<draft|preApproval>.maxReviewRounds`");
   });
 });

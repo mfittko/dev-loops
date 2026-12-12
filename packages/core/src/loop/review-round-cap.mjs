@@ -40,7 +40,9 @@ const CAP_STOP_TEXT = {
 export const OPERATOR_FOCUS_COMMANDS = "loop gate-coordination, write-gate-context.mjs, upsert-checkpoint-verdict.mjs and emit-fixer-work-order.mjs";
 
 const CAP_STOP_EXIT ="the operator clears it with an operator focus item whose decision names the act items by fingerprint";
+/** The exact exit rule of a refusal past the ceiling: one focus file clears once, then the config key is the exit (GATE-EXEC-CAP-BRAKES). */
+export const ROUND_CAP_ONCE_RULE = "a focus file that decides each open act fingerprint of the latest closed round allows one more scoped round once; a round after it is refused again, and the operator raises `gates.<draft|preApproval>.maxReviewRounds` (`0` disables the ceiling) or retires the PR route";
 const GROWTH_EXIT = "or approves raising the forecast line under `## Size forecast` of the linked issue to the accepted wholeLogicLoc once for the PR; the brake then stops again only above twice that value";
 
 /** One sentence naming the numbers of an `operator` decision and its exits, for the refusal and the `report_blocked` reason. */
-export const describeCapStop = ({ reason, numbers }) => `${reason}: ${CAP_STOP_TEXT[reason](numbers)}; ${CAP_STOP_EXIT}${reason === "growth_past_forecast" ? `, ${GROWTH_EXIT}` : ""} (GATE-EXEC-CAP-BRAKES)`;
+export const describeCapStop = ({ reason, numbers }) => `${reason}: ${CAP_STOP_TEXT[reason](numbers)}; ${CAP_STOP_EXIT}${reason === "growth_past_forecast" ? `, ${GROWTH_EXIT}` : `; ${ROUND_CAP_ONCE_RULE}`} (GATE-EXEC-CAP-BRAKES)`;

@@ -1,5 +1,5 @@
 import { DISPOSITION, isCopilotRoundCapReached, STATE } from "./copilot-loop-state.mjs";
-import { OPERATOR_FOCUS_COMMANDS, decideCapRound, describeCapStop } from "./review-round-cap.mjs";
+import { OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop } from "./review-round-cap.mjs";
 import { findBlockingTitleMarkers, stripBlockingTitleMarkers } from "./pr-title-markers.mjs";
 import { evaluateUiE2eScoping } from "./ui-e2e-scoping.mjs";
 import { evaluateUiDesignerReviewScoping } from "./ui-designer-review-scoping.mjs";
@@ -1206,8 +1206,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
   const actList = input.draftOpenActList;
   // A carried list (a base-only merge of the cap head A) keeps its findings_present marker at A: findings_present markers never carry across a merge.
   const carriedMarker = normalizeGateComment(input.draftGateMarker);
-  // The poster writes blocked for a scoped round with act items, so an operator-cleared list accepts that verdict too.
-  const actListVerdict = (verdict) => verdict === "findings_present" || (verdict === "blocked" && actList?.operatorCleared === true);
+  // The poster composes blocked for a round with a blocker (a security-floor stop) and for an operator-cleared scoped round, so the list accepts that verdict in both cases.
+  const actListVerdict = (verdict) => verdict === "findings_present"
+    || (verdict === "blocked" && (actList?.operatorCleared === true || (Array.isArray(actList?.blockers) && actList.blockers.length > 0)));
   const markerAtCarriedList = trimmedOrNull(actList?.carriedToHead)?.toLowerCase() === currentHeadSha?.toLowerCase() && carriedMarker.visible && carriedMarker.contractComplete
     && actListVerdict(carriedMarker.verdict) && carriedMarker.headSha !== null && String(actList.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
   // The one head binding of the open act list: a full current head SHA that the list names as its head or its carried head.
@@ -1296,6 +1297,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
   }
 
   const actBlockers = headActList && Array.isArray(actList.blockers) ? actList.blockers : [];
+  const floorStopReason = (gate) => `the current head's act list names a human decision (GATE-EXEC-SOFT-CAP, GATE-EXEC-CAP-BRAKES): ${(actList.blockers ?? []).map((b) => b?.item).join("; ")}. Open act fingerprints: ${(input.capBrakes?.items ?? []).map((i) => String(i).split(" ")[0]).join(", ") || "none recorded"}. The operator clears it by passing --operator-focus-file <path> with a decision for every open act fingerprint of the latest closed round to ${OPERATOR_FOCUS_COMMANDS}. No further ${gate} round runs for it.`;
   // An eligible draft act list wins over a BEHIND-only refresh; a real conflict (CONFLICTING, DIRTY, conflict files) still resolves first.
   const actListWinsOverBehind = mergeStateStatus === "BEHIND" && mergeable !== "CONFLICTING" && conflictFiles.length === 0
     && headActList && !bodyOnlyList && actBlockers.length === 0 && (prDraft || effectiveLifecycleState === STATE.PR_DRAFT);
@@ -1521,8 +1523,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       });
     }
 
-    // GATE-EXEC-CAP-BRAKES: the next draft_gate round is past the scoped final round; the context writer refuses it, so never route to it.
-    // ADR 0332: an all-PR-body act list takes this route at every round up to the cap, so run_draft_gate (refused at the same head) is never offered.
+    // Report blocked, never route to run_draft_gate, for: a round past the ceiling (the context writer refuses it), a security-floor blocker, and an all-PR-body act list (ADR 0332).
     if (((input.draftRoundRefused === true && !bodyOnlyRetire) || actBlockers.length > 0 || bodyOnlyList) && !draftReady) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
       pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
@@ -1536,10 +1537,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
           summary: "Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged draft_gate verdict (ADR 0271, ADR 0332); that verdict is the proof for ready-for-review and the ADR waiver.",
         })) : { blockedOn: BLOCKED_ON.OPERATOR_DECISION }),
         reason: actBlockers.length > 0
-          ? `The PR is still draft at or below the round cap (ADR 0208) and the current head's act list names a human decision (GATE-EXEC-SOFT-CAP): ${actBlockers.map((b) => b?.item).join("; ")}. No further draft_gate round runs for it.`
+          ? `The PR is still draft and ${floorStopReason("draft_gate")}`
           : bodyOnlyList
             ? `The PR is still draft at or below the round cap and every open act item of the current head is a PR-body item (ADR 0271, ADR 0332). Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged draft_gate verdict (upsert-checkpoint-verdict.mjs --converged-json with bodyOnly: true). No further draft_gate round runs for it.`
-          : "The PR is still draft and the next `draft_gate` round is past the two scoped rounds of the round cap (`round_cap_reached`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to " + OPERATOR_FOCUS_COMMANDS + ". One such file allows one more scoped round." + ((input.draftRefusedItems ?? []).length > 0 ? ` Open act items: ${input.draftRefusedItems.join(", ")}.` : ""),
+          : "The PR is still draft and the next `draft_gate` round is past the two scoped rounds of the round cap (`round_cap_reached`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to " + OPERATOR_FOCUS_COMMANDS + ". Rule: " + ROUND_CAP_ONCE_RULE + "." + ((input.draftRefusedItems ?? []).length > 0 ? ` Open act items: ${input.draftRefusedItems.join(", ")}.` : ""),
       });
     }
 
@@ -1584,6 +1585,24 @@ function evaluatePrGateCoordinationCore(input = {}) {
     && preApprovalGate.currentHead && preApprovalGate.contractComplete && !preApprovalGate.currentHeadClean
     && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
     && (preApprovalGate.verdict === "findings_present" || preApprovalGate.verdict === "blocked");
+  // Security floor (GATE-EXEC-CAP-BRAKES): a posted pre_approval_gate round whose act list holds a blocker is the operator's, as on draft_gate.
+  const preApprovalFloorStop = !prDraft && actListHeadBound && Array.isArray(actList?.blockers) && actList.blockers.length > 0
+    && Number.isInteger(actList.openActCount) && actList.openActCount > 0
+    && preApprovalGate.currentHead && preApprovalGate.contractComplete && !preApprovalGate.currentHeadClean
+    && (preApprovalGate.verdict === "findings_present" || preApprovalGate.verdict === "blocked");
+  if (preApprovalFloorStop) {
+    pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+    pushUnique(forbiddenActions, postDraftForbidden);
+    return result({
+      lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
+      loopDisposition: DISPOSITION.BLOCKED,
+      gateBoundary: PR_CHECKPOINT.BLOCKED,
+      nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
+      blockedOn: BLOCKED_ON.OPERATOR_DECISION,
+      reason: `The PR is ready for review and ${floorStopReason("pre_approval_gate")}`,
+    });
+  }
+
   if (preApprovalDeferredClean) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, postDraftForbidden);

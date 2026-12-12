@@ -65,7 +65,7 @@ import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, bui
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
-import { OPERATOR_FOCUS_COMMANDS, decideCapRound, describeCapStop } from "@dev-loops/core/loop/review-round-cap";
+import { OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop } from "@dev-loops/core/loop/review-round-cap";
 import { captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, runGitCommand } from "../lib/git-delta.mjs";
 import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -2072,7 +2072,7 @@ export async function latestActFingerprints(options, { repoRoot }) {
 }
 
 /** The `recovery` of a `round_cap_reached` refusal past the ceiling: the open act fingerprints of the latest closed round and the commands that take the operator focus file. */
-export const roundCapRecovery = (fingerprints) => `stop: report_blocked with blockedOn operator_decision (round_cap_reached); the operator writes a focus file with a decision for each open act fingerprint of the latest closed round (${fingerprints.join(", ") || "none recorded"}) and passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; one such file allows one more scoped round (GATE-EXEC-CAP-BRAKES)`;
+export const roundCapRecovery = (fingerprints) => `stop: report_blocked with blockedOn operator_decision (round_cap_reached); the open act fingerprints of the latest closed round are ${fingerprints.join(", ") || "none recorded"}; the operator passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; ${ROUND_CAP_ONCE_RULE} (GATE-EXEC-CAP-BRAKES)`;
 
 /**
  * The operator clear of the one round past the ceiling (GATE-EXEC-CAP-BRAKES). The latest closed round's act items count as cleared when the direct

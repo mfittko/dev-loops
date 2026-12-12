@@ -454,7 +454,6 @@ export const convergedActItemKey = (item) => `${normalizeSeverity(item?.severity
 // An allowlist: a missing, blank or unknown severity blocks.
 export const isBlockedActItem = (item) => !["medium", "low", "nit", "question"].includes(String(normalizeSeverity(item?.severity)).toLowerCase()) || item?.failOpen === true || isSecurityAngle(item?.angle);
 // A security angle is `security`, a prefixed one (`renderer-security`) and any of them with a `-delta-at-<sha>` suffix.
-// shortcut: no shared security classification exists in core; a pr-gate-coordination one would replace this.
 export function isSecurityAngle(angle) { return /(^|-)security(-|$)/.test(baseAngleName(String(angle ?? ""))); }
 
 /**
