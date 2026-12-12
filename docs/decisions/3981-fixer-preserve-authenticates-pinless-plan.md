@@ -1,4 +1,4 @@
-# 3984. The fixer preserve step authenticates a plan that pins no role template by its context receipt
+# 3981. The fixer preserve step authenticates a plan that pins no role template by its context receipt
 
 ## Status
 

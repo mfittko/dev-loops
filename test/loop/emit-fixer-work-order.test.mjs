@@ -2824,7 +2824,7 @@ test("a reclaiming emission whose lock is replaced before publication refuses an
   });
 });
 
-// Rewrites a pulled plan as a toolchain before ADR 2482 emitted it: no roleTemplate, no templateDigest, no template receipt.
+// Rewrites a pulled plan as a toolchain without slice S1 of ADR 2482 emitted it: no roleTemplate, no templateDigest, no template receipt.
 async function makePreS1(old, root, receiptOver = {}) {
   const plan = JSON.parse(await readFile(old.planPath));
   const { roleTemplate: _pin, ...workOrder } = plan.workOrder;
@@ -2888,7 +2888,8 @@ test("issue 3981: a refused original receipt names the operator recovery, and fo
     assert.equal(body.refusal, "original_receipt_invalid");
     assert.match(body.error, /^fixer emission evidence: original pull receipt failed: template_receipt_missing$/);
     assert.match(body.recovery, /^operator: /);
-    for (const named of [old.executionIdentity, old.planPath, archive]) assert.ok(body.recovery.includes(named), `${named} is named`);
+    for (const named of [old.executionIdentity, old.planPath, archive, path.dirname(archive)]) assert.ok(body.recovery.includes(named), `${named} is named`);
+    assert.match(body.recovery, /create the directory/);
     await mkdir(path.dirname(archive), { recursive: true });
     await rename(old.planPath, archive);
     assert.deepEqual(await readFile(archive), bytes);

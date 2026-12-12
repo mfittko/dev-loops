@@ -13,7 +13,9 @@ const optionalStat = (file) => lstat(file).catch((error) => { if (error.code ===
 const systemPath = (file) => process.platform === "darwin" ? file.replace(/^\/(var|tmp)(?=\/|$)/, "/private/$1") : file;
 
 // The renderer always ends the prompt with the complete Work order JSON block.
-export const promptEndsWithWorkOrder = (prompt, order) => {
+const originalPlanArchivePath = (dir, executionIdentity) => path.join(dir, executionIdentity, "original-fixer-emit-plan.json");
+
+export const promptEndsWithWorkOrder =(prompt, order) => {
   const suffix = Buffer.from(`## Work order\n\n\`\`\`json\n${JSON.stringify(order, null, 2)}\n\`\`\`\n`);
   return prompt.subarray(-suffix.length).equals(suffix);
 };
@@ -33,10 +35,10 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
   if (!receiptBytes && !requireReceipt) return order;
   const pulled = await verifyPullReceipt({ receiptTmpRoot, role: "fixer", workOrderRef, workOrderDigest: digest, executionIdentity, requireTemplate });
   if (!pulled.ok) {
-    const archive = path.join(path.dirname(canonical), executionIdentity, "original-fixer-emit-plan.json");
+    const archive = originalPlanArchivePath(path.dirname(canonical), executionIdentity);
     throw Object.assign(new Error(`fixer emission evidence: original pull receipt failed: ${pulled.reason}`), {
       refusal: "original_receipt_invalid",
-      recovery: `operator: confirm that fixer execution ${executionIdentity} no longer runs, move ${canonical} to ${archive} and re-run the emit command`,
+      recovery: `operator: confirm that fixer execution ${executionIdentity} no longer runs, create the directory ${path.dirname(archive)}, move ${canonical} to ${archive} and re-run the emit command`,
     });
   }
   const subject = pulled.receipt.subject;
@@ -161,7 +163,7 @@ export async function beginFixerEmission(dir, { executionIdentity, reclaimStaleL
         return bytes;
       } });
       for (const file of [report, executionIndexPath(emissionTmpRoot, plan.executionIdentity), ...plan.workOrder.requiredReads.map((entry) => entry.path)]) await read(file);
-      await this.write(path.join(dir, plan.executionIdentity, "original-fixer-emit-plan.json"), bytes);
+      await this.write(originalPlanArchivePath(dir, plan.executionIdentity), bytes);
     },
     async write(file, bytes) {
       await directory(path.dirname(file));
