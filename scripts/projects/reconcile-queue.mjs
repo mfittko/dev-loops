@@ -130,6 +130,12 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
     // explicit `dev-loops queue reconcile` run passes no doneColumn, so Done
     // items ARE gathered, but nothing moves out of Done.
     if (doneColumn != null && item.status === doneColumn) return false;
+    // A no-Status card parks only when its url names this repo: the move path
+    // refuses any other card, so it would report a permanent re-read error.
+    if (item.status == null) {
+      const itemRepo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//iu.exec(item.url ?? "")?.[1];
+      if (!itemRepo || itemRepo.toLowerCase() !== String(repo).toLowerCase()) return false;
+    }
     return true;
   });
 

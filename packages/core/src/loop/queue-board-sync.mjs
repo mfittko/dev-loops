@@ -173,7 +173,8 @@ export function planReconcile(items = [], factsByItemId = new Map(), columnNames
       logical = LOGICAL_COLUMN.DONE;
     }
     // Every card carries a Status: an open card with none parks in `parkColumn`.
-    if (logical == null && item.status == null) {
+    // A card with no facts (a draft issue, another repo) is left alone: the move path cannot resolve it.
+    if (logical == null && item.status == null && facts) {
       moves.push({ itemId: item.itemId, number, from: null, to: parkColumn });
       continue;
     }

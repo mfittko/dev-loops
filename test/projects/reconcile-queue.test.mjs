@@ -524,6 +524,16 @@ describe("reconcile-queue main (#1069)", () => {
       assert.equal(facts.gap, undefined);
     });
 
+    it("a no-Status card of this repo gets facts; a draft-issue card and another repo's card get none", async () => {
+      const card = (itemId, issueNumber, url) => ({ itemId, issueNumber, prNumber: null, status: null, contentState: "OPEN", url });
+      const facts = await gatherLiveFacts([
+        card("I_1", 1, "https://github.com/o/r/issues/1"),
+        card("D_1", null, null),
+        card("I_9", 9, "https://github.com/Other/Repo/issues/9"),
+      ], "o/r", { env: {}, runChild: async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { i1: batchTimeline([]) } } }), stderr: "" }) });
+      assert.deepEqual([...facts.keys()], ["I_1"]);
+    });
+
     it("an In Progress PR item from another repository stays in In Progress", async () => {
       const cwd = tmp();
       const other = { ...prItem(9), url: "https://github.com/Other/Repo/pull/9" };
