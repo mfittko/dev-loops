@@ -610,7 +610,9 @@ async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env, ru
   const deadline = Date.now() + BOARD_MOVE_TIMEOUT_MS;
   const boundedRunChild = (command, args, childEnv, stdinText, opts) => {
     if (Date.now() >= deadline) throw new Error(`board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms passed`);
-    return runChild(command, args, childEnv, stdinText, { ...opts, timeoutMs: Math.max(1, deadline - Date.now()) });
+    // The gh backoff sleeps 30 s before a retry: refuse a wait that would end at the deadline so no retry starts after it.
+    const sleep = (ms) => (Date.now() + ms >= deadline ? Promise.reject(new Error(`board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms passed`)) : new Promise((resolve) => setTimeout(resolve, ms)));
+    return runChild(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
   };
   const results = [];
   for (const target of closingIssues.length > 0 ? closingIssues : [pr]) {

@@ -5579,7 +5579,7 @@ async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn 
     const adapter = createPiAdapter({ cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined, ...env }) } });
     const board0 = boardRunChild({ board, log, failOn, repo: "mfittko/dev-loops" });
     // `overrideAdd` replaces the answer of the add mutation: a never-settling promise or a canned child result.
-    const runChild = overrideAdd === null ? board0 : (command, args) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd() : board0(command, args));
+    const runChild = overrideAdd === null ? board0 : (command, args, childEnv, stdinText, opts) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd(opts) : board0(command, args));
     await runCli(argv, { stdout, stderr, adapter, runChild });
     return { code: process.exitCode ?? 0, parsed: JSON.parse(stdout.get()), stderr: stderr.get(), emittedAt, log, board };
   } finally {
@@ -5709,6 +5709,18 @@ test("3380: a board claim whose first call answers just before the budget starts
     } finally {
       Date.now = realNow;
     }
+  });
+});
+
+test("3380: the board claim passes a backoff sleep that rejects once the wait would end at the deadline", async () => {
+  await withBoardRepo(async (tempDir) => {
+    let sleepOutcome = null;
+    const overrideAdd = async (opts) => {
+      sleepOutcome = await opts.sleep(30000).then(() => "resolved", (error) => error.message);
+      return { code: 0, stdout: "{}", stderr: "" };
+    };
+    await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
+    assert.match(sleepOutcome, /deadline/);
   });
 });
 
