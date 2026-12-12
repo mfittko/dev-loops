@@ -13,6 +13,7 @@ import {
 } from "../../scripts/github/comment-issue.mjs";
 import { detectGrillProvenance, detectSpecChangedSinceGrill } from "@dev-loops/core/loop/refinement-grill-state";
 import { captureStream, makeGhStub, writeGhStub } from "../_helpers.mjs";
+import { boardRunChild } from "../projects/_fixtures.mjs";
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
 
@@ -192,6 +193,100 @@ test("runCli: --jq extracts the comment URL", async () => {
   const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "x", "--jq", ".commentUrl"], { run, stdout });
   assert.equal(code, 0);
   assert.equal(stdout.get().trim(), COMMENT_URL);
+});
+
+// Issue 3380 slice queue: a grill results comment moves a grill-clean prio:0 / prio:1 issue to Next Up.
+const GRILL_CLEAN_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n";
+const GRILL_CLEAN_RESULTS = `${GRILL_HEADING}\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected`;
+
+async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null }) {
+  const dir = await mkdtemp(join(tmpdir(), "comment-issue-board-"));
+  try {
+    if (withBoard) await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
+    const calls = [];
+    const reordered = [];
+    const inner = boardRunChild({ board, failOn, repo: "o/n" });
+    const run = async (cmd, args, env) => {
+      calls.push(args);
+      const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+      if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr, labels }), stderr: "" };
+      if (query.includes("lastEditedAt")) {
+        const comments = clean ? [{ body: GRILL_CLEAN_RESULTS, createdAt: "2026-12-01T00:00:00Z" }] : [];
+        return { code: 0, stdout: JSON.stringify({ body: GRILL_CLEAN_BODY, lastEditedAt: null, comments: { nodes: comments } }), stderr: "" };
+      }
+      if (query.includes("updateProjectV2ItemPosition")) {
+        reordered.push(args);
+        return { code: 0, stdout: JSON.stringify({ data: { updateProjectV2ItemPosition: { clientMutationId: null } } }), stderr: "" };
+      }
+      return inner(cmd, args, env);
+    };
+    const stdout = captureStream();
+    const stderr = captureStream();
+    const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", GRILL_CLEAN_RESULTS], { run, cwd: dir, stdout, stderr });
+    return { code, stdout: stdout.get(), stderr: stderr.get(), board, calls, reordered };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("runCli: a grill-clean prio:1 issue with no card is added to Next Up and not reordered", async () => {
+  const r = await postGrillResults({ labels: ["prio:1"] });
+  assert.equal(r.code, 0);
+  assert.equal(r.board.get(7), "Next Up");
+  assert.equal(r.reordered.length, 0);
+  assert.equal(r.stderr, "");
+});
+
+test("runCli: a grill-clean prio:0 issue moves from Backlog to Next Up and to the top", async () => {
+  const r = await postGrillResults({ labels: ["prio:0", "bug"], board: new Map([[7, "Backlog"]]) });
+  assert.equal(r.board.get(7), "Next Up");
+  assert.equal(r.reordered.length, 1);
+});
+
+test("runCli: a prio:0 card already in Next Up goes to the top", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Next Up"]]) });
+  assert.equal(r.board.get(7), "Next Up");
+  assert.equal(r.reordered.length, 1);
+});
+
+for (const column of ["In Progress", "Done", "On hold"]) {
+  test(`runCli: a grill-clean prio:0 card in ${column} does not move`, async () => {
+    const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, column]]) });
+    assert.equal(r.board.get(7), column);
+    assert.equal(r.reordered.length, 0);
+    assert.equal(r.stderr, "");
+  });
+}
+
+for (const [name, opts] of [
+  ["prio:2", { labels: ["prio:2"] }],
+  ["no priority", { labels: ["bug"] }],
+  ["a state other than grill_clean", { labels: ["prio:0"], clean: false }],
+  ["a PR number", { labels: ["prio:0"], pr: true }],
+]) {
+  test(`runCli: ${name} makes no board call`, async () => {
+    const r = await postGrillResults(opts);
+    assert.equal(r.code, 0);
+    assert.equal(r.board.size, 0);
+    assert.equal(r.reordered.length, 0);
+    assert.equal(r.calls.some((args) => args.some((arg) => arg.includes("projectsV2(") || arg.includes("addProjectV2ItemById"))), false);
+  });
+}
+
+test("runCli: a board failure writes one stderr line and the post still exits 0 with its output", async () => {
+  const r = await postGrillResults({ labels: ["prio:1"], failOn: "addProjectV2ItemById" });
+  assert.equal(r.code, 0);
+  assert.equal(JSON.parse(r.stdout).commentUrl, COMMENT_URL);
+  assert.equal(r.stderr.trim().split("\n").length, 1);
+  assert.match(r.stderr, /board: grill-clean promotion failed: .*simulated board failure/);
+});
+
+test("runCli: a repo with no board configured makes only the comment call", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], withBoard: false });
+  assert.equal(r.code, 0);
+  assert.equal(r.calls.length, 1);
+  assert.equal(r.stderr, "");
 });
 
 test("runCli: invalid --jq filter fails closed with exit 2 BEFORE posting (no mutation)", async () => {
