@@ -461,7 +461,7 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "visual-grill-capture": "Drive a headless browser to a described screen and capture it for loop-grill",
     "audit-session": "Audit Pi or Claude Code session transcripts to measure token efficiency and context snowballing",
     "pre-pr-review": "Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only",
-    "spec-lint": "Lint an issue body offline against required-rules.json and docs/decisions",
+    "spec-lint": "Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions",
     "implementation-brief": "Print the canonical review expectations of a spec body, offline and read-only",
     "validation-record": "Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)",
   },
