@@ -1262,8 +1262,7 @@
           "type": "object",
           "properties": {
             "sizeTiers": {
-              "description": "Opt-in ordered size tiers (strictly ascending maxWholeLogicLoc) that pack more angles per review unit for small changes on draft_gate and pre_approval_gate. Absent keeps existing grouping. Rejected together with mode: per-angle.",
-              "minItems": 1,
+              "description": "Ordered size tiers (strictly ascending maxWholeLogicLoc) that pack more angles per review unit on draft_gate and pre_approval_gate. The shipped defaults set one tier; an empty list keeps existing grouping at the default bound. mode: per-angle keeps one unit per angle.",
               "type": "array",
               "items": {
                 "type": "object",

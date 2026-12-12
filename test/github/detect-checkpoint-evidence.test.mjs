@@ -4433,7 +4433,7 @@ async function writeLedger(tempDir, gate) {
     distinctReviewers: 3,
     perAngle: [
       { angle: mandatory, reviewer: "review-a" },
-      { angle: gate === "draft_gate" ? "scope" : "dry", reviewer: "review-b" },
+      { angle: gate === "draft_gate" ? "scope" : "kiss", reviewer: "review-b" },
       { angle: "holistic", reviewer: "review-c" },
     ],
   };
@@ -4858,7 +4858,7 @@ test("buildFanoutEnforcement keeps the 2-reviewer floor when the context records
   const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-tier5-off-"));
   try {
-    await writeFile(path.join(dir, ".devloops"), ["version: 1", "gates:", "  requireFanoutEvidence: true", "  requireFanoutProvenance: true", "  preApproval:", "    angles:", "      - a", "      - b", "      - name: pr-checklist", "        mandatory: true", "      - name: holistic", "        enabled: false", ""].join("\n"), "utf8");
+    await writeFile(path.join(dir, ".devloops"), ["version: 1", "gates:", "  requireFanoutEvidence: true", "  requireFanoutProvenance: true", "  preApproval:", "    angles:", "      - a", "      - b", "      - name: pr-checklist", "        mandatory: true", "      - name: holistic", "        enabled: false", "  fanout:", "    sizeTiers: []", ""].join("\n"), "utf8");
     const { config } = await loadDevLoopConfig({ repoRoot: dir });
     const headSha = "f".repeat(40);
     const dispatchUnits = [{ name: "tier", group: "tier", angles: ["a", "b", "pr-checklist"] }];
@@ -4898,7 +4898,8 @@ test("buildFanoutEnforcement keeps the 2-reviewer floor when only the PR head co
     g("config", "user.name", "t");
     g("config", "commit.gpgsign", "false");
     const base = ["version: 1", "gates:", "  requireFanoutEvidence: true", "  requireFanoutProvenance: true", "  preApproval:", "    angles:", "      - a", "      - b", "      - name: pr-checklist", "        mandatory: true", "      - name: holistic", "        enabled: false", ""];
-    await writeFile(path.join(dir, ".devloops"), base.join("\n"), "utf8");
+    // The base opts out of the shipped tier, so the head is the only layer that sets one.
+    await writeFile(path.join(dir, ".devloops"), [...base.slice(0, -1), "  fanout:", "    sizeTiers: []", ""].join("\n"), "utf8");
     g("add", "-A");
     g("commit", "-qm", "base");
     const { config } = await loadDevLoopConfig({ repoRoot: dir });

@@ -29,7 +29,7 @@ import { parseArgs } from "node:util";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
 import { readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 
-import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveCapFixMaxLines, resolveGateConfig, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveGateDispatchMode, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
+import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveCapFixMaxLines, resolveGateConfig, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
@@ -2479,15 +2479,11 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
   // exceeds single-wave capacity) keeps the multi-wave plan unchanged.
   const perAngleMode = config?.gates?.fanout?.mode === "per-angle";
   let unitBound = resolveReviewerUnitBound(requestedUnitBound);
-  // ADR 0278 size tier: an eligible small round packs whole base units, per
+  // ADR 0278 size tier: an eligible round packs whole base units, per
   // resolved model, into units of at most the tier's bound. This replaces the
   // single-wave packing below; verification re-derives the unpacked base units.
   // An applied tier still packs under `sequential: true`; only the wave scheduler serializes the units.
-  // A classifiable round that light mode would run inline reaches fan-out only through an inline escalation, so it is treated as escalated and keeps existing grouping. An unclassifiable file forces full fan-out without escalation, so that round records unclassifiable_diff instead.
-  const classifyRules = resolveClassifyRules(config);
-  const unclassifiable = Array.isArray(changedFiles) && changedFiles.some((f) => classifyFile(f, classifyRules) === "unknown");
-  const escalated = !unclassifiable && Array.isArray(changedFiles) && changedFiles.length > 0 && resolveGateDispatchMode(config, configGate, { changedFiles, sizeOutcome, hasFullLabel: fullLabel }).mode === "inline";
-  let tierDecision = resolveFanoutSizeTier(config, singleWave ? configGate : "review", { sizeOutcome, changedFiles, hasFullLabel: fullLabel, escalated });
+  let tierDecision = resolveFanoutSizeTier(config, singleWave ? configGate : "review", { sizeOutcome, changedFiles, hasFullLabel: fullLabel });
   // A same-head rebuild without size evidence reuses the recorded applied tier, so the membership wave 1 dispatched on stays round-stable; any other reason re-derives.
   let reusedTier = false;
   if (tierDecision.reason === "size_outcome_unavailable" || tierDecision.reason === "changed_files_unavailable") {
@@ -2595,7 +2591,7 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
   const wavePlan = scheduleFanoutWaves(groups, effectiveConcurrency);
   const pendingGroups = preflight.pendingGroups;
   const pendingWavePlan = scheduleFanoutWaves(pendingGroups, effectiveConcurrency);
-  // The plan's size-tier record (AC4): only present when sizeTiers is configured, so a repo without the key keeps today's artifact shape.
+  // The plan's size-tier record (AC4): present whenever the loaded config carries a sizeTiers list.
   const wholeLogicLoc = Number.isFinite(sizeOutcome?.wholeLogicLoc) ? sizeOutcome.wholeLogicLoc : (reusedTier && Number.isFinite(priorSizeTier?.wholeLogicLoc) ? priorSizeTier.wholeLogicLoc : null);
   const sizeTier = Array.isArray(config?.gates?.fanout?.sizeTiers)
     ? { wholeLogicLoc, tier: tierPacked ? tierDecision.tier : null, angleCount: groups.reduce((n, g) => n + g.angles.length, 0), unitCount: expandDispatchUnits(groups, dispatchGroupNames, unitBound).length, reasons: sizeTierReasons }
@@ -3224,7 +3220,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // --head-sha is abbreviated). The bare retire command goes out only when every named sentinel has a finished artifact; otherwise
   // the coordinator, which runs a recovery that names no `operator`, is told to wait and the retire command waits behind `operator:`.
   // When no single full head resolves, the recovery is an explicit stop route.
-  const liveRoundRecovery = async (names) => {
+  const liveRoundRecovery = async (names, why = "was in flight when the briefing prefix changed") => {
     const heads = new Set(names.map((n) => n.slice(0, -".json".length).split("-").at(-1)));
     const given = String(options.headSha).trim().toLowerCase();
     const head = heads.size === 1 ? [...heads][0] : heads.size === 0 && FULL_HEAD_SHA_RE.test(given) ? given : null;
@@ -3233,7 +3229,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const retire = { gate: options.gate, headSha: head, tmpRoot: scanRoot, findingsDir: existsSync(findingsDir) ? findingsDir : null, repo: options.repo, pr: options.pr };
     const unfinished = names.length === 0 ? names : await findUnfinishedSentinels({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, names }).catch(() => names);
     return names.length > 0 && unfinished.length === 0
-      ? buildRetireCommand({ ...retire, reason: `the ${options.gate} round at ${head} was in flight when the briefing prefix changed` })
+      ? buildRetireCommand({ ...retire, reason: `the ${options.gate} round at ${head} ${why}` })
       : buildLiveRoundRecovery(retire);
   };
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true };
@@ -3284,6 +3280,26 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   if (retiredRound && typeof options.replanFanout === "function") {
     const fanoutDispatch = await options.replanFanout();
     options = { ...options, fanoutDispatch };
+  }
+  // A round dispatched under the old grouping records no applied `fanout.sizeTier.tier`. A rebuild at the same head that now packs a tier would name different units than its live reviewers, so it refuses until the round retires. A recorded context that cannot be read (any error but ENOENT) refuses the same way while sentinels are live.
+  if (options.fanoutDispatch?.sizeTier?.tier) {
+    let priorFanout = null;
+    let contextReadError = null;
+    try {
+      priorFanout = (await readGateContext(options, { repoRoot }))?.fanout ?? null;
+    } catch (err) {
+      contextReadError = err;
+    }
+    if (contextReadError !== null || (priorFanout && !priorFanout.sizeTier?.tier)) {
+      const { names: oldRoundSentinels, scanError } = await scanLiveSentinels();
+      if (scanError !== null || oldRoundSentinels.length > 0) {
+        const cause = contextReadError !== null
+          ? { why: "has a recorded context that cannot be read", text: `the recorded context could not be read (${contextReadError.code ?? contextReadError.message}), so the round's grouping is unknown and a mixed plan could split it across two memberships` }
+          : { why: "was dispatched under the old grouping before the size tier applied", text: "the recorded round was dispatched under the old grouping, and a mixed plan would split it across two memberships" };
+        const recovery = await liveRoundRecovery(oldRoundSentinels, cause.why);
+        throw Object.assign(new Error(`Refusing to rebuild the ${options.gate} dispatch plan at head ${options.headSha} under a size tier: ${cause.text}. Retire the round before rebuilding: ${recovery}`), { recovery });
+      }
+    }
   }
 
   // Request plan: angles partition by concrete resolved model via

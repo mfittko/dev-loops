@@ -113,7 +113,7 @@ this graph, not by this reviewer-loop machine itself.
 review-complete, approval-ready, merge-ready, or ready for final handoff uses
 review angles resolved from config (`resolveGateAngles(config, "preApproval")`
 from `@dev-loops/core/config`). Default config ships the `gates.preApproval.angles` set in
-`packages/core/src/config/extension-defaults.yaml`, starting with `dry`, `kiss`, `yagni`.
+`packages/core/src/config/extension-defaults.yaml`, starting with `kiss`, `srp`, `soc`.
 These are workflow lenses that reviewer runs must cover for the change; they do
 not replace the review-angle taxonomy (`correctness`, `tests`,
 `maintainability`, `security`, `scope`). The config-resolved lens

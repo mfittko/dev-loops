@@ -440,7 +440,7 @@ const FanoutSizeTier = z.strictObject({
 });
 
 const FanoutConfig = z.strictObject({
-  sizeTiers: z.array(FanoutSizeTier).min(1).optional().describe("Opt-in ordered size tiers (strictly ascending maxWholeLogicLoc) that pack more angles per review unit for small changes on draft_gate and pre_approval_gate. Absent keeps existing grouping. Rejected together with mode: per-angle."),
+  sizeTiers: z.array(FanoutSizeTier).optional().describe("Ordered size tiers (strictly ascending maxWholeLogicLoc) that pack more angles per review unit on draft_gate and pre_approval_gate. The shipped defaults set one tier; an empty list keeps existing grouping at the default bound. mode: per-angle keeps one unit per angle."),
   mode: z.enum(["grouped", "per-angle"]).default("grouped").describe("Angle dispatch mode: grouped batches related angles onto one reviewer each (default); per-angle bypasses the configured-groups table and emits one singleton unit per angle (the original full-scrutiny shape). per-angle is equivalent to maxAnglesPerGroup: 1 in dispatch unit size ONLY when no configured multi-angle group matches a resolved angle; otherwise per-angle bypasses configured groups while maxAnglesPerGroup: 1 honors them (matched first, never split)."),
   groups: z.array(FanoutGroup).optional().describe("Static named angle groups consulted in grouped mode. An angle absent from every group joins the auto-chunked leftover pool (chunked into units of ≤maxAnglesPerGroup)."),
   maxAnglesPerGroup: z.number().int().min(1).default(5).describe("Max angles per auto-chunked dispatch unit for leftover ungrouped angles (default 5, min 1). Configured groups are matched first and never split by this knob; mode: per-angle bypasses the table entirely (one singleton per angle)."),
@@ -516,17 +516,14 @@ function rejectInvalidFanoutGroupNames(val, ctx) {
 }
 
 /**
- * Reject `gates.fanout.sizeTiers` with `mode: per-angle` (per-angle bypasses
- * grouping, so a tier cannot apply) and tiers whose `maxWholeLogicLoc` is not
- * strictly ascending (first-match selection needs a deterministic order).
- * @param {{ mode?: string, sizeTiers?: Array<{ maxWholeLogicLoc: number }> }} val
+ * Reject tiers whose `maxWholeLogicLoc` is not strictly ascending (first-match
+ * selection needs a deterministic order). `mode: per-angle` with a tier is
+ * valid: the resolver keeps one unit per angle (`per_angle_mode`).
+ * @param {{ sizeTiers?: Array<{ maxWholeLogicLoc: number }> }} val
  * @param {import("zod").RefinementCtx} ctx
  */
 function rejectInvalidFanoutSizeTiers(val, ctx) {
   if (!Array.isArray(val.sizeTiers)) return;
-  if (val.mode === "per-angle") {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sizeTiers"], message: "gates.fanout.sizeTiers cannot be combined with mode: per-angle (per-angle bypasses grouping)" });
-  }
   val.sizeTiers.forEach((tier, index) => {
     if (index > 0 && !(tier.maxWholeLogicLoc > val.sizeTiers[index - 1].maxWholeLogicLoc)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sizeTiers", index, "maxWholeLogicLoc"], message: "gates.fanout.sizeTiers maxWholeLogicLoc must be strictly ascending" });
@@ -2860,18 +2857,18 @@ export function resolveMaxAnglesPerGroup(config) {
 /**
  * Pure eligibility helper for `gates.fanout.sizeTiers` (ADR 0278): does this
  * round use a size tier? Checks run in precedence order and the first failure
- * names the reason, which keeps existing grouping: unconfigured key, per-angle
- * mode, a gate other than draft/preApproval, `gate:full` label, light-mode
- * escalation, size evidence that is missing, non-`pass` or not T1-clean,
- * unreadable changed files, a risk-path or config-source touch, an unclassifiable file, a wLoC above the
- * last tier, then the selected tier's optional `maxFiles`. Reuses the
- * proportionality predicates; adds none.
+ * names the reason, which keeps existing grouping: an empty or absent list,
+ * per-angle mode, a gate other than draft/preApproval, `gate:full` label, size
+ * evidence that is missing, unreadable changed files, a wLoC above the last
+ * tier, then the selected tier's optional `maxFiles`. A round that passes all
+ * of them uses the first tier at or above its wLoC, whatever its risk-path,
+ * config-source, size-outcome, T1 or light-mode escalation facts.
  * @param {DevLoopConfig|null} config
  * @param {"draft"|"preApproval"|"review"|string} gate
- * @param {{ sizeOutcome?: object|null, changedFiles?: string[], hasFullLabel?: boolean, escalated?: boolean }} [facts]
+ * @param {{ sizeOutcome?: object|null, changedFiles?: string[], hasFullLabel?: boolean }} [facts]
  * @returns {{ tier: { maxWholeLogicLoc: number, maxAnglesPerUnit: number, maxFiles?: number }|null, reason: string }}
  */
-export function resolveFanoutSizeTier(config, gate, { sizeOutcome, changedFiles, hasFullLabel = false, escalated = false } = {}) {
+export function resolveFanoutSizeTier(config, gate, { sizeOutcome, changedFiles, hasFullLabel = false } = {}) {
   const fanout = config?.gates?.fanout;
   const tiers = fanout?.sizeTiers;
   const none = (reason) => ({ tier: null, reason });
@@ -2879,16 +2876,9 @@ export function resolveFanoutSizeTier(config, gate, { sizeOutcome, changedFiles,
   if (fanout.mode === "per-angle") return none("per_angle_mode");
   if (gate !== "draft" && gate !== "preApproval") return none("gate_not_tiered");
   if (hasFullLabel) return none("gate_full_label");
-  if (escalated) return none("escalated");
   const loc = sizeOutcome?.wholeLogicLoc;
   if (sizeOutcome == null || typeof sizeOutcome !== "object" || typeof loc !== "number" || !Number.isFinite(loc) || loc < 0) return none("size_outcome_unavailable");
-  if (sizeOutcome.outcome !== "pass") return none("size_outcome_not_pass");
-  if (!isSizeOutcomeT1Clean(sizeOutcome)) return none("size_outcome_t1");
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return none("changed_files_unavailable");
-  if (touchesRiskPath(changedFiles, config?.localImplementation?.lightMode?.riskPaths)) return none("risk_path_touch");
-  if (touchesConfigSource(changedFiles)) return none("config_source_touch");
-  const rules = resolveClassifyRules(config);
-  if (changedFiles.some((f) => classifyFile(f, rules) === "unknown")) return none("unclassifiable_diff");
   const tier = tiers.find((t) => loc <= t.maxWholeLogicLoc);
   if (!tier) return none("above_size_tiers");
   if (typeof tier.maxFiles === "number" && countLightModeFiles(config, changedFiles) > tier.maxFiles) return none("over_tier_max_files");

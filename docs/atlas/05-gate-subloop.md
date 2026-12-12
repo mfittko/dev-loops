@@ -120,14 +120,14 @@ xychart-beta
 
 Type: `xychart-beta`
 
-How many reviewer angles each shipped gate catalog declares, and how many named fan-out groups exist. The draft catalog declares more angles than the pre-approval catalog. The pre-approval catalog holds the design-principle angles (`dry`, `kiss`, `yagni`, `srp` and the SOLID set). These are declared counts; one round reviews only the angles its config resolves. Counts were produced by `awk '/^  [a-zA-Z]+:$/{sec=$1} /^ +- name:/{c[sec]++} END{for(s in c) print s, c[s]}' packages/core/src/config/extension-defaults.yaml`. Derived from `packages/core/src/config/extension-defaults.yaml`.
+How many reviewer angles each shipped gate catalog declares, and how many named fan-out groups exist. The draft catalog declares more angles than the pre-approval catalog. The pre-approval catalog holds the design-principle angles (`kiss`, `srp` and the SOLID set). `dry` and `yagni` sit in the draft catalog. These are declared counts; one round reviews only the angles its config resolves. Counts were produced by `awk '/^  [a-zA-Z]+:$/{sec=$1} /^ +- name:/{c[sec]++} END{for(s in c) print s, c[s]}' packages/core/src/config/extension-defaults.yaml`. Derived from `packages/core/src/config/extension-defaults.yaml`.
 
 ```mermaid
 xychart-beta
   title "Entries per catalog in extension-defaults.yaml"
   x-axis ["draft angles", "preApproval angles", "fanout groups", "spike angles"]
   y-axis "Count" 0 --> 25
-  bar [22, 16, 7, 2]
+  bar [24, 14, 7, 2]
 ```
 
 <a id="d65"></a>
