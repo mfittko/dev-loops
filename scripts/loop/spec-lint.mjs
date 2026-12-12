@@ -30,13 +30,12 @@ import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../doc
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { fetchIssueBody } from "./detect-issue-refinement-artifact.mjs";
 
-const USAGE = `Usage: dev-loops loop spec-lint (--body-file <path> | --issue <number> [--repo <owner/name>]) [--repo-root <path>]
+const USAGE = `Usage: dev-loops loop spec-lint (--body-file <path> | --issue <number>) [--repo-root <path>]
 
 Lint an issue body against skills/docs/required-rules.json and docs/decisions; a broken .devloops fails the lint.
 
   --body-file <path>   File that holds the issue body
-  --repo <owner/name>  With --issue: the repository whose issue body is fetched (the lint then reads GitHub once); defaults to the origin remote of --repo-root
-  --issue <number>     Fetch that issue's body instead of --body-file; the issue's own ADR (number padded to four digits) is not reported as unknown_adr
+  --issue <number>     Fetch that issue's body from the origin remote of --repo-root instead of --body-file (the lint then reads GitHub once); the issue's own ADR (number padded to four digits) is not reported as unknown_adr
   --repo-root <path>   Repository root to lint against (default: cwd)
 
 Output (stdout, JSON):
@@ -407,7 +406,7 @@ export function parseSpecLintArgs(argv) {
   try {
     ({ values } = parseArgs({
       args: [...argv],
-      options: { help: { type: "boolean", short: "h" }, "body-file": { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, "repo-root": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
+      options: { help: { type: "boolean", short: "h" }, "body-file": { type: "string" }, issue: { type: "string" }, "repo-root": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
       strict: true,
     }));
   } catch (error) {
@@ -415,11 +414,11 @@ export function parseSpecLintArgs(argv) {
   }
   if (values.help) return { help: true };
   const fromIssue = values.issue !== undefined;
-  if (fromIssue === (values["body-file"] !== undefined) || values["body-file"] === "" || (values.repo !== undefined && !fromIssue)) {
-    throw Object.assign(new Error("Provide exactly one of --body-file <path> or --issue <number> [--repo <owner/name>]"), { usage: USAGE, exitCode: 1 });
+  if (fromIssue === (values["body-file"] !== undefined) || values["body-file"] === "") {
+    throw Object.assign(new Error("Provide exactly one of --body-file <path> or --issue <number>"), { usage: USAGE, exitCode: 1 });
   }
   if (fromIssue && !/^[1-9]\d*$/.test(values.issue)) throw Object.assign(new Error(`Invalid --issue ${values.issue}`), { usage: USAGE, exitCode: 1 });
-  return { help: false, bodyFile: values["body-file"], repo: values.repo, issue: fromIssue ? Number(values.issue) : undefined, repoRoot: values["repo-root"] ?? process.cwd(), jq: values.jq, silent: values.silent, fields: values.fields };
+  return { help: false, bodyFile: values["body-file"], issue: fromIssue ? Number(values.issue) : undefined, repoRoot: values["repo-root"] ?? process.cwd(), jq: values.jq, silent: values.silent, fields: values.fields };
 }
 
 export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, fetchBody = fetchIssueBody, detectRepo = detectRepoSlug } = {}) {
@@ -434,8 +433,8 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     if (options.issue === undefined) {
       body = await readFile(options.bodyFile, "utf8");
     } else {
-      const repoError = "--repo must be owner/name (or run with --repo-root inside a GitHub checkout)";
-      const repoInput = options.repo ?? detectRepo(repoRoot);
+      const repoError = "--issue needs a GitHub checkout: no owner/name repository detected from --repo-root";
+      const repoInput = detectRepo(repoRoot);
       if (!repoInput) throw Object.assign(new Error(repoError), { usage: USAGE, exitCode: 1 });
       let repo;
       try {
