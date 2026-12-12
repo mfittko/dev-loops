@@ -604,19 +604,19 @@ function defaultPostMergeActions({ mainCheckout, pr, env }) {
 // missed move is repaired by the next startup self-heal or `queue reconcile`, which read the merged state
 // from GitHub, so no record of it is kept. The step has one 60 s deadline: each gh call is killed at
 // the time left, and no call starts after the deadline, so a hung Projects call cannot keep the CLI
-// alive. A backoff retry runs with the time that was left when its first attempt started, so the step
-// can end up to about 30 s after its 60 s deadline (accepted residual, operator decision, 2026-12-12).
-// Second accepted residual: a gh call that waits for a gh-throttle slot can start after the deadline;
-// it then runs for at most the time that was left when it was called.
+// alive. A backoff retry is refused, because its wait plus its timeout would end at or after the deadline.
+// Accepted residual (operator decision, 2026-12-12): a gh call that waits for a gh-throttle slot can
+// start after the deadline; it then runs for at most the time that was left when it was called.
 const BOARD_MOVE_TIMEOUT_MS = 60_000;
 async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env, runChild }) {
   const done = loadStateColumnMap(mainCheckout).columnNames[LOGICAL_COLUMN.DONE];
   const deadline = Date.now() + BOARD_MOVE_TIMEOUT_MS;
   const timedRunChild = (command, args, childEnv, stdinText, opts) => {
     if (Date.now() >= deadline) throw new Error(`board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms passed`);
-    // The gh backoff sleeps 30 s before a retry: refuse a wait that would end at the deadline so no retry starts after it.
-    const sleep = (ms) => (Date.now() + ms >= deadline ? Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms`)) : new Promise((resolve) => setTimeout(resolve, ms)));
-    return runChild(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
+    const timeoutMs = Math.max(1, deadline - Date.now());
+    // A retry reuses this timeout: refuse a wait whose end plus that timeout reaches the deadline.
+    const sleep = (ms) => (Date.now() + ms + timeoutMs >= deadline ? Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms`)) : new Promise((resolve) => setTimeout(resolve, ms)));
+    return runChild(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs });
   };
   const results = [];
   for (const target of closingIssues.length > 0 ? closingIssues : [pr]) {
