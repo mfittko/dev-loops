@@ -573,16 +573,15 @@ function decideBashGateDenyUnmarked(facts) {
   // ADR-TRIPWIRE-STANDING-WAIVER: raw PR/issue body writes (`gh pr edit --body`/`--body-file`, a `gh api`
   // write of a body field or --input to pulls/<n> or issues/<n>, a graphql updatePullRequest) are the path that carries an `adr-tripwire:allow` waiver
   // line. Actor-independent defense in depth: the agent and the operator share one GitHub credential,
-  // so the sanctioned writers (which refuse a hand-written waiver line) are the only body route.
+  // so the sanctioned writers (which refuse a hand-written waiver line) are the only body route. The operator edits in the GitHub UI.
   if (inManagedRepo && (commandContainsRawPrBodyEdit(command, managedSlug) || commandContainsRawPrBodyApiWrite(command, managedSlug))) {
     return {
       ruleId: "ADR-TRIPWIRE-STANDING-WAIVER",
       reason:
         "ADR-TRIPWIRE-STANDING-WAIVER: raw `gh pr edit` body writes and `gh api` body writes to pulls/<n> or issues/<n> are blocked. Edit a PR body through the launcher " +
         "(`dev-loops-run cli/index.mjs pr edit`), which refuses a hand-written adr-tripwire:allow line. Edit an issue body " +
-        "through `dev-loops-run cli/index.mjs issue edit`. Write the ADR " +
-        "tripwire waiver only through the launcher (`dev-loops-run cli/index.mjs pr waive-adr-tripwire`), " +
-        "which needs a standing authorization on the default branch.",
+        "through `dev-loops-run cli/index.mjs issue edit`. No agent writes the ADR tripwire waiver: add a decision record, " +
+        "or the operator edits the PR body in the GitHub UI.",
     };
   }
 

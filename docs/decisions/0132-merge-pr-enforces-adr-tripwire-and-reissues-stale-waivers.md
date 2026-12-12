@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-08 ([issue 2682](https://github.com/mfittko/dev-loops/issues/2682))
 
+Amended by [3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md): decision bullets 2 and 3 (the `draft_gate`-or-`pre_approval_gate` eligibility and the merge-time re-issue) are removed. The `adr_tripwire` merge precondition stays.
+
 ## Context
 
 Amends [0119](./0119-standing-authorization-for-adr-tripwire-waivers.md): the writer's eligibility check accepts a second gate verdict, and a second caller runs the writer at merge time. The rest of 0119 stands. Record 0119 stays unedited.
