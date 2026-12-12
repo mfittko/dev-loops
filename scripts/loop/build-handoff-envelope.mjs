@@ -173,7 +173,7 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
       const state = pr.mergedAt ? "merged" : String(pr.state ?? "").toLowerCase();
       if (state !== "open") {
         throw Object.assign(new Error(`pr_not_open: PR #${pr.number} is ${state}; fail closed before emission. Reopen the PR or start a new target.`),
-          { reason: "pr_not_open", detail: { state }, recovery: "operator" });
+          { reason: "pr_not_open", detail: { state }, recovery: "operator: reopen the PR or start a new target" });
       }
     }
     const headRepo = `${pr.headRepositoryOwner?.login}/${pr.headRepository?.name}`;

@@ -81,6 +81,7 @@ test("emit-coordinator-work-order forwards the pr_not_open reason and detail whe
     const out = JSON.parse(result.stdout);
     assert.equal(out.refusal, "pr_not_open");
     assert.deepEqual(out.detail, { state: "closed" });
+    assert.equal(out.recovery, "operator: reopen the PR or start a new target");
   }, { prefix: "emit-coordinator-closed-" });
 });
 
