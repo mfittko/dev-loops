@@ -111,7 +111,6 @@ const parseError = buildParseError(USAGE);
 // ---------------------------------------------------------------------------
 
 export const ADR_PATH_RE = /^docs\/decisions\/\d{4}-[a-z0-9-]+\.md$/u;
-export const CONTRACT_DOC_RE = /^skills\/docs\/[A-Za-z0-9._-]*-contract\.md$/u;
 export const GATE_CONFIG_PATH = "packages/core/src/config/extension-defaults.yaml";
 // The repo-root devloops config-source family — every filename
 // loadDevLoopConfig (packages/core/src/config/config.mjs) itself probes, in

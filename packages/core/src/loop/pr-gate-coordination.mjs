@@ -927,7 +927,7 @@ function applyDraftGateEvidenceGuard(result, { prDraft = false } = {}) {
  */
 export const ADR_TRIPWIRE_REMEDIES = Object.freeze([
   "add a docs/decisions/NNNN-*.md decision record",
-  "add an `adr-tripwire:allow <reason>` line to the PR body",
+  "the operator adds an `adr-tripwire:allow <reason>` line in the GitHub UI",
 ]);
 
 /** Typed `adrTripwire` field from an `evaluateAdrTripwire` result (null = evaluation failed). */

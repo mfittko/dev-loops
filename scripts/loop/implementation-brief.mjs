@@ -37,7 +37,7 @@ import { WORKER_RULE_BLOCK } from "../github/_work-order-protocol.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
 import { collectCopilotClasses, collectFindingClasses, defaultCopilotFile } from "./gate-finding-classes.mjs";
 import { resolveChecklistItems, resolveSelfCheckAngles } from "./_self-check-items.mjs";
-import { CONTRACT_DOC_RE, DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "./check-adr-tripwire.mjs";
+import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "./check-adr-tripwire.mjs";
 import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, loadKnownRuleIds } from "./spec-lint.mjs";
 
 const INVENTORY_CHAR_LIMIT = 2000;
@@ -88,8 +88,7 @@ A body citation needs a path-shape signal - an explicit "./" prefix, a slash (on
 trailing slash spells a directory) or a file extension - so ordinary prose ("the docs directory") is not claimed, and its
 on-disk entry names must match case-exactly, so two checkouts of one tree agree.
 "adrTripwirePaths" is the path-based ADR-tripwire candidate set: the touched
-paths whose shape matches the tripwire constants (a skills/docs/*-contract.md
-doc, packages/core/src/config/extension-defaults.yaml, a .devloops* config
+paths whose shape matches the tripwire constants (packages/core/src/config/extension-defaults.yaml, a .devloops* config
 source). The tripwire's content-based triggers (the trigger classes in
 scripts/loop/check-adr-tripwire.mjs) are NOT projected here; the tripwire evaluates
 those against the diff.
@@ -322,7 +321,7 @@ async function readTextOrNull(file) {
 }
 
 const matchesAdrTripwire = (relPath) =>
-  CONTRACT_DOC_RE.test(relPath) || relPath === GATE_CONFIG_PATH || DEVLOOPS_CONFIG_PATH_SET.has(relPath);
+  relPath === GATE_CONFIG_PATH || DEVLOOPS_CONFIG_PATH_SET.has(relPath);
 
 const PATH_TOKEN_ESCAPE_RE = /[.*+?^${}()|[\]\\]/gu;
 

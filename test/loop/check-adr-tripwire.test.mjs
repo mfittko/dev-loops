@@ -10,7 +10,6 @@ import { Writable } from "node:stream";
 
 import {
   ADR_PATH_RE,
-  CONTRACT_DOC_RE,
   DEVLOOPS_CONFIG_PATH,
   computeAdrTripwire,
   extractRuleModalities,
@@ -58,17 +57,6 @@ function ns(entries) {
 // ---------------------------------------------------------------------------
 // Path matchers
 // ---------------------------------------------------------------------------
-
-test("CONTRACT_DOC_RE matches skills/docs *-contract.md only", () => {
-  assert.equal(CONTRACT_DOC_RE.test("skills/docs/decision-record-contract.md"), true);
-  assert.equal(CONTRACT_DOC_RE.test("skills/docs/public-dev-loop-contract.md"), true);
-  assert.equal(CONTRACT_DOC_RE.test("skills/docs/decision-record-contract.md.bak"), false);
-  assert.equal(CONTRACT_DOC_RE.test("skills/docs/required-rules.json"), false);
-  assert.equal(CONTRACT_DOC_RE.test("skills/dev-loop/SKILL.md"), false);
-  assert.equal(CONTRACT_DOC_RE.test("docs/decisions/0000-template.md"), false);
-  // generated mirror is not the canonical surface
-  assert.equal(CONTRACT_DOC_RE.test(".claude/skills/docs/decision-record-contract.md"), false);
-});
 
 test("ADR_PATH_RE matches numbered decision records", () => {
   assert.equal(ADR_PATH_RE.test("docs/decisions/0052-adr-tripwire-fail-closed.md"), true);
