@@ -2008,20 +2008,20 @@ for (const [name, plan, gate, want] of [
   });
 }
 
-// Issue 3977: the plan names no angle outside the gate's contract pool.
+// The plan names no angle outside the gate's contract pool (ADR 3977).
 const POOL_ANGLES = ["acceptance-criteria", "contradiction-lens", "docs", "holistic", "renderer-security"];
-async function poolBoundRepo(deltaPath, priorAngles) {
+async function poolBoundRepo(deltaPath, priorAngles, { maxAnglesPerGroup, withBaseRef = true } = {}) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "carry-forward-pool-"));
   git(repoRoot, ["init", "-q", "-b", "main"]);
   git(repoRoot, ["config", "user.email", "test@example.com"]);
   git(repoRoot, ["config", "user.name", "Test"]);
   const poolYaml = POOL_ANGLES.map((name) => `      - name: ${name}\n        persona: review\n        prompt: p`).join("\n");
-  await writeFile(path.join(repoRoot, ".devloops.yaml"), `version: 1\ngates:\n  preApproval:\n    angles:\n${poolYaml}\n`, "utf8");
+  await writeFile(path.join(repoRoot, ".devloops.yaml"), `version: 1\ngates:\n${maxAnglesPerGroup ? `  fanout:\n    maxAnglesPerGroup: ${maxAnglesPerGroup}\n    groups: []\n` : ""}  preApproval:\n    angles:\n${poolYaml}\n`, "utf8");
   await mkdir(path.join(repoRoot, path.dirname(deltaPath)), { recursive: true });
   await writeFile(path.join(repoRoot, deltaPath), "a\n", "utf8");
   git(repoRoot, ["add", "-A"]);
   git(repoRoot, ["commit", "-q", "-m", "base"]);
-  git(repoRoot, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+  if (withBaseRef) git(repoRoot, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
   const prevHead = git(repoRoot, ["rev-parse", "HEAD"]).trim().toLowerCase();
   await writeFile(path.join(repoRoot, deltaPath), "b\n", "utf8");
   git(repoRoot, ["add", "-A"]);
@@ -2057,6 +2057,20 @@ test("CLI plan never carries a clean prior angle outside the gate pool (issue 39
     const names = [...result.carried, ...result.mustRerun].map((entry) => entry.angle);
     assert.ok(!names.includes("dry"));
     assert.ok(names.includes("holistic"));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("CLI plan keeps a clean in-pool angle carried in its unit when a re-run angle outside the pool shares it (issue 3977)", async () => {
+  const { repoRoot, args } = await poolBoundRepo("src/a.mjs", ["dry", "docs"], { maxAnglesPerGroup: 2, withBaseRef: false });
+  try {
+    const result = await runMain(args, { repoRoot });
+    assert.ok(!result.mustRerun.some((m) => m.angle === "dry"), JSON.stringify(result));
+    assert.ok(!result.carried.some((c) => c.angle === "dry"));
+    // The carried angle keeps its unit: it is not demoted to a base_unit_rerun.
+    assert.ok(result.carried.some((c) => c.angle === "docs"), JSON.stringify(result));
+    assert.ok(!result.mustRerun.some((m) => m.angle === "docs"), JSON.stringify(result));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
