@@ -2860,9 +2860,9 @@ export function resolveMaxAnglesPerGroup(config) {
  * names the reason, which keeps existing grouping: an empty or absent list,
  * per-angle mode, a gate other than draft/preApproval, `gate:full` label, size
  * evidence that is missing, unreadable changed files, a wLoC above the last
- * tier, then the selected tier's optional `maxFiles`. A risk-path touch, a
- * config-source touch, an unclassifiable file and a size outcome other than
- * `pass` no longer refuse a tier: the shipped tier applies to every round.
+ * tier, then the selected tier's optional `maxFiles`. A round that passes all
+ * of them uses the first tier at or above its wLoC, whatever its risk-path,
+ * config-source, size-outcome, T1 or light-mode escalation facts.
  * @param {DevLoopConfig|null} config
  * @param {"draft"|"preApproval"|"review"|string} gate
  * @param {{ sizeOutcome?: object|null, changedFiles?: string[], hasFullLabel?: boolean }} [facts]

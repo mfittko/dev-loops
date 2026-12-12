@@ -6513,7 +6513,7 @@ test("upsert-checkpoint-verdict rejects a fanout_fanin verdict whose --findings-
       "--next-action", "fix then re-gate", "--execution-mode", "fanout_fanin",
     ], { env });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /missing mandatory angle\(s\): pr-description/);
+    assert.match(result.stderr, /missing mandatory angle\(s\): yagni, pr-description/);
   }, { prefix: "dev-loops-upsert-angle-coverage-missing-" });
 });
 
@@ -6720,7 +6720,7 @@ test("upsert-checkpoint-verdict refuses a withheld fanout_fanin verdict whose --
       "--next-action", "fix then re-gate", "--execution-mode", "fanout_fanin",
     ], { env });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /findings-ledger's provenance is missing mandatory angle\(s\): pr-description/);
+    assert.match(result.stderr, /findings-ledger's provenance is missing mandatory angle\(s\): yagni, pr-description/);
   }, { prefix: "dev-loops-upsert-withheld-missing-" });
 });
 

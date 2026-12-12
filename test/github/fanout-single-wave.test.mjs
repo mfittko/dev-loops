@@ -127,7 +127,7 @@ describe("single-wave fan-out under the shipped group table and maxConcurrent 5"
     }
   }
 
-  for (const [label, config, expectedPool] of [["shipped 23-angle draft catalog", SHIPPED_CONFIG, 23], ["this repo's 23-angle draft pool plus the seam-only threat-model", REPO_CONFIG, 24]]) {
+  for (const [label, config, expectedPool] of [["shipped 24-angle draft catalog", SHIPPED_CONFIG, 24], ["this repo's 23-angle draft pool plus the seam-only threat-model", REPO_CONFIG, 24]]) {
     for (const [harness, env] of HARNESS_ENVS) {
       test(`full round, ${label} (${harness}): packed into one grouped wave of at most 5 units`, () => {
         const { pool } = resolveGateAngleContract(config, "draft");

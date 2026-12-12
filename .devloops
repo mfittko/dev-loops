@@ -85,7 +85,7 @@ gates:
         enabled: false
       - name: renderer-security
         enabled: false
-      # DESIGN-SIMPLEST-FIRST (issue 3462): kiss and yagni run from round 1, not only at pre-approval.
+      # DESIGN-SIMPLEST-FIRST (issue 3462): kiss and yagni run from round 1 at this repo's draft gate.
       - name: kiss
         mandatory: true
         persona: review
@@ -149,8 +149,9 @@ gates:
     # Only per-layer DELTAS live here (see the draft-gate comment above for
     # why byte-identical restatements were trimmed). This repo's preApproval
     # gate keeps the full shipped preApproval pool at its shipped
-    # persona/prompt/order except for the deltas below: two angles promoted
-    # to mandatory, and two additions not in the shipped preApproval pool.
+    # persona/prompt/order except for the deltas below: one angle promoted
+    # to mandatory (contradiction-lens), and two additions not in the shipped
+    # preApproval pool.
     # Mandatory angles always run in the fan-out (never dropped by dynamic
     # resolution); fully configurable — set `mandatory: true` on any angle.
     angles:

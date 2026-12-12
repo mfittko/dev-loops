@@ -3338,7 +3338,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // --head-sha is abbreviated). The bare retire command goes out only when every named sentinel has a finished artifact; otherwise
   // the coordinator, which runs a recovery that names no `operator`, is told to wait and the retire command waits behind `operator:`.
   // When no single full head resolves, the recovery is an explicit stop route.
-  const liveRoundRecovery = async (names) => {
+  const liveRoundRecovery = async (names, why = "was in flight when the briefing prefix changed") => {
     const heads = new Set(names.map((n) => n.slice(0, -".json".length).split("-").at(-1)));
     const given = String(options.headSha).trim().toLowerCase();
     const head = heads.size === 1 ? [...heads][0] : heads.size === 0 && FULL_HEAD_SHA_RE.test(given) ? given : null;
@@ -3347,7 +3347,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const retire = { gate: options.gate, headSha: head, tmpRoot: scanRoot, findingsDir: existsSync(findingsDir) ? findingsDir : null, repo: options.repo, pr: options.pr };
     const unfinished = names.length === 0 ? names : await findUnfinishedSentinels({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, names }).catch(() => names);
     return names.length > 0 && unfinished.length === 0
-      ? buildRetireCommand({ ...retire, reason: `the ${options.gate} round at ${head} was in flight when the briefing prefix changed` })
+      ? buildRetireCommand({ ...retire, reason: `the ${options.gate} round at ${head} ${why}` })
       : buildLiveRoundRecovery(retire);
   };
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true };
@@ -3399,14 +3399,23 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const fanoutDispatch = await options.replanFanout();
     options = { ...options, fanoutDispatch };
   }
-  // A round dispatched under the old grouping records no `fanout.sizeTier`. A rebuild at the same head that now packs a tier would name different units than its live reviewers, so it refuses until the round retires.
+  // A round dispatched under the old grouping records no applied `fanout.sizeTier.tier`. A rebuild at the same head that now packs a tier would name different units than its live reviewers, so it refuses until the round retires. A recorded context that cannot be read (any error but ENOENT) refuses the same way while sentinels are live.
   if (options.fanoutDispatch?.sizeTier?.tier) {
-    const priorFanout = (await readGateContext(options, { repoRoot }).catch(() => null))?.fanout;
-    if (priorFanout && !priorFanout.sizeTier) {
+    let priorFanout = null;
+    let contextReadError = null;
+    try {
+      priorFanout = (await readGateContext(options, { repoRoot }))?.fanout ?? null;
+    } catch (err) {
+      contextReadError = err;
+    }
+    if (contextReadError !== null || (priorFanout && !priorFanout.sizeTier?.tier)) {
       const { names: oldRoundSentinels, scanError } = await scanLiveSentinels();
       if (scanError !== null || oldRoundSentinels.length > 0) {
-        const recovery = await liveRoundRecovery(oldRoundSentinels);
-        throw Object.assign(new Error(`Refusing to rebuild the ${options.gate} dispatch plan at head ${options.headSha} under a size tier: the recorded round was dispatched under the old grouping, and a mixed plan would split it across two memberships. Retire the round before rebuilding: ${recovery}`), { recovery });
+        const cause = contextReadError !== null
+          ? { why: "has a recorded context that cannot be read", text: `the recorded context could not be read (${contextReadError.code ?? contextReadError.message}), so the round's grouping is unknown and a mixed plan could split it across two memberships` }
+          : { why: "was dispatched under the old grouping before the size tier applied", text: "the recorded round was dispatched under the old grouping, and a mixed plan would split it across two memberships" };
+        const recovery = await liveRoundRecovery(oldRoundSentinels, cause.why);
+        throw Object.assign(new Error(`Refusing to rebuild the ${options.gate} dispatch plan at head ${options.headSha} under a size tier: ${cause.text}. Retire the round before rebuilding: ${recovery}`), { recovery });
       }
     }
   }

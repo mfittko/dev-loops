@@ -628,10 +628,10 @@ async function writeUnpacked(dir, gate, perAngle) {
 }
 
 describe("fanoutReviewerPairingError is independent of ledger order", () => {
-  test("23-angle packed draft round: reversed and shuffled perAngle pass both checks; a cross-unit share still fails", async () => {
+  test("24-angle packed draft round: reversed and shuffled perAngle pass both checks; a cross-unit share still fails", async () => {
     await withConfig(SHIPPED_DEVLOOPS, async (dir, config) => {
       const { pool } = resolveGateAngleContract(config, "draft");
-      assert.equal(pool.length, 23);
+      assert.equal(pool.length, 24);
       const plan = resolveFanoutDispatch(config, "draft", pool, { env: { CLAUDECODE: "1" } });
       const units = expandDispatchUnits(plan.groups, new Set(config.gates.fanout.groups.map((g) => g.name)));
       const perAngle = perUnitProvenance(units);

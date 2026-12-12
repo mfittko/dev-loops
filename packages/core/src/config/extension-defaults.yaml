@@ -177,6 +177,9 @@ gates:
         categories: [LOGIC_CHANGE]
         persona: review
         prompt: Flag duplicated logic, repeated patterns, and copy-pasted code. Prefer one canonical path. Check for restated policies across docs and skills.
+      - name: yagni
+        persona: review
+        prompt: Flag speculative features, future-proofing, and compatibility shims not required by the current acceptance criteria. YAGNI = You Aren't Gonna Need It.
       - name: pr-description
         developer-checklist:
           - "P1: Write each Validation line as the exact targeted command naming every changed test file, plus pass or fail; nothing volatile."
@@ -289,9 +292,11 @@ gates:
     # resolves at least one of its angles, so a group naming preApproval-only
     # angles is inert for the draft/spike gates (their angle sets never include
     # these), and vice versa. The first four groups name draft-gate surfaces;
-    # the design-* and finalization groups name preApproval-exclusive angles so
-    # a grouped preApproval round collapses to one reviewer per group instead of
-    # scattering those angles across arbitrary auto-chunked leftover units.
+    # the design-simplicity group names draft angles (dry, yagni) and
+    # preApproval angles (kiss, deep), and the design-solid and finalization
+    # groups name preApproval-exclusive angles, so a grouped round collapses to
+    # one reviewer per group instead of scattering those angles across
+    # arbitrary auto-chunked leftover units.
     # finalization names only correctness-final/ui-validation: contradiction-lens
     # is deliberately NOT grouped here because it is also a draft-gate angle, and
     # a global group naming it would peel it into a finalization unit in the draft

@@ -2931,22 +2931,22 @@ test("issue 3784: a security-seam diff adds threat-model inside the packed draft
   assert.ok(packUnits(plan).length <= 2);
 });
 
-test("issue 3784: gate:full resolves the full draft pool, records no applied tier and fits one wave", async () => {
-  const angles = resolveGateAngles(PACK_CONFIG, "draft");
-  assert.ok(angles.includes("dry") && angles.length >= 20, "the full pool");
-  const plan = resolveFanoutDispatch(PACK_CONFIG, "draft", angles, { env: packEnv("pi"), fullLabel: true, sizeOutcome: packSize(30), changedFiles: [RISK_FILE] });
-  assert.equal(plan.sizeTier.tier, null);
-  assert.deepEqual(plan.sizeTier.reasons, ["gate_full_label"]);
-  assert.equal(plan.unitBound, 5);
-  assert.equal(plan.wavePlan.length, 1);
+test("issue 3784: a gate:full round resolves threat-model on a seam diff, records no applied tier and fits one wave, as does the full static pool", async () => {
+  const { angles, plan } = await packRound(PACK_CONFIG, "draft", { fullLabel: true, seam: true });
+  assert.ok(angles.includes("dry") && angles.includes("threat-model"));
+  for (const roundPlan of [plan, resolveFanoutDispatch(PACK_CONFIG, "draft", [...resolveGateAngles(PACK_CONFIG, "draft"), "threat-model"], { env: packEnv("pi"), fullLabel: true, sizeOutcome: packSize(30), changedFiles: [RISK_FILE] })]) {
+    assert.equal(roundPlan.sizeTier.tier, null);
+    assert.deepEqual(roundPlan.sizeTier.reasons, ["gate_full_label"]);
+    assert.equal(roundPlan.unitBound, 5);
+    assert.equal(roundPlan.wavePlan.length, 1);
+  }
 });
 
 for (const seam of [false, true]) {
   test(`issue 3784: pre_approval_gate dispatches its six angles${seam ? " plus threat-model" : ""} in one dispatch unit, with neither dry nor yagni`, async () => {
     const { angles, plan } = await packRound(PACK_CONFIG, "preApproval", { seam, files: [RISK_FILE, "docs/guide.md"] });
-    for (const angle of ["docs", "pr-checklist", "holistic", "contradiction-lens", "acceptance-criteria", "renderer-security"]) assert.ok(angles.includes(angle), angle);
-    assert.ok(!angles.includes("dry") && !angles.includes("yagni"));
-    if (seam) assert.ok(angles.includes("threat-model"));
+    const expected = ["docs", "pr-checklist", "holistic", "contradiction-lens", "acceptance-criteria", "renderer-security", ...(seam ? ["threat-model"] : [])];
+    assert.deepEqual([...angles].sort(), expected.sort());
     assert.equal(packUnits(plan).length, 1);
     assert.deepEqual(packUnits(plan)[0].angles.slice().sort(), [...angles].sort());
   });
