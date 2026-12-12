@@ -639,7 +639,7 @@ test("decideEnqueueRefinementGate blocks an un-refined issue targeting pickup in
   assert.equal(decision.action, "block");
   assert.match(decision.reason, /loop-grill/);
   assert.deepEqual(decision.missing, [
-    "AC→DoD mapping matrix (a two-column table)",
+    "AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue)",
     "explicit Non-goals section",
     "linked refinement doc",
   ]);
