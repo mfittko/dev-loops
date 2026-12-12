@@ -4766,7 +4766,9 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   // The head's act list of round cap+2 still routes to the fixer although the next round is refused; the refusal shows at the next head.
   const toFixer = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftOpenActList: open });
   assert.equal(toFixer.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, toFixer.reason);
-  const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true });
+  const empty = evaluatePrGateCoordination({ ...base, draftRoundRefused: true });
+  assert.match(empty.recovery, /no longer clears.*maxReviewRounds.*retiring/);
+  const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftRefusedItems: ["abcdef0123456789"] });
   assert.deepEqual({ next: refused.nextAction, on: refused.blockedOn, remedy: refused.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined });
   assert.match(refused.reason, /operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
   assert.match(refused.reason, /allows one more scoped round once; a round after it is refused again, and the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/);

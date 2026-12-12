@@ -2066,23 +2066,31 @@ export async function operatorDecidedLatestRound(options, { repoRoot, last }) {
 export const operatorClearsCapStop = (options, { repoRoot, logs }) => operatorDecidedLatestRound(options, { repoRoot, last: actFingerprintSet(logs.at(-1)) });
 
 /** The act fingerprints of the latest closed round: the items a past-ceiling refusal names for the operator decision. */
-export async function latestActFingerprints(options, { repoRoot }) {
-  const latest = (await readClosedPriorRoundLogs(options, { repoRoot })).at(-1);
+export async function latestActFingerprints(options, { repoRoot, includeLiveCurrentHead = false }) {
+  const latest = (await readClosedPriorRoundLogs(options, { repoRoot, includeLiveCurrentHead, includeRetainedCurrentHead: true })).at(-1);
   return latest ? actFingerprintSet(latest) : [];
 }
 
 /** The `recovery` of a `round_cap_reached` refusal past the ceiling: the open act fingerprints of the latest closed round and the commands that take the operator focus file. */
-export const roundCapRecovery = (fingerprints, focusFileSpent = false) => `stop: report_blocked with blockedOn operator_decision (round_cap_reached); ${focusFileSpent ? `${FOCUS_FILE_SPENT_TEXT}; ` : ""}the open act fingerprints of the latest closed round are ${fingerprints.join(", ") || "none recorded"}; the operator passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; ${ROUND_CAP_ONCE_RULE} (GATE-EXEC-CAP-BRAKES)`;
+export function roundCapRecovery(fingerprints, focusFileSpent = false) {
+  const stop = "stop: report_blocked with blockedOn operator_decision (round_cap_reached)";
+  const items = `the open act fingerprints of the latest closed round are ${fingerprints.join(", ") || "none recorded"}`;
+  if (focusFileSpent || !fingerprints.length) {
+    return `${stop}; ${FOCUS_FILE_SPENT_TEXT}; ${items}. Commands accepting --operator-focus-file: ${OPERATOR_FOCUS_COMMANDS} (GATE-EXEC-CAP-BRAKES)`;
+  }
+  return `${stop}; ${items}; the operator passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; ${ROUND_CAP_ONCE_RULE} (GATE-EXEC-CAP-BRAKES)`;
+}
 
 /**
  * The operator clear of the one round past the ceiling (GATE-EXEC-CAP-BRAKES). The latest closed round's act items count as cleared when the direct
- * operator focus file holds an operator focus decision for each fingerprint; a latest round with no act items has nothing to decide.
+ * operator focus file holds a decision for each fingerprint of a nonempty act list.
  * Returns the scoped round input `{ fromHead, priorActItems }`, or null.
  */
 async function resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead = false }) {
-  const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeLiveCurrentHead });
-  if (closed.length === 0) return null;
-  if (actFingerprintSet(closed.at(-1)).length > 0 && !(await operatorClearsCapStop(options, { repoRoot, logs: closed }))) return null;
+  const last = await latestActFingerprints(options, { repoRoot, includeLiveCurrentHead });
+  if (!(await operatorDecidedLatestRound(options, { repoRoot, last }))) return null;
+  // The latest completed review authorizes the rebuild. The delta still starts at the preceding distinct head.
+  const closed = await readClosedPriorRoundLogs(options, { repoRoot });
   return { fromHead: closureFromHeadOf(closed), priorActItems: await listPriorActItems(options, { repoRoot }) };
 }
 
@@ -2137,10 +2145,10 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   const decision = decideCapRound({ round, cap });
   if (decision.action === "operator") {
     // GATE-EXEC-CAP-BRAKES: an operator clear of the latest round's act items opens exactly one more scoped round (round cap+3); a later round is refused again.
-    const cleared = isOperatorClearRound(round, cap) ? await resolveOperatorClearedRound(options, { repoRoot }) : null;
+    const cleared = isOperatorClearRound(round, cap) ? await resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead: true }) : null;
     if (cleared) return cleared;
     // The refusal names the open act items of the latest closed round and every command that takes the operator focus file.
-    const fingerprints = await latestActFingerprints(options, { repoRoot });
+    const fingerprints = await latestActFingerprints(options, { repoRoot, includeLiveCurrentHead: true });
     const named = fingerprints.length > 0 ? ` Open act items: ${fingerprints.join(", ")}.` : "";
     throw Object.assign(new Error(`${describeCapStop(decision)}.${named} Report blocked with blockedOn operator_decision.`), { recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap)) });
   }

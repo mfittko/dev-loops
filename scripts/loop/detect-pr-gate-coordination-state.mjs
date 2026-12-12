@@ -163,7 +163,7 @@ Output (stdout, JSON):
   }
   (toolchain names the checkout that answered, its HEAD, and whether the PR changes the gate toolchain of this repository; headSha is null when selfHosting is false)
   (a self-hosting PR whose head is neither the toolchain HEAD nor one of its ancestors is refused with toolchain_head_mismatch: run this script from the worktree that holds the PR head)
-  (recovery is the fix_ci_failure route string that embeds agentRemedy.command and the emit-fixer-work-order.mjs --phase full --ci-file step, and is present only on a failing-CI report_blocked result that carries an agentRemedy)
+  (recovery names the focus-file commands and latest fingerprints for a round ceiling refusal, or the fix_ci_failure route including agentRemedy.command and the emit-fixer-work-order.mjs --phase full --ci-file step for failing CI)
   (a report_blocked result, and a reply_resolve_review_threads or
   address_review_feedback result that carries a remedy, has exactly one of
   agentRemedy (when the repo and PR form an agent command) or blockedOn (when
@@ -1483,7 +1483,8 @@ export function declineClosedActFps(context, logs, items) {
 }
 
 /**
- * Issue 3105 AC15 (ADR 0288): the open act list of the current head's live draft_gate ledger, or null.
+ * The current head's open act list for the active gate. Pre-approval excludes low/nit-only and body-only fixer work.
+ * Draft rules (ADR 0288):
  * Null when the head has no live ledger with an open act item, past the ceiling (cap > 0 and round > cap + 2) unless `operatorCleared` (then `{ operatorCleared: true }`, which routes the fixer with `--operator-focus-file`), and when every open item is a nit outside draft round 1.
  * At every round up to the ceiling an all-PR-body list is `{ bodyOnly: true }`: its exit is the body-only converged post (GATE-EXEC-NO-DEAD-END, ADR 0332).
  * A head with no live ledger that is a base-only merge of the reviewed head carries that list as `carriedToHead` at every round up to the ceiling (ADR 0294, ADR 0332 decision 4).
@@ -1510,13 +1511,14 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const notDeferred = (items) => (closedFps.size === 0 ? items : items.filter((f) => !closedFps.has(fingerprintFinding(f))));
   let open = notDeferred(allOpen);
   const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
-  // A ready PR's pre_approval_gate round has no fixer-route list here: the all-closed list, which routes to the clean post, or the security-floor stop (GATE-EXEC-CAP-BRAKES) past the cap with an operator decision still open.
+  // A ready PR can have actionable findings even when no inline thread exists.
   if (gate === "pre_approval_gate") {
     if (open.length === 0) return allOpen.length > 0 ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
-    if (!(cap > 0) || operatorCleared) return null;
     const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
-    const blockers = isPastRoundCap(round, cap) ? pastCapBlockers(log.findings, { round, cap }) : [];
-    return blockers.length > 0 ? { headSha: head, openActCount: open.length, blockers } : null;
+    const blockers = !operatorCleared && isPastRoundCap(round, cap) ? pastCapBlockers(log.findings, { round, cap }) : [];
+    const severities = open.flatMap((f) => Array.isArray(f.clusterSeverities) && f.clusterSeverities.length ? f.clusterSeverities : [f.severity]);
+    if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s) => ["low", "nit"].includes(normalizeSeverity(s))))) return null;
+    return { headSha: head, openActCount: open.length, blockers, ...(operatorCleared ? { operatorCleared: true } : {}) };
   }
   let ledgerHead = head;
   // GATE-EXEC-NO-DEAD-END: a head with no live ledger that is a base-only merge of the reviewed head A keeps A's body-only list, so the post stays reachable after the base merge.
@@ -1835,7 +1837,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
     : null;
   const refused = round !== null && await refusesPastScopedRound(review, { repoRoot, cap, round, includeLiveCurrentHead: true });
   const spent = refused && isFocusFileSpent(round, cap);
-  const items = refused ? await latestActFingerprints(review, { repoRoot }).catch((error) => {
+  const items = refused ? await latestActFingerprints(review, { repoRoot, includeLiveCurrentHead: true }).catch((error) => {
     if (error?.code === OUT_OF_BAND_WRITE) throw error;
     capBrakesError = new Error(`could not read open act fingerprints: ${error.message}`);
     return [];

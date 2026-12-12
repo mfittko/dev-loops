@@ -10593,7 +10593,7 @@ test("a clean round followed only by a base merge into a PR-changed file writes 
   }
 });
 
-test("a round past the scoped rounds that follows a clean round runs as one more scoped round whatever the fix adds (no fix budget)", async () => {
+test("a PR-own commit after a clean cap+2 round requires a cap change or route retirement", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
@@ -10613,8 +10613,8 @@ test("a round past the scoped rounds that follows a clean round runs as one more
     const over = git(repoRoot, ["rev-parse", "HEAD"]).trim();
     await writeFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-73", `pre_approval_gate-${within}.json`), JSON.stringify({ repo: "owner/repo", pr: 73, gate: "pre_approval_gate", headSha: within, verdict: "clean", loggedAt: "2026-11-10T00:00:00.000Z", findings: [] }), "utf8");
     const added = await runPreApprovalContext(repoRoot, 73, over, baseSha);
-    assert.notEqual(added.exitCode, 1, added.out);
-    assert.equal(JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-73", `pre_approval_gate-${over}.json`), "utf8")).scope.closureRound.fromHead, within);
+    assert.equal(added.exitCode, 1, added.out);
+    assert.match(added.out, /round_cap_reached.*no longer clears.*maxReviewRounds.*PR route.*none recorded/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -10729,7 +10729,7 @@ test("the past-ceiling refusal of resolveScopedFinalRound names the open act fin
     for (const [i, [head, key]] of [["1".repeat(40), "a"], ["2".repeat(40), "b"], [baseSha, "c"], [headSha, "e"]].entries()) {
       await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 67, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: [act(key)] }), "utf8");
     }
-    const options = { repo: "owner/repo", pr: 67, gate: "draft_gate", headSha: "9".repeat(40) };
+    const options = { repo: "owner/repo", pr: 67, gate: "draft_gate", headSha };
     const refusal = () => assert.rejects(resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} }), (error) => {
       assert.match(error.message, /round_cap_reached/);
       assert.ok(error.message.includes(fingerprintFinding(act("e"))), "names the latest set");
@@ -10738,8 +10738,16 @@ test("the past-ceiling refusal of resolveScopedFinalRound names the open act fin
       assert.ok(error.recovery.includes(fingerprintFinding(act("e"))));
       return true;
     });
-    await refusal();
-    await refusal();
+    options.operatorFocusFile = path.join(repoRoot, "focus.json");
+    const decide = (key) => writeFile(options.operatorFocusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(act(key)), decision: "fix it" }] }));
+    for (const retained of [false, true]) {
+      if (retained) await rename(path.join(dir, `draft_gate-${headSha}.json`), path.join(dir, `draft_gate-${headSha}.round-1.json`));
+      await decide("c");
+      await refusal();
+      await decide("e");
+      const scoped = await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} });
+      assert.equal(scoped.fromHead, baseSha, "the delta starts at the preceding distinct head");
+    }
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

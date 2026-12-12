@@ -4609,7 +4609,7 @@ async function capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody, f
     { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [...threadNodes, ...resolvedThreads], pageInfo: { hasNextPage: false } } } } } }) },
     ...(threads ? [threads < 0 ? { assertArgs: ["api", "user"], stdout: "", exitCode: 1, stderr: "HTTP 500" } : { assertArgs: ["api", "user"], stdout: jsonLine({ login: "dev-loops-gate[bot]" }) }] : []),
     { stdout: jsonLine({ headRefOid: headSha }) },
-    { stdout: jsonLine([[{ id: 11, body: draftGateBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }]]) },
+    { stdout: jsonLine([[draftGateBody].flat().map((body, i) => ({ id: 11 + i, body, html_url: `https://example.test/comment/${11 + i}`, updated_at: "2026-05-31T20:00:00Z" }))]) },
     { stdout: "[]\n" },
     { assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'], stdout: "\n" },
     // The detector reads the review-request status before the linked issue body.
@@ -4772,12 +4772,12 @@ test("3651: an act item whose gate thread the coordinator declined for this head
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
-test("3651: a ready PR's pre_approval_gate list is only the all-declined list", async () => {
+test("3651: a ready PR distinguishes an all-declined list from open pre_approval_gate items", async () => {
   const fixture = await actListFixture({ "": { findings: [ACT] } }, { ledgerGate: "pre_approval_gate" });
   try {
     const declined = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateThreads: resolvedGateThreadsOf([declinedThread(ACT)], "dev-loops-gate[bot]") };
     assert.deepEqual(await resolveDraftOpenActList(declined, { repoRoot: fixture.tempDir, cap: 0, gate: "pre_approval_gate" }), { headSha: fixture.headSha, openActCount: 0, deferredAll: true, blockers: [] });
-    assert.equal(await resolveDraftOpenActList({ ...declined, resolvedGateThreads: [] }, { repoRoot: fixture.tempDir, cap: 0, gate: "pre_approval_gate" }), null);
+    assert.deepEqual(await resolveDraftOpenActList({ ...declined, resolvedGateThreads: [] }, { repoRoot: fixture.tempDir, cap: 0, gate: "pre_approval_gate" }), { headSha: fixture.headSha, openActCount: 1, blockers: [] });
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -6152,21 +6152,25 @@ test("a failed linked-issue fetch listed after a fetched issue with ACs and no f
 });
 
 // GATE-EXEC-CAP-BRAKES (AC4): a ready PR whose posted pre_approval_gate round past the cap holds an open threat-model high stops for the operator; a high of another angle goes to the fixer.
-async function detectReadyPastCap({ angle }) {
+async function detectReadyPastCap({ angle, cleared = false, severity = "high" }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pre-floor-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
-    await writeFile(path.join(tempDir, ".devloops.json"), JSON.stringify({ version: 1, gates: { preApproval: { maxReviewRounds: 2 } } }));
+    await writeFile(path.join(tempDir, ".devloops.json"), JSON.stringify({ version: 1, refinement: { maxCopilotRounds: 0 }, gates: { preApproval: { maxReviewRounds: 2 } } }));
     const headSha = "abc1234567".repeat(4);
     const findings = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10");
     await mkdir(findings, { recursive: true });
     const ledger = (head, loggedAt, list) => writeSealed(path.join(findings, `pre_approval_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: head, verdict: "findings_present", loggedAt, findings: list }));
     // Two closed prior rounds, so the posted round at the head is past the cap (cap 2, round 3).
     for (const [i, c] of ["1", "2"].entries()) await ledger(c.repeat(40), `2026-11-15T00:0${i + 1}:00.000Z`, [{ severity: "medium", summary: `prior ${i}`, file: "src/x.mjs", line: 1, judgeDisposition: "act", judgeFix: "fix x" }]);
-    await ledger(headSha, "2026-11-16T00:00:00.000Z", [{ severity: "high", angle, summary: "forged approval", file: "src/x.mjs", line: 3, judgeDisposition: "act", judgeFix: "verify the signer" }]);
+    const finding = { severity, angle, summary: "forged approval", file: "src/x.mjs", line: 3, judgeDisposition: "act", judgeFix: "verify the signer" };
+    await ledger(headSha, "2026-11-16T00:00:00.000Z", [finding]);
+    const operatorFocusFile = cleared ? path.join(tempDir, "focus.json") : undefined;
+    if (cleared) await writeFile(operatorFocusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(finding), decision: "fix it" }] }));
+    const draft = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "clean", findingsSummary: "clean", nextAction: "ready" });
     const body = renderGateReviewCommentBody({ gate: "pre_approval_gate", headSha, verdict: "findings_present", findingsSummary: "1 finding", nextAction: "fix" });
-    const env = await capFixedDetectorEnv(tempDir, { isDraft: false, headSha, draftGateBody: body });
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE }));
+    const env = await capFixedDetectorEnv(tempDir, { isDraft: false, headSha, draftGateBody: [draft, body] });
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE }));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -6178,13 +6182,21 @@ test("a ready PR past the pre_approval_gate cap with an open threat-model high r
   assert.equal(stopped.blockedOn, "operator_decision");
   assert.match(stopped.reason, /forged approval/);
   const other = await detectReadyPastCap({ angle: "holistic" });
-  assert.notEqual(other.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, other.reason);
+  assert.equal(other.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, other.reason);
+  assert.match(other.agentRemedy.command, /--gate pre_approval_gate/);
+  assert.doesNotMatch(other.agentRemedy.command, /--operator-focus-file/);
+  const cleared = await detectReadyPastCap({ angle: "threat-model", cleared: true });
+  assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, cleared.reason);
+  assert.match(cleared.agentRemedy.command, /--gate pre_approval_gate.*--operator-focus-file/);
+  const low = await detectReadyPastCap({ angle: "holistic", severity: "low" });
+  assert.notEqual(low.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
 });
 
 test("detectPrGateCoordinationState forwards --operator-focus-file into the cap brakes: a full file clears the round_cap_reached stop", async () => {
   const stopped = await detectWithPriorLedger("x", { pastCap: true });
   assert.equal(stopped.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.match(stopped.reason, /round_cap_reached/);
+  assertCeilingRecovery(stopped);
   const cleared = await detectWithPriorLedger("x", { pastCap: true, withFocusFile: true });
   assert.doesNotMatch(cleared.reason, /round_cap_reached/, cleared.reason);
   assert.notEqual(cleared.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, cleared.reason);
@@ -6276,10 +6288,19 @@ async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, d
   }
 }
 
-test("the draft detector reports an exhausted focus file after cap+3", async () => {
+function assertCeilingRecovery(result) {
+  assert.match(result.recovery, /[a-f0-9]{16}/);
+  assert.match(result.recovery, /--operator-focus-file.*loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
+}
+
+test("the draft detector reports recovery at cap+3 and an exhausted focus file after cap+3", async () => {
+  const stopped = await detectDraftPastScope({ fresh: true, sets: [["a"], ["b"], ["c"]] });
+  assertCeilingRecovery(stopped.result);
   const { result } = await detectDraftPastScope({ fresh: true, sets: [["a"], ["b"], ["c"], ["d"]] });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.match(result.reason, /no longer clears/);
+  assertCeilingRecovery(result);
+  assert.match(result.recovery, /no longer clears.*maxReviewRounds.*retiring/);
 });
 
 test("a fresh ready head after cap+2 requires a covering focus file for one more pre-approval round", async () => {
@@ -6287,10 +6308,13 @@ test("a fresh ready head after cap+2 requires a covering focus file for one more
   const stopped = await detectWithPriorLedger("x", options);
   assert.equal(stopped.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, stopped.reason);
   assert.match(stopped.reason, /pre_approval_gate.*round_cap_reached.*Open act items: [a-f0-9]{16}/);
+  assertCeilingRecovery(stopped);
   const cleared = await detectWithPriorLedger("x", { ...options, withFocusFile: true });
   assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, cleared.reason);
   const spent = await detectWithPriorLedger("x", { ...options, freshRounds: 5, withFocusFile: true });
   assert.match(spent.reason, /no longer clears/);
+  assertCeilingRecovery(spent);
+  assert.match(spent.recovery, /no longer clears.*maxReviewRounds.*retiring/);
 });
 
 test("the detector warns when it cannot fingerprint the latest refused round", async () => {
