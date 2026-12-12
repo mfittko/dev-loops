@@ -218,12 +218,12 @@ export function loadFixerGrants(mainRoot, agentId, checkoutRoots, dropped = []) 
   // ponytail: parses every receipt (and runs one git call per fixer receipt) per fixer call; key receipts by role if the directory grows large.
   for (const name of names) {
     let executionIdentity = null;
+    const drop = (reason) => dropped.push({ executionIdentity, reason });
     try {
       const receipt = JSON.parse(readFileSync(path.join(receiptsDir, name), "utf8"));
       if (receipt?.role !== "fixer" || !boundTo(mainRoot, receipt, agentId)) continue;
       anyBound = true;
       executionIdentity = receipt.executionIdentity;
-      const drop = (reason) => dropped.push({ executionIdentity, reason });
       const planPath = realpathSync(receipt.subject.planPath);
       // Only the canonical plan, as locateFixerUnit reads: a keyed plan is never overwritten, so its supersession is undetectable here.
       if (!planPath.startsWith(`${planRoot}/`) || path.basename(planPath) !== "fixer-emit-plan.json") { drop("plan_not_canonical"); continue; }
@@ -245,14 +245,14 @@ export function loadFixerGrants(mainRoot, agentId, checkoutRoots, dropped = []) 
       // A work order that hashes to the receipt but does not parse throws: receipt_unreadable.
       if (text !== null && `sha256:${sha256(text)}` === receipt.materializationHash) order = JSON.parse(text.slice(text.lastIndexOf("\n```json\n") + "\n```json\n".length, text.lastIndexOf("\n```")));
       if (!order || workOrderDigest(order) !== receipt.workOrderDigest) { drop("materialization_changed"); continue; }
-      const staleReason = isStale(mainRoot, checkoutRoots, order, plan.executionIdentity);
       if (!templateRequirementMet(mainRoot, receipt, order, agentId, name)) { drop("template_pull_missing"); continue; }
+      const staleReason = isStale(mainRoot, checkoutRoots, order, plan.executionIdentity);
       const { branch, allowedPaths } = order.mutationAuthority;
       const outputRef = realpathNearestExisting(path.join(path.dirname(planPath), plan.executionIdentity, "fixer-disposition.json"));
       // A stale pull keeps only its outputRef (ADR 3961): no repository path.
       if (staleReason) drop(`${staleReason}; only the outputRef stays writable`);
       grants.push({ branch, allowedPaths: staleReason ? [] : allowedPaths, outputRef });
-    } catch { if (executionIdentity !== null) dropped.push({ executionIdentity, reason: "receipt_unreadable" }); }
+    } catch { if (executionIdentity !== null) drop("receipt_unreadable"); }
   }
   // A replacement pull overwrites the binding marker in place, so the earlier agent leaves no trace.
   if (!anyBound) dropped.push({ executionIdentity: null, reason: "not_bound (no exact pull line was run by this agent, or a replacement pull of the same unit took the binding over)" });
@@ -262,7 +262,8 @@ export function loadFixerGrants(mainRoot, agentId, checkoutRoots, dropped = []) 
 /**
  * Checkouts listed from every dir in `dirs` (merged, de-duplicated, the first repo's main first),
  * the current fixer grants of that main checkout bound to `agentId`, and `dropped`
- * (`[{ executionIdentity, reason }]`: why a receipt bound to `agentId` granted less than a full grant).
+ * (`[{ executionIdentity, reason }]`: why a receipt bound to `agentId` granted less than a full grant, or,
+ * with a null `executionIdentity`, the `not_bound` entry recorded when no receipt binds `agentId`).
  */
 export function loadFixerContext(dirs, agentId) {
   const checkouts = [];

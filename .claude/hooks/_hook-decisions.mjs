@@ -688,7 +688,7 @@ const inAllowedPaths = (rel, allowedPaths) => Array.isArray(allowedPaths) && all
  * @param {boolean} [params.symlinked] - The literal target crosses a guarded symlink.
  * @param {{ root: string, branch: string|null }[]} [params.checkouts] - Listed checkouts, main first.
  * @param {{ branch: string, allowedPaths: string[], outputRef: string }[]} [params.grants] - Current pull grants.
- * @param {{ executionIdentity: string|null, reason: string }[]} [params.dropped] - Why a bound receipt granted less than a full grant.
+ * @param {{ executionIdentity: string|null, reason: string }[]} [params.dropped] - Why a bound receipt granted less than a full grant, or, with a null executionIdentity, the not_bound entry recorded when no receipt binds the agent.
  * @returns {HookDecision}
  */
 export function decideFixerWriteGuard({ agentType = null, targetPath = null, symlinked = false, checkouts = [], grants = [], dropped = [] }) {
