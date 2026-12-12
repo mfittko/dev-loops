@@ -18,6 +18,8 @@ Amends [0304](./0304-developer-pre-pr-self-check.md): the developer's brief move
 
 Amends [3876](./3876-main-session-review-dispatch-via-coordinator.md): the main session dispatches the coordinator as the pointer of a fresh coordinator work order. The route flags `--review`, `--ui-review`, `--lightweight` and `--auto` travel in its typed `startup` field, so `--auto` is no longer stated in the dispatch prompt.
 
+Amended by [3981](./3981-fixer-preserve-authenticates-pinless-plan.md): the S1 rule "acceptance requires a template pin" does not apply when `preserve` archives a superseded fixer plan that pins no role template, which its context receipt alone authenticates.
+
 Amended by the contract step (slice S1 of [issue 2482](https://github.com/mfittko/dev-loops/issues/2482)), because an accepted record changes only inside its Status section (`ADR-SUPERSEDE-NOT-REWRITE`):
 - The lookup form prints a `toolchainRoot:` line after its digest. A template names its contracts as `<toolchainRoot>/...`; a pulled template resolves the placeholder against the `roleTemplate.toolchainRoot` of its context, and a lookup, which has no context, uses that line.
 - Every coordinator emission, fresh or resumed, records the unit it published in `current.json` beside the unit directories of its target, and an execution of another unit of the same target refuses as superseded (`dispatch_reference_mismatch`, also at the coordinator hand-back). The record is written after the publish. Only a missing record means no record; an unreadable or malformed one refuses with `local_materialization_integrity_failure`. The route flags of the request travel in the typed `startup` field of the context.
