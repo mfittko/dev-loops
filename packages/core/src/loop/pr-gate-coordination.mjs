@@ -407,7 +407,7 @@ function normalizeRefinementArtifactStatus(value) {
 // matrix-malformed linked issue names the actually-missing/invalid artifact so
 // the fix is not misdirected.
 const REFINEMENT_MISSING_ARM_BY_FINDING = Object.freeze({
-  [MISSING_AC_DOD_MATRIX_FINDING]: "an AC→DoD mapping matrix (a two-column table mapping each acceptance-criterion outcome to its required completion evidence)",
+  [MISSING_AC_DOD_MATRIX_FINDING]: "an AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue, mapping each acceptance-criterion outcome to its required completion evidence)",
   [MALFORMED_AC_DOD_MATRIX_FINDING]: "a valid AC→DoD mapping matrix (the existing table is empty or identifier-only/tautological)",
   [MISSING_EXPLICIT_NON_GOALS_FINDING]: "an explicit Non-goals section",
 });
