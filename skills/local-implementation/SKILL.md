@@ -567,7 +567,7 @@ See [Stop Conditions](../docs/stop-conditions.md). Local-specific stops: phase c
 ## Commit policy
 
 - Do not commit speculative work or before the relevant validation for that slice passes.
-- Immediately before every `git add && git commit` sequence, assert branch identity with `git branch --show-current`; stop on a mismatch. Read and apply `WORKTREE-DEFAULT-USE` in [worktree-guidance.md](../docs/worktree-guidance.md#default-rule-use-a-worktree-for-mutating-local-work), including explicit `git -C <absolute-worktree-path> …` for mutations.
+- Immediately before every `git add` and `git commit` step, assert branch identity with `git branch --show-current`; stop on a mismatch. Read and apply `WORKTREE-DEFAULT-USE` in [worktree-guidance.md](../docs/worktree-guidance.md#default-rule-use-a-worktree-for-mutating-local-work), including explicit `git -C <absolute-worktree-path> …` for mutations.
 - Commit only when the coordination/main agent has decided the slice or phase is ready. **Exception:** in non-interactive subagent sessions, commit authorization is implicit: the subagent was dispatched to implement and must commit before exiting, enforced by [LOCAL-COMMIT-BEFORE-EXIT](#implementation-loop-for-the-phase) (implementation loop step 11).
 
 ## Anti-patterns
