@@ -289,11 +289,8 @@ test("adrTripwirePaths holds the tripwire-shaped touched paths from the imported
       "scripts/loop/thing.mjs",
     ],
   });
-  assert.deepEqual(brief.adrTripwirePaths, [
-    ".devloops",
-    "packages/core/src/config/extension-defaults.yaml",
-    "skills/docs/example-contract.md",
-  ]);
+  // A contract doc is no tripwire path (ADR 3782).
+  assert.deepEqual(brief.adrTripwirePaths, [".devloops", "packages/core/src/config/extension-defaults.yaml"]);
 });
 
 test("requiredReads always names the structural-quality rule and the changelog fragment README", async () => {
@@ -322,11 +319,11 @@ test("a declared but missing tripwire path still reaches adrTripwirePaths", asyn
   const brief = await buildImplementationBrief({
     body: MATRIX,
     repoRoot: root,
-    paths: ["skills/docs/new-thing-contract.md"],
+    paths: [".devloops.yaml"],
   });
-  assert.deepEqual(brief.touchedPaths, ["skills/docs/new-thing-contract.md"]);
-  assert.deepEqual(brief.unresolvedPaths, ["skills/docs/new-thing-contract.md"]);
-  assert.deepEqual(brief.adrTripwirePaths, ["skills/docs/new-thing-contract.md"]);
+  assert.deepEqual(brief.touchedPaths, [".devloops.yaml"]);
+  assert.deepEqual(brief.unresolvedPaths, [".devloops.yaml"]);
+  assert.deepEqual(brief.adrTripwirePaths, [".devloops.yaml"]);
 });
 
 test("a repo-relative --paths entry stays accepted", async () => {

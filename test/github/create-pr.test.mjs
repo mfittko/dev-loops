@@ -2223,7 +2223,7 @@ test("create-pr fails closed when the resolvability probe errors for a reason ot
   }
 });
 
-test("create-pr refuses any adr-tripwire:allow line in the body before invoking gh and names the sanctioned writer", async () => {
+test("create-pr refuses any adr-tripwire:allow line in the body before invoking gh and names the decision record and the operator's GitHub UI edit", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-waiver-"));
   try {
     const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
@@ -2238,7 +2238,7 @@ test("create-pr refuses any adr-tripwire:allow line in the body before invoking 
     assert.equal(result.code, 1);
     const stderrPayload = JSON.parse(result.stderr);
     assert.match(stderrPayload.error, /ADR-TRIPWIRE-STANDING-WAIVER/);
-    assert.match(stderrPayload.error, /dev-loops pr waive-adr-tripwire/);
+    assert.match(stderrPayload.error, /decision record.*GitHub UI/s);
     assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {
@@ -2408,7 +2408,7 @@ async function createPrEarlySurface(headFiles) {
 
 test("create-pr reports adrTripwire block with both remedies and still creates the PR", async () => {
   const { adrTripwire, sizeBudget } = await createPrEarlySurface([
-    { path: "skills/docs/sample-contract.md", content: "# Sample\n" },
+    { path: "packages/core/src/config/extension-defaults.yaml", content: "version: 1\n" },
   ]);
   assert.equal(adrTripwire.outcome, "block");
   assert.equal(adrTripwire.remedies.length, 2);

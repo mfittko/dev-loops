@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-06 ([PR 3845](https://github.com/mfittko/dev-loops/pull/3845), [issue 3843](https://github.com/mfittko/dev-loops/issues/3843)).
 
+Amended by [3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md): decisions 1 to 4 (the stale `draft_gate` spec digest reroute) are removed. Decision 5 (a same-head whole-round rebuild retires a posted round whose recorded spec digest differs) stays in force.
+
 Amends [ADR 0123](./0123-adr-tripwire-early-surface.md) for decision bullet 4 only. [ADR 0252](./0252-waiver-reads-the-converged-source-ledger.md), [ADR 0301](./0301-matrix-path-only-spec-change-keeps-waiver-proof.md) and [ADR 3828](./3828-amend-0252-carried-pre-approval-gate-waiver-source.md) stay in force unchanged.
 
 Also amends [ADR 0314](./0314-gate-rebuild-retires-the-stale-round.md) decision line 20 ("A round with a posted verdict at that head ... is never retired automatically") for the stale-spec case only.

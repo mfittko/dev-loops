@@ -2019,13 +2019,9 @@
     },
     "standingAuthorizations": {
       "type": "object",
-      "properties": {
-        "adrTripwireWaiver": {
-          "description": "Standing authorization for the ADR tripwire waiver writer: { grantedBy (GitHub login), grantedAt (ISO date), expires (ISO date, at most 90 days after grantedAt), reason (non-empty) }. Read only from the default branch's .devloops."
-        }
-      },
+      "properties": {},
       "additionalProperties": false,
-      "description": "Operator-recorded standing human authorizations (adrTripwireWaiver), read only from the default branch's .devloops."
+      "description": "Operator-recorded standing human authorizations. The block holds no key; the former adrTripwireWaiver key is removed (delete it)."
     },
     "trust": {
       "type": "object",

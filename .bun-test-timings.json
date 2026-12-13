@@ -356,7 +356,6 @@
     "test/github/view-issue.test.mjs": 3,
     "test/github/view-pr.test.mjs": 1,
     "test/github/wait-pr-checks.test.mjs": 1387,
-    "test/github/waive-adr-tripwire.test.mjs": 388,
     "test/github/watch-heartbeat.test.mjs": 1,
     "test/github/withdraw-copilot-review-request.test.mjs": 36,
     "test/github/write-gate-context.test.mjs": 8313,

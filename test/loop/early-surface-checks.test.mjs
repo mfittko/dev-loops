@@ -20,6 +20,14 @@ test("a decision-shaped change pushed after PR creation is reported as a tripwir
     await mkdir(path.join(tempDir, "skills/docs"), { recursive: true });
     await writeFile(path.join(tempDir, "skills/docs/sample-contract.md"), "# Sample\n", "utf8");
     git(tempDir, "add", ".");
+    git(tempDir, "commit", "-q", "-m", "contract doc");
+    // A contract-doc edit is no tripwire trigger (ADR 3782).
+    const contractDoc = await evaluateEarlySurface({ baseRefName: "main", head: "HEAD", prBody: "", repoRoot: tempDir });
+    assert.equal(contractDoc.adrTripwire.outcome, "pass");
+
+    await mkdir(path.join(tempDir, "packages/core/src/config"), { recursive: true });
+    await writeFile(path.join(tempDir, "packages/core/src/config/extension-defaults.yaml"), "version: 1\n", "utf8");
+    git(tempDir, "add", ".");
     git(tempDir, "commit", "-q", "-m", "decision-shaped");
     const head = git(tempDir, "rev-parse", "HEAD");
 
@@ -45,48 +53,6 @@ test("a decision-shaped change pushed after PR creation is reported as a tripwir
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
-});
-
-// ADR-TRIPWIRE-EARLY-SURFACE: unnamedContractDocs (#3405)
-const DOC_A = "skills/docs/a-contract.md";
-const DOC_B = "skills/docs/b-contract.md";
-const blockEval = async () => ({ outcome: "block", satisfiedBy: null, reasons: ["r"], triggers: [{ type: "contract-doc", path: DOC_A }, { type: "contract-doc", path: DOC_B }, { type: "gate-config", path: "x.json" }] });
-const passEval = async () => ({ outcome: "pass", satisfiedBy: null, reasons: [], triggers: [] });
-const sizeEval = async () => ({ outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] });
-const MATRIX_BODY = `## AC / DoD matrix\n\n| Acceptance criterion | Required completion evidence |\n|---|---|\n| Update the rule | The text of \`${DOC_A}\` is in the diff. |\n| Something else | A test. |\n`;
-const run = (evaluateAdrTripwireFn, issueBody) => evaluateEarlySurface({ baseRefName: "main", head: "HEAD", issueBody, evaluateAdrTripwireFn, evaluatePrSizeBudgetFn: sizeEval });
-const MATRIX_REMEDY = "name each unnamedContractDocs path in backticks in a row of the linked issue's AC / DoD matrix, or revert the edit";
-
-test("a block with a matrix that names one of two contract docs lists the other in unnamedContractDocs", async () => {
-  const { adrTripwire } = await run(blockEval, MATRIX_BODY);
-  assert.deepEqual(adrTripwire.unnamedContractDocs, [DOC_B]);
-  assert.equal(adrTripwire.remedies.at(-1), MATRIX_REMEDY);
-  assert.equal(adrTripwire.remedies.length, 3);
-});
-
-test("a block with a matrix that names every contract doc carries an empty list and no extra remedy", async () => {
-  const body = MATRIX_BODY.replace("A test.", `\`${DOC_B}\``);
-  const { adrTripwire } = await run(blockEval, body);
-  assert.deepEqual(adrTripwire.unnamedContractDocs, []);
-  assert.equal(adrTripwire.remedies.length, 2);
-});
-
-test("no issueBody leaves the field without unnamedContractDocs", async () => {
-  const { adrTripwire } = await run(blockEval, undefined);
-  assert.equal("unnamedContractDocs" in adrTripwire, false);
-  assert.equal(adrTripwire.remedies.length, 2);
-});
-
-test("a pass outcome leaves the field without unnamedContractDocs", async () => {
-  const { adrTripwire } = await run(passEval, MATRIX_BODY);
-  assert.equal("unnamedContractDocs" in adrTripwire, false);
-  assert.deepEqual(adrTripwire.remedies, []);
-});
-
-test("an invalid matrix leaves the field without unnamedContractDocs", async () => {
-  const { adrTripwire } = await run(blockEval, "## Problem\n\nNo matrix here.\n");
-  assert.equal("unnamedContractDocs" in adrTripwire, false);
-  assert.equal(adrTripwire.remedies.length, 2);
 });
 
 test("an unresolvable base yields unknown outcomes naming git fetch origin", async () => {

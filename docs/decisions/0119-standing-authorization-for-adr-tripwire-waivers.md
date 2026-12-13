@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-04 ([issue 2463](https://github.com/mfittko/dev-loops/issues/2463))
 
+Amended by [3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md): decision bullets 2 to 6 change: the line-ownership refusal of bullet 2 now names a decision record and the operator's GitHub UI edit, and bullets 3 to 6 (the standing record, the writer and its eligibility checks, the exclusions and the head-pinned line) are removed. Bullets 1, 7 and 8 stay.
+
 ## Context
 
 Amends [0052](./0052-adr-tripwire-fail-closed.md): the tripwire still blocks the same surfaces and an operator-written waiver stays valid. The way an agent obtains a waiver for a contract-doc edit changes. Record 0052 stays unedited.

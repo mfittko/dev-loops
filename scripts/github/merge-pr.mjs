@@ -42,7 +42,6 @@ import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } f
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
-import { waiveAdrTripwire as defaultWaiveAdrTripwire } from "./waive-adr-tripwire.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -140,11 +139,7 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   checked once with no refetch; a fetch or git failure refuses).
   adr_tripwire reuses that fetch and evaluates the ADR tripwire at
   origin/<base>...<head> against the current PR body, on every merge class. It
-  refuses when the tripwire blocks or cannot be evaluated. When the only cause
-  is a stale standing-authorization waiver line (older head, expired, or a
-  current trigger missing from paths=), it re-issues
-  the line through waive-adr-tripwire and re-evaluates; a writer refusal is
-  quoted in the reason.
+  refuses when the tripwire blocks or cannot be evaluated.
   secret_scan reuses that fetch and scans the lines origin/<base>...<head> adds
   with secretlint. It refuses on any hit (file, line, rule) or when the scan
   fails. Exits: remove and rotate the credential, or add a same-line
@@ -479,16 +474,9 @@ export const defaultFetchPrHead = ({ pr, baseRefName, repoRoot }, exec) => {
 
 // Returns an adr_tripwire refusal reason, or null when the tripwire passes.
 // Uses the origin/<base> and PR head already fetched at the top of the merge; any evaluator error is a refusal (fail closed).
-async function resolveAdrTripwireRefusal({ options, baseRefName, body, headSha, repoRoot, env, ghCommand, runChild, ghJson, evaluateAdrTripwire, waiveAdrTripwire }) {
+async function resolveAdrTripwireRefusal({ baseRefName, body, headSha, repoRoot, env, evaluateAdrTripwire }) {
   try {
-    const evaluate = (prBody) => evaluateAdrTripwire({ base: `origin/${baseRefName}`, head: headSha, prBody, repoRoot, env });
-    let result = await evaluate(body);
-    if (result.outcome === "block" && result.waiver?.standing === true && result.waiver.stale === true) {
-      const written = await waiveAdrTripwire({ repo: options.repo, pr: options.pr }, { env, ghCommand, repoRoot, runChild });
-      if (!written.ok) return `the standing-authorization waiver is stale and its re-issue was refused (${written.reason}: ${written.detail})`;
-      const fresh = await ghJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body"], { env, ghCommand, runChild });
-      result = await evaluate(typeof fresh?.body === "string" ? fresh.body : "");
-    }
+    const result = await evaluateAdrTripwire({ base: `origin/${baseRefName}`, head: headSha, prBody: body, repoRoot, env });
     return result.outcome === "pass" ? null : `the ADR tripwire blocks at head ${headSha}: ${(result.reasons ?? []).join(" ")}`;
   } catch (error) {
     return `the ADR tripwire could not be evaluated (unevaluable): ${error instanceof Error ? error.message : String(error)}`;
@@ -838,7 +826,6 @@ export async function mergePr(options, runtime = {}) {
     fetchPrHead = defaultFetchPrHead,
     detectOriginSlug = detectRepoSlug,
     evaluateAdrTripwire = defaultEvaluateAdrTripwire,
-    waiveAdrTripwire = defaultWaiveAdrTripwire,
     readMergeDiff = defaultReadMergeDiff,
     isAncestor = defaultIsAncestor,
     computePatchId = defaultComputePatchId,
@@ -1099,8 +1086,7 @@ export async function mergePr(options, runtime = {}) {
   const deferralClosingReason = await resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson });
 
   if (options.check) {
-    // Read-only: the same remaining steps run, but the ADR waiver re-issue (a PR body write) is refused,
-    // and every failure is collected instead of stopping at the first.
+    // Read-only: the same remaining steps run, and every failure is collected instead of stopping at the first.
     // The sentinel approver is not a failure: the report names the approval path instead.
     const checkFailures = failures.filter((f) => !(f.precondition === "human_approver" && approverAssumed));
     if (gateRunReason !== null) checkFailures.push({ precondition: "gate_evidence_run", reason: gateRunReason });
@@ -1112,9 +1098,7 @@ export async function mergePr(options, runtime = {}) {
       checkFailures.push({ precondition: "base_not_integrated", reason: fetchReason });
     } else {
       const adrCheckReason = await resolveAdrTripwireRefusal({
-        options, baseRefName, body: typeof prView?.body === "string" ? prView.body : "", headSha: currentHeadSha, repoRoot,
-        env, ghCommand, runChild, ghJson, evaluateAdrTripwire,
-        waiveAdrTripwire: async () => ({ ok: false, reason: "check_read_only", detail: "--check does not write the PR body" }),
+        baseRefName, body: typeof prView?.body === "string" ? prView.body : "", headSha: currentHeadSha, repoRoot, env, evaluateAdrTripwire,
       });
       if (adrCheckReason !== null) checkFailures.push({ precondition: "adr_tripwire", reason: adrCheckReason });
       const secretCheckReason = await resolveSecretScanRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, readMergeDiff });
@@ -1170,14 +1154,12 @@ export async function mergePr(options, runtime = {}) {
     throw error;
   }
 
-  // Runs after the other preconditions pass: a re-issue writes the PR body.
   const adrReason = await resolveAdrTripwireRefusal({
-    options,
     baseRefName,
     body: typeof prView?.body === "string" ? prView.body : "",
     headSha: currentHeadSha,
     repoRoot,
-    env, ghCommand, runChild, ghJson, evaluateAdrTripwire, waiveAdrTripwire,
+    env, evaluateAdrTripwire,
   });
   if (adrReason !== null) {
     const error = new Error(`Merge preconditions not satisfied: adr_tripwire (${adrReason})`);
@@ -1198,10 +1180,10 @@ export async function mergePr(options, runtime = {}) {
     throw error;
   }
 
-  // The one ancestry check runs after the ADR step (the waiver writer refreshes the base too), with no refetch.
+  // The one ancestry check runs after the ADR step, with no refetch.
   const ancestryReason = resolveBaseNotIntegratedRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, isAncestor });
   if (ancestryReason !== null) refuseBaseNotIntegrated(ancestryReason, { mergeClass: verdict.mergeClass });
-  // The ADR waiver may have refreshed origin/<base> after the patch-id authorized the merge; the id must still match the refreshed base.
+  // The id must still match origin/<base> after the earlier steps.
   // Any patch-id in play (the detector accepts any trusted login's marker, so a head match by the named approver does not exempt it).
   if (currentPatchId !== null) {
     let refreshedPatchId = null;

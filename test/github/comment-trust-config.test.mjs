@@ -168,8 +168,6 @@ test("a help token that is an option value does not skip the trust load, while a
     assert.equal(run("--repo=o/r", "--help").status, 0);
     const listScript = new URL("../../scripts/github/list-review-threads.mjs", import.meta.url).pathname;
     assert.equal(spawnSync(process.execPath, [listScript, "--unresolved-only", "--help"], { cwd: dir, encoding: "utf8" }).status, 0);
-    const title = spawnSync(process.execPath, [new URL("../../scripts/github/waive-adr-tripwire.mjs", import.meta.url).pathname, "--repo", "o/r", "--pr", "1", "--output", "--help"], { cwd: dir, encoding: "utf8" });
-    assert.equal(title.status, 3);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md), 2026-12-12 ([issue 3782](https://github.com/mfittko/dev-loops/issues/3782)).
+
 Accepted, 2026-11-05 ([issue 3101](https://github.com/mfittko/dev-loops/issues/3101)).
 
 Amends [ADR 0188](./0188-low-nit-never-block.md) (as amended by [ADR 0196](./0196-pre-approval-gate-low-nit-never-block.md)) and [ADR 0250](./0250-clean-cap-round-chain-extension.md). Every other decision of those records stays in force, and the records stay unedited.

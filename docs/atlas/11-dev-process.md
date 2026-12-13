@@ -307,7 +307,6 @@ mindmap
     Non-disposable lint
       size_forecast_malformed
       simplest_design_missing
-      contract_doc_not_in_matrix
     Verdict
       grill-clean
       N unresolved items
