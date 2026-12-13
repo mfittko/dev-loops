@@ -2483,11 +2483,16 @@ test("draft verification plans both member angles and closes only after fresh co
   const expectedReasons = {
     "missing-angle": "angle_not_reviewed", recurrence: "finding_recurred", "head-moved": "head_changed",
     "wrong-gate": "prior_act_unverified", "same-head": "prior_act_unverified", "missing-act": "prior_act_unverified",
-    carried: "angle_not_reviewed",
+    carried: "angle_not_reviewed", "unreadable-newer-log": "prior_act_unverified",
+    "truncated-newer-log": "prior_act_unverified", "invalid-newer-log": "prior_act_unverified",
+    "malformed-member": "prior_act_unverified", "edited-after-reply": "thread_changed",
   };
   const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions"];
   for (const mode of ["plan", "close", "resolved", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
-    const listing = [root, separate].map((node) => ({ ...node, isResolved: mode === "resolved" }));
+    const plannedRoot = mode === "malformed-member" ? threadNode({
+      id: "THREAD_D", commentId: 6004, body: root.comments.nodes[0].body.replace("angle=pr-checklist round=1", "angle=pr-checklist round=broken"),
+    }) : root;
+    const listing = [plannedRoot, separate].map((node) => ({ ...node, isResolved: mode === "resolved" }));
     listing.push(unrelated);
     const freshAngles = markers.slice(0, mode === "missing-angle" ? 1 : 2).map(({ angle }) => ({
       angle, dispatchId: angle,
@@ -2499,16 +2504,20 @@ test("draft verification plans both member angles and closes only after fresh co
       prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle: freshAngles, distinctReviewers: freshAngles.length },
       findings: mode === "recurrence" ? [checklist] : [],
     });
-    const closeSeparate = ["close", "missing-angle", "recurrence", "carried"].includes(mode);
+    const closeSeparate = ["close", "missing-angle", "recurrence", "carried", "malformed-member", "edited-after-reply"].includes(mode);
     await withLedgerFile(evidence, (ledgerPath) => withGhStub([
-      stateEntry(), userEntry(), threadsEntry([root, separate, unrelated]), threadsEntry([root, separate, unrelated]),
+      stateEntry(), userEntry(), threadsEntry([plannedRoot, separate, unrelated]), threadsEntry([plannedRoot, separate, unrelated]),
       ...(mode === "plan" ? [] : [stateEntry(), userEntry(), threadsEntry(listing), threadsEntry(listing)]),
-      ...(mode === "close" ? [
+      ...(["close", "edited-after-reply"].includes(mode) ? [
         stateEntry(),
         { ...postReplyEntry(6004), assertStdinIncludes: [headSha, olderHead, "pr-checklist", markers[1].fp] },
-        stateEntry(), resolveThreadEntry("THREAD_D"),
+        stateEntry(),
+        ...(mode === "close" ? [threadsEntry(listing), resolveThreadEntry("THREAD_D")] : [threadsEntry([
+          threadNode({ id: "THREAD_D", commentId: 6004, body: `${root.comments.nodes[0].body}\n${wfnBody(fingerprintFinding(second), 1, "act", second.angle)}` }),
+          separate, unrelated,
+        ])]),
       ] : []),
-      ...(closeSeparate ? [stateEntry(), postReplyEntry(6005), stateEntry(), resolveThreadEntry("THREAD_E")] : []),
+      ...(closeSeparate ? [stateEntry(), postReplyEntry(6005), stateEntry(), threadsEntry(listing), resolveThreadEntry("THREAD_E")] : []),
       ...(mode === "head-moved" ? [stateEntry("c".repeat(40)), stateEntry("c".repeat(40))] : []),
     ], async ({ env, ghCommand, runChild, repoRoot }) => {
       const tmpRoot = path.join(repoRoot, "tmp");
@@ -2527,6 +2536,10 @@ test("draft verification plans both member angles and closes only after fresh co
         assert.deepEqual(planResult.angles, ["perf", "pr-checklist"]);
         return;
       }
+      const currentLog = path.join(dir, `pre_approval_gate-${headSha}.json`);
+      if (mode === "unreadable-newer-log") await mkdir(currentLog);
+      if (mode === "truncated-newer-log") await writeFile(currentLog, "{");
+      if (mode === "invalid-newer-log") await writeFile(currentLog, "{}");
       const scope = { repo: REPO, pr: PR, headSha };
       const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(scope));
       const receipt = JSON.parse(await readSealed(receiptPath));
@@ -2554,6 +2567,7 @@ test("draft verification plans both member angles and closes only after fresh co
         assert.ok(entry?.recovery, mode);
         assert.equal(entry.threadId, "THREAD_D");
         assert.ok(entry.angle && entry.fingerprint);
+        if (mode === "malformed-member") assert.equal(entry.angle, "pr-checklist");
       }
     }));
   }

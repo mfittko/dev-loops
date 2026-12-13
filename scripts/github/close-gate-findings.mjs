@@ -29,7 +29,7 @@ import {
   readGateFindingsLedger,
   resolveGateRound,
 } from "./_gate-finding-surface.mjs";
-import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, resolveThread } from "./_review-thread-mutations.mjs";
+import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, resolveThread, validateReplyTarget } from "./_review-thread-mutations.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError } from "@dev-loops/core/loop/gate-fanin";
@@ -689,8 +689,9 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
       const primaryHead = reviewHeads.get(marker.angle);
       if (!primaryHead) return false;
       // Each member is checked against its own angle's review head (a merged thread can mix fresh and carried angles).
-      for (const { fp: memberFp, angle } of fixedActThreadMembers(thread.body, marker)) {
-        const reviewHead = reviewHeads.get(angle ?? marker.angle);
+      for (const { fp: memberFp, angle, malformed } of fixedActThreadMembers(thread.body, marker)) {
+        if (malformed) return false;
+        const reviewHead = reviewHeads.get(angle);
         if (!reviewHead) return false;
         if (findings.some((f) => f && findingFingerprintMatches(f, memberFp))) return false;
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: reviewHead, tmpRoot, repoRoot, fp: memberFp }))) return false;
@@ -816,17 +817,22 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
   const close = async (target, runtime) => {
     try {
       await assertCurrentEvidence();
-      assertReplyTargetFromSnapshot(snapshot, target);
+      const { comment: originalRoot } = assertReplyTargetFromSnapshot(snapshot, target);
       if (!snapshot.comments.some((comment) => comment.threadId === target.threadId
           && comment.author.login === login && comment.body === target.body)) {
         await replyAndMaybeResolve({ ...target, resolve: false }, runtime);
         await assertCurrentEvidence();
       }
+      const { thread: liveThread, comment: liveRoot } = await validateReplyTarget(target, runtime);
+      if (liveRoot.author.login !== login || liveRoot.body !== originalRoot.body) {
+        throw Object.assign(new Error(VERIFICATION_RECOVERY.thread_changed), { code: "thread_changed" });
+      }
+      if (liveThread.isResolved) return;
       if (!(await resolveThread(target.threadId, runtime))?.isResolved) {
         throw new Error(`Review thread did not resolve successfully: ${target.threadId}`);
       }
     } catch (error) {
-      const reason = error?.code === "head_changed" ? "head_changed" : "close_failed";
+      const reason = ["head_changed", "thread_changed"].includes(error?.code) ? error.code : "close_failed";
       for (const member of selectors.get(target.threadId)) record(target.threadId, member, reason);
       throw error;
     }

@@ -224,15 +224,21 @@ export function collectFingerprints(text, set) {
 
 export function fixedActThreadMembers(body, marker) {
   const members = new Map([[`${marker.fp}:${marker.angle}`, { fp: marker.fp, angle: marker.angle, severity: marker.severity }]]);
+  const validOffsets = new Set();
   for (const match of body.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) {
-    const [, fp, severity, angle] = match;
+    const [, fp, severity, angle, round] = match;
+    if (!Number.isSafeInteger(Number(round)) || Number(round) < 1) continue;
+    validOffsets.add(match.index);
     const key = `${fp}:${angle}`;
     if (!members.has(key)) members.set(key, { fp, angle, severity: normalizeSeverity(severity) });
   }
-  const mentioned = new Set();
-  collectFingerprints(body, mentioned);
-  for (const { fp } of members.values()) mentioned.delete(fp);
-  return [...members.values(), ...[...mentioned].map((fp) => ({ fp, angle: null }))];
+  const malformed = [];
+  for (const match of body.matchAll(FINDING_MARKER_FP_ONLY_RE)) {
+    if (validOffsets.has(match.index)) continue;
+    const angle = /^\s+severity=[a-z0-9._-]+\s+angle=([a-z0-9._-]+)\b/.exec(body.slice(match.index + match[0].length))?.[1] ?? null;
+    malformed.push({ fp: match[1], angle, malformed: true });
+  }
+  return [...members.values(), ...malformed];
 }
 
 /** A gate thread is deferred only when its body carries a finding marker and every marker fingerprint on it is in deferredFps. */
@@ -1044,6 +1050,7 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
   }
   return {
     repo: repoSlug, pr, gate, headSha: fullHeadSha, verdict, findings: normalizedFindings, provenance,
+    ...(typeof parsed.loggedAt === "string" ? { loggedAt: parsed.loggedAt } : {}),
     overallVerdict: overallVerdictRaw !== undefined ? overallVerdictRaw : null,
     executionMode: parsed.executionMode,
     ...(requireSeal ? { roundIdentity: parsed.roundIdentity } : {}),
@@ -1762,9 +1769,9 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
     let parsed;
     try {
       const file = path.join(dir, filename);
-      parsed = JSON.parse(await (angle === undefined ? readFile(file, "utf8") : readSealed(file)));
+      parsed = angle === undefined ? JSON.parse(await readFile(file, "utf8")) : await readGateFindingsLedger(file);
     } catch (error) {
-      if (angle !== undefined && error?.code === OUT_OF_BAND_WRITE) throw error;
+      if (angle !== undefined) throw error;
       continue;
     }
     if (!parsed || typeof parsed !== "object") continue;
@@ -1775,6 +1782,9 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
     // content — cross-check the ledger's OWN recorded repo/pr/gate before
     // trusting any finding inside it.
     if (parsed.repo !== repo || String(parsed.pr) !== String(pr) || parsed.gate !== gate) continue;
+    if (angle !== undefined && parsed.headSha !== filename.slice(gate.length + 1).split(".")[0].toLowerCase()) {
+      throw new Error(`Invalid findings log ${filename}`);
+    }
     // Same carry-forward eligibility gate write-gate-context.mjs applies before
     // trusting a prior ledger's dispositions (buildCarryForwardPlan,
     // resolve-angle-carry-forward.mjs): only `clean` or `findings_present` is a
@@ -1847,7 +1857,8 @@ const verdictHeadOf = (candidates) => {
  * snapshot of whatever disposition the FIRST posting of this finding
  * rendered, which can be stale relative to the very disagreement tier 2 just
  * detected, and letting it win on tier 2's ambiguity would defeat the
- * fail-closed intent (ADR 0088). A corrupt/unreadable local ledger file, one
+ * fail-closed intent (ADR 0088). For an angle-bound lookup, an unreadable or
+ * malformed log makes the history ambiguous. Otherwise a corrupt/unreadable local ledger file, one
  * whose own recorded repo/pr/gate does not match the inputs, or one whose
  * own `verdict` is not `clean`/`findings_present` (the same carry-forward
  * eligibility gate write-gate-context.mjs applies, buildCarryForwardPlan in
@@ -1903,8 +1914,8 @@ export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpR
   return Boolean(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase());
 }
 
-export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, ...lookup }) {
-  if (!angle || severity === "question") return null;
+export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, malformed, ...lookup }) {
+  if (!angle || severity === "question" || malformed) return null;
   const prior = await findJudgeDispositionForFingerprint({ ...lookup, gate: "pre_approval_gate", headSha, fp, angle });
   const priorHead = normalizeFullHeadSha(prior?.headSha);
   return prior?.disposition === "act" && !prior.remedyKind && priorHead !== headSha ? priorHead : null;
