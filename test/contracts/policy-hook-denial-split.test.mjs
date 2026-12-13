@@ -5,7 +5,7 @@ const RULE = "OPS-POLICY-HOOK-DENIAL-RECOVERABLE";
 const OWNER = "skills/docs/copilot-loop-operations.md";
 const ROLE_FILES = [
   "agents/templates/fixer.md",
-  "agents/developer.agent.md",
+  "agents/templates/developer.md",
   "agents/templates/review.md",
   "agents/templates/judge.md",
   "agents/gate-coordinator.agent.md",

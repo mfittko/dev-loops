@@ -11,8 +11,7 @@ import {
 // The reference must be a pointer/cross-reference, not a duplicated rule.
 for (const agent of ["developer", "fixer"]) {
   test(`${agent} agent references the tooling-internals anti-pattern`, async () => {
-    // The fixer procedure lives in its role template (ADR 2482).
-    const file = agent === "fixer" ? "agents/templates/fixer.md" : `agents/${agent}.agent.md`;
+    const file = `agents/templates/${agent}.md`;
     const content = await readRepo(file);
 
     // Assert the cross-reference link + a lightweight label only — the agent
@@ -21,7 +20,7 @@ for (const agent of ["developer", "fixer"]) {
       /tooling internals/i,
       agent === "fixer"
         ? /skills\/docs\/anti-patterns\.md/
-        : /\[Anti-patterns\]\(\.\.\/skills\/docs\/anti-patterns\.md#core-anti-patterns\)/,
+        : /\[Anti-patterns\]\(\.\.\/\.\.\/skills\/docs\/anti-patterns\.md#core-anti-patterns\)/,
     ], file);
   });
 }

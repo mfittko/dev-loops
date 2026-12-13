@@ -9,6 +9,7 @@ import { describe, test } from "bun:test";
 import { DevLoopConfigSchema, FileConfigSchema, resolveExtraToolsGuidance, resolveRoleExtraTools, resolveRoleModel } from "../src/config/config.mjs";
 import { buildAgentOverrides, buildClaudeLaunch, buildHeadlessClaudeInvocation, detectSessionMcpServers } from "../src/claude/headless-entry.mjs";
 import { decideAgentDispatch } from "../src/claude/hook-decisions.mjs";
+import { buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const withTools = (extraTools) => ({ version: 1, extraTools });
@@ -334,7 +335,8 @@ process.exit(3);
 });
 
 describe("decideAgentDispatch with agent overrides", () => {
-  const dispatch = (target, agentOverrides) => decideAgentDispatch({ callerAgentType: null, targetAgentType: target, prompt: "x", agentOverrides });
+  const prompt = buildDispatchPointer({ workOrderRef: "developer:ref", executionIdentity: "d1-0123abcd" });
+  const dispatch = (target, agentOverrides) => decideAgentDispatch({ callerAgentType: null, targetAgentType: target, prompt, agentOverrides });
 
   test("denies a namespaced dispatch of a listed role and names the bare type", () => {
     const decision = dispatch("dev-loops:developer", "developer,fixer");

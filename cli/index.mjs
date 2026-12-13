@@ -331,7 +331,6 @@ export const SUBCOMMAND_ROUTES = {
     "audit-session":        "scripts/loop/audit-pi-session.mjs",
     "pre-pr-review":        "scripts/loop/record-pre-pr-review.mjs",
     "spec-lint":            "scripts/loop/spec-lint.mjs",
-    "implementation-brief": "scripts/loop/implementation-brief.mjs",
     "validation-record":    "scripts/loop/validation-record.mjs",
   },
   pr: {
@@ -461,7 +460,6 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "audit-session": "Audit Pi or Claude Code session transcripts to measure token efficiency and context snowballing",
     "pre-pr-review": "Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only",
     "spec-lint": "Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions",
-    "implementation-brief": "Print the canonical review expectations of a spec body, offline and read-only",
     "validation-record": "Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)",
   },
   pr: {

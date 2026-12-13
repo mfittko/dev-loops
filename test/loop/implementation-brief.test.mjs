@@ -3,17 +3,14 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { runCli } from "../../cli/index.mjs";
 import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mjs";
-import { WORKER_RULE_BLOCK } from "../../scripts/github/_work-order-protocol.mjs";
-import { runGitFixture } from "../_helpers.mjs";
-import { buildImplementationBrief, main } from "../../scripts/loop/implementation-brief.mjs";
-import { resolveSelfCheckAngles } from "../../scripts/loop/_self-check-items.mjs";
+import { runGitFixture, runNode } from "../_helpers.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
+import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -66,34 +63,8 @@ async function fixtureRepo({ rules, decisions = {}, files = {}, withDecisions = 
   return root;
 }
 
-async function writeBody(root, body) {
-  const file = path.join(root, "spec-body.md");
-  await writeFile(file, body);
-  return file;
-}
-
-function buffer() {
-  let text = "";
-  return { stream: new Writable({ write(chunk, _enc, cb) { text += chunk; cb(); } }), read: () => text };
-}
-
-async function run(io, argv) {
-  const code = await main(argv, { stdout: io.stdout.stream, stderr: io.stderr.stream });
-  return { code, stdout: io.stdout.read(), stderr: io.stderr.read() };
-}
-
-function io() {
-  return { stdout: buffer(), stderr: buffer() };
-}
-
 async function expectPathRefusal(root, bad) {
-  const bodyFile = await writeBody(root, MATRIX);
-  const output = io();
-  const result = await run(output, ["--body-file", bodyFile, "--repo-root", root, "--paths", bad]);
-  assert.equal(result.code, 1, `${bad} must exit 1`);
-  assert.equal(result.stdout, "", `${bad} must print no brief`);
-  assert.equal(JSON.parse(result.stderr.trim()).ok, false);
-  assert.match(JSON.parse(result.stderr.trim()).error, /repo-relative path/u);
+  await assert.rejects(buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: [bad] }), { exitCode: 1 });
 }
 
 test("the brief carries the body's AC/DoD matrix rows and non-goals unchanged", async () => {
@@ -146,18 +117,12 @@ test("a fenced example inside the non-goals section is not read as non-goal item
   assert.deepEqual(brief.nonGoals, ["No gate credit."]);
 });
 
-test("a body without a matrix yields matrix null, a missing_ac_dod_matrix finding and exit 0", async () => {
+test("a body without a matrix yields a missing_ac_dod_matrix finding", async () => {
   const root = await fixtureRepo();
-  const body = "## Problem\n\nProse only.\n";
-  const brief = await buildImplementationBrief({ body, repoRoot: root });
+  const brief = await buildImplementationBrief({ body: "## Problem\n\nProse only.\n", repoRoot: root });
   assert.equal(brief.matrix, null);
   assert.deepEqual(brief.findings.map(({ kind }) => kind), ["missing_ac_dod_matrix"]);
   assert.deepEqual(brief.nonGoals, []);
-
-  const output = io();
-  const bodyFile = await writeBody(root, body);
-  assert.equal((await run(output, ["--body-file", bodyFile, "--repo-root", root])).code, 0);
-  assert.equal(JSON.parse(output.stdout.read()).matrix, null);
 });
 
 test("cited ADRs, accepted ADRs naming a touched path and amending records are all listed", async () => {
@@ -293,14 +258,6 @@ test("adrTripwirePaths holds the tripwire-shaped touched paths from the imported
   assert.deepEqual(brief.adrTripwirePaths, [".devloops", "packages/core/src/config/extension-defaults.yaml"]);
 });
 
-test("requiredReads always names the structural-quality rule and the changelog fragment README", async () => {
-  const root = await fixtureRepo();
-  for (const body of [MATRIX, "## Problem\n\nProse only.\n"]) {
-    const brief = await buildImplementationBrief({ body, repoRoot: root });
-    assert.deepEqual(brief.requiredReads, ["skills/docs/structural-quality.md", "changes/README.md"]);
-  }
-});
-
 test("declared paths are resolved, de-duplicated and reported when missing", async () => {
   const root = await fixtureRepo({ files: { "scripts/loop/known.mjs": "export const known = 1;\n" } });
   const brief = await buildImplementationBrief({
@@ -326,22 +283,12 @@ test("a declared but missing tripwire path still reaches adrTripwirePaths", asyn
   assert.deepEqual(brief.adrTripwirePaths, [".devloops.yaml"]);
 });
 
-test("a repo-relative --paths entry stays accepted", async () => {
+test("repo-relative planned paths are accepted with or without a ./ prefix", async () => {
   const root = await fixtureRepo({ files: { "src/a.mjs": "export const a = 1;\n" } });
-  const bodyFile = await writeBody(root, MATRIX);
-  const output = io();
-  const result = await run(output, ["--body-file", bodyFile, "--repo-root", root, "--paths", "src/a.mjs"]);
-  assert.equal(result.code, 0);
-  assert.deepEqual(JSON.parse(result.stdout).touchedPaths, ["src/a.mjs"]);
-});
-
-test("a ./-prefixed --paths entry stays accepted", async () => {
-  const root = await fixtureRepo({ files: { "src/a.mjs": "export const a = 1;\n" } });
-  const bodyFile = await writeBody(root, MATRIX);
-  const output = io();
-  const result = await run(output, ["--body-file", bodyFile, "--repo-root", root, "--paths", "./src/a.mjs"]);
-  assert.equal(result.code, 0);
-  assert.deepEqual(JSON.parse(result.stdout).touchedPaths, ["src/a.mjs"]);
+  for (const entry of ["src/a.mjs", "./src/a.mjs"]) {
+    const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: [entry] });
+    assert.deepEqual(brief.touchedPaths, ["src/a.mjs"]);
+  }
 });
 
 test("a POSIX-absolute --paths entry exits 1", async () => {
@@ -371,41 +318,11 @@ test("a --paths entry that normalizes to an empty path exits 1 instead of vanish
   await expectPathRefusal(await fixtureRepo(), ".");
 });
 
-test("a doc path and a ./-prefixed directory stay accepted --paths entries", async () => {
+test("a doc path and a ./-prefixed directory stay accepted as planned paths", async () => {
   const root = await fixtureRepo({ files: { "docs/structural-quality.md": "# Structural quality\n" } });
-  const bodyFile = await writeBody(root, MATRIX);
   for (const [entry, expected] of [["docs/structural-quality.md", "docs/structural-quality.md"], ["./docs", "docs"]]) {
-    const output = io();
-    const result = await run(output, ["--body-file", bodyFile, "--repo-root", root, "--paths", entry]);
-    assert.equal(result.code, 0, `${entry} must be accepted`);
-    assert.deepEqual(JSON.parse(result.stdout).touchedPaths, [expected]);
-  }
-});
-
-test("--help documents the flags, the output shape and the exit codes", async () => {
-  const output = io();
-  assert.equal((await run(output, ["--help"])).code, 0);
-  const usage = output.stdout.read();
-  for (const fragment of ["--body-file", "--paths", "--repo-root", "--jq", "Exit codes", "adrTripwirePaths", "requiredReads", "helperInventory", "importers", "importers_unavailable"]) {
-    assert.ok(usage.includes(fragment), `--help must document ${fragment}`);
-  }
-});
-
-test("a missing --body-file and an unknown flag are usage errors that exit 1", async () => {
-  for (const argv of [["--repo-root", repoRoot], ["--body-file", "spec.md", "--bogus"]]) {
-    const output = io();
-    assert.equal((await run(output, argv)).code, 1);
-    assert.equal(output.stdout.read(), "");
-    assert.equal(JSON.parse(output.stderr.read().trim()).ok, false);
-  }
-});
-
-test("an empty or whitespace --repo-root is a usage error that exits 1", async () => {
-  for (const value of ["", "   "]) {
-    const output = io();
-    assert.equal((await run(output, ["--body-file", "spec.md", "--repo-root", value])).code, 1);
-    assert.equal(output.stdout.read(), "");
-    assert.equal(JSON.parse(output.stderr.read().trim()).ok, false);
+    const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: [entry] });
+    assert.deepEqual(brief.touchedPaths, [expected]);
   }
 });
 
@@ -710,23 +627,9 @@ test("a checkout without docs/decisions reports missing_decision_records", async
   assert.ok(!JSON.stringify(brief).includes(root), "the finding must not echo the checkout root");
 });
 
-test("a malformed required-rules.json exits 2", async () => {
+test("a malformed required-rules.json fails the projection", async () => {
   const root = await fixtureRepo({ rules: '{"requiredRules": "not-an-array"}' });
-  const bodyFile = await writeBody(root, MATRIX);
-  const output = io();
-  const result = await run(output, ["--body-file", bodyFile, "--repo-root", root]);
-  assert.equal(result.code, 2);
-  assert.equal(result.stdout, "");
-  assert.match(JSON.parse(result.stderr.trim()).error, /Malformed registry/u);
-});
-
-test("--jq filters the brief through the shared emitResult seam", async () => {
-  const root = await fixtureRepo();
-  const bodyFile = await writeBody(root, MATRIX);
-  const output = io();
-  const result = await run(output, ["--body-file", bodyFile, "--repo-root", root, "--jq", ".requiredReads | length"]);
-  assert.equal(result.code, 0);
-  assert.equal(result.stdout.trim(), "2");
+  await assert.rejects(buildImplementationBrief({ body: MATRIX, repoRoot: root }), /Malformed registry/u);
 });
 
 test("the same inputs produce byte-identical output across two checkout roots", async () => {
@@ -738,15 +641,11 @@ test("the same inputs produce byte-identical output across two checkout roots", 
   const first = await trackedRepo(tree.files, { decisions: tree.decisions });
   const second = await trackedRepo(tree.files, { decisions: tree.decisions });
   const body = `${MATRIX}\nFollows ADR 0010.\n`;
-  const argvFor = (root, bodyFile) => ["--body-file", bodyFile, "--repo-root", root, "--paths", "src/touched.mjs"];
-  const left = io();
-  const right = io();
-  assert.equal((await run(left, argvFor(first, await writeBody(first, body)))).code, 0);
-  assert.equal((await run(right, argvFor(second, await writeBody(second, body)))).code, 0);
-  const output = left.stdout.read();
-  assert.equal(output, right.stdout.read());
-  // The populated importers and inventory branches are the ones compared.
-  assert.deepEqual(JSON.parse(output).importers, { "src/touched.mjs": { files: ["src/user.mjs"] } });
+  const project = (repoRoot) => buildImplementationBrief({ body, repoRoot, paths: ["src/touched.mjs"] });
+  const left = await project(first);
+  const right = await project(second);
+  assert.equal(JSON.stringify(left), JSON.stringify(right));
+  assert.deepEqual(left.importers, { "src/touched.mjs": { files: ["src/user.mjs"] } });
 });
 
 // The network modules the brief must never reach.
@@ -802,7 +701,7 @@ test("the brief's import graph reaches no network module, so its offline claim i
   const graph = await importGraph(path.join(repoRoot, "scripts", "loop", "implementation-brief.mjs"));
   assert.ok(graph.modules.length > 1, "the walk must follow relative imports");
   assert.ok(
-    graph.modules.includes(path.join(repoRoot, "scripts", "lib", "jq-output.mjs")),
+    graph.modules.includes(path.join(repoRoot, "scripts", "loop", "_repo-root-resolver.mjs")),
     "the walk must reach a transitive relative module",
   );
   // The brief imports @dev-loops/core subpaths, so an un-followed workspace
@@ -814,28 +713,16 @@ test("the brief's import graph reaches no network module, so its offline claim i
   assert.deepEqual(graph.specifiers.filter((specifier) => NETWORK_MODULES.has(specifier)), []);
 });
 
-test("cli/index.mjs registers and describes the implementation-brief verb", async () => {
-  const viaCli = (argv) => {
-    const output = io();
-    return runCli({ argv, stdout: output.stdout.stream, stderr: output.stderr.stream, cwd: repoRoot })
-      .then((code) => ({ code, stdout: output.stdout.read() }));
-  };
-  const help = await viaCli(["loop", "implementation-brief", "--help"]);
-  assert.equal(help.code, 0);
-  assert.ok(help.stdout.includes("Usage: dev-loops loop implementation-brief"));
-  assert.equal((await viaCli(["loop", "implementation-brief"])).code, 1);
-  const described = await viaCli(["loop", "--help"]);
-  assert.match(described.stdout, /implementation-brief\s+Print the canonical review expectations/u);
+test("cli/index.mjs no longer routes the implementation-brief command", async () => {
+  const cli = path.join(repoRoot, "cli", "index.mjs");
+  const retired = await runNode(cli, ["loop", "implementation-brief", "--help"], { cwd: repoRoot });
+  assert.doesNotMatch(retired.stdout, /implementation-brief/u);
+  const help = await runNode(cli, ["loop", "--help"], { cwd: repoRoot });
+  assert.doesNotMatch(help.stdout, /implementation-brief/u);
 });
 
-// The developer agent is the brief's ONE intended consumer (its own test below);
-// every other agent definition must stay a non-consumer.
-const BRIEF_CONSUMER_AGENTS = new Set(["developer.agent.md"]);
-// The brief's own registration surfaces: the CLI route table and the tool itself.
-// They are the only shipped modules allowed to name it, and the scan asserts both
-// are still covered so a stale allowlist entry cannot hide a renamed route.
-const BRIEF_REGISTRATION_MODULES = new Set([
-  path.join("cli", "index.mjs"),
+const BRIEF_MODULES = new Set([
+  path.join("scripts", "loop", "emit-worker-work-order.mjs"),
   path.join("scripts", "loop", "implementation-brief.mjs"),
 ]);
 
@@ -866,12 +753,12 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
   for (const root of ["scripts", path.join("packages", "core", "src"), "cli"]) {
     scanned.push(...(await collectSurface(path.join(repoRoot, root), (name) => name.endsWith(".mjs"), { recursive: true })));
   }
-  for (const relPath of BRIEF_REGISTRATION_MODULES) {
+  for (const relPath of BRIEF_MODULES) {
     assert.ok(scanned.includes(path.join(repoRoot, relPath)), `the scan must cover the registration surface ${relPath}`);
   }
   const surfaces = [
-    ...scanned.filter((file) => !BRIEF_REGISTRATION_MODULES.has(path.relative(repoRoot, file))),
-    ...(await collectSurface(path.join(repoRoot, "agents"), (name) => name.endsWith(".agent.md") && !BRIEF_CONSUMER_AGENTS.has(name))),
+    ...scanned.filter((file) => !BRIEF_MODULES.has(path.relative(repoRoot, file))),
+    ...(await collectSurface(path.join(repoRoot, "agents"), (name) => name.endsWith(".agent.md") )),
   ];
   assert.ok(surfaces.length > 100, `the scan must cover the shipped module surface, found ${surfaces.length}`);
   for (const relPath of [
@@ -902,16 +789,16 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
   }
 });
 
-test("both the developer agent source and its generated mirror carry the brief instruction", async () => {
-  const source = await readFile(path.join(repoRoot, "agents/developer.agent.md"), "utf8");
-  const generated = await readFile(path.join(repoRoot, ".claude/agents/developer.md"), "utf8");
-  assert.ok(source.includes("node <dev-loops-package-root>/cli/index.mjs loop implementation-brief"));
-  assert.ok(generated.includes("dev-loops-run cli/index.mjs loop implementation-brief"));
-  assert.ok(!generated.includes("<dev-loops-package-root>"), "the Pi token must not reach the Claude mirror");
-  for (const doc of [source, generated]) {
-    for (const fragment of ["adrTripwirePaths", "adrNeed", "first commit", "--jq .issue.body", "--jq .pr.body", "helperInventory", "`importers`", "before hand-back"]) {
-      assert.ok(doc.includes(fragment), `both agent surfaces must carry ${fragment}`);
-    }
+test("the developer's agent source and generated mirror both require the two pulls", async () => {
+  for (const file of ["agents/developer.agent.md", ".claude/agents/developer.md"]) {
+    const doc = await readFile(path.join(repoRoot, file), "utf8");
+    assert.match(doc, /context pull from your dispatch pointer/u);
+    assert.match(doc, /bound role-template pull/u);
+    assert.doesNotMatch(doc, /implementation-brief/u);
+  }
+  const template = await readFile(path.join(repoRoot, "agents/templates/developer.md"), "utf8");
+  for (const fragment of ["adrTripwirePaths", "adrNeed", "first commit", "helperInventory", "`importers`", "before hand-back"]) {
+    assert.ok(template.includes(fragment), `the pulled procedure must carry ${fragment}`);
   }
 });
 
@@ -1268,93 +1155,13 @@ test("a reader that imports and names the touched path appears once, and string-
   assert.deepEqual(entry.files, [...entry.files].sort());
 });
 
-test("the brief carries selfCheck with the config-sourced checklist items of the selected angles (finalStep on P2, CS1, CS2), one condensed constraint line per applicable angle, and no classes without logs or an export", async () => {
-  const root = await fixtureRepo();
-  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["src/b.mjs"] });
-  assert.deepEqual(brief.selfCheck.items.map((i) => i.id), ["C1", "C2", "C3", "C4", "K1", "CS1", "CS2", "A4", "I1", "I2", "S1", "A3", "A6", "P1", "P2", "K2"]);
-  assert.deepEqual(brief.selfCheck.items.filter((i) => i.finalStep).map((i) => i.id), ["CS1", "CS2", "P2"]);
-  assert.ok(brief.selfCheck.items.every((i) => i.angle && i.check.length > 0 && i.check.length <= 200 && !i.check.startsWith(i.id)));
-  assert.deepEqual(brief.selfCheck.classes, []);
-  assert.deepEqual(brief.selfCheck.copilotClasses, []);
-  assert.ok(brief.selfCheck.angles.length > 0 && brief.selfCheck.angles.length <= 8);
-  for (const a of brief.selfCheck.angles) {
-    assert.equal(a.id, `angle:${a.angle}`);
-    assert.ok(a.constraint.length > 0 && a.constraint.length <= 200);
-  }
-});
-
-test("selfCheck angle ids come from the declared --paths only, equal to resolveSelfCheckAngles for the same paths", async () => {
-  const root = await fixtureRepo();
-  await mkdir(path.join(root, "skills/docs"), { recursive: true });
-  await writeFile(path.join(root, "skills/docs/untouched.md"), "# untouched\n");
-  const brief = await buildImplementationBrief({ body: `${MATRIX}\nSee skills/docs/untouched.md.\n`, repoRoot: root, paths: ["scripts/a.mjs"] });
-  assert.ok(brief.touchedPaths.includes("skills/docs/untouched.md"));
-  const expected = (await resolveSelfCheckAngles(root, ["scripts/a.mjs"])).map((a) => a.id);
-  assert.deepEqual(brief.selfCheck.angles.map((a) => a.id), expected);
-});
-
-test("the selfCheck digest stays bounded with a large Copilot export, and the export is optional", async () => {
-  const root = await fixtureRepo();
-  const file = path.join(root, "threads.jsonl");
-  const bodies = ["Handle an empty input. ", "Fix the help text. ", "Add a test. ", "Other remark. "];
-  await writeFile(file, Array.from({ length: 200 }, (_, i) => JSON.stringify({ pr: i, author: "copilot-pull-request-reviewer", body: bodies[i % 4] + "z".repeat(500) })).join("\n"));
-  runGitFixture(root, ["remote", "add", "origin", "https://github.com/o/r.git"]);
-  const dir = path.join(root, "tmp", "gate-findings", "o-r", "pr-1");
-  await mkdir(dir, { recursive: true });
-  const findings = ["a1", "a2", "a3", "a4", "a5"].flatMap((angle, i) => Array.from({ length: 5 - i }, () => ({ angle, judgeDisposition: "act", summary: `${angle} ${"s".repeat(300)}` })));
-  await writeFile(path.join(dir, "draft_gate-aaaaaaa.json"), JSON.stringify({ loggedAt: "2026-01-01T00:00:00Z", findings }));
-  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, copilotFile: file });
-  assert.equal(brief.selfCheck.classes.length, 3);
-  assert.equal(brief.selfCheck.copilotClasses.length, 3);
-  assert.ok(brief.selfCheck.copilotClasses.every((c) => c.examples.length === 1 && c.examples[0].length <= 160));
-  assert.ok(JSON.stringify(brief.selfCheck).length < 7500);
-  const missing = await buildImplementationBrief({ body: MATRIX, repoRoot: root, copilotFile: path.join(root, "nope.jsonl") });
-  assert.deepEqual(missing.selfCheck.copilotClasses, []);
-});
-
-test("selfCheck.classes caps at 3 gate classes with one example each when the tmp root holds findings logs for 5 angles", async () => {
-  const root = await fixtureRepo();
-  runGitFixture(root, ["remote", "add", "origin", "https://github.com/o/r.git"]);
-  const dir = path.join(root, "tmp", "gate-findings", "o-r", "pr-1");
-  await mkdir(dir, { recursive: true });
-  const findings = ["a1", "a2", "a3", "a4", "a5"].flatMap((angle, i) => Array.from({ length: 5 - i }, () => ({ angle, judgeDisposition: "act", summary: `${angle} summary` })));
-  await writeFile(path.join(dir, "draft_gate-aaaaaaa.json"), JSON.stringify({ loggedAt: "2026-01-01T00:00:00Z", findings }));
-  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root });
-  assert.deepEqual(brief.selfCheck.classes.map((c) => c.angle), ["a1", "a2", "a3"]);
-  assert.ok(brief.selfCheck.classes.every((c) => c.examples.length === 1));
-});
-
-test("a relative --copilot-file resolves against --repo-root, not the process cwd", async () => {
-  const root = await fixtureRepo();
-  await writeFile(path.join(root, "threads.jsonl"), `${JSON.stringify({ author: "Copilot", body: "Add a test." })}\n`);
-  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, copilotFile: "threads.jsonl" });
-  assert.equal(brief.selfCheck.copilotClasses[0]?.class, "tests");
-});
-
-test("the brief carries the worker rule block and a commit form with its rules", async () => {
-  const root = await fixtureRepo();
-  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root });
-  assert.equal(brief.workerRules, WORKER_RULE_BLOCK);
-  assert.match(brief.commit.template, /^<type>\(<scope>\): <summary>\n/u);
-  assert.match(brief.commit.template, /Refs #<issue>/u);
-  const rules = brief.commit.rules.join("\n");
-  for (const text of [brief.commit.template, rules]) {
-    assert.doesNotMatch(text, /Co-Authored-By|Claude-Session/u);
-  }
-  for (const fragment of ["feat, fix, chore, docs, test, refactor, revert, perf, style, ci, build", "Closes, Fixes or Refs", "(#N)", "PRE-PR-BEFORE-FIRST-PUSH", "commit locally and do not push before the pre-PR review record covers the head", "LOCAL-TEST-FIRST-COVERAGE"]) {
-    assert.ok(rules.includes(fragment), `commit.rules names ${fragment}`);
-  }
-  const usage = await run(io(), ["--help"]);
-  assert.match(usage.stdout, /"workerRules"/u);
-  assert.match(usage.stdout, /"commit": \{ "template"/u);
-});
-
 test("a commit message filled from commit.template passes the real commit-msg guard and a (#N) subject is refused", async () => {
   const root = await fixtureRepo();
-  const { commit } = await buildImplementationBrief({ body: MATRIX, repoRoot: root });
-  const types = commit.rules.join("\n").match(/accepted types are ([a-z, ]+)\./u)[1].split(", ");
+  const { text: source } = buildSourceTemplate("developer");
+  const template = source.split("\n```text\n")[1].split("\n```")[0];
+  const types = source.match(/accepted types are ([a-z, ]+)\./u)[1].split(", ");
   assert.ok(types.length > 1);
-  const fill = (summary, type = "fix") => commit.template
+  const fill = (summary, type = "fix") => template
     .replace("<type>", type).replace("<scope>", "roles").replace("<summary>", summary)
     .replace("<body>", "Explain the change.").replace("<issue>", "3098");
   const guard = path.join(root, "commit-msg-guard.mjs");
