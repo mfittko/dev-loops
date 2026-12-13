@@ -22,7 +22,7 @@ async function readCapRoundLedger(ledgerFile, probeHead, gate, io) {
 /**
  * Readers: `ledgerPath(head)`,`ledgerFileExists(file)`, `rawLedgerExists(head)` (the ledger path built from the raw tmp root), `carryOriginHead()`, `baseMergeCapHead()`, `readVerdictMarkers(head)`, `readBaseRefName()`,
  * `maxReviewRounds()`, `countCapRounds({ head, readPrBase })`, `resolveDraftRoundCap({ head, prBase, readPrBase })` (-> { lowFixCapped, round, cap }; `readPrBase` is read after the repo root resolves),
- * `readClosedPriorRoundLogs({ onUnreadable })`, `effectiveRounds(closed, prBase)`, `isBaseOnlyMergeSince({ fromHead, baseRefName })`,
+ * `readClosedPriorRoundLogs({ onUnreadable })`, `isBaseOnlyMergeSince({ fromHead, baseRefName })`,
  * `readFindingsLedger(file, errorFactory)` (the ledger's { findings }) and `missingCapLedgerRefusal(probeHead)` (undefined when the head is the round being posted, else the refusal suffix).
  * The cap-round ledger findings come from one read: a missing ledger skips only the round being posted, an unreadable one fails closed with round_cap_reached.
  * Returns { capRoundHead }: the head whose ledger and posted verdict the act list belongs to.
@@ -73,19 +73,11 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
     }
   }
   if (guardFile && (gate === "draft_gate" || lowNitOnly)) {
-    // A ledger-less head keeps the raw count: the block below reads a base-only merge of the cap round as round cap+1.
+    // A ledger-less head counts the current round provisionally: the block below reads a base-only merge of the cap round as round cap+1.
     const roundBase = io.ledgerFileExists(io.ledgerPath(headSha)) ? await io.readBaseRefName() : undefined;
     let { lowFixCapped, round, cap } = await io.resolveDraftRoundCap({ head: headSha, prBase: roundBase ?? null });
     // When the carry seam accepts, the act list belongs to the origin head's round, so the round and cap are counted there, not one round late at the ledger-less head.
     let seamCounted = false; // the round is already counted at the origin head, so the base-only rewrite below must not reinterpret it
-    // The raw count of a ledger-less head holds earlier base-merge-forced rounds too: drop those (not the head's own merge, which the block below decides) so a base-only merge of the cap round still reads as cap+1.
-    if (cap > 0 && round > cap + 1 && roundBase === undefined) {
-      const baseRefName = await io.readBaseRefName();
-      if (baseRefName) try {
-        const closed = await io.readClosedPriorRoundLogs({});
-        round -= closed.length - (await io.effectiveRounds(closed, baseRefName)).length;
-      } catch { /* an unreadable round keeps the raw count */ }
-    }
     if (gate === "draft_gate" && !io.ledgerFileExists(io.ledgerPath(headSha)) && await io.carryOriginHead()) {
       ({ lowFixCapped, round, cap } = await io.resolveDraftRoundCap({ head: await io.carryOriginHead(), readPrBase: async () => await io.readBaseRefName() ?? null }));
       seamCounted = true;

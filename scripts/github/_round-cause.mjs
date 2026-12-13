@@ -1,10 +1,9 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
-import { isInRoundRewrite, readClosedPriorRoundLogs, readGateContext } from "./write-gate-context.mjs";
+import { isBaseMergeRound, isInRoundRewrite, readClosedPriorRoundLogs, readRoundBase } from "./write-gate-context.mjs";
 
 export const ROUND_CAUSES = Object.freeze(["first", "developer_findings", "system_rerun", "base_refresh", "body_only", "other_head_move"]);
 
@@ -12,16 +11,16 @@ const DIGEST_RE = /^[0-9a-f]{64}$/;
 
 /**
  * Pure cause rules, first match wins. `baseOnly` is read only for a head move.
- * `sameHeadRerun` ("system_rerun" or "body_only") is a retirement or blocked-ledger record at this head; it applies before the no-prior and head-move rules only, so a prior round at the same head keeps the digest rule.
+ * A retirement or blocked attempt never replaces a closed round as the base-merge anchor.
  */
 export function deriveRoundCause({ prior, headSha, prBodySha256, baseOnly, sameHeadRerun }) {
   if (prior && String(prior.headSha).toLowerCase() === String(headSha).toLowerCase()) {
     const a = prior.prBodySha256;
     return DIGEST_RE.test(a ?? "") && DIGEST_RE.test(prBodySha256 ?? "") && a !== prBodySha256 ? "body_only" : "system_rerun";
   }
+  if (prior && baseOnly) return "base_refresh";
   if (sameHeadRerun) return sameHeadRerun;
   if (!prior) return "first";
-  if (baseOnly) return "base_refresh";
   return Array.isArray(prior.findings) && prior.findings.some((f) => f?.judgeDisposition === "act") ? "developer_findings" : "other_head_move";
 }
 
@@ -84,11 +83,11 @@ export async function findSameHeadRerun({ repoRoot, repo, pr, gate, headSha, tmp
 
 /**
  * Reads the prior round the same way the round count does, probes git only for a head move, then derives the cause. Returns `{ roundCause, warnings }`.
- * Telemetry only, so it never refuses a write: a git or gate-context read error means no base-only merge, and a prior ledger with a sealed-ledger mismatch is excluded
+ * A git or gate-context read error leaves the round chargeable, and a prior ledger with a sealed-ledger mismatch is excluded
  * (never trusted) and named in `warnings`, as are an unreadable (truncated or invalid-verdict) prior ledger, an unreadable retirement record and an unreadable directory. The cap, retention and carry-forward readers stay fail-closed.
  * A completed live ledger of the same round keeps its stamped cause, because a later head's ledger must not re-derive it on a repeated write.
  */
-export async function resolveRoundCause(options, { repoRoot, baseOnlyMerge = isBaseOnlyMergeSince }) {
+export async function resolveRoundCause(options, { repoRoot, baseOnlyMerge = isBaseMergeRound }) {
   const { repo, pr, gate, headSha, tmpRoot, roundIdentity, prBodySha256 } = options;
   const warnings = [];
   const skipped = (message) => { if (!warnings.includes(message)) warnings.push(message); };
@@ -107,11 +106,10 @@ export async function resolveRoundCause(options, { repoRoot, baseOnlyMerge = isB
     ? await findSameHeadRerun({ repoRoot, repo, pr, gate, headSha, tmpRoot: root, extraRoots: options.contextTmpRoot ? [options.contextTmpRoot] : [], incoming: roundIdentity, sinceMs: Date.parse(prior?.loggedAt) || 0, blockedSinceMs: 0, warn: skipped })
     : undefined;
   let baseOnly = false;
-  if (!sameHeadRerun && prior && String(prior.headSha).toLowerCase() !== head) {
+  if (prior && String(prior.headSha).toLowerCase() !== head) {
     try {
-      const context = await readGateContext({ repo, pr, gate, headSha, tmpRoot: options.contextTmpRoot }, { repoRoot });
-      const base = context?.baseFreshness?.base;
-      if (typeof base === "string" && base) baseOnly = (await baseOnlyMerge({ fromHead: prior.headSha, head: headSha, mainRef: `origin/${base}`, repoRoot })) === true;
+      const base = await readRoundBase(options, { repoRoot, contextTmpRoot: options.contextTmpRoot });
+      if (base) baseOnly = (await baseOnlyMerge({ fromHead: prior.headSha, head: headSha, mainRef: `origin/${base}`, repoRoot })) === true;
     } catch {
       baseOnly = false;
     }

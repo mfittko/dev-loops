@@ -459,7 +459,7 @@ const OUTCOME_PATHS = [
   "scripts/github/write-gate-context.mjs", "scripts/loop/consolidate-fanin.mjs", "scripts/loop/check-judge-decision.mjs",
   "scripts/github/_carried-verdict.mjs", "packages/core/src/loop/base-merge-verdict-carry.mjs",
   ".devloops", "package.json", "packages/core/package.json",
-  "scripts/gate-x.mjs", "scripts/loop/x/gate-check.mjs", "scripts/github/build-adjacent-bundle.mjs",
+  "scripts/gate-x.mjs", "scripts/loop/x/gate-check.mjs", "scripts/github/build-adjacent-bundle.mjs", "scripts/github/_round-cause.mjs",
   "skills/docs/validation-policy.md", "skills/docs/spec-authority-contract.md", "skills/local-implementation/SKILL.md",
   ".claude/skills/docs/validation-policy.md", ".claude/skills/docs/spec-authority-contract.md", "agents/docs.agent.md", ".claude/agents/docs.md",
   "packages/core/src/config/config.mjs", "packages/core/src/loop/spec-authority.mjs", "packages/core/src/analysis/diff-analyzer.mjs", "packages/core/src/analysis/change-classifier.mjs", "skills/docs/copilot-loop-operations.md", ".claude/skills/docs/copilot-loop-operations.md", "skills/docs/contract-style-guide.md", ".claude/skills/docs/contract-style-guide.md", "scripts/github/_findings-x.mjs", "skills/docs/acceptance-criteria-verification.md", ".claude/skills/docs/structural-quality.md",

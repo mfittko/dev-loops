@@ -4,7 +4,8 @@ import path from "node:path";
 import { test } from "bun:test";
 import { ROUND_CAUSES, deriveRoundCause, resolveRoundCause } from "../../scripts/github/_round-cause.mjs";
 import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { withTempDir } from "../_helpers.mjs";
+import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
+import { initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -51,11 +52,45 @@ test("T6 a head move after a round without an act item is other_head_move", () =
   assert.equal(deriveRoundCause({ prior: prior(), headSha: B, baseOnly: false }), "other_head_move");
 });
 
-test("T6b a same-head rerun record wins over the no-prior and head-move rules, not the same-head digest rule", () => {
+test("T6b a rerun record yields to the same-head digest or a forced merge", () => {
+  assert.equal(deriveRoundCause({ prior: prior(), headSha: B, baseOnly: true, sameHeadRerun: "body_only" }), "base_refresh");
   assert.equal(deriveRoundCause({ prior: undefined, headSha: B, sameHeadRerun: "system_rerun" }), "system_rerun");
   assert.equal(deriveRoundCause({ prior: prior({ findings: [{ judgeDisposition: "act" }] }), headSha: B, sameHeadRerun: "body_only" }), "body_only");
   assert.equal(deriveRoundCause({ prior: prior({ prBodySha256: D1 }), headSha: A, prBodySha256: D2, sameHeadRerun: "system_rerun" }), "body_only");
   assert.equal(deriveRoundCause({ prior: prior({ prBodySha256: D1 }), headSha: A, prBodySha256: D1, sameHeadRerun: "body_only" }), "system_rerun");
+});
+
+test("a conflicted base merge keeps its ledger-root base and discount after a blocked retry (#3793)", async () => {
+  await withTempDir(async (dir) => {
+    initGitFixture(dir, { branch: "main" });
+    const git = (...args) => runGitFixture(dir, args);
+    const commit = async (value) => {
+      await writeFile(path.join(dir, "shared"), value);
+      git("add", "shared");
+      git("commit", "-qm", value);
+      return git("rev-parse", "HEAD");
+    };
+    git("switch", "-c", "topic");
+    const priorHead = await commit("topic");
+    git("switch", "main");
+    git("update-ref", "refs/remotes/origin/main", await commit("base"));
+    git("switch", "topic");
+    assert.throws(() => git("merge", "main"));
+    const headSha = await commit("resolved");
+    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const args = { ...ID, verdict: "clean", findings: "[]", tmpRoot: path.join(dir, "ledger"), contextTmpRoot: path.join(dir, "contexts") };
+    await writeGateFindingsLog({ ...args, headSha: priorHead }, { repoRoot: dir });
+    await writeBaseCtx(args.tmpRoot, headSha);
+    const current = { ...args, headSha };
+    const cap = await resolveDraftRoundCap(current, { repoRoot: dir, contextTmpRoot: args.contextTmpRoot });
+    assert.equal(cap.round, 1);
+    const blocked = await writeGateFindingsLog({ ...current, verdict: "blocked" }, { repoRoot: dir });
+    assert.equal(blocked.log.roundCause, "base_refresh");
+    const retry = await writeGateFindingsLog(current, { repoRoot: dir });
+    assert.equal(retry.log.roundCause, "base_refresh");
+    const next = await resolveDraftRoundCap({ ...args, headSha: await commit("fix") }, { repoRoot: dir, prBase: "main" });
+    assert.equal(next.round, 2);
+  });
 });
 
 test("T7 a throwing base probe is called once, never throws and is not base_refresh", async () => {
