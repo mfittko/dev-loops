@@ -300,7 +300,10 @@ if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseReadyForReviewCliArgs(process.argv.slice(2)).help);
   main().then(c => { process.exitCode = c; }).catch(e => {
     const failure = e.approvalHandoff
-      ? JSON.stringify({ ok: false, error: e.message, approvalHandoff: e.approvalHandoff })
+      ? JSON.stringify({
+        ok: false, error: e.message, approvalHandoff: e.approvalHandoff,
+        recovery: "Follow the instructions in approvalHandoff.text, then retry the ready preflight.",
+      })
       : formatCliError(e);
     process.stderr.write(`${failure}\n`);
     process.exitCode = 1;

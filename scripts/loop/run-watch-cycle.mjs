@@ -548,12 +548,13 @@ export async function runWatchCycle(
     if (!repoSlugEquals(repo, approvalWatch.repo) || pr !== approvalWatch.pr) {
       throw new Error(`The approval handoff belongs to ${approvalWatch.repo}#${approvalWatch.pr}. Use that PR or re-run the preflight for ${repo}#${pr}.`);
     }
-    const blocked = (gate) => attachWatcherExclusivityBlock({
-      ok: false, repo, pr, approval: {
-        status: "blocked", reason: gate.detail ?? gate.reason,
-        recovery: "Use the existing lane owner or re-run startup to reconcile ownership before watching.",
-      },
-    }, gate);
+    const blocked = (gate) => {
+      const recovery = "Use the existing lane owner or re-run startup to reconcile ownership before watching.";
+      return attachWatcherExclusivityBlock({
+        ok: false, repo, pr, recovery,
+        approval: { status: "blocked", reason: gate.detail ?? gate.reason, recovery },
+      }, gate);
+    };
     const ownership = await ensureOwnershipImpl({ repo, pr, env, cwd: leaseCwd });
     if (!ownership.ok) return blocked({ reason: ownership.error, detail: ownership.message, target: `${repo}#${pr}`, waitKind: "approval" });
     const gate = await gateExclusivity("approval", approvalWatch.headSha);
