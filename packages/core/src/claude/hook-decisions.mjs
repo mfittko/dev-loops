@@ -697,8 +697,9 @@ function runsPullScript(head, args) {
     if (arg.includes("$")) return possiblePull();
     if (head === "node" && (arg === "--check" || arg === "-c")) return false;
     if (head === "bun" && arg === "run") continue;
-    if (/^(?:--require|-r|--import|--loader|--experimental-loader|--env-file|--conditions|--cwd|--preload)$/.test(arg)) {
-      if (WORK_ORDER_PULL_SCRIPT.test(args[++i])) return true;
+    const option = /^(?:--require|-r|--import|--loader|--experimental-loader|--env-file|--conditions|--cwd|--preload)(?:=(.*))?$/s.exec(arg);
+    if (option) {
+      if (WORK_ORDER_PULL_SCRIPT.test(option[1] ?? args[++i])) return true;
       continue;
     }
     if (!arg.startsWith("-")) return WORK_ORDER_PULL_SCRIPT.test(arg);
