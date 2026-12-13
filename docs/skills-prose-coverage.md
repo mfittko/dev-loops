@@ -327,7 +327,7 @@ Owners below are source or workflow owners. Action applies to the instruction at
 Embedded configuration fields below inherit their file's stored byte count from the inventory. Config resolution chooses the effective gate and repository override. The checklist consumers are the implementation-brief projection and worker context. The template consumes angle prompts via keyed sections.
 
 | Source path | Stored bytes | Owner | Recipient | Load trigger | Authority and content | Action | Follow-up |
-| --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| --- | ---: | --- | --- | --- | --- | --- | --- |
 | `scripts/claude/generate-claude-assets.mjs` | 15849 | Claude asset generator | Claude plugin and source-checkout roles | Asset generation or reproducibility test | Projection, rendered tool/header text | retain | 3902 |
 | `scripts/loop/implementation-brief.mjs` | 24352 | Worker briefing | Developer, docs, quality | Resolve the task spec and derive brief | Projection, local checks and task evidence | select at point of use | 3904 |
 | `packages/core/src/loop/review-dispatch-plan.mjs` | 39380 | Review planner | Gate coordinator and reviewer | Request plan and unit generation | Authority for request shape, status separate | retain | 3903 |
