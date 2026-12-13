@@ -183,6 +183,8 @@ test("Codex bootstrap pins emitting source bytes and keeps canonical authority a
     assert.equal(Object.hasOwn(bootstrap, "instructions"), false, "the Codex instructions moved into the template");
     const template = filterTemplateSections(await readFile(plan.workOrder.roleTemplate.path, "utf8"), plan.workOrder.roleTemplate.keys);
     assert.match(template, /shasum.*hash.*fully read.*requiredReads.*actual cwd.*stop/s);
+    assert.match(template, /direct handoff for an issue with no PR.*before dispatching a developer.*loop startup --issue <target.issue> --no-reconcile.*laneCommits.*pre-PR review nextAction within the existing handoff authority/);
+    assert.doesNotMatch(filterTemplateSections(await readFile(plan.workOrder.roleTemplate.path, "utf8"), plainPin.keys), /direct handoff for an issue with no PR/);
     // Main/base and candidate renderers must agree: native spawn inherits the parent's cwd.
     const originalRenderer = (workOrder, executionIdentity) => `# Coordinator work order (ADR 0106)\n\n${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}\`\`\`json\n${JSON.stringify(workOrder, null, 2)}\n\`\`\`\n`;
     assert.equal(originalRenderer(plan.workOrder), renderCoordinatorWorkOrder(plan.workOrder));

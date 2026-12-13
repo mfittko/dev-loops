@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync, rmSync, cpSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync, rmSync, cpSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -2412,6 +2412,11 @@ test("--issue resumes a committed worker at pre-PR review without writing lane s
     assert.deepEqual(failedRead, noWorktree);
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /laneCommits.*origin\/main/);
+
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    renameSync(lane, `${lane}-moved`);
+    mkdirSync(lane);
+    assert.deepEqual(await startup(), noWorktree, "a stale registration and replacement directory carry no committed progress");
   });
 });
 

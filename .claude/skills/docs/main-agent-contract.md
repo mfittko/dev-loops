@@ -200,9 +200,11 @@ the child's handback into the next authorized dispatch or the user result. Do no
 solely because a child was spawned. Pi's dispatch-and-return posture below remains Pi-only; Claude's
 existing completion join is unchanged.
 
-When an interim coordinator hand-back lists workers still in flight, MAIN joins
-each listed child with bounded `collaboration.wait_agent` calls. Verify each named
-worker by agent id with `collaboration.list_agents` and read its completed result.
+While a coordinator remains active, MAIN waits for its next report. When the Codex
+runtime forces the coordinator to return with workers still in flight, MAIN uses
+the interim status and joins each listed child with bounded `collaboration.wait_agent`
+calls. Verify the coordinator's return and each named worker by agent id with
+`collaboration.list_agents`, and read each completed worker's result.
 Once the children have completed successfully, MAIN emits the resumed coordinator
 with `--entry direct --input <startup-output path>` using the path in the hand-back
 and dispatches its payload unchanged, without waiting for an operator message.
@@ -296,7 +298,8 @@ The rule binds the coordinator on every harness, so it stays outside the section
 - Claude Code: The orchestrator sends all decisions for one block in one message.
 - Claude Code: The orchestrator reads the latest hand-back before it re-instructs.
 - Claude Code: On the next notification of a reporter that named children in flight, read its output file before acting.
-- Every harness: A hand-back or pause that lists children in flight and names no run-ending case is interim, whether or not it says so. It is a status, not a result. The orchestrator relays it as a status, does not re-dispatch a listed child, and waits for the reporter's next report.
+- Codex: When native status shows a coordinator was forced to return with an interim child list, follow [Codex active joins](#codex-active-joins). The interim report is status outside the validated final hand-back packet.
+- Every harness: A hand-back or pause that lists children in flight and names no run-ending case is interim, whether or not it says so. It is a status, not a result. The orchestrator relays it as a status, does not re-dispatch a listed child, and waits for the reporter's next report while the reporter remains active. A forced Codex return follows the recovery step above.
 - Every harness: A report that names a run-ending case (a run-ending case from the Unit coordinator boundaries section, or a gate coordinator's terminal `units_stalled`, `round_retired` or `ci_not_green` hand-back under `GATE-EXEC-HARNESS-JOIN`) is final even when it lists children. The orchestrator treats each listed child as still running. A hand-back that states it is interim under `GATE-EXEC-HARNESS-JOIN` and whose packet status names no run-ending case is interim. When its packet status names a run-ending case, the forced hand-back has ended the reporter's run, so it is final and the orchestrator waits for no further report.
 - Every harness: A second hand-back that repeats the report the orchestrator already consumed, by first line and child list, from the same coordinator with the run state unchanged, is a duplicate. This holds for interim reports too and takes precedence over the interim bullet. A report whose packet status names a run-ending case is never a duplicate of a consumed report that named none. The orchestrator reads the state, acts on nothing and relays nothing.
 

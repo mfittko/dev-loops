@@ -1827,13 +1827,14 @@ function withIssueLaneCommits(result, { issue, cwd, config, env }) {
     const [main, ...linked] = listWorktreeEntries(cwd, { env: gitEnv, timeout });
     const lanePath = resolveWorktreePath({ repoRoot: main.path, kind: "issue", number: issue });
     const lane = linked.find((entry) => entry.path === lanePath);
-    // Git can still list a removed worktree until pruning. Read only the live lane.
-    if (!lane?.branch || !lstatSync(lane.path, { throwIfNoEntry: false })?.isDirectory()) return result;
+    // Git can still list a removed worktree until pruning. Verify its live linked checkout.
+    if (!lane?.branch || !lstatSync(path.join(lane.path, ".git"), { throwIfNoEntry: false })?.isFile()) return result;
+    const gitOpts = { cwd: lane.path, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+    const [root, branchRef] = execFileSync("git", ["rev-parse", "--show-toplevel", "--symbolic-full-name", "HEAD"], { ...gitOpts, timeout }).trim().split("\n");
+    if (root !== lane.path || branchRef !== lane.branch) return result;
     const branch = lane.branch.replace(/^refs\/heads\//u, "");
     const base = resolveBaseBranch(config, { cwd: main.path });
-    const ahead = execFileSync("git", ["rev-list", "--count", `refs/remotes/origin/${base}..${lane.head}`], {
-      cwd: main.path, env: gitEnv, timeout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-    }).trim();
+    const ahead = execFileSync("git", ["rev-list", "--count", `refs/remotes/origin/${base}..${lane.head}`], { ...gitOpts, timeout }).trim();
     if (ahead === "0") return result;
     const nextAction = `Continue at the pre-PR review of head ${lane.head} on ${branch} (PRE-PR-BEFORE-FIRST-PUSH).`;
     return { ...result, laneCommits: { branch, head: lane.head }, nextAction, bundle: { ...result.bundle, nextAction } };
