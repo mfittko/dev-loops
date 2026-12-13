@@ -2747,8 +2747,8 @@ async function tickReviewerVerifiedItems({ repo, pr, verifiedItems: allVerified,
     ac: new Set(inList(artifact?.prBodyUncheckedAcItems).map((l) => String(l).trim()).filter((l) => !prSkipped.ac.has(l))),
     dod: new Set(inList(artifact?.prBodyUncheckedDodItems).map((l) => String(l).trim()).filter((l) => !prSkipped.dod.has(l))),
   };
-  const prTick = await tick(prData.body, [...byCategory.ac, ...byCategory.dod], (bodyFile) =>
-    editPr({ repo, pr, bodyFile, addAssignees: [], removeAssignees: [] }, { env, ghCommand, run: runChild }),
+  const prTick = await tick(prData.body, [...byCategory.ac, ...byCategory.dod], (bodyFile, tickAuthority) =>
+    editPr({ repo, pr, bodyFile, addAssignees: [], removeAssignees: [] }, { env, ghCommand, run: runChild, ...tickAuthority }),
   pr, { byCategory });
   const issueLabels = inList(artifact?.uncheckedAcItems);
   const tickedIssueBodies = [];
