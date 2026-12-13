@@ -828,8 +828,31 @@ function ghBodyWriterRegex(subcmd) {
 /** A `gh pr edit` literal anywhere in a command string, quoted or not. */
 const GH_BODY_WRITER_LITERAL = new RegExp(`\\bgh\\s+${GH_GLOBAL_REPO_FLAGS}pr\\s+edit(?=[\\s"'\`]|$)`, "i");
 
-/** A shell wrapper that hides a command from per-segment inspection: `bash|sh|zsh|dash|ksh -c`, `eval`, `xargs`. */
+/** Runners can interpret arguments or stdin as shell text. `env -S` also splits a quoted argument into a command. */
+const BODY_WRITE_RUNNER_RE = /(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?(?:(?:ba|z|da|k)?sh|eval|xargs|source|\.)(?=$|[\s;&|()<>`])|(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?env\s+[^;&|\n]*?(?:-[A-Za-z]*S|--split-string)/;
 const SHELL_WRAPPER_RE = /(?:^|[\s;&|(])(?:(?:\S*\/)?(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\S*c|eval|xargs)(?=\s)/;
+
+/** Strip data for body matching while retaining quoted command words, flags and structured API fields. */
+export function rawBodyWriteCommandView(command) {
+  const tok = tokenizeShellCommand(command);
+  if (tok.incomplete) return command;
+  const view = stripQuotedLiterals(command, true, false, (body, start) =>
+    !/\s/.test(body) || /^(?:--(?:body(?:-file)?|(?:raw-)?field|split-string)=|(?:body|query)=|-[bFf]|-[A-Za-z]*S)/.test(body) ||
+    /query=$/.test(command.slice(0, start)));
+  return BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, "")) ? command : view;
+}
+
+/** The hook can exempt a body-shaped API call only when the endpoint is provably a different literal path. */
+export function rawBodyWriteApiTargetsProtectedPath(command) {
+  const { segments, incomplete, ticks } = tokenizeShellCommand(command);
+  if (incomplete || ticks.length || segments.length !== 1 || segments[0].heredocs.length ||
+    segments[0].words.some((w) => w.op || w.subs.length)) return true;
+  const [{ endpoint } = {}] = extractGhApiEndpointSegments(command);
+  if (!endpoint || !/^(?:https?:\/\/[a-z\d.-]+\/)?\/?[a-z\d_.-]+(?:\/[a-z\d_.-]+)*\/?$/i.test(endpoint)) return true;
+  const apiPath = normalizeGhApiEndpoint(endpoint);
+  return /(?:^|\/)(?:pulls|issues)\/(?:\d+)(?:\/|$)|^graphql$/i.test(apiPath) ||
+    apiPath.split("/").some((part) => part === "." || part === "..");
+}
 
 /**
  * Shell-word unquoting for flag tokens: the shell strips the quotes, so `'--body'`, `"-F"` and
@@ -853,9 +876,13 @@ function unquoteFlagTokens(segment) {
  * @param {string} command @param {string|null} [managedSlug] @returns {boolean}
  */
 export function commandContainsRawPrBodyEdit(command, managedSlug = null) {
-  if (SHELL_WRAPPER_RE.test(command) && GH_BODY_WRITER_LITERAL.test(command)) return true;
+  const view = rawBodyWriteCommandView(command);
+  if (!GH_BODY_WRITER_LITERAL.test(view)) return false;
   const res = [ghBodyWriterRegex("pr")];
-  return shellSegments(command).map(unquoteFlagTokens).some((segment) =>
+  const segments = shellSegments(command).map(unquoteFlagTokens);
+  if (SHELL_WRAPPER_RE.test(view) || (BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, "")) &&
+    !segments.some((segment) => res.some((re) => re.test(segment))))) return true;
+  return segments.some((segment) =>
     res.some((re) => {
       if (!re.test(segment)) return false;
       // An explicit --repo/-R that is provably another repo is out of scope (fail closed otherwise).
@@ -878,11 +905,14 @@ export function commandContainsRawPrBodyEdit(command, managedSlug = null) {
 export function commandContainsRawPrBodyApiWrite(command, managedSlug = null) {
   // A `gh api` literal inside `bash -c`/`eval`/`xargs` hides its flags from segment inspection: mirror the
   // CLI half and deny the literal when it names a pull/issue path with a body field or `--input`, or `updatePullRequest`.
-  if (SHELL_WRAPPER_RE.test(command) && /\bgh\s+api\b/.test(command)
+  const view = rawBodyWriteCommandView(command);
+  if (!/\bgh\s+api\b/.test(view)) return false;
+  const segments = extractGhApiEndpointSegments(command);
+  if ((SHELL_WRAPPER_RE.test(view) || (BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, "")) && !segments.length))
     && (/updatePullRequest/.test(command) || (/(?:pulls|issues)\/(?:\d+|\{\})/.test(command) && /body=|--input/.test(command)))) return true;
   const owner = managedSlug ? `(?:${managedSlug.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}|\\{owner\\}/\\{repo\\})` : "[^/]+/[^/]+";
   const re = new RegExp(`^(?:repos/${owner}/)?(?:pulls|issues)/\\d+$`, "i");
-  return extractGhApiEndpointSegments(command).map((e) => ({ ...e, segment: unquoteFlagTokens(e.segment) })).some(({ segment, endpoint }) => {
+  return segments.map((e) => ({ ...e, segment: unquoteFlagTokens(e.segment) })).some(({ segment, endpoint }) => {
     if (endpoint && /^graphql$/i.test(endpoint)) return /updatePullRequest/.test(segment);
     if (!endpoint || !re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, ""))) return false;
     // `--input` supplies the whole payload, so it is a write without a method flag (gh then POSTs).
@@ -959,7 +989,7 @@ function blankQuotedForFlags(command) {
  * `waitView` (the detached-wait operator view) also keeps a quoted span visible unless every segment around it passes `inertQuoteSegment`. The poll predicates use the default mode, as on origin/main.
  * @param {string} command @param {boolean} [precise] @param {boolean} [waitView] @returns {string}
  */
-function stripQuotedLiterals(command, precise = false, waitView = false) {
+function stripQuotedLiterals(command, precise = false, waitView = false, keepQuote = null) {
   const tok = tokenizeShellCommand(command);
   if (!precise && hasQuotePairingHazard(command)) return command;
   const text = precise ? blankDataHeredocs(command, tok) : command;
@@ -973,7 +1003,7 @@ function stripQuotedLiterals(command, precise = false, waitView = false) {
     const body = text.slice(start + 1, end - 1);
     const subst = /\$\(|`/.test(body);
     const kept = precise
-      ? (subst && kind === "double") || (waitView && all.some(({ w, seg }) => w.start <= start && end <= w.end && !inertQuoteSegment(tok, seg))) || payloads.some((w) => w.start <= start && end <= w.end)
+      ? keepQuote?.(body, start) || (subst && kind === "double") || (waitView && all.some(({ w, seg }) => w.start <= start && end <= w.end && !inertQuoteSegment(tok, seg))) || payloads.some((w) => w.start <= start && end <= w.end)
       : subst || // executable code in quotes: preserve (fail-closed)
         /(?:^|\s)(?:-[A-Za-z]*c[A-Za-z]*(?:\s+--)?|--command|eval)\s*$/.test(text.slice(0, start)); // -c/eval payload: real shell syntax
     out += text.slice(pos, start) + (kept ? text.slice(start, end) : " ");

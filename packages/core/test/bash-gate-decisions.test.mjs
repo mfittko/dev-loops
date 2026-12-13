@@ -1154,6 +1154,33 @@ test("the canonical spelling passes for the main agent and is denied for a subag
   assert.match(decideBashGateDeny({ ...BASE, role: "developer", command }).reason, /^OPERATOR-DECISION-RECORDER/);
 });
 
+test("the PR body rule allows quoted literals and closed data heredocs", () => {
+  for (const command of [
+    "cat > tmp/x.mjs <<'EOF'\nxargs gh api repos/mfittko/dev-loops/issues/5 --input f.json\nEOF",
+    "cat > tmp/x.mjs <<'EOF'\nxargs gh pr edit 5 --body-file b.md\nEOF",
+    "printf '%s' 'xargs gh api repos/mfittko/dev-loops/issues/5 --input f.json'",
+    "sed -i '' 's#a#gh pr edit 5 --body-file b.md#' tmp/x.md",
+    "dev-loops-run cli/index.mjs pr create --title 'explain gh pr edit --body'",
+    "gh api -X PUT repos/mfittko/dev-loops/rulesets/1 --input r.json",
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+});
+
+test("the PR body rule denies executable and unclassifiable shell text", () => {
+  for (const command of [
+    "gh pr edit 5 --body-file b.md",
+    "echo x | xargs gh pr edit 5 --body-file b.md",
+    "echo 'gh pr edit 5 --body x' | sh",
+    "bash -c 'gh pr edit 5 --body x'",
+    'eval "gh api repos/mfittko/dev-loops/pulls/5 -f body=x"',
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command })?.ruleId, "ADR-TRIPWIRE-STANDING-WAIVER", command);
+  }
+  const incomplete = "cat > tmp/x.mjs <<'EOF'\ngh pr edit 5 --body x";
+  assert.equal(decideBashGateDeny({ ...BASE, command: incomplete })?.ruleId, "OPS-NO-INLINE-INTERPRETER");
+});
+
 test("quoted prose that mentions dev-loops-run and plain runner commands are not denied", () => {
   for (const command of [
     `git commit -m "docs: run dev-loops-run scripts/foo.mjs"`,
