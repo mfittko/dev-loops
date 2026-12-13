@@ -648,6 +648,23 @@ const GH_API_VALUE_LONG_FLAGS = new Set([
   "--method", "--field", "--raw-field", "--header", "--repo", "--jq", "--preview",
   "--template", "--hostname", "--input", "--cache", "--cache-ttl", "--unix-socket",
 ]);
+const GH_API_BOOLEAN_FLAGS = new Set(["--help", "-h", "--include", "-i", "--paginate", "--silent", "--slurp", "--verbose"]);
+
+function ghApiEndpoint(args, requireKnownFlags = false) {
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (token === "--") return args[i + 1] ?? null;
+    if (!token.startsWith("-") || token === "-") return token;
+    const flag = token.split("=", 1)[0];
+    if (flag === "-H" || GH_API_VALUE_FLAGS.has(flag.toLowerCase()) || GH_API_VALUE_LONG_FLAGS.has(flag.toLowerCase())) {
+      if (token === flag) i++;
+      continue;
+    }
+    if (/^-[HxXmFfrqpt]./.test(token) || GH_API_BOOLEAN_FLAGS.has(flag)) continue;
+    if (requireKnownFlags) return null;
+  }
+  return null;
+}
 
 function ghApiRegex() {
   return new RegExp(`^${SHELL_EXEC_PREFIX}gh\\s+api(?:\\s|$)`, "i");
@@ -670,37 +687,8 @@ export function extractGhApiEndpointSegments(command) {
     if (!re.test(segment)) continue;
     const remainder = segment.replace(re, "").replace(/(?:--help|-h)\s*$/i, "").trim();
     if (!remainder) continue;
-    const tokens = remainder.split(/\s+/);
-    let endpoint = null;
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i];
-      if (!token.startsWith("-")) {
-        endpoint = token;
-        break;
-      }
-      // `-h`/`--help` is a boolean help flag (consumes no value); mid-command it must not swallow
-      // the endpoint and silently bypass the write-path deny. `-H` is the case-sensitive header
-      // value flag and stays value-taking here even though `-h` is excluded from the folded set.
-      if (token === "-h" || token === "--help") continue;
-      const lower = token.toLowerCase();
-      if (token === "-H" || GH_API_VALUE_FLAGS.has(lower) || GH_API_VALUE_LONG_FLAGS.has(lower)) {
-        i += 1; // consume the flag's value token
-        // A value that opens with a quote may span whitespace (e.g. `-H "Accept: application/vnd.github+json"`)
-        // — keep consuming tokens until the matching closing quote so the quoted value is skipped whole
-        // and a later positional endpoint is not mis-read as the value's remainder.
-        if (i < tokens.length && (tokens[i][0] === '"' || tokens[i][0] === "'")) {
-          const quote = tokens[i][0];
-          while (i < tokens.length && !tokens[i].endsWith(quote)) i += 1;
-        }
-      }
-    }
-    // A quoted endpoint (`gh api "repos/..."`) carries its surrounding quotes through the tokenizer;
-    // strip them so the write-path/anchor regexes see the bare path.
-    if (endpoint && endpoint.length >= 2 && (endpoint[0] === '"' || endpoint[0] === "'")) {
-      const q = endpoint[0];
-      if (endpoint.endsWith(q)) endpoint = endpoint.slice(1, -1);
-    }
-    out.push({ segment, endpoint });
+    const words = tokenizeShellCommand(remainder).segments[0]?.words ?? [];
+    out.push({ segment, endpoint: ghApiEndpoint(words.map((w) => w.value)) });
   }
   return out;
 }
@@ -830,7 +818,6 @@ const GH_BODY_WRITER_LITERAL = new RegExp(`\\bgh\\s+${GH_GLOBAL_REPO_FLAGS}pr\\s
 
 /** Runners can interpret arguments or stdin as shell text. `env -S` also splits a quoted argument into a command. */
 const BODY_WRITE_RUNNER_RE = /(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?(?:(?:ba|z|da|k)?sh|eval|xargs|source|\.)(?=$|[\s;&|()<>`])|(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?env\s+[^;&|\n]*?(?:-[A-Za-z]*S|--split-string)/;
-const SHELL_WRAPPER_RE = /(?:^|[\s;&|(])(?:(?:\S*\/)?(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\S*c|eval|xargs)(?=\s)/;
 
 /** Strip data for body matching while retaining quoted command words, flags and structured API fields. */
 export function rawBodyWriteCommandView(command) {
@@ -847,7 +834,9 @@ export function rawBodyWriteApiTargetsProtectedPath(command) {
   const { segments, incomplete, ticks } = tokenizeShellCommand(command);
   if (incomplete || ticks.length || segments.length !== 1 || segments[0].heredocs.length ||
     segments[0].words.some((w) => w.op || w.subs.length)) return true;
-  const [{ endpoint } = {}] = extractGhApiEndpointSegments(command);
+  const [exe, verb, ...args] = segments[0].words.map((word) => word.value);
+  if (exe?.split("/").at(-1)?.toLowerCase() !== "gh" || verb?.toLowerCase() !== "api") return true;
+  const endpoint = ghApiEndpoint(args, true);
   if (!endpoint || !/^(?:https?:\/\/[a-z\d.-]+\/)?\/?[a-z\d_.-]+(?:\/[a-z\d_.-]+)*\/?$/i.test(endpoint)) return true;
   const apiPath = normalizeGhApiEndpoint(endpoint);
   return /(?:^|\/)(?:pulls|issues)\/(?:\d+)(?:\/|$)|^graphql$/i.test(apiPath) ||
@@ -878,10 +867,9 @@ function unquoteFlagTokens(segment) {
 export function commandContainsRawPrBodyEdit(command, managedSlug = null) {
   const view = rawBodyWriteCommandView(command);
   if (!GH_BODY_WRITER_LITERAL.test(view)) return false;
+  if (BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, ""))) return true;
   const res = [ghBodyWriterRegex("pr")];
   const segments = shellSegments(command).map(unquoteFlagTokens);
-  if (SHELL_WRAPPER_RE.test(view) || (BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, "")) &&
-    !segments.some((segment) => res.some((re) => re.test(segment))))) return true;
   return segments.some((segment) =>
     res.some((re) => {
       if (!re.test(segment)) return false;
@@ -908,7 +896,7 @@ export function commandContainsRawPrBodyApiWrite(command, managedSlug = null) {
   const view = rawBodyWriteCommandView(command);
   if (!/\bgh\s+api\b/.test(view)) return false;
   const segments = extractGhApiEndpointSegments(command);
-  if ((SHELL_WRAPPER_RE.test(view) || (BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, "")) && !segments.length))
+  if (BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, ""))
     && (/updatePullRequest/.test(command) || (/(?:pulls|issues)\/(?:\d+|\{\})/.test(command) && /body=|--input/.test(command)))) return true;
   const owner = managedSlug ? `(?:${managedSlug.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}|\\{owner\\}/\\{repo\\})` : "[^/]+/[^/]+";
   const re = new RegExp(`^(?:repos/${owner}/)?(?:pulls|issues)/\\d+$`, "i");

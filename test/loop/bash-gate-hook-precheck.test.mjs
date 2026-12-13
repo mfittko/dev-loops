@@ -170,6 +170,9 @@ for (const command of [
   "gh api -f body=x -X PATCH repos/o/r/pulls/5",
   "gh api -X PUT repos/o/r/pulls/5/reviews/9 -f body=x",
   'gh api "$EP" --input f.json',
+  'gh api --header="X-Note: some text" repos/o/r/pulls/5 --input f.json',
+  "gh api user && echo 'gh api repos/o/r/pulls/5 --input f.json' | sh",
+  "gh pr edit 5 --title x && echo 'gh pr edit 5 --body y' | sh",
   // The graphql body-write token rule: gh, api, graphql and updatePullRequest/updateIssue/body.
   "sudo gh api graphql -f query=mutation{updatePullRequest}",
   "gh api graphql -f query='mutation{updatePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
@@ -208,6 +211,7 @@ test("non-body writes and reads remain allowed", async () => {
       "sed -i '' 's#a#gh pr edit 5 --body-file b.md#' tmp/x.md",
       "printf '%s' 'cd . && timeout 30 gh pr edit 5 --body x'",
       "gh api -X PUT repos/o/r/rulesets/1 --input r.json",
+      'gh api --header="X-Note: some text" repos/o/r/rulesets/1 --input r.json',
       "timeout 30 gh pr edit 5 --add-label needs-review",
       "timeout 30 gh api repos/o/r/pulls/5",
       "nice -n 5 gh pr edit 5 --add-label needs-review",

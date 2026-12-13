@@ -1174,6 +1174,9 @@ test("the PR body rule denies executable and unclassifiable shell text", () => {
     "echo 'gh pr edit 5 --body x' | sh",
     "bash -c 'gh pr edit 5 --body x'",
     'eval "gh api repos/mfittko/dev-loops/pulls/5 -f body=x"',
+    'gh api --header="X-Note: some text" repos/mfittko/dev-loops/pulls/5 --input f.json',
+    "gh api user && echo 'gh api repos/mfittko/dev-loops/pulls/5 --input f.json' | sh",
+    "gh pr edit 5 --title x && echo 'gh pr edit 5 --body y' | sh",
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, command })?.ruleId, "ADR-TRIPWIRE-STANDING-WAIVER", command);
   }
