@@ -52,6 +52,8 @@ Output (stdout):
   When already present in a DIFFERENT column than requested, item also carries
   { moved: false, currentColumn, requestedColumn } — the add stays an idempotent
   no-op (use "queue move" to relocate), but signals the ignored column request.
+  A present card with no Status gets the requested Status and reports
+  alreadyPresent: true; a present card with a Status is never moved.
   refinement (present only when the pickup-column gate ran): either
     { refined: true } or, on a headless --auto divert,
     { refined: false, diverted: true, requestedColumn, parkedColumn, reason, missing }.
@@ -59,7 +61,7 @@ Output (stdout):
 ${JQ_OUTPUT_USAGE}
 
 Exit codes:
-  0 — success (or no-op when already present)
+  0 — success (or no-op when already present with a Status)
   1 — usage or argument error
   2 — GitHub API error / invalid --jq filter
   3 — project, field, column, or issue/PR not found
@@ -253,7 +255,9 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
     if (err?.code !== "ITEM_NOT_FOUND" && !onlyForbidden) throw err;
   }
 
-  if (existing) {
+  // A present card with a Status is never moved; one with none falls through
+  // to set the requested Status (skipping the add).
+  if (existing && extractStatus(existing) !== null) {
     const existingStatus = extractStatus(existing);
     let issueNumber = null;
     let prNumber = null;
@@ -345,12 +349,12 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   }
 
   // 6. Add item to project
-  const addPayload = await ghGraphql(ADD_PROJECT_ITEM, {
+  const addPayload = existing ? null : await ghGraphql(ADD_PROJECT_ITEM, {
     projectId: project.id,
     contentId,
   }, env, child);
 
-  const newItem = addPayload?.data?.addProjectV2ItemById?.item;
+  const newItem = existing ?? addPayload?.data?.addProjectV2ItemById?.item;
   if (!newItem) {
     throw Object.assign(new Error("Failed to add item to project"), { code: "MUTATION_FAILED" });
   }
@@ -375,7 +379,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
       issueNumber,
       prNumber,
       status: effectiveTargetStatus,
-      alreadyPresent: false,
+      alreadyPresent: Boolean(existing),
     },
     ...(refinement ? { refinement } : {}),
   };

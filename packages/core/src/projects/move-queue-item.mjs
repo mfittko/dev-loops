@@ -19,7 +19,7 @@ const UPDATE_ITEM_FIELD = [
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild, cwd = null } = {}) {
+async function main(args, { env = process.env, runChild, cwd = null, expectedColumn } = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
@@ -50,8 +50,8 @@ async function main(args, { env = process.env, runChild, cwd = null } = {}) {
     }
   }
 
-  // 5. No-op if already at target column
-  if (previousColumn === toColumn) {
+  // A conditional move must respect a claim observed since the caller's read.
+  if (previousColumn === toColumn || (expectedColumn !== undefined && previousColumn !== expectedColumn)) {
     return {
       ok: true,
       item: {
@@ -59,7 +59,7 @@ async function main(args, { env = process.env, runChild, cwd = null } = {}) {
         issueNumber,
         prNumber,
         previousColumn,
-        newColumn: toColumn,
+        newColumn: previousColumn,
         unchanged: true,
       },
     };
