@@ -134,10 +134,10 @@ test("round-trip: write valid provenance -> buildFanoutEnforcement reads it -> p
     await writeGateFindingsLog(
       {
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
-        // dry/kiss/pr-checklist are real preApproval pool angles (shipped
+        // srp/kiss/pr-checklist are real preApproval pool angles (shipped
         // extension defaults); pr-checklist is also the gate's mandatory
         // angle, so angle-coverage enforcement passes at write time.
-        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
+        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
       },
       { repoRoot: repoA },
     );
@@ -199,7 +199,7 @@ test("shadow-bug: a provenance-less ledger in an earlier checkout does NOT shado
     await writeGateFindingsLog(
       {
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
-        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
+        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
       },
       { repoRoot: repoA },
     );
@@ -236,7 +236,7 @@ test("residual shadow: a below-floor ledger in cwd checkout does NOT shadow a sa
     await writeGateFindingsLog(
       {
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
-        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
+        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
       },
       { repoRoot: repoA },
     );
@@ -279,7 +279,7 @@ test("selector scaled floor: a hand-crafted 3-fresh-angle/2-reviewer shadow does
     await writeRawLedger(repoB, {
       distinctReviewers: 2,
       perAngle: [
-        { angle: "dry", reviewer: "review-a" },
+        { angle: "srp", reviewer: "review-a" },
         { angle: "kiss", reviewer: "review-b" },
         { angle: "pr-checklist", reviewer: "review-c" },
       ],
@@ -288,7 +288,7 @@ test("selector scaled floor: a hand-crafted 3-fresh-angle/2-reviewer shadow does
     await writeGateFindingsLog(
       {
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
-        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
+        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
       },
       { repoRoot: repoA },
     );
@@ -311,9 +311,9 @@ test("selector pairing: a hand-crafted PADDED shadow (cardinality met, one revie
     await writeRawLedger(repoB, {
       distinctReviewers: 3,
       perAngle: [
-        { angle: "dry", reviewer: "review-a" },
+        { angle: "srp", reviewer: "review-a" },
         { angle: "kiss", reviewer: "review-a" },
-        { angle: "dry", reviewer: "review-b" },
+        { angle: "srp", reviewer: "review-b" },
         { angle: "pr-checklist", reviewer: "review-c" },
       ],
     });
@@ -321,7 +321,7 @@ test("selector pairing: a hand-crafted PADDED shadow (cardinality met, one revie
     await writeGateFindingsLog(
       {
         repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]",
-        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
+        provenance: JSON.stringify({ distinctReviewers: 3, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "kiss", reviewer: "review-b" }, { angle: "pr-checklist", reviewer: "review-c" }] }),
       },
       { repoRoot: repoA },
     );
@@ -349,7 +349,7 @@ const ANGLE_CONFIG = {
   gates: {
     requireFanoutEvidence: true,
     draft: { required: true },
-    preApproval: { required: true, angles: ["dry", { name: "pr-checklist", mandatory: true }] },
+    preApproval: { required: true, angles: ["srp", { name: "pr-checklist", mandatory: true }] },
   },
 };
 
@@ -364,7 +364,7 @@ test("detect-checkpoint-evidence: a fanout_fanin ledger missing a mandatory angl
     await mkdir(path.dirname(fullLedgerPath), { recursive: true });
     await writeFile(fullLedgerPath, JSON.stringify({
       repo: "owner/repo", pr: 42, gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: [],
-      provenance: { distinctReviewers: 2, perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "dry", reviewer: "review-b" }] },
+      provenance: { distinctReviewers: 2, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "srp", reviewer: "review-b" }] },
     }) + "\n", "utf8");
 
     const enforcement = await buildFanoutEnforcement({
@@ -404,7 +404,7 @@ test("detect-checkpoint-evidence: a fanout_fanin ledger naming a FOREIGN angle b
       config: ANGLE_CONFIG, cwd: repoB,
     });
     const pa = enforcement.gates.find((g) => g.name === "pre_approval_gate");
-    assert.deepEqual(pa.anglePool, ["pr-checklist", "dry", "threat-model"], "enforcement must carry the resolved pool as anglePool");
+    assert.deepEqual(pa.anglePool, ["pr-checklist", "srp", "threat-model"], "enforcement must carry the resolved pool as anglePool");
     const check = buildPreMergeGateCheck(cleanEvidenceFor(HEAD), 0, null, enforcement);
     assert.equal(check.ok, false);
     assert.ok(
@@ -452,14 +452,14 @@ test("angle-contract shadow: a stale checkout's provenance FAILING the angle con
     await mkdir(path.dirname(stalePath), { recursive: true });
     await writeFile(stalePath, JSON.stringify({
       repo: "owner/repo", pr: 42, gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: [],
-      provenance: { distinctReviewers: 2, perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "dry", reviewer: "review-b" }] },
+      provenance: { distinctReviewers: 2, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "srp", reviewer: "review-b" }] },
     }) + "\n", "utf8");
     // repoA (enumerated later) carries the ledger whose provenance PASSES.
     const goodPath = path.join(repoA, ledgerPath);
     await mkdir(path.dirname(goodPath), { recursive: true });
     await writeFile(goodPath, JSON.stringify({
       repo: "owner/repo", pr: 42, gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: [],
-      provenance: { distinctReviewers: 2, perAngle: [{ angle: "dry", reviewer: "review-a" }, { angle: "pr-checklist", reviewer: "review-b" }] },
+      provenance: { distinctReviewers: 2, perAngle: [{ angle: "srp", reviewer: "review-a" }, { angle: "pr-checklist", reviewer: "review-b" }] },
     }) + "\n", "utf8");
 
     const enforcement = await buildFanoutEnforcement({

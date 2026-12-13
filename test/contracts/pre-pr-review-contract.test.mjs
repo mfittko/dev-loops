@@ -228,8 +228,8 @@ test("the contract and the fixer state that a gate fix pass pushes in the full p
   const contract = readRepo(CONTRACT).replace(/\s+/g, " ");
   assert.ok(contract.includes("A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337)"), "contract must state the full-phase fix pass");
   assert.ok(contract.includes("the `pre-push-reviewer` role."), "contract must name the one role");
-  const fixer = readRepo("agents/fixer.agent.md");
-  assert.match(fixer, /A gate fix work order \(source `act-list` or `threads`, full phase, ADR 0337\)/);
+  const fixer = readRepo("agents/templates/fixer.md");
+  assert.match(fixer, /## Mode: gate fix/);
   assert.match(fixer, /A gate fix pass pushes in the full phase \(ADR 0337\)/);
 });
 
@@ -287,4 +287,10 @@ test("PRE-PR-STALE-SURFACE-SWEEP is cited on both the Pi and the Claude surfaces
   for (const rel of ["agents/developer.agent.md", "skills/local-implementation/SKILL.md", ".claude/agents/developer.md", ".claude/skills/local-implementation/SKILL.md"]) {
     assert.ok(readRepo(rel).includes("PRE-PR-STALE-SURFACE-SWEEP"), `${rel} must cite PRE-PR-STALE-SURFACE-SWEEP`);
   }
+});
+
+test("PRE-PR-STALE-SURFACE-SWEEP compares only In scope and Non-goals, because pr create renders the AC and DoD sections", () => {
+  const sweep = readRepo("skills/docs/pre-pr-review-contract.md");
+  assert.match(sweep, /compares the PR body's In scope and Non-goals items with the linked issue body/);
+  assert.doesNotMatch(sweep, /In scope, Acceptance criteria, Definition of done and Non-goals items/);
 });

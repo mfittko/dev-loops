@@ -4,6 +4,8 @@
 
 Accepted — 2026-12-04 ([issue 3812](https://github.com/mfittko/dev-loops/issues/3812)). Amends [3727](3727-merge-owner-deny-matches-shell-words.md) for the denial text.
 
+Amended by [3744](3744-merge-owner-literal-allowlist-and-redirect-tokens.md): the compliant form text is `read merge-pr.mjs with the Read tool; only the main session runs it`.
+
 ## Context
 
 Issue 3812 records a draft_gate deadlock. A reviewer unit on PR 3809 died four times on a denied read-only `sed -n` of the merge script. The deny ended with a `stop` marker and had no compliant form, so the reviewer could not recover.

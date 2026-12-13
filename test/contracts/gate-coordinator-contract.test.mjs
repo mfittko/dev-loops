@@ -127,8 +127,8 @@ test("the rule states the fail-closed fan-out-unavailable path and never degradi
   assertClaims(failClosedSection, [["`GATE-EXEC-GATE-COORDINATOR`", "returns this signal", "dev-loop coordinator"]], "fail-closed routing");
 });
 
-test("agents/dev-loop.agent.md's sub-loop bullet names the gate coordinator and the rule, and drops the ambiguous phrase", async () => {
-  const content = await readRepo("agents/dev-loop.agent.md");
+test("the coordinator template's sub-loop bullet names the gate coordinator and the rule, and drops the ambiguous phrase", async () => {
+  const content = await readRepo("agents/templates/coordinator.md");
   // Scope to the sub-loop bullet line itself (not the whole file): the join
   // bullet a few lines down also says "gate coordinator", so a whole-file
   // match would still pass if the sub-loop bullet stopped naming it (AC2).
@@ -158,10 +158,6 @@ test("agents/dev-loop.agent.md's sub-loop bullet names the gate coordinator and 
 // edit here would leave the other harness's read surface stale. Both
 // surfaces must carry the rule id and gate-coordinator wording.
 test("the Claude surfaces mirror the rule id and gate-coordinator wording", async () => {
-  const claudeAgent = await readRepo(".claude/agents/dev-loop.md");
-  assert.match(claudeAgent, /gate coordinator/, "expected .claude/agents/dev-loop.md to name the gate coordinator");
-  assert.match(claudeAgent, /GATE-EXEC-GATE-COORDINATOR/, "expected .claude/agents/dev-loop.md to link the rule");
-
   const claudeContract = await readRepo(".claude/skills/docs/gate-coordinator-contract.md");
   assert.match(
     claudeContract,
@@ -186,12 +182,11 @@ test("the Pi surface (package.json's pi manifest and the rendered agent) carries
   assert.deepEqual(pkg.pi?.agents, ["agents"], "expected package.json's pi.agents manifest to name the agents/ source root");
   assert.deepEqual(pkg.pi?.skills, ["skills"], "expected package.json's pi.skills manifest to name the skills/ source root");
 
-  const devLoopAgentSource = await readRepo("agents/dev-loop.agent.md");
-  const renderedForPi = renderPiAgent(devLoopAgentSource);
+  // The dev-loop procedure lives in the coordinator template (ADR 2482), which no harness renders: Pi pulls it by role.
   assert.match(
-    renderedForPi,
+    await readRepo("agents/templates/coordinator.md"),
     /GATE-EXEC-GATE-COORDINATOR/,
-    "expected agents/dev-loop.agent.md, rendered through renderPiAgent (Pi's actual read path), to link the rule",
+    "expected agents/templates/coordinator.md to link the rule",
   );
 
   const piContractContent = await readRepo(CONTRACT_DOC);
@@ -225,7 +220,7 @@ test("renderPiAgent maps the gate-coordinator subagent tool to the Pi subagent t
 });
 
 test("every gate-coordinator dispatch site names the gate-coordinator agent", async () => {
-  for (const file of ["agents/dev-loop.agent.md", ".claude/agents/dev-loop.md"]) {
+  for (const file of ["agents/templates/coordinator.md"]) {
     const lines = (await readRepo(file)).split("\n");
     const subLoop = lines.find((line) => line.trimStart().startsWith("- Every sub-loop"));
     const childSpawn = lines.find((line) => line.trimStart().startsWith("- No child subagent spawning"));
@@ -246,13 +241,49 @@ test("the review skill's dev-loop route dispatches a gate-coordinator agent for 
     "When the `review` route runs inside a `dev-loop` agent (`loop startup --pr <n> --review`), that agent dispatches one `gate-coordinator` agent for the round.",
   ));
   assert.ok(content.includes("In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post."));
-  assert.ok(content.includes("It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt"));
+  assert.ok(content.includes("emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` (plus `--auto` when the operator gave it), dispatches the printed `dispatchPayload` unchanged"));
   assert.ok(!content.includes("In the main session this skill dispatches the `review` agents directly."));
-  assert.ok(content.includes("an `openQuestions` entry with scope `operator_owned_line`"));
+  assert.ok(content.includes("hands back `commentUrl`, `openerPath` and `submitCommand` with `nextAction: phase4_submit_choice`"));
+  assert.ok(!content.includes("scope `operator_owned_line`"));
 });
 
-test("the dev-loop agent reads only the gate coordinator's typed round result", async () => {
-  const content = await readRepo("agents/dev-loop.agent.md");
+test("the review skill's coordinator rewrites the pending draft with the opener before it hands back (issue 3934)", async () => {
+  const content = (await readRepo("skills/review/SKILL.md")).replace(/\s+/g, " ");
+  const start = content.indexOf("**Coordinator hand-back:**");
+  assert.ok(start !== -1);
+  const end = content.indexOf("- **`--auto`/headless:**", start);
+  assert.ok(end > start);
+  const bullet = content.slice(start, end);
+  assert.ok(bullet.includes("reruns the first post's command with `--human-opener-file <openerPath>` added"));
+  assert.ok(bullet.includes("`<openerPath>` is the first result's `openerPath` word for word"));
+  assert.ok(bullet.includes("hands back after that call succeeds"));
+  assert.ok(bullet.includes("When the recovery names `--interactive-confirm` or the interactive submit choice, the coordinator runs no part of it and hands back the refusal text word for word."));
+  assert.ok(bullet.includes("A failed rewrite hand-back omits the line \"The pending draft carries the opener.\""));
+  assert.ok(bullet.includes("The hand-back states: \"The pending draft carries the opener.\""));
+  assert.ok(bullet.includes("follows the refusal's `recovery`, reruns the call once, and on a second refusal hands back the refusal text word for word"));
+  assert.ok(bullet.includes("A result without `openerPath` gets no opener and no rewrite."));
+  assert.ok(!content.includes("To show the draft on GitHub before the choice"));
+  assert.ok(!content.includes("it also runs the Discard and the direct post described next"));
+  assert.ok(!content.includes("after the Discard that the next sentence names"));
+  assert.ok(content.includes("names `commentUrl` in the submit question as the draft that will be posted"));
+  assert.ok(content.includes("Otherwise the main session shows the handed-back refusal or error text and `previewBody` is the text that will be posted."));
+  assert.ok(content.includes("After an edit of the opener file, `previewBody` is the text that will be posted."));
+  const mechanical = "For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then creates the review directly through the selected non-pending mode, built from `submitCommand` without `--human-opener-file <openerPath>` or `--require-pending`, keeping that mode's preview and confirmation safeguards.";
+  assert.ok(bullet.includes(mechanical));
+  assert.equal(content.split(mechanical).length, 4);
+  const rewrite = "reruns the first post's command with `--human-opener-file <openerPath>` added";
+  const summaries = content.slice(0, content.indexOf("Every command of this route runs"));
+  assert.equal(summaries.split(rewrite).length, 3);
+  for (const anchor of ["The `dev-loop` agent posts `--submit comment --auto`", "The coordinator posts `--submit comment --auto` on an `--auto` run"]) {
+    const from = summaries.indexOf(anchor);
+    assert.ok(from !== -1, anchor);
+    const paragraph = summaries.slice(from);
+    assert.ok(paragraph.indexOf(rewrite) !== -1 && paragraph.indexOf(rewrite) < paragraph.indexOf("hands back `commentUrl`"), anchor);
+  }
+});
+
+test("the coordinator template reads only the gate coordinator's typed round result", async () => {
+  const content = await readRepo("agents/templates/coordinator.md");
   assert.match(content, /The coordinator reads only the gate coordinator's typed round result, as `GATE-EXEC-GATE-COORDINATOR` lists it\./);
 });
 
@@ -301,7 +332,7 @@ test("the contract rule and the dev-loop agent pin the Claude Code gate topology
   assert.match(rule, wording);
   assert.match(rule, /direct child/);
   assert.match(rule, /never routes the round through a further nested driver/);
-  for (const file of ["agents/dev-loop.agent.md", ".claude/agents/dev-loop.md"]) {
+  for (const file of ["agents/templates/coordinator.md"]) {
     const content = collapse(await readRepo(file));
     assert.match(content, wording, file);
     assert.match(content, /direct child/, file);

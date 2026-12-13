@@ -537,12 +537,7 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
         const parse = await run("node", ["--check", "--", file], { cwd: root, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
         if (parse.code !== 0) await failVerify(`Post-merge parse check failed for ${file}: ${parse.stderr.trim() || `exit ${parse.code}`}. Run git merge origin/${result.base} by hand and fix ${file}`);
       }
-    } catch (error) {
-      if (error.verifyFailed) throw error;
-      await failVerify(`Post-resolve verification error: ${error.message}`);
-    }
-    if (result.resolvedFiles.length > 0) {
-      try {
+      if (result.resolvedFiles.length > 0) {
         const base = readBase(root);
         if (base.reason) await failVerify(`Post-resolve verification refused: ${base.reason}`);
         // Only the base block runs; the checkout's own validation block is never read.
@@ -555,11 +550,11 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
           }
           result.verified = true;
         }
-      } catch (error) {
-        // A thrown base read or spawn error must still drop the unverified merge commit.
-        if (error.verifyFailed) throw error;
-        await failVerify(`Post-resolve verification error: ${error.message}`);
       }
+    } catch (error) {
+      // A thrown diff, parse, base read or spawn error must still drop the unverified merge commit.
+      if (error.verifyFailed) throw error;
+      await failVerify(`Post-resolve verification error: ${error.message}`);
     }
   }
   if (options.push) {

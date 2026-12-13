@@ -216,7 +216,7 @@ export function createModel() {
       if (s.gate === "pre_approval_gate") f.copilot = 1;
       s.verdict_head = s.verdict_head === "—" ? "—" : s.verdict_head.split(" ")[0] + " (stale)";
       wrote(S, "fix", ["head","fix_rounds","round","verdict_head"]); out(S, "fix","push " + hd,"info");
-      S.title = "fixer"; S.note = "The fixer works only the act list, runs the delta pre-push review, pushes and replies on each thread.";
+      S.title = "fixer"; S.note = "The fixer works only the act list, commits, pushes, waits for CI and writes a handoff.";
       S.lens = L.fresh; S.pending = ["review"]; S.trace.push(`fixer: round ${s.fix_rounds}, push ${hd} → re-gate`);
     }
     else if (node === "ready"){

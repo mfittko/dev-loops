@@ -16,7 +16,10 @@ import { DRAFT_VERDICT_PREFIX } from "@dev-loops/core/loop/reviewer-loop-state";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-helpers";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
-import { commentIssue as coreCommentIssue } from "@dev-loops/core/github/issue-ops";
+import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
+import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
+import { editPr as coreEditPr } from "./edit-pr.mjs";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import {
@@ -28,7 +31,8 @@ import {
   summarizeGateReviewComments,
 } from "../_core-helpers.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
-import { escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
+import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
+import { BALANCED_CODE_SPAN_RE, escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { PROBLEM_CAP, RECOMMENDATION_CAP, cutAtSentence, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
@@ -267,7 +271,7 @@ export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
 // A judge `defer` disposition (judge-pass.mjs's relevance defer) is recorded as ONE
 // batched comment per tool run on the linked spec issue (the configured
 // tracker is GitHub and the PR has exactly one closing issue reference). A PR
-// target posts no comment: a folded deferral is recorded by its Details marker, a stamped
+// target posts no comment (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N): a folded deferral is recorded by its Details marker, a stamped
 // thread by its thread marker (issue=<pr>) plus resolving reply. No tool creates an
 // issue here.
 
@@ -303,41 +307,101 @@ function formatDeferredFindingEntry({ fingerprint, severity, angle, summary, ref
 
 const DEFERRED_SUMMARY_MARKER = "<!-- dev-loops:deferred-summary -->";
 
+// The one definition of the second line: the builder writes it and isDeferralCommentFromPr matches it.
+const deferralSourceLine = (repo, pr) => `Gate findings deferred from https://github.com/${repo}/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):`;
+
 export function buildDeferredFindingsComment({ repo, pr, entries }) {
   // The body can land on the PR conversation, so neutralize @copilot / /copilot like the sibling PR-surface renderers.
   return sanitizeCopilotSummonTokens([
     // Machine marker: isGateMachineArtifactBody excludes this comment from PR-comment scans.
     DEFERRED_SUMMARY_MARKER,
-    `Gate findings deferred from https://github.com/${repo}/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):`,
+    deferralSourceLine(repo, pr),
     "",
     ...entries.map(formatDeferredFindingEntry),
   ].join("\n"));
 }
 
+// True for a deferral comment body that names `pr` as its source (the first line is the marker, the second names the PR).
+export const isDeferralCommentFromPr = (body, { repo, pr }) => typeof body === "string"
+  && body.startsWith(DEFERRED_SUMMARY_MARKER)
+  && body.split(/\r?\n/)[1]?.toLowerCase() === deferralSourceLine(repo, pr).toLowerCase();
+
 /**
  * Resolve the comment target for a round's deferred findings. The target is
  * the PR's linked spec issue when `trackerProvider` is `github` and the PR has
  * exactly one closing issue reference in this repo; otherwise it is the PR
- * itself (no linked issue, more than one, a cross-repo reference, or a tracker
- * other than GitHub). Never creates anything. Returns the target number.
+ * itself (more than one, a cross-repo reference, or a tracker other than
+ * GitHub). With no closing reference, a lone `Refs #N [slice: <id>]` line
+ * names issue N. Never creates anything. Returns `{ target, fromClosing }`:
+ * the target number and whether it came from the closing relationship.
  */
 export async function resolveDeferralCommentTarget(
   { repo, pr, trackerProvider = "github" },
   { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
 ) {
-  if (trackerProvider !== "github") return pr;
+  const prTarget = { target: pr, fromClosing: false };
+  if (trackerProvider !== "github") return prTarget;
   const view = await ghJson(
-    ["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences"],
+    ["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--json", "body"],
     { env, ghCommand, runChild: run },
   );
   const refs = Array.isArray(view?.closingIssuesReferences) ? view.closingIssuesReferences : [];
-  if (refs.length !== 1) return pr;
+  // No closing relationship: a lone `Refs #N [slice: <id>]` line names issue N (the ADR 3893 selector).
+  if (refs.length === 0) return { target: selectPrClosingIssue({ body: view?.body }) ?? pr, fromClosing: false };
+  if (refs.length !== 1) return prTarget;
   const [ref] = refs;
   const owner = ref?.repository?.owner?.login;
   const name = ref?.repository?.name;
   // A reference with no repository data is treated as foreign (fail closed to the PR).
   const sameRepo = Boolean(owner && name) && `${owner}/${name}`.toLowerCase() === repo.toLowerCase();
-  return sameRepo && Number.isInteger(ref?.number) && ref.number > 0 ? ref.number : pr;
+  return sameRepo && Number.isInteger(ref?.number) && ref.number > 0 ? { target: ref.number, fromClosing: true } : prTarget;
+}
+
+const releaseRecovery = (issue, bodyCloses) => (bodyCloses
+  ? `edit the PR body with scripts/github/edit-pr.mjs so it holds one "Refs #${issue} [slice: <id>]" line and no closing keyword, then run the same gate command again`
+  : `remove the manual issue link from the PR, then run the same gate command again`);
+
+/**
+ * Release the PR's closing reference to the deferral target (ADR 3892): rewrite the body read just now so it no
+ * longer closes `issue`, then reread GitHub's closing relationship. Returns `closingRelationship`
+ * `{ issue, released, reason, recovery }`; it writes nothing when the rewritten body would not resolve to `issue`
+ * through the selectPrClosingIssue rule.
+ */
+async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, run }) {
+  const read = () => ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--json", "body"], { env, ghCommand, runChild: run });
+  const before = await read();
+  if (typeof before?.body !== "string") {
+    return { issue, released: false, reason: `the PR body could not be read for pull request ${pr}`, recovery: releaseRecovery(issue, true) };
+  }
+  const body = before.body;
+  const next = releaseClosingRefs(body, { ownRepo: repo, issue, pr });
+  if (next !== body) {
+    const left = closingRefs(next, repo);
+    const keptKeyword = next.split("\n").find((line) => detectClosingKeyword(line))?.trim();
+    if (left.length > 0 || detectClosingKeyword(next) || selectPrClosingIssue({ body: next }) !== issue) {
+      const reason = left.length > 0
+        ? `the PR body keeps a closing reference that the release does not rewrite: ${left.map((ref) => `${ref.repo || repo}#${ref.number}`).join(", ")}`
+        : detectClosingKeyword(next)
+          ? `the PR body keeps a closing keyword: ${keptKeyword ?? "(see the PR body)"}`
+          : `the PR body would not hold exactly one Refs slice line for issue ${issue}`;
+      return { issue, released: false, reason, recovery: releaseRecovery(issue, true) };
+    }
+    try {
+      await coreEditPr({ repo, pr, body: next, addAssignees: [], removeAssignees: [] }, { env, ghCommand, run, currentBody: body });
+    } catch (error) {
+      return { issue, released: false, reason: error?.message ?? String(error), recovery: releaseRecovery(issue, true) };
+    }
+  }
+  const after = await read();
+  const linked = keepSameRepoClosingRefs(after, repo).closingIssuesReferences?.some((ref) => ref?.number === issue) === true;
+  if (!linked) return { issue, released: true, reason: null, recovery: null };
+  const bodyCloses = closingRefs(after?.body, repo).some((ref) => ref.repo === "" && ref.number === issue);
+  return {
+    issue,
+    released: false,
+    reason: bodyCloses ? `the PR body closes issue ${issue}` : `issue ${issue} is still linked to the PR outside its body (a manual issue link, or GitHub has not updated the link yet)`,
+    recovery: releaseRecovery(issue, bodyCloses),
+  };
 }
 
 // A listed fingerprint always renders as the LEADING token of a list bullet —
@@ -359,7 +423,17 @@ export async function fetchListedFingerprints(
   { repo, target },
   { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
 ) {
+  return (await fetchDeferralRecord({ repo, target }, { env, ghCommand, run })).fingerprints;
+}
+
+// The listed fingerprints plus whether a trusted deferral comment on the target names `pr` as its source
+// (merge-pr's closing-ref refusal reads that source line, never another PR's comment).
+async function fetchDeferralRecord(
+  { repo, target, pr },
+  { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
+) {
   const fingerprints = new Set();
+  let fromPr = false;
   const comments = await listIssueComments({ repo, pr: target }, { env, ghCommand, runChild: run });
   // ADR 0248: a marker comment from an untrusted author must not suppress a deferral
   // recording; dropping it can at worst list a duplicate entry.
@@ -368,9 +442,10 @@ export async function fetchListedFingerprints(
     // Only a deferral comment (marker on its first line) counts; a bullet in any
     // other comment on a shared issue or PR must never suppress an entry.
     if (typeof comment?.body !== "string" || !comment.body.startsWith(DEFERRED_SUMMARY_MARKER)) continue;
+    if (pr !== undefined && isDeferralCommentFromPr(comment.body, { repo, pr })) fromPr = true;
     for (const match of comment.body.matchAll(LISTED_FINGERPRINT_RE)) fingerprints.add(match[1]);
   }
-  return fingerprints;
+  return { fingerprints, fromPr };
 }
 
 /**
@@ -380,8 +455,9 @@ export async function fetchListedFingerprints(
  * entry by its Details marker in the verdict body (a Deferred-group marker also carries `issue=<pr>`), so a caller's
  * `foldedFiled` counts those folded entries again on a rerun. Entries whose fingerprint the target
  * already lists are skipped; nothing is posted when none remain. Returns
- * `{ issueNumber, appendedFingerprints }` where `issueNumber` is the target's
- * number (an issue or the PR). Dependencies are injectable for tests;
+ * `{ issueNumber, appendedFingerprints, closingRelationship? }` where `issueNumber` is the target's
+ * number (an issue or the PR). A target that came from the closing relationship is released after the
+ * comment: the PR body stops closing it and `closingRelationship` reports the reread (ADR 3892). Dependencies are injectable for tests;
  * `commentIssue` defaults to the sanctioned core wrapper, never a raw `gh`.
  */
 export async function commentDeferredFindings(
@@ -391,21 +467,34 @@ export async function commentDeferredFindings(
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error("commentDeferredFindings: entries must be a non-empty array");
   }
-  const target = await resolveDeferralCommentTarget({ repo, pr, trackerProvider }, { env, ghCommand, run });
+  const { target, fromClosing } = await resolveDeferralCommentTarget({ repo, pr, trackerProvider }, { env, ghCommand, run });
   // A PR target needs no comment: a stamped thread is recorded by its thread marker (issue=<pr>)
   // and resolving reply, a folded entry by its Details marker in the verdict body, so every entry counts as recorded.
   if (target === pr) {
     return { issueNumber: target, appendedFingerprints: new Set(entries.map((entry) => entry.fingerprint)) };
   }
-  const listed = await fetchListedFingerprints({ repo, target }, { env, ghCommand, run });
+  const { fingerprints: listed, fromPr } = await fetchDeferralRecord({ repo, target, pr }, { env, ghCommand, run });
   const fresh = entries.filter((entry) => !listed.has(entry.fingerprint));
-  if (fresh.length > 0) {
+  // A closing target needs a durable record naming THIS PR before its closing reference goes: another PR's comment that
+  // lists the same fingerprints does not satisfy merge-pr's source-line check, so a source-only comment (no bullets) is posted.
+  if (fresh.length > 0 || (fromClosing && !fromPr)) {
     await commentIssue(
       { repo, issue: target, body: buildDeferredFindingsComment({ repo, pr, entries: fresh }) },
       { env, ghCommand, run },
     );
   }
-  return { issueNumber: target, appendedFingerprints: new Set(fresh.map((entry) => entry.fingerprint)) };
+  const result = { issueNumber: target, appendedFingerprints: new Set(fresh.map((entry) => entry.fingerprint)) };
+  // A slice-line target holds no closing reference to release.
+  if (!fromClosing) return result;
+  // The comment precedes the body write: the reread must list every fingerprint before the closing reference goes (ADR 3892).
+  const { fingerprints: confirmed, fromPr: confirmedFromPr } = await fetchDeferralRecord({ repo, target, pr }, { env, ghCommand, run });
+  const missing = entries.filter((entry) => !confirmed.has(entry.fingerprint));
+  if (missing.length > 0 || !confirmedFromPr) {
+    const gap = missing.length > 0 ? `does not list ${missing.map((entry) => entry.fingerprint).join(", ")}` : "does not name this PR as its source";
+    throw new Error(`commentDeferredFindings: the deferral comment on issue ${target} ${gap}, so the PR body keeps its closing reference. Recovery: run the same gate command again.`);
+  }
+  result.closingRelationship = await releaseDeferralClosingRef({ repo, pr, issue: target }, { env, ghCommand, run });
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -520,7 +609,80 @@ function fenceCode(text) {
   return [`  ${fence}`, ...text.trim().split(LINE_BREAK_RE).map((line) => `  ${encodeCommentDelimiters(line)}`), `  ${fence}`];
 }
 
-export function renderInlineCommentBody(finding, { round }) {
+// The severity dot: the label of a human-mode text and the collapsed block both use it. An unknown severity has none.
+export const SEVERITY_EMOJI = Object.freeze({
+  high: "🔴",
+  medium: "🟠",
+  low: "🟡",
+  nit: "⚪",
+  question: "🔵",
+});
+
+const HUMAN_LEADS = { high: "High (blocking):", medium: "Medium:", low: "Low:", nit: "Nit:", question: "Question:" };
+
+// The label a human-mode text opens with: the severity dot and the bold severity word, or null for a severity with no lead.
+export const humanLeadLabel = (severity) => (Object.hasOwn(HUMAN_LEADS, severity) ? `${SEVERITY_EMOJI[severity]} **${HUMAN_LEADS[severity]}**` : null);
+export const stripHumanLead = (summary) => String(summary).replace(/^\s*(?:blocking|suggestion|nit|question):\s*/iu, "");
+
+// Prose of one human-mode sentence: the text cut at its cap (a cut remainder stays in the ledger), ended with a full stop and prose-escaped.
+export const humanSentence = (text, cap) => {
+  const cut = cutAtSentence(String(text).replace(/\s+/g, " "), cap).text;
+  return escapeProse(/[.!?…]$/u.test(cut) ? cut : `${cut}.`);
+};
+
+// A fix sentence, or null when the cap leaves only the ellipsis (an oversized fenced block collapses to one code span with no cut point).
+const humanFixSentence = (text) => {
+  const sentence = humanSentence(text, RECOMMENDATION_CAP);
+  return sentence === "…" ? null : sentence;
+};
+
+// A recommendation that is exactly one fenced code block replaces the anchored line: its content as a suggestion block, else null.
+function parseSuggestionBlock(recommendation) {
+  const match = /^(([`~])\2{2,})[^\n]*\n([\s\S]*?)\n?\1\2*[ \t]*$/.exec(String(recommendation).trim());
+  if (!match || match[3].trim() === "" || match[3].split(LINE_BREAK_RE).some((line) => line.trimStart().startsWith(match[1]))) return null;
+  const code = match[3];
+  // One inline body must stay under GitHub's comment limit, so an oversized block falls back to the capped plain sentence.
+  if (code.length > DETAILS_FIELD_MAX_CHARS) return null;
+  // The author commits this text as written: encoding or wrapping would change it, and a column-0 line must not read as a judge header.
+  if (wrapOperatorOwnedPhrases(encodeCommentDelimiters(code)) !== code || code.split(LINE_BREAK_RE).some((line) => parseRenderedJudgeDisposition(line) !== null)) return null;
+  const fence = "`".repeat(Math.max(3, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)));
+  return [`${fence}suggestion`, ...code.split(LINE_BREAK_RE), fence];
+}
+
+// The visible text of a human-mode inline comment: problem and failing case, then the suggested fix. Nothing collapses.
+function renderHumanInlineText(finding, members, severity, judgeWording) {
+  const suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
+  const failingCase = typeof finding.failingCase === "string" && finding.failingCase.trim().length > 0 ? finding.failingCase : null;
+  // A failing case is a fenced block only when it holds a line break; a one-line case stays a sentence.
+  const codeLike = failingCase !== null && LINE_BREAK_RE.test(failingCase.trim());
+  // The judge's wording replaces the reviewer's problem and fix; it is one text for the whole cluster, so no further member adds a sentence.
+  const useJudge = judgeWording && [finding.judgeDetail, finding.judgeFix].every((text) => typeof text === "string" && text.trim().length > 0);
+  const problems = [humanSentence(useJudge ? finding.judgeDetail : stripHumanLead(finding.summary), PROBLEM_CAP)];
+  if (failingCase !== null && !codeLike) problems.push(humanSentence(failingCase, PROBLEM_CAP));
+  const fixSource = useJudge ? finding.judgeFix : finding.recommendation;
+  const fixes = (useJudge || hasRecommendation(finding)) && suggestion === null ? [humanFixSentence(fixSource)] : [];
+  // A defectKey merge can join different summaries: each further member adds its own problem and fix.
+  const renderedSummaries = new Set([normalizeFindingSummary(finding.summary)]);
+  for (const member of useJudge ? [] : members) {
+    const normalized = normalizeFindingSummary(member.summary);
+    if (renderedSummaries.has(normalized)) continue;
+    renderedSummaries.add(normalized);
+    problems.push(humanSentence(stripHumanLead(member.summary), PROBLEM_CAP));
+    if (hasRecommendation(member)) fixes.push(humanFixSentence(member.recommendation));
+  }
+  for (let i = fixes.length - 1; i >= 0; i -= 1) if (fixes[i] === null) fixes.splice(i, 1);
+  // An unknown severity keeps the Problem label so the escaped summary never starts at column 0.
+  const lines = [`${humanLeadLabel(severity) ?? "**Problem:**"} ${problems.join(" ")}`];
+  if (codeLike) lines.push("", ...fenceCode(boundDetailsText(wrapOperatorOwnedPhrases(encodeCommentDelimiters(failingCase)), 1)));
+  if (fixes.length > 0 || suggestion !== null) {
+    lines.push("", `**Suggested fix:**${fixes.length > 0 ? ` ${fixes.join(" ")}` : ""}`, ...(suggestion ?? []));
+  }
+  return lines;
+}
+
+// humanLead: the human-mode layout. The header line moves into a hidden comment block; the visible text is a bold severity lead, the problem and failing case, a blank line and the suggested fix.
+// judgeWording (human layout): the poster sets it when the comment is the only inline comment of its judged cluster, so the judge's problem and fix replace the reviewer's text.
+export function renderInlineCommentBody(finding, { round, humanLead = false, judgeWording = false }) {
   // Normalized ONCE and reused for both the marker and the header: a legacy-spelled severity must never
   // render its retired spelling here while its own marker parses back as the
   // canonical one.
@@ -554,16 +716,19 @@ export function renderInlineCommentBody(finding, { round }) {
   const judge = typeof finding.judgeDisposition === "string" && finding.judgeDisposition.trim().length > 0
     ? ` · judge: ${sanitizeInline(finding.judgeDisposition)}${renderJudgeDetail(finding)}${renderEvidenceOnlyLabel(finding)}`
     : "";
-  const lines = [...markers, `**${sanitizeInline(severity)}** · ${angles}${judge}`];
+  const header = `**${sanitizeInline(severity)}** · ${angles}${judge}`;
+  // The hidden header block keeps the agent-facing data, so the human layout needs no collapsed block.
+  if (humanLead) {
+    return sanitizeCopilotSummonTokens([...markers, "<!--", encodeCommentDelimiters(header).replaceAll(">", "&gt;"), "-->", ...renderHumanInlineText(finding, members, severity, judgeWording)].join("\n"));
+  }
+  const lines = [...markers, header];
   // File and line references render as inline code right under the header.
   // The line ref belongs to the first file, the anchor the comment sits on.
   const refFiles = Array.isArray(finding.files) && finding.files.length > 0
     ? finding.files
     : typeof finding.file === "string" && finding.file.length > 0 ? [finding.file] : [];
-  if (refFiles.length > 0) {
-    const lineRef = Number.isInteger(finding.line) ? `:${finding.line}` : "";
-    lines.push(refFiles.map((f, i) => `\`${sanitizeCodeSpan(f)}${i === 0 ? lineRef : ""}\``).join(", "));
-  }
+  const lineRef = Number.isInteger(finding.line) ? `:${finding.line}` : "";
+  lines.push(...(refFiles.length > 0 ? [refFiles.map((f, i) => `\`${sanitizeCodeSpan(f)}${i === 0 ? lineRef : ""}\``).join(", ")] : []));
   // The visible part is condensed: one short Problem and one short Fix. A cut
   // field keeps its capped text visible and only the remainder goes under
   // Details; the failing case lives wholly under Details. Nothing visible repeats.
@@ -1245,7 +1410,7 @@ export async function createGateReview({ repo, pr, headSha, body, comments, allo
     `${JSON.stringify(payload)}\n`,
   );
   try {
-    assertGhSuccess(result);
+    assertGhSuccess(result, `gh api POST repos/${repo}/pulls/${pr}/reviews`);
   } catch (error) {
     // gh prints only the top-level message to stderr; the 422 detail is in the stdout body.
     throw Object.assign(error, { stdout: result.stdout ?? "" });
@@ -1268,7 +1433,7 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
     env,
     `${JSON.stringify({ body })}\n`,
   );
-  assertGhSuccess(result);
+  assertGhSuccess(result, `gh api PUT repos/${repo}/pulls/${pr}/reviews/${reviewId}`);
   return parseReviewMutationResponse(parseJsonText(result.stdout, { label: "gh api pulls reviews (PUT)" }));
 }
 
@@ -1292,7 +1457,7 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
  * review's `commit_id` matches this round's head, so the caller can submit a
  * same-head pending as-is but clear a stale one before creating fresh (a
  * stale pending left in place would 422 the create). Returns
- * `{ id, commitId, body, sameHead }` or `null`.
+ * `{ id, commitId, body, commentUrl, sameHead }` or `null`.
  */
 // Anchored to the START of the body (no `m` flag): a foreign draft that
 // merely quotes the header line lower down must never match (GATE-REVIEW-SUBMIT-MODES).
@@ -1300,12 +1465,83 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
 // pre_approval_gate only, so `review`'s own header is matched locally here.
 const REVIEW_GATE_PENDING_HEADER_RE = /^###[ \t]+Gate review:[ \t]*`review`[ \t]*(?:\r?\n|$)/;
 
+// The human-style wrapper of ADR 0335: the opener, then the mechanical review body in a collapsed block.
+export const REVIEW_DETAILS_OPEN = "<details>\n<summary>dev-loops review details</summary>\n\n";
+export const REVIEW_DETAILS_CLOSE = "\n\n</details>";
+// The mechanical body inside the wrapper; a body without the wrapper is returned as it is. The opener cannot hold `<details>` (ADR 3905), so the first wrapper and the last close are the wrapper's own.
+export function unwrapReviewDetails(body) {
+  // Only a body that ends with the close marker is wrapped, so a manual draft that quotes a wrapped review and adds text after it stays foreign (GATE-REVIEW-SUBMIT-MODES).
+  const trimmed = body.trimEnd();
+  if (!trimmed.endsWith(REVIEW_DETAILS_CLOSE)) return body;
+  const start = body.indexOf(REVIEW_DETAILS_OPEN);
+  const end = trimmed.length - REVIEW_DETAILS_CLOSE.length;
+  return start >= 0 && end >= start + REVIEW_DETAILS_OPEN.length ? body.slice(start + REVIEW_DETAILS_OPEN.length, end) : body;
+}
+
+// The hidden line that opens the human part of a human-mode review body. The opener refusal rejects `<!`, so it marks where the opener ends.
+export const HUMAN_REVIEW_BOUNDARY = "<!-- dev-loops:human-review -->";
+
+const GATE_TERMS_RE = /\b(?:judge|act|defer|reject|cluster|round|floor|unjudged|ledger|gate)\b/iu;
+const RULE_ID_TOKEN_RE = /[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+/g;
+let knownRuleIds;
+
+/**
+ * Fail-closed vocabulary guard of the human-mode review text (inline comment, body, body with opener).
+ * It scans the visible part only: the text before the collapsed block, without HTML comments, fenced blocks, code spans and link destinations.
+ * It refuses a gate term, a configured angle name in a label form (in parentheses or before a colon) or a registered rule id.
+ * `source` picks the recovery: "opener" names the opener file, "draft" discards the kept pending draft first, "judge" (a comment that shows the judge's wording) names the finding and the judge's detail and fix in one message, anything else the finding and its ledger.
+ */
+export function assertHumanReviewVocabulary(text, { angleNames = [], source = "finding", where = "" } = {}) {
+  // Fenced blocks follow CommonMark: the close is a run of the same character at least as long as the opener, and a backtick opener has no backtick in its info string. An unclosed fence stays visible.
+  const lines = String(text).split(REVIEW_DETAILS_OPEN)[0].replace(/<!--[\s\S]*?-->/g, "").split("\n");
+  const visible = [];
+  for (let i = 0; i < lines.length; i++) {
+    const opener = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(lines[i]);
+    if (opener && !(opener[1][0] === "`" && opener[2].includes("`"))) {
+      const close = new RegExp(`^ {0,3}${opener[1][0]}{${opener[1].length},}[ \\t]*$`);
+      const end = lines.findIndex((l, k) => k > i && close.test(l));
+      if (end > i) {
+        i = end;
+        continue;
+      }
+    }
+    visible.push(lines[i]);
+  }
+  const prose = visible.join("\n")
+    .replace(BALANCED_CODE_SPAN_RE, "")
+    .replace(/(\[[^\]\n]*\])\([^)\s]*\)/g, "$1");
+  const labelRe = (name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\(\\s*${escaped}\\s*\\)|(?<![\\w-])${escaped}:`, "iu");
+  };
+  const fromMatch = (kind, m) => m && [kind, m[0], m.index];
+  const ruleToken = (prose.match(RULE_ID_TOKEN_RE) ?? []).find((token) => (knownRuleIds ??= loadKnownRuleIds()).has(token));
+  const hit = [
+    fromMatch("gate term", GATE_TERMS_RE.exec(prose)),
+    ...angleNames.map((name) => fromMatch("angle label", labelRe(name).exec(prose))),
+    ruleToken && ["rule id", ruleToken, prose.indexOf(ruleToken)],
+  ].find(Boolean);
+  if (!hit) return;
+  const [kind, found, index] = hit;
+  const recovery = source === "opener"
+    ? "edit the opener file to reword or remove the term"
+    : source === "draft"
+      ? "run --submit discard --interactive-confirm to drop the pending draft (then the same call with --confirmed-preview and the returned preview sha256), reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs, rerun --submit pending and then rerun the opener"
+      : source === "judge"
+        ? "reword the named finding, or reword the judge's detail and fix text of that finding in the judge verdict artifact, whichever holds the matched text, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs (with that verdict when you reworded it) and rerun --submit pending"
+        : "reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs and rerun --submit pending";
+  const lineEnd = prose.indexOf("\n", index);
+  const line = prose.slice(prose.lastIndexOf("\n", index - 1) + 1, lineEnd < 0 ? undefined : lineEnd).trim().slice(0, 100);
+  throw Object.assign(new Error(`human review text refused: it holds the ${kind} "${found}" in "${line}"${where ? ` (${where})` : ""}. Recovery: ${recovery}.`), { recovery });
+}
+
 export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
   const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
+  // A draft that carries a pending opener (ADR 3905) starts with the opener, so the header is read inside the wrapper.
   const match = flattenPaginatedSlurp(payload).find((r) =>
     r?.state === "PENDING"
     && Number.isInteger(r?.id)
-    && REVIEW_GATE_PENDING_HEADER_RE.test(typeof r?.body === "string" ? r.body : ""),
+    && REVIEW_GATE_PENDING_HEADER_RE.test(unwrapReviewDetails(typeof r?.body === "string" ? r.body : "")),
   );
   if (!match) return null;
   const commitId = typeof match.commit_id === "string" ? match.commit_id : null;
@@ -1313,6 +1549,7 @@ export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghComma
     id: match.id,
     commitId,
     body: typeof match.body === "string" ? match.body : "",
+    commentUrl: typeof match.html_url === "string" && match.html_url.trim().length > 0 ? match.html_url.trim() : null,
     sameHead: commitId !== null && commitId === headSha,
   };
 }
@@ -1384,7 +1621,7 @@ export async function submitPendingReview({ repo, pr, reviewId, event, body }, {
     env,
     `${JSON.stringify(payload)}\n`,
   );
-  assertGhSuccess(result);
+  assertGhSuccess(result, `gh api POST repos/${repo}/pulls/${pr}/reviews/${reviewId}/events`);
   return parseReviewMutationResponse(parseJsonText(result.stdout, { label: "gh api pulls reviews events (POST)" }));
 }
 
@@ -1401,7 +1638,7 @@ export async function discardPendingReview({ repo, pr, reviewId }, { env, ghComm
     ["api", "-X", "DELETE", `repos/${repo}/pulls/${pr}/reviews/${reviewId}`],
     env,
   );
-  assertGhSuccess(result);
+  assertGhSuccess(result, `gh api DELETE repos/${repo}/pulls/${pr}/reviews/${reviewId}`);
   return { reviewId };
 }
 
@@ -1792,7 +2029,8 @@ export function collectSuppressedFingerprints({ reviews, threads, login }) {
     if (review.author === login) collectFingerprints(review.body, suppressed);
   }
   for (const thread of threads ?? []) {
-    if (thread.author === login) collectFingerprints(thread.body, suppressed);
+    // A pending draft is deleted before the new review lands, so its markers must not suppress.
+    if (thread.author === login && thread.pendingDraft !== true) collectFingerprints(thread.body, suppressed);
   }
   return suppressed;
 }

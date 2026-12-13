@@ -66,7 +66,8 @@ test("every classifyFile consumer agrees on a kind under the same classify rules
     const withoutRules = computeSizeBudget({
       nameStatusOutput: "M\tsrc/App.vue\n", diffOutput: vueDiff, numstatOutput: numstat([[2, 0, "src/App.vue"]]),
     });
-    assert.equal(withoutRules.outcome, "block");
+    assert.equal(withoutRules.outcome, "escalate");
+    assert.ok(withoutRules.reasons.some((reason) => reason.includes("size unavailable")));
     const withRules = computeSizeBudget({
       nameStatusOutput: "M\tsrc/App.vue\n", diffOutput: vueDiff, numstatOutput: numstat([[2, 0, "src/App.vue"]]), rules,
     });

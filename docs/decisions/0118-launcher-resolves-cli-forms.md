@@ -6,6 +6,8 @@ Accepted — 2026-10-02 ([issue 2612](https://github.com/mfittko/dev-loops/issue
 
 Amends [0035](./0035-consumer-entry-npm-cli-only.md): the consumer still reaches the published CLI and never a raw `node scripts/*.mjs` on a plugin checkout. The generated sanctioned form changes from `npx dev-loops@<version>` to `dev-loops-run cli/index.mjs <ns> <sub>`. The npm package stays the only runtime a consumer executes.
 
+Amended by [3920](./3920-main-worktree-decides-the-toolchain.md): step 1 of the resolution order honors a source checkout only under the main-worktree trust rule.
+
 ## Context
 
 Inside a dev-loops checkout, `npx dev-loops@1.0.5 --version` printed `dev-loops 1.0.5-pre.1`. The root `package.json` was `dev-loops@1.0.5`, so npm treated the spec as satisfied and ran the global PATH binary. The generated forms then ran an older CLI than the checkout. That CLI did not know a newer `.devloops` key, dropped the whole `.devloops` layer, and the retrospective gate, the Copilot round cap, the mandatory angle set and the light-mode threshold changed without any error.

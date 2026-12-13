@@ -6,6 +6,8 @@ Accepted — 2026-09-28 ([issue #2420](https://github.com/mfittko/dev-loops/issu
 
 Amends [ADR 0106](./0106-workers-pull-deterministic-work-orders.md): the fixer registers its role adapter on the pull protocol, and a current fixer pull now also bounds what the fixer may mutate. The rest of ADR 0106 stays unchanged.
 
+Amended by [2482](./2482-every-persona-pulls-one-work-order.md): the fixer's Edit/Write grant also binds to the template pull when the order pins a template.
+
 ## Context
 
 ADR 0106 moved the gate reviewer onto compact dispatch and left the fixer for a later slice. The fixer still received a prose brief. Its disposition handoff reached `verify-fixer-disposition.mjs` through caller-supplied `--dispositions` or `--dispositions-file` inputs. Nothing tied a fixer's edits, commits or pushes to the task it was given. Nothing tied the handoff to a delivered work order either.

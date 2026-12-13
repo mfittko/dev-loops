@@ -13,7 +13,7 @@ function hardLimits(text) {
   return match[1];
 }
 
-for (const file of ["agents/fixer.agent.md", "agents/developer.agent.md"]) {
+for (const file of ["agents/templates/fixer.md", "agents/developer.agent.md"]) {
   test(`${file} has a Hard limits section with the worker limits`, async () => {
     const section = hardLimits(await read(file));
     assert.match(section, /Edit or Write tools/);
@@ -27,8 +27,8 @@ for (const file of ["agents/fixer.agent.md", "agents/developer.agent.md"]) {
   });
 }
 
-test("agents/fixer.agent.md states the stale-prose search rule", async () => {
-  const text = (await read("agents/fixer.agent.md")).replace(/\s+/g, " ");
+test("agents/templates/fixer.md states the stale-prose search rule", async () => {
+  const text = (await read("agents/templates/fixer.md")).replace(/\s+/g, " ");
   assert.match(text, /stale or contradicting prose/);
   for (const root of ["`skills/`", "`agents/`", "`docs/`", "`docs/decisions/`", "`scripts/`", "`packages/core/src/`", "`test/`"]) {
     assert.ok(text.includes(root), `missing search root ${root}`);

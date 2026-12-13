@@ -12,6 +12,8 @@ user-invocable: false
 
 # Review
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 `review` is an informational gate on any PR (draft or ready). It never blocks a
 lifecycle transition, waits on CI, auto-resolves, or satisfies lifecycle evidence.
 
@@ -48,9 +50,11 @@ steps 1 to 3 and step 4 up to the ledger write, dispatches the `review` agents, 
 typed round result without the act-list path, the spec-authority identity path and the judge
 summary, since the coordinator runs no judge phase (`GATE-EXEC-GATE-COORDINATOR`). The `dev-loop` agent
 then runs Phase 3.5 below, rewrites the durable ledger with the judge flags, and runs the
-`upsert-checkpoint-verdict.mjs` post, then hands back. The `dev-loop` agent posts `--submit comment --auto` when its dispatch prompt states `--auto`. Otherwise it posts `--submit pending`, drafts the opener file under `tmp/`, and hands back the review URL and the opener path as evidence links and the exact submit command as its open question, an `openQuestions` entry with scope `operator_owned_line`. The main session makes the interactive submit choice.
+`upsert-checkpoint-verdict.mjs` post, then hands back. The `dev-loop` agent posts `--submit comment --auto` when its execution context has `startup.auto`. Otherwise it posts `--submit pending`. When the result carries `openerPath`, it writes the opener there and reruns the first post's command with `--human-opener-file <openerPath>` added. It then hands back `commentUrl`, `openerPath` and `submitCommand` with `nextAction: phase4_submit_choice`, as the Phase 4 Coordinator hand-back bullet states. The main session asks the interactive submit question as this review flow's own question (`MAIN-AGENT-OPERATOR-QUESTION-SCOPE`). For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then creates the review directly through the selected non-pending mode, built from `submitCommand` without `--human-opener-file <openerPath>` or `--require-pending`, keeping that mode's preview and confirmation safeguards.
 
-In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt when the operator gave it, and waits for its hand-back. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`, drafts the human-style opener file under `tmp/` and hands back the review URL, the opener path and the exact submit command. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the one re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it.
+In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It emits the coordinator work order with `dev-loops-run --repo-root <checkout> scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` (plus `--auto` when the operator gave it), dispatches the printed `dispatchPayload` unchanged and waits for its hand-back. The coordinator runs `loop startup --pr <n> --review` from that context. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`. When the result carries `openerPath`, it writes the human-style opener there and reruns the first post's command with `--human-opener-file <openerPath>` added. It then hands back `commentUrl`, `openerPath` and `submitCommand` as the Phase 4 Coordinator hand-back bullet states. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it. For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then creates the review directly through the selected non-pending mode, built from `submitCommand` without `--human-opener-file <openerPath>` or `--require-pending`, keeping that mode's preview and confirmation safeguards.
+
+Every command of this route runs with the round's checkout as the launcher root (`WORKTREE-SCRIPT-LAUNCHER-CWD`), also in a session of another repository.
 
 1. **Phase 1 — context-builder.** `node scripts/github/write-gate-context.mjs
    --repo <owner/repo> --pr <n> --gate review --head-sha <sha> --base <ref>
@@ -72,13 +76,13 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
    immediately after emission.
 3. **Phase 2 — fan-out.** One independent, fresh-context `review` agent — the
    `dev-loops:review` persona in scoped angle-review mode
-   (`agents/review.agent.md`, generated to `.claude/agents/review.md`),
+   (the role template `agents/templates/review.md`, pulled through the work order),
    spawned via the plain Agent tool, NOT a general-purpose agent — per
    resolved dispatch unit (`resolveFanoutGroups`), each given only its
    compact `dispatchPrompt`: the one-line instruction to run
-   the pull CLI with concrete values (the line
-   `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`,
-   ADR 0115). The reviewer runs it
+   the pull CLI with concrete values (the pull line for
+   `scripts/github/pull-work-order.mjs` and the `<executionIdentity>`,
+   ADR 0115). The reviewer runs the line exactly as dispatched
    and follows the pulled work order, which references the identical neutral
    evidence and carries its angle prompts — unchanged from draft/
    pre-approval fan-out; no new reviewer angles, no bespoke review agent.
@@ -187,15 +191,24 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
      for the SAME round, without another fan-out. It consumes the caller's own
      same-head pending review through `/reviews/<id>/events`, preserving inline
      comments and the review id; never create a second review.
-     - **Human-style review (list first, recommended):** the coordinator drafted a short, human-readable
+     - **Human-style review (list first; the required default when the PR author's `author.is_bot` is false, the mechanical modes below stay explicit choices). On a bot-authored PR the result has no `openerPath`, so this choice is not offered and the default is Submit as Comment through the printed `submitCommand`:** the coordinator drafted a short, human-readable
        opener from the round's `act` findings (on a judged round also the `defer`
-       findings, as one optional follow-up line) and wrote it to the tmp file its hand-back names.
+       findings, as one optional follow-up line) and wrote it to the `openerPath` of the `--submit pending` result, which its hand-back names.
        The main session shows that file in the choice. The operator accepts it, edits it, or picks another mode. Then
-       run `--submit <comment|approve> --human-opener-file <path> --interactive-confirm`.
+       run the result's `submitCommand` (it ends with `--submit comment --human-opener-file <openerPath> --interactive-confirm`;
+       swap `comment` for `approve` when the operator picks approve).
+       When the hand-back states "The pending draft carries the opener.", the main session names `commentUrl` in the submit question as the draft that will be posted. Otherwise the main session shows the handed-back refusal or error text and `previewBody` is the text that will be posted. After an edit of the opener file, `previewBody` is the text that will be posted.
+       The first run of `submitCommand` previews: it writes nothing and returns `previewBody` and `previewSha256`.
+       Show `previewBody` in the submit question. When the operator confirms, run the same command again with `--confirmed-preview <previewSha256>`.
+       `previewSha256` is the sha256 of the submit mode, a newline and `previewBody`, so a hash from another mode is refused.
        The poster submits the same-head pending draft in place with the opener visible
        and the whole mechanical report inside a collapsed `<details>` block (markers
-       kept). It refuses with a named recovery on `--auto`, a missing
-       `--interactive-confirm`, a missing or non-comment/approve `--submit`, an empty or
+       kept); on `approve` the block's `Next action` line reads `none; the reviewer approved this PR.`
+       For a human author the pending draft already renders in the human mode: inline comments with a severity label (`🔴 **High (blocking):**`, `🟠 **Medium:**`, `🟡 **Low:**`, `⚪ **Nit:**`, `🔵 **Question:**`), the problem and failing case, then `**Suggested fix:**`
+       (a `suggestion` block when the fix is one fenced block; the judge's wording replaces the reviewer's text when the comment is the only inline comment of its cluster); a visible body with the opener, "A few more things" and "Later, not for this PR" (each item opens with its label; a question keeps its whole summary, and a question that `judge-pass` moved from act to defer is listed under "A few more things"); and the one collapsed block at the end
+       with the metadata, where the rejected group lists every rejected finding with its judge reason. A vocabulary guard refuses gate words, angle labels and rule ids in the visible part: for a hit in the opener, edit the opener file; for a hit in a finding,
+       reword it, rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending`; when the refused comment shows the judge's wording, the one recovery is to reword the finding or the judge's detail and fix text, whichever holds the word, then rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending`; for a hit in the kept part of an existing same-head pending draft, run `--submit discard --interactive-confirm` first (then the same call with `--confirmed-preview` and the returned preview sha256), then reword, rewrite the ledger, rerun `--submit pending` and rerun the pending opener call as the Coordinator hand-back bullet states. It refuses with a named recovery on `--auto`, a missing
+       `--interactive-confirm` (except `--submit pending`), a missing or non-pending/comment/approve `--submit`, a `--confirmed-preview` hash that no longer matches the body (re-run without it), an empty or
        unreadable opener file, an opener that holds an HTML comment, declaration, processing instruction (`<?`) or
        block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line, or an unclosed code fence (edit the opener file), no same-head pending draft, or an
        issue/PR reference in the body. With `approve`, explain that the event satisfies
@@ -203,7 +216,7 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
        only `act` or unjudged findings are inline; `defer` and `reject` findings sit
        in the report body.
      - **Leave pending:** print the review URL and how to finish it
-       (open the URL or re-run the helper with the submit flags below). Warn
+       (open the URL or run the result's `submitCommand`). Warn
        that the draft remains invisible to other reviewers.
      - **Submit as Comment:** `--submit comment`, event `COMMENT`.
      - **Submit as Request-changes:** `--submit request-changes --interactive-confirm`,
@@ -216,8 +229,27 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
        own pending draft (`DELETE /pulls/<pr>/reviews/<id>`), leaving no review.
      `--interactive-confirm` records the human's choice in this prompt;
      approve/request-changes/discard fail closed without it and refuse headless
-     execution, including `--auto` with the token. Submit leaves one review,
+     execution, including `--auto` with the token. With the token and no `--confirmed-preview`, every submit mode only previews (`--submit discard` with no own pending draft returns `noop` and writes nothing):
+     show `previewBody` (for discard, the draft that would be deleted) in the question, then re-run the same mode with `--confirmed-preview <previewSha256>` after the operator confirms. Submit leaves one review,
      leave-pending keeps one draft, discard leaves none.
+   - **Coordinator hand-back:** a `dev-loop` coordinator cannot ask the operator, so it stops at `--submit pending`.
+     On a post result that carries `submitCommand` the hand-back packet sets `nextAction` to `phase4_submit_choice` and carries the result's
+     `commentUrl`, `openerPath` and `submitCommand` word for word with the line
+     "Pending draft staged. Run Phase 4 in the interactive session: <submitCommand>."
+     When the post result carries `operatorOnly` (findings with the angle `gate-evidence`, left out of the posted review), the hand-back also lists them for the operator.
+     The coordinator writes the opener at `openerPath` (human author only), then reruns the first post's command with `--human-opener-file <openerPath>` added
+     (the same repo, PR, gate, head SHA, ledger and Phase 3.5 judge flags, no `--interactive-confirm`), and hands back after that call succeeds.
+     `<openerPath>` is the first result's `openerPath` word for word, and the hand-back carries the `submitCommand` of that second call.
+     The hand-back states: "The pending draft carries the opener."
+     When the poster refuses the opener, the coordinator follows the refusal's `recovery`, reruns the call once, and on a second refusal hands back the refusal text word for word.
+     When the recovery names `--interactive-confirm` or the interactive submit choice, the coordinator runs no part of it and hands back the refusal text word for word.
+     Any other failure of the rewrite call (for example a moved head) hands back its error text word for word. A failed rewrite hand-back omits the line "The pending draft carries the opener."
+     A result without `openerPath` gets no opener and no rewrite.
+     The coordinator never proposes pasting the text by hand,
+     and never runs `submitCommand` itself. Only the main session runs it, after the operator's choice: swap `comment` for `approve`,
+     or drop `--human-opener-file <openerPath>` for a mechanical mode. Approve, request-changes and discard keep `--interactive-confirm`
+     (add it to the bot command); only a mechanical comment drops it.
+     A draft that carries the pending opener stays human-style: approve and comment keep `--human-opener-file <openerPath>`, and a mechanical mode needs Discard first. For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then creates the review directly through the selected non-pending mode, built from `submitCommand` without `--human-opener-file <openerPath>` or `--require-pending`, keeping that mode's preview and confirmation safeguards.
    - **`--auto`/headless:** the coordinator posts `--submit comment --auto`; no prompt runs.
 
 **Stop here.** After the post and the submit choice, never proceed to the fix cycle, a re-gate

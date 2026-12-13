@@ -29,7 +29,7 @@ test("Codex ordinary and pre-push callers forward native overrides without fallb
 
 // The five reviewer-facing surfaces the AC/DoD matrix names.
 const REVIEWER_SURFACES = [
-  "agents/review.agent.md",
+  "agents/templates/review.md",
   "skills/copilot-pr-followup/SKILL.md",
   "skills/docs/gate-coordinator-fanout-contract.md",
   "skills/docs/gate-review-comment-contract.md",
@@ -39,14 +39,14 @@ const REVIEWER_SURFACES = [
 // Sources this issue edited to name the CLI as the sanctioned role source;
 // each has a generated Claude mirror.
 const EDITED_SURFACE_MIRRORS = {
-  "agents/review.agent.md": ".claude/agents/review.md",
   "skills/copilot-pr-followup/SKILL.md": ".claude/skills/copilot-pr-followup/SKILL.md",
   "skills/docs/gate-coordinator-fanout-contract.md": ".claude/skills/docs/gate-coordinator-fanout-contract.md",
   "skills/docs/gate-review-comment-contract.md": ".claude/skills/docs/gate-review-comment-contract.md",
 };
 
 test("every edited reviewer surface names `gate resolve-role` as the role source", () => {
-  for (const rel of Object.keys(EDITED_SURFACE_MIRRORS)) {
+  // The review role template (ADR 2482) is a source with no mirror.
+  for (const rel of [...Object.keys(EDITED_SURFACE_MIRRORS), "agents/templates/review.md"]) {
     const content = read(rel);
     assert.match(content, /gate resolve-role/, `${rel} must name the sanctioned \`gate resolve-role\` CLI`);
   }

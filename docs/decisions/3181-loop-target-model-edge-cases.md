@@ -6,6 +6,8 @@ Accepted, 2026-12-06 ([issue 3181](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 0264](./0264-single-closing-issue-coordinator-startup.md) for the items it deferred. Every other decision of that record stays in force, and the record changes only inside its `Status` section.
 
+Amended by [3893](./3893-refs-slice-line-binds-target-issue.md): decision item 2 now binds the slice issue of a `Refs #N [slice: <id>]` PR as the target issue.
+
 ## Context
 
 ADR 0264 resolves a PR's single GitHub closing issue and makes PR and issue startup agree on target, strategy and ownership. It deferred four edge cases. A cross-repository closing reference bound this repository's issue with the same number. Startup on a closed or merged PR fell through to a generic `needs_reconcile` result, and emission did not re-check the PR state. A PR body `Closes #N` that GitHub did not link gave the lightweight fallback without notice. Startup and the envelope target carried no parent identity for a child slice issue.

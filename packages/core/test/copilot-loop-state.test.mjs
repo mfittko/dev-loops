@@ -472,7 +472,7 @@ test("toSharedRequestStatus keeps shared enum members and collapses non-shared r
     assert.equal(toSharedRequestStatus(shared), shared);
   }
   for (const nonShared of [
-    "suppressed_post_convergence_docs_only",
+    "suppressed_post_convergence",
     "round_cap_reached",
     "no_changes_since_last_review",
     "suppressed_same_head_clean",
@@ -484,8 +484,8 @@ test("toSharedRequestStatus keeps shared enum members and collapses non-shared r
   }
 });
 
-test("a suppressed_post_convergence_docs_only request routes to the round-cap converged/proceed disposition, never a Copilot wait", () => {
-  // At the cap, a docs-only post-convergence suppression means "no fresh request
+test("a suppressed_post_convergence request routes to the round-cap converged/proceed disposition, never a Copilot wait", () => {
+  // At the cap, a post-convergence suppression means "no fresh request
   // was placed; the prior converged review stands". Confirming that request result
   // onto the snapshot must NOT leave a stray non-shared status, and the loop must
   // route to the same clean round-cap fallback (terminal proceed) — not a wait.
@@ -499,7 +499,7 @@ test("a suppressed_post_convergence_docs_only request routes to the round-cap co
     actionableThreadCount: 0,
     copilotReviewRoundCount: 5,
     ciStatus: "success",
-  }, "suppressed_post_convergence_docs_only");
+  }, "suppressed_post_convergence");
 
   // Non-shared status collapses to "none": nothing leaks into the shared contract.
   assert.equal(snapshot.copilotReviewRequestStatus, "none");

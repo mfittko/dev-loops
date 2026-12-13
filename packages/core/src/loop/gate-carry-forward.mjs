@@ -1,28 +1,22 @@
 /**
  * Gate carry-forward: a pure, fail-closed seam that decides whether an angle's
- * verdict recorded at head A (clean OR findings-present) may be CARRIED FORWARD
+ * verdict recorded at head A (clean only) may be CARRIED FORWARD
  * to head B without re-running that angle's reviewer.
  *
  * Motivation: fresh-context-per-head re-fans ALL gate angles on every head bump,
  * even when the delta between the two heads provably cannot affect most angles
  * (e.g. a doc-only follow-up commit cannot change what a code-correctness angle
- * would find). Carry-forward lets the gate reuse the prior verdict for such
- * angles — but ONLY when it is provably safe. This holds for a findings-present
- * prior verdict too: a fixer push that never touches an angle's
- * surface must not force that angle's OPEN findings to be re-litigated from
- * scratch — the caller carries the prior findings forward unchanged, still
- * open, still blocking. Carry-forward NEVER converts a finding into an
- * approval; it only ever skips re-running a reviewer whose surface the delta
- * provably did not touch.
+ * would find). Carry-forward lets the gate reuse the prior clean verdict for
+ * such angles — but ONLY when it is provably safe. An angle with open findings
+ * never carries: it re-runs at the new head and re-checks them there.
  *
  * FAIL-CLOSED is paramount. An angle carries forward ONLY when its prior verdict
- * is carry-forward-eligible (clean or findings_present) AND EVERY changed file in
+ * is clean AND EVERY changed file in
  * the delta A..B is provably OUTSIDE that angle's declared review surface. The
- * default in every uncertain case (an ineligible prior verdict — e.g. "blocked"
- * or missing, empty/unavailable delta, an unclassifiable file, an angle with no
+ * default in every uncertain case (an ineligible prior verdict — e.g.
+ * "findings_present", "blocked" or missing, empty/unavailable delta, an unclassifiable file, an angle with no
  * declared surface, a mandatory / always-run angle) is MUST-RE-RUN. Carry-forward
- * never fabricates a verdict: the caller records the carried verdict (and, for a
- * findings-present carry, the carried findings) with provenance pointing at the
+ * never fabricates a verdict: the caller records the carried clean verdict with provenance pointing at the
  * PRIOR head's reviewer (that reviewer genuinely reviewed this angle's surface,
  * which the delta did not touch), clearly marked as carried — see
  * skills/docs/gate-review-sub-loop-contract.md and write-gate-findings-log.mjs's
@@ -158,25 +152,20 @@ export function angleReviewSurface(angle, { alwaysRerun } = {}) {
   return { kind: "kinds", kinds: new Set(kinds) };
 }
 
-// The only per-angle prior verdicts eligible to carry forward — matches the
-// two verdict values gate-fanin's VALID_VERDICTS actually produces per angle
-// (packages/core/src/loop/gate-fanin.mjs). Any other value (e.g. "blocked",
-// undefined, a typo) fails closed to must-re-run.
-const CARRY_FORWARD_ELIGIBLE_VERDICTS = new Set(["clean", "findings_present"]);
+// The only per-angle prior verdict eligible to carry forward. An angle with open
+// findings (findings_present) re-runs at the new head and re-checks them there
+// (ADR 0064 as amended). Any other value (e.g. "blocked", undefined, a typo)
+// fails closed to must-re-run.
+const CARRY_FORWARD_ELIGIBLE_VERDICTS = new Set(["clean"]);
 
 /**
  * Pure, deterministic, FAIL-CLOSED carry-forward decision for a single angle.
  *
- * Given a prior carry-forward-eligible verdict recorded at head A (clean OR
- * findings_present), the changed files of the delta A..B, and the angle's
- * declared review surface, decide whether that verdict (and, for a
- * findings-present angle, its open findings) may be carried forward to head B
- * (carryForward: true) or the angle MUST re-run (carryForward: false).
- * Defaults to must-re-run in every uncertain case. This function never
- * inspects or mutates findings content — it only decides whether the delta
- * proves the angle's surface untouched; the caller is responsible for
- * carrying the actual prior findings through unchanged (never converting an
- * open finding into an approval) when it honors `carryForward: true`.
+ * Given a prior clean verdict recorded at head A, the changed files of the
+ * delta A..B, and the angle's declared review surface, decide whether that
+ * verdict may be carried forward to head B (carryForward: true) or the angle
+ * MUST re-run (carryForward: false). Defaults to must-re-run in every
+ * uncertain case, and always for a findings_present angle.
  *
  * @param {object} input
  * @param {string} input.angle
@@ -188,8 +177,8 @@ const CARRY_FORWARD_ELIGIBLE_VERDICTS = new Set(["clean", "findings_present"]);
  *   since head A whose head-B content is genuinely PR-own (differs from
  *   origin/main), NOT the raw two-dot A..B delta — so an integrate-only base-move
  *   that only replays already-merged main commits contributes an empty delta.
- * @param {string} input.prevVerdict — the angle's verdict at head A. "clean" and
- *   "findings_present" are carry-forward-eligible; anything else (e.g.
+ * @param {string} input.prevVerdict — the angle's verdict at head A. Only "clean"
+ *   is carry-forward-eligible; anything else (e.g. "findings_present",
  *   "blocked", missing) is not.
  * @param {boolean} [input.deltaComplete=false] — the caller PROVES `changedFiles`
  *   is the complete, successfully-computed delta (git succeeded and, for a
@@ -204,7 +193,7 @@ export function resolveAngleCarryForward({ angle, angleSurface, changedFiles, pr
   if (!CARRY_FORWARD_ELIGIBLE_VERDICTS.has(prevVerdict)) {
     return {
       carryForward: false,
-      reason: `prior verdict is ${JSON.stringify(prevVerdict ?? null)}, not carry-forward-eligible (clean or findings_present)`,
+      reason: `prior verdict is ${JSON.stringify(prevVerdict ?? null)}, not carry-forward-eligible (only clean carries)`,
     };
   }
   const surface = angleSurface ?? angleReviewSurface(angle);

@@ -1,13 +1,16 @@
 import { EXECUTION_IDENTITY_RE } from '@dev-loops/core/loop/work-order-digest';
 import { NATIVE_PI_PARENT_SESSION_MARKER, isNativePiAsyncContext } from '@dev-loops/core/loop/run-context';
+import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
+import { isPlainTemplatePullLine, isRootPullLineWithIndexEntry } from '@dev-loops/core/claude/hook-decisions';
 
 /**
  * Pi enforcement of the read-only role boundary
  * (skills/docs/cross-harness-regression-contract.md, "Read-only role enforcement on Pi"). Pi's `tool_call`
  * event carries no agent identity, so the handler resolves the role per call from the calling session's own
  * system prompt: pi-subagents writes `<active_agent name="<agent>"/>` into every named child. The Pi surface
- * must not import the Claude hook seam, so the sanctioned pull line is rebuilt from the shared identity
- * regex; a test pins parity with the Claude gate's `parseSanctionedPullLine`.
+ * keeps its own copy of the plain pull-line pattern, rebuilt from the shared identity regex; a test pins
+ * parity with the Claude gate's `parseSanctionedPullLine`. The root form, for every restricted role, comes from the one shared
+ * core function `isRootPullLineWithIndexEntry`, so the root form is decided once.
  */
 const SANCTIONED_PULL_RE = new RegExp(
   `^dev-loops-run scripts/github/pull-work-order\\.mjs ${EXECUTION_IDENTITY_RE.source.slice(1, -1)}$`,
@@ -182,17 +185,21 @@ export function decidePiToolCall({ toolName, input, agentType }: {
   if (agentType !== '' && !BASH_RESTRICTED_ROLES.includes(agentType)) return { block: false };
   const command = typeof input?.command === 'string' ? input.command : '';
   if (parseSanctionedPullLine(command)) return { block: false };
+  // The template pull forms of ADR 2482 come from the shared core functions, so Pi and Claude decide them once.
+  if (isPlainTemplatePullLine(command)) return { block: false };
+  if (isRootPullLineWithIndexEntry(command)) return { block: false };
   if (agentType === 'judge' && JUDGE_DECISION_CHECK_RE.test(command.trim()) && !command.includes('..')) return { block: false };
   if (READ_SEARCH_ROLES.has(agentType) && isReadSearchCommand(command)) return { block: false };
-  return {
-    block: true,
-    reason:
-      `Read-only role boundary (#2509): role "${agentType || '(unresolved role: fail closed)'}" may run only its dispatched ` +
-      '`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line' +
-      (agentType === 'judge' ? ' or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`' : '') +
-      (READ_SEARCH_ROLES.has(agentType) ?' and shell-inert read or search commands' : '') +
-      '. Never run shell, test or build commands.',
-  };
+  const reason =
+    `Read-only role boundary (#2509): role "${agentType || '(unresolved role: fail closed)'}" may run only its dispatched ` +
+    '`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line' +
+    ' (or its `--repo-root <root>` form, when the root holds the execution index entry), or its template pull `--role <role> <executionIdentity>` or `--role <role>` (ADR 2482)' +
+    (agentType === 'judge' ? ' or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`' : '') +
+    (READ_SEARCH_ROLES.has(agentType) ?' and shell-inert read or search commands' : '') +
+    '. Never run shell, test or build commands.';
+  // Every reviewer denial carries the marker, whatever the command shape; the command stays denied (OPS-POLICY-HOOK-DENIAL-RECOVERABLE).
+  if (READ_SEARCH_ROLES.has(agentType)) return { block: true, reason: withHookMarker('REVIEW_READ_BOUNDARY', reason) };
+  return { block: true, reason };
 }
 
 /**

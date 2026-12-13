@@ -117,9 +117,10 @@ test("copilot review gates keep phase-specific angle ownership in one canonical 
 });
 
 test("reviewer and judge reference the canonical PR validation reporting policy", async () => {
-  for (const [path, minimum] of [["agents/review.agent.md", 2], ["agents/judge.agent.md", 1]]) {
-    const references = extractRuleReferences(await readRepo(path), path);
-    assert.ok(references.filter(({ id }) => id === "OPS-PR-VALIDATION-STABLE-EVIDENCE").length >= minimum,
+  // The review and judge procedure lives in their role templates (ADR 2482), which name the rule by ID.
+  for (const [path, minimum] of [["agents/templates/review.md", 2], ["agents/templates/judge.md", 1]]) {
+    const references = (await readRepo(path)).match(/OPS-PR-VALIDATION-STABLE-EVIDENCE/g) ?? [];
+    assert.ok(references.length >= minimum,
       `${path} must reference the validation reporting policy at each review boundary`);
   }
 });
@@ -267,12 +268,13 @@ test("legacy copilot workflow entrypoint agents are removed from normal executab
   assert.equal(agentFiles.includes("copilot-autopilot.agent.md"), false);
 });
 test("public dev-loop agent is a thin executable entrypoint that defers to the public skill router", async () => {
-  const [agentContent, skillContent] = await Promise.all([
+  const [agentSource, agentContent, skillContent] = await Promise.all([
     readRepo("agents/dev-loop.agent.md"),
+    readRepo("agents/templates/coordinator.md"),
     readRepo("skills/dev-loop/SKILL.md"),
   ]);
-  assert.match(agentContent, /name:\s*"dev-loop"/);
-  assert.match(agentContent, /user-invocable:\s*true/);
+  assert.match(agentSource, /name:\s*"dev-loop"/);
+  assert.match(agentSource, /user-invocable:\s*true/);
   assert.match(agentContent, /skills\/dev-loop\/SKILL\.md/);
   // Entrypoint-thinness is agent-surface routing guidance (agents own no rules);
   // the loose /must stay thin/i token is the structural check (#1159).

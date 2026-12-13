@@ -52,7 +52,7 @@ const DOC_A = "skills/docs/a-contract.md";
 const DOC_B = "skills/docs/b-contract.md";
 const blockEval = async () => ({ outcome: "block", satisfiedBy: null, reasons: ["r"], triggers: [{ type: "contract-doc", path: DOC_A }, { type: "contract-doc", path: DOC_B }, { type: "gate-config", path: "x.json" }] });
 const passEval = async () => ({ outcome: "pass", satisfiedBy: null, reasons: [], triggers: [] });
-const sizeEval = async () => ({ outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] });
+const sizeEval = async () => ({ outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] });
 const MATRIX_BODY = `## AC / DoD matrix\n\n| Acceptance criterion | Required completion evidence |\n|---|---|\n| Update the rule | The text of \`${DOC_A}\` is in the diff. |\n| Something else | A test. |\n`;
 const run = (evaluateAdrTripwireFn, issueBody) => evaluateEarlySurface({ baseRefName: "main", head: "HEAD", issueBody, evaluateAdrTripwireFn, evaluatePrSizeBudgetFn: sizeEval });
 const MATRIX_REMEDY = "name each unnamedContractDocs path in backticks in a row of the linked issue's AC / DoD matrix, or revert the edit";

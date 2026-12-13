@@ -70,6 +70,15 @@ test("a suffixed, prefixed or redirected fixer pull line is denied with the exac
   });
 });
 
+test("a root form of the pull line with a fixer identity is denied with FIXER_PULL_LINE and records no binding", async () => {
+  await withRepo(async (root) => {
+    const { decision, reason } = bash(root, `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${ID}`);
+    assert.equal(decision, "deny");
+    assert.match(reason, /FIXER_PULL_LINE/);
+    assert.equal(existsSync(markersDir(root)) && readdirSync(markersDir(root)).length > 0, false);
+  });
+});
+
 test("parseFixerPullCommand resolves only an exact fixer line whose index entry names a fixer ref for that execution", async () => {
   await withRepo(async (root) => {
     assert.deepEqual(parseFixerPullCommand(LINE, root), ENTRY);

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../scripts/loop/_repo-root-resolver.mjs";
-import { pullReceiptPath } from "../scripts/github/_work-order-protocol.mjs";
+import { pullReceiptPath, templateReceiptPath } from "../scripts/github/_work-order-protocol.mjs";
 import { SUBCOMMAND_ROUTES } from "../cli/index.mjs";
 import { ARTIFACT_STALE_PENDING_REMEDY, ARTIFACT_STALE_REMEDY, ARTIFACT_TIMEOUT_REMEDY, DEAD_UNIT_REMEDY, main, parseWaitArgs, waitForUnits } from "../scripts/loop/wait-for-gate-units.mjs";
 import { withTempDir } from "./_helpers.mjs";
@@ -34,8 +34,13 @@ function unitFixture(root, scope, angles, index) {
 
 async function seedReceipt(root, identity, role = "review", seconds = 100) {
   const file = pullReceiptPath(path.join(root, "tmp"), identity.workOrderRef);
-  await writeJson(file, { ...identity, role });
+  // Acceptance needs the pinned template digest and its matching template receipt (ADR 2482).
+  await writeJson(file, { ...identity, role, templateDigest: "sha256:template" });
+  const templateFile = templateReceiptPath(path.join(root, "tmp"), identity.workOrderRef);
+  await writeJson(templateFile, { ...identity, role, templateDigest: "sha256:template" });
+  // A result counts when it postdates the later of the two receipts, so both carry the pull time.
   await setMtime(file, seconds);
+  await setMtime(templateFile, seconds);
 }
 
 async function seedResult(file, seconds = 200) {

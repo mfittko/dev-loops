@@ -3,7 +3,6 @@ import { test } from "bun:test";
 import {
   buildSpecChangeFactsGhArgs,
   detectGrillProvenance,
-  detectSimplicityReview,
   detectSpecChangedSinceGrill,
   readSimplicityReview,
   parseSpecChangeFacts,
@@ -380,6 +379,21 @@ for (const [kind, body] of [
   });
 }
 
+// Issue 3783 slice B1: the marker `comment-issue.mjs` prepends exempts a loop comment; an unmarked comment and a body edit still count.
+const LOOP_MARKER = "<!-- dev-loops:comment -->";
+
+test("B1: a marked loop comment after the latest results comment does not trigger the reason", () => {
+  const comments = [resultsComment(GRILL_AT), { body: `${LOOP_MARKER}\nfollow-up filed as a deferral`, createdAt: AFTER }];
+  assert.equal(detectSpecChangedSinceGrill({ comments }), false);
+  assert.equal(grillStateFor({ comments }).state, GRILL_STATE.GRILL_CLEAN);
+});
+
+test("B1: an unmarked operator comment and a body edit still trigger the reason", () => {
+  assert.equal(detectSpecChangedSinceGrill({ comments: [resultsComment(GRILL_AT), { body: "follow-up filed as a deferral", createdAt: AFTER }] }), true);
+  const marked = [resultsComment(GRILL_AT), { body: `${LOOP_MARKER}\nnote`, createdAt: AFTER }];
+  assert.equal(detectSpecChangedSinceGrill({ comments: marked, bodyLastEditedAt: AFTER }), true);
+});
+
 for (const [kind, body] of [
   ["a spec decision mentioning approve release in prose", "Decision: drop AC3. We will not approve release v1.3 without it."],
   ["a spec decision followed by an approve merge line", "Decision: also cover the PR surface.\napprove merge"],
@@ -465,22 +479,22 @@ test("3462: each missing fact blocks the zero-iteration exit with its recovery t
 test("3462: the review line is read from the latest results comment by createdAt, not by array position", () => {
   const older = grilled(REVIEW_LINE, BEFORE);
   const newer = grilled("", AFTER);
-  assert.equal(detectSimplicityReview([older, newer]), false);
-  assert.equal(detectSimplicityReview([newer, older]), false);
-  assert.equal(detectSimplicityReview([grilled("", BEFORE), grilled(REVIEW_LINE, AFTER)]), true);
-  assert.equal(detectSimplicityReview([grilled(REVIEW_LINE, AFTER), grilled("", BEFORE)]), true);
-  assert.equal(detectSimplicityReview([{ body: REVIEW_LINE }]), false);
-  assert.equal(detectSimplicityReview([{ body: grilled(REVIEW_LINE).body }]), false);
+  assert.equal(readSimplicityReview([older, newer]).reason === null, false);
+  assert.equal(readSimplicityReview([newer, older]).reason === null, false);
+  assert.equal(readSimplicityReview([grilled("", BEFORE), grilled(REVIEW_LINE, AFTER)]).reason === null, true);
+  assert.equal(readSimplicityReview([grilled(REVIEW_LINE, AFTER), grilled("", BEFORE)]).reason === null, true);
+  assert.equal(readSimplicityReview([{ body: REVIEW_LINE }]).reason === null, false);
+  assert.equal(readSimplicityReview([{ body: grilled(REVIEW_LINE).body }]).reason === null, false);
   const bypass = stateOf({ body: MATRIX, comments: [grilled("bypass: operator-authorized by mfittko")] });
   assert.equal(bypass.state, GRILL_STATE.DETECT_GAPS);
 });
 
 test("3462: the review line is accepted only when findings equal corrected plus rejected", () => {
   const lineOf = (f, c, r) => [grilled(`simplicity-review: ${f} findings, ${c} corrected, ${r} rejected`)];
-  assert.equal(detectSimplicityReview(lineOf(3, 2, 1)), true);
-  assert.equal(detectSimplicityReview(lineOf(0, 0, 0)), true);
-  assert.equal(detectSimplicityReview(lineOf(3, 0, 0)), false);
-  assert.equal(detectSimplicityReview(lineOf(1, 1, 1)), false);
+  assert.equal(readSimplicityReview(lineOf(3, 2, 1)).reason === null, true);
+  assert.equal(readSimplicityReview(lineOf(0, 0, 0)).reason === null, true);
+  assert.equal(readSimplicityReview(lineOf(3, 0, 0)).reason === null, false);
+  assert.equal(readSimplicityReview(lineOf(1, 1, 1)).reason === null, false);
 });
 
 test("3462: a fenced Simplest design heading and a matrix-less body do not reach grill_clean", () => {
@@ -503,7 +517,6 @@ test("3578: finding and findings both parse at counts 0, 1 and 2 and reach grill
     for (const word of ["finding", "findings"]) {
       const line = `simplicity-review: ${n} ${word}, ${c} corrected, ${r} rejected`;
       assert.deepEqual(readSimplicityReview(reviewOf(line)), { reason: null, detail: null }, line);
-      assert.equal(detectSimplicityReview(reviewOf(line)), true, line);
       assert.equal(stateOf({ body: REFINED, comments: reviewOf(line) }).state, GRILL_STATE.GRILL_CLEAN, line);
     }
   }
@@ -522,7 +535,7 @@ test("3578: malformed lines stay refused", () => {
     " simplicity-review: 1 finding, 1 corrected, 0 rejected",
   ];
   for (const line of malformed) {
-    assert.equal(detectSimplicityReview(reviewOf(line)), false, line);
+    assert.equal(readSimplicityReview(reviewOf(line)).reason === null, false, line);
     assert.notEqual(stateOf({ body: REFINED, comments: reviewOf(line) }).state, GRILL_STATE.GRILL_CLEAN, line);
   }
 });

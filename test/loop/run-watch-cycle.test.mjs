@@ -22,9 +22,6 @@ import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "@dev-loops/core/loop/timeo
 // (the fixture owns its cap for test isolation). Assertions are
 // unchanged. runWatchCycle does not
 // forward a repoRoot to runHandoff, so inject it through a runHandoffImpl wrapper.
-// The fixture pins the strict Copilot convergence mode
-// (refinement.requireCopilotConvergenceAtLatestHead: true): the re-request
-// scenarios below were written against it.
 let capFixtureRepoRoot = null;
 // Issue 3224: the lease cwd defaults to an isolated checkout with no run-context file, so a lane
 // worktree that holds `.pi/dev-loop-run-context.json` cannot change which run id these cycles resolve.
@@ -35,7 +32,7 @@ beforeAll(async () => {
   await mkdir(path.join(isolatedCheckout, ".git"));
   capFixtureRepoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-cycle-cap-fixture-"));
   const realDevloops = await readFile(path.resolve(".devloops"), "utf8");
-  await writeFile(path.join(capFixtureRepoRoot, ".devloops"), realDevloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 2\n  requireCopilotConvergenceAtLatestHead: true"), "utf8");
+  await writeFile(path.join(capFixtureRepoRoot, ".devloops"), realDevloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 2"), "utf8");
 });
 afterAll(async () => {
   if (capFixtureRepoRoot) await rm(capFixtureRepoRoot, { recursive: true, force: true });
@@ -566,6 +563,7 @@ test("runWatchCycle integration keeps re-requested newer-head wait state non-ter
         id: "r-1",
         author: { login: "copilot-pull-request-reviewer[bot]" },
         state: "COMMENTED",
+        body: "### 🟡 Changes recommended\n\nfix it.",
         commit: { oid: "oldsha" },
       }],
     });

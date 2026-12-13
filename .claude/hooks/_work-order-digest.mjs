@@ -33,8 +33,15 @@ export function canonicalizeWorkOrder(value) {
 /** Hard cap for the compact dispatch envelope every role sends (bytes). */
 export const DISPATCH_POINTER_MAX_BYTES = 499;
 
-/** Execution identity: `r` review unit (with `-u<n>`), `j` judge round, `f` fixer execution (ADR 0115), `c` coordinator execution (ADR 0164). */
-export const EXECUTION_IDENTITY_RE = /^[rjfc]\d+-[0-9a-f]{8}(?:-u\d+)?$/;
+/**
+ * The one identity prefix map (ADR 2482): `r` review unit (with `-u<n>`), `j` judge round, `f` fixer execution (ADR 0115),
+ * `c` coordinator execution (ADR 0164), and the prefixes of the roles that join the pull in later slices:
+ * `d` developer, `w` docs, `q` quality, `s` refiner, `g` gate-coordinator. A new role is one entry here.
+ */
+export const IDENTITY_ROLES = Object.freeze({ r: "review", j: "judge", f: "fixer", c: "coordinator", d: "developer", w: "docs", q: "quality", s: "refiner", g: "gate-coordinator" });
+
+/** Execution identity: a prefix of `IDENTITY_ROLES`, the emit time in ms, 8 hex characters and an optional `-u<n>` unit. */
+export const EXECUTION_IDENTITY_RE = new RegExp(`^[${Object.keys(IDENTITY_ROLES).join("")}]\\d+-[0-9a-f]{8}(?:-u\\d+)?$`);
 
 /** The emitter's execution index entry `{ executionIdentity, workOrderRef, workOrderDigest }` for one unit. */
 export const executionIndexPath = (tmpRoot, executionIdentity) => path.join(tmpRoot, "work-order-executions", `${executionIdentity}.json`);

@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-07 ([PR 2684](https://github.com/mfittko/dev-loops/pull/2684))
 
+Amended by [ADR 3784](./3784-delete-judge-track-recurrence-escalation-and-copilot-strict-mode.md): the recurrence escalation (`GATE-EXEC-RECURRENCE-ESCALATION`) is deleted. The defect-class and site-sweep decisions stay in force.
+
 ## Context
 
 Amends [0060](./0060-immutable-spec-authority.md): spec authority still decides whether an act item is valid and compliant, as 0060 defines. Amends [0094](./0094-pre-push-reviewer-delta-mode.md): the delta input also carries remediation text, `siteQuery`, sibling remediations and the fixer's `siteCoverage[]`, and a residue finding of any severity blocks `locally_clear` unless it carries the recorded skip reason. This record also adds what an authorized remediation must carry, how its coverage is checked, and recurrence escalation. Records 0060 and 0094 stay unedited.

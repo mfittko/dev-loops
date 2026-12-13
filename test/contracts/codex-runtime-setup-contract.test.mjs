@@ -7,7 +7,7 @@ test("Codex coordinator learns verified role and runtime setup after the unchang
   const main = await readRepo("skills/docs/main-agent-contract.md");
   const coordinator = main.slice(main.indexOf("## Codex coordinator dispatch"), main.indexOf("## Codex active joins"));
   for (const text of [/codexBootstrap/, /task_name/, /fork_turns/, /unchanged/, /shasum/, /sha256/, /requiredReads/, /actual.*cwd/, /stop/, /no cwd/]) assert.match(coordinator, text);
-  assert.match(await readRepo("agents/dev-loop.agent.md"), /codexBootstrap/);
+  assert.match(await readRepo("agents/templates/coordinator.md"), /codexBootstrap/);
 });
 
 test("Codex runtime setup has one owner and reaches generic roles before scoped work", async () => {
@@ -43,10 +43,16 @@ test("Codex runtime setup has one owner and reaches generic roles before scoped 
   assert.doesNotMatch(setup, /`node scripts\/security\/scan-staged-diff\.mjs`/, "consumer cwd must not select the scanner");
   const registry = JSON.parse(await readRepo("skills/docs/required-rules.json"));
   assert.ok(registry.requiredRules.some(({ id, enforcement }) => id === "OPS-CODEX-RUNTIME-SETUP" && enforcement === "doc"));
-  for (const role of ["developer", "refiner", "dev-loop", "fixer"]) {
+  for (const role of ["developer", "refiner"]) {
     const body = await readRepo(`agents/${role}.agent.md`);
     assert.ok(body.includes(setupLink), `${role} receives the canonical setup`);
-    if (role !== "fixer") assert.doesNotMatch(body, /sandbox_permissions: "require_escalated"/, `${role} links rather than duplicates setup`);
+    assert.doesNotMatch(body, /sandbox_permissions: "require_escalated"/, `${role} links rather than duplicates setup`);
+  }
+  // The dev-loop and fixer procedure lives in their role templates (ADR 2482), which name the rule instead of linking it.
+  for (const role of ["coordinator", "fixer"]) {
+    const body = await readRepo(`agents/templates/${role}.md`);
+    assert.ok(body.includes("OPS-CODEX-RUNTIME-SETUP"), `${role} receives the canonical setup`);
+    if (role !== "fixer") assert.doesNotMatch(body, /sandbox_permissions: "require_escalated"/, `${role} names rather than duplicates setup`);
   }
   const dispatch = await readRepo("skills/docs/main-agent-contract.md");
   const generic = dispatch.slice(dispatch.indexOf("## Generic Codex dispatch"), dispatch.indexOf("## Codex fixer dispatch"));

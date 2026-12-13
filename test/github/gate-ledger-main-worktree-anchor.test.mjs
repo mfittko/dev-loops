@@ -37,7 +37,7 @@ const HEAD = "abc1234def5678";
 const PROV = JSON.stringify({
   distinctReviewers: 4,
   perAngle: [
-    { angle: "dry", reviewer: "review-a" },
+    { angle: "srp", reviewer: "review-a" },
     { angle: "kiss", reviewer: "review-b" },
     { angle: "pr-checklist", reviewer: "review-c" },
     { angle: "holistic", reviewer: "review-d" },

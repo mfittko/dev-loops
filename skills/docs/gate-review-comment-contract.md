@@ -105,7 +105,7 @@ carries both values and the reader does not see them.
 Every clean (zero-finding) angle is collapsed into one comma-joined `**Clean (N):**`
 line inside the `Details` block, never a list/table row. A finding's full text always lives in EXACTLY ONE reader-reachable
 carrier — its own inline review comment (locatable) or its own body-list bullet (non-locatable, or folded under `Details`) —
-never both, never neither, and never only the on-disk disposition ledger. The two exceptions are in `GATE-COMMENT-INLINE-LAYOUT`: a capped field keeps its text in a collapsed details block up to the per-field bound (a further cut is marked, and text past the bound lives in the ledger), and a same-defect merged comment or bullet carries its members together and renders each distinct summary once, so a non-primary member's Failing case and any repeated text live in the ledger. Budget pressure on an
+never both, never neither, and never only the on-disk disposition ledger. The human mode (`GATE-REVIEW-SUBMIT-MODES`) adds a third exception: its visible list repeats the first sentence of a body-only finding whose full text sits in the collapsed block (a question item repeats its whole summary), and the cut remainder of a capped inline field lives only in the ledger. The two other exceptions are in `GATE-COMMENT-INLINE-LAYOUT`: a capped field keeps its text in a collapsed details block up to the per-field bound (a further cut is marked, and text past the bound lives in the ledger), and a same-defect merged comment or bullet carries its members together and renders each distinct summary once, so a non-primary member's Failing case and any repeated text live in the ledger. Budget pressure on an
 over-long round SHORTENS a body-only finding's rendered text rather than degrading it to an
 omitted-count/ledger pointer. Both tracks render at TOP LEVEL, never through the
 `--findings-summary`/`--findings-file` blockquoted continuation-line path. Verdict evidence
@@ -113,7 +113,7 @@ is read from that review body; a verdict posted as an ISSUE comment still valida
 corrected on its own surface (back-compat read).
 
 <!-- rule: GATE-COMMENT-INLINE-LAYOUT -->
-`GATE-COMMENT-INLINE-LAYOUT`: an inline finding renders in a fixed layout. The header line reads
+`GATE-COMMENT-INLINE-LAYOUT`: an inline finding renders in a fixed layout. The one exception is the human mode of a pending `--gate review --submit` post for a human author or a failed author read, described in the human-mode paragraphs under `GATE-REVIEW-SUBMIT-MODES`. The header line reads
 `**<severity>** · <angle>[, <angle>][ · judge: <disposition>]`. A line of `file:line` references in inline code follows the header when the finding has a file. The body lines are `**Problem:**`
 and `**Fix:**`, each one short statement. The renderer bounds each at a sentence boundary, never
 inside a code span or fence. Supporting reasoning, evidence and the `**Failing case:**` (when the
@@ -155,6 +155,8 @@ inline surface.
    sentence.
 7. Apply the deslop style at write time, per the
    [A/B contrast removal step](./ab-contrast-deslop-step.md).
+8. On the `review` gate, a reviewer on an angle other than `gate-evidence` reports no finding about the review run itself: its validation evidence, a stale base or a suite that did not run. The standalone review does not dispatch the `gate-evidence` angle, so no reviewer on this gate reports a gap in the validation record. The `gate-evidence` filter (ADR 3905) stays for a finding that arrives anyway.
+9. On the `review` gate, give a fix that replaces only the anchored line as exactly one fenced code block that holds the replacement. For a bot author the mechanical layout shows that block as one code span on the `**Fix:**` line.
 
 The renderer bounds each field (`GATE-COMMENT-INLINE-LAYOUT`). A filler-phrase lint flags reviewer
 filler and never rewrites it.
@@ -237,8 +239,12 @@ pending review per user per PR, whatever head it sits on. When the caller alread
 SAME-HEAD PENDING review, a `--submit comment|request-changes|approve` re-run SUBMITS it via
 `POST /pulls/<pr>/reviews/<id>/events` (mapped event, preserving the pending review's inline
 comments) instead of POSTing a second review; `--submit discard` DELETES it; `--submit pending`
-leaves it in place (a noop). A STALE own pending review on a DIFFERENT head is DELETED before the
-round creates a fresh review at the current head. `--submit discard` deletes the caller's own
+leaves it in place (a noop), except that `--human-opener-file` with `--submit pending` rewrites the
+draft body. A call with `--interactive-confirm` previews first in every mode and writes only after
+the matching `--confirmed-preview` hash, so a `comment|request-changes|approve` re-run with
+`--interactive-confirm` submits no draft before that preview. A STALE own pending review on a DIFFERENT head is DELETED before the
+round creates a fresh review at the current head; with `--interactive-confirm` that delete runs only
+after the previewed body is confirmed with `--confirmed-preview` (ADR 3905). `--submit discard` deletes the caller's own
 pending review regardless of head. The submit path detects the own pending review directly off
 the raw reviews list, because the same-head marker scan (`summarizeExistingComment`) cannot see an
 author-only review.
@@ -252,18 +258,42 @@ the review id (the CLI prints no `reason` field) and a `recovery` that names the
 
 Human-style review (part of `GATE-REVIEW-SUBMIT-MODES`): `--gate review --submit <comment|approve>
 --human-opener-file <path> --interactive-confirm` submits the own same-head pending draft in place
-(same review id, no create or discard call) with a body of two parts. The visible part is the opener
+(same review id, no create or discard call) with a body of two parts. This paragraph covers a draft without the `<!-- dev-loops:human-review -->` boundary line; a draft with that line keeps the body from the line on and takes the opener only in front of it (see the human-mode paragraph below). The visible part is the opener
 file content with trailing whitespace removed and leading indentation kept. The draft's existing body follows unchanged inside a collapsed
 `<details>` block with the summary `dev-loops review details` and a blank line after `</summary>`,
 so the gate header, head SHA, verdict, `Next action` line and every marker sit inside the block.
-A `review` verdict is never lifecycle evidence, so the kept markers stay safe. The mode is refused,
-before any GitHub write and with a named `recovery`, with `--auto`, without `--interactive-confirm`,
-with any `--submit` other than `comment` or `approve`, with an empty or unreadable opener file (the refusal names the error code), with an opener that holds an HTML comment, declaration, processing instruction (`<?`) or block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line that the gate parser would read as evidence, or an unclosed code fence, with
+A `review` verdict is never lifecycle evidence, so the kept markers stay safe. On `approve` the
+poster rewrites the `Next action` line inside the block to `**Next action:** none; the reviewer approved this PR.`
+The line stays because the review parser requires it. For a draft without the boundary line, a body that already carries the wrapper is unwrapped first, so the block never nests.
+`--submit pending --human-opener-file <path>` (no `--interactive-confirm`) rewrites the own same-head pending draft the same way, so the operator reads the human-facing draft on GitHub before the submit.
+The pending-draft lookup reads the gate header inside the wrapper, so the rewritten draft stays the round's draft.
+A `--gate review` call with `--interactive-confirm` and no `--confirmed-preview` makes no GitHub write, whatever the `--submit` mode (`pending`, `comment`, `approve`, `request-changes` or `discard`), except that `--submit discard` with no own pending draft returns `action: "noop"` and writes nothing.
+It returns `action: "preview"`, `previewBody` (for `discard`, the body of the draft it would delete) and `previewSha256`, the sha256 of the submit mode, a newline and `previewBody`.
+The hash binds the mode, so a hash from a `request-changes` or `discard` preview never confirms an `approve` over the same draft body.
+The same call with `--confirmed-preview <previewSha256>` recomputes the mode and the body and writes only when the hash matches.
+A mismatch is refused before any write, and its `recovery` names the re-run without `--confirmed-preview`.
+A `--submit pending --human-opener-file` call without `--interactive-confirm` still rewrites the draft at once.
+`--confirmed-preview` without `--interactive-confirm`, with `--auto`, on another gate or with a value that is not a sha256 is refused.
+The poster keeps no preview record, and `--interactive-confirm` stays a token that proves only the documented command shape (ADR 0054).
+The mode is refused,
+before any GitHub write and with a named `recovery`, with `--auto`, without `--interactive-confirm` (except `--submit pending`),
+with any `--submit` other than `pending`, `comment` or `approve`, with an empty or unreadable opener file (the refusal names the error code), with an opener that holds an HTML comment, declaration, processing instruction (`<?`) or block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line that the gate parser would read as evidence, or an unclosed code fence, with
 no own same-head pending draft (post `--submit pending` first), and on a body the issue/PR-id guard
 refuses (edit the opener file or repeat the original `--allowed-refs`). On `--gate review` only, a finding takes the inline track when it
 counts as `act`: the judge disposed it `act`, or it has no judge disposition (an unjudged finding
 counts as `act`). A `defer` or `reject` finding is listed in the report body. `draft_gate` and
 `pre_approval_gate` keep their inline rules.
+On `--gate review` only, a finding with the angle `gate-evidence` is left out of the posted review: no inline comment, body list, digest or act count carries it.
+On the `review` gate, a `findings_present` round left with no finding after the `gate-evidence` filter posts as `clean`, from a ledger or from `--findings-json`, including when only clean angle sections remain; `blocked` stays; the durable findings log (ADR 0275) is unchanged and keeps its verdict.
+The poster returns those findings in the result field `operatorOnly`, and the coordinator reports them to the operator in its hand-back (ADR 3905, narrowing ADR 0138 for this gate).
+
+A `--gate review --submit pending` result that leaves a pending draft (`created`, `updated` by the pending opener, or the `noop` over an own same-head pending draft) carries `submitCommand`, the ready-to-run Phase 4 re-run, and, for a human PR author, `openerPath`, where the coordinator writes the opener.
+`submitCommand` always carries `--require-pending` (`--gate review` only, refused at parse time on any other gate): with it the "no own same-head pending review draft" refusal fires without `--human-opener-file`, so a stale command never creates a second review.
+The poster reads the PR author once per `--gate review --submit pending` run, before the body and the inline comments render. When `author.is_bot` is false, or the read fails, `submitCommand` ends with the human-style flags; for a bot author it ends with `--submit comment` and the result has no `openerPath`.
+On that same pending run, for a human author or a failed read, the review takes the human mode (ADR 3911). `draft_gate`, `pre_approval_gate`, a bot author and every other submit mode keep the mechanical format and the header-first inline layout, and the Phase 4 submit mode does not change a comment already posted.
+Each inline comment of the human mode keeps its agent-facing data in a hidden `<!-- -->` block that holds the header line `**<severity>** · <angles> · judge: <disposition>` (passed through `encodeCommentDelimiters`, with every `>` in it replaced by `&gt;` so the block cannot close early) and in the finding markers. The visible text is paragraph 1, a blank line and paragraph 2. Paragraph 1 opens with a severity label, the severity dot and the bold severity word (`🔴 **High (blocking):**` for `high`, `🟠 **Medium:**` for `medium`, `🟡 **Low:**` for `low`, `⚪ **Nit:**` for `nit`, `🔵 **Question:**` for `question`; a summary that starts with `blocking:`, `suggestion:`, `nit:` or `question:` loses it first), and holds the problem and the failing case as sentences. The dot is the severity emoji of the collapsed block, from one shared map, and the label is the only emoji of the visible part. An unknown severity keeps `**Problem:**` inline and `**note:**` in a list. A comment shows the judge's problem and fix (`judgeDetail` and `judgeFix`) in place of the reviewer's text when every member of the comment carries the same cluster and a judge disposition and no other inline comment of the round holds a finding of that cluster. Such a comment renders the judge's problem once and adds no sentence per further member. In every other case it keeps each reviewer's text. The failing case and a `suggestion` block stay the reviewer's. A failing case that holds a line break is a visible fenced block after paragraph 1; a one-line failing case stays a sentence. Paragraph 2 holds `**Suggested fix:**` and the fix as a plain sentence, or a `suggestion` block when the finding is line-anchored and its recommendation is exactly one fenced code block. A merged comment adds each further member's problem and fix as plain sentences with no angle label, on the `**Suggested fix:**` line before the primary's `suggestion` block, which still renders. The comment has no `file:line` line, no other emoji, no other bold label and no collapsed content, and a text cut at its field cap is not rendered (the ledger keeps it).
+The body of the human mode is the opener (when one exists), the hidden line `<!-- dev-loops:human-review -->`, the list "A few more things" (every finding without an inline comment that the judge disposed `act` or left unjudged), the list "Later, not for this PR" (judge `defer`) and the one collapsed `dev-loops review details` block at the end. Each list item is one line: the severity label, the first sentence of the summary and a link to its file and line at the reviewed head when the finding names a file. The item of a `question` finding holds its whole summary, cut at the problem cap by the sentence cut of the inline comment. A `question` finding that `judge-pass` moved from `act` to `defer` (its `judgeReason` equals the `question_defer` reason that `judge-pass` writes, `QUESTION_DEFER_REASON` in `gate-fanin.mjs`) is listed under "A few more things". A `question` finding that the judge deferred itself stays under "Later, not for this PR". A judge-rejected finding renders no text in the visible part. The block holds the mechanical body, with every rejected finding listed with its judge reason in its `Rejected` group (the vocabulary guard reads only the visible part): the gate header, head SHA, verdict, judge spec, the clean-angle roster, every marker and the `Next action` line. A pending opener or a Phase 4 submit keeps the body from the boundary line on and replaces only the opener, so a re-run never repeats it.
+The vocabulary guard refuses, before the preview and before any GitHub write, a human-mode inline comment, body or body with an opener whose visible text holds the words `judge`, `act`, `defer`, `reject`, `cluster`, `round`, `floor`, `unjudged`, `ledger` or `gate`, an angle name of the review angle pool in a label form (in parentheses or directly before a colon), or a rule id of `skills/docs/required-rules.json`. It scans the text before the collapsed block, without HTML comments, fenced blocks, code spans and link destinations. The refusal names the matched text. Its `recovery` is to edit the opener file for a hit in the opener, or to reword the finding, rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending` for a hit in finding text. The poster scans only the rendered comment and detects no source. When a refused comment shows the judge's wording (`judgeDetail`, `judgeFix`), the refusal names the matched text and both recoveries in one message: reword the finding, or reword the judge's detail and fix text, whichever holds the word, then rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending`. A word in judge text that the comment does not show (a text past the problem cap, or a fix replaced by a `suggestion` block) refuses nothing. For a hit in the kept human part of an existing same-head pending draft, the recovery is to run `--submit discard --interactive-confirm` first (then the same call with `--confirmed-preview` and the returned preview sha256), then reword the finding, rewrite the ledger, rerun `--submit pending` and rerun the opener, because `--submit pending` over that draft without an opener is a noop.
 
 A `fanout_fanin` verdict posted with `--findings-json` but NO `--findings-ledger` emits a
 one-line advisory warning naming `--findings-ledger` as the missing inline-comment source,
@@ -335,27 +365,25 @@ A clean `pre_approval_gate` comment does **not** retroactively replace the requi
 ## Optional size-budget fields
 
 <!-- rule: GATE-COMMENT-SIZE-BUDGET-FIELDS -->
-`GATE-COMMENT-SIZE-BUDGET-FIELDS`: A `pre_approval_gate` verdict MUST render the three size-budget
+`GATE-COMMENT-SIZE-BUDGET-FIELDS`: A `pre_approval_gate` verdict MUST render the two size-budget
 fields below. The [Size-budget merge gate](./merge-preconditions.md#size-budget-merge-gate-issue-1480)
-adds them beyond `GATE-COMMENT-REQUIRED-FIELDS`, and they are OPTIONAL at the CLI layer
-(`upsert-checkpoint-verdict.mjs` never requires `--size-budget-json`). A `pre_approval_gate`
-verdict renders them whether `--size-budget-json` is supplied or omitted. Omitting it
-auto-derives the size budget in-process (`evaluatePrSizeBudget` against the PR's base ref) and
-fails closed with an actionable error, naming `--size-budget-json` as the escape hatch, if the
-base ref or diff cannot be resolved. The standard `pre_approval_gate` procedure
-([Copilot PR Followup](../copilot-pr-followup/SKILL.md)) supplies the precomputed JSON explicitly
-as the preferred path. `draft_gate` and `review` verdicts do not auto-derive: they render the
-fields only when `--size-budget-json` is supplied.
+adds them beyond `GATE-COMMENT-REQUIRED-FIELDS`. The poster derives them in-process
+(`evaluatePrSizeBudget` against the PR's base ref) and takes no size input: `--size-budget-json`
+is removed and the poster refuses it. The poster refuses before publishing when it cannot read the
+diff (the recovery is `git fetch origin <baseRefName>` and a re-post) or the PR base ref (the
+recovery is a re-post).
+`draft_gate` and `review` verdicts do not derive the fields and render none.
 
 | Field | Rendered line | Values |
 |---|---|---|
 | **Size-budget outcome** | `**Size-budget outcome:** <outcome>` | The recorded `gates.size` outcome, e.g. `pass`, `escalate`, `block` |
 | **Size-budget T1 slice** | `**Size-budget T1 slice:** touched` or `**Size-budget T1 slice:** not touched` | Whether the diff touches the T1 tier |
-| **Size-budget waiver** | `**Size-budget waiver:** none`, `**Size-budget waiver:** granted`, or `**Size-budget waiver:** granted by <approver>` | Whether a size-budget waiver was granted, and by whom if known |
 
-All three fields are rendered together or not at all, and only when the outcome is supplied. A
-body without them reads back as `null` (not a parse failure) and stays valid evidence for every
-other rule in this document. All three `null` is absent size evidence. The size-budget merge gate,
+Both fields are rendered together or not at all, and only when the outcome is supplied. The
+parser still reads a `**Size-budget waiver:**` line on a verdict posted before the waiver was
+removed and ignores it for every decision. A
+body without the fields reads back as `null` (not a parse failure) and stays valid evidence for every
+other rule in this document. Both `null` is absent size evidence. The size-budget merge gate,
 consulted live by `buildPreMergeGateCheck` (`scripts/github/detect-checkpoint-evidence.mjs`) on
 the authoritative pre-merge path in addition to `evaluateMergePreconditions`/the lifecycle state
 machine, reads absent size evidence as "human approval required", never as a silent pass.
@@ -392,7 +420,7 @@ with the fixed meaning below:
 | `blocked` | The gate could not complete or a hard blocker prevented a verdict |
 
 <!-- rule: GATE-COMMENT-BLOCKED-BY -->
-`GATE-COMMENT-BLOCKED-BY`: A `blocked` verdict composed over a completed ledger names its causes in one `**Blocked by:**` line, a comma-separated list of `findings`, `unticked_checkboxes`, `size_budget` and `ci`. `upsert-checkpoint-verdict.mjs` renders the line only on a `blocked` verdict with at least one cause, and `summarizeGateReviewCommentMarkers` parses it into `blockedBy` and drops an unknown cause. The line is additive: a parser that does not know it ignores it. When `blockedBy` holds no `findings` entry, the derived next action is the operator step (tick the verified PR-body checkboxes, grant a size waiver or split the PR, or wait for CI), and `emit-fixer-work-order.mjs` refuses a fix round with `blocked_without_findings` that names that step. ADR 0322 records this rule.
+`GATE-COMMENT-BLOCKED-BY`: A `blocked` verdict composed over a completed ledger names its causes in one `**Blocked by:**` line, a comma-separated list of `findings`, `unticked_checkboxes`, `size_budget` and `ci`. `upsert-checkpoint-verdict.mjs` renders the line only on a `blocked` verdict with at least one cause, and `summarizeGateReviewCommentMarkers` parses it into `blockedBy` and drops an unknown cause. The line is additive: a parser that does not know it ignores it. When `blockedBy` holds no `findings` entry, the derived next action is the operator step (tick the verified PR-body checkboxes, approve the merge at this head for a size escalate (`MERGE-ASK-APPROVAL`), or fix the size evidence for a size block, or wait for CI), and `emit-fixer-work-order.mjs` refuses a fix round with `blocked_without_findings` that names that step. ADR 0322 records this rule.
 
 Enforcement at write time and post time:
 

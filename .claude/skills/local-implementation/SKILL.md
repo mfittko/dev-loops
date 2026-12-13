@@ -9,6 +9,8 @@ user-invocable: false
 
 # Local Implementation
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 Canonical owner for the internal `local_implementation` route behind the public `dev-loop` façade.
 
 Use it only after the public dispatcher has already resolved `selectedStrategy: local_implementation`. This skill owns the local phase procedure and artifact discipline for that route; it does not redefine the shipped runtime semantics of helper CLIs, shared loop logic, or extension commands.
@@ -558,7 +560,7 @@ See [Stop Conditions](../docs/stop-conditions.md). Local-specific stops: phase c
 ## Commit policy
 
 - Do not commit speculative work or before the relevant validation for that slice passes.
-- Immediately before every `git add && git commit` sequence, assert branch identity with `git branch --show-current`; stop on a mismatch. Read and apply `WORKTREE-DEFAULT-USE` in [worktree-guidance.md](../docs/worktree-guidance.md#default-rule-use-a-worktree-for-mutating-local-work), including explicit `git -C <absolute-worktree-path> …` for mutations.
+- Immediately before every `git add` and `git commit` step, assert branch identity with `git branch --show-current`; stop on a mismatch. Read and apply `WORKTREE-DEFAULT-USE` in [worktree-guidance.md](../docs/worktree-guidance.md#default-rule-use-a-worktree-for-mutating-local-work), including explicit `git -C <absolute-worktree-path> …` for mutations.
 - Commit only when the coordination/main agent has decided the slice or phase is ready. **Exception:** in non-interactive subagent sessions, commit authorization is implicit: the subagent was dispatched to implement and must commit before exiting, enforced by [LOCAL-COMMIT-BEFORE-EXIT](#implementation-loop-for-the-phase) (implementation loop step 11).
 
 ## Anti-patterns

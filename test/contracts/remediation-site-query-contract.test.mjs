@@ -27,11 +27,11 @@ test("the remediation site query rule lives in the gate contract and names its i
   }
 });
 
-test("the judge and fixer agent definitions name the rule and their halves of it", () => {
-  const judge = readRepo("agents/judge.agent.md");
+test("the judge and fixer role templates name the rule and their halves of it", () => {
+  const judge = readRepo("agents/templates/judge.md");
   assert.ok(judge.includes("GATE-EXEC-REMEDIATION-SITE-QUERY"));
   for (const needle of ["siteQuery", "defectClass", "acceptedForms[]", "rejectedForms[]", "statedSurfaces[]", "required-rules.json"]) assert.ok(judge.includes(needle), `judge names ${needle}`);
-  const fixer = readRepo("agents/fixer.agent.md");
+  const fixer = readRepo("agents/templates/fixer.md");
   assert.ok(fixer.includes("GATE-EXEC-REMEDIATION-SITE-QUERY"));
   for (const needle of ["one test per form", "returnedSites[]", "skip reason", "ruleCitations[]", "residue"]) assert.ok(fixer.includes(needle), `fixer names ${needle}`);
 });
@@ -41,20 +41,11 @@ test("the spec-authority conflict-evidence rule names the remedy fields", () => 
   assert.ok(conflictEvidence.includes("defectClass") && conflictEvidence.includes("siteQuery"));
 });
 
-test("the recurrence escalation rule names the key, the threshold, the stop and both outcomes", () => {
-  assertRuleOwned("GATE-EXEC-RECURRENCE-ESCALATION", GATE_CONTRACT);
-  const rule = ruleText(GATE_CONTRACT, "GATE-EXEC-RECURRENCE-ESCALATION");
-  for (const needle of ["(file, symbol)", "specDigest", "escalations[]", "3 or more", "human checkpoint", "design decision", "split into its own issue", "persists no counter"]) {
-    assert.ok(rule.includes(needle), `rule text names ${needle}`);
+test("recurrence escalation is removed from the registry, the gate contract and the coordinators", () => {
+  assert.equal(readRepo("skills/docs/required-rules.json").includes("GATE-EXEC-RECURRENCE-ESCALATION"), false);
+  for (const file of [GATE_CONTRACT, COORDINATOR_RULES, "agents/gate-coordinator.agent.md", "agents/dev-loop.agent.md", "agents/templates/coordinator.md"]) {
+    const text = readRepo(file);
+    assert.equal(text.includes("GATE-EXEC-RECURRENCE-ESCALATION"), false, file);
+    assert.equal(text.includes("escalationsSkipped"), false, file);
   }
-  assert.ok(readRepo("agents/gate-coordinator.agent.md").includes("GATE-EXEC-RECURRENCE-ESCALATION"));
-  const devLoop = readRepo("agents/dev-loop.agent.md");
-  assert.ok(devLoop.includes("GATE-EXEC-RECURRENCE-ESCALATION") && devLoop.includes("human checkpoint"));
-});
-
-test("escalationsSkipped reaches the coordinators", () => {
-  assert.ok(readRepo("agents/gate-coordinator.agent.md").includes("escalationsSkipped"));
-  const rule = ruleText(COORDINATOR_RULES, "GATE-EXEC-GATE-COORDINATOR");
-  assert.ok(rule.includes("escalationsSkipped"));
-  assert.ok(ruleText(GATE_CONTRACT, "GATE-EXEC-RECURRENCE-ESCALATION").includes("--ledger-out"));
 });

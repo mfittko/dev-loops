@@ -285,11 +285,6 @@ const CANONICAL_MIRROR_DOCS = new Set(["skills/docs/copilot-loop-operations.md",
 // command trigger-phrasing that STYLE/(c) guardrails require to stay verbatim
 // per file). Cross-file duplication of these is not a corpus authoring bug.
 const KNOWN_INTENTIONAL_DUPLICATE_SENTENCES = new Set([
-  // agents/developer.agent.md and agents/fixer.agent.md carry the same one-line stash pointer to WORKTREE-NO-STASH.
-  "- Never ( in worktree-guidance.md).",
-  // agents/dev-loop.agent.md mirrors this CLI-fallback safety line from skills/dev-loop/SKILL.md;
-  // each doc's surrounding candidate-resolution list differs per install layout.
-  "NEVER fall back to or any unbounded filesystem walk to locate the CLI — it stalls and trips the needs-attention timeout.",
   // commands/loop-auto.command.md and commands/loop-start.command.md — command trigger
   // phrasing is load-bearing verbatim per-command guardrail (c); not a restatement bug.
   "Do not pick an internal strategy name yourself.",

@@ -388,9 +388,9 @@ function normalizeGateSizeTouchesT1(value) {
   return null;
 }
 
-// "none" | "granted" | "granted by <name>" — the approver name is free text
-// (already sanitized by the poster via sanitizeInline before rendering), so
-// no further normalization beyond trimming is applied here.
+// "none" | "granted" | "granted by <name>" — only a verdict posted before the
+// waiver line was removed carries it; a new verdict reads back null for both
+// fields. The approver name is free text, so only trimming is applied here.
 function normalizeGateSizeWaiver(value) {
   const normalized = stripOptionalCodeTicks(value).trim();
   if (/^none$/iu.test(normalized)) return { granted: false, approvedBy: null };

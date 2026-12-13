@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergePr, main } from "../../scripts/github/merge-pr.mjs";
 import { captureStream, initGitFixture } from "../_helpers.mjs";
+import { boardRunChild } from "../projects/_fixtures.mjs";
 
 // Each case builds real git repos, which can outlast the shared per-test ceiling under CI load.
 setDefaultTimeout(30000);
@@ -163,7 +164,7 @@ for (const { name, overrides, error } of NOT_MERGED_CASES) {
   test(`AC5: ${name} never calls a post-merge step`, withRepo({ actions: [{ name: "touch-marker", run: `touch ${MARKER}` }] }, async (repo) => {
     const calls = [];
     const spy = (step) => async () => { calls.push(step); return null; };
-    const postMergeSteps = { fastForward: spy("fastForward"), worktreeCleanup: spy("worktreeCleanup"), actions: spy("actions") };
+    const postMergeSteps = { fastForward: spy("fastForward"), worktreeCleanup: spy("worktreeCleanup"), board: spy("board"), actions: spy("actions") };
     await assert.rejects(mergePr(OPTIONS, makeRuntime(repo, { ...overrides, postMergeSteps })), error);
     assert.deepEqual(calls, []);
   }));
@@ -215,7 +216,7 @@ test("AC6: a failing action is recorded and the other steps still run", withRepo
 
 test("AC6: a thrown step records its reason, later steps still run, and the CLI exits 0", withRepo({}, async (repo) => {
   const boom = (label) => async () => { throw new Error(`${label} exploded`); };
-  const postMergeSteps = { fastForward: boom("ff"), worktreeCleanup: boom("cleanup"), actions: boom("actions") };
+  const postMergeSteps = { fastForward: boom("ff"), worktreeCleanup: boom("cleanup"), board: boom("board"), actions: boom("actions") };
   const stdout = captureStream();
   const code = await main(
     ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],
@@ -228,6 +229,7 @@ test("AC6: a thrown step records its reason, later steps still run, and the CLI 
   assert.deepEqual(result.postMerge, {
     fastForward: { status: "skipped", reason: "ff exploded" },
     worktreeCleanup: { ok: false, removed: null, reason: "cleanup exploded" },
+    board: { ok: false, results: [], reason: "board exploded" },
     actions: { ok: false, results: [], reason: "actions exploded" },
   });
 }));
@@ -235,8 +237,8 @@ test("AC6: a thrown step records its reason, later steps still run, and the CLI 
 test("the steps run in the hooks' order against the main checkout with the head branch", withRepo({}, async (repo) => {
   const calls = [];
   const spy = (step) => async (context) => { calls.push({ step, context }); return null; };
-  await mergePr(OPTIONS, makeRuntime(repo, { cwd: repo.worktree, postMergeSteps: { fastForward: spy("fastForward"), worktreeCleanup: spy("worktreeCleanup"), actions: spy("actions") } }));
-  assert.deepEqual(calls.map((c) => c.step), ["fastForward", "worktreeCleanup", "actions"]);
+  await mergePr(OPTIONS, makeRuntime(repo, { cwd: repo.worktree, postMergeSteps: { fastForward: spy("fastForward"), worktreeCleanup: spy("worktreeCleanup"), board: spy("board"), actions: spy("actions") } }));
+  assert.deepEqual(calls.map((c) => c.step), ["fastForward", "worktreeCleanup", "board", "actions"]);
   for (const { context } of calls) {
     assert.equal(realpathSync(context.mainCheckout), repo.mainCheckout, "resolved from the linked worktree cwd");
     assert.equal(context.cwd, repo.worktree);
@@ -251,13 +253,13 @@ test("the merge is recorded on stderr before any post-merge step runs", withRepo
   const stderr = captureStream();
   const seen = [];
   const spy = () => async () => { seen.push(stderr.get()); return null; };
-  const runtime = makeRuntime(repo, { postMergeSteps: { fastForward: spy(), worktreeCleanup: spy(), actions: spy() } });
+  const runtime = makeRuntime(repo, { postMergeSteps: { fastForward: spy(), worktreeCleanup: spy(), board: spy(), actions: spy() } });
   await mergePr(OPTIONS, { ...runtime, stderr });
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 4);
   assert.match(seen[0], new RegExp(`merged ${OPTIONS.repo}#${OPTIONS.pr} \\(merge commit ${MERGE_COMMIT}\\)`));
 }));
 
-const STEP_NAMES = ["fastForward", "worktreeCleanup", "actions"];
+const STEP_NAMES = ["fastForward", "worktreeCleanup", "board", "actions"];
 const reasons = (postMerge) => STEP_NAMES.map((name) => postMerge[name].reason);
 
 test("a worktree HEAD past the merged head (unpushed commits) is kept", withRepo({}, async (repo) => {
@@ -328,4 +330,99 @@ test("a merged PR without a reported head branch skips the cleanup with a reason
   const result = await mergePr(OPTIONS, makeRuntime(repo, { prView: { headRefName: "" } }));
   assert.deepEqual(result.postMerge.worktreeCleanup, { ok: true, removed: null, reason: "skipped: the merged PR reported no head branch" });
   assert.ok(existsSync(repo.worktree));
+}));
+
+// Issue 3380: the merge moves the board card to Done. boardRunChild simulates the Projects calls of the move.
+function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done", timeouts = [], sleeps = [], hang = false }) {
+  const columns = done === "Done" ? "" : `queue:\n  statusColumns:\n    done: ${done}\n`;
+  writeFileSync(path.join(repo.mainCheckout, ".devloops"), `version: 1\ntracker:\n  board:\n    number: 7\n${columns}`);
+  const boardChild = boardRunChild({ board, log, failOn, repo: OPTIONS.repo, done });
+  const gh = runtime.runChild;
+  return {
+    ...runtime,
+    runChild: (command, args, env, stdin, opts) => {
+      if (args[0] !== "api" || args[1] !== "graphql") return gh(command, args, env, stdin, opts);
+      timeouts.push(opts?.timeoutMs);
+      sleeps.push(opts?.sleep);
+      return hang ? { code: null, timedOut: true, stdout: "", stderr: "" } : boardChild(command, args, env);
+    },
+  };
+}
+
+test("3380: every board child of the merge gets a timeoutMs of at most the 60 s deadline, and a timeout leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const timeouts = [];
+  const stdout = captureStream();
+  const code = await main(
+    ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],
+    { ...withBoard(repo, makeRuntime(repo), { board, timeouts, hang: true }), stdout },
+  );
+  const result = JSON.parse(stdout.get());
+  assert.equal(code, 0);
+  assert.equal(result.ok, true);
+  assert.equal(result.merged, true);
+  assert.ok(timeouts.length > 0);
+  assert.ok(timeouts.every((ms) => ms > 0 && ms <= 60_000), `timeoutMs ${timeouts}`);
+  assert.equal(result.postMerge.board.results[0].skipped, true);
+  assert.equal(board.get(7), "In Progress");
+}));
+
+test("3380: the board move passes a backoff sleep that refuses every backoff retry", withRepo({}, async (repo) => {
+  const sleeps = [];
+  await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board: new Map([[7, "In Progress"]]), sleeps }));
+  assert.ok(sleeps.length > 0);
+  await assert.rejects(sleeps[0](60_000), /deadline/);
+  await assert.rejects(sleeps[0](1), /deadline/);
+  await assert.rejects(sleeps[0](60_000), /rate limit or transport failure/);
+}));
+
+test("3380: a merge moves the card to the renamed Done column of queue.statusColumns", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const result = await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board, done: "Shipped" }));
+  assert.deepEqual(result.postMerge.board.results.map((r) => [r.target, r.skipped]), [[7, false]]);
+  assert.equal(board.get(7), "Shipped");
+}));
+
+test("3380: a merge moves each same-repo closing issue to Done, not the PR", withRepo({}, async (repo) => {
+  const board = new Map([[41, "In Progress"], [7, "In Progress"]]);
+  const runtime = makeRuntime(repo, { prView: { closingIssuesReferences: [{ number: 41 }, { number: 42, repository: { owner: { login: "other" }, name: "repo" } }] } });
+  const result = await mergePr(OPTIONS, withBoard(repo, runtime, { board }));
+  assert.equal(result.postMerge.board.ok, true);
+  assert.deepEqual(result.postMerge.board.results.map((r) => [r.target, r.skipped]), [[41, false]]);
+  assert.equal(board.get(41), "Done");
+  assert.equal(board.get(7), "In Progress");
+}));
+
+test("3380: a merge that closes no issue moves the PR card to Done", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const result = await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board }));
+  assert.deepEqual(result.postMerge.board.results.map((r) => [r.target, r.skipped]), [[7, false]]);
+  assert.equal(board.get(7), "Done");
+}));
+
+test("3380: a failed board move is reported under postMerge, changes no merge field or exit code and keeps no record", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const stdout = captureStream();
+  const code = await main(
+    ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],
+    { ...withBoard(repo, makeRuntime(repo), { board, failOn: "updateProjectV2ItemFieldValue" }), stdout },
+  );
+  const result = JSON.parse(stdout.get());
+  assert.equal(code, 0);
+  assert.equal(result.ok, true);
+  assert.equal(result.merged, true);
+  assert.equal(result.postMerge.board.results[0].skipped, true);
+  assert.match(result.postMerge.board.results[0].reason, /simulated board failure/);
+  assert.equal(board.get(7), "In Progress");
+  assert.equal(existsSync(path.join(repo.mainCheckout, ".pi")), false);
+}));
+
+test("3380: a repo with no board configured makes no board call and reports a skipped move", withRepo({}, async (repo) => {
+  const runtime = makeRuntime(repo);
+  const calls = [];
+  const gh = runtime.runChild;
+  const result = await mergePr(OPTIONS, { ...runtime, runChild: (command, args, env) => { calls.push(args); return gh(command, args, env); } });
+  assert.equal(result.merged, true);
+  assert.equal(calls.some((args) => args[0] === "api" && args[1] === "graphql"), false);
+  assert.deepEqual(result.postMerge.board.results.map((r) => [r.target, r.skipped]), [[7, true]]);
 }));

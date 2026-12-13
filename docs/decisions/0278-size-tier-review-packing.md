@@ -6,6 +6,8 @@ Accepted — 2026-11-15 ([issue 3166](https://github.com/mfittko/dev-loops/issue
 
 Amends [0095](0095-single-wave-gate-fanout.md), [0111](0111-reviewer-unit-budget-scales-with-diff-size.md), [0072](0072-emitter-dispatches-autochunk-bundles-grouped.md), [0071](0071-review-proportionality-non-overridable-floors.md) and [0266](0266-claude-role-models-resolve-at-dispatch-time.md). Accepted records remain unchanged. Cites [0211](0211-light-mode-weighted-logic-loc-scope.md) and [0212](0212-lightweight-startup-uses-shared-light-mode-cap.md).
 
+Amended by [3972](./3972-ship-the-size-tier-and-move-dry-and-yagni-to-draft.md): the tier ships as a default, the six eligibility floors go, an empty list and `mode: per-angle` become valid, and this repository inherits the shipped tier.
+
 ## Context
 
 ADR 0095 fixed the reviewer unit bound at 5 angles for every repo and harness. ADR 0111 set the unit budget formula. ADR 0072 made the emitter cap-split units above the bound. ADR 0071 defined the proportionality plan. A small change therefore pays the grouping overhead of a large one, and a repo cannot ask for fewer runners on a micro diff. ADR 0266 pinned every Claude review angle to the `review` role model, so a mechanical angle cannot run on a cheaper tier. Slice 1 of issue 3166 made every bound consumer read the round's recorded bound. See [issue 3166](https://github.com/mfittko/dev-loops/issues/3166).

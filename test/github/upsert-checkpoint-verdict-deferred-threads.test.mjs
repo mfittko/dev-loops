@@ -122,7 +122,8 @@ function makeCloseRunChild(nodes, calls, gate, { failThreadRead = false } = {}) 
     if (a.includes("--slurp") && a.includes(`pulls/${PR}/reviews`)) return { code: 0, stdout: "[]\n", stderr: "" };
     if (a.includes("--slurp") && a.includes(`issues/${PR}/comments`)) return { code: 0, stdout: `${JSON.stringify(verdictComment)}\n`, stderr: "" };
     if (a.includes("--slurp")) return { code: 0, stdout: "[]\n", stderr: "" };
-    if (a.includes("pr view")) return { code: 0, stdout: `${JSON.stringify({ closingIssuesReferences: [{ number: 9500, repository: { name: "repo", owner: { login: "owner" } } }] })}\n`, stderr: "" };
+    // The target resolves through the lone Refs slice line (the PR no longer closes the issue, ADR 3892).
+    if (a.includes("pr view")) return { code: 0, stdout: `${JSON.stringify({ closingIssuesReferences: [], body: "Refs #9500 [slice: s1]" })}\n`, stderr: "" };
     if (a.includes("issue comment")) return { code: 0, stdout: "https://github.com/owner/repo/issues/9500#issuecomment-1\n", stderr: "" };
     const commentId = a.match(/pulls\/comments\/(\d+)/)?.[1];
     if (commentId) return { code: 0, stdout: `${JSON.stringify({ id: Number(commentId), body: nodes.find((n) => String(n.comments.nodes[0].databaseId) === commentId).comments.nodes[0].body })}\n`, stderr: "" };
@@ -253,7 +254,8 @@ test("3572: a thread the operator-focus close closed is not replied to a second 
 
 // AC row 2 through the real entry point: the one upsertCheckpointVerdict call posts the clean verdict and closes the deferred gate thread.
 // unjudgedLedger: the ledger file carries no judgeDisposition and a --findings-json supplies it, so the close must read the merged evidence.
-async function runE2eCleanPostClose({ unjudgedLedger }) {
+// reject: the judged finding is a rejected medium with a rationale, and the close must reply with that rationale.
+async function runE2eCleanPostClose({ unjudgedLedger, reject = false }) {
   const gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-e2e-close-gitstub-"));
   const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-e2e-close-repo-"));
   const originalPath = process.env.PATH;
@@ -267,14 +269,16 @@ async function runE2eCleanPostClose({ unjudgedLedger }) {
     const noRounds = noFanout.replace("\n  draft:\n", "\n  draft:\n    maxReviewRounds: 0\n");
     assert.notEqual(noRounds, noFanout);
     await writeFile(path.join(root, ".devloops"), noRounds, "utf8");
-    const deferred = { severity: "medium", angle: "perf", summary: "n+1 query", judgeDisposition: "defer", judgeRationale: "later", followUpDraft: { title: "t", body: "b" } };
+    const deferred = reject
+      ? { severity: "medium", angle: "perf", summary: "n+1 query", judgeDisposition: "reject", judgeRationale: "The template already covers it." }
+      : { severity: "medium", angle: "perf", summary: "n+1 query", judgeDisposition: "defer", judgeRationale: "later", followUpDraft: { title: "t", body: "b" } };
     const ledger = path.join(root, "ledger.json");
     const ledgerFinding = unjudgedLedger ? { severity: deferred.severity, angle: deferred.angle, summary: deferred.summary } : deferred;
     await writeFile(ledger, JSON.stringify(closeLedger("draft_gate", HEAD, [ledgerFinding], { overallVerdict: "clean" })), "utf8");
     const findingsJson = path.join(root, "findings.json");
     await writeFile(findingsJson, JSON.stringify([{ angle: "perf", findings: [deferred] }]), "utf8");
     const calls = [];
-    const nodes = [gateThread("T-e2e", 701, deferred, "defer")];
+    const nodes = [gateThread("T-e2e", 701, deferred, reject ? "reject" : "defer")];
     const closeChild = makeCloseRunChild(nodes, calls, "draft_gate");
     let verdictPosted = false;
     const prJson = JSON.stringify({ number: PR, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n";
@@ -306,9 +310,10 @@ async function runE2eCleanPostClose({ unjudgedLedger }) {
     assert.equal(out.ok, true);
     assert.equal(verdictPosted, true);
     assert.equal(out.closeError, undefined);
-    assert.equal(out.gateClose.deferredResolved, 1);
+    assert.equal(out.gateClose[reject ? "rejectClosed" : "deferredResolved"], 1);
     assert.equal(resolvesOf(calls).length, 1);
     assert.match(resolvesOf(calls)[0].a, /threadId=T-e2e/);
+    if (reject) assert.match(repliesOf(calls).find((c) => c.a.includes("comments/701/")).stdin, /Examined on merits:[\s\S]*The template already covers it\./);
   } finally {
     if (originalPath !== undefined) process.env.PATH = originalPath;
     else delete process.env.PATH;
@@ -320,6 +325,8 @@ async function runE2eCleanPostClose({ unjudgedLedger }) {
 test("3572: upsertCheckpointVerdict posts a clean draft_gate verdict and closes the deferred gate thread in the same call", () => runE2eCleanPostClose({ unjudgedLedger: false }));
 
 test("3572: an unjudged ledger plus a judge-enriched --findings-json closes the deferred gate thread from the merged evidence", () => runE2eCleanPostClose({ unjudgedLedger: true }));
+
+test("3952: an unjudged ledger plus a --findings-json reject closes the rejected gate thread with the judge rationale in the reply", () => runE2eCleanPostClose({ unjudgedLedger: true, reject: true }));
 
 test("3652: a relative --operator-focus-file resolves once against cwd for every reader", async () => {
   const options = { operatorFocusFile: "focus.json", repo: REPO, pr: PR, gate: "pre_approval_gate" };

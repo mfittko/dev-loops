@@ -261,7 +261,10 @@ test("every agent definition that grants Bash points to WORKTREE-NONINTERACTIVE-
   // Sanity floor: the tools parse still finds the core editing agents, so an empty set cannot pass vacuously.
   for (const n of ["developer", "fixer", "docs"]) assert.ok(bashAgents.includes(`${n}.agent.md`), `expected ${n}.agent.md to grant bash`);
   for (const name of bashAgents) {
-    const content = await readRepo(`agents/${name}`);
+    let content = await readRepo(`agents/${name}`);
+    // A pull-line agent holds no procedure: its role template carries the pointer (ADR 2482).
+    const role = content.match(/pull-work-order\.mjs --role (\w+) <executionIdentity>/)?.[1];
+    if (role) content = await readRepo(`agents/templates/${role}.md`);
     const namesCommands = ["command cp -f", "command mv -f", "command rm -f"].every((cmd) => content.includes(cmd));
     assert.ok(namesCommands || content.includes("`WORKTREE-NONINTERACTIVE-FILE-OPS`"), `expected ${name} to carry the file-ops pointer`);
   }
@@ -320,16 +323,17 @@ test("README Claude Code plugin section names the permission rule for both verdi
   assert.ok(section.includes("`Bash(dev-loops-run scripts/github/merge-pr.mjs:*)`"));
 });
 
-const DEV_LOOP_AGENT_SURFACES = ["agents/dev-loop.agent.md", ".claude/agents/dev-loop.md"];
+// The role procedure lives in the role templates (ADR 2482); no mirror ships them.
+const DEV_LOOP_AGENT_SURFACES = ["agents/templates/coordinator.md"];
 
-test("reviewer and judge agent definitions deliver WORKTREE-SCRIPT-LAUNCHER-CWD", async () => {
-  for (const agent of ["agents/review.agent.md", "agents/judge.agent.md"]) {
+test("reviewer and judge role templates deliver WORKTREE-SCRIPT-LAUNCHER-CWD", async () => {
+  for (const agent of ["agents/templates/review.md", "agents/templates/judge.md"]) {
     assert.match(await readRepo(agent), /`WORKTREE-SCRIPT-LAUNCHER-CWD`/, agent);
   }
 });
 
-test("the fixer agent definition and its Claude mirror cite the editing and launcher rules", async () => {
-  for (const agent of ["agents/fixer.agent.md", ".claude/agents/fixer.md"]) {
+test("the fixer role template cites the editing and launcher rules", async () => {
+  for (const agent of ["agents/templates/fixer.md"]) {
     const content = await readRepo(agent);
     for (const rule of ["WORKTREE-NONINTERACTIVE-FILE-OPS", "OPS-NO-INLINE-INTERPRETER", "WORKTREE-SCRIPT-LAUNCHER-CWD"]) assert.match(content, new RegExp(`\`${rule}\``), `${agent} ${rule}`);
   }

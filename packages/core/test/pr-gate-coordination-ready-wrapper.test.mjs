@@ -18,7 +18,7 @@ test("no reason names raw gh pr ready in the draft-ready, draft-gate-next and re
     draftGateNext: draftAt(),
     refusedReady: draftAt({
       ...clean,
-      sizeBudget: { outcome: "block", wholeLogicLoc: 1961, thresholds: { absoluteHardLoc: 2000 }, waivable: true, reasons: ["over"] },
+      sizeBudget: { outcome: "block", wholeLogicLoc: 1961, thresholds: { absoluteHardLoc: 2000 }, reasons: ["over"] },
     }),
   };
   for (const [name, result] of Object.entries(states)) {

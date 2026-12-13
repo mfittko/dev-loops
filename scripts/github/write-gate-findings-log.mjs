@@ -51,8 +51,7 @@ Optional:
   --verdict <clean|findings_present|blocked>
   --provenance <json>            Fan-out provenance object: { distinctReviewers: <int>, perAngle: [{ angle, reviewer?, dispatchId?, model?, carriedFromHead?, carriedVerdict?, group? }] }
                                  carriedFromHead (7-64 hex) marks an angle whose verdict was carried forward from that prior head (reviewer stays the prior reviewer)
-                                 carriedVerdict ("clean"|"findings_present", requires carriedFromHead) records WHICH verdict was carried (issue #2017): "findings_present"
-                                 distinguishes a carry that preserved open findings from an ordinary clean carry — the findings themselves are recorded separately in --findings, not here
+                                 carriedVerdict ("clean" only, requires carriedFromHead) labels a carried angle; only a clean angle carries forward
                                  distinctReviewers must be <= the distinct reviewers recorded in perAngle (perAngle non-empty when distinctReviewers > 0)
                                  no two fresh (non-carried) angles may share one reviewer identity, and every fresh angle must record one (reviewer or dispatchId) — one scoped reviewer per angle (use inline_single_agent + --inline-reason for a sanctioned single-reviewer run)
                                  EXCEPTION: fresh angles sharing a reviewer may all declare the same "group" name (grouped fan-out dispatch); differing or missing group names still fail closed
@@ -407,17 +406,15 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
       }
       entry.carriedFromHead = a.carriedFromHead.trim().toLowerCase();
     }
-    // carriedVerdict (GATE-EXEC-ANGLE-CARRY-FORWARD) records which verdict a carried angle preserved:
-    // "findings_present" means its prior open findings carried forward
-    // unchanged (still recorded in --findings, never substituted here).
-    // Requires carriedFromHead — it only labels provenance, it never itself
-    // supplies findings content.
+    // carriedVerdict (GATE-EXEC-ANGLE-CARRY-FORWARD) labels a carried angle's verdict. Only a clean
+    // angle carries, so "clean" is the one accepted value. Ledgers written before the upgrade may
+    // hold "findings_present"; they are read, never re-parsed here.
     if ("carriedVerdict" in a) {
       if (!("carriedFromHead" in a)) {
-        throw parseError(`--provenance.perAngle[${i}].carriedVerdict requires carriedFromHead (it only distinguishes a carried entry's prior verdict)`);
+        throw parseError(`--provenance.perAngle[${i}].carriedVerdict requires carriedFromHead (it only labels a carried entry)`);
       }
-      if (a.carriedVerdict !== "clean" && a.carriedVerdict !== "findings_present") {
-        throw parseError(`--provenance.perAngle[${i}].carriedVerdict must be "clean" or "findings_present"`);
+      if (a.carriedVerdict !== "clean") {
+        throw parseError(`--provenance.perAngle[${i}].carriedVerdict must be "clean" (only a clean angle carries forward)`);
       }
       entry.carriedVerdict = a.carriedVerdict;
     }
@@ -510,17 +507,8 @@ export async function verifyEmitPlanProvenance(planPath, provenance, round, { re
   }
   if (plan.units.length === 0) {
     verifyZeroUnitCarryProvenance(plan.carried, provenance.perAngle);
-    const remaining = Array.isArray(findings) ? [...findings] : [];
-    for (const entry of plan.carried) {
-      for (const prior of entry.findings ?? []) {
-        const index = remaining.findIndex((finding) => finding.angle === entry.angle
-          && ["severity", "summary", "line", "recommendation", "failingCase"].every((key) => finding[key] === prior[key])
-          && isDeepStrictEqual(finding.files, prior.files ?? (prior.file ? [prior.file] : undefined)));
-        if (index < 0) throw parseError(`zero-unit carry proof requires preserved findings for ${entry.angle}`);
-        remaining.splice(index, 1);
-      }
-    }
-    if (remaining.length > 0) throw parseError("zero-unit carry proof rejects unproven findings, including duplicates of preserved findings");
+    // Only clean angles carry, so a round with no fresh unit has no finding to record.
+    if (Array.isArray(findings) && findings.length > 0) throw parseError("zero-unit carry proof rejects unproven findings: only clean angles carry, so an all-carried round records none");
   }
 
   const expected = new Map();

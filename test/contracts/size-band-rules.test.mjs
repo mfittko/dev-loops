@@ -46,9 +46,13 @@ test("the retrospective template carries the count line with the baseline", () =
   assert.match(read("skills/docs/retrospective-checkpoint-contract.md"), /v1\.0\.6 baseline is 10/u);
 });
 
-test("GRILL-SPEC-LINT forbids disposing the size forecast findings and ADR-TRIPWIRE-EARLY-SURFACE states the refusal exception", () => {
-  assert.match(read("skills/loop-grill/SKILL.md"), /`size_forecast_missing` and `size_forecast_split_required`; the grill MUST NOT dispose either one/u);
-  assert.match(read("skills/docs/decision-record-contract.md"), /refuses with `size_split_required_before_pr`/u);
+test("GRILL-SPEC-LINT keeps only the malformed forecast finding and ADR-TRIPWIRE-EARLY-SURFACE states no size refusal at pr create", () => {
+  const grill = read("skills/loop-grill/SKILL.md");
+  assert.match(grill, /`size_forecast_malformed`[^.]*is not disposable/u);
+  assert.doesNotMatch(grill, /size_forecast_missing|size_forecast_split_required|size_band_above_soft_loc|size_band_below_min_loc/u);
+  const decisionRecord = read("skills/docs/decision-record-contract.md");
+  assert.match(decisionRecord, /`pr create` has no size refusal/u);
+  assert.doesNotMatch(decisionRecord, /size_split_required_before_pr/u);
 });
 
 test("local-planning no longer says splitting is never mandatory", () => {

@@ -221,7 +221,7 @@ export function reviewerBudgetPreflight(dispatchGroups, availableReviewers, { co
 export const SEVERITY_ORDER = Object.freeze(["high", "question", "medium", "low", "nit"]);
 
 /** The operator step each blocked-by cause without findings names in the derived next action and in the fixer refusal (GATE-COMMENT-BLOCKED-BY). */
-export const BLOCKED_BY_OPERATOR_STEPS = Object.freeze({ unticked_checkboxes: "tick the verified PR-body checkboxes", size_budget: "grant a size waiver or split the PR", ci: "wait for CI" });
+export const BLOCKED_BY_OPERATOR_STEPS = Object.freeze({ unticked_checkboxes: "tick the verified PR-body checkboxes", size_budget: "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block", ci: "wait for CI" });
 
 // A reviewer's optional `defectKey`: the rule ID or AC row label the finding
 // violates. Fan-in drops a non-matching value; the ledger writer rejects one.
@@ -1240,6 +1240,9 @@ export function assertNoProjectedForbiddenDefer(enriched, clusters) {
   }
 }
 
+// The reason judge-pass writes when an act on an all-question cluster stands as defer; the review poster compares it for equality.
+export const QUESTION_DEFER_REASON = "question_defer (issue 3723)";
+
 /**
  * Merge the judge's relevance-based dispositions into the flat consolidated
  * findings array. The judge runs AFTER fan-in and BEFORE the fix pass:
@@ -1314,7 +1317,7 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
     const allQuestion = memberIndices.every((i) => originalSeverities[i] === "question");
     if (disposition === "act" && allQuestion) {
       disposition = "defer";
-      reason = "question_defer (issue 3723)";
+      reason = QUESTION_DEFER_REASON;
       followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
     }
     let promote = false;

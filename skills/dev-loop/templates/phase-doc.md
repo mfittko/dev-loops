@@ -20,7 +20,6 @@ Planning
 
 - Estimated logic LOC:
 - Tier: default
-- Oversize: n/a
 
 ## Validation approach
 

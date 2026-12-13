@@ -44,6 +44,12 @@ test("GATE-EXEC-DEFERRAL-RECORD names the comment target and states no tool crea
     ["`judge-pass.mjs`", "`close-gate-findings.mjs`", "never creates an issue"],
     ["`tracker.provider`", "`github`", "exactly one closing issue reference"],
     ["otherwise", "the PR itself"],
+    ["no closing issue reference", "lone `Refs #N [slice: <id>]` line", "`extractSliceRef`", "`detectClosingKeyword`"],
+    ["a bare `Refs #N` with no slice line", "two slice lines", "a cross-repository closing reference"],
+    ["`commentDeferredFindings`", "fails closed before any body write", "run the same gate command again"],
+    ["rewrites the PR body", "`edit-pr.mjs`", "becomes `Refs #N`"],
+    ["`closingRelationship`", "`judge-pass.mjs`", "`close-gate-findings.mjs`"],
+    ["`merge-pr.mjs` refuses", "`deferral_target_closing`"],
     ["ONE batched", "deferral comment"],
     ["never selects", "`act`", "prior round"],
     ["target is the PR itself", "neither tool posts a deferral comment"],
@@ -99,7 +105,7 @@ test("MAIN-AGENT-FILING-BLOCKER-ONLY lives in the main-agent contract: new issue
 });
 
 test("the judge `defer` bullets file a new issue only for a blocker, never via create-issue.mjs", async () => {
-  for (const file of [JUDGE_RULES, "agents/judge.agent.md"]) {
+  for (const file of [JUDGE_RULES, "agents/templates/judge.md"]) {
     const text = await readFile(`${repoRoot}${file}`, "utf8");
     const start = text.indexOf("- `defer` — ");
     assert.notEqual(start, -1, `${file}: the judge defer bullet must exist`);
@@ -133,9 +139,9 @@ test("the help texts and the judge defer bullet state that a PR target posts no 
   assertClaims(await usage("scripts/loop/judge-pass.mjs", "The round's defers go as"), [
     ["ONE batched comment", "spec issue target only", "a PR target posts no comment"],
   ], "judge-pass help");
-  const judge = await readFile(`${repoRoot}agents/judge.agent.md`, "utf8");
+  const judge = await readFile(`${repoRoot}agents/templates/judge.md`, "utf8");
   const start = judge.indexOf("- `defer` — ");
   assertClaims(judge.slice(start, judge.indexOf("- `reject` — ", start)), [
     ["batched deferral comment", "linked spec issue target", "on a PR target no comment is posted"],
-  ], "agents/judge.agent.md defer bullet");
+  ], "agents/templates/judge.md defer bullet");
 });

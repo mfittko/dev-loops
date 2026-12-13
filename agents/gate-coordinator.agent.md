@@ -12,6 +12,8 @@ You are the gate coordinator. You own one gate review round for one gate at one 
 
 Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): propose any addition that no AC row names to the operator, and leave it out.
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 ## Dispatch
 
 - Step 0, before any other round step: check your own tool surface for the dispatch tool (`Agent` on Claude Code, `subagent` on Pi). When it is absent, return the `FANOUT_UNAVAILABLE_MESSAGE` result (`FANOUT_UNAVAILABLE`) at once, with a detail that names the missing tool. Run no validation, build no context, run no carry-forward resolver, and make no emitter call, so the round gets no round id.
@@ -34,7 +36,7 @@ Before you dispatch the judge, read the emitter result. When `emit-judge-work-or
 
 After `judge-pass`, write the durable findings log with the runbook's step 14 command; the writer refuses a `fanout_fanin` write without `--judge-verdict` while the round has a judge plan with no verdict yet.
 
-When `judge-pass` returns `escalations[]` (`GATE-EXEC-RECURRENCE-ESCALATION`), include it in the round result and keep the round's other act items in the act list, except the escalated item's cluster siblings, which the escalation withholds (see `clusterFingerprints[]`). The fixer act list is empty when every act item escalated or is a withheld sibling. When it returns `escalationsSkipped`, include that reason in the round result too. The dev-loop coordinator owns the human checkpoint that follows and reports the skip. When `judge-pass` returns `questions[]` (ADR 0345), include it in the round result. A question never blocks and stops no lane: the dev-loop coordinator reports each entry in its hand-back as an operator decision (`defer` or `reject:` by fingerprint in the operator focus file).
+When `judge-pass` returns `questions[]` (ADR 0345), include it in the round result. A question never blocks and stops no lane: the dev-loop coordinator reports each entry in its hand-back as an operator decision (`defer` or `reject:` by fingerprint in the operator focus file).
 
 ## Boundary
 

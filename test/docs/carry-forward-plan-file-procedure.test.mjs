@@ -8,7 +8,7 @@ const DOCS = ["skills/copilot-pr-followup/SKILL.md", COORDINATOR_DOCS.join("+")]
 const readDoc = (doc) => doc.split("+").map(read).join("\n");
 
 // Issue 3436: the gate procedure names one carry-forward input form, the file form, for every step.
-for (const doc of ["skills/docs/gate-review-sub-loop-contract.md", ...COORDINATOR_DOCS, "scripts/loop/gate-runbook.mjs"]) {
+for (const doc of ["skills/docs/gate-review-sub-loop-contract.md", ...COORDINATOR_DOCS, "skills/docs/gate-judge-contract.md", "skills/docs/gate-fixer-contract.md", "scripts/loop/gate-runbook.mjs"]) {
   test(`${doc} has no inline --carry-forward-plan without the -file suffix`, () => {
     for (const line of read(doc).split("\n")) {
       assert.ok(!/--carry-forward-plan(?!-file)/.test(line), `inline form in: ${line.slice(0, 120)}`);

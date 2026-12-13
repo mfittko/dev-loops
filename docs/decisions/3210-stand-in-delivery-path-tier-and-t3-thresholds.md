@@ -8,6 +8,8 @@ Amends [ADR 0071](./0071-review-proportionality-non-overridable-floors.md) for t
 
 Amends [ADR 0154](./0154-pr-create-refuses-oversize-before-creation.md) for the size budget thresholds: the `t3` tier thresholds are honored by the size budget. `pr create` keeps the default-tier `waiverLoc` for its refusal.
 
+Amended by [ADR 3783](./3783-logical-decomposition-size-escalation.md): the stand-in gate plan reads the class of each slice from `Class per slice` alone, and `Size per class` leaves the required list.
+
 Amends [ADR 0052](./0052-adr-tripwire-fail-closed.md) for the `devloops-proportionality` field list: three more fields join it. The fail-closed ADR-or-waiver rule stays in force unchanged.
 
 ## Context

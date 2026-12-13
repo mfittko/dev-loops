@@ -214,7 +214,7 @@ formal review submission belongs to `GATE-REVIEW-SUBMIT-MODES` in
 [Gate Review Comment Contract](gate-review-comment-contract.md), including its
 interactive-confirmation boundary. Gate verdicts remain COMMENT reviews.
 
-The merge is gated by [Merge Preconditions](./merge-preconditions.md) through the sanctioned wrapper `scripts/github/merge-pr.mjs`; a raw `gh pr merge` is forbidden (`RAW-GH-PR-MERGE-BYPASS`). When `autonomy.humanMergeOnly: true` is set, the agent **never** merges; it reports merge-ready + gate evidence and hands off to a human. Only when **not** `humanMergeOnly` and merge is explicitly authorized may the agent run:
+The merge is gated by [Merge Preconditions](./merge-preconditions.md) through the sanctioned wrapper `scripts/github/merge-pr.mjs`; a raw `gh pr merge` is forbidden (`RAW-GH-PR-MERGE-BYPASS`). When `autonomy.humanMergeOnly: true` is set, the agent **never** merges; it reports merge-ready + gate evidence and hands off to a human. Only when **not** `humanMergeOnly` and merge is explicitly authorized may the main session (the orchestrator) run:
 ```sh
 node scripts/github/merge-pr.mjs --repo <resolved-repo> --pr <pr-number> --human-approved-by <login>
 ```

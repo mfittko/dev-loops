@@ -101,7 +101,7 @@ export function readBaseValidation(repoRoot) {
   return { validation: resolveValidationConfig({ validation: parsed.data }), absent };
 }
 
-const NOT_CONFIGURED_WARNING = "validation not performed: no validation is configured and the PR head has no CI checks. Set validation.mode: local (with validation.fullCommand when needed) to run validation locally, or configure CI for the default ci-only mode, in .devloops.";
+const NOT_CONFIGURED_WARNING = "validation not performed: no validation is configured and the PR head has no CI checks. Set validation.mode: local in .devloops (with validation.fullCommand when needed) to run validation locally, or configure CI for the default ci-only mode.";
 
 // The checkout's own `.devloops` family file (loader order, first existing file
 // wins), so both sides of the comparison read the same layer: the merged loader

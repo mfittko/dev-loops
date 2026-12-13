@@ -19,7 +19,7 @@ import {
 } from "../../scripts/github/verify-fixer-disposition.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { selectActThreadBinding } from "../../scripts/github/_fixer-act-thread-bindings.mjs";
-import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
+import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
@@ -229,7 +229,7 @@ const REF = `fixer:${REPO}#${PR}:${HEAD_SHA}:f1-0000abcd`;
 // receipt under <repoRoot>/tmp, and the disposition handoff at the plan's outputRef.
 async function deliver(repoRoot, dispositions, {
   handoffHead = HEAD_SHA, orderHead = HEAD_SHA, phase = "full", receipt = {}, writeReceipt = true, writeHandoff = true, pulledAt = new Date(Date.now() - 1000).toISOString(),
-  receiptMtime = null, handoffText = null, actList = null, editActListAfter = false, threads = null, review = null, operatorFocus = null, source = null, reviewShaPrefix = "",
+  receiptMtime = null, handoffText = null, actList = null, editActListAfter = false, threads = null, review = null, operatorFocus = null, source = null, reviewShaPrefix = "", templateReceipt = {},
 } = {}) {
   const dir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", `pr-${PR}`);
   const outputRef = path.join(dir, "f1-0000abcd", "fixer-disposition.json");
@@ -260,15 +260,26 @@ async function deliver(repoRoot, dispositions, {
     const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF);
     await mkdir(path.dirname(receiptPath), { recursive: true });
     await writeFile(receiptPath, JSON.stringify({
-      role: "fixer", workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity, pulledAt, subject: { planPath }, ...receipt,
+      role: "fixer", workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity, templateDigest: TEMPLATE_DIGEST, pulledAt, subject: { planPath }, ...receipt,
     }));
+    // `templateReceipt: null` leaves the template pull undone; an object overrides the template receipt's fields.
+    if (templateReceipt !== null) await writeTemplateReceipt(repoRoot, { workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity }, templateReceipt);
   }
   if (writeHandoff) await writeFile(outputRef, handoffText ?? JSON.stringify({ headSha: handoffHead, dispositions }));
   if (receiptMtime) {
     await utimes(pullReceiptPath(path.join(repoRoot, "tmp"), REF), receiptMtime, receiptMtime);
+    if (writeReceipt) await utimes(templateReceiptPath(path.join(repoRoot, "tmp"), REF), receiptMtime, receiptMtime);
     if (writeHandoff) await utimes(outputRef, 1, 1);
   }
   return planPath;
+}
+
+// Acceptance needs the context receipt's pinned template digest and a matching template receipt (ADR 2482).
+const TEMPLATE_DIGEST = `sha256:${"7".repeat(64)}`;
+async function writeTemplateReceipt(root, { workOrderRef, workOrderDigest, executionIdentity }, override = {}) {
+  const file = templateReceiptPath(path.join(root, "tmp"), workOrderRef);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ role: "fixer", workOrderRef, workOrderDigest, executionIdentity, templateDigest: TEMPLATE_DIGEST, ...override }));
 }
 
 async function boundFixture(root, writeHandoff = false, setup = {}) {
@@ -281,8 +292,13 @@ async function boundFixture(root, writeHandoff = false, setup = {}) {
   await writeFile(planPath, JSON.stringify(plan));
   const receiptPath = pullReceiptPath(path.join(root, "tmp"), plan.workOrderRef);
   const subject = { repo: REPO, pr: PR, headSha: HEAD_SHA, branch: "issue-1", phase: "full", planPath };
-  await writeFile(receiptPath, JSON.stringify({ ...plan, role: "fixer", subject }));
-  if (writeHandoff) await utimes(receiptPath, 1, 1);
+  await writeFile(receiptPath, JSON.stringify({ ...plan, role: "fixer", subject, templateDigest: TEMPLATE_DIGEST }));
+  await writeTemplateReceipt(root, plan);
+  if (writeHandoff) {
+    // The handoff must postdate the later of the two receipts, so both are dated before it.
+    await utimes(receiptPath, 1, 1);
+    await utimes(templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef), 1, 1);
+  }
   return { plan, planPath, receiptPath, subject };
 }
 
@@ -522,6 +538,7 @@ test("emitted and pulled THREAD full binds missing output without an execution d
     const pulled = await pullWorkOrder({ ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity,
       cwd: root, tmpRoots: [tmpRoot], receiptTmpRoot: tmpRoot });
     assert.equal(pulled.workOrderText, await readFile(plan.promptPath, "utf8"));
+    await pullWorkOrder({ ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity, cwd: root, tmpRoots: [tmpRoot], receiptTmpRoot: tmpRoot, templateRole: "fixer" });
     const executionDir = path.dirname(plan.workOrder.outputRefs[0]);
     assert.equal(existsSync(executionDir), false);
     const { deps, calls } = runtime([], root, { live: false });
@@ -552,6 +569,7 @@ async function threadFixture(root, { site = false, commitCandidate = false, oper
   const plan = await emitFixerWorkOrder({ repo: REPO, pr: PR, headSha: head, phase: "full", threadsFile, operatorFocusFile, cwd: root,
     fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
   await pullWorkOrder({ ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity, cwd: root, tmpRoots: [tmpRoot], receiptTmpRoot: tmpRoot });
+  await pullWorkOrder({ ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity, cwd: root, tmpRoots: [tmpRoot], receiptTmpRoot: tmpRoot, templateRole: "fixer" });
   const output = plan.workOrder.outputRefs[0];
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify({ headSha: candidate, dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: candidate, disposition: "tackled", ...entry }] }));
@@ -1094,6 +1112,8 @@ for (const check of [false, true]) for (const [name, setup, expected] of [
   ["a receipt for another role", { receipt: { role: "review" } }, /role_mismatch/],
   ["a receipt for another execution", { receipt: { executionIdentity: "f2-0000abcd" } }, /execution_mismatch/],
   ["a receipt for another digest", { receipt: { workOrderDigest: "e".repeat(64) } }, /digest_mismatch/],
+  ["a context receipt without a template receipt (A7)", { templateReceipt: null }, /template_receipt_missing/],
+  ["a template receipt of another digest (A7)", { templateReceipt: { templateDigest: `sha256:${"0".repeat(64)}` } }, /template_receipt_mismatch/],
   ["a receipt without a handoff (receipt-only)", { writeHandoff: false }, /result_missing/],
   ["a prose-only handoff", { handoffText: "Fixed all threads." }, /is not valid JSON/],
   ["a handoff with a malformed dispositions list", { handoffText: JSON.stringify({ headSha: HEAD_SHA, dispositions: "x" }) }, /dispositions must be an array/],
@@ -1124,6 +1144,7 @@ test("F6: a handoff written in the same clock tick as the pull (equal mtimes) pa
     const receiptTmpRoot = path.join(repoRoot, "tmp");
     const tick = new Date(Date.now() - 5000);
     await utimes(pullReceiptPath(receiptTmpRoot, REF), tick, tick);
+    await utimes(templateReceiptPath(receiptTmpRoot, REF), tick, tick);
     await utimes(plan.workOrder.outputRefs[0], tick, tick);
     const check = await verifyPulledResult({
       resultPath: plan.workOrder.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity,
@@ -1559,6 +1580,7 @@ for (const check of [false, true]) test(`THREAD canonical source digest is enfor
     const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF);
     const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
     await writeFile(receiptPath, JSON.stringify({ ...receipt, workOrderDigest: plan.workOrderDigest }));
+    await writeTemplateReceipt(repoRoot, { workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
     await writeFile(plan.workOrder.outputRefs[0], JSON.stringify({ headSha: HEAD_SHA, dispositions: [] }));
     const { deps, calls } = runtime([], repoRoot);
     await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check }, deps), /threads.*sourceDigest/);
@@ -1650,6 +1672,7 @@ for (const [name, change, compare, expected] of [
       const receiptPath = pullReceiptPath(path.join(repoRoot, "tmp"), REF);
       const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
       await writeFile(receiptPath, JSON.stringify({ ...receipt, workOrderDigest: plan.workOrderDigest }));
+      await writeTemplateReceipt(repoRoot, { workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
       const { deps } = runtime(compare ? [compareEntry(FIX_SHA, compare)] : [], repoRoot, { live: false });
       const result = await resolveFixerDispositionInput({ repo: REPO, pr: PR, currentHeadSha: HEAD_SHA }, deps);
       if (expected) { assert.equal(result.complete, false); assert.match(result.incomplete[0].failedStep, expected); }

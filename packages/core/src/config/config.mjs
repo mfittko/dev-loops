@@ -186,7 +186,6 @@ const RefinementConfig = z.strictObject({
   fanOut: z.number().int().min(1).max(10).describe("Parallel reviewers per refinement round."),
   mode: z.enum(["parallel", "sequential"]).describe("Whether refinement reviewers run in parallel or one after another."),
   maxCopilotRounds: z.number().int().nonnegative().default(5).describe("Automated Copilot review rounds before converging; 0 disables Copilot review."),
-  requireCopilotConvergenceAtLatestHead: z.boolean().default(false).describe("Require a converged Copilot review at the latest head. False (default): one converged Copilot review stands for later heads, which pre_approval_gate covers. True: a significant change after convergence opens a new Copilot cycle."),
   lowSignal: LowSignalConfig.optional().describe("Early-stop policy for low-signal Copilot rounds."),
   roles: z.array(z.string().trim().min(1)).describe("Angle names whose prompts the grill gives to its one fresh review agent (the simplicity review).").optional(),
 });
@@ -226,7 +225,7 @@ const GateAngleEntry = z.preprocess(
     readsPrBody: z.boolean().optional().describe("Declare that this angle reads the PR body, so a PR-body-only edit re-runs its dispatch unit (GATE-EXEC-BODY-ONLY-RERUN). An angle whose prompt names the PR body or PR description is body-reading without it."),
     categories: z.array(z.enum(CHANGE_CATEGORY_NAMES)).min(1).optional().describe("Change categories (e.g. LOGIC_CHANGE, CONFIG_ONLY, SECURITY_SENSITIVE_SEAM) that dynamically SELECT this consumer angle by diff, so it need not be forced mandatory. Unknown names are rejected fail-closed."),
     kinds: z.array(z.enum(FILE_KIND_NAMES)).min(1).optional().describe("File kinds (code/config/test/ci/docs/asset/unknown, classifyFile output) that dynamically SELECT this consumer angle by diff. Unknown names are rejected fail-closed."),
-    "developer-checklist": z.array(z.string().regex(/^[A-Z]+\d+: \S/u)).min(1).optional().describe("Developer self-check lines for this angle, each `<ID>: <text>`. The developer brief renders them as selfCheck items from `gates.draft.angles` and the pre-PR record requires evidence per ID. `resolveReviewerRole` also renders the lines into the draft_gate angle prompt (PRE-PR-DEVELOPER-SELF-CHECK)."),
+    "developer-checklist": z.array(z.string().regex(/^[A-Z]+\d+: \S/u)).min(1).optional().describe("Developer self-check lines for this angle, each `<ID>: <text>`. The developer brief renders them as selfCheck items from `gates.draft.angles`. `resolveReviewerRole` also renders the lines into the draft_gate angle prompt (PRE-PR-DEVELOPER-SELF-CHECK)."),
   }),
 );
 
@@ -441,7 +440,7 @@ const FanoutSizeTier = z.strictObject({
 });
 
 const FanoutConfig = z.strictObject({
-  sizeTiers: z.array(FanoutSizeTier).min(1).optional().describe("Opt-in ordered size tiers (strictly ascending maxWholeLogicLoc) that pack more angles per review unit for small changes on draft_gate and pre_approval_gate. Absent keeps existing grouping. Rejected together with mode: per-angle."),
+  sizeTiers: z.array(FanoutSizeTier).optional().describe("Ordered size tiers (strictly ascending maxWholeLogicLoc) that pack more angles per review unit on draft_gate and pre_approval_gate. The shipped defaults set one tier; an empty list keeps existing grouping at the default bound. mode: per-angle keeps one unit per angle."),
   mode: z.enum(["grouped", "per-angle"]).default("grouped").describe("Angle dispatch mode: grouped batches related angles onto one reviewer each (default); per-angle bypasses the configured-groups table and emits one singleton unit per angle (the original full-scrutiny shape). per-angle is equivalent to maxAnglesPerGroup: 1 in dispatch unit size ONLY when no configured multi-angle group matches a resolved angle; otherwise per-angle bypasses configured groups while maxAnglesPerGroup: 1 honors them (matched first, never split)."),
   groups: z.array(FanoutGroup).optional().describe("Static named angle groups consulted in grouped mode. An angle absent from every group joins the auto-chunked leftover pool (chunked into units of ≤maxAnglesPerGroup)."),
   maxAnglesPerGroup: z.number().int().min(1).default(5).describe("Max angles per auto-chunked dispatch unit for leftover ungrouped angles (default 5, min 1). Configured groups are matched first and never split by this knob; mode: per-angle bypasses the table entirely (one singleton per angle)."),
@@ -517,17 +516,14 @@ function rejectInvalidFanoutGroupNames(val, ctx) {
 }
 
 /**
- * Reject `gates.fanout.sizeTiers` with `mode: per-angle` (per-angle bypasses
- * grouping, so a tier cannot apply) and tiers whose `maxWholeLogicLoc` is not
- * strictly ascending (first-match selection needs a deterministic order).
- * @param {{ mode?: string, sizeTiers?: Array<{ maxWholeLogicLoc: number }> }} val
+ * Reject tiers whose `maxWholeLogicLoc` is not strictly ascending (first-match
+ * selection needs a deterministic order). `mode: per-angle` with a tier is
+ * valid: the resolver keeps one unit per angle (`per_angle_mode`).
+ * @param {{ sizeTiers?: Array<{ maxWholeLogicLoc: number }> }} val
  * @param {import("zod").RefinementCtx} ctx
  */
 function rejectInvalidFanoutSizeTiers(val, ctx) {
   if (!Array.isArray(val.sizeTiers)) return;
-  if (val.mode === "per-angle") {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sizeTiers"], message: "gates.fanout.sizeTiers cannot be combined with mode: per-angle (per-angle bypasses grouping)" });
-  }
   val.sizeTiers.forEach((tier, index) => {
     if (index > 0 && !(tier.maxWholeLogicLoc > val.sizeTiers[index - 1].maxWholeLogicLoc)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sizeTiers", index, "maxWholeLogicLoc"], message: "gates.fanout.sizeTiers maxWholeLogicLoc must be strictly ascending" });
@@ -546,8 +542,8 @@ function rejectInvalidFanoutSizeTiers(val, ctx) {
 const SizeTierConfig = z.strictObject({
   patterns: z.array(z.string().trim().min(1)).optional().describe("Glob-style path patterns; a changed file matching one resolves to this tier."),
   softLoc: z.number().int().positive().nullable().optional().describe("Escalate above this many logic LOC; null disables the soft threshold for this tier."),
-  waiverLoc: z.number().int().positive().nullable().optional().describe("Block (waiver required) above this many logic LOC, up to absoluteHardLoc; null disables the waiver threshold for this tier."),
-  sliceHardLoc: z.number().int().positive().optional().describe("T1 only: block above this many T1-slice logic LOC unless waived by a named human approver."),
+  waiverLoc: z.number().int().positive().nullable().optional().describe("Escalate (fresh head-pinned merge approval) above this many logic LOC; null disables this threshold for this tier."),
+  sliceHardLoc: z.number().int().positive().optional().describe("T1 only: escalate (fresh head-pinned merge approval) above this many T1-slice logic LOC."),
 });
 
 const SizeTiersConfig = z.strictObject({
@@ -557,15 +553,15 @@ const SizeTiersConfig = z.strictObject({
 });
 
 const SizePlanningBandConfig = z.strictObject({
-  minLoc: z.number().int().min(0).default(150).describe("Lower edge of the planning band (PLAN-SIZE-BAND): a slice forecast under this many logic LOC is a merge candidate; 0 turns the merge rule off. The upper edge is tiers.default.softLoc."),
+  minLoc: z.number().int().min(0).default(150).describe("Has no effect: PLAN-SIZE-BAND no longer merges or splits a slice by its forecast LOC. The key still loads so an existing .devloops stays valid."),
 });
 
 const SizeConfig = z.strictObject({
   testDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to test LOC when computing logicLoc = addedCode + deletionDiscount * removedCode + testDiscount * test."),
   deletionDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to removed code lines when computing logicLoc (added lines weigh 1)."),
-  absoluteHardLoc: z.number().int().positive().default(2000).describe("Whole-PR logic-LOC ceiling; blocks with no waiver possible above this, for any tier."),
+  absoluteHardLoc: z.number().int().positive().default(2000).describe("Whole-PR logic-LOC ceiling; an escalation (fresh head-pinned merge approval) above this, for any tier."),
   tiers: SizeTiersConfig.default({}).describe("Per-tier soft/waiver/slice thresholds and path patterns."),
-  planningBand: SizePlanningBandConfig.default({}).describe("Planning-time size band (PLAN-SIZE-BAND): minLoc up to tiers.default.softLoc."),
+  planningBand: SizePlanningBandConfig.default({}).describe("Planning-time size band (PLAN-SIZE-BAND): minLoc has no effect."),
 });
 
 const GatesConfig = z.strictObject({
@@ -1503,6 +1499,11 @@ const RENAMED_KEYS = Object.freeze({
   "queue.board": { to: "tracker.board", release: "1.0.0" },
 });
 
+// Keys a later release removed. Converged-once is the only convergence rule.
+const REMOVED_KEYS = Object.freeze({
+  "refinement.requireCopilotConvergenceAtLatestHead": "converged-once is the only rule",
+});
+
 function unknownKeyGuidance(unknownKeys, repoRoot) {
   const checkoutVersion = readCheckoutVersion(repoRoot);
   const running = RUNNING_VERSION ?? "(unknown version)";
@@ -1510,7 +1511,7 @@ function unknownKeyGuidance(unknownKeys, repoRoot) {
   // A renamed key is an older key, so a newer dev-loops would not help.
   // A removed raw angle key is also older, so it gets the migration hint instead.
   const rawKeys = unknownKeys.filter((key) => RAW_ANGLE_KEY.test(key));
-  const unrenamed = unknownKeys.filter((key) => !Object.hasOwn(RENAMED_KEYS, key) && !RAW_ANGLE_KEY.test(key));
+  const unrenamed = unknownKeys.filter((key) => !Object.hasOwn(RENAMED_KEYS, key) && !Object.hasOwn(REMOVED_KEYS, key) && !RAW_ANGLE_KEY.test(key));
   if (unrenamed.length > 0) parts.push(`${unrenamed.join(", ")} need a newer dev-loops than ${running}.`);
   if (checkoutVersion) {
     // Running from inside the checkout: a runner switch would not help.
@@ -1520,6 +1521,9 @@ function unknownKeyGuidance(unknownKeys, repoRoot) {
   for (const key of unknownKeys) {
     const renamed = Object.hasOwn(RENAMED_KEYS, key) ? RENAMED_KEYS[key] : null;
     if (renamed) parts.push(`${key} was renamed to ${renamed.to} in dev-loops ${renamed.release}; move the value to ${renamed.to}.`);
+  }
+  for (const key of unknownKeys) {
+    if (Object.hasOwn(REMOVED_KEYS, key)) parts.push(`${key} was removed; delete it, because ${REMOVED_KEYS[key]}.`);
   }
   if (rawKeys.length > 0) parts.push(`${rawKeys.join(", ")} use a removed shape. ${RAW_ANGLE_HINT}`);
   return parts.join(" ");
@@ -2498,26 +2502,8 @@ export function resolveEffectiveCopilotRoundCap(config, { lightweight = false } 
   return Math.min(effectiveLightCap, maxCopilotRounds);
 }
 
-/**
- * Resolve the Copilot convergence mode. False (the default) selects the
- * converged-once rule: one converged Copilot review stands for later heads.
- * True restores the strict rule: a significant change after convergence opens
- * a new Copilot cycle, and only a docs-only or integrate-only delta carries.
- * Loop and merge both read the mode through this resolver. Light-dispatched
- * PRs use the same value.
- * @param {DevLoopConfig} config
- * @returns {boolean}
- */
-export function resolveRequireCopilotConvergenceAtLatestHead(config) {
-  return config?.refinement?.requireCopilotConvergenceAtLatestHead === true;
-}
-
 /** Label that forces full fan-out regardless of change size. */
 export const GATE_FULL_LABEL = "gate:full";
-
-/** Judge-decided lowering labels; each counts only with a matching current-head judge record. */
-export const GATE_LIGHT_LABEL = "gate:light";
-export const GATE_REDUCED_LABEL = "gate:reduced";
 
 /**
  * Conservative, hard-coded risk-path denylist floor (GATE-EXEC-PROPORTIONALITY,
@@ -2871,18 +2857,18 @@ export function resolveMaxAnglesPerGroup(config) {
 /**
  * Pure eligibility helper for `gates.fanout.sizeTiers` (ADR 0278): does this
  * round use a size tier? Checks run in precedence order and the first failure
- * names the reason, which keeps existing grouping: unconfigured key, per-angle
- * mode, a gate other than draft/preApproval, `gate:full` label, light-mode
- * escalation, size evidence that is missing, non-`pass` or not T1-clean,
- * unreadable changed files, a risk-path or config-source touch, an unclassifiable file, a wLoC above the
- * last tier, then the selected tier's optional `maxFiles`. Reuses the
- * proportionality predicates; adds none.
+ * names the reason, which keeps existing grouping: an empty or absent list,
+ * per-angle mode, a gate other than draft/preApproval, `gate:full` label, size
+ * evidence that is missing, unreadable changed files, a wLoC above the last
+ * tier, then the selected tier's optional `maxFiles`. A round that passes all
+ * of them uses the first tier at or above its wLoC, whatever its risk-path,
+ * config-source, size-outcome, T1 or light-mode escalation facts.
  * @param {DevLoopConfig|null} config
  * @param {"draft"|"preApproval"|"review"|string} gate
- * @param {{ sizeOutcome?: object|null, changedFiles?: string[], hasFullLabel?: boolean, escalated?: boolean }} [facts]
+ * @param {{ sizeOutcome?: object|null, changedFiles?: string[], hasFullLabel?: boolean }} [facts]
  * @returns {{ tier: { maxWholeLogicLoc: number, maxAnglesPerUnit: number, maxFiles?: number }|null, reason: string }}
  */
-export function resolveFanoutSizeTier(config, gate, { sizeOutcome, changedFiles, hasFullLabel = false, escalated = false } = {}) {
+export function resolveFanoutSizeTier(config, gate, { sizeOutcome, changedFiles, hasFullLabel = false } = {}) {
   const fanout = config?.gates?.fanout;
   const tiers = fanout?.sizeTiers;
   const none = (reason) => ({ tier: null, reason });
@@ -2890,16 +2876,9 @@ export function resolveFanoutSizeTier(config, gate, { sizeOutcome, changedFiles,
   if (fanout.mode === "per-angle") return none("per_angle_mode");
   if (gate !== "draft" && gate !== "preApproval") return none("gate_not_tiered");
   if (hasFullLabel) return none("gate_full_label");
-  if (escalated) return none("escalated");
   const loc = sizeOutcome?.wholeLogicLoc;
   if (sizeOutcome == null || typeof sizeOutcome !== "object" || typeof loc !== "number" || !Number.isFinite(loc) || loc < 0) return none("size_outcome_unavailable");
-  if (sizeOutcome.outcome !== "pass") return none("size_outcome_not_pass");
-  if (!isSizeOutcomeT1Clean(sizeOutcome)) return none("size_outcome_t1");
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return none("changed_files_unavailable");
-  if (touchesRiskPath(changedFiles, config?.localImplementation?.lightMode?.riskPaths)) return none("risk_path_touch");
-  if (touchesConfigSource(changedFiles)) return none("config_source_touch");
-  const rules = resolveClassifyRules(config);
-  if (changedFiles.some((f) => classifyFile(f, rules) === "unknown")) return none("unclassifiable_diff");
   const tier = tiers.find((t) => loc <= t.maxWholeLogicLoc);
   if (!tier) return none("above_size_tiers");
   if (typeof tier.maxFiles === "number" && countLightModeFiles(config, changedFiles) > tier.maxFiles) return none("over_tier_max_files");
@@ -3272,8 +3251,6 @@ export function resolveReviewProportionality(config, gate, {
   sizeOutcome,
   hasFullLabel = false,
   inlineFindingSeverities,
-  judgeTrack = "full",
-  judgeTrackReason = "judge_full",
 } = {}) {
   const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities });
   const tier = resolveGateTier(config, gate, {
@@ -3312,37 +3289,12 @@ export function resolveReviewProportionality(config, gate, {
     ? staticAngles
     : (tier.angles ?? (staticAngles === null ? null : selectFloorPlusJustifiedAngles(config, gate, changedFiles)));
   const groups = resolveFanoutGroups(config, gate, angles ?? [], { fullLabel: hasFullLabel });
-  // The judge track only ever lowers the review track inside the floors above;
-  // it never changes mode, angles, groups or floors.
-  // An over-cap dispatch returns before the risk checks, so re-check the
-  // risk-signal facts here before honoring a lowering judge track.
-  const threshold = resolveLightMode(config);
-  const overCapRisk = judgeTrack !== "full" && dispatch.reason === "over_threshold"
-    && (!Array.isArray(changedFiles)
-      || touchesRiskPath(changedFiles, threshold.riskPaths)
-      || touchesConfigSource(changedFiles)
-      || !isSizeOutcomeT1Clean(sizeOutcome));
-  // resolveGateTier returns before classifying when no tiers are configured, so
-  // classify here independently of tier configuration before lowering the track.
-  const unknownKind = Array.isArray(changedFiles)
-    && changedFiles.some((f) => typeof f !== "string" || f === "" || classifyFile(f, resolveClassifyRules(config)) === "unknown");
-  let track = "full";
-  let trackReason = judgeTrackReason;
-  if (hasFullLabel) trackReason = "gate_full_label";
-  else if (dispatch.reason === "escalated") trackReason = "escalated";
-  else if (floored || overCapRisk || unknownKind) trackReason = "risk_floor";
-  else if (judgeTrack !== "full" && !threshold) trackReason = "light_mode_disabled";
-  else if (judgeTrack === "light" && dispatch.mode === "inline") [track, trackReason] = ["light", "judge_light"];
-  else if (judgeTrack === "light") [track, trackReason] = ["reduced", "judge_light_degraded_to_reduced"];
-  else if (judgeTrack === "reduced") [track, trackReason] = ["reduced", "judge_reduced"];
   return Object.freeze({
     mode,
     angles,
     groups,
     reason,
     floors,
-    track,
-    trackReason,
   });
 }
 

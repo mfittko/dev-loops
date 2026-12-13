@@ -10,7 +10,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import path from "node:path";
 
 import { findRetirementAfter } from "./_gate-round-retirement.mjs";
-import { parseSanctionedPullLine } from "./_hook-decisions.mjs";
+import { DEV_LOOP_AGENT_TYPE, normalizeAgentType, parseRoleTemplatePullLine, parseSanctionedPullLine } from "./_hook-decisions.mjs";
 import { realpathNearestExisting } from "./_worktree-guard.mjs";
 import { EXECUTION_IDENTITY_RE, executionIndexPath, workOrderDigest } from "./_work-order-digest.mjs";
 
@@ -48,11 +48,12 @@ export function listCheckouts(dir) {
  * The `workOrderRef` the execution index of any checkout of `dir`'s repository holds for `executionIdentity`
  * (ADR 0267), or null for an unknown identity. Mirrors the pull's resolveExecutionIndex: null as well for an
  * identity failing EXECUTION_IDENTITY_RE and for any unreadable, malformed or conflicting entry.
+ * A `pointerRoot` replaces the checkout list with that one root (the launcher root of a dispatch pointer).
  */
-export function resolveIndexedWorkOrderRef(executionIdentity, dir) {
+export function resolveIndexedWorkOrderRef(executionIdentity, dir, pointerRoot = null) {
   if (!EXECUTION_IDENTITY_RE.test(String(executionIdentity))) return null;
   let found = null;
-  for (const { root } of listCheckouts(dir)) {
+  for (const { root } of pointerRoot ? [{ root: pointerRoot }] : listCheckouts(dir)) {
     let text;
     try {
       text = readFileSync(executionIndexPath(path.join(root, "tmp"), executionIdentity), "utf8");
@@ -80,26 +81,51 @@ export const isFixerExecution = (id) => typeof id === "string" && id[0] === "f" 
 // interpreter) to a marker: ADR 0107 records that ceiling, closed by process-owned worker I/O (#2343).
 // Keyed by ref, digest AND execution, so a pull line with a wrong digest or execution never
 // overwrites the pulling fixer's marker.
-const bindingPath = (mainRoot, workOrderRef, workOrderDigest, executionIdentity) =>
-  path.join(mainRoot, "tmp", "work-order-receipts", "fixer-agents", `${sha256(`${workOrderRef}\n${workOrderDigest}\n${executionIdentity}`)}.json`);
+// The template binding (ADR 2482) is a second marker, keyed with a `template` suffix so it never replaces the context pull's marker.
+const bindingPath = (mainRoot, workOrderRef, workOrderDigest, executionIdentity, template = false) =>
+  path.join(mainRoot, "tmp", "work-order-receipts", "fixer-agents", `${sha256(`${workOrderRef}\n${workOrderDigest}\n${executionIdentity}${template ? "\ntemplate" : ""}`)}.json`);
 
 /**
- * `{ workOrderRef, workOrderDigest, executionIdentity }` of an exact sanctioned fixer pull line. The
+ * `{ workOrderRef, workOrderDigest, executionIdentity }` of an exact sanctioned fixer pull line, plus `template: true`
+ * for the plain bound template pull `--role fixer <executionIdentity>` (ADR 2482). The
  * short line (ADR 0115) resolves them through the execution index under `<mainRoot>/tmp`. Null for any
- * other command, an `r`/`j` identity, a missing or unreadable entry, an entry for another execution or a
+ * other command (the lookup and root forms record nothing), an `r`/`j` identity, a missing or unreadable entry, an entry for another execution or a
  * non-`fixer:` ref.
  */
 export function parseFixerPullCommand(command, mainRoot) {
-  const line = parseSanctionedPullLine(command);
-  const executionIdentity = line?.executionIdentity;
+  const template = parseRoleTemplatePullLine(command);
+  const executionIdentity = template ? (template.root === null ? template.executionIdentity : null) : parseSanctionedPullLine(command)?.executionIdentity;
   if (!isFixerExecution(executionIdentity)) return null;
+  const binding = indexedBinding(mainRoot, executionIdentity, "fixer");
+  return binding && template ? { ...binding, template: true } : binding;
+}
+
+// The ref, digest and identity of the index entry of `executionIdentity` under `<mainRoot>/tmp`, when its ref names `role`; else null.
+function indexedBinding(mainRoot, executionIdentity, role) {
   try {
     const entry = JSON.parse(readFileSync(executionIndexPath(path.join(mainRoot, "tmp"), executionIdentity), "utf8"));
-    const valid = entry.executionIdentity === executionIdentity && String(entry.workOrderRef).startsWith("fixer:") && typeof entry.workOrderDigest === "string";
+    const valid = entry.executionIdentity === executionIdentity && String(entry.workOrderRef).startsWith(`${role}:`) && typeof entry.workOrderDigest === "string";
     return valid ? { workOrderRef: entry.workOrderRef, workOrderDigest: entry.workOrderDigest, executionIdentity } : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The template binding (ADR 2482, row A5) of an exact bound template pull line `--role <role> <executionIdentity>` of ANY
+ * registered role, plain or with the root prefix, so the pulling agent of a review, judge or coordinator template pull is recorded as the
+ * fixer's is. The calling `agentType` must be the pulled role's agent (the coordinator role is the `dev-loop` agent). `root` comes only from
+ * the known `checkouts`: the first one whose `tmp/` holds the index entry, limited to the pull's own root when it names one. Null for any other command.
+ */
+export function parseTemplatePullBinding(command, checkouts, agentType) {
+  const pull = parseRoleTemplatePullLine(command);
+  if (!pull?.executionIdentity || normalizeAgentType(agentType) !== (pull.role === "coordinator" ? DEV_LOOP_AGENT_TYPE : pull.role)) return null;
+  const named = pull.root === null ? null : realpathNearestExisting(pull.root);
+  for (const { root } of checkouts) {
+    const binding = (named === null || root === named) && indexedBinding(root, pull.executionIdentity, pull.role);
+    if (binding) return { ...binding, template: true, root };
+  }
+  return null;
 }
 
 /**
@@ -109,18 +135,35 @@ export function parseFixerPullCommand(command, mainRoot) {
  * receipt's, and a pull that the digest check refuses never takes over or revokes a receipt's grant.
  * A non-string or empty agentId records nothing.
  */
-export function recordFixerAgentBinding(mainRoot, { agentId, workOrderRef, workOrderDigest, executionIdentity }) {
+export function recordFixerAgentBinding(mainRoot, { agentId, workOrderRef, workOrderDigest, executionIdentity, template = false }) {
   if (typeof agentId !== "string" || !agentId) return;
-  const file = bindingPath(mainRoot, workOrderRef, workOrderDigest, executionIdentity);
+  const file = bindingPath(mainRoot, workOrderRef, workOrderDigest, executionIdentity, template);
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ agentId, workOrderRef, workOrderDigest, executionIdentity, recordedAt: new Date().toISOString() })}\n`);
+  writeFileSync(file, `${JSON.stringify({ agentId, workOrderRef, workOrderDigest, executionIdentity, ...(template ? { template } : {}), recordedAt: new Date().toISOString() })}\n`);
 }
 
-const boundTo = (mainRoot, receipt, agentId) => {
+const boundTo = (mainRoot, receipt, agentId, template = false) => {
   try {
-    const marker = JSON.parse(readFileSync(bindingPath(mainRoot, receipt.workOrderRef, receipt.workOrderDigest, receipt.executionIdentity), "utf8"));
+    const marker = JSON.parse(readFileSync(bindingPath(mainRoot, receipt.workOrderRef, receipt.workOrderDigest, receipt.executionIdentity, template), "utf8"));
     return marker.agentId === agentId && marker.workOrderRef === receipt.workOrderRef
       && marker.workOrderDigest === receipt.workOrderDigest && marker.executionIdentity === receipt.executionIdentity;
+  } catch {
+    return false;
+  }
+};
+
+// A fixer order grants only after the same agent's template pull (ADR 2482, the contract step): the template binding names the agent
+// and the template receipt the pull wrote names the pinned digest. An order that pins no template (absent or null) grants nothing, as acceptance refuses it.
+// A pin that is not `{ role: "fixer", path: <absolute>, digest: <string> }` is malformed and grants nothing (A7, S1).
+// The template receipt has the context receipt's file name under `templates/`.
+export const templateRequirementMet = (mainRoot, receipt, order, agentId, receiptName) => {
+  if (order.roleTemplate == null) return false;
+  try {
+    // Re-hash the stored template on every call, as the context materialization is: a refused re-pull cannot ride an older receipt.
+    const { role, path: templatePath, digest } = order.roleTemplate;
+    if (role !== "fixer" || typeof digest !== "string" || typeof templatePath !== "string" || !path.isAbsolute(templatePath) || `sha256:${sha256(readFileSync(templatePath))}` !== digest) return false;
+    const templateReceipt = JSON.parse(readFileSync(path.join(mainRoot, "tmp", "work-order-receipts", "templates", receiptName), "utf8"));
+    return boundTo(mainRoot, receipt, agentId, true) && templateReceipt.executionIdentity === receipt.executionIdentity && templateReceipt.workOrderDigest === receipt.workOrderDigest && templateReceipt.role === "fixer" && templateReceipt.templateDigest === order.roleTemplate.digest;
   } catch {
     return false;
   }
@@ -190,6 +233,7 @@ export function loadFixerGrants(mainRoot, agentId, checkoutRoots) {
       if (`sha256:${sha256(text)}` !== receipt.materializationHash) continue;
       const order = JSON.parse(text.slice(text.lastIndexOf("\n```json\n") + "\n```json\n".length, text.lastIndexOf("\n```")));
       if (workOrderDigest(order) !== receipt.workOrderDigest || isStale(mainRoot, checkoutRoots, order, plan.executionIdentity)) continue;
+      if (!templateRequirementMet(mainRoot, receipt, order, agentId, name)) continue;
       const { branch, allowedPaths } = order.mutationAuthority;
       const outputRef = realpathNearestExisting(path.join(path.dirname(planPath), plan.executionIdentity, "fixer-disposition.json"));
       grants.push({ branch, allowedPaths, outputRef });

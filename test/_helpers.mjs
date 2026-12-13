@@ -231,7 +231,8 @@ export function makeGhMock(entries = [], {
     }
     return {
       code: entry.exitCode ?? 0,
-      stdout: entry.stdout ?? "",
+      // A function `stdout` answers from the calls so far (a reread that sees an earlier write).
+      stdout: (typeof entry.stdout === "function" ? entry.stdout({ calls }) : entry.stdout) ?? "",
       stderr: entry.stderr ?? "",
     };
   };

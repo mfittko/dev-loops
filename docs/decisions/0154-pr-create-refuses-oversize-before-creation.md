@@ -8,6 +8,8 @@ Extended by [0293](./0293-spike-pr-skips-the-pre-creation-size-refusal.md) (spik
 
 Amended by [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md): the size budget honors the `t3` thresholds, and `pr create` keeps the default-tier `waiverLoc`.
 
+Amended by [ADR 3783](./3783-logical-decomposition-size-escalation.md): `pr create` has no size refusal.
+
 Amends [0123](./0123-adr-tripwire-early-surface.md) and [0084](./0084-grill-clean-requires-recorded-provenance.md).
 
 ## Context

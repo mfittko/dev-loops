@@ -345,9 +345,14 @@ test("coordinator.agent.md does NOT exist as a file", async () => {
   );
 });
 
-test("ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR: merge conditions go on a prose line, not in a matrix row (#3708)", async () => {
-  assert.match(await readRepo("skills/docs/artifact-authority-contract.md"), /Merge conditions, outside the checklist:/);
-  assert.match(await readRepo("skills/loop-grill/SKILL.md"), /merge_condition_row/);
+test("ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR: merge conditions go on a prose line and a multi-slice matrix has a Slice column", async () => {
+  const floor = await readRepo("skills/docs/artifact-authority-contract.md");
+  assert.match(floor, /Merge conditions, outside the checklist:/);
+  assert.match(floor, /designer review record/);
+  assert.match(floor, /`Slice` column/);
+  const grill = await readRepo("skills/loop-grill/SKILL.md");
+  assert.match(grill, /`Slice` column/);
+  assert.doesNotMatch(grill, /merge_condition_row/);
 });
 
 test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judge and the developer checklist apply it (#3425)", async () => {
@@ -357,7 +362,7 @@ test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judg
   const grill = await readRepo("skills/loop-grill/SKILL.md");
   assertMatchesAll(grill, [/REFINE-STATE-RECOVERY-ROWS/, /state_recovery_rows_missing/, /Record each omission as a gap/, /With `--auto`, draft the missing rows/], "skills/loop-grill/SKILL.md");
   assert.match(await readRepo("skills/docs/docs-grill-step.md"), /REFINE-STATE-RECOVERY-ROWS/);
-  assert.match(await readRepo("agents/judge.agent.md"), /REFINE-STATE-RECOVERY-ROWS[^]*Never classify it as scope drift/);
+  assert.match(await readRepo("agents/templates/judge.md"), /REFINE-STATE-RECOVERY-ROWS[^]*Never classify it as scope drift/);
   assert.match(await readRepo("packages/core/src/config/extension-defaults.yaml"), /"C4: [^"]*REFINE-STATE-RECOVERY-ROWS/);
 });
 

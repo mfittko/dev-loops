@@ -5,9 +5,8 @@ import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { parse as parseYaml } from "yaml";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { WORKER_RULE_BLOCK } from "../../scripts/github/_work-order-protocol.mjs";
+import { TEMPLATE_WORKER_RULES, WORKER_RULE_BLOCK } from "../../scripts/github/_work-order-protocol.mjs";
 import {
   buildGateBriefingPrefixPath,
   buildGateDiffPath,
@@ -123,7 +122,8 @@ test("work order: every reviewer prompt carries the worker rule block and stays 
     await writeRound(repoRoot);
     for (const unit of runEmit(repoRoot).units) {
       const prompt = await readFile(unit.promptPath, "utf8");
-      assert.ok(prompt.includes(WORKER_RULE_BLOCK));
+      assert.equal(prompt.includes(WORKER_RULE_BLOCK), false, "the context holds no worker rule block");
+      assert.ok((await readFile(unit.workOrder.roleTemplate.path, "utf8")).includes(TEMPLATE_WORKER_RULES));
       assert.ok(Buffer.byteLength(prompt) < REVIEWER_WORK_ORDER_MAX_BYTES);
     }
   });
@@ -194,8 +194,8 @@ test("work order: schema carries target, operation, round identity, config ident
       assert.equal(order.headSha, HEAD_SHA);
       assert.match(order.configSha256, /^[0-9a-f]{64}$/);
       assert.deepEqual(order.assignedAngles, unit.angles);
-      assert.deepEqual(order.angleInstructions.map((i) => i.angle), unit.angles);
-      assert.ok(!("angleInstructions" in unit), "angle instructions live only in the work order");
+      assert.deepEqual(order.roleTemplate.keys.filter((key) => key.startsWith("angle:")), unit.angles.map((angle) => `angle:${angle}`));
+      assert.ok(!("angleInstructions" in unit) && !("angleInstructions" in order), "angle prompts live only in the pinned template");
       assert.deepEqual(order.outputRefs.map((ref) => path.basename(ref)), unit.angles.map((a) => `${a}.json`));
       for (const ref of order.outputRefs) assert.ok(path.isAbsolute(ref));
       assert.ok(order.executionRules.budget.maxToolCalls > 0);
@@ -216,7 +216,7 @@ test("work order: schema carries target, operation, round identity, config ident
   });
 });
 
-test("work order: siblings share the byte-identical prefix and identical shared reads, differ only in their own angle instructions", async () => {
+test("work order: siblings share the byte-identical prefix and identical shared reads, differ only in their own angle names", async () => {
   await withTmpDir(async (repoRoot) => {
     await writeRound(repoRoot);
     const payload = runEmit(repoRoot);
@@ -226,16 +226,13 @@ test("work order: siblings share the byte-identical prefix and identical shared 
     for (const prompt of prompts) assert.ok(prompt.startsWith(prefix));
     const shared = JSON.stringify(payload.units[0].workOrder.requiredReads);
     for (const unit of payload.units) assert.equal(JSON.stringify(unit.workOrder.requiredReads), shared);
-    assert.equal(new Set(payload.units.map((u) => JSON.stringify(u.workOrder.angleInstructions))).size, payload.units.length);
+    assert.equal(new Set(payload.units.map((u) => JSON.stringify(u.workOrder.roleTemplate.keys))).size, payload.units.length);
     payload.units.forEach((unit, i) => {
+      assert.doesNotMatch(prompts[i], /### Angle:/, "the composed prompt carries no angle prompt");
       for (const sibling of payload.units) {
         if (sibling === unit) continue;
-        for (const instruction of sibling.workOrder.angleInstructions) {
-          assert.ok(!prompts[i].includes(instruction.prompt), `${unit.scope} must not carry ${instruction.angle}'s prompt`);
-          assert.ok(!prompts[i].includes(`/${instruction.angle}.json`), `${unit.scope} must not carry ${instruction.angle}'s output ref`);
-        }
+        for (const angle of sibling.angles) assert.ok(!prompts[i].includes(`/${angle}.json`), `${unit.scope} must not carry ${angle}'s output ref`);
       }
-      for (const instruction of unit.workOrder.angleInstructions) assert.ok(prompts[i].includes(instruction.prompt));
     });
   });
 });
@@ -265,9 +262,11 @@ test("work order: Claude and Pi paths get identical prompt bytes and the same re
   await withTmpDir(async (repoRoot) => {
     await writeRound(repoRoot);
     const plain = runEmit(repoRoot);
-    const plainPrompts = await Promise.all(plain.units.map((u) => readFile(u.promptPath)));
+    // The first required read names its execution identity (ADR 2482), so only that identity differs between two emissions.
+    const bytes = async (units) => Promise.all(units.map(async (u) => (await readFile(u.promptPath, "utf8")).replaceAll(u.executionIdentity, "<execution>")));
+    const plainPrompts = await bytes(plain.units);
     const claude = runEmit(repoRoot, { CLAUDECODE: "1" });
-    const claudePrompts = await Promise.all(claude.units.map((u) => readFile(u.promptPath)));
+    const claudePrompts = await bytes(claude.units);
     assert.deepEqual(claudePrompts, plainPrompts);
   });
   const perHarness = [];
@@ -299,11 +298,13 @@ test("work order: a unit whose angles share a scoped variant reads the builder-h
     const payload = runEmit(repoRoot);
     const scoped = payload.units.find((u) => u.angles.includes("dry"));
     const extra = scoped.workOrder.requiredReads.filter((r) => r.kind === "scoped-evidence");
-    assert.deepEqual(extra, [{ ...recorded, required: true }]);
+    assert.deepEqual(extra, [{ ...recorded, required: true, before: "review" }]);
     assert.ok(!scoped.workOrder.requiredReads.some((r) => r.kind === "evidence"), "the variant replaces the shared evidence read");
     const prompt = await readFile(scoped.promptPath, "utf8");
     assert.ok(prompt.includes(path.resolve(repoRoot, recorded.path)) && prompt.includes(recorded.sha256));
-    assert.match(prompt, /REPLACES the shared `evidence` read/);
+    assert.match(prompt, /Unit required read:/);
+    assert.deepEqual(scoped.workOrder.roleTemplate.keys.filter((key) => !key.startsWith("angle:")), ["unit-read"]);
+    assert.match(await readFile(scoped.workOrder.roleTemplate.path, "utf8"), /REPLACES the shared `evidence` read/);
     for (const unit of payload.units.filter((u) => u !== scoped)) {
       assert.ok(!unit.workOrder.requiredReads.some((r) => r.kind === "scoped-evidence"));
       assert.ok(unit.workOrder.requiredReads.some((r) => r.kind === "evidence"));
@@ -324,19 +325,7 @@ test("work order: a unit with mixed angle scopes gets no scoped read and keeps t
   });
 });
 
-// Every `prompt` string anywhere in the shipped defaults, longest first.
-function shippedPrompts(node, out = []) {
-  if (Array.isArray(node)) for (const item of node) shippedPrompts(item, out);
-  else if (node && typeof node === "object") {
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "prompt" && typeof value === "string") out.push(value);
-      else shippedPrompts(value, out);
-    }
-  }
-  return out.sort((a, b) => Buffer.byteLength(b) - Buffer.byteLength(a));
-}
-
-test("work order: the worst case (maximal worktree path, every read kind, maximal posture, three longest shipped prompts, scoped read) stays under the ceiling", async () => {
+test("work order: the worst case (maximal worktree path, every read kind, maximal posture, scoped read) stays under the ceiling", async () => {
   // A fixed 255-char worktree root, so the bound is identical on every host
   // (never the host tmpdir length).
   const worktreeRoot = `/${"w".repeat(254)}`;
@@ -361,14 +350,10 @@ test("work order: the worst case (maximal worktree path, every read kind, maxima
     knownFindingsRead: { ...read("known-findings", `.known-findings-${"a".repeat(12)}.json`, true), entries: 99999999 },
     prBodyRead: read("pr-body", `.pr-body-${"a".repeat(12)}.md`, true), worktreeRoot,
   }));
-  const defaults = parseYaml(await readFile(path.resolve("packages/core/src/config/extension-defaults.yaml"), "utf8"));
-  const longest = shippedPrompts(defaults).slice(0, 3);
-  assert.equal(longest.length, 3);
   const angles = ["a".repeat(64), "b".repeat(64), "c".repeat(64)];
   const suffixBytes = Buffer.byteLength(buildAngleNamingSuffix(
     { name: "n".repeat(64), angles },
     `pre-approval-gate-group-${"s".repeat(64)}`,
-    angles.map((angle, i) => ({ angle, persona: "p".repeat(64), prompt: longest[i] })),
     [{ kind: "scoped-evidence", scope: "changed-files", path: path.join(worktreeRoot, artifactPath(".briefing-changed-files.txt")), sha256: hash, bytes: 99999999, required: true }],
   ));
   const total = prefixBytes + volatileBytes + suffixBytes;

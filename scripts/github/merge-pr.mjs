@@ -10,7 +10,7 @@ import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun } from 
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
-import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveRequireCopilotConvergenceAtLatestHead, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mjs";
@@ -46,6 +46,10 @@ import { waiveAdrTripwire as defaultWaiveAdrTripwire } from "./waive-adr-tripwir
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
+import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
+import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
+import { closingRefs } from "../loop/_slice-linkage.mjs";
+import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
 
@@ -126,7 +130,10 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   refusal JSON is the last stderr line),
   human_approver, mergeable, ci_green, title_markers, gate_evidence,
   copilot_convergence, size_budget_human_approval, merge_approval, adr_tripwire,
-  secret_scan, spike_pr (the PR body carries the ADR 0293 spike no-merge marker),
+  secret_scan, deferral_target_closing (a same-repository closing issue holds a
+  trusted deferral comment from this PR; ADR 3892: replace a body closing reference
+  with "Refs #N [slice: <id>]" through edit-pr.mjs, or remove a manual issue link,
+  then run merge-pr again), spike_pr (the PR body carries the ADR 0293 spike no-merge marker),
   retrospective_checkpoint (only when workflow.requireRetrospective is true),
   base_not_integrated (one base + PR-head fetch with an explicit refspec runs at
   the top; after the ADR step, origin/<base> must be an ancestor of the PR head,
@@ -150,16 +157,13 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   converged refuses even when the current head has its own review. With no current-head
   Copilot review it passes only via a sanctioned disposition for the current
   head: copilot_gate_disabled (round cap 0, or an internal-only PR),
-  converged_once (default mode: the latest Copilot review converged on an
+  converged_once (the latest Copilot review converged on an
   earlier head, with zero unresolved threads and no Copilot review outstanding
   on the current head; the delta is not checked; below the effective round cap and
   before a pre_approval_gate marker, a review with findings, meaning its own thread or a
   fix-form record, does not grant it: COPILOT-STATE-CONVERGED-BELOW-CAP),
   round_cap_clean_fallback (round cap reached, unless the last review was clean
-  and a significant change landed since), or, with
-  refinement.requireCopilotConvergenceAtLatestHead: true, docs_only_suppression
-  (the loop's carried convergence holds across a docs-only or integrate-only
-  delta, and no Copilot review is outstanding on the current head), or
+  and a significant change landed since), or
   copilot_unavailable (the loop's request_not_observable record for the current
   head, or carried to it across a base-only merge: Copilot accepted review requests that never became observable, and no
   Copilot review is outstanding on the current head). gate_evidence reuses
@@ -189,18 +193,21 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   or null when the current head SHA is unknown
   copilotDisposition: the current-head review disposition, or for
   no_current_head_review the sanctioned disposition that satisfied it
-  copilotCarriedConvergence: for converged_once and docs_only_suppression, the carried review
+  copilotCarriedConvergence: for converged_once, the carried review
   { source, sourceReviewId, sourceHeadSha, bodyDisposition }; else null
   copilotBodyDisposition: the copilot-body-disposition record that cleared a
   current-head body finding; else null
-  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason }, actions }, the
+  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason }, board: { ok, results: [{ target, ok, skipped, reason?, result? }], reason? }, actions }, the
   results of the post-merge steps run after a confirmed MERGED state, in order:
   fast-forward the main checkout's main to origin/main (a not_on_main result
   carries its diagnostic message), remove the linked worktree under
   tmp/worktrees/dev-loops/ that has the PR's head branch checked out at the
-  merged head SHA, and run the repo's postMerge.actions. Each step is
+  merged head SHA, move the board card of each same-repo closing issue (the PR
+  when it closes none) to the Done column when a board is configured (a board
+  failure is a skipped entry with its reason), and run the repo's
+  postMerge.actions. Each step is
   fail-soft and independent; none changes ok, merged, or the exit code. All
-  three steps skip with a reason when the main checkout's origin remote is not
+  four steps skip with a reason when the main checkout's origin remote is not
   --repo. The cleanup skips when the merge's cwd or this script file is inside
   the worktree. After a successful merge the command waits for these steps, so
   it can run for up to the postMerge.actions time budget.
@@ -321,23 +328,20 @@ function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patc
 
 // Resolve the sanctioned disposition that lets a head WITHOUT a current-head
 // Copilot review converge, in order: the Copilot gate is disabled (cap 0);
-// converged-once (the default mode: the loop's shared predicate finds the
+// converged-once (the loop's shared predicate finds the
 // latest Copilot review converged on an earlier head, whatever the delta);
-// the round cap is exhausted (round-cap clean fallback); in strict mode, the
-// same predicate carries the prior review across a docs-only or
-// integrate-only delta (docs-only suppression); Copilot is unavailable (the
+// the round cap is exhausted (round-cap clean fallback); Copilot is unavailable (the
 // per-head unobservable-request record reached its threshold and no review is
 // outstanding: copilot_unavailable); last, an internal-only PR
 // (the loop's reviewMode internal_only, which skips the Copilot cycle) maps
 // to copilot_gate_disabled. Returns `{ kind, headSha }` pinned to the current
 // head, plus `carriedConvergence` (the source review and its commit) for
-// converged_once and docs_only_suppression, or null (copilot_convergence then
+// converged_once, or null (copilot_convergence then
 // refuses).
 async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha, rawReviews, config, draftGate, lightweight, baseRefName, repoRoot }, runtime) {
   const pinned = (kind) => ({ kind, headSha: currentHeadSha });
   const cap = resolveEffectiveCopilotRoundCap(config ?? { version: 1 }, { lightweight });
   if (cap === 0) return pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.COPILOT_GATE_DISABLED);
-  const requireCopilotConvergenceAtLatestHead = resolveRequireCopilotConvergenceAtLatestHead(config);
   const reviews = toSharedReviewShape(rawReviews);
   // A missing draftGate means no round reset (the permissive direction); it only occurs when evidence is unreadable, which already fails gate_evidence.
   const { completedCopilotReviewRounds } = summarizeCopilotReviews(reviews, {
@@ -345,18 +349,13 @@ async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha,
     draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha }),
   });
   // The request status is checked separately, with merge-side fail-closed reads.
-  const carriedDisposition = async (kind) => {
-    const carried = await resolveCarriedConvergence(
-      { repo, pr, currentHeadSha, prData: { reviews }, copilotReviewRequestStatus: "none", requireCopilotConvergenceAtLatestHead, rules: resolveClassifyRules(config), copilotReviewRoundCount: completedCopilotReviewRounds, effectiveCap: cap },
-      runtime,
-    );
-    if (!carried.carried || (await isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, runtime))) return null;
+  const carried = await resolveCarriedConvergence(
+    { repo, pr, currentHeadSha, prData: { reviews }, copilotReviewRequestStatus: "none", copilotReviewRoundCount: completedCopilotReviewRounds, effectiveCap: cap },
+    runtime,
+  );
+  if (carried.carried && !(await isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, runtime))) {
     const { source, sourceReviewId, sourceHeadSha, bodyDisposition } = carried;
-    return { ...pinned(kind), carriedConvergence: { source, sourceReviewId, sourceHeadSha, bodyDisposition } };
-  };
-  if (!requireCopilotConvergenceAtLatestHead) {
-    const convergedOnce = await carriedDisposition(COPILOT_ABSENT_REVIEW_DISPOSITION.CONVERGED_ONCE);
-    if (convergedOnce) return convergedOnce;
+    return { ...pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.CONVERGED_ONCE), carriedConvergence: { source, sourceReviewId, sourceHeadSha, bodyDisposition } };
   }
   const lastReviewedHead = getLastCopilotReviewHeadSha({ reviews });
   const lastReviewConverged = lastReviewedHead !== null && lastReviewedHead !== currentHeadSha
@@ -367,14 +366,6 @@ async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha,
   if (completedCopilotReviewRounds >= cap
     && (!lastReviewConverged || !(await hasSignificantChangeSinceLastReview({ repo, pr, currentHeadSha, reviews, rules: resolveClassifyRules(config) }, runtime)))) {
     return pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.ROUND_CAP_CLEAN_FALLBACK);
-  }
-  // Strict mode, below the cap or at the cap after the raw significance probe
-  // reopened the cycle: the loop honors a docs-only or integrate-only carry in
-  // both cases (the raw probe skips the base-relative reduction), so merge
-  // consults the same predicate.
-  if (requireCopilotConvergenceAtLatestHead) {
-    const docsOnly = await carriedDisposition(COPILOT_ABSENT_REVIEW_DISPOSITION.DOCS_ONLY_SUPPRESSION);
-    if (docsOnly) return docsOnly;
   }
   // Copilot accepted review requests on this head, or on an earlier head carried
   // to it across a base-only merge, that never became observable (the loop's
@@ -391,12 +382,12 @@ async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha,
 // review exists but the latest submitted Copilot review sits on an earlier
 // commit and is not converged by the shared predicate, or is converged while a
 // Copilot review is outstanding on the current head; null otherwise.
-async function resolveLaterCopilotReviewRefusal({ repo, pr, currentHeadSha, rawReviews, rawConvergenceState, rules, effectiveCap, draftGate }, runtime) {
+async function resolveLaterCopilotReviewRefusal({ repo, pr, currentHeadSha, rawReviews, rawConvergenceState, effectiveCap, draftGate }, runtime) {
   if (rawConvergenceState === null || rawConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW) return null;
   const prData = { reviews: toSharedReviewShape(rawReviews) };
   const latestHead = getLastCopilotReviewHeadSha(prData);
   if (latestHead === null || latestHead === currentHeadSha) return null;
-  const carried = await resolveCarriedConvergence({ repo, pr, currentHeadSha, prData, copilotReviewRequestStatus: "none", rules, copilotReviewRoundCount: summarizeCopilotReviews(prData.reviews, { headSha: currentHeadSha, draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha }) }).completedCopilotReviewRounds, effectiveCap }, runtime);
+  const carried = await resolveCarriedConvergence({ repo, pr, currentHeadSha, prData, copilotReviewRequestStatus: "none", copilotReviewRoundCount: summarizeCopilotReviews(prData.reviews, { headSha: currentHeadSha, draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha }) }).completedCopilotReviewRounds, effectiveCap }, runtime);
   const later = `a later Copilot review ${getLastCopilotReview(prData)?.id ?? "(unknown id)"} on an earlier commit (${latestHead})`;
   if (!carried.carried) return `${later} is not converged and supersedes the current-head review: ${carried.reason}`;
   // The carry reads the request status as "none"; check it here with the fail-closed reads.
@@ -608,9 +599,36 @@ function defaultPostMergeActions({ mainCheckout, pr, env }) {
   });
 }
 
+// Moves each same-repo closing issue, or the PR when it closes none, to the Done column. syncBoardStatus
+// is fail-open: a board failure comes back as a skipped result with its reason and is never thrown. A
+// missed move is repaired by the next startup self-heal or `queue reconcile`, which read the merged state
+// from GitHub, so no record of it is kept. The step has one 60 s deadline: each gh call is killed at
+// the time left, and no call starts after the deadline, so a hung Projects call cannot keep the CLI
+// alive. Every backoff retry is refused, because its wait plus its timeout would end at or after the deadline.
+// Accepted residual (operator decision, 2026-12-12): a gh call that waits for a gh-throttle slot can
+// start after the deadline; it then runs for at most the time that was left when it was called.
+const BOARD_MOVE_TIMEOUT_MS = 60_000;
+async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env, runChild }) {
+  const done = loadStateColumnMap(mainCheckout).columnNames[LOGICAL_COLUMN.DONE];
+  const deadline = Date.now() + BOARD_MOVE_TIMEOUT_MS;
+  const timedRunChild = (command, args, childEnv, stdinText, opts) => {
+    if (Date.now() >= deadline) throw new Error(`board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms passed`);
+    const timeoutMs = Math.max(1, deadline - Date.now());
+    // The gh backoff waits at least 30 s and a retry reuses this timeout, so every retry would end at or after the deadline.
+    const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms`));
+    return runChild(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs });
+  };
+  const results = [];
+  for (const target of closingIssues.length > 0 ? closingIssues : [pr]) {
+    results.push({ target, ...await syncBoardStatus(repo, mainCheckout, target, done, env, { runChild: timedRunChild, log: () => {} }) });
+  }
+  return { ok: true, results };
+}
+
 const DEFAULT_POST_MERGE_STEPS = {
   fastForward: defaultFastForward,
   worktreeCleanup: defaultWorktreeCleanup,
+  board: defaultBoardMove,
   actions: defaultPostMergeActions,
 };
 
@@ -618,6 +636,7 @@ const DEFAULT_POST_MERGE_STEPS = {
 const STEP_RESULT = {
   fastForward: (reason) => ({ status: "skipped", reason }),
   worktreeCleanup: (reason, ok) => ({ ok, removed: null, reason }),
+  board: (reason, ok) => ({ ok, results: [], reason }),
   actions: (reason, ok) => ({ ok, results: [], reason }),
 };
 
@@ -648,9 +667,9 @@ function testModeSkipReason(mainCheckout) {
 }
 
 // Post-merge steps, in the harness hooks' order: fast-forward the main
-// checkout, remove the merged branch's linked worktree, run the repo's
-// postMerge.actions. Each step receives { mainCheckout, cwd, repo, pr, branch,
-// headSha, env } and resolves its own result; a thrown step is recorded as a
+// checkout, remove the merged branch's linked worktree, move the board card to
+// Done, run the repo's postMerge.actions. Each step receives { mainCheckout, cwd,
+// repo, pr, branch, headSha, closingIssues, env, runChild } and resolves its own result; a thrown step is recorded as a
 // failed result, so every step is fail-soft and independent of the others.
 // No step runs when the main checkout's origin is not --repo. In test mode a
 // default (non-injected) step also refuses a main checkout outside the tmp dir.
@@ -659,7 +678,7 @@ async function runPostMergeSteps(context, injected = {}) {
   const originSkip = originMismatchReason(context);
   const testModeSkip = testModeSkipReason(context.mainCheckout);
   const result = {};
-  for (const name of ["fastForward", "worktreeCleanup", "actions"]) {
+  for (const name of ["fastForward", "worktreeCleanup", "board", "actions"]) {
     const skip = originSkip ?? (name in injected ? null : testModeSkip);
     if (skip !== null) {
       result[name] = STEP_RESULT[name](skip, true);
@@ -786,6 +805,23 @@ function gateEvidenceRunRecovery(refusal, { repo, pr, statusState }) {
   return `run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${repo} --pr ${pr}\` (it re-fires the run when the evidence is satisfied; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again`;
 }
 
+// ADR 3892, merge-preconditions.md item 17: a same-repository closing issue that holds a trusted deferral comment from this PR would close with the merge.
+// Returns the refusal reason, or null.
+async function resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson }) {
+  const issues = (keepSameRepoClosingRefs(prView, options.repo).closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
+  for (const issue of issues) {
+    const comments = flattenPaginatedSlurp(await ghJson(
+      ["api", "--paginate", "--slurp", `repos/${options.repo}/issues/${issue}/comments?per_page=100`],
+      { env, ghCommand, runChild },
+    ));
+    const isTrusted = await resolveTrustedEvidencePredicate(comments, { env, ghCommand, runChild });
+    if (!comments.filter(isTrusted).some((comment) => isDeferralCommentFromPr(comment?.body, { repo: options.repo, pr: options.pr }))) continue;
+    const bodyCloses = closingRefs(prView?.body, options.repo).some((ref) => ref.repo === "" && ref.number === issue);
+    return `issue ${issue} still closes with this PR and holds a deferral comment from it (source: ${bodyCloses ? "the PR body" : "a manual issue link"}); recovery: ${bodyCloses ? `replace the closing reference with "Refs #${issue} [slice: <id>]" through edit-pr.mjs` : "remove the manual issue link"}, then run merge-pr again`;
+  }
+  return null;
+}
+
 export async function mergePr(options, runtime = {}) {
   const {
     env = process.env,
@@ -816,7 +852,7 @@ export async function mergePr(options, runtime = {}) {
   assertGithubWriteStubbedInTestMode(runChild, "pr merge", { env });
 
   const readPrView = () => ghJson(
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefName,body,url,statusCheckRollup"],
+    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefName,body,url,statusCheckRollup,closingIssuesReferences"],
     { env, ghCommand, runChild },
   );
   const headOf = (view) => {
@@ -984,10 +1020,10 @@ export async function mergePr(options, runtime = {}) {
   // The latest review decides: when a current-head review exists but the
   // latest submitted Copilot review sits on an earlier commit (Copilot reviewed
   // an older commit after the current head), judge that later review by the
-  // shared predicate, as the loop does. The converged-once form applies in
-  // both modes: the current head has its own review, so no delta is carried.
+  // shared predicate, as the loop does. The converged-once form applies:
+  // the current head has its own review, so no delta is carried.
   const copilotLaterReviewRefusal = await resolveLaterCopilotReviewRefusal(
-    { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, rules: resolveClassifyRules(configLoad?.config), effectiveCap: resolveRequireCopilotConvergenceAtLatestHead(configLoad?.config) ? undefined : resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight: options.lightweight === true }) },
+    { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, effectiveCap: resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight: options.lightweight === true }) },
     { env, ghCommand, runChild, ghJson },
   );
 
@@ -1060,6 +1096,7 @@ export async function mergePr(options, runtime = {}) {
   const refusalClassFields = verdict.mergeClass === MERGE_CLASS.ESCALATED ? approval : { mergeClass: approval.mergeClass };
   // --check collects this failure with the rest; a real run raises it after the verdict so an escalated refusal names the approval.
   if (fetchReason !== null && !options.check) refuseBaseNotIntegrated(fetchReason, refusalClassFields);
+  const deferralClosingReason = await resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson });
 
   if (options.check) {
     // Read-only: the same remaining steps run, but the ADR waiver re-issue (a PR body write) is refused,
@@ -1069,6 +1106,7 @@ export async function mergePr(options, runtime = {}) {
     if (gateRunReason !== null) checkFailures.push({ precondition: "gate_evidence_run", reason: gateRunReason });
     // GitHub blocks the merge (required check or ruleset) even when the CI projection is green; --check cannot know which rule, so it must not report ok.
     if (prView?.mergeStateStatus === "BLOCKED") checkFailures.push({ precondition: "merge_state_blocked", reason: "GitHub reports mergeStateStatus BLOCKED (a required check or ruleset is unmet)" });
+    if (deferralClosingReason !== null) checkFailures.push({ precondition: "deferral_target_closing", reason: deferralClosingReason });
     if (humanMergeOnly) checkFailures.push({ precondition: "human_merge_only", reason: "autonomy.humanMergeOnly is set — merge is a human-only action; the agent hands off and does not run the merge" });
     if (fetchReason !== null) {
       checkFailures.push({ precondition: "base_not_integrated", reason: fetchReason });
@@ -1118,6 +1156,16 @@ export async function mergePr(options, runtime = {}) {
       copilotDisposition: verdict.copilotDisposition,
       copilotCarriedConvergence: copilotAbsentReviewDisposition?.carriedConvergence ?? null,
       copilotBodyDisposition: verdict.copilotBodyDisposition,
+    };
+    throw error;
+  }
+
+  if (deferralClosingReason !== null) {
+    const error = new Error(`Merge preconditions not satisfied: deferral_target_closing (${deferralClosingReason})`);
+    error.mergePrFailure = {
+      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
+      mergeClass: verdict.mergeClass, failures: [{ precondition: "deferral_target_closing", reason: deferralClosingReason }],
+      recovery: "replace the PR body closing reference with \"Refs #<issue> [slice: <id>]\" through edit-pr.mjs, or remove the manual issue link, then run merge-pr again",
     };
     throw error;
   }
@@ -1232,8 +1280,9 @@ export async function mergePr(options, runtime = {}) {
     stderr.write(`merge-pr: merge record comment failed: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   const headRefName = typeof prView?.headRefName === "string" && prView.headRefName.trim().length > 0 ? prView.headRefName.trim() : null;
+  const closingIssues = (keepSameRepoClosingRefs(prView, options.repo)?.closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
   const postMerge = await runPostMergeSteps(
-    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, env },
+    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, runChild },
     postMergeSteps,
   );
 

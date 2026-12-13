@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-09 ([PR 2717](https://github.com/mfittko/dev-loops/pull/2717))
 
+Amended by [ADR 3784](./3784-delete-judge-track-recurrence-escalation-and-copilot-strict-mode.md): the `evidence_only` clause that exempts a decision from recurrence escalation lapses with the escalation. The decision-check and typed-failure decisions stay in force.
+
 ## Context
 
 Amends [0127](./0127-act-item-remediation-names-defect-class-and-sweeps-sites.md): a `valid_compliant` decision with `remedyKind` `evidence_only` needs no `defectClass` or `siteQuery` and does not count toward recurrence escalation. Amends [0115](./0115-dispatch-pointer-carries-the-execution-identity-alone.md): the judge Bash boundary accepted only the sanctioned work-order pull line, so the judge could not validate its own decision before returning it. Amends [0060](./0060-immutable-spec-authority.md): an invalid spec-authority decision had no typed failure. Records 0127, 0115 and 0060 stay unedited.

@@ -13,7 +13,7 @@ The gate judge owns these rules for the Phase 3.5 relevance disposition, and the
 4. Distinguish an empty optional filename search from an attempted file read that fails. When existing evidence suffices, do not read an absent optional candidate. When necessary evidence is unavailable, report that limitation and stop.
 5. Preserve every current stop on permission/classifier denial, failed reads, missing required inputs and digest mismatch, plus immutable dispatches, pull receipts, verdict validation and judge ownership of dispositions.
 
-The emitted `executionRules.widening` text is the single delivery surface in the pulled work order; its materialized bytes carry these clauses. This rule adds no tool grant, shell command or write target.
+The judge role template (`agents/templates/judge.md`) is the single delivery surface: its Judgment section names this rule, so the template pull inlines these clauses (ADR 2482). This rule adds no tool grant, shell command or write target.
 
 <!-- rule: GATE-EXEC-JUDGE-PHASE -->
 `GATE-EXEC-JUDGE-PHASE`: After fan-in (Phase 3) and before the fix pass (Phase 4), the
@@ -74,7 +74,7 @@ source-changed reference as `stale_dispatch` and a missing local work order as
 **Output:** the judge writes two verdict artifacts to the work order's `outputRefs` under
 `tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/<roundId>/` — its only writes: the relevance verdict
 (`judge-verdict.json`) and the spec-authority verdict (`spec-authority-verdict.json`, see
-`agents/judge.agent.md` "Immutable spec authority"). The relevance verdict's shape is validated
+`agents/templates/judge.md` "Immutable spec authority"). The relevance verdict's shape is validated
 by `validateJudgeVerdict` (`@dev-loops/core/loop/gate-fanin`). The same `<gate>-<headSha>` directory also holds the
 round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), where the `ci_red` recovery finds it:
 
@@ -124,7 +124,7 @@ pure, fail-closed on a malformed verdict, an out-of-range index, or dispositions
 cover every finding), then `judge-pass --ledger-out` writes the enriched ledger, and the durable log is written from that file via `write-gate-findings-log.mjs --findings-file <ledger-out> --judge-verdict <path> --spec-authority <identity-path>`
 (the same identity-stamp artifact the Spec-context seam below produces). The enriched findings carry `judgeDisposition` / `judgeRationale` / `judgeCriterion` / `followUpDraft`, which `GATE-EXEC-POST-BEFORE-FIX`'s single-surface verdict review renders.
 
-**Disposition memory into a re-running reviewer's briefing (issue 2175, issue 2528, ADR 0109).** Every `write-gate-context.mjs` run discovers the closed prior rounds of the same gate on the PR by itself; no caller flag selects them. It reads every `<gate>-<sha>.json` findings-log ledger at a head other than `--head-sha` (checked in both prefix directions) from the main-anchored ledger directory (`--tmp-root` still wins), and every retained round `<gate>-<sha>.round-<n>.json` at a head other than `--head-sha` (a retained round at the current head is read only by the round count), and orders them oldest round first by `loggedAt`. Findings fold by `fingerprintFinding` identity, and the latest disposition of a finding wins: a later `act` removes an earlier `reject`, and a later `reject` replaces an earlier `defer`. The builder seeds every resulting `reject`/`defer`-disposed finding attributed to an angle re-running THIS round (an angle in `--angles` not named in `--carried-angles`; a carried angle's reviewer never re-runs, so it gets no hint) by reference. Earlier gates' rounds are never carried. The full cumulative list (fingerprint, angle, severity, summary, `judgeRationale`, with no entry cap and no truncation, per ADR 0086) goes to the round-bound `<gate>-<headSha>.prior-dispositions.json`, recorded as a hash-bound `prior-dispositions` required read in `requiredReads`. The rendered volatile tail carries only a "Prior-round dispositions (do not re-raise a rejected finding at a shifted severity)" line with the entry count and that read line. An `act` (still-open) disposition is excluded: it is live findings territory, not do-not-re-raise memory. The read FAILS OPEN per ledger: an unreadable or malformed ledger contributes nothing. The identity and verdict checks FAIL CLOSED per ledger: a ledger whose recorded `headSha` differs from its filename SHA, whose recorded repo/PR/gate is absent or differs from this run, or whose verdict is not `clean`/`findings_present` contributes nothing. With no usable ledger (first round included), the builder omits the read and renders the same volatile tail as a round with no prior dispositions; it never blocks the write, suppresses a finding, or converts a `reject` into an approval.
+**Disposition memory into a re-running reviewer's briefing (issue 2175, issue 2528, ADR 0109).** Every `write-gate-context.mjs` run discovers the closed prior rounds of the same gate on the PR by itself; no caller flag selects them. It reads every `<gate>-<sha>.json` findings-log ledger at a head other than `--head-sha` (checked in both prefix directions) from the main-anchored ledger directory (`--tmp-root` still wins), and every retained round `<gate>-<sha>.round-<n>.json` at a head other than `--head-sha` (a retained round at the current head is read only by the round count), and orders them oldest round first by `loggedAt`. Findings fold by `fingerprintFinding` identity, and the latest disposition of a finding wins: a later `act` removes an earlier `reject`, and a later `reject` replaces an earlier `defer`. The builder seeds every resulting `reject`/`defer`-disposed finding attributed to an angle re-running THIS round (an angle in `--angles` not named in `--carried-angles`; a carried angle's reviewer never re-runs, so it gets no hint) by reference. Earlier gates' rounds are never carried. The full cumulative list (fingerprint, angle, severity, summary, `judgeRationale`, with no entry cap and no truncation, per ADR 0086) goes to the round-bound `<gate>-<headSha>.prior-dispositions.json`, recorded as a hash-bound `prior-dispositions` required read in `requiredReads`. The rendered volatile tail carries only a "Prior-round dispositions" line with the entry count and that read line. An `act` (still-open) disposition is excluded: it is live findings territory, not do-not-re-raise memory. The read FAILS OPEN per ledger: an unreadable or malformed ledger contributes nothing. The identity and verdict checks FAIL CLOSED per ledger: a ledger whose recorded `headSha` differs from its filename SHA, whose recorded repo/PR/gate is absent or differs from this run, or whose verdict is not `clean`/`findings_present` contributes nothing. With no usable ledger (first round included), the builder omits the read and renders the same volatile tail as a round with no prior dispositions; it never blocks the write, suppresses a finding, or converts a `reject` into an approval.
 
 **Spec-context seam (default-on, issue 2008 / ADR 0061).** Before fan-out dispatch (so its output
 is available to every writer for the whole round, including Phase 3's fan-in ledger), the
@@ -172,7 +172,7 @@ unretired emitted judge invocation with a matching judge pull receipt, both verd
 the plan's `outputRefs` and were written after that pull, the plan is the current emission and
 reproduces the pulled work order, and the ledger the work order pinned is `--findings-file`
 (with `--spec-file`, the spec and content digests must also equal the pinned ones), applies the dispositions via `applyJudgeDispositions`, and
-emits the findings the judge marked `act`, except escalated items and their cluster siblings (`--out`), plus the enriched ledger
+emits the findings the judge marked `act` (`--out`), plus the enriched ledger
 (`--ledger-out`). Every invocation ALSO carries the spec-authority flags derived above —
 `--spec-file <spec-path> --content-digest "$content_digest" --spec-authority-verdict
 <spec-authority-verdict-path>` — plus `--prior-approvals`/`--approvals-out` across re-entry
@@ -203,7 +203,7 @@ severity-only disposition or silently skipping spec authority for a wired gate. 
 `defer`-disposed finding gets a stable `fingerprint`, and the round's defers go as ONE batched
 comment on the deferral comment target via `commentDeferredFindings`
 (`scripts/github/_gate-finding-surface.mjs`). The target is the PR's linked spec issue when
-`tracker.provider` resolves to `github` and the PR has exactly one closing issue reference;
+`tracker.provider` resolves to `github` and the PR has exactly one closing issue reference (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N);
 otherwise it is the PR itself, and a PR target posts no comment (a folded finding is recorded by its Details
 marker in the Deferred group, which carries `issue=<pr>`; a stamped thread by its thread marker plus resolving reply). `judge-pass` never creates an issue and never writes a tracker
 other than GitHub. The comment goes through the sanctioned `commentIssue` from
@@ -274,30 +274,3 @@ site for every `statedSurfaces[]` entry. A matcher item needs one
 reason, and `ruleCitations[]` entries MUST be rule IDs in the dev-loops registry `skills/docs/required-rules.json` (no consumer registry is consulted). A fixer that finds a remedy in conflict
 with a registered rule applies the compliant form and cites the rule ID in `ruleCitations[]`.
 An `input_form` site is covered when it is `fixed` with a test, or `skipped` with a concrete reason that is not a `FILL:` placeholder. Query-site and form accounting remain required.
-
-<!-- rule: GATE-EXEC-RECURRENCE-ESCALATION -->
-`GATE-EXEC-RECURRENCE-ESCALATION`: `judge-pass.mjs` counts, for each act item, the gate rounds
-that flagged the same surface. It computes the count at judge time from the current round's
-judge-enriched findings and the closed prior-round ledgers of the same gate and PR (the
-`readClosedPriorRoundLogs` set), and it persists no counter. Only rounds whose
-`specAuthority.specDigest` equals the current digest count; a ledger without one never counts.
-The surface key is `(file, symbol)`: `file` is the finding's resolved file, and `symbol` is a
-backticked summary identifier that the file defines at the current head, so one finding can carry several keys and any match counts a round (a `function`, `class`,
-`const`, `let` or `var` declaration, or a `<!-- rule: <ID> -->` marker in a markdown file). A
-finding whose summary names no defined symbol gets no key and is not counted. Copilot threads never count, and `draft_gate` and `pre_approval_gate` rounds count
-separately. When one key appears in act items of 3 or more counted rounds, the act item keeps
-its `act` disposition, leaves the fixer act list together with the other members of its
-finding cluster, and lands in the optional `escalations[]` array
-of the round result and of the enriched ledger that `judge-pass --ledger-out` writes (the escalation
-ledger; the earlier durable `write-gate-findings-log` record and the consolidate-fanin ledger never carry it),
-as `{ surfaceKey, rounds, heads, fingerprint, summary, clusterFingerprints }`, where `clusterFingerprints[]` holds the fingerprints of the withheld cluster siblings and is empty when there are none. The round's other
-act items proceed to the fixer. The gate coordinator returns the escalation in its round result,
-and the dev-loop coordinator stops at the human checkpoint for one of three outcomes. The first
-outcome is a design decision recorded in the spec: it changes `specDigest` and resets the count.
-The second outcome is a split into its own issue: the orchestrator files that issue, and the
-item becomes a `defer` that links it. The third outcome, at the cap round, is the operator decision to fix the item in this PR: an operator focus item with a `decision` binds it by fingerprint and the fixer emitter adds it to the act list (`GATE-EXEC-OPERATOR-FOCUS`). When every act item escalates, the fixer act list is
-empty, `actCount` still counts the escalated items, no fixer is dispatched, and the dev-loop
-coordinator still stops at the human checkpoint. `judge-pass` reads each keyed source from the round head's
-commit object, so the keying is a pure function of the head. It evaluates escalation only when that commit is in the repository, and otherwise returns `escalationsSkipped` with the reason;
-the gate coordinator carries it in the round result and the dev-loop coordinator reports it.
-The threshold is fixed.

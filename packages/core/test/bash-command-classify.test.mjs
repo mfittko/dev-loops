@@ -46,7 +46,7 @@ import {
   commandIsFileMarkerPollLoop,
   commandContainsInlineInterpreter,
   commandContainsCodeVerificationEntrypoint,
-  commandRunsMergeScript,
+  commandNamesMergeScript,
   shellWriteTargets,
   tokenizeShellCommand,
 } from "../src/loop/bash-command-classify.mjs";
@@ -2217,8 +2217,8 @@ const SHELL_WRITE_CASES = [
   ["bun test 2> >(grep -v warn >&2)", []],
   // an input redirect and a subshell group
   ["tee out < in", [w("out")]],
-  ["(cd a && echo x>c)", [w("a/c")]],
-  ["(cd a && echo x > c)", [w("a/c")]],
+  ["(cd a && echo x>c)", [w("c", "write", true)]],
+  ["(cd a && echo x > c)", [w("c", "write", true)]],
 ];
 
 test("shellWriteTargets returns each write target with its operation (issue 2683 rows 1 to 18)", () => {
@@ -2240,15 +2240,13 @@ test("a dev-loops-run script word is not joined to a cd target under tmp/ (issue
   assert.deepEqual(shellWriteTargets("dev-loops-run /r/tmp/x.mjs").filter((t) => t.op === "run").map((t) => t.path), ["/r/tmp/x.mjs"]);
 });
 
-test("commandRunsMergeScript reads data heredocs as reads and keeps every sed form denied (issue 3786 B12)", () => {
+test("commandNamesMergeScript is true for every command that names the script, data heredocs included (issue 3744)", () => {
   const body = "see scripts/github/merge-pr.mjs\nfor details";
   for (const c of [
     `cat <<'EOF'\n${body}\nEOF`,
     `tee tmp/x.md <<'EOF'\n${body}\nEOF`,
     `jq . <<'EOF'\n${body}\nEOF`,
     `git commit -m "$(cat <<'EOF'\nfix: mention scripts/github/merge-pr.mjs\nEOF\n)"`,
-  ]) assert.equal(commandRunsMergeScript(c), false, c);
-  for (const c of [
     "sed -n 1,20p scripts/github/merge-pr.mjs",
     "sed -i s/a/b/ scripts/github/merge-pr.mjs",
     "sed -n -i.bak p scripts/github/merge-pr.mjs",
@@ -2256,10 +2254,115 @@ test("commandRunsMergeScript reads data heredocs as reads and keeps every sed fo
     `bash <<'EOF'\n${body}\nEOF`,
     `cat <<EOF\n$(node scripts/github/merge-pr.mjs)\nEOF`,
     `cat <<'EOF'\n${body}\nEOF\nbash tmp/x.md`,
-  ]) assert.equal(commandRunsMergeScript(c), true, c);
+  ]) assert.equal(commandNamesMergeScript(c), true, c);
 });
 
 test("a hyphenated word such as git for-each-ref is not a loop keyword; a real for loop still is (issue 3471)", () => {
   assert.equal(commandIsSleepPollLoop("git for-each-ref refs/heads; sleep 1; gh pr view 5"), false);
   assert.equal(commandIsSleepPollLoop("for i in 1 2; do gh pr view 5; sleep 1; done"), true);
+});
+
+test("shellWriteTargets reads every `<>` redirect form (issue 3744)", () => {
+  for (const command of ["echo x <> scripts/a.mjs", "echo x 1<>scripts/a.mjs", "cat x <>scripts/a.mjs"]) {
+    assert.deepEqual(shellWriteTargets(command), [{ path: "scripts/a.mjs", op: "write", unresolvable: false }], command);
+  }
+});
+
+test("tokenizeShellCommand reads redirect operators as operator words (issue 3744)", () => {
+  const words = (command) => tokenizeShellCommand(command).segments[0].words;
+  const pick = (command) => words(command).map((w) => [w.op, w.target]);
+  assert.deepEqual(pick("cmd 2>/dev/null"), [[undefined, undefined], ["2>", "/dev/null"]]);
+  const lead = words("> f cmd");
+  assert.deepEqual([lead.length, lead[0].op, lead[0].target, lead[1].value], [2, ">", "f", "cmd"]);
+  assert.deepEqual(pick("cmd >|f"), [[undefined, undefined], [">|", "f"]]);
+  assert.deepEqual(pick("cmd <>f"), [[undefined, undefined], ["<>", "f"]]);
+  assert.deepEqual(pick("cmd &>>f"), [[undefined, undefined], ["&>>", "f"]]);
+  assert.deepEqual(pick("cmd >&2"), [[undefined, undefined], [">&", "2"]]);
+  for (const command of ["cmd '>'f", "cmd <(x)"]) assert.equal(words(command)[1].op, undefined, command);
+  assert.equal(words("cmd '>'f")[1].value, ">f");
+});
+
+test("the readers of redirect operator words keep their results (issue 3744)", () => {
+  for (const command of ["[[ a > b ]]", "[[ a>b ]]", "((x>y))"]) assert.deepEqual(shellWriteTargets(command), [], command);
+  for (const command of ["while true; do 2>/dev/null sleep 1; done", "while true; do > tmp/x sleep 1; done"]) assert.equal(commandContainsDetachedWaitTool(command), true, command);
+  for (const command of ["gh api -X PUT repos/mfittko/dev-loops/pulls/5/merge > tmp/out.json", "gh api repos/mfittko/dev-loops/pulls/5/merge -X PUT 2>&1"]) assert.equal(commandContainsGhApiMerge(command, MANAGED_SLUG), true, command);
+});
+
+test("shellWriteTargets reads escaped operators, process-substitution operands, continuations and quoted parens (issue 3744)", () => {
+  assert.deepEqual(shellWriteTargets("echo x\\>|tee src/a.mjs"), [w("src/a.mjs")]);
+  assert.deepEqual(shellWriteTargets("echo x\\>&rm src/a.mjs"), [w("src/a.mjs", "remove")]);
+  assert.deepEqual(shellWriteTargets("cp <(printf x) src/a.mjs"), [w("src/a.mjs", "copy", false, ["<(printf"])]);
+  assert.deepEqual(shellWriteTargets("sed -i -f <(echo s/a/b/) src/a.mjs"), [w("src/a.mjs")]);
+  assert.deepEqual(shellWriteTargets("bun test 2>&1 | tee >(grep -c fail) tmp/log"), [w("tmp/log")]);
+  assert.deepEqual(shellWriteTargets("echo x > \\\n src/a.mjs"), [w("src/a.mjs")]);
+  assert.deepEqual(shellWriteTargets("echo x > '('/../src/a.mjs"), [w("(/../src/a.mjs")]);
+  for (const command of ["2>/dev/null cd packages/core && echo x > ../../README.md", "X=1 cd packages/core && echo x > ../../README.md"]) {
+    assert.deepEqual(shellWriteTargets(command).filter((t) => t.path.endsWith("README.md")), [w("README.md")], command);
+  }
+});
+
+test("tokenizeShellCommand keeps a digit before `&>` a plain word (issue 3744)", () => {
+  const words = tokenizeShellCommand("cmd 2&>f").segments[0].words;
+  assert.deepEqual(words.map((x) => [x.value, x.op]), [["cmd", undefined], ["2", undefined], ["&>f", "&>"]]);
+});
+
+test("shellWriteTargets joins a cd only along an && chain (issue 3744)", () => {
+  for (const command of [
+    "cd /nonexistent || true; echo x > a.mjs",
+    "(cd /tmp) ; echo x > scripts/a.mjs",
+    "cd /tmp | true; echo x > scripts/a.mjs",
+    "cd /tmp\necho x > a.mjs",
+    "pushd /tmp && echo x > ../a.mjs",
+    "popd; echo x > a.mjs",
+    "builtin cd /tmp && echo x > ../a.mjs",
+    "command cd /tmp && echo x > ../a.mjs",
+  ]) {
+    const targets = shellWriteTargets(command);
+    assert.equal(targets.length, 1, command);
+    assert.equal(targets[0].unresolvable, true, command);
+  }
+  for (const command of ["true || cd tmp && echo x > src/a.mjs", "echo | cd tmp && echo x > src/a.mjs", "(true; cd tmp) && echo x > src/a.mjs"]) {
+    const targets = shellWriteTargets(command);
+    assert.equal(targets.length, 1, command);
+    assert.equal(targets[0].unresolvable, true, command);
+  }
+  assert.deepEqual(shellWriteTargets("cd /tmp && echo x > a.mjs"), [{ path: "/tmp/a.mjs", op: "write", unresolvable: false }]);
+  assert.deepEqual(shellWriteTargets("cd tmp && node x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.unresolvable]), [["tmp/x.mjs", false]]);
+  assert.deepEqual(shellWriteTargets("cd tmp; node x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.unresolvable]), [["tmp/x.mjs", true]]);
+});
+
+test("shellWriteTargets fails closed on a group close, eval, function, trap, CDPATH and zsh cd forms after a cd", () => {
+  for (const command of [
+    "(true && cd /tmp && true) && echo x > src/a.mjs",
+    "(true; cd \"/tmp\") && echo x > src/a.mjs",
+    "eval cd packages/core && echo x > ../../README.md",
+    "CDPATH=packages cd core && echo x > ../../README.md",
+    "export CDPATH=packages; cd core && echo x > ../../README.md",
+    "cd dev-loops dev-loops/packages/core && echo x > ../../README.md",
+    "cd +1 && echo x > ../../README.md",
+    "f() { cd tmp; }; f; echo x > ../src/a.mjs",
+    "function f { cd tmp; }; f; echo x > ../src/a.mjs",
+    "trap 'cd tmp' EXIT; echo x > ../src/a.mjs",
+  ]) {
+    const targets = shellWriteTargets(command).filter((t) => t.path.endsWith("a.mjs") || t.path.endsWith("README.md"));
+    assert.deepEqual(targets.map((t) => t.unresolvable), [true], command);
+  }
+  // A `$(...)` closed inside a word closes no group.
+  assert.deepEqual(shellWriteTargets("cd /tmp && x=$(pwd) && echo x > a.mjs"), [w("/tmp/a.mjs")]);
+});
+
+test("shellWriteTargets keeps a quoted leading `(` in an operand and reads the zsh clobber redirects", () => {
+  assert.deepEqual(shellWriteTargets("echo x | tee '('/../src/a.mjs"), [w("(/../src/a.mjs")]);
+  assert.deepEqual(shellWriteTargets("cp tmp/x '('/../src/a.mjs"), [w("(/../src/a.mjs", "copy", false, ["tmp/x"])]);
+  for (const op of [">!", ">>!", "&>!"]) {
+    assert.deepEqual(shellWriteTargets(`cd tmp && echo x ${op} ../src/a.mjs`), [w("src/a.mjs")], op);
+  }
+});
+
+test("shellWriteTargets reads every output redirect base with a trailing `|` or `!` clobber mark", () => {
+  for (const op of [">>|", ">>&", ">&|", "&>|", "&>>|", ">>&|", ">!", "&>>!"]) {
+    assert.deepEqual(shellWriteTargets(`echo x ${op} src/a.mjs`), [w("src/a.mjs")], op);
+  }
+  assert.deepEqual(shellWriteTargets("echo x >| f; rm src/a.mjs"), [w("f"), w("src/a.mjs", "remove")]);
+  for (const command of ["echo x >&2", "echo x 2>&1", "echo x >&-"]) assert.deepEqual(shellWriteTargets(command), [], command);
 });

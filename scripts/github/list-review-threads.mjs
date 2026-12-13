@@ -36,6 +36,9 @@ export const LIST_REVIEW_THREADS_QUERY = [
   "              body",
   "              authorAssociation",
   "              viewerDidAuthor",
+  "              pullRequestReview {",
+  "                state",
+  "              }",
   "              author {",
   "                login",
   "                __typename",
@@ -73,7 +76,8 @@ Output (stdout, JSON):
   { "ok": true, "repo": "owner/name", "pr": N, "threads": [
     { "threadId": "...", "trusted": true, "commentId": N|null, "author": "..."|null,
       "bodyCommentId": N|null, "body": "...", "isResolved": bool, "isOutdated": bool,
-      "path": "..."|null, "line": N|null }, ...
+      "path": "..."|null, "line": N|null,
+      "pendingDraft": true (only on a thread of the viewer's own PENDING draft) }, ...
   ], "skippedUntrusted": [ { "threadId": "...", "authors": [...], "isResolved": bool, "remedy": "..." } ] }
   commentId and author belong to the root (first) comment, the reply target; body is the
   first trusted comment's text; bodyCommentId is the id of that trusted comment. "trusted": true is the ingestion marker consumers require.
@@ -231,6 +235,8 @@ function normalizeThreadNode(node, bodyMax) {
     commentId,
     bodyCommentId,
     author,
+    // The viewer's own unsubmitted draft: its finding markers must not suppress findings (gate-review-comment-contract, human-style review).
+    ...(rootComment?.pullRequestReview?.state === "PENDING" ? { pendingDraft: true } : {}),
     body: excerptBody(trustedComment?.body, bodyMax),
     isResolved: Boolean(node?.isResolved),
     isOutdated: Boolean(node?.isOutdated),

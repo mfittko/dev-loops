@@ -48,84 +48,50 @@ export const SIZE_ESTIMATE_HEADING = "Size estimate";
  * `resolveFileTier` resolves a changed file into (Phase 1 of #1480). */
 const VALID_SIZE_TIERS = new Set(["default", "t1", "t3"]);
 
-// Fallback default-tier soft-LOC threshold, used only when the caller omits
-// `sizeSoftLoc`. Mirrors check-size-budget.mjs's exported `DEFAULT_TIER_DEFAULTS.softLoc`
-// value exactly (400) — duplicated as a literal rather than imported because this module
-// is published as @dev-loops/core and must not import a scripts/ CLI module (same
-// import-boundary rule the docs-grill classifier note above documents). A repo-configured
-// `gates.size.tiers.default.softLoc` should always be threaded through by the caller
-// instead of relying on this fallback.
-const DEFAULT_SIZE_SOFT_LOC = 400;
-
 /**
  * Parse a refiner-authored size-estimate payload into the rendered section body,
  * validating it against the SAME vocabulary/thresholds check-size-budget.mjs's
- * `computeSizeBudget` uses for the actual post-hoc diff measurement: `logicLoc`,
- * tier (`default`|`t1`|`t3`), and the default tier's `softLoc` escalation threshold.
+ * `computeSizeBudget` uses for the actual post-hoc diff measurement: `logicLoc`
+ * and tier (`default`|`t1`|`t3`).
  *
- * This is the plan-time counterpart of that post-hoc computation (see the issue's
- * "Refinement budget (plan time)" design intent): an over-`softLoc` estimate must
- * carry an explicit, non-empty `oversizeJustification` — the refiner looked for a
- * seam to split the phase and, finding none, records why the phase is cohesive.
- * A missing justification on an over-budget estimate fails closed rather than
- * silently accepting an unexplained oversize phase.
+ * PLAN-SIZE-BAND: the estimate is a review-load signal, never a split or merge
+ * obligation. A missing estimate is unknown (`logicLoc: null`); a present
+ * estimate with an invalid value is reported, never read as zero. `sourceFiles`
+ * is optional.
  *
- * @param {object} sizeEstimate
- * @param {number} sizeEstimate.logicLoc  estimated logic LOC for the phase (non-negative integer)
+ * @param {object} [sizeEstimate]
+ * @param {number} [sizeEstimate.logicLoc]  estimated logic LOC for the phase (non-negative integer)
  * @param {string} [sizeEstimate.tier]  "default" (implicit) | "t1" | "t3"
- * @param {string} [sizeEstimate.oversizeJustification]  required non-empty text when logicLoc exceeds softLoc
- * @param {string[]} [sizeEstimate.sourceFiles]  forecast source files; required non-empty when logicLoc > 0 (the merge rule needs the shared-file signal)
- * @param {string} [sizeEstimate.mergeAssessment]  the merge assessment recorded for a slice under minLoc
- * @param {number} [softLoc]  default-tier soft-LOC escalation threshold (falls back to DEFAULT_SIZE_SOFT_LOC)
- * @param {{ waiverLoc?: number|null, minLoc?: number|null }} [bounds]  PLAN-SIZE-BAND bounds from resolved config: an estimate at or above waiverLoc fails `size_estimate_split_required` whatever the justification; one under minLoc (when above 0) is a merge candidate
- * @returns {{ ok: boolean, reason?: string, logicLoc?: number, tier?: string, softLoc?: number, overBudget?: boolean, oversizeNote?: string|null, mergeCandidate?: boolean, sourceFiles?: string[], body?: string }}
+ * @param {string[]} [sizeEstimate.sourceFiles]  forecast source files
+ * @returns {{ ok: boolean, reason?: string, logicLoc?: number|null, tier?: string, sourceFiles?: string[], body?: string }}
  */
-export function validatePhaseSizeEstimate(sizeEstimate, softLoc = DEFAULT_SIZE_SOFT_LOC, { waiverLoc = null, minLoc = null } = {}) {
-  if (!sizeEstimate || typeof sizeEstimate !== "object") {
-    return { ok: false, reason: "missing_size_estimate" };
+export function validatePhaseSizeEstimate(sizeEstimate) {
+  if (sizeEstimate === undefined || sizeEstimate === null) {
+    return {
+      ok: true,
+      logicLoc: null,
+      tier: "default",
+      sourceFiles: [],
+      body: "- Estimated logic LOC: unknown",
+    };
   }
-  const { logicLoc, tier = "default", oversizeJustification, mergeAssessment } = sizeEstimate;
+  // A primitive destructures to an undefined logicLoc, so it takes the refusal below.
+  const { logicLoc, tier = "default" } = sizeEstimate;
   if (!Number.isInteger(logicLoc) || logicLoc < 0) {
     return { ok: false, reason: "invalid_size_estimate_loc" };
   }
   if (!VALID_SIZE_TIERS.has(tier)) {
     return { ok: false, reason: "invalid_size_estimate_tier" };
   }
-  const effectiveSoftLoc = typeof softLoc === "number" && softLoc > 0 ? softLoc : DEFAULT_SIZE_SOFT_LOC;
-  const overBudget = logicLoc > effectiveSoftLoc;
-  // PLAN-SIZE-BAND: at or above waiverLoc the split is mandatory; no justification clears it.
-  if (typeof waiverLoc === "number" && waiverLoc > 0 && logicLoc >= waiverLoc) {
-    return { ok: false, reason: "size_estimate_split_required" };
-  }
-  const justification = typeof oversizeJustification === "string" ? oversizeJustification.trim() : "";
-  if (overBudget && justification.length === 0) {
-    // Fail closed: the oversize justification is the split assessment. It names the seam
-    // considered and says why the phase stays whole.
-    return { ok: false, reason: "size_estimate_oversize_not_justified" };
-  }
   const sourceFiles = Array.isArray(sizeEstimate.sourceFiles)
     ? sizeEstimate.sourceFiles.filter((f) => typeof f === "string" && f.trim().length > 0).map((f) => f.trim())
     : [];
-  if (logicLoc > 0 && sourceFiles.length === 0) {
-    return { ok: false, reason: "size_estimate_source_files_missing" };
-  }
-  const oversizeNote = overBudget ? justification : null;
-  const mergeCandidate = typeof minLoc === "number" && minLoc > 0 && logicLoc < minLoc;
-  const assessment = typeof mergeAssessment === "string" ? mergeAssessment.trim() : "";
-  // PLAN-SIZE-BAND: the merge assessment under minLoc fails closed like the split assessment above softLoc.
-  if (mergeCandidate && assessment.length === 0) {
-    return { ok: false, reason: "size_estimate_merge_not_assessed" };
-  }
   const body = [
     `- Estimated logic LOC: ${logicLoc}`,
     `- Tier: ${tier}`,
     `- Source files: ${sourceFiles.length > 0 ? sourceFiles.join(", ") : "none"}`,
-    overBudget
-      ? `- Oversize: justified — ${oversizeNote}`
-      : `- Oversize: n/a (within default tier's softLoc budget of ${effectiveSoftLoc})`,
-    ...(mergeCandidate ? [`- Merge candidate: under minLoc ${minLoc}; merge assessment: ${assessment}`] : []),
   ].join("\n");
-  return { ok: true, logicLoc, tier, softLoc: effectiveSoftLoc, overBudget, oversizeNote, mergeCandidate, sourceFiles, body };
+  return { ok: true, logicLoc, tier, sourceFiles, body };
 }
 
 /**
@@ -199,18 +165,15 @@ function renderGrillFindings(classified) {
  * @param {string} params.payload.acceptanceCriteria  Acceptance criteria section body
  * @param {string} params.payload.definitionOfDone  Definition of done section body
  * @param {string} params.payload.coverageMatrix  AC/DoD/Non-goal coverage matrix (markdown table)
- * @param {object} params.payload.sizeEstimate  per-phase size estimate (see `validatePhaseSizeEstimate`); an over-`sizeSoftLoc` estimate must carry a non-empty `oversizeJustification` or the refine fails closed, prompting a seam search; `sourceFiles` is required when `logicLoc` > 0 and `mergeAssessment` is required under `sizeMinLoc`
+ * @param {object} [params.payload.sizeEstimate]  optional per-phase size estimate (see `validatePhaseSizeEstimate`); absent is unknown, a present invalid value fails closed
  * @param {object[]} [params.payload.grillDispositions]  docs-grill dispositions the caller pre-classified via #948's `classifyDocsGrillFinding`; each entry is `{ kind, summary, disposition }` and a null/invalid `disposition` fails the grill closed
- * @param {number} [params.sizeWaiverLoc]  default-tier waiverLoc (resolved config); an estimate at or above it fails `size_estimate_split_required`
- * @param {number} [params.sizeMinLoc]  `gates.size.planningBand.minLoc` (resolved config); an estimate under it is a merge candidate, 0 disables
- * @param {number} [params.sizeSoftLoc] default-tier soft-LOC escalation threshold the size estimate is checked against — the caller threads this from `gates.size.tiers.default.softLoc` (falls back to check-size-budget.mjs's own default when config carries none)
  * @returns {{
  *   ok: boolean,
  *   reason?: string,
  *   planFileIntakeState?: string,
  *   refinedMarkdown?: string,
  *   grillDispositions?: object[],
- *   sizeEstimate?: { logicLoc: number, tier: string, softLoc: number, overBudget: boolean, oversizeNote: string|null, mergeCandidate: boolean },
+ *   sizeEstimate?: { logicLoc: number|null, tier: string },
  *   stop?: { kind: string },
  * }}
  */
@@ -220,9 +183,6 @@ export function refinePlanFileInPlace({
   hasAcceptanceCriteria,
   hasDefinitionOfDone,
   payload,
-  sizeSoftLoc,
-  sizeWaiverLoc,
-  sizeMinLoc,
 } = {}) {
   if (typeof markdownText !== "string" || markdownText.length === 0) {
     return { ok: false, reason: "missing_plan_markdown" };
@@ -259,10 +219,9 @@ export function refinePlanFileInPlace({
     return { ok: false, reason: "missing_coverage_matrix", planFileIntakeState: startState };
   }
 
-  // Plan-time size estimate (phase 4 of #1480): the same fail-closed check as an
-  // over-budget PR, run at plan time instead of on a real diff. `validatePhaseSizeEstimate`
-  // owns the vocabulary/threshold and the oversize-without-justification fail-closed reason.
-  const sizeEstimateResult = validatePhaseSizeEstimate(payload.sizeEstimate, sizeSoftLoc, { waiverLoc: sizeWaiverLoc, minLoc: sizeMinLoc });
+  // Plan-time size estimate: an optional review-load signal (PLAN-SIZE-BAND).
+  // `validatePhaseSizeEstimate` rejects only a present but invalid value.
+  const sizeEstimateResult = validatePhaseSizeEstimate(payload.sizeEstimate);
   if (!sizeEstimateResult.ok) {
     return { ok: false, reason: sizeEstimateResult.reason, planFileIntakeState: startState };
   }
@@ -326,10 +285,6 @@ export function refinePlanFileInPlace({
     sizeEstimate: {
       logicLoc: sizeEstimateResult.logicLoc,
       tier: sizeEstimateResult.tier,
-      softLoc: sizeEstimateResult.softLoc,
-      overBudget: sizeEstimateResult.overBudget,
-      oversizeNote: sizeEstimateResult.oversizeNote,
-      mergeCandidate: sizeEstimateResult.mergeCandidate,
     },
     // Generalized proposal-first stop: the refined plan is the local artifact,
     // it is written in-place, and the loop stops here for human review before

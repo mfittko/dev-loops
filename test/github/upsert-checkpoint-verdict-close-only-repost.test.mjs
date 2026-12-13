@@ -77,7 +77,8 @@ async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HE
       if (a.includes("--json") && a.includes("headRefOid") && !a.includes("state") && !a.includes("statusCheckRollup")) return { code: 0, stdout: JSON.stringify({ headRefOid: HEAD }) + "\n", stderr: "" };
       if (a.includes("--json") && a.includes("files") && !a.includes("statusCheckRollup")) return { code: 0, stdout: "src/db.mjs\n", stderr: "" };
       if (a.includes("--json") && a.includes("statusCheckRollup")) return { code: 0, stdout: prJson, stderr: "" };
-      if (a.includes("pr view")) return { code: 0, stdout: `${JSON.stringify({ closingIssuesReferences: [{ number: 9500, repository: { name: "repo", owner: { login: "owner" } } }] })}\n`, stderr: "" };
+      // The target resolves through the lone Refs slice line (the PR no longer closes the issue, ADR 3892).
+      if (a.includes("pr view")) return { code: 0, stdout: `${JSON.stringify({ closingIssuesReferences: [], body: "Refs #9500 [slice: s1]" })}\n`, stderr: "" };
       if (a.includes("issue comment")) return { code: 0, stdout: "https://github.com/owner/repo/issues/9500#issuecomment-1\n", stderr: "" };
       return { code: 0, stdout: "{}\n", stderr: "" };
     };

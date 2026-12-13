@@ -354,7 +354,7 @@ sequenceDiagram
 
 Type: `flowchart`
 
-Two deterministic resolvers. The launcher picks the toolchain root in a fixed order with no version comparison. `resolveRuntimeHarness` picks the harness from environment markers, and Pi is the fallback. The insight: a live checkout always wins over an installed package, so the operator's local edits run without a release. Derived from `.claude/bin/dev-loops-run` and `packages/core/src/loop/run-context.mjs`.
+Two deterministic resolvers. The launcher picks the toolchain root in a fixed order with no version comparison. `resolveRuntimeHarness` picks the harness from environment markers, and Pi is the fallback. The insight: a live checkout wins over an installed package when the main-worktree trust rule of ADR 3920 honors it, so the operator's local edits run without a release. Derived from `.claude/bin/dev-loops-run` and `packages/core/src/loop/run-context.mjs`.
 
 ```mermaid
 flowchart TD

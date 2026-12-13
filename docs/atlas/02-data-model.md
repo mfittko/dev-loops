@@ -383,7 +383,7 @@ The fail-closed rules that the validators enforce on the hand-back packet, the j
 requirementDiagram
     requirement handback_fields {
         id: H1
-        text: "pr positive int, head 40 or 64 hex, nextAction non-empty"
+        text: "pr positive int, head 40 or 64 hex, nextAction non-empty; a pre-PR decision stop omits pr and head"
         risk: high
         verifymethod: test
     }

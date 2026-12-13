@@ -6,12 +6,13 @@
  * decisions here makes the deny/allow boundary fully unit-testable without spawning hooks, and
  * keeps the Claude-specific stdin/stdout IO at the edge.
  *
- * Pure and side-effect free.
+ * The deciders are side-effect free; they read the file system only to check that a work-order execution index entry is a regular file.
  */
 
+import { statSync } from "node:fs";
 import { resolveRunId } from "../loop/run-context.mjs";
 import { isUnderWorktreePath } from "../loop/worktree-guard.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE } from "../loop/work-order-digest.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath } from "../loop/work-order-digest.mjs";
 import {
   DEV_LOOP_AGENT_TYPE,
   GATE_COORDINATOR_AGENT_TYPE,
@@ -54,9 +55,63 @@ const isWorkerAgentType = (agentType) =>
  */
 export const JUDGE_AGENT_TYPE = "judge";
 const IDENTITY_PATTERN = EXECUTION_IDENTITY_RE.source.slice(1, -1);
-// The one sanctioned pull line: the short form that carries the execution identity alone (ADR 0115).
-const PULL_LINE = `dev-loops-run scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})`;
-const SANCTIONED_WORK_ORDER_PULL_RE = new RegExp(`^${PULL_LINE}$`);
+// The plain sanctioned pull line: the short form that carries the execution identity alone (ADR 0115).
+const SANCTIONED_WORK_ORDER_PULL_RE = new RegExp(`^dev-loops-run scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
+// The root form: the launcher runs the pull in the round's checkout. A safe root is an absolute path of ASCII letters, digits and `. _ / -` with no `..`, as in the decision check line.
+const SAFE_ROOT_PATTERN = "\\/[\\w.\\/-]+";
+const SAFE_ROOT_RE = new RegExp(`^${SAFE_ROOT_PATTERN}$`);
+const hasDotDot = (root) => root.includes("..");
+const SANCTIONED_ROOT_PULL_RE = new RegExp(`^dev-loops-run --repo-root (${SAFE_ROOT_PATTERN}) scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
+
+// The two template forms of ADR 2482, each plain or with the root prefix: the bound pull `--role <role> <executionIdentity>`
+// and the lookup `--role <role>`. The role must be a registered role, and a bound pull's role must be the role of the identity prefix.
+const TEMPLATE_PULL_RE = new RegExp(`^dev-loops-run (?:--repo-root (${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs --role (${Object.values(IDENTITY_ROLES).join("|")})(?: (${IDENTITY_PATTERN}))?$`);
+
+/** Of the exact trimmed template pull line: `{ root, role, executionIdentity }` (`root` and `executionIdentity` null when absent); else null. */
+export function parseRoleTemplatePullLine(command) {
+  const match = typeof command === "string" ? TEMPLATE_PULL_RE.exec(command.trim()) : null;
+  if (!match) return null;
+  const [, root = null, role, executionIdentity = null] = match;
+  if ((root !== null && hasDotDot(root)) || (executionIdentity !== null && IDENTITY_ROLES[executionIdentity[0]] !== role)) return null;
+  return { root, role, executionIdentity };
+}
+
+// True only for a regular file; a missing path or any stat error is absent.
+function isFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// True only for a directory; a missing path or any stat error is absent.
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when the exact trimmed `command` is a root form of a pull line (`--repo-root <root>`), its root is safe and the
+ * root holds the execution index entry `<root>/tmp/work-order-executions/<executionIdentity>.json` (the context pull and the
+ * bound template pull), or the directory `<root>/tmp/work-order-executions` (the lookup form, which names no identity).
+ * The plain lines are not matched here.
+ */
+export function isRootPullLineWithIndexEntry(command) {
+  const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
+  if (match) return !hasDotDot(match[1]) && isFile(executionIndexPath(`${match[1]}/tmp`, match[2]));
+  const template = parseRoleTemplatePullLine(command);
+  if (template?.root == null) return false;
+  return template.executionIdentity === null
+    ? isDirectory(`${template.root}/tmp/work-order-executions`)
+    : isFile(executionIndexPath(`${template.root}/tmp`, template.executionIdentity));
+}
+
+/** True when the exact trimmed `command` is a plain (no root prefix) template pull line. */
+export const isPlainTemplatePullLine = (command) => parseRoleTemplatePullLine(command)?.root === null;
 // The judge's read-only check of its own decision file, run before it hands back.
 const JUDGE_DECISION_CHECK_RE = /^dev-loops-run scripts\/loop\/check-judge-decision\.mjs --file [\w.\/#-]*tmp\/gate-judge\/[\w.\/#-]+\.json$/;
 export const isJudgeDecisionCheckLine = (command) => typeof command === "string" && JUDGE_DECISION_CHECK_RE.test(command.trim()) && !command.includes("..");
@@ -111,7 +166,7 @@ export const isFixerPullAttempt = (command) => typeof command === "string" && co
 /**
  * Decide whether a PreToolUse Bash command must be blocked by a dev-loop gate boundary.
  *
- * The `judge` agent (plugin-namespaced or bare) may run ONLY the sanctioned work-order pull, the decision check and the read-only search commands (ADR 0269);
+ * The `judge` agent (plugin-namespaced or bare) may run ONLY the plain or root-form sanctioned work-order pull, the plain or root template pull (`--role <role> <executionIdentity>`, `--role <role>`), the decision check and the read-only search commands (ADR 0269);
  * every other command, including test/build entrypoints, is denied fail-closed.
  *
  * The gated-command inventory — each command with its rationale inline at its check — lives in
@@ -172,23 +227,28 @@ export function decideBashGate({
     return { decision: "deny", reason: unresolve.reason };
   }
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
-    return parseSanctionedPullLine(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
+    return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
       decision: "deny",
       reason: withHookMarker("JUDGE_READ_BOUNDARY",
         "Judge read-only boundary (agents/judge.agent.md, ADR 0106): the judge may run only its " +
-        "dispatched `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line, " +
+        "dispatched pull line, either `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` or " +
+        "`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <executionIdentity>` (an absolute safe root that holds the execution index entry), run exactly as dispatched, " +
+        "or the template pull of ADR 2482, `dev-loops-run scripts/github/pull-work-order.mjs --role <role> <executionIdentity>` (the role of the identity prefix) or `dev-loops-run scripts/github/pull-work-order.mjs --role <role>`, each also with the `--repo-root <root>` prefix, " +
         "alone, with no chaining, redirection or substitution, or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`. Read " +
         "files with `Read` (it accepts offset and limit), or search with read-only `grep -n`, `rg -n`, `git show` or `git diff`, with the pattern in single quotes (so `|` and `$` inside it pass), glob characters (`*`, `?`, `[`) only inside single quotes, `git diff` only as a range such as `origin/main...<headSha>` or two revisions, no redirection, pipe, chaining, substitution or write flag; read a PR worktree file with `Read` at its absolute path under the evidence read's `worktree:` line, or with `git show <headSha>:<path>` from your cwd without `-C`, because a git worktree shares one object store with its main checkout; `Read` reaches any file the search refuses; never run other shell, test or build commands."),
     };
   }
   // The fixer's binding is recorded only for the exact pull line (ADR 0107), so a modified one denies with the fix.
-  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command)) {
+  // The plain template forms (ADR 2482) pass too; the fixer rule stays plain-only (ADR 3887).
+  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command)) {
+    const identity = command.match(FIXER_IDENTITY_TOKEN_RE)[0];
     return {
       decision: "deny",
       reason: withHookMarker("FIXER_PULL_LINE",
         "Fixer pull boundary (agents/fixer.agent.md, ADR 0107): the fixer's grant binding is recorded only for the exact " +
-        `dispatched pull line. Run it again exactly as dispatched: \`dev-loops-run scripts/github/pull-work-order.mjs ${command.match(FIXER_IDENTITY_TOKEN_RE)[0]}\`, ` +
-        "alone, with no prefix, suffix, redirect, chaining or `cd`."),
+        `dispatched pull line. Run it again exactly as dispatched: \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, ` +
+        "alone, with no prefix, suffix, redirect, chaining or `cd`. " +
+        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way.`),
     };
   }
   if (typeof command !== "string") {
@@ -309,8 +369,32 @@ export function decideCoordinatorWriteGuard({ filePath, isRepoMutation, enforce 
 const JUDGE_VERDICT_FILES = new Set(["judge-verdict.json", "spec-authority-verdict.json"]);
 
 /**
+ * The round's root of a judge verdict target in the emitter layout
+ * `<root>/tmp/gate-judge/<repo slug>/pr-<n>/<gate>-<head sha>/<executionIdentity>/<verdict file>`: the path seven
+ * segments above the file, when the two segments after it are `tmp` and `gate-judge`. Null for any other shape.
+ * A pure path read; the caller checks the root and the index entry.
+ */
+export function judgeVerdictRoot(targetPath) {
+  if (typeof targetPath !== "string" || !targetPath.startsWith("/")) return null;
+  const parts = targetPath.split("/");
+  const n = parts.length;
+  return n > 8 && parts[n - 7] === "tmp" && parts[n - 6] === "gate-judge" ? parts.slice(0, n - 7).join("/") : null;
+}
+
+// A verdict file in the emitter layout whose root is safe and holds the execution index entry of the judge identity in the path.
+function isEmitterLayoutVerdict(targetPath) {
+  const root = judgeVerdictRoot(targetPath);
+  if (root === null || !SAFE_ROOT_RE.test(root) || hasDotDot(root)) return false;
+  const parts = targetPath.split("/").slice(1);
+  const identity = parts.at(-2);
+  return !parts.some((s) => s === "" || s === "." || s === "..") && JUDGE_VERDICT_FILES.has(parts.at(-1))
+    && EXECUTION_IDENTITY_RE.test(identity) && identity[0] === IDENTITY_PREFIX.judge
+    && isFile(executionIndexPath(`${root}/tmp`, identity));
+}
+
+/**
  * Decide whether a PreToolUse Write/Edit/NotebookEdit by the read-only `judge` agent must be
- * denied (ADR 0106, agents/judge.agent.md tool boundary). The judge may write only its two
+ * denied (ADR 0106, agents/judge.agent.md tool boundary). The judge may write its two
  * verdict files in a round directory under one of `gateJudgeRoots`. Any other target could
  * plant code that the sanctioned `dev-loops-run` pull line then executes, or overwrite a
  * verdict outside the checkouts the pull scans.
@@ -319,8 +403,10 @@ const JUDGE_VERDICT_FILES = new Set(["judge-verdict.json", "spec-authority-verdi
  * paths and trailing slashes already resolved). `gateJudgeRoots` are the realpath-normalized
  * `<checkout>/tmp/gate-judge` roots of the repo's listed checkouts (the emitter's and pull's
  * tmp roots). `symlinked` is true when the literal target or an existing path between it and
- * its root is a symlink (a dangling one survives realpath). A missing, relative or unnormalized
- * path, an empty root list, or a symlinked target denies fail-closed. Every non-judge agent is
+ * its root is a symlink (a dangling one survives realpath). The judge may also write a verdict file in the
+ * emitter layout (see `judgeVerdictRoot`) when its root is safe and holds the identity's execution index entry. A missing, relative or unnormalized
+ * path or a symlinked target denies fail-closed, and an empty root list denies every target
+ * outside the emitter layout. Every non-judge agent is
  * allowed here (the other boundaries apply).
  *
  * @param {Object} params
@@ -337,12 +423,13 @@ export function decideJudgeWriteGuard({ agentType = null, targetPath = null, gat
   const segments = root ? targetPath.slice(root.length + 1).split("/") : [];
   const allowed = !symlinked && segments.length >= 2 && !segments.some((s) => s === "" || s === "." || s === "..")
     && JUDGE_VERDICT_FILES.has(segments.at(-1));
-  return allowed ? ALLOW : {
+  return allowed || (!symlinked && isEmitterLayoutVerdict(targetPath)) ? ALLOW : {
     decision: "deny",
     reason: withHookMarker("JUDGE_WRITE_BOUNDARY",
       `Judge write boundary (agents/judge.agent.md, ADR 0106): refusing to write ${JSON.stringify(targetPath)}. ` +
       "The judge writes only its judge-verdict.json and spec-authority-verdict.json at the outputRefs its " +
-      "pulled work order names under a checkout's tmp/gate-judge/, never through a symlink."),
+      "pulled work order names under a checkout's tmp/gate-judge/, or in the emitter layout " +
+      "<root>/tmp/gate-judge/<repo slug>/pr-<n>/<gate>-<head sha>/<executionIdentity>/ when the safe root <root> holds that identity's execution index entry, never through a symlink."),
   };
 }
 
@@ -626,27 +713,30 @@ export function decideFixerWriteGuard({ agentType = null, targetPath = null, sym
   if (granted) return ALLOW;
   return deny(grants.length === 0
     ? "no current fixer work-order pull grants a mutation authority. A pull line run with a prefix, suffix, redirect or `cd` records no grant; run the exact dispatched pull line again, alone. " +
+      "Pull the context first (`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`), then its role template (`dev-loops-run scripts/github/pull-work-order.mjs --role fixer <executionIdentity>`), the first required read of a context that pins one; each is a separate call. " +
       "The coordinator emits the work order and dispatches its pointer: `dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`"
     : `no current pull grants path ${JSON.stringify(rel)} on branch ${JSON.stringify(checkout.branch)}`,
   grants.length === 0 ? "FIXER_NO_GRANT" : "FIXER_MUTATION_BOUNDARY");
 }
 
 const GATE_ROUND_CHILD_ROLES = new Set(["review", "judge"]);
-const MAIN_SESSION_REVIEW_FORM = "dispatch the `dev-loop` coordinator with `loop startup --pr <n> --review`";
+const MAIN_SESSION_REVIEW_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator";
 // A gate unit is reachable only through its work-order ref or execution identity, so a dev-loop or main-session `review` or `judge` prompt
 // that names `pull-work-order` and carries either token marks a gate dispatch, whatever the flag order, `=` form,
 // quoting or wrapping. A prose pre-PR brief may quote a token but runs no pull. ponytail: a shape gate; a ref or identity assembled from
 // shell variables at runtime evades it, and the digest-verified pull stays the integrity boundary.
 const GATE_UNIT_TOKEN_RE = new RegExp(`\\b(?:review|judge|fixer):[\\w.-]+\\/[\\w.-]+#\\d+:|\\b${IDENTITY_PATTERN}\\b`);
-// The exact `buildDispatchPointer` text (scripts/github/_work-order-protocol.mjs) around the pull line;
-// the identity prefix names the role.
-const DISPATCH_POINTER_RE = new RegExp(`^Run \`${PULL_LINE}\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`);
-const IDENTITY_PREFIX = { review: "r", judge: "j" };
+// The exact `buildDispatchPointer` text (scripts/github/_work-order-protocol.mjs) around the pull line,
+// with an optional `--repo-root <root>`; the identity prefix names the role.
+const DISPATCH_POINTER_RE = new RegExp(`^Run \`dev-loops-run (?:--repo-root (?<root>${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs (?<id>${IDENTITY_PATTERN})\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`);
+const IDENTITY_PREFIX = Object.fromEntries(Object.entries(IDENTITY_ROLES).map(([prefix, role]) => [role, prefix]));
 // Surrounding whitespace is ignored (a relayed prompt often gains a trailing newline); any other difference stays denied.
-const isDispatchPointer = (prompt, role) => {
-  const match = typeof prompt === "string" && Buffer.byteLength(prompt) <= DISPATCH_POINTER_MAX_BYTES ? DISPATCH_POINTER_RE.exec(prompt.trim()) : null;
-  return Boolean(match) && match[1][0] === IDENTITY_PREFIX[role];
+const hasPointerShape = (text, role) => {
+  const groups = DISPATCH_POINTER_RE.exec(text.trim())?.groups;
+  return Boolean(groups) && groups.id[0] === IDENTITY_PREFIX[role] && !hasDotDot(groups.root ?? "");
 };
+const isDispatchPointer = (prompt, role) =>
+  typeof prompt === "string" && Buffer.byteLength(prompt) <= DISPATCH_POINTER_MAX_BYTES && hasPointerShape(prompt, role);
 
 // The standalone `review` gate runs no gate-coordinator judge phase: the dev-loop agent itself dispatches that
 // gate's judge (skills/review/SKILL.md Phase 3.5). Only an exact emitted judge pointer whose work-order ref names gate `review`
@@ -659,8 +749,7 @@ const isStandaloneReviewJudgePointer = (prompt, judgeWorkOrderRef) =>
 const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
   const text = typeof prompt === "string" ? prompt : "";
   const bytes = Buffer.byteLength(text);
-  const shape = DISPATCH_POINTER_RE.exec(text.trim());
-  const parts = [`received ${bytes} bytes (cap ${DISPATCH_POINTER_MAX_BYTES})`, `pointer shape after trim: ${shape && shape[1][0] === IDENTITY_PREFIX[role] ? "match" : "no match"}`];
+  const parts = [`received ${bytes} bytes (cap ${DISPATCH_POINTER_MAX_BYTES})`, `pointer shape after trim: ${hasPointerShape(text, role) ? "match" : "no match"}`];
   if (role === "judge") {
     const gate = typeof judgeWorkOrderRef === "string" ? /^judge:[^ ]+#\d+:([a-z_]+):/.exec(judgeWorkOrderRef)?.[1] : null;
     parts.push(gate ? `execution index resolved to gate ${gate}` : "execution identity not resolved through the execution index");
@@ -709,8 +798,8 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
       decision: "deny",
       reason: withHookMarker("GATE_COORDINATOR_REQUIRED",
         `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the main session: its prompt pulls a gate work order. ` +
-        "Dispatch the `dev-loop` coordinator for `loop startup --pr <n> --review`, and state `--auto` in the dispatch prompt when the operator gave it; " +
-        "it runs the review round and, on an interactive run, hands back the review URL, the opener path and the submit command. " +
+        "Run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` (plus `--auto` when the operator gave it) and dispatch its printed `dispatchPayload` to the `dev-loop` coordinator unchanged; " +
+        "from that context the coordinator runs `loop startup --pr <n> --review` and the review round and, on an interactive run, hands back the review URL, the opener path and the submit command. " +
         "A prose brief that only quotes a work-order ref or execution identity is denied too: pass the text by file path or remove the token.",
         MAIN_SESSION_REVIEW_FORM),
     };
@@ -723,6 +812,20 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
         `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the dev-loop coordinator. ` +
         "Dispatch one `gate-coordinator` agent for the gate round; it dispatches the round's review and judge agents and returns the typed round result." +
         dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
+    };
+  }
+  // The coordinator (main session -> `dev-loop`) and the fixer (`dev-loop` -> `fixer`) join the pointer-dispatch set (ADR 2482):
+  // each is dispatched only as its role's pointer, and the denial names the emitter to run. Other callers keep their path.
+  const pointerRole = !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator" : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null;
+  if (pointerRole && !isDispatchPointer(prompt, pointerRole)) {
+    const emitter = pointerRole === "coordinator"
+      ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
+      : "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`";
+    return {
+      decision: "deny",
+      reason: withHookMarker("GATE_DISPATCH_NOT_VERBATIM",
+        `GATE_DISPATCH_NOT_VERBATIM: ADR 2482 denied this \`${target}\` dispatch: the prompt is not an emitted \`${pointerRole}\` dispatch pointer. ` +
+        `Run ${emitter}, then dispatch its printed dispatch pointer byte for byte (surrounding whitespace is ignored), with no added prose.` + dispatchDiagnostic(prompt, pointerRole, judgeWorkOrderRef)),
     };
   }
   if (caller !== GATE_COORDINATOR_AGENT_TYPE) return ALLOW;

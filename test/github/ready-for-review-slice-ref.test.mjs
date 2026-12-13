@@ -28,7 +28,6 @@ function run(body) {
   ]));
   return readyForReview({ repo: "owner/repo", pr: 17 }, {
     env: { DEVLOOPS_RUN_ID: "" }, repoRoot: process.cwd(), runChild,
-    syncBoardStatus: async () => ({ ok: true, skipped: true }),
     evaluatePrSizeBudget: () => pass(), evaluateAdrTripwire: () => pass(), evaluateCommentDiscipline: () => pass(),
   });
 }

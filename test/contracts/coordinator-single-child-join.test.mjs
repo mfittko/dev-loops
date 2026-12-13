@@ -18,7 +18,8 @@ test("COORDINATOR-SINGLE-CHILD-JOIN is registered and carries the no-turn-end an
   assert.match(contract, /a parseable write without it satisfies the join after 10 unchanged seconds\. A review-body full-phase fixer is final on write \(ADR 0223\)/);
   assert.match(contract, /the stability window does not apply\. The join reads `headSha` as the terminal field of the act-list, threads and ci-failure full-phase fixer handoffs/);
   assert.doesNotMatch(contract, /handoffs \(`\{ headSha \}`\) carry no terminal field/);
-  assert.ok(read("agents/fixer.agent.md").includes('write `{ "headSha": "<full pushed SHA>" }` to the outputRef as the last step'));
+  const fixerTemplate = read("agents/templates/fixer.md");
+  assert.ok(fixerTemplate.includes('write the handoff `{ "headSha": "<full pushed SHA>" }` to `outputRefs[0]` with the Write tool') && fixerTemplate.includes("This is the last step."));
   assert.match(contract, /an artifact whose mtime is older than the reference is pending and the result reports `stale: true`, and a missing or relative `--after` exits 1/);
   const adr = read("docs/decisions/0218-slice-a-cap-round-chain-and-single-child-join.md");
   assert.match(adr, /satisfies the join after 10 unchanged seconds, for every hand-back type/);
@@ -50,7 +51,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
   assert.match(read("skills/dev-loop/SKILL.md"), new RegExp(`do not end the turn to await it, except the single turn end that \`${FALLBACK}\` sanctions`));
   assert.ok(JSON.parse(read("skills/docs/required-rules.json")).requiredRules.some((rule) => rule.id === FALLBACK));
   assert.match(read("docs/decisions/0223-single-child-join-final-on-write-and-notification-fallback.md"), /Amends \[0218\]/);
-  for (const file of ["skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md", ".claude/skills/dev-loop/SKILL.md", ".claude/agents/dev-loop.md"]) {
+  for (const file of ["skills/dev-loop/SKILL.md", "agents/templates/coordinator.md", ".claude/skills/dev-loop/SKILL.md"]) {
     const text = read(file);
     assert.ok(text.includes(FALLBACK), file);
     assert.doesNotMatch(text, /any fixer exit before step 6 publishes the report/, file);
@@ -76,7 +77,7 @@ test("the interim-notification bullet and the bounded-wait fixer bullet are pinn
 });
 
 test("each routed --artifact join command carries the --after reference", () => {
-  for (const file of ["skills/docs/gate-coordinator-fanout-contract.md", "skills/docs/gate-fixer-contract.md", "skills/docs/pre-pr-review-contract.md", "skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"]) {
+  for (const file of ["skills/docs/gate-coordinator-fanout-contract.md", "skills/docs/gate-fixer-contract.md", "skills/docs/pre-pr-review-contract.md", "skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/templates/coordinator.md"]) {
     const text = read(file);
     for (let at = text.indexOf("gate wait-for-units --artifact"); at >= 0; at = text.indexOf("gate wait-for-units --artifact", at + 1)) {
       assert.match(text.slice(at, at + 160), /--after /, `${file} at ${at}`);
@@ -85,13 +86,13 @@ test("each routed --artifact join command carries the --after reference", () => 
 });
 
 test("the routed fixer dispatch prose names the --artifact join command", () => {
-  for (const file of ["skills/docs/gate-coordinator-fanout-contract.md","skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"]) {
+  for (const file of ["skills/docs/gate-coordinator-fanout-contract.md","skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/templates/coordinator.md"]) {
     assert.ok(read(file).includes(JOIN), file);
   }
 });
 
 test("each routed sentence that gives the --artifact join carries the Claude Code qualifier", () => {
-  for (const file of ["skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md", ".claude/skills/dev-loop/SKILL.md", ".claude/agents/dev-loop.md"]) {
+  for (const file of ["skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/templates/coordinator.md", ".claude/skills/dev-loop/SKILL.md"]) {
     const text = read(file);
     let at = text.indexOf(JOIN);
     assert.ok(at >= 0, file);
@@ -102,10 +103,10 @@ test("each routed sentence that gives the --artifact join carries the Claude Cod
 });
 
 test("the harness-join bullet and the dev-loop agent no longer join the fixer through the completion notification", () => {
-  for (const [file, text] of [["the gate docs", gateText()], ["agents/dev-loop.agent.md", read("agents/dev-loop.agent.md")]]) {
+  for (const [file, text] of [["the gate docs", gateText()], ["agents/templates/coordinator.md", read("agents/templates/coordinator.md")]]) {
     assert.doesNotMatch(text, /developer and fixer/, file);
     assert.doesNotMatch(text, /developer or fixer completion notification/, file);
   }
-  for (const file of ["skills/docs/gate-coordinator-fanout-contract.md", "agents/dev-loop.agent.md"]) assert.ok(read(file).includes("COORDINATOR-SINGLE-CHILD-JOIN"), file);
+  for (const file of ["skills/docs/gate-coordinator-fanout-contract.md", "agents/templates/coordinator.md"]) assert.ok(read(file).includes("COORDINATOR-SINGLE-CHILD-JOIN"), file);
 });
 

@@ -4,6 +4,8 @@
 
 Accepted — 2026-09-05 ([issue 1951](https://github.com/mfittko/dev-loops/issues/1951))
 
+Amended by [ADR 3785](./3785-pr-checklists-from-the-issue-matrix.md): `pr create` and `edit-pr --sync-checklists` now write the projection that this record defines. The matrix-on-the-issue decision stays in force.
+
 ## Context
 
 Issue #1877 established "matrix on the issue, checklist on the PR" but shipped a refinement floor that required a refined tracker-backed issue body to carry THREE overlapping artifacts: an Acceptance criteria checklist, a Definition of done checklist, and an explicit Non-goals section. `detectIssueRefinementArtifact` enforced the presence of the two checklists (findings `missing_ac_checklist` / `missing_dod_checklist`). The AC→DoD mapping table itself was treated as prose and never parsed. The result was a visually repetitive refined issue (an AC checklist, a DoD checklist, AND a mapping table) that blurred the authority boundary the slogan intended: the issue should own the authoritative semantic AC→DoD mapping, and the PR should own the interactive execution checklist.

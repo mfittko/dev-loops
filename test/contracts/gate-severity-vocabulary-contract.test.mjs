@@ -17,20 +17,20 @@ import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refine
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
-test("agents/review.agent.md's findings-artifact severity enum has the same value SET as SEVERITY_ORDER", async () => {
+test("agents/templates/review.md's findings-artifact severity enum has the same value SET as SEVERITY_ORDER", async () => {
   // Set equality, not exact order: SEVERITY_ORDER's order is an internal
   // urgency ranking (drives sort/upgrade-priority logic), while the doc's
   // enum is grouped for human readability (defects, then non-defects) — the
   // two orders are legitimately independent. What must never drift is which
   // values exist at all (a renamed/added/removed severity).
-  const text = await readFile(`${repoRoot}agents/review.agent.md`, "utf8");
+  const text = await readFile(`${repoRoot}agents/templates/review.md`, "utf8");
   const match = text.match(/"severity":\s*((?:"[a-z]+"(?:\s*\|\s*)?)+)/);
-  assert.ok(match, "expected agents/review.agent.md to declare a \"severity\": \"a\" | \"b\" | ... enum line");
+  assert.ok(match, "expected agents/templates/review.md to declare a \"severity\": \"a\" | \"b\" | ... enum line");
   const declared = [...match[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
     [...declared].sort(),
     [...SEVERITY_ORDER].sort(),
-    "agents/review.agent.md's findings-artifact severity enum has drifted from SEVERITY_ORDER — update the agent source (never .claude/agents/review.md, which is generated)",
+    "agents/templates/review.md's findings-artifact severity enum has drifted from SEVERITY_ORDER — update the template source",
   );
 });
 

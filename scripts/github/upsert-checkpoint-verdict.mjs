@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
@@ -6,7 +7,7 @@ import { guardCommentBodyNoIssuePrIds, neutralizeBareIssuePrIds } from "@dev-loo
 import { parseGateReviewCommentMarkerBody } from "@dev-loops/core/github/copilot-helpers";
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { GATE_FULL_LABEL, loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateAngleContract, resolveGateConfig, resolveLightMode, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
-import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
+import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, QUESTION_DEFER_REASON, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
 import { composeBodyOnlyConvergedDraftGate, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
@@ -36,7 +37,9 @@ import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
 import { escapeProse, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { VALID_DISPOSITIONS } from "./write-gate-findings-log.mjs";
+import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import {
+  assertHumanReviewVocabulary,
   buildCommentableLineSet,
   buildNonLocatableFindingMarker,
   buildReviewHeaderMarker,
@@ -50,6 +53,9 @@ import {
   findOwnSubmittedReview,
   fingerprintFinding,
   filterTrustedRoundInputs,
+  humanLeadLabel,
+  humanSentence,
+  HUMAN_REVIEW_BOUNDARY,
   isBelowInlineFloor,
   isDeferredGateThread,
   isVisibleFinding,
@@ -60,19 +66,25 @@ import {
   renderVerdictDetailsBlock,
   renderInlineCommentBody,
   resolveGateRound,
+  REVIEW_DETAILS_CLOSE,
+  REVIEW_DETAILS_OPEN,
+  SEVERITY_EMOJI,
+  stripHumanLead,
   submitPendingReview,
+  unwrapReviewDetails,
   updateGateReview,
 } from "./_gate-finding-surface.mjs";
 import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
 import { closeGateFindings } from "./close-gate-findings.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
-import { mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
+import { PROBLEM_CAP, firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
-import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { buildValidationResultsPath, capStopFacts, countCapRounds, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readReviewedBodySha256, refusesPastScopedRound } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -209,11 +221,8 @@ function resolveReviewSubmitEvent(mode) {
 // Mirrors check-size-budget.mjs's computeSizeBudget outcome enum exactly —
 // this file never recomputes the outcome, only validates/renders it.
 const SIZE_BUDGET_OUTCOMES = new Set(["pass", "escalate", "block"]);
-// Shared validate+derive for computeSizeBudget's output shape
-// (`{ outcome, t1SliceLoc, waiver: { t1Valid, defaultValid, approvedBy } }`) —
-// the ONE code path both the explicit --size-budget-json override and the
-// pre_approval_gate auto-derive path (evaluatePrSizeBudget) run
-// through, so neither can drift from the other's fail-closed checks.
+// Validate+derive for computeSizeBudget's output shape (`{ outcome, t1SliceLoc }`)
+// on the pre_approval_gate auto-derive path (evaluatePrSizeBudget).
 // `sourceLabel` names the origin in every thrown message.
 function applySizeBudgetFields(options, sizeBudget, sourceLabel) {
   if (!SIZE_BUDGET_OUTCOMES.has(sizeBudget?.outcome)) {
@@ -229,30 +238,16 @@ function applySizeBudgetFields(options, sizeBudget, sourceLabel) {
   if (typeof t1SliceLoc !== "number" || !Number.isFinite(t1SliceLoc) || t1SliceLoc < 0) {
     throw parseError(`${sourceLabel} must carry a finite, non-negative numeric .t1SliceLoc`);
   }
-  // Same fail-closed treatment for the waiver fields this CLI derives: a
-  // partially-readable/malformed .waiver must abort rather than fold into
-  // a benign `sizeWaiverGranted: false` ("no waiver"). check-size-budget.mjs
-  // always emits a `.waiver` object with boolean `.t1Valid`/`.defaultValid`
-  // (see computeSizeBudget), so a genuine producer's output always passes
-  // this check; only a truncated/hand-edited/malformed JSON trips it.
-  const waiver = sizeBudget.waiver;
-  if (waiver === null || typeof waiver !== "object" || typeof waiver.t1Valid !== "boolean" || typeof waiver.defaultValid !== "boolean") {
-    throw parseError(`${sourceLabel} must carry a .waiver object with boolean .t1Valid and .defaultValid`);
-  }
   options.sizeOutcome = sizeBudget.outcome;
   options.sizeTouchesT1 = t1SliceLoc > 0;
-  const waiverGranted = waiver.t1Valid === true || waiver.defaultValid === true;
-  options.sizeWaiverGranted = waiverGranted;
-  options.sizeWaiverApprovedBy = waiverGranted && typeof waiver.approvedBy === "string" && waiver.approvedBy.trim().length > 0
-    ? waiver.approvedBy.trim()
-    : null;
 }
 const DEFAULT_EXECUTION_MODE = "inline_single_agent";
 const MAX_GATE_COMMENT_TEXT_LENGTH = 2000;
 const MAX_GATE_COMMENT_EXCERPT_LENGTH = 120;
-const REMOVED_FLAGS = new Set([
-  "--force",
-  "--force-reason",
+const REMOVED_FLAGS = new Map([
+  ["--force", "Force bypass requires separate operator authorization. Omit the flag."],
+  ["--force-reason", "Force bypass requires separate operator authorization. Omit the flag."],
+  ["--size-budget-json", "The poster derives the size evidence from the PR diff. Omit the flag."],
 ]);
 // GATE-EXEC-BASE-REFRESH proof that only the base moved: every same-head pre_approval_gate round's write-gate-context refuses at a stale base, so a base_current context for this gate and head proves the head held the base when that context was written.
 // Only the reviewed worktree (the first checkout) counts: a context in another checkout belongs to an earlier same-head round (as in readReviewedBodySha256).
@@ -407,7 +402,15 @@ Optional:
                                             write-gate-findings-log.mjs ledger
                                             ({ repo, pr, gate, headSha, verdict,
                                             findings[], executionMode?,
-                                            verifiedItems? }). A clean
+                                            verifiedItems? }): the durable
+                                            findings log under the main checkout's
+                                            tmp/gate-findings/<owner-name>/pr-<N>/
+                                            <gate>-<headSha>.json. The consolidate-
+                                            fanin or judge-pass --ledger-out file
+                                            is NOT accepted (it has no repo, pr,
+                                            gate or headSha). The judge verdict
+                                            reaches this poster only through that
+                                            log. A clean
                                             draft_gate or pre_approval_gate post
                                             that stands then runs the
                                             close-gate-findings.mjs passes with
@@ -511,23 +514,47 @@ Optional:
                                             token for --submit
                                             approve|request-changes|discard
                                             (#1888/#1912). It is also required
-                                            with --human-opener-file.
+                                            with --human-opener-file on comment|approve.
+                                            Alone it only PREVIEWS (ADR 3905), with
+                                            every --submit mode: the call writes
+                                            nothing and returns action "preview"
+                                            with previewBody and
+                                            previewSha256 (the sha256 of
+                                            the submit mode, a newline and
+                                            previewBody); rerun with
+                                            --confirmed-preview <previewSha256>
+                                            to submit that mode and body.
                                             Pass it ONLY from the review skill's
                                             interactive multiple-choice submit
                                             step after a human made the choice;
                                             it is not a headless bypass and is
                                             refused together with --auto.
+  --confirmed-preview <sha256>             SCOPED TO --gate review ONLY. The
+                                            previewSha256, the sha256 of the submit
+                                            mode, a newline and previewBody.
+                                            Needs --interactive-confirm, refused
+                                            with --auto. The submit mode and body are
+                                            recomputed and submitted only when
+                                            that sha256 matches; a
+                                            mismatch is refused before any write.
   --human-opener-file <path>               SCOPED TO --gate review ONLY. Human-style
-                                            review: submit the own same-head pending
-                                            draft in place with the file's content as
-                                            the visible opener and the draft body in a
-                                            collapsed details block. Requires
-                                            --interactive-confirm and --submit
-                                            comment|approve; refused with --auto, an
+                                            review: the file's content is the visible
+                                            opener and the draft body sits in a
+                                            collapsed details block. With --submit
+                                            pending it rewrites the own same-head
+                                            pending draft in place (no
+                                            --interactive-confirm); with comment|approve
+                                            it submits that draft (requires
+                                            --interactive-confirm; approve rewrites the
+                                            block's Next action line). Refused with --auto, an
                                             opener with an unclosed code fence, an
                                             HTML comment, declaration, processing
                                             instruction (<?) or block tag, or a
                                             gate, head SHA or verdict field line.
+  --require-pending                        SCOPED TO --gate review ONLY. Refuse before
+                                            any mutation unless an own same-head
+                                            pending review draft exists. The printed
+                                            submitCommand carries it.
   --new-round                              SCOPED TO --gate review ONLY. Bypass
                                             the same-head submitted-review dedup
                                             and force a FRESH review round even
@@ -586,31 +613,23 @@ Optional:
                                             body-filed finding text (the
                                             no-ids-in-comments guard refuses any
                                             other bare #<digits>).
-  --size-budget-json <path>                 EXPLICIT OVERRIDE: path to
-                                            check-size-budget.mjs's (or
-                                            evaluatePrSizeBudget's) JSON
-                                            output — used verbatim, never
-                                            recomputed here. Records the PR's
-                                            size-budget outcome, whether any T1 file
-                                            is in the diff (t1SliceLoc > 0), and
-                                            waiver state on the posted verdict
-                                            (**Size-budget outcome/T1 slice/waiver**
-                                            lines). For --gate pre_approval_gate,
-                                            omitting this flag no longer omits
-                                            those lines: the size budget is
-                                            auto-derived in-process via the same
-                                            evaluatePrSizeBudget against the PR's
-                                            base ref. --gate draft_gate/review never
-                                            auto-derive and still render no size
-                                            evidence when the flag is omitted, which
-                                            the size-budget merge gate
+  (size evidence)                           For --gate pre_approval_gate the poster
+                                            derives the PR's size budget in-process
+                                            via evaluatePrSizeBudget against the
+                                            PR's base ref and records the outcome
+                                            and whether any T1 file is in the diff
+                                            (t1SliceLoc > 0) as the
+                                            **Size-budget outcome/T1 slice** lines.
+                                            --size-budget-json is removed. When the
+                                            diff cannot be read, the poster refuses
+                                            before publishing; run
+                                            \`git fetch origin <baseRefName>\` and
+                                            post again. When the PR base ref cannot
+                                            be read, post again. --gate draft_gate/review
+                                            render no size evidence, which the
+                                            size-budget merge gate
                                             (@dev-loops/core/loop/size-budget-merge-gate)
                                             fails closed on, never as a silent pass.
-                                            A pre_approval_gate call whose base ref
-                                            cannot be resolved fails closed with an
-                                            actionable error rather than posting
-                                            null size evidence; pass this flag
-                                            explicitly to bypass auto-derive.
   --judge-spec-source <issue|pr_body|pr_scope|none|unavailable>
                                             SCOPED TO --gate review ONLY. Records which spec the
                                             judge used (or why it did not run) as one
@@ -621,8 +640,10 @@ Optional:
   --judge-unavailable-reason <spec_cannot_decide|judge_failed>
                                             Required with --judge-spec-source unavailable and
                                             refused with every other source.
-  --spec-authority <path>                   JSON { specDigest, headSha, contentDigest,
-                                            checkedCriteria } (issue 2008 / ADR 0061 AC1).
+  --spec-authority <path>                   The spec-context.mjs --identity-out file:
+                                            JSON { specDigest, headSha, contentDigest,
+                                            checkedCriteria } (ADR 0061). The judge's
+                                            spec-authority-verdict.json is NOT accepted.
                                             When supplied, stamps the RETURNED result
                                             (the durable verdict record this call reports;
                                             this script posts no file) with the pinned
@@ -663,6 +684,16 @@ Output (stdout, JSON):
   mode (\`pending\` when left as an author-only draft, otherwise the submitted
   event's mode) — \`pending\` means \`commentUrl\` is invisible to other
   reviewers until a human submits it.
+  \`submitCommand\` and \`openerPath\` (present only for \`gate: "review"\` with
+  \`submit: "pending"\` when the result leaves a pending draft: action \`created\`, or
+  \`noop\` over an own same-head pending draft): \`submitCommand\` is the
+  ready-to-run Phase 4 re-run (--submit comment; swap \`comment\` for \`approve\`
+  to approve). For a human PR author it ends with --human-opener-file
+  <openerPath> --interactive-confirm. For a mechanical mode, drop
+  --human-opener-file <openerPath>; approve, request-changes and discard also
+  need --interactive-confirm (add it to the bot command), and only comment
+  drops it. \`openerPath\` is where the coordinator writes the opener, and it is
+  absent for a bot author. \`commentUrl\` is the pending draft's URL.
 A \`warning\` field is included when a gate comment for the same gate already
 exists on a different head SHA (the old comment is stale for the current head).
 Error output (stderr, JSON):
@@ -675,10 +706,8 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const parseError = buildParseError(USAGE);
-function rejectRemovedFlag(token) {
-  throw parseError(
-    `${token} has been removed. Force bypass requires separate operator authorization. Omit the flag.`,
-  );
+function rejectRemovedFlag(token, recovery) {
+  throw parseError(`${token} has been removed. ${recovery}`);
 }
 const normalizeGateName = normalizeGateShared;
 const normalizeVerdict = normalizeVerdictShared;
@@ -853,10 +882,67 @@ function assertHumanOpenerFlags(options, submit, makeError) {
   const interactiveRecovery = "run the interactive submit choice (--interactive-confirm with --submit comment or approve, never --auto)";
   const refuse = (reason, recovery) => Object.assign(makeError(`--human-opener-file refused: ${reason} Recovery: ${recovery}.`), { recovery });
   if (options.gate !== "review") throw refuse("it is scoped to --gate review.", "pass --gate review");
-  if (options.auto) throw refuse("it is refused with --auto.", interactiveRecovery);
-  if (options.interactiveConfirm !== true) throw refuse("it requires --interactive-confirm.", interactiveRecovery);
-  if (submit == null) throw refuse("it requires --submit comment or --submit approve.", interactiveRecovery);
-  if (submit !== "comment" && submit !== "approve") throw refuse(`--submit ${submit} is not supported (only comment or approve).`, interactiveRecovery);
+  if (options.auto) throw refuse("it is refused with --auto.", submit === "pending" ? "drop --auto (a pending opener post needs no --interactive-confirm)" : interactiveRecovery);
+  // A pending draft is author-only and sends no review event, so the pending opener needs no confirm token (ADR 3905).
+  if (submit !== "pending" && options.interactiveConfirm !== true) throw refuse("it requires --interactive-confirm.", interactiveRecovery);
+  if (submit == null) throw refuse("it requires --submit pending, comment or approve.", interactiveRecovery);
+  if (submit !== "pending" && submit !== "comment" && submit !== "approve") throw refuse(`--submit ${submit} is not supported (only pending, comment or approve).`, interactiveRecovery);
+}
+// Human-style body (ADR 0335, ADR 3905): the opener, then the mechanical body in a collapsed block.
+// A body that already carries the wrapper is unwrapped first, so a pending re-run and the later submit never nest the block.
+// On approve the block's Next action line says the PR is approved; the line stays because parseGateReviewCommentBody requires it.
+// A human-mode body (ADR 3911) already holds its visible part and its one collapsed block, so it is kept from the boundary line on and only the opener is replaced.
+function wrapHumanReviewBody(opener, body, { approve = false } = {}) {
+  const boundary = body.indexOf(HUMAN_REVIEW_BOUNDARY);
+  let inner = boundary >= 0 ? body.slice(boundary).trimEnd() : unwrapReviewDetails(body);
+  const at = inner.lastIndexOf("**Next action:**");
+  if (approve && at >= 0) {
+    const eol = inner.indexOf("\n", at);
+    inner = `${inner.slice(0, at)}**Next action:** none; the reviewer approved this PR.${eol < 0 ? "" : inner.slice(eol)}`;
+  }
+  return boundary >= 0 ? `${opener}\n\n${inner}\n` : `${opener}\n\n${REVIEW_DETAILS_OPEN}${inner}${REVIEW_DETAILS_CLOSE}\n`;
+}
+// The visible part of a human-mode review body (ADR 3911): the boundary line, then "A few more things" (every finding without an inline comment that the judge disposed act or left unjudged) and "Later, not for this PR" (judge defer).
+// A judge-rejected finding renders nothing here; it stays in the collapsed block.
+function renderHumanReviewPart(findings, { repo, headSha }) {
+  const item = (finding) => {
+    const severity = normalizeSeverity(finding?.severity);
+    const text = stripHumanLead(finding?.summary ?? "").replace(/\s+/g, " ").trim();
+    // A question keeps its whole summary so the reader sees the question itself.
+    const sentence = text && severity === "question" ? humanSentence(text, PROBLEM_CAP) : escapeProse(firstSentence(text));
+    const location = renderBodyOnlyFindingLocation({ file: resolveFindingFile(finding), line: finding?.line }, { repo, headSha });
+    return `- ${humanLeadLabel(severity) ?? "**note:**"} ${sentence || "no summary recorded"}${location}`;
+  };
+  const list = (title, members) => (members.length === 0 ? [] : ["", `**${title}**`, "", ...members.map(item)]);
+  // A question the judge moved from act to defer is about this PR, so it stays with the actionable items.
+  const movedQuestion = (f) => f?.judgeDisposition === "defer" && f.judgeReason === QUESTION_DEFER_REASON && normalizeSeverity(f.severity) === "question";
+  return [
+    HUMAN_REVIEW_BOUNDARY,
+    ...list("A few more things", findings.filter((f) => !f?.judgeDisposition || f.judgeDisposition === "act" || movedQuestion(f))),
+    ...list("Later, not for this PR", findings.filter((f) => f?.judgeDisposition === "defer" && !movedQuestion(f))),
+  ].join("\n");
+}
+// ADR 3905: --interactive-confirm alone previews. The call writes nothing and returns the body it would submit with its sha256.
+// The same call plus --confirmed-preview <sha256> submits only when the recomputed submit mode and body still hash to that value,
+// so a discard or request-changes preview hash never confirms an approve over the same draft body.
+function previewOrConfirm(options, submitMode, body, baseResult) {
+  const previewSha256 = createHash("sha256").update(`${submitMode}\n${body ?? ""}`).digest("hex");
+  if (options.confirmedPreview === undefined) return { ...baseResult, action: "preview", previewBody: body ?? "", previewSha256 };
+  if (options.confirmedPreview !== previewSha256) {
+    const recovery = "rerun without --confirmed-preview to print the current body and its previewSha256, then confirm that hash";
+    throw Object.assign(new Error(`--confirmed-preview refused: the hash does not match the body that would be submitted now. Recovery: ${recovery}.`), { recovery });
+  }
+  return null;
+}
+// --confirmed-preview carries the hash of a previewed body, so it only means something next to --interactive-confirm.
+function assertConfirmedPreviewFlags(options, makeError) {
+  if (options.confirmedPreview === undefined) return;
+  const recovery = "run the interactive submit choice without --confirmed-preview first (--interactive-confirm, never --auto), then rerun with the printed previewSha256";
+  const refuse = (reason, fix = recovery) => Object.assign(makeError(`--confirmed-preview refused: ${reason} Recovery: ${fix}.`), { recovery: fix });
+  if (options.gate !== "review") throw refuse("it is scoped to --gate review.", "drop --confirmed-preview, which only the review gate's --interactive-confirm preview prints");
+  if (options.auto) throw refuse("it is refused with --auto.");
+  if (options.interactiveConfirm !== true) throw refuse("it requires --interactive-confirm.");
+  if (!/^[0-9a-f]{64}$/u.test(options.confirmedPreview)) throw refuse("the value must be the 64-character sha256 that the preview printed.");
 }
 
 export function parseUpsertCheckpointVerdictCliArgs(argv) {
@@ -881,12 +967,13 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       "inline-reason": { type: "string" },
       "allowed-refs": { type: "string" },
       lightweight: { type: "boolean" },
-      "size-budget-json": { type: "string" },
       submit: { type: "string" },
       "new-round": { type: "boolean" },
       auto: { type: "boolean" },
       "interactive-confirm": { type: "boolean" },
       "human-opener-file": { type: "string" },
+      "confirmed-preview": { type: "string" },
+      "require-pending": { type: "boolean" },
       "spec-authority": { type: "string" },
       "judge-spec-source": { type: "string" },
       "judge-unavailable-reason": { type: "string" },
@@ -916,12 +1003,12 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     inlineReason: undefined,
     allowedRefs: [],
     lightweight: false,
-    sizeBudgetJson: undefined,
     submit: undefined,
     newRound: false,
     auto: false,
     interactiveConfirm: false,
     humanOpenerFile: undefined,
+    requirePending: false,
     specAuthority: undefined,
     judgeSpecSource: undefined,
     judgeUnavailableReason: undefined,
@@ -941,7 +1028,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       return options;
     }
     if (REMOVED_FLAGS.has(token.rawName)) {
-      rejectRemovedFlag(token.rawName);
+      rejectRemovedFlag(token.rawName, REMOVED_FLAGS.get(token.rawName));
     }
     if (token.name === "repo") {
       options.repo = requireTokenValue(token, parseError).trim();
@@ -1065,14 +1152,6 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       options.allowedRefs = parseAllowedRefsCsv(requireTokenValue(token, parseError), "--allowed-refs", parseError);
       continue;
     }
-    if (token.name === "size-budget-json") {
-      const rawPath = requireTokenValue(token, parseError).trim();
-      if (rawPath.length === 0) {
-        throw parseError("--size-budget-json must be a non-empty path");
-      }
-      options.sizeBudgetJson = rawPath;
-      continue;
-    }
     if (token.name === "submit") {
       const raw = requireTokenValue(token, parseError).trim().toLowerCase();
       if (!REVIEW_SUBMIT_MODES.has(raw)) {
@@ -1103,8 +1182,16 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       options.humanOpenerFile = requireTokenValue(token, parseError).trim();
       continue;
     }
+    if (token.name === "confirmed-preview") {
+      options.confirmedPreview = requireTokenValue(token, parseError).trim().toLowerCase();
+      continue;
+    }
+    if (token.name === "require-pending") {
+      options.requirePending = true;
+      continue;
+    }
     if (token.name === "spec-authority") {
-      options.specAuthority = requireTokenValue(token, parseError).trim();
+      options.specAuthority =requireTokenValue(token, parseError).trim();
       continue;
     }
     if (token.name === "judge-spec-source") {
@@ -1201,6 +1288,11 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       `--new-round is scoped to --gate review only (it forces a fresh review round past the same-head submitted-review dedup). Pass --gate review explicitly, or omit --new-round.`,
     );
   }
+  if (options.requirePending && options.gate !== "review") {
+    throw parseError(
+      `--require-pending is scoped to --gate review only (it refuses a submit when no own same-head pending review draft exists). Pass --gate review explicitly, or omit --require-pending.`,
+    );
+  }
   // Headless/non-interactive safety: a review run under --auto may
   // only leave the review pending or submit it as a comment. approve/
   // request-changes carry GitHub-native branch-protection effects (satisfying
@@ -1209,6 +1301,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
   // review skill's interactive multiple-choice.
   // Human-style refusals come first so they carry the human-style wording and a `recovery`.
   if (options.humanOpenerFile !== undefined) assertHumanOpenerFlags(options, options.submit, (message) => parseError(message));
+  assertConfirmedPreviewFlags(options, (message) => parseError(message));
   if (options.gate === "review" && options.auto && options.submit !== undefined && !HEADLESS_ALLOWED_REVIEW_SUBMIT_MODES.has(options.submit)) {
     throw parseError(
       `--submit ${options.submit} is not allowed with --auto (headless review runs may only leave a review pending or submit it as a comment); approve/request-changes/discard are reachable only via the interactive submit choice.`,
@@ -1507,18 +1600,6 @@ export function normalizeStructuredFindings(input) {
   }
   return angles.length > 0 ? angles : null;
 }
-// Leading severity emoji marker for a body-only finding line (pivoted
-// to the two-track shape). Row/line ORDER still follows SEVERITY_ORDER's rank
-// (imported above); this legend listing order is independent and fixed:
-// high, medium, low, nit, question. An unknown/empty severity renders no
-// emoji (undefined lookup -> falsy).
-const SEVERITY_EMOJI = Object.freeze({
-  high: "🔴",
-  medium: "🟠",
-  low: "🟡",
-  nit: "⚪",
-  question: "🔵",
-});
 // Normalize a single flat (ledger/consolidator) finding into the same
 // render-ready shape normalizeStructuredFinding produces, but also carrying
 // its own `.angle` — flat findings (ledger-surfaced or flattened out of a
@@ -1791,37 +1872,27 @@ function renderExecutionModeLine(executionMode, inlineReason) {
 // — a caller that never ran the size-budget check keeps the exact body shape
 // it has always had). Each field is its own line, matching the existing
 // one-field-per-line convention, so parseGateReviewCommentFields's per-line
-// label matching (copilot-helpers.mjs) round-trips them. `sizeWaiverApprovedBy`
-// is free text, routed through sanitizeInline so a crafted approver name can
-// never forge a markdown delimiter or a second field label.
+// label matching (copilot-helpers.mjs) round-trips them. The parser still reads
+// a `**Size-budget waiver:**` line on an old verdict; this renderer never writes one.
 //
 // All-or-nothing: `sizeOutcome` alone is not enough. A caller that leaves
-// `sizeTouchesT1`/`sizeWaiverGranted` missing or ill-typed gets NOTHING
-// rendered — never a coerced "not touched"/"none" line, which would read back
+// `sizeTouchesT1` missing or ill-typed gets NOTHING
+// rendered — never a coerced "not touched" line, which would read back
 // downstream as genuine benign evidence and defeat
 // resolveSizeBudgetHumanApprovalRequired's (size-budget-merge-gate.mjs)
 // fail-closed-on-absent-evidence contract. An omitted section round-trips as
 // absent (null), which that resolver already treats as "human approval
 // required".
-function renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy }) {
+function renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1 }) {
   if (typeof sizeOutcome !== "string" || sizeOutcome.length === 0) {
     return [];
   }
-  if (typeof sizeTouchesT1 !== "boolean" || typeof sizeWaiverGranted !== "boolean") {
+  if (typeof sizeTouchesT1 !== "boolean") {
     return [];
   }
-  if (sizeWaiverApprovedBy !== null && sizeWaiverApprovedBy !== undefined && typeof sizeWaiverApprovedBy !== "string") {
-    return [];
-  }
-  const waiverLine = sizeWaiverGranted === true
-    ? (typeof sizeWaiverApprovedBy === "string" && sizeWaiverApprovedBy.trim().length > 0
-      ? `granted by ${sanitizeInline(sizeWaiverApprovedBy)}`
-      : "granted")
-    : "none";
   return [
     `**Size-budget outcome:** ${sizeOutcome}`,
     `**Size-budget T1 slice:** ${sizeTouchesT1 === true ? "touched" : "not touched"}`,
-    `**Size-budget waiver:** ${waiverLine}`,
   ];
 }
 const JUDGE_SPEC_SOURCES = ["issue", "pr_body", "pr_scope", "none", "unavailable"];
@@ -1865,7 +1936,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // `nonLocatableFindings` also drives an invisible fingerprint+disposition
 // marker per finding, load-bearing for GATE-EXEC-FINDING-THREADS's
 // cross-round suppression/deferral tracking.
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -1891,7 +1962,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     ...(verdict === "blocked" && Array.isArray(blockedBy) && blockedBy.length > 0 ? [`**Blocked by:** ${blockedBy.join(", ")}`] : []),
     ...(judgeSpecSource ? [judgeSpecSource === "unavailable" ? JUDGE_UNAVAILABLE_LINES[judgeUnavailableReason] : JUDGE_SPEC_LINES[judgeSpecSource]] : []),
     ...(judgeSkippedNoFindings && !judgeSpecSource ? ["**Judge:** skipped, the round has no findings to dispose"] : []),
-    ...renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy }),
+    ...renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1 }),
     // Rendered only for a validated body-only converged draft_gate post.
     ...(gate === "draft_gate" && verdict === "clean" && converged ? [`**Converged:** fixer \`${converged.fixerCommit}\` delta \`${converged.deltaDigest}\``] : []),
   );
@@ -1931,6 +2002,11 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   // The clean-angle roster (`**Clean (N):**`) is sourced from `structuredFindings`
   // in BOTH paths — the ledger's own flat findings carry no angle-clean
   // concept of their own.
+  // Human mode folds every rejected finding into the collapsed block, also one that is visible by severity.
+  if (foldRejected && Array.isArray(nonLocatableFindings)) {
+    foldedFindings = [...(foldedFindings ?? []), ...nonLocatableFindings.filter((f) => f?.judgeDisposition === "reject")];
+    nonLocatableFindings = nonLocatableFindings.filter((f) => f?.judgeDisposition !== "reject");
+  }
   const hasFindingSurface = Array.isArray(nonLocatableFindings);
   if (hasFindingSurface) {
     if (Array.isArray(locatableFindings) && locatableFindings.length > 0) {
@@ -2052,8 +2128,6 @@ export function summarizeExistingComment({ strict, marker, headSha }) {
       inlineReason: markerSameHead.inlineReason ?? null,
       sizeOutcome: markerSameHead.sizeOutcome ?? null,
       sizeTouchesT1: markerSameHead.sizeTouchesT1 ?? null,
-      sizeWaiverGranted: markerSameHead.sizeWaiverGranted ?? null,
-      sizeWaiverApprovedBy: markerSameHead.sizeWaiverApprovedBy ?? null,
       contractComplete: markerSameHead.contractComplete === true,
     };
   }
@@ -2070,8 +2144,6 @@ export function summarizeExistingComment({ strict, marker, headSha }) {
       inlineReason: strictSameHead.inlineReason ?? markerSameHead?.inlineReason ?? null,
       sizeOutcome: strictSameHead.sizeOutcome ?? markerSameHead?.sizeOutcome ?? null,
       sizeTouchesT1: strictSameHead.sizeTouchesT1 ?? markerSameHead?.sizeTouchesT1 ?? null,
-      sizeWaiverGranted: strictSameHead.sizeWaiverGranted ?? markerSameHead?.sizeWaiverGranted ?? null,
-      sizeWaiverApprovedBy: strictSameHead.sizeWaiverApprovedBy ?? markerSameHead?.sizeWaiverApprovedBy ?? null,
       contractComplete: true,
     };
   }
@@ -2088,8 +2160,6 @@ export function summarizeExistingComment({ strict, marker, headSha }) {
       inlineReason: markerSameHead.inlineReason ?? null,
       sizeOutcome: markerSameHead.sizeOutcome ?? null,
       sizeTouchesT1: markerSameHead.sizeTouchesT1 ?? null,
-      sizeWaiverGranted: markerSameHead.sizeWaiverGranted ?? null,
-      sizeWaiverApprovedBy: markerSameHead.sizeWaiverApprovedBy ?? null,
       contractComplete: markerSameHead.contractComplete === true,
     };
   }
@@ -2432,7 +2502,7 @@ async function loadMatchingFindingsLedger(options, headSha) {
 }
 export const MERGED_THREAD_BODY_MAX = 4000;
 // ADR 0247: once per verdict write, ledger or not. Returns the reads so the ledger path reuses them; a read or post failure only warns.
-async function postSkipNoteForRound({ options, headSha, hasLedger }, gh) {
+async function postSkipNoteForRound({ options, headSha, hasLedger, post = true }, gh) {
   let read = null;
   let skipped = [];
   try {
@@ -2444,18 +2514,21 @@ async function postSkipNoteForRound({ options, headSha, hasLedger }, gh) {
     // fall past the default 200-char listing excerpt, so widen the excerpt.
     const fetched = await fetchAllReviewThreadsWithSkips({ repo: options.repo, pr: options.pr }, { ...gh, bodyMax: MERGED_THREAD_BODY_MAX });
     skipped = fetched.skipped.filter((entry) => !entry.isResolved);
-    read = { login, reviews, issueComments, threads: fetched.threads };
+    read = { login, reviews, issueComments, threads: fetched.threads, skipped };
   } catch (error) {
     // Ledger rounds need these reads, so their failure stays fatal as before; otherwise the note is best-effort.
     if (hasLedger) throw error;
     return null;
   }
+  if (post) await postSkipNoteFromRead({ options, headSha, read }, gh);
+  return read;
+}
+async function postSkipNoteFromRead({ options, headSha, read }, gh) {
   try {
-    await postUntrustedSkipNote({ repo: options.repo, pr: options.pr, headSha, skipped, issueComments: read.issueComments, login: read.login }, gh);
+    await postUntrustedSkipNote({ repo: options.repo, pr: options.pr, headSha, skipped: read.skipped, issueComments: read.issueComments, login: read.login }, gh);
   } catch (error) {
     process.stderr.write(`warning: could not post the untrusted-comments note: ${error.message}\n`);
   }
-  return read;
 }
 async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, preloadedLedger, inlineSeverityFloor, blockingSeverities = [], roundRead }, gh) {
   // The withheld-tier coverage check above already loaded and validated this
@@ -2728,10 +2801,10 @@ export function composeCheckpointVerdict({ reviewVerdict, blockers = [] }) {
 
 // GATE-COMMENT-BLOCKED-BY: the causes of a composed `blocked` verdict. The blockers prove unticked boxes, `sizeOutcome` and `ciStatus` prove the size-budget and
 // CI causes, and a blocked round with any other blocker or an open act item names `findings`. A blocked round with no other cause names `findings` as well.
-export function composeBlockedBy({ verdict, blockers = [], hasActItems = false, sizeOutcome = null, sizeWaiverGranted = false, ciStatus = null }) {
+export function composeBlockedBy({ verdict, blockers = [], hasActItems = false, sizeOutcome = null, ciStatus = null }) {
   if (verdict !== "blocked") return [];
   const unticked = blockers.some((b) => PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind));
-  const size = ["escalate", "block"].includes(sizeOutcome) && sizeWaiverGranted !== true;
+  const size = ["escalate", "block"].includes(sizeOutcome);
   const ci = ["failure", "pending"].includes(ciStatus);
   const findings = hasActItems || blockers.some((b) => !PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind)) || !(unticked || size || ci);
   return [...(findings ? ["findings"] : []), ...(unticked ? ["unticked_checkboxes"] : []), ...(size ? ["size_budget"] : []), ...(ci ? ["ci"] : [])];
@@ -3012,7 +3085,14 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // fail-closed guard is re-enforced here structurally — never trust
   // the caller's self-identification.
   const reviewSubmitMode = isReviewGate ? (options.submit ?? DEFAULT_REVIEW_SUBMIT_MODE) : undefined;
+  // The PR author read of a pending review run: made at most once, on first use. The inline layout and the submit command both follow it; a failed read takes the human-style default.
+  let humanAuthorRead;
+  const readHumanAuthor = () => humanAuthorRead ??= runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "author"], { env, ghCommand, runChild })
+    .then(({ author }) => author?.is_bot !== true, () => true);
+  // The angle names of the review operation: the vocabulary guard refuses one that stands as a label in human-mode text.
+  const reviewAngleNames = () => resolveOperationAnglePool(config, "review");
   // Human-style review: fail closed before any GitHub call, each refusal naming its recovery.
+  assertConfirmedPreviewFlags(options, (message) => new Error(message));
   let humanOpener;
   if (options.humanOpenerFile !== undefined) {
     const refuse = (reason, recovery) => Object.assign(new Error(`--human-opener-file refused: ${reason} Recovery: ${recovery}.`), { recovery });
@@ -3042,6 +3122,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       } else if (run[0] === openFence[0] && run.length >= openFence.length && info.trim() === "") openFence = null;
     }
     if (openFence !== null) throw refuse("the opener holds an unclosed code fence that would swallow the wrapper.", editRecovery);
+    assertHumanReviewVocabulary(humanOpener, { angleNames: reviewAngleNames(), source: "opener" });
   }
   if (isReviewGate && reviewSubmitMode !== undefined && !HEADLESS_ALLOWED_REVIEW_SUBMIT_MODES.has(reviewSubmitMode)) {
     if (options.auto) {
@@ -3418,9 +3499,19 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // withheld-tier coverage check and resolveFindingSurface so the file is
   // read once.
   let unjudgedLedgerFindings = [];
+  // ADR 3905: on the review gate the gate's own tooling findings (angle gate-evidence) go to the operator only, so they reach no review surface, digest or act count.
+  let operatorOnly = [];
   if (options.findingsLedger) {
     preloadedFindingsLedger ??= await loadMatchingFindingsLedger(options, canonicalHeadSha);
     assertJudgeSpecSourceMatchesLedger(options, preloadedFindingsLedger.findings ?? []);
+    if (isReviewGate) {
+      operatorOnly = (preloadedFindingsLedger.findings ?? []).filter((f) => f?.angle === "gate-evidence");
+      if (operatorOnly.length > 0) {
+        const kept = preloadedFindingsLedger.findings.filter((f) => !operatorOnly.includes(f));
+        // A round whose only findings were tooling findings has nothing left to fix, so its verdict is clean, not findings_present over an empty list.
+        preloadedFindingsLedger = { ...preloadedFindingsLedger, findings: kept, ...(kept.length === 0 && preloadedFindingsLedger.overallVerdict === "findings_present" ? { overallVerdict: "clean" } : {}) };
+      }
+    }
     // A fan-out draft or pre-approval round ran a judge, so the act list must come from judge-enriched data:
     // a ledger finding without a disposition is pre-judge, and only an enriched --findings-json can stand in.
     // The angle checks, tick and recorded marker all key on options.executionMode, so a ledger-declared
@@ -3539,16 +3630,52 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     // Accept either a bare array of per-angle entries or an object wrapping it
     // under `angles` / `findings` (defensive against caller shape drift).
-    const candidate = Array.isArray(parsed)
+    let candidate = Array.isArray(parsed)
       ? parsed
       : (Array.isArray(parsed?.angles) ? parsed.angles : (Array.isArray(parsed?.findings) ? parsed.findings : null));
+    // ADR 3905: the review gate leaves the gate's own tooling findings (angle gate-evidence) out of the posted digest, list and act count; the operator gets them.
+    let toolingDropped = false;
+    const droppedTooling = [];
+    if (isReviewGate && Array.isArray(candidate)) {
+      const isTooling = (e) => e?.angle === "gate-evidence";
+      for (const e of candidate.filter(isTooling)) {
+        for (const f of looksLikePerAngleEntry(e) ? e.findings.map((x) => ({ angle: e.angle, ...x })) : [e]) {
+          droppedTooling.push(f);
+          if (!operatorOnly.some((o) => fingerprintFinding(o) === fingerprintFinding(f))) operatorOnly.push(f);
+        }
+        toolingDropped = true;
+      }
+      candidate = candidate.filter((e) => !isTooling(e));
+      // The supplied severity totals counted the dropped findings too; take them out so the digest matches what stays.
+      if (options.findingsSeverityCounts) {
+        const counts = { ...options.findingsSeverityCounts };
+        for (const f of droppedTooling) {
+          const sev = normalizeSeverity(f?.severity);
+          if (counts[sev] > 0) counts[sev] -= 1;
+        }
+        options.findingsSeverityCounts = counts;
+      }
+    }
     rawFindingsInput = candidate;
     try {
       structuredFindings = normalizeStructuredFindings(candidate);
     } catch (err) {
       throw new Error(`--findings-json "${options.findingsJson}": ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (!structuredFindings) {
+    // Only tooling findings were given: nothing is left to render, so the free-text summary stands.
+    if (!structuredFindings && toolingDropped && candidate.length === 0) {
+      // A supplied summary or --findings-file may carry the dropped tooling text, so neither survives.
+      options.findingsSummary = "0 findings.";
+      options.findingsFile = undefined;
+      // Same rule as the ledger path: a findings_present round with nothing left after the gate-evidence filter posts as clean, from a ledger or from --findings-json.
+      if (!options.findingsLedger && options.verdict === "findings_present") options.verdict = "clean";
+    }
+    else if (structuredFindings && toolingDropped && !options.findingsLedger && options.verdict === "findings_present"
+      && structuredFindings.every((a) => a.findings.length === 0 && !(Array.isArray(a.unparseable) && a.unparseable.length > 0))) {
+      // Only clean angle sections remain (the roster stays): nothing is left to read, so a no-ledger findings_present posts as clean. A blocked verdict is untouched.
+      options.verdict = "clean";
+    }
+    else if (!structuredFindings) {
       throw new Error(`--findings-json "${options.findingsJson}" did not contain any renderable findings (expected a non-empty per-angle array of { angle, findings } entries, or a flat per-finding array of { severity, summary, angle? } entries)`);
     }
     // ADR 0089: the structured findings carry the judge act list, with or without a ledger; over a ledger they also cover its unjudged findings.
@@ -3557,6 +3684,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       severity: f?.severity,
       summary: (typeof f?.summary === "string" && f.summary.trim()) || "(unparseable)",
       judgeDisposition: typeof f?.judgeDisposition === "string" ? f.judgeDisposition.trim() : f?.judgeDisposition,
+      ...(typeof f?.judgeRationale === "string" && f.judgeRationale.trim() ? { judgeRationale: f.judgeRationale } : {}),
       ...(f?.remedyKind ? { remedyKind: f.remedyKind } : {}),
       // Criterion references survive so the tick exclusion (namedCriteria) sees a reference supplied only in --findings-json.
       ...(typeof f?.defectKey === "string" ? { defectKey: f.defectKey } : {}),
@@ -3583,6 +3711,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       const judged = flatFindings.find((f) => f.judgeDisposition === "act" && same(f)) ?? flatFindings.find(same);
       if (judged) {
         lf.judgeDisposition = judged.judgeDisposition;
+        // The reject close quotes the judge rationale (ADR 0055), so it travels with the disposition.
+        if (!lf.judgeRationale && judged.judgeRationale) lf.judgeRationale = judged.judgeRationale;
         if (lf.followUpIssueNumber == null && judged.followUpIssueNumber) lf.followUpIssueNumber = judged.followUpIssueNumber;
         // Label only when every same-fingerprint act match has the same remedyKind (evidence_only or pr_body), so array order cannot hide a file-change sibling.
         const sameMatches = flatFindings.filter((f) => f.judgeDisposition === judged.judgeDisposition && same(f));
@@ -3687,7 +3817,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     // else: a matching explicit --verdict is accepted unchanged.
     if (composedVerdict !== ledgerVerdict) {
       // The size fields resolve later in this call, so `recomposeBlockedBy` runs the same composition again once they are set (AC8).
-      const recomposeBlockedBy = () => composeBlockedBy({ verdict: composedVerdict, blockers: gateBlockers, hasActItems: guardedRoundActs.length > 0, sizeOutcome: options.sizeOutcome, sizeWaiverGranted: options.sizeWaiverGranted, ciStatus: coordinationContext?.snapshot?.ciStatus });
+      const recomposeBlockedBy = () => composeBlockedBy({ verdict: composedVerdict, blockers: gateBlockers, hasActItems: guardedRoundActs.length > 0, sizeOutcome: options.sizeOutcome, ciStatus: coordinationContext?.snapshot?.ciStatus });
       checkpointComposition = { reviewVerdict: ledgerVerdict, blockers: gateBlockers, blockedBy: recomposeBlockedBy(), recomposeBlockedBy };
     }
   } else if (options.verdict === undefined) {
@@ -3900,37 +4030,19 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       ),
     );
   }
-  // Size-budget fields (phase 3 of the fail-closed PR size budget). Two
-  // sources, both validated/derived through the ONE applySizeBudgetFields
-  // helper above:
-  //  1. --size-budget-json (explicit override, AC3 back-compat): reuses
-  //     check-size-budget.mjs's (or evaluatePrSizeBudget's) OWN JSON output
-  //     verbatim — never recomputed here.
-  //  2. pre_approval_gate auto-derive: when the flag is omitted for
-  //     a pre_approval_gate verdict, this calls the SAME evaluatePrSizeBudget
-  //     (scripts/loop/check-size-budget.mjs — the one shared reader
-  //     detect-checkpoint-evidence/write-gate-context/resolve-gate-dispatch
-  //     already call, each via a relative import) in-process, so a
-  //     pre-approval verdict can no longer post with null size evidence and
-  //     hard-block the merge gate downstream
-  //     (the prior fail-open-to-hard-block hole). draft_gate and review
-  //     verdicts never auto-derive — the size merge gate only reads
-  //     pre_approval evidence, so only that gate needs it.
-  if (options.sizeBudgetJson) {
-    let sizeBudgetContent;
-    try {
-      sizeBudgetContent = await readFile(options.sizeBudgetJson, "utf8");
-    } catch (err) {
-      throw new Error(`Cannot read --size-budget-json "${options.sizeBudgetJson}": ${err instanceof Error ? err.message : String(err)}`);
-    }
-    let sizeBudget;
-    try {
-      sizeBudget = parseJsonText(sizeBudgetContent);
-    } catch (err) {
-      throw parseError(`--size-budget-json "${options.sizeBudgetJson}" is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    applySizeBudgetFields(options, sizeBudget, `--size-budget-json "${options.sizeBudgetJson}"`);
-  } else if (options.gate === "pre_approval_gate") {
+  // Size-budget fields: a pre_approval_gate verdict derives them in-process
+  // through the SAME evaluatePrSizeBudget (scripts/loop/check-size-budget.mjs,
+  // the one shared reader detect-checkpoint-evidence/write-gate-context/
+  // resolve-gate-dispatch also call), so it never posts null size evidence
+  // that would hard-block the merge gate downstream. draft_gate and review
+  // verdicts never derive: the size merge gate only reads pre_approval evidence.
+  if (options.gate === "pre_approval_gate") {
+    // The derive cannot read the diff when the base is missing locally: the recovery is a fetch of the base branch, then a re-post.
+    const baseName = coordinationContext?.prData?.baseRefName || "<baseRefName>";
+    const sizeDeriveError = (message, { fetch = false } = {}) => {
+      const recovery = fetch ? `run \`git fetch origin ${baseName}\` and post the verdict again` : "post the verdict again";
+      return Object.assign(parseError(`${message} Recovery: ${recovery}.`), { recovery });
+    };
     let baseRef = null;
     try {
       const prFacts = await readPrViewOnce({ repo: options.repo, pr: options.pr, fields: "baseRefOid,labels" }, prViewMemo, () => runGhJson(
@@ -3941,27 +4053,25 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         ? prFacts.baseRefOid.trim()
         : null;
     } catch (err) {
-      throw parseError(
-        `Cannot auto-derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: the PR's base ref is unresolved ` +
-        `(gh pr view --json baseRefOid failed: ${err instanceof Error ? err.message : String(err)}). ` +
-        `Pass --size-budget-json explicitly with a precomputed check-size-budget.mjs result instead.`,
+      throw sizeDeriveError(
+        `Cannot derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: the PR's base ref is unresolved ` +
+        `(gh pr view --json baseRefOid failed: ${err instanceof Error ? err.message : String(err)}).`,
       );
     }
     if (!baseRef) {
-      throw parseError(
-        `Cannot auto-derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: the PR's base ref is unresolved ` +
-        `(gh pr view returned no baseRefOid). ` +
-        `Pass --size-budget-json explicitly with a precomputed check-size-budget.mjs result instead.`,
+      throw sizeDeriveError(
+        `Cannot derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: the PR's base ref is unresolved ` +
+        `(gh pr view returned no baseRefOid).`,
       );
     }
     let sizeBudget;
     try {
       sizeBudget = await evaluatePrSizeBudget({ base: baseRef, head: canonicalHeadSha, repoRoot });
     } catch (err) {
-      throw parseError(
-        `Cannot auto-derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: computing the diff against base ` +
-        `${baseRef} failed (${err instanceof Error ? err.message : String(err)}). ` +
-        `Pass --size-budget-json explicitly with a precomputed check-size-budget.mjs result instead.`,
+      throw sizeDeriveError(
+        `Cannot derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: computing the diff against base ` +
+        `${baseRef} failed (${err instanceof Error ? err.message : String(err)}).`,
+        { fetch: true },
       );
     }
     applySizeBudgetFields(options, sizeBudget, `auto-derived size budget (evaluatePrSizeBudget, base ${baseRef})`);
@@ -4049,6 +4159,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // it directly off the raw reviews list. Resolved BEFORE resolveFindingSurface
   // so the submit/discard paths skip the round/inline-comment reads a create
   // would need.
+  // The create path below previews the final body and only then clears a stale pending draft (ADR 3905), so no GitHub write precedes the confirm.
+  let stalePending = null;
+  let needsPreview = false;
+  let previewBase = null;
   if (isReviewGate) {
     const ownPending = await findOwnPendingReview({ repo: options.repo, pr: options.pr, headSha: canonicalHeadSha }, gh);
     const baseResult = {
@@ -4062,34 +4176,34 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       submit: reviewSubmitMode,
       executionMode: options.executionMode ?? DEFAULT_EXECUTION_MODE,
       blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
+      ...(operatorOnly.length > 0 ? { operatorOnly } : {}),
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
     };
-    if (humanOpener !== undefined && !ownPending?.sameHead) {
+    if ((humanOpener !== undefined || options.requirePending) && !ownPending?.sameHead) {
       throw Object.assign(
-        new Error("--human-opener-file refused: no own same-head pending review draft exists. Recovery: post --submit pending first, then run the interactive submit choice."),
+        new Error(`${humanOpener !== undefined ? "--human-opener-file" : "--require-pending"} refused: no own same-head pending review draft exists. Recovery: post --submit pending first, then run the interactive submit choice.`),
         { recovery: "post --submit pending first, then run the interactive submit choice" },
       );
     }
+    // The confirm token previews first (ADR 3905): every review call that carries it writes only after the previewed mode-bound hash comes back.
+    previewBase = baseResult;
+    needsPreview = options.interactiveConfirm === true;
     if (reviewSubmitMode === "discard") {
       // Discard deletes the caller's own pending review (any head); with none
       // present it is a no-op (nothing to delete) and must NOT fall through to
       // create one.
       if (ownPending) {
+        const preview = needsPreview ? previewOrConfirm(options, reviewSubmitMode, ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
+        if (preview) return preview;
         await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: ownPending.id }, gh);
       }
       return { ...baseResult, action: ownPending ? "discarded" : "noop", commentId: ownPending ? ownPending.id : null };
     }
     if (ownPending && ownPending.sameHead) {
-      // Leave pending: keep the author-only same-head draft in place (noop).
-      if (reviewSubmitMode === "pending") {
-        return { ...baseResult, action: "noop", commentId: ownPending.id };
-      }
-      // comment | request-changes | approve: submit the existing same-head
-      // pending review via /events with the mapped event, preserving its inline
-      // comments.
+      // comment | request-changes | approve (and the pending opener) act on the existing same-head pending review.
       let wrappedBody;
       if (humanOpener !== undefined) {
-        wrappedBody = `${humanOpener}\n\n<details>\n<summary>dev-loops review details</summary>\n\n${ownPending.body}\n\n</details>\n`;
+        wrappedBody = wrapHumanReviewBody(humanOpener, ownPending.body, { approve: reviewSubmitMode === "approve" });
         try {
           guardCommentBodyNoIssuePrIds(wrappedBody, { ref: "human-style review body", allowedRefs: options.allowedRefs });
         } catch (error) {
@@ -4098,7 +4212,21 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
             : "edit the opener file to remove the issue or PR reference, or repeat the original --allowed-refs";
           throw Object.assign(new Error(`--human-opener-file refused: ${error.message} Recovery: ${recovery}.`), { recovery });
         }
+        // The opener is clean, so a hit here sits in the kept human part of the draft.
+        assertHumanReviewVocabulary(wrappedBody, { angleNames: reviewAngleNames(), source: "draft" });
       }
+      if (reviewSubmitMode === "pending") {
+        // Pending with an opener rewrites the author-only draft body in place; without one the draft stays as it is (noop).
+        const pendingPreview = needsPreview ? previewOrConfirm(options, reviewSubmitMode, wrappedBody ?? ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
+        if (pendingPreview) return pendingPreview;
+        if (wrappedBody === undefined) {
+          return markPendingDraftResult({ ...baseResult, action: "noop", commentId: ownPending.id, ...(ownPending.commentUrl ? { commentUrl: ownPending.commentUrl } : {}) }, await readHumanAuthor());
+        }
+        const updated = await updateGateReview({ repo: options.repo, pr: options.pr, reviewId: ownPending.id, body: wrappedBody, allowedRefs: options.allowedRefs }, gh);
+        return markPendingDraftResult({ ...baseResult, action: "updated", commentId: updated.reviewId ?? ownPending.id, ...((updated.reviewUrl ?? ownPending.commentUrl) ? { commentUrl: updated.reviewUrl ?? ownPending.commentUrl } : {}) }, await readHumanAuthor());
+      }
+      const preview = needsPreview ? previewOrConfirm(options, reviewSubmitMode, wrappedBody ?? ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
+      if (preview) return preview;
       const submitted = await submitPendingReview(
         { repo: options.repo, pr: options.pr, reviewId: ownPending.id, event: resolveReviewSubmitEvent(reviewSubmitMode), body: wrappedBody },
         gh,
@@ -4108,11 +4236,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     if (ownPending) {
       // STALE pending on a DIFFERENT head (or a commit_id-less draft): it is not
       // this round's surface, but GitHub's one-pending-per-PR-per-user limit
-      // means it would 422 the create below. Delete it, then fall through to
-      // create a fresh review (or fresh pending) at the current head.
-      // (draft_gate correctness finding: head-scoped detection alone left this
-      // create path still 422-ing.)
-      await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: ownPending.id }, gh);
+      // means it would 422 the create below. It is deleted just before that
+      // create, after the preview check, so a preview writes nothing.
+      stalePending = ownPending;
     }
     // No own pending review (or a stale one just cleared): fall through to the
     // create path below (a fresh review is posted for the round).
@@ -4121,7 +4247,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // rendered, since the body carries the round number, the body-filed findings,
   // and the reduced per-angle digest that depends on them.
   const roundLedger = preloadedFindingsLedger !== undefined ? preloadedFindingsLedger : await loadMatchingFindingsLedger(options, canonicalHeadSha);
-  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger) }, gh);
+  // The round is read here and its untrusted-comments note posts after the vocabulary guard and the preview, so a refusal writes nothing.
+  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger), post: false }, gh);
   const findingSurface = await resolveFindingSurface(
     {
       options,
@@ -4146,12 +4273,22 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     && !(checkpointComposition?.blockers?.length > 0)) {
     options.nextAction = "rerun gate";
   }
-  const desiredBody = renderGateReviewCommentBody({
+  // Human mode (ADR 3911): a pending review of a human author's PR reads like one a person wrote. The one author read serves the body, the inline layout and the result.
+  // A same-head own submitted review keeps its mechanical body, so a pending re-run over it renders no human body (the next run would not find it again and would duplicate the review).
+  const ownSubmitted = isReviewGate && !options.newRound
+    ? await findOwnSubmittedReview(
+      { repo: options.repo, pr: options.pr, headSha: canonicalHeadSha },
+      gh,
+    )
+    : null;
+  const humanMode = isReviewGate && reviewSubmitMode === "pending" && !ownSubmitted && await readHumanAuthor();
+  const mechanicalBody = renderGateReviewCommentBody({
     ...options,
     headSha: canonicalHeadSha,
     converged: convergedMarker,
     staleBaseNote,
     judgeSkippedNoFindings: Array.isArray(preloadedFindingsLedger?.findings) && preloadedFindingsLedger.findings.length === 0,
+    foldRejected: Boolean(humanMode),
     findingsSummary: effectiveFindingsSummary,
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,
@@ -4159,26 +4296,56 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...(checkpointComposition ? { reviewVerdict: checkpointComposition.reviewVerdict, gateBlockers: checkpointComposition.blockers, blockedBy: checkpointComposition.blockedBy } : {}),
     ...(findingSurface ? { round: findingSurface.round, nonLocatableFindings: findingSurface.nonLocatable, locatableFindings: findingSurface.locatable, foldedFindings: findingSurface.folded } : {}),
   });
+  const desiredBody = humanMode
+    ? `${renderHumanReviewPart(findingSurface ? [...findingSurface.nonLocatable, ...findingSurface.folded] : flattenAnglesForBodyList(structuredFindings ?? []).filter((f) => !f.unparseable), { repo: options.repo, headSha: canonicalHeadSha })}\n\n${REVIEW_DETAILS_OPEN}${mechanicalBody}${REVIEW_DETAILS_CLOSE}\n`
+    : mechanicalBody;
   // ISSUE/PR-ID GUARD: the rendered gate verdict body must never emit a
   // raw issue/PR id (fail-closed unless explicitly allowlisted). Guarded here at
   // the single desiredBody choke point so BOTH the review surface (create/update
   // gate review) and the legacy issue-comment surface (updateComment below) are
   // covered, in addition to the low-level guards in the write helpers.
   guardCommentBodyNoIssuePrIds(desiredBody, { ref: "gate verdict comment body", allowedRefs: options.allowedRefs });
+  // The inline comments render here so every human-mode vocabulary refusal precedes the preview and every write.
+  const inlineFindings = findingSurface ? mergeSameDefectFindings(findingSurface.locatable) : [];
+  // The judge's wording shows only on a comment that is the sole inline comment of its judged cluster: one judge text would otherwise repeat at every line.
+  const membersOf = (finding) => [finding, ...(finding.mergedFindings ?? [])];
+  const inlineClusterComments = new Map();
+  for (const finding of inlineFindings) {
+    for (const id of new Set(membersOf(finding).map((m) => m.clusterId))) inlineClusterComments.set(id, (inlineClusterComments.get(id) ?? 0) + 1);
+  }
+  const hasJudgeWording = (finding) => Boolean(humanMode) && Number.isInteger(finding.clusterId)
+    && membersOf(finding).every((m) => m.clusterId === finding.clusterId && m.judgeDisposition)
+    && inlineClusterComments.get(finding.clusterId) === 1
+    && [finding.judgeDetail, finding.judgeFix].every((text) => typeof text === "string" && text.trim().length > 0);
+  const renderInline = (finding) => renderInlineCommentBody(finding, {
+    round: findingSurface.round,
+    humanLead: Boolean(humanMode),
+    judgeWording: hasJudgeWording(finding),
+  });
+  if (humanMode) {
+    const angleNames = reviewAngleNames();
+    assertHumanReviewVocabulary(desiredBody, { angleNames });
+    for (const finding of inlineFindings) {
+      const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
+      // The rendered comment is the only text scanned. A comment that shows the judge's wording gets the one recovery that names both texts; a word in judge text the comment never shows refuses nothing.
+      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: hasJudgeWording(finding) ? "judge" : "finding" });
+    }
+  }
+  // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
+  if (needsPreview) {
+    const preview = previewOrConfirm(options, reviewSubmitMode, desiredBody, { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) });
+    if (preview) return preview;
+  }
+  // The untrusted-comments note posts after every refusal and preview above, so a refused or previewed round writes nothing.
+  if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
   // SUBMITTED-REVIEW RESOLUTION (review gate): a same-head own SUBMITTED review
   // is this round's existing surface. Without this, a same-head rerun POSTs a
   // duplicate submitted review (findOwnPendingReview above only sees the
   // author-only PENDING draft, never a submitted one). --new-round is the
   // deliberate escape hatch that bypasses this dedup to force a fresh review.
-  // Runs AFTER resolveFindingSurface so findingSurface.locatable already tells
-  // us whether a correction needs a new inline comment GitHub cannot add to an
-  // already-submitted review. The lookup and its refusal run before the queued ticks.
-  const ownSubmitted = isReviewGate && !options.newRound
-    ? await findOwnSubmittedReview(
-      { repo: options.repo, pr: options.pr, headSha: canonicalHeadSha },
-      gh,
-    )
-    : null;
+  // The lookup is read-only and runs before the render (see humanMode); its refusal below
+  // runs before the queued ticks, once findingSurface.locatable tells whether a correction
+  // needs a new inline comment GitHub cannot add to an already-submitted review.
   // A still-unposted locatable finding would need an inline comment, and
   // GitHub exposes no endpoint to add one to an already-submitted review.
   // Fail closed rather than silently drop it to body text; --new-round
@@ -4191,14 +4358,16 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     );
   }
   // createGateReview refuses an inline finding comment that carries a raw issue/PR id; run that guard here so the refusal precedes the ticks.
-  for (const finding of findingSurface ? mergeSameDefectFindings(findingSurface.locatable) : []) {
-    guardCommentBodyNoIssuePrIds(renderInlineCommentBody(finding, { round: findingSurface.round }), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
+  for (const finding of inlineFindings) {
+    guardCommentBodyNoIssuePrIds(renderInline(finding), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
   }
   // The last refusal has passed: apply the queued reviewer-verified ticks now, before the first review or comment write, so a refused post leaves no ticked box.
   // A failed write throws before any post. A failed post (HTTP error) after the write keeps the ticks; a rerun is idempotent and re-ticks only the rows still unticked.
   // Validate every live checklist against its dry-run first, so a concurrent row change refuses before any body write.
   for (const write of pendingTickWrites) await write(true);
   for (const write of pendingTickWrites) await write();
+  // The stale pending draft is deleted after the confirmed preview (ADR 3905), so no preview call writes, and before the submitted-review update, whose early returns must not leave it behind.
+  if (stalePending) await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: stalePending.id }, gh);
   const findingSurfaceFields = findingSurface
     ? {
         round: findingSurface.round,
@@ -4221,6 +4390,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
         executionMode: options.executionMode ?? DEFAULT_EXECUTION_MODE,
         ...findingSurfaceFields,
+        ...(operatorOnly.length > 0 ? { operatorOnly } : {}),
         ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
         ...(specAuthority ? { specAuthority } : {}),
       };
@@ -4312,15 +4482,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const unpostedFindings = findingSurface
     ? findingSurface.locatable.length + findingSurface.nonLocatable.length + findingSurface.folded.length
     : 0;
-  // Size-budget fields (phase 3 of the fail-closed PR size budget) join the noop comparison so a
-  // waiver granted (or a size-budget evaluation run for the first time) at an
-  // otherwise-unchanged head still forces a re-post rather than silently
-  // keeping stale evidence — e.g. a T1-slice waiver approved after the
-  // initial escalated post at the same head.
+  // Size-budget fields join the noop comparison so a size-budget evaluation run
+  // for the first time at an otherwise-unchanged head still forces a re-post
+  // rather than silently keeping stale evidence.
   const desiredSizeOutcome = options.sizeOutcome ?? null;
   const desiredSizeTouchesT1 = options.sizeOutcome ? (options.sizeTouchesT1 === true) : null;
-  const desiredSizeWaiverGranted = options.sizeOutcome ? (options.sizeWaiverGranted === true) : null;
-  const desiredSizeWaiverApprovedBy = options.sizeOutcome ? (options.sizeWaiverApprovedBy ?? null) : null;
   if (
     existing
     && existing.contractComplete
@@ -4331,8 +4497,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     && existingInlineReason === desiredInlineReason
     && (existing.sizeOutcome ?? null) === desiredSizeOutcome
     && (existing.sizeTouchesT1 ?? null) === desiredSizeTouchesT1
-    && (existing.sizeWaiverGranted ?? null) === desiredSizeWaiverGranted
-    && (existing.sizeWaiverApprovedBy ?? null) === desiredSizeWaiverApprovedBy
     && unpostedFindings === 0
     && !evidenceOnlyActNoLedger
     // ponytail: the existing summary carries no body, so the review-verdict /
@@ -4434,7 +4598,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       path: resolveFindingFile(finding),
       line: finding.line,
       side: "RIGHT",
-      body: renderInlineCommentBody(finding, { round: findingSurface.round }),
+      body: renderInline(finding),
     })),
     allowedRefs: options.allowedRefs,
     ...(isReviewGate ? { event: resolveReviewSubmitEvent(reviewSubmitMode) } : {}),
@@ -4502,7 +4666,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         { ...parseRepoSlug(options.repo), pr: options.pr, gate: options.gate, currentHeadSha: canonicalHeadSha },
         { env, runChild, ghGraphqlImpl: runGhGraphql },
       )).warning ?? null;
-  return {
+  const createdResult = {
     ok: true,
     action: "created",
     repo: options.repo,
@@ -4516,6 +4680,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
     executionMode: options.executionMode ?? DEFAULT_EXECUTION_MODE,
     ...findingSurfaceFields,
+    ...(operatorOnly.length > 0 ? { operatorOnly } : {}),
     ...(isReviewGate ? { submit: reviewSubmitMode } : {}),
     ...(options.inlineReason ? { inlineReason: options.inlineReason } : {}),
     ...(warning ? { warning } : {}),
@@ -4526,6 +4691,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...(specAuthority ? { specAuthority } : {}),
     ...compositionResultFields,
   };
+  return isReviewGate && reviewSubmitMode === "pending" ? markPendingDraftResult(createdResult, await readHumanAuthor()) : createdResult;
 }
 // The post result carries the mode the posted review records (a ledger can promote it to
 // fanout_fanin), so it wins over the parse-time default. On the draft_gate already-satisfied
@@ -4538,6 +4704,62 @@ export function buildInlineExecutionWarning(result, options) {
   const reason = typeof options.inlineReason === "string" ? options.inlineReason.trim() : "";
   const base = "WARNING: gate ran inline_single_agent (not via the fan-out/fan-in review sub-loop).";
   return reason.length > 0 ? `${base} Reason: ${reason}` : base;
+}
+const SUBMIT_COMMAND_DROPPED_FLAGS = new Set(["--auto", "--silent", "-s"]);
+const SUBMIT_COMMAND_DROPPED_VALUE_FLAGS = new Set(["--submit", "--jq", "--fields", "--human-opener-file", "--confirmed-preview"]);
+const SUBMIT_COMMAND_PATH_FLAGS = new Set(["--findings-file", "--findings-json", "--findings-ledger", "--operator-focus-file", "--converged-json", "--spec-authority", "--context-tmp-root"]);
+
+// The other string options. Their separate value token is kept verbatim, even when it looks like a flag.
+const SUBMIT_COMMAND_KEPT_VALUE_FLAGS = new Set(["--repo", "--pr", "--gate", "--head-sha", "--verdict", "--findings-summary", "--next-action", "--findings-severity-counts", "--execution-mode", "--inline-reason", "--allowed-refs", "--judge-spec-source", "--judge-unavailable-reason"]);
+
+// The Phase 4 re-run of a pending review: the poster's own argv without the output and mode flags, path values made absolute, and the human-style or plain comment submit as the tail. A relative --spec-authority resolves against specRoot, as the poster resolves it.
+export function buildReviewSubmitCommand(argv, { cwd, specRoot = cwd, mainRoot, openerPath }) {
+  const kept = [];
+  // What the next token is when the previous flag took a separate value.
+  let pending = null;
+  for (const token of argv) {
+    if (pending === "drop") { pending = null; continue; }
+    if (pending === "keep") { kept.push(token); pending = null; continue; }
+    if (pending !== null) { kept.push(path.resolve(pending.root, token.trim())); pending = null; continue; }
+    const eq = token.startsWith("--") ? token.indexOf("=") : -1;
+    const flag = eq > 0 ? token.slice(0, eq) : token;
+    const inlineValue = eq > 0 ? token.slice(eq + 1) : undefined;
+    if (SUBMIT_COMMAND_DROPPED_FLAGS.has(flag)) continue;
+    if (SUBMIT_COMMAND_DROPPED_VALUE_FLAGS.has(flag)) {
+      if (inlineValue === undefined) pending = "drop";
+    } else if (SUBMIT_COMMAND_PATH_FLAGS.has(flag)) {
+      kept.push(flag);
+      const root = flag === "--spec-authority" ? specRoot : cwd;
+      if (inlineValue === undefined) pending = { root };
+      else kept.push(path.resolve(root, inlineValue.trim()));
+    } else {
+      kept.push(token);
+      if (eq < 0 && SUBMIT_COMMAND_KEPT_VALUE_FLAGS.has(flag)) pending = "keep";
+    }
+  }
+  const tail = openerPath === undefined ? ["--submit", "comment"] : ["--submit", "comment", "--human-opener-file", openerPath, "--interactive-confirm"];
+  return ["dev-loops-run", "--repo-root", mainRoot, "scripts/github/upsert-checkpoint-verdict.mjs", ...kept, "--require-pending", ...tail].map(shellQuote).join(" ");
+}
+
+// Results that leave a pending draft in place, mapped to whether the PR author is human. An already-submitted review has no draft for the submit command to act on.
+const PENDING_DRAFT_RESULTS = new WeakMap();
+function markPendingDraftResult(result, human) {
+  PENDING_DRAFT_RESULTS.set(result, human);
+  return result;
+}
+
+// A pending draft result owes Phase 4: add the ready-to-run submit command, and for a human author the path of the opener the coordinator drafts.
+async function withReviewSubmitCommand(result, argv, options, { repoRoot = process.cwd() } = {}) {
+  if (!PENDING_DRAFT_RESULTS.has(result)) return result;
+  const human = PENDING_DRAFT_RESULTS.get(result);
+  // A supplied --human-opener-file path is the one the submit command reuses.
+  const openerPath = human && options.humanOpenerFile
+    ? path.resolve(options.humanOpenerFile)
+    : human
+    ? buildLogPath({ repo: options.repo, pr: options.pr, gate: "review", headSha: result.headSha, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) }).replace(/\.json$/u, ".opener.md")
+    : undefined;
+  const submitCommand = buildReviewSubmitCommand(argv, { cwd: process.cwd(), specRoot: repoRoot, mainRoot: resolveMainWorktreeRoot(repoRoot), openerPath });
+  return { ...result, submitCommand, ...(human ? { openerPath } : {}) };
 }
 export async function main(argv = process.argv.slice(2), runtime) {
   let options;
@@ -4562,7 +4784,7 @@ export async function main(argv = process.argv.slice(2), runtime) {
     return;
   }
   try {
-    const result = await upsertCheckpointVerdict(options, runtime);
+    const result = await withReviewSubmitCommand(await upsertCheckpointVerdict(options, runtime), argv, options, runtime);
     const inlineWarning = buildInlineExecutionWarning(result, options);
     // Emit the inline-execution warning only on success so the JSON error
     // envelope on stderr stays clean and machine-parseable on failures.

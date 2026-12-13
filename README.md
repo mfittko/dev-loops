@@ -121,7 +121,7 @@ Observed during the v1.0.5 drain: only an exact command prefix matched, and a mi
 
 Gate reviewers write their findings artifacts under `tmp/gate-reviews/` with the Write tool. The Write tool path needs no allow rule. The classifier denies a Bash write of an artifact (redirect, heredoc, `tee`, or an inline script), observed with reasons "[Self-Approval]" and "[CI Bypass]". A `Write(...)` or `Edit(...)` path rule does not apply to a Bash command. A reviewer's `blocked` artifact goes through `dev-loops-run scripts/github/emit-reviewer-blocked.mjs` under the `Bash(dev-loops-run:*)` rule above. That rule applies in default mode. Auto mode drops it.
 
-**Consumer entry contract.** The plugin ships prompts, skills, agents, and hooks, plus a hand-authored `.claude/package.json` + `.claude/package-lock.json` that pin the published `dev-loops` npm package to the release version. Claude Code's native plugin dependency auto-install runs `npm ci --ignore-scripts` at cache time, landing the full toolchain under `.claude/node_modules/dev-loops/` (only the manifest and lockfile are committed — never `node_modules`). Every generated skill/command/agent invocation runs through the `dev-loops-run` launcher on the plugin `bin/` PATH, which resolves the dev-loops root in order: a live source checkout found by walking up from the current directory always wins unconditionally (so local edits are dogfooded with no release), else a live source checkout found by walking up from the launcher's own real binary location, else the auto-installed `.claude/node_modules/dev-loops`, else a loud hard-stop that names the unresolved wrapper — never a raw `node scripts/*.mjs` against the checkout, and never a silent raw-`gh` fallback. The single-source CLI subcommand reference is tracked in [issue #1376](https://github.com/mfittko/dev-loops/issues/1376).
+**Consumer entry contract.** The plugin ships prompts, skills, agents, and hooks, plus a hand-authored `.claude/package.json` + `.claude/package-lock.json` that pin the published `dev-loops` npm package to the release version. Claude Code's native plugin dependency auto-install runs `npm ci --ignore-scripts` at cache time, landing the full toolchain under `.claude/node_modules/dev-loops/` (only the manifest and lockfile are committed — never `node_modules`). Every generated skill/command/agent invocation runs through the `dev-loops-run` launcher on the plugin `bin/` PATH, which resolves the dev-loops root in order: a live source checkout found by walking up from the current directory wins when it passes the main-worktree trust rule of `CLI-CHECKOUT-DELEGATION` (so local edits are dogfooded with no release; see [ADR 3920](docs/decisions/3920-main-worktree-decides-the-toolchain.md)), else a live source checkout found by walking up from the launcher's own real binary location, else the auto-installed `.claude/node_modules/dev-loops`, else a loud hard-stop that names the unresolved wrapper — never a raw `node scripts/*.mjs` against the checkout, and never a silent raw-`gh` fallback. The single-source CLI subcommand reference is tracked in [issue #1376](https://github.com/mfittko/dev-loops/issues/1376).
 
 ### Pi extension
 
@@ -172,6 +172,18 @@ Pi-harness only:
 
 Defaults ship in `packages/core/src/config/extension-defaults.yaml`. A repo-local `.pi/dev-loop/defaults.*` layer merges on top of them when present, then consumer repos override everything in a `.devloops` file at the repo root (`.devloops.yaml` / `.yml` / `.json` are also accepted); `.devloops` is authoritative when present. The legacy `.pi/dev-loop/settings.*` and `overrides.*` fallbacks were removed at the v1.0.0 cut (ADR 0017) and no longer load; move any such file's contents into `.devloops`.
 
+A minimal `.devloops` file:
+
+```yaml
+version: 1
+gates:
+  reviewDiff:
+    excludeGlobs:
+      - vendor/**
+```
+
+`version: 1` is required, and a file without it is dropped as a whole. [`schemas/dev-loop-config.schema.json`](schemas/dev-loop-config.schema.json) lists the available keys, including `gates.reviewDiff.excludeGlobs`.
+
 ```bash
 npx dev-loops@<version> gates   # print what reviewers will check
 ```
@@ -181,7 +193,7 @@ Key surfaces:
 - **Gate angles** — which review lenses run at the draft and pre-approval gates
 - **Personas** — focused per-angle prompts (DRY, KISS, YAGNI, SRP, SoC, and more)
 - **Gates** — per-gate `requireCi` CI-precondition toggle (`gates.draft.requireCi`, `gates.preApproval.requireCi`; default `true`). Set a gate's `requireCi: false` to opt that gate out of the CI precondition — e.g. a repo with no CI can run the loop end-to-end instead of blocking at the gate.
-- **Refinement** — fan-out count and mode for parallel review variants; `refinement.maxCopilotRounds` caps Copilot re-review rounds (default `5`). Set `maxCopilotRounds: 0` to disable the Copilot gate entirely — local-harness-only review (`draft_gate → pre_approval_gate`), useful when the repo has no Copilot reviewer configured. By default one converged Copilot review stands for later heads, and `pre_approval_gate` reviews each head; set `refinement.requireCopilotConvergenceAtLatestHead: true` to open a new Copilot cycle for every significant post-convergence change.
+- **Refinement** — fan-out count and mode for parallel review variants; `refinement.maxCopilotRounds` caps Copilot re-review rounds (default `5`). Set `maxCopilotRounds: 0` to disable the Copilot gate entirely — local-harness-only review (`draft_gate → pre_approval_gate`), useful when the repo has no Copilot reviewer configured. One converged Copilot review stands for later heads, and `pre_approval_gate` reviews each head.
 - **UI review** — the `uiReview` surface configures the `/loop-review-ui` route (per-project run/boot command, login recipe, log/exception patterns)
 - **Post-merge actions** — `postMerge.actions` declares local actions (sync checkout, restart a local service, smoke check) a harness hook runs sequentially, in order, after the dev-loop's merge succeeds. Each action needs `name` + `run`; optional `onlyIfChanged` scopes it to the merged PR's changed files (plain substring matching, not a glob/regex — a pattern matches when any changed file path *contains* it), `verify` polls a command until it exits 0, and `timeoutMs`/`verifyTimeoutMs`/`verifyIntervalMs` bound the run/verify/poll timing. Absent (the default) means no action runs. See `packages/core/src/loop/run-post-merge-actions.mjs` for the runner and `scripts/loop/run-post-merge-actions.mjs` for the CLI both harness hooks invoke.
 - **Autonomy** — which gates require operator confirmation

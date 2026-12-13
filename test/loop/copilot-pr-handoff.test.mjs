@@ -29,11 +29,7 @@ let gitStubDir = null;
 // repoRoot mirroring the real .devloops with maxCopilotRounds pinned to 2, not
 // the ambient .devloops (the fixture owns its cap for test
 // isolation). Assertions are unchanged.
-// The fixture also pins the strict Copilot convergence mode
-// (refinement.requireCopilotConvergenceAtLatestHead: true), the behavior these
-// tests were written against; convergedOnceRepoRoot pins the default mode.
 let capFixtureRepoRoot = null;
-let convergedOnceRepoRoot = null;
 before(async () => {
   gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-gitstub-"));
   const gitStubPath = path.join(gitStubDir, "git");
@@ -41,14 +37,11 @@ before(async () => {
   await chmod(gitStubPath, 0o755);
   capFixtureRepoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-cap-fixture-"));
   const realDevloops = await readFile(path.resolve(".devloops"), "utf8");
-  await writeFile(path.join(capFixtureRepoRoot, ".devloops"), realDevloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 2\n  requireCopilotConvergenceAtLatestHead: true"), "utf8");
-  convergedOnceRepoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-converged-once-fixture-"));
-  await writeFile(path.join(convergedOnceRepoRoot, ".devloops"), realDevloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 2"), "utf8");
+  await writeFile(path.join(capFixtureRepoRoot, ".devloops"), realDevloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 2"), "utf8");
 });
 after(async () => {
   if (gitStubDir) await rm(gitStubDir, { recursive: true, force: true });
   if (capFixtureRepoRoot) await rm(capFixtureRepoRoot, { recursive: true, force: true });
-  if (convergedOnceRepoRoot) await rm(convergedOnceRepoRoot, { recursive: true, force: true });
 });
 
 // Marker key: the local writeGhStub stashes its gh `entries` on the returned env
@@ -143,6 +136,10 @@ const CAP_REVIEWS = [1, 2, 3, 4, 5].map((n) => ({
   submittedAt: `2026-06-02T${String(n + 7).padStart(2, "0")}:00:00Z`,
   commit: { oid: `oldsha-${n}` },
 }));
+
+// The same rounds with a body-only 🟡 latest review (no own thread, no record):
+// it is not converged, so the post-cap significance probe runs and can reopen.
+const UNCONVERGED_CAP_REVIEWS = CAP_REVIEWS.map((review, index) => (index === 4 ? { ...review, body: "### 🟡 Changes recommended\n\nfix the off-by-one." } : review));
 
 // ---------------------------------------------------------------------------
 // Help and argument validation
@@ -957,6 +954,7 @@ if (args[0] === "pr" && args[1] === "view" && args.includes("--json") && args.so
       {
         id: "r-0",
         state: "COMMENTED",
+        body: "### 🟡 Changes recommended\\n\\nfix it.",
         author: { login: "copilot-pull-request-reviewer[bot]" },
         commit: { oid: "oldsha" }
       },
@@ -1262,6 +1260,7 @@ if (args[0] === "pr" && args[1] === "view" && args.includes("--json") && args.so
       {
         id: "r-1",
         state: "COMMENTED",
+        body: "### 🟡 Changes recommended\\n\\nfix it.",
         author: { login: "copilot-pull-request-reviewer[bot]" },
         commit: { oid: "oldsha" }
       }
@@ -1428,18 +1427,18 @@ test("copilot-pr-handoff keeps same-head suppression (no force flag)", async () 
 
 // #1103/#1126: at the round cap, handoff must AGREE with
 // detect-pr-gate-coordination-state via the shared significant-change detector.
-// A DOC-ONLY post-convergence change stays at round_cap_clean_fallback (stop, no
-// re-request).
-test("copilot-pr-handoff stays at round_cap_clean_fallback (no re-request) when the post-cap change is doc-only", async () => {
+// A DOC-ONLY post-convergence change after an unconverged latest review keeps
+// the cap (stop, no re-request).
+test("copilot-pr-handoff stays at round_cap_reached (no re-request) when the post-cap change is doc-only", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-round-cap-doconly-"));
 
   try {
-    const { env } = await writeGhStubHelper(tempDir, [
+    const { env, ghLogPath: logPath } = await writeGhStubHelper(tempDir, [
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({
           isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha",
-          reviews: CAP_REVIEWS,
+          reviews: UNCONVERGED_CAP_REVIEWS,
           statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
         }) + "\n",
       },
@@ -1450,13 +1449,13 @@ test("copilot-pr-handoff stays at round_cap_clean_fallback (no re-request) when 
       // escape-hatch: shared significant-change detector facts + compare
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"],
-        stdout: JSON.stringify({ headRefOid: "newsha", reviews: CAP_REVIEWS, files: [{ path: "docs/guide.md" }] }) + "\n",
+        stdout: JSON.stringify({ headRefOid: "newsha", reviews: UNCONVERGED_CAP_REVIEWS, files: [{ path: "docs/guide.md" }] }) + "\n",
       },
       {
         assertArgs: ["api", "repos/owner/repo/compare/oldsha-5...newsha"],
         stdout: JSON.stringify({ files: [{ filename: "docs/guide.md", changes: 500 }] }) + "\n",
       },
-    ], { matchMode: "claims" });
+    ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
@@ -1466,170 +1465,29 @@ test("copilot-pr-handoff stays at round_cap_clean_fallback (no re-request) when 
 
     const output = JSON.parse(result.stdout);
     assert.equal(output.ok, true);
-    // Doc-only change → not significant → no re-request; clean fallback holds.
+    // Doc-only change → not significant → the cycle does not reopen and no request is placed.
     assert.equal(output.action, "stop");
-    assert.equal(output.state, "round_cap_clean_fallback");
-    assert.equal(output.roundCapCleanEligible, true);
-    assert.equal(output.loopDisposition, "done");
-    assert.equal(output.terminal, true);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-// #1103/#1126: a SIGNIFICANT (product/test-logic) post-convergence change at the
-// cap reopens a Copilot cycle — handoff now re-requests review (action=watch),
-// matching detect-pr-gate-coordination-state's rerequest_copilot_review.
-test("copilot-pr-handoff re-requests Copilot review at the cap when a significant post-convergence change lands", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-round-cap-significant-"));
-
-  try {
-    const { env } = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha",
-          reviews: CAP_REVIEWS,
-          statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
-        }) + "\n",
-      },
-      // detect requested_reviewers + performRequest pre/post checks (claimed in order)
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
-      // escape-hatch: shared significant-change detector facts + compare (significant)
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"],
-        stdout: JSON.stringify({ headRefOid: "newsha", reviews: CAP_REVIEWS, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/oldsha-5...newsha"],
-        stdout: JSON.stringify({ files: [{ filename: "packages/core/src/loop/foo.mjs", changes: 670 }] }) + "\n",
-      },
-      // performCopilotReviewRequest: pre-check reviewers, pre-check reviews, add, verify reviewers, verify reviews
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: JSON.stringify({ headRefOid: "newsha", isDraft: false, state: "OPEN", number: 17, reviews: CAP_REVIEWS, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
-      },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: JSON.stringify({ headRefOid: "newsha", isDraft: false, state: "OPEN", number: 17, reviews: CAP_REVIEWS, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
-      },
-    ], { matchMode: "claims" });
-    env.DEVLOOPS_RUN_ID = "";
-
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.ok, true);
-    // Significant change at the cap → reopen a Copilot cycle: re-request + watch.
-    assert.equal(output.action, "watch");
-    assert.equal(output.state, "waiting_for_copilot_review");
-    assert.equal(output.reviewRequestStatus, "requested");
-    assert.equal(output.roundCapCleanEligible, false);
-    assert.notEqual(output.loopDisposition, "done");
-    assert.equal(output.terminal, false);
-    assert.ok(output.watchArgs, "expected watchArgs for the reopened cycle");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-// #1326 (integration): when the handoff escape-hatch reopens a cycle (its
-// threshold detector sees a significant delta) but request-copilot-review's
-// fail-closed carry-forward seam classifies the SAME post-convergence delta as a
-// pure doc/prose bump, the request returns suppressed_post_convergence_docs_only.
-// That non-shared status must NOT leak into requestWatchContract.requestStatus and
-// must route to the converged/proceed disposition (stop, terminal) — never a
-// Copilot wait or a stuck state.
-test("copilot-pr-handoff treats a suppressed_post_convergence_docs_only request as converged/proceed and never leaks the status", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-docs-only-suppress-"));
-
-  try {
-    const { env } = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-        stdout: JSON.stringify({
-          isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha",
-          reviews: CAP_REVIEWS,
-          statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
-        }) + "\n",
-      },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
-      // escape-hatch: shared threshold detector facts + compare → significant (a code
-      // file) → reopen the cycle and call request-copilot-review with force.
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"],
-        stdout: JSON.stringify({ headRefOid: "newsha", reviews: CAP_REVIEWS, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n",
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/oldsha-5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "packages/core/src/loop/foo.mjs", changes: 670 }] }) + "\n",
-      },
-      // request-copilot-review internals at the cap under force: before-state fetch,
-      // draft-gate round reconcile, then its carry-forward compare classifies the
-      // delta as pure doc/prose → suppressed_post_convergence_docs_only (no re-request).
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: JSON.stringify({ headRefOid: "newsha", isDraft: false, state: "OPEN", number: 17, reviews: CAP_REVIEWS, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
-      },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/oldsha-5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "docs/guide.md", status: "modified" }, { filename: "README.md", status: "modified" }] }) + "\n",
-      },
-      // The carried-convergence predicate re-reads the thread list after the
-      // delta carries: zero unresolved threads keeps the suppression.
-      { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
-    ], { matchMode: "claims" });
-    env.DEVLOOPS_RUN_ID = "";
-
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.ok, true);
-    // Converged/proceed disposition — never a wait, never stuck.
-    assert.equal(output.action, "stop");
-    assert.equal(output.state, "round_cap_clean_fallback");
-    assert.equal(output.terminal, true);
-    assert.equal(output.loopDisposition, "done");
-    assert.equal(output.suppressedPostConvergenceDocsOnly, true);
-    // The non-shared status is preserved on the open diagnostic field...
-    assert.equal(output.reviewRequestStatus, "suppressed_post_convergence_docs_only");
-    // ...but must NOT leak into the shared request-status contract.
-    assert.equal(output.requestWatchContract.requestStatus, "none");
-    assert.notEqual(output.state, "waiting_for_copilot_review");
+    assert.equal(output.state, "round_cap_reached");
+    const log = await readFile(logPath, "utf8");
+    assert.ok(log.includes("compare/oldsha-5...newsha"), "the significance probe ran");
+    assert.ok(!log.split("\n").some(isCopilotRequestPost), "no Copilot request");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 });
 
 // #1126 fail-closed (integration): if the shared detector's gh compare exits
-// non-zero at the cap, significance is unknown → no re-request; clean fallback holds.
-test("copilot-pr-handoff stays at round_cap_clean_fallback when the compare call fails (fail closed)", async () => {
+// non-zero at the cap, significance is unknown → no re-request, and the state stays round_cap_reached.
+test("copilot-pr-handoff stays at round_cap_reached when the compare call fails (fail closed)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-round-cap-compare-fail-"));
 
   try {
-    const { env } = await writeGhStubHelper(tempDir, [
+    const { env, ghLogPath: logPath } = await writeGhStubHelper(tempDir, [
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
         stdout: JSON.stringify({
           isDraft: false, state: "OPEN", number: 17, headRefOid: "newsha",
-          reviews: CAP_REVIEWS,
+          reviews: UNCONVERGED_CAP_REVIEWS,
           statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
         }) + "\n",
       },
@@ -1639,11 +1497,11 @@ test("copilot-pr-handoff stays at round_cap_clean_fallback when the compare call
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"],
-        stdout: JSON.stringify({ headRefOid: "newsha", reviews: CAP_REVIEWS, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n",
+        stdout: JSON.stringify({ headRefOid: "newsha", reviews: UNCONVERGED_CAP_REVIEWS, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n",
       },
       // compare fails → detector returns false → no reopen
       { assertArgs: ["api", "repos/owner/repo/compare/oldsha-5...newsha"], stdout: "", stderr: "boom", exitCode: 1 },
-    ], { matchMode: "claims" });
+    ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
@@ -1652,8 +1510,10 @@ test("copilot-pr-handoff stays at round_cap_clean_fallback when the compare call
     assert.equal(result.stderr, "");
     const output = JSON.parse(result.stdout);
     assert.equal(output.action, "stop");
-    assert.equal(output.state, "round_cap_clean_fallback");
-    assert.equal(output.roundCapCleanEligible, true);
+    assert.equal(output.state, "round_cap_reached");
+    const log = await readFile(logPath, "utf8");
+    assert.ok(log.includes("compare/oldsha-5...newsha"), "the failing compare was attempted");
+    assert.ok(!log.split("\n").some(isCopilotRequestPost), "no Copilot request");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -3198,8 +3058,7 @@ test("runHandoff integrates a DIRTY head, re-baselines at the CLEAN new head, an
   }
 });
 
-// Converged-once mode (refinement.requireCopilotConvergenceAtLatestHead:
-// false, the default): after a converged Copilot review, a code change neither
+// Converged-once: after a converged Copilot review, a code change neither
 // reopens the cycle at the cap nor places a request below it.
 const isCopilotRequestPost = (line) => line.includes("requested_reviewers") && line.includes("POST");
 
@@ -3232,7 +3091,7 @@ test("copilot-pr-handoff in converged-once mode does not reopen the cycle at the
     ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: convergedOnceRepoRoot });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
@@ -3280,7 +3139,7 @@ test("copilot-pr-handoff in converged-once mode still reopens the cycle at the c
     ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: convergedOnceRepoRoot });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
@@ -3322,7 +3181,7 @@ test("copilot-pr-handoff in converged-once mode places no request below the cap 
     ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: convergedOnceRepoRoot });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
@@ -3384,7 +3243,7 @@ async function runDraftGateResetScenario({ withDraftGate, factsFail = false, wat
     const { env, ghLogPath: logPath, claimsDir } = await writeGhStubHelper(tempDir, trustGhEntries(entries), { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
-    const run = await runNode(["--repo", "owner/repo", "--pr", "17", ...(watchStatus ? ["--watch-status", watchStatus] : [])], { env, cwd: convergedOnceRepoRoot });
+    const run = await runNode(["--repo", "owner/repo", "--pr", "17", ...(watchStatus ? ["--watch-status", watchStatus] : [])], { env, cwd: capFixtureRepoRoot });
 
     const log = await readFile(logPath, "utf8");
     const claimed = (await readdir(claimsDir)).length;

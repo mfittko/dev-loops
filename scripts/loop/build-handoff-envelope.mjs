@@ -173,7 +173,7 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
       const state = pr.mergedAt ? "merged" : String(pr.state ?? "").toLowerCase();
       if (state !== "open") {
         throw Object.assign(new Error(`pr_not_open: PR #${pr.number} is ${state}; fail closed before emission. Reopen the PR or start a new target.`),
-          { reason: "pr_not_open", detail: { state }, recovery: "operator" });
+          { reason: "pr_not_open", detail: { state }, recovery: "operator: reopen the PR or start a new target" });
       }
     }
     const headRepo = `${pr.headRepositoryOwner?.login}/${pr.headRepository?.name}`;
@@ -363,7 +363,7 @@ export async function buildHandoffEnvelopeCli(
   let verifiedResolverOutput = resolverOutput;
   if (binding?.pr && !STATELESS_UNIT_STRATEGIES.includes(trimmedOrNull(bundle?.selectedStrategy))) {
     const artifact = bundle.activeArtifact ?? bundle.canonicalState?.target;
-    // Emission rechecks only that the recorded unit is still a live closing issue. A secondary closing issue linked after startup is ownership-checked at the next startup.
+    // Emission rechecks only that the recorded unit is still the live closing issue, or the live lone `Refs #N [slice: <id>]` issue when GitHub links none. A secondary closing issue linked after startup is ownership-checked at the next startup.
     const recorded = artifact?.issue ?? null;
     const issue = selectPrClosingIssue(binding.pr, recorded);
     if (recorded !== issue) {

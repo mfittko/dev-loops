@@ -65,8 +65,8 @@ describe(".devloops mandatory AC/DoD angle (pre_approval_gate)", () => {
   test("every configured mandatory angle survives dynamic resolution (fully configurable, not AC/DoD-specific)", async () => {
     const { config } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
     const gate = resolveGateConfig(config, "preApproval");
-    // The mandatory set is config-driven — e.g. it also includes `yagni`.
-    assert.ok(gate.mandatoryAngles.includes("yagni"), "yagni should be a configured mandatory angle");
+    // The mandatory set is config-driven — e.g. it also includes `contradiction-lens`.
+    assert.ok(gate.mandatoryAngles.includes("contradiction-lens"), "contradiction-lens should be a configured mandatory angle");
     const dynConfig = {
       ...config,
       gates: { ...config.gates, preApproval: { ...config.gates.preApproval, dynamicAngles: true } },

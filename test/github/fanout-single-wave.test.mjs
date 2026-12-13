@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 import { expandDispatchUnits, isPackedUnitName, packDispatchUnits } from "../../scripts/github/_dispatch-units.mjs";
 import { dispatchUnitScope } from "../../scripts/github/_dispatch-units.mjs";
-import { DISPATCH_POINTER_MAX_BYTES } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
 import { buildGateContextPath, mapGateToConfigKey, parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import {
   loadDevLoopConfig,
@@ -127,7 +127,7 @@ describe("single-wave fan-out under the shipped group table and maxConcurrent 5"
     }
   }
 
-  for (const [label, config, expectedPool] of [["shipped 22-angle draft catalog", SHIPPED_CONFIG, 22], ["this repo's 22-angle draft pool plus the seam-only threat-model", REPO_CONFIG, 23]]) {
+  for (const [label, config, expectedPool] of [["shipped 24-angle draft catalog", SHIPPED_CONFIG, 24], ["this repo's 23-angle draft pool plus the seam-only threat-model", REPO_CONFIG, 24]]) {
     for (const [harness, env] of HARNESS_ENVS) {
       test(`full round, ${label} (${harness}): packed into one grouped wave of at most 5 units`, () => {
         const { pool } = resolveGateAngleContract(config, "draft");
@@ -479,7 +479,7 @@ describe("no primer or lead-reviewer serialization precedes the first wave", () 
         for (const u of payload.units) {
           assert.ok(Buffer.byteLength(u.dispatchPrompt) <= DISPATCH_POINTER_MAX_BYTES);
           // Self-describing: the pull command with concrete values, so a skewed reviewer definition still pulls.
-          assert.ok(u.dispatchPrompt.includes(`\`dev-loops-run scripts/github/pull-work-order.mjs ${u.executionIdentity}\``), u.dispatchPrompt);
+          assert.match(u.dispatchPrompt, new RegExp(`\`dev-loops-run --repo-root /\\S+ scripts/github/pull-work-order\\.mjs ${u.executionIdentity}\``), u.dispatchPrompt);
           assert.match(u.dispatchPrompt, /follow its printed work order exactly/);
           assert.ok(u.promptBytes > 4 * Buffer.byteLength(u.dispatchPrompt), `${u.scope}: ${u.promptBytes} work-order bytes vs ${Buffer.byteLength(u.dispatchPrompt)} dispatch bytes`);
         }
@@ -492,8 +492,8 @@ describe("no primer or lead-reviewer serialization precedes the first wave", () 
         const [holisticUnit] = holisticUnits;
         assert.ok(holisticUnit.angles.length > 1 && holisticUnit.angles.length <= REVIEWER_UNIT_MAX_ANGLES);
         assert.equal(typeof holisticUnit.group, "string");
-        const instruction = holisticUnit.workOrder.angleInstructions.find((i) => i.angle === "holistic");
-        assert.match(instruction.prompt, /holistic/i);
+        const angleText = filterTemplateSections(await readFile(holisticUnit.workOrder.roleTemplate.path, "utf8"), holisticUnit.workOrder.roleTemplate.keys);
+        assert.match(angleText.split("### Angle: holistic")[1].split("### Angle:")[0], /holistic/i);
         assert.equal(holisticUnit.workOrder.outputRefs.filter((ref) => ref.endsWith("/holistic.json")).length, 1);
         const contextDir = path.join(tmpDir, "tmp", "gate-context", "o-r", "pr-7");
         const files = await readdir(contextDir);

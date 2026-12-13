@@ -62,7 +62,6 @@ import {
   CLAUDE_MAX_EFFECTIVE_CONCURRENT,
   resolveGateAngleScope,
   resolveEffectiveCopilotRoundCap,
-  resolveRequireCopilotConvergenceAtLatestHead,
   GATE_FULL_LABEL,
   resolveRequireFanoutEvidence,
   resolveRequireFanoutProvenance,
@@ -3816,11 +3815,12 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
       "packaging-runtime", "state-concurrency", "config-drift", "gate-evidence",
       "pr-description", "pr-comments", "contradiction-lens", "code-conformance",
       "kiss", "yagni", // #3462 — DESIGN-SIMPLEST-FIRST mandatory draft angles
+      "dry", // issue 3784 — moved from the shipped preApproval pool to the shipped draft pool
       "semantic-drift", "deslop", // #1442 (ADR 0041 prose half) — deliberate addition atop the pre-#1404 pinned baseline
       "holistic", // #2307 — independent, un-briefed holistic reviewer added atop the pre-#1404 pinned baseline
     ],
     preApproval: [
-      "dry", "kiss", "yagni", "srp", "soc", "deep", "docs", "ocp", "lsp", "isp",
+      "kiss", "srp", "soc", "deep", "docs", "ocp", "lsp", "isp", // issue 3784 — dry moved to draft, yagni left preApproval
       "dip", "renderer-security", "pr-checklist", "acceptance-criteria",
       "contradiction-lens", "correctness-final", "ui-validation",
       "holistic", // #2307 — independent, un-briefed holistic reviewer added atop the pre-#1404 pinned baseline
@@ -3829,7 +3829,7 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
   };
   const PRE_1404_MANDATORY_SETS = {
     draft: ["pr-description", "holistic", "kiss", "yagni"], // #3462 — DESIGN-SIMPLEST-FIRST: kiss and yagni run from draft round 1
-    preApproval: ["pr-checklist", "acceptance-criteria", "yagni", "contradiction-lens", "holistic"],
+    preApproval: ["pr-checklist", "acceptance-criteria", "contradiction-lens", "holistic"],
     spike: [],
   };
   // draft's and preApproval's blocking sets are NOT the pre-#1404 baseline:
@@ -5417,7 +5417,7 @@ test("resolveFanoutGroups: the shipped default groups the preApproval design-qua
     assert.ok(designUnits.every((u) => u.name === "design-simplicity" || u.name === "design-solid"));
     assert.deepEqual(
       units.find((u) => u.name === "design-simplicity")?.angles,
-      ["dry", "kiss", "yagni", "deep"],
+      ["kiss", "deep"],
     );
     assert.deepEqual(
       units.find((u) => u.name === "design-solid")?.angles,
@@ -5439,6 +5439,50 @@ test("resolveFanoutGroups: the shipped default groups the preApproval design-qua
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+describe("shipped gates.fanout.sizeTiers default and consumer overrides (issue 3784)", () => {
+  const loadWith = async (devloops) => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-size-tiers-"));
+    try {
+      if (devloops !== null) await writeFile(path.join(tmpDir, ".devloops"), devloops);
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      return await loadDevLoopConfig({ repoRoot: tmpDir });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  };
+
+  test("a consumer with no gates.fanout keys inherits the one shipped tier", async () => {
+    const { config, errors } = await loadWith(null);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(config.gates.fanout.sizeTiers, [{ maxWholeLogicLoc: 2000, maxAnglesPerUnit: 10 }]);
+  });
+
+  test("mode: per-angle loads under the shipped tier and resolves per_angle_mode", async () => {
+    const { config, errors } = await loadWith("version: 1\ngates:\n  fanout:\n    mode: per-angle\n");
+    assert.deepEqual(errors, []);
+    assert.equal(config.gates.fanout.mode, "per-angle");
+    assert.equal(config.gates.fanout.sizeTiers.length, 1);
+    const { resolveFanoutSizeTier } = await import("../src/config/config.mjs");
+    assert.equal(resolveFanoutSizeTier(config, "draft", { sizeOutcome: { outcome: "pass", wholeLogicLoc: 10 }, changedFiles: ["docs/a.md"] }).reason, "per_angle_mode");
+  });
+
+  test("sizeTiers: [] loads, replaces the shipped tier and resolves size_tiers_unconfigured", async () => {
+    const { config, errors } = await loadWith("version: 1\ngates:\n  fanout:\n    sizeTiers: []\n");
+    assert.deepEqual(errors, []);
+    assert.deepEqual(config.gates.fanout.sizeTiers, []);
+    const { resolveFanoutSizeTier } = await import("../src/config/config.mjs");
+    assert.equal(resolveFanoutSizeTier(config, "draft", { sizeOutcome: { outcome: "pass", wholeLogicLoc: 10 }, changedFiles: ["docs/a.md"] }).reason, "size_tiers_unconfigured");
+  });
+
+  test("a consumer preApproval entry that names dry or yagni keeps the angle", async () => {
+    const { config, errors } = await loadWith("version: 1\ngates:\n  preApproval:\n    angles:\n      - name: yagni\n        persona: review\n        prompt: keep yagni\n      - name: dry\n        persona: review\n        prompt: keep dry\n");
+    assert.deepEqual(errors, []);
+    const { resolveGateAngles } = await import("../src/config/config.mjs");
+    const angles = resolveGateAngles(config, "preApproval");
+    assert.ok(angles.includes("yagni") && angles.includes("dry"));
+  });
 });
 
 test("resolveMaxAnglesPerGroup / resolveFanoutMaxConcurrent: defaults + config override + defensive fallback (#1601)", () => {
@@ -8071,23 +8115,16 @@ describe("resolvePostMergeActions (#1457)", () => {
   });
 });
 
-// ── Copilot convergence mode: converged-once default, strict opt-in ─────────
+// ── Copilot convergence: converged-once only; the strict key was removed ────
 
-test("refinement.requireCopilotConvergenceAtLatestHead defaults to false (converged-once) and parses true", () => {
+test("refinement.requireCopilotConvergenceAtLatestHead is removed: a config that sets it fails validation naming the key", () => {
   const parsed = DevLoopConfigSchema.parse({ version: 1, refinement: { fanOut: 3, mode: "parallel" } });
-  assert.equal(parsed.refinement.requireCopilotConvergenceAtLatestHead, false);
-  const strict = DevLoopConfigSchema.parse({ version: 1, refinement: { fanOut: 3, mode: "parallel", requireCopilotConvergenceAtLatestHead: true } });
-  assert.equal(strict.refinement.requireCopilotConvergenceAtLatestHead, true);
-  assert.equal(DevLoopConfigSchema.safeParse({ version: 1, refinement: { fanOut: 3, mode: "parallel", requireCopilotConvergenceAtLatestHead: "yes" } }).success, false);
-});
-
-test("resolveRequireCopilotConvergenceAtLatestHead: true only for an explicit true", () => {
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead(undefined), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead({ version: 1 }), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead(BUILT_IN_DEFAULTS), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead({ version: 1, refinement: { requireCopilotConvergenceAtLatestHead: false } }), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead({ version: 1, refinement: { requireCopilotConvergenceAtLatestHead: "true" } }), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead({ version: 1, refinement: { requireCopilotConvergenceAtLatestHead: true } }), true);
+  assert.equal("requireCopilotConvergenceAtLatestHead" in parsed.refinement, false);
+  for (const value of [true, false]) {
+    const removed = DevLoopConfigSchema.safeParse({ version: 1, refinement: { fanOut: 3, mode: "parallel", requireCopilotConvergenceAtLatestHead: value } });
+    assert.equal(removed.success, false);
+    assert.match(removed.error.issues.map((issue) => issue.message).join("\n"), /requireCopilotConvergenceAtLatestHead/);
+  }
 });
 
 describe("classify config", () => {
@@ -8160,6 +8197,20 @@ describe("gates.size.planningBand", () => {
     assert.equal(DevLoopConfigSchema.parse({ version: 1, gates: { size: { planningBand: { minLoc: 0 } } } }).gates.size.planningBand.minLoc, 0);
     assert.ok(!DevLoopConfigSchema.safeParse({ version: 1, gates: { size: { planningBand: { minLoc: -1 } } } }).success);
     assert.ok(!DevLoopConfigSchema.safeParse({ version: 1, gates: { size: { planningBand: { maxLoc: 400 } } } }).success);
+  });
+
+  test("a .devloops that sets minLoc still loads with no error, and its description says it has no effect", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-planning-band-"));
+    try {
+      await writeFile(path.join(dir, ".devloops"), "version: 1\ngates:\n  size:\n    planningBand:\n      minLoc: 90\n", "utf8");
+      const { config, errors } = await loadDevLoopConfig({ repoRoot: dir });
+      assert.deepEqual(errors, []);
+      assert.equal(config.gates.size.planningBand.minLoc, 90);
+      const description = DevLoopConfigSchema.shape.gates.unwrap().shape.size.unwrap().shape.planningBand.unwrap().shape.minLoc.description;
+      assert.match(description, /no effect/u);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

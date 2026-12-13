@@ -1,13 +1,60 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "bun:test";
 
-import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
+import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
 import { withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
 
 const TARGET = "mfittko/dev-loops";
+
+// The judge's root form of the pull line: allowed only for a safe root that holds the execution index entry.
+const ROOT_ID = "j1-0123abcd";
+const rootPull = (root, id = ROOT_ID) => `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${id}`;
+const indexedRoot = (parent, name = "root") => {
+  const root = path.join(parent, name);
+  mkdirSync(path.join(root, "tmp", "work-order-executions"), { recursive: true });
+  writeFileSync(path.join(root, "tmp", "work-order-executions", `${ROOT_ID}.json`), "{}");
+  return root;
+};
+
+test("decideBashGate lets the judge run the root pull form with an index entry, and the plain line", () => {
+  const root = indexedRoot(mkdtempSync(path.join(tmpdir(), "root-pull-")));
+  assert.equal(decideBashGate({ command: rootPull(root), agentType: "judge" }).decision, "allow");
+  assert.equal(decideBashGate({ command: `dev-loops-run scripts/github/pull-work-order.mjs ${ROOT_ID}`, agentType: "judge" }).decision, "allow");
+  const check = `dev-loops-run scripts/loop/check-judge-decision.mjs --file ${root}/tmp/gate-judge/o-r/pr-1/draft_gate-abc/${ROOT_ID}/judge-verdict.json`;
+  assert.equal(decideBashGate({ command: check, agentType: "judge" }).decision, "allow");
+});
+
+test("decideBashGate denies every other root pull form for the judge with JUDGE_READ_BOUNDARY", () => {
+  const parent = mkdtempSync(path.join(tmpdir(), "root-pull-"));
+  const root = indexedRoot(parent);
+  const spaced = indexedRoot(parent, "a b");
+  const bare = path.join(parent, "bare");
+  mkdirSync(bare);
+  const dirEntry = path.join(parent, "dirEntry");
+  mkdirSync(path.join(dirEntry, "tmp", "work-order-executions", `${ROOT_ID}.json`), { recursive: true });
+  const commands = [
+    rootPull(dirEntry), // the index entry path is a directory
+    rootPull(spaced), // a character outside the safe pattern
+    rootPull(`${root}/../root`), // a `..` segment
+    rootPull(indexedRoot(parent, "round..copy")), // `..` inside a name, which the decision check line denies too
+    rootPull("relative/root"), // a relative root
+    rootPull(bare), // a safe root with no index entry
+    `${rootPull(root)}; id`, // chaining
+    `${rootPull(root)} > out.txt`, // redirection
+  ];
+  for (const command of commands) {
+    const d = decideBashGate({ command, agentType: "judge" });
+    assert.equal(d.decision, "deny", command);
+    assert.match(d.reason, /JUDGE_READ_BOUNDARY/);
+    assert.match(d.reason, /--repo-root <root>/);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // decideBashGate
@@ -1739,6 +1786,40 @@ test("decideJudgeWriteGuard lets the judge write only its verdict files under an
   assert.equal(decideJudgeWriteGuard({ agentType: null, targetPath: null }).decision, "allow");
 });
 
+test("decideJudgeWriteGuard allows a verdict file in the emitter layout under an indexed safe root and denies every other shape", () => {
+  const parent = mkdtempSync(path.join(tmpdir(), "judge-write-"));
+  const root = indexedRoot(parent);
+  const bare = path.join(parent, "bare");
+  const layout = (r, identity = ROOT_ID, file = "judge-verdict.json", extra = "") => `${r}/tmp/gate-judge/o-r/pr-7/draft_gate-abc${extra}/${identity}/${file}`;
+  const decide = (targetPath, symlinked = false) => decideJudgeWriteGuard({ agentType: "judge", targetPath, gateJudgeRoots: [], symlinked });
+  assert.equal(judgeVerdictRoot(layout(root)), root);
+  assert.equal(judgeVerdictRoot(`${root}/tmp/gate-judge/o-r/pr-7/judge-verdict.json`), null);
+  assert.equal(decide(layout(root)).decision, "allow");
+  assert.equal(decide(layout(root, ROOT_ID, "spec-authority-verdict.json")).decision, "allow");
+  assert.equal(judgeVerdictRoot("rel/tmp/gate-judge/a/b/c/d/e.json"), null);
+  assert.equal(judgeVerdictRoot(null), null);
+  assert.equal(isRootPullLineWithIndexEntry(undefined), false);
+  writeFileSync(path.join(root, "tmp", "work-order-executions", "r1-0123abcd.json"), "{}");
+  const denied = [
+    layout(root, "r1-0123abcd"), // an indexed reviewer identity, not a judge identity
+    layout(root, "notanid"), // not an execution identity
+    layout(bare), // a root with no index entry for the identity
+    layout(root, ROOT_ID, "notes.json"), // not a verdict file
+    layout(root, "j9-0123abcd"), // another identity under the same root
+    layout(root, ROOT_ID, "judge-verdict.json", "/extra"), // one directory level more
+    `${root}/tmp/gate-judge/o-r/draft_gate-abc/${ROOT_ID}/judge-verdict.json`, // one directory level less
+    layout(`${parent}/a b`), // a root outside the safe pattern
+  ];
+  for (const targetPath of denied) {
+    const d = decide(targetPath);
+    assert.equal(d.decision, "deny", targetPath);
+    assert.match(d.reason, /JUDGE_WRITE_BOUNDARY/);
+  }
+  const symlinked = decide(layout(root), true);
+  assert.equal(symlinked.decision, "deny");
+  assert.match(symlinked.reason, /JUDGE_WRITE_BOUNDARY/);
+});
+
 // ---------------------------------------------------------------------------
 // decideAgentDispatch: only the gate coordinator dispatches the round's
 // review and judge agents, and only with the emitted dispatchPrompt verbatim.
@@ -1768,7 +1849,7 @@ const PRE_PR_PROSE_PROMPTS = [
   "",
   null,
 ];
-const MAIN_SESSION_FORM = "dispatch the `dev-loop` coordinator with `loop startup --pr <n> --review`";
+const MAIN_SESSION_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator";
 
 test("decideAgentDispatch denies gate-pointer review and judge dispatches from the dev-loop coordinator", () => {
   for (const caller of ["dev-loop", "dev-loops:dev-loop"]) {
@@ -1860,10 +1941,10 @@ test("decideAgentDispatch denies a main-session review or judge dispatch that ca
         assert.equal(d.decision, "deny", label);
         assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/, label);
         assert.match(d.reason, /from the main session/, label);
-        assert.ok(d.reason.includes("`loop startup --pr <n> --review`"), label);
-        // `loop startup` rejects `--auto`; the reason routes it through the dispatch prompt.
-        assert.ok(d.reason.includes("state `--auto` in the dispatch prompt"), label);
-        assert.ok(!d.reason.includes("(add `--auto`"), label);
+        // The recovery is the emitter, whose typed startup field carries the route flags; a prose dispatch is no recovery.
+        assert.ok(d.reason.includes("scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review"), label);
+        assert.ok(d.reason.includes("(plus `--auto` when the operator gave it)"), label);
+        assert.ok(!d.reason.includes("state `--auto` in the dispatch prompt"), label);
         const lines = d.reason.split("\n");
         assert.equal(lines.at(-1), expectedLast, label);
         assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1, label);
@@ -1897,7 +1978,7 @@ test("decideAgentDispatch allows main-session prose review and judge dispatches 
       }
     }
   }
-  for (const target of ["dev-loop", "gate-coordinator", "developer", "Explore"]) {
+  for (const target of ["gate-coordinator", "developer", "Explore"]) {
     assert.equal(dispatch(null, target, REVIEW_POINTER).decision, "allow", target);
   }
 });
@@ -1966,7 +2047,7 @@ test("decideAgentDispatch denies every other target from the gate coordinator", 
 });
 
 test("decideAgentDispatch does not block other dispatches", () => {
-  for (const target of ["developer", "fixer", "docs", "quality", "general-purpose", "gate-coordinator"]) {
+  for (const target of ["developer", "docs", "quality", "general-purpose", "gate-coordinator"]) {
     assert.equal(dispatch("dev-loop", target).decision, "allow", target);
   }
   for (const target of ["review", "judge"]) {
@@ -1974,6 +2055,68 @@ test("decideAgentDispatch does not block other dispatches", () => {
     assert.equal(dispatch(undefined, target).decision, "allow");
   }
   assert.equal(dispatch("developer", "review").decision, "allow");
+});
+
+// One pointer-dispatch rule for every role (ADR 2482, A9): the dispatcher of each role allows its own pointer, plain or `--repo-root`, and denies the rest.
+const POINTER_ID = { review: "r1790000000000-abcdef12-u3", judge: IDENTITIES.judge, fixer: IDENTITIES.fixer, "dev-loop": "c1790000000000-abcdef12" };
+const POINTER_DISPATCHERS = { review: "gate-coordinator", judge: "gate-coordinator", fixer: "dev-loop", "dev-loop": null };
+const PREFIX_OF = { review: "r", judge: "j", fixer: "f", "dev-loop": "c" };
+const pointerOf = (target, root = "") => `Run \`dev-loops-run ${root}scripts/github/pull-work-order.mjs ${POINTER_ID[target]}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
+
+for (const target of Object.keys(POINTER_ID)) {
+  test(`decideAgentDispatch allows the ${target} pointer and denies prose, a suffix, a wrong prefix and an oversized prompt from its dispatcher`, () => {
+    const caller = POINTER_DISPATCHERS[target];
+    for (const prompt of [pointerOf(target), pointerOf(target, "--repo-root /work/repo "), `${pointerOf(target)}\n`]) {
+      assert.equal(dispatch(caller, target, prompt).decision, "allow", JSON.stringify(prompt));
+    }
+    const wrongPrefix = pointerOf(target).replace(POINTER_ID[target], `${PREFIX_OF[target] === "c" ? "d" : "c"}${POINTER_ID[target].slice(1)}`);
+    const oversized = pointerOf(target).replace(POINTER_ID[target], `${PREFIX_OF[target]}1${"0".repeat(DISPATCH_POINTER_MAX_BYTES)}${POINTER_ID[target].slice(1)}`);
+    for (const prompt of ["Run the work for PR 7.", `${pointerOf(target)} Also check the docs.`, `cd /w && ${pointerOf(target)}`, wrongPrefix, oversized, "", null]) {
+      const d = dispatch(caller, target, prompt);
+      assert.equal(d.decision, "deny", JSON.stringify(prompt)?.slice(0, 80));
+      assert.match(d.reason, /^GATE_(?:DISPATCH_NOT_VERBATIM|COORDINATOR_REQUIRED)/);
+    }
+  });
+}
+
+test("decideAgentDispatch denies a main-session fresh dev-loop dispatch that is not the pointer and names the emitter command", () => {
+  for (const caller of [null, undefined, ""]) {
+    for (const target of ["dev-loop", "dev-loops:dev-loop"]) {
+      const d = dispatch(caller, target, "Start the loop for issue 7: run `loop startup --issue 7`.");
+      assert.equal(d.decision, "deny", `${caller} -> ${target}`);
+      assert.match(d.reason, /^GATE_DISPATCH_NOT_VERBATIM/);
+      assert.ok(d.reason.includes("scripts/loop/emit-coordinator-work-order.mjs --entry fresh"), d.reason);
+      assert.ok(d.reason.includes("--entry queue|direct --input"), d.reason);
+      assert.equal(dispatch(caller, target, pointerOf("dev-loop")).decision, "allow");
+    }
+  }
+});
+
+test("the review-route recovery chain ends in an allow: the denied prose dispatch names the emitter, and the pointer it prints is allowed from the main session", () => {
+  const denied = dispatch(null, "review", WRAPPED_PULL_PROMPTS[0]);
+  assert.equal(denied.decision, "deny");
+  const command = /Run `(dev-loops-run scripts\/loop\/emit-coordinator-work-order\.mjs [^`]+)`/.exec(denied.reason)?.[1];
+  assert.ok(command, denied.reason);
+  // The named command is the fresh-entry form with the review route; it takes the flags the emitter validates.
+  assert.match(command, /^dev-loops-run scripts\/loop\/emit-coordinator-work-order\.mjs --entry fresh --harness <claude\|pi\|codex> --repo <owner\/name> --pr <n> --review$/);
+  // The prose dispatch it replaces is denied with the same emitter in the coordinator denial, and the emitted pointer passes.
+  const prose = dispatch(null, "dev-loop", "Run `loop startup --pr 7 --review`, and --auto.");
+  assert.equal(prose.decision, "deny");
+  assert.ok(prose.reason.includes("(--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]"), prose.reason);
+  for (const target of ["dev-loop", "dev-loops:dev-loop"]) assert.equal(dispatch(null, target, pointerOf("dev-loop")).decision, "allow", target);
+});
+
+test("decideAgentDispatch names the fixer emitter when the dev-loop coordinator dispatches a prose fixer", () => {
+  const d = dispatch("dev-loop", "fixer", "Fix the findings.");
+  assert.equal(d.decision, "deny");
+  assert.ok(d.reason.includes("scripts/loop/emit-fixer-work-order.mjs"), d.reason);
+  assert.equal(dispatch("developer", "fixer", "Fix the findings.").decision, "allow", "other callers keep their path");
+});
+
+test("decideFixerWriteGuard names the context pull, then the template pull, in the no-grant denial", () => {
+  const d = decideFixerWriteGuard({ agentType: "fixer", targetPath: "/r/x", checkouts: [{ root: "/r", branch: "main" }], grants: [] });
+  assert.equal(d.decision, "deny");
+  assert.ok(d.reason.includes("pull-work-order.mjs <executionIdentity>`), then its role template (`dev-loops-run scripts/github/pull-work-order.mjs --role fixer <executionIdentity>`)"), d.reason);
 });
 
 test("the gate coordinator keeps the dev-loop coordinator boundaries under strict mode", () => {
@@ -2090,6 +2233,8 @@ test("decideAgentDispatch (#3199): deny reasons carry a bounded diagnostic", () 
   assert.match(d.reason, /received 500 bytes \(cap \d+\); pointer shape after trim: no match/);
   assert.ok(d.reason.includes(JSON.stringify("x".repeat(120))));
   assert.ok(!d.reason.includes("x".repeat(121)));
+  const dotDot = dispatch("gate-coordinator", "review", shortPointer("review").replace("dev-loops-run ", "dev-loops-run --repo-root /x/../y "));
+  assert.match(dotDot.reason, /pointer shape after trim: no match/);
 });
 
 test("decideAgentDispatch (#3199): the diagnostic reports the byte cap separately from the trimmed shape", () => {
@@ -2221,6 +2366,8 @@ test("OPS-EDITOR-TOOL-WRITES: an unresolvable target is denied with the literal-
   const d = shellGate("echo x > $out", "developer");
   assert.match(d.reason, /rerun with a literal path/);
   assert.match(shellGate("echo x > $out", "dev-loop", true).reason, /rerun with a literal path/);
+  // A literal relative target after a `cd` joined with `;` names the absolute-path and `&&` remedies.
+  assert.match(shellGate("cd /tmp; echo x > notes.md", "developer").reason, /rerun with a literal path: an absolute path, or a relative path after a `cd` joined to the write with `&&`/);
 });
 
 test("OPS-EDITOR-TOOL-WRITES: a worker keeps copy to a new path, rename and rm; a coordinator does not (rows 7 and 8)", () => {

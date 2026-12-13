@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { realpathSync, readFileSync, constants as fsConstants } from "node:fs";
+import { lstatSync, realpathSync, readFileSync, statSync, constants as fsConstants } from "node:fs";
 import { access } from "node:fs/promises";
 import https from "node:https";
 import { homedir } from "node:os";
@@ -461,7 +461,7 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "visual-grill-capture": "Drive a headless browser to a described screen and capture it for loop-grill",
     "audit-session": "Audit Pi or Claude Code session transcripts to measure token efficiency and context snowballing",
     "pre-pr-review": "Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only",
-    "spec-lint": "Lint an issue body offline against required-rules.json and docs/decisions",
+    "spec-lint": "Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions",
     "implementation-brief": "Print the canonical review expectations of a spec body, offline and read-only",
     "validation-record": "Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)",
   },
@@ -764,7 +764,27 @@ function parseTopLevelCommand(argv) {
 // CLI-CHECKOUT-DELEGATION: an installed CLI runs the source checkout's CLI for these categories.
 const CHECKOUT_DELEGATED_CATEGORIES = new Set(["gate", "loop", "pr"]);
 
-export function findSkewedCheckout(cwd) {
+function hasDevLoopsPackage(dir) {
+  try { return JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")).name === "dev-loops" && statSync(path.join(dir, "scripts")).isDirectory(); } catch { return false; }
+}
+
+// Trust rule (same as the launcher's, which cannot import this module): a main worktree is honored.
+// A linked worktree is honored only when the main worktree of its repository is itself a checkout.
+// PR content cannot add or change a `.git` entry, so it cannot forge this input. Reads files only.
+function isHonoredCheckout(dir) {
+  try {
+    const git = path.join(dir, ".git");
+    const st = lstatSync(git);
+    if (st.isDirectory()) return true;
+    if (!st.isFile()) return false;
+    const gitdir = path.resolve(dir, /^gitdir:\s*(.+)$/m.exec(readFileSync(git, "utf8"))[1].trim());
+    const common = realpathSync(path.resolve(gitdir, readFileSync(path.join(gitdir, "commondir"), "utf8").trim()));
+    const main = path.dirname(common);
+    return realpathSync(path.join(main, ".git")) === common && hasDevLoopsPackage(main);
+  } catch { return false; }
+}
+
+export function findSkewedCheckout(cwd, stderr = process.stderr) {
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     let pkg = null;
     try { pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")); } catch { /* no package.json here */ }
@@ -773,7 +793,9 @@ export function findSkewedCheckout(cwd) {
       try {
         realpathSync(path.join(dir, "cli/index.mjs"));
         const root = realpathSync(dir);
-        return root === realpathSync(REPO_ROOT) ? null : { root, version };
+        if (root === realpathSync(REPO_ROOT)) return null;
+        if (isHonoredCheckout(dir)) return { root, version };
+        writeLines(stderr, [`[dev-loops] skipping ${JSON.stringify(dir)}: it looks like a dev-loops checkout, but it is not a main worktree and not a linked worktree of a dev-loops main worktree (CLI-CHECKOUT-DELEGATION).`]);
       } catch { /* no CLI entry: keep walking */ }
     }
     if (path.dirname(dir) === dir) return null;
@@ -795,7 +817,7 @@ export function withSigintGuard(stdio, fn) {
 
 async function delegateToCheckout({ argv, cwd, env, stdout, stderr, spawnMaxBuffer, execPath, alreadyDelegated }) {
   if (alreadyDelegated || !CHECKOUT_DELEGATED_CATEGORIES.has(argv[0])) return null;
-  const checkout = findSkewedCheckout(cwd);
+  const checkout = findSkewedCheckout(cwd, stderr);
   if (checkout === null) return null;
   const installed = readOwnVersion() ?? "unknown";
   const entry = path.join(checkout.root, "cli/index.mjs");

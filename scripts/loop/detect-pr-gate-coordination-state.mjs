@@ -11,9 +11,9 @@ import {
   summarizeCopilotReviews,
 } from "../_core-helpers.mjs";
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
-import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement, resolveRequireCopilotConvergenceAtLatestHead } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { extractClosingIssueNumbers, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
+import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { buildSnapshotFromPrFacts, DISPOSITION, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mjs";
@@ -79,7 +79,6 @@ export const TERMINAL_RUNNER_RELEASE_ACTIONS = new Set([
   PR_CHECKPOINT_ACTION.REPORT_DONE,
   PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
   PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE,
-  PR_CHECKPOINT_ACTION.RESOLVE_SIZE_BUDGET,
 ]);
 const UNMERGED_GIT_STATUS_CODES = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
 const USAGE = `Usage: detect-pr-gate-coordination-state.mjs --repo <owner/name> --pr <number>
@@ -164,8 +163,11 @@ Output (stdout, JSON):
   (toolchain names the checkout that answered, its HEAD, and whether the PR changes the gate toolchain of this repository; headSha is null when selfHosting is false)
   (a self-hosting PR whose head is neither the toolchain HEAD nor one of its ancestors is refused with toolchain_head_mismatch: run this script from the worktree that holds the PR head)
   (recovery is the fix_ci_failure route string that embeds agentRemedy.command and the emit-fixer-work-order.mjs --phase full --ci-file step, and is present only on a failing-CI report_blocked result that carries an agentRemedy)
-  (blockedOn and agentRemedy are present only on report_blocked results; a
-  result carries at most one of them. Results listed in KNOWN_GAPS in
+  (a report_blocked result, and a reply_resolve_review_threads or
+  address_review_feedback result that carries a remedy, has exactly one of
+  agentRemedy (when the repo and PR form an agent command) or blockedOn (when
+  they cannot, or the state needs an operator decision; a reconcile_draft_gate
+  result carries neither). Results listed in KNOWN_GAPS in
   packages/core/src/loop/gate-no-dead-end.mjs carry neither until the
   issue 3105 slices that remove them land)
   (fixerDispositionWarning is present only when the fixer disposition is
@@ -452,7 +454,8 @@ export function resolveLinkedIssuesFromPr(prData) {
   if (body.length === 0) return [];
   // A Refs slice body with no real closing reference (code-span quotes do not count) resolves its slice issue, like the PR-body checks.
   const slice = extractSliceRef(body);
-  if (slice?.keyword === "Refs" && extractClosingIssueNumbers(body).length === 0) return dedupe([slice.issue]);
+  const loneRefsIssue = extractLoneRefsIssue(body);
+  if (loneRefsIssue !== null) return dedupe([loneRefsIssue]);
   const matches = body.match(/(?:closes|fixes|resolves)\s+#(\d+)/gi) || [];
   const closingFromBody = dedupe(matches.map((m) => Number((/(\d+)/.exec(m) || [])[1])));
   if (closingFromBody.length > 0) return closingFromBody;
@@ -1322,7 +1325,6 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     copilotReviewRequestStatus: snapshot.copilotReviewRequestStatus,
     unresolvedThreadCount: snapshot.unresolvedThreadCount,
     reviewThreads: parsedThreads.threads,
-    requireCopilotConvergenceAtLatestHead: resolveRequireCopilotConvergenceAtLatestHead(interpreterConfigResult.config),
     rules: resolveClassifyRules(interpreterConfigResult.config),
     copilotReviewRoundCount: snapshot.copilotReviewRoundCount,
     effectiveCap: interpreterRefinementConfig.maxCopilotRounds,
@@ -1763,10 +1765,9 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   // absent it, the evaluator fails closed (a rendered-artifact change blocks
   // until recorded evidence is supplied).
   const designerReviewEvidence = await loadRecordedDesignerEvidence(options.designerReviewEvidence);
-  // Converged-once mode: a converged latest review stands for this head, so a
+  // Converged-once: a converged latest review stands for this head, so a
   // post-convergence change never reopens a Copilot cycle (the request tool
-  // and the handoff suppress the same head). Strict mode keeps the ADR 0012
-  // round-cap reopen on a significant change.
+  // and the handoff suppress the same head).
   const convergedOnce = context.carriedConvergence?.source === "converged_once";
   const postConvergenceSignificantChange = !convergedOnce && await detectPostConvergenceSignificantChange(
     {

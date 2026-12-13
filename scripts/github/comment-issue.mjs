@@ -31,6 +31,8 @@ Optional:
   --standing-authorization      Assert a recorded standing operator authorization. Clears
                                 only the Copilot body-disposition \`operator\` marker.
                                 Accepted forms: bare, =true, =1. Any other value keeps the refusal.
+Marker: the posted body starts with \`<!-- dev-loops:comment -->\` unless its first non-empty line already
+starts with \`<!-- dev-loops:\` or is the grill results heading, so the grill's spec-changed check skips it.
 Refusal: a body with an operator-owned line (\`approve merge\`, \`approve release v<version>\`,
 \`adr-tripwire:allow\`, or a Copilot \`operator\` marker without the flag) is refused with
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
@@ -132,12 +134,23 @@ export function parseCommentIssueCliArgs(argv) {
   return options;
 }
 
+const LOOP_COMMENT_MARKER = "<!-- dev-loops:comment -->";
+// Must equal RESULTS_COMMENT_HEADING in packages/core/src/loop/refinement-grill-state.mjs.
+const GRILL_RESULTS_HEADING = "## 🔬 Grill / refinement results";
+
+// A comment posted here is loop-owned, so the grill detector must not read it as a spec change.
+// The marker goes first unless the first non-empty line already marks the comment.
+function withLoopCommentMarker(body) {
+  const first = body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
+  return first.startsWith("<!-- dev-loops:") || first === GRILL_RESULTS_HEADING ? body : `${LOOP_COMMENT_MARKER}\n${body}`;
+}
+
 // Post the comment via `gh issue comment`, then read its URL back from
 // `gh issue comment` output. `gh issue comment` prints the new comment URL on
 // success — capture it so callers don't need a follow-up read.
 export async function commentIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
   // Resolve once here so the check sees the same text that is posted (stdin reads once).
-  const body = await resolveCommentBody(options);
+  const body = withLoopCommentMarker(await resolveCommentBody(options));
   return coreCommentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
 }
 

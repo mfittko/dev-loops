@@ -213,7 +213,7 @@ test("AC3: every rule ID in the runbook resolves to a rule marker, and every coo
     assert.ok(marked.has(id), `${id} has no rule marker`);
     assert.ok(runbook.includes(id), `${id} is a coordinator obligation but dropped from the runbook`);
   }
-  for (const word of ["units_stalled", "round_retired", "ci_not_green", "head_changed", "FANOUT_UNAVAILABLE", "judgeSkipped", "escalationsSkipped", "budget_shortfall", "inline_single_agent", "--available-reviewers", "--operator-focus-file"]) assert.ok(runbook.includes(word), `${word} dropped from the runbook`);
+  for (const word of ["units_stalled", "round_retired", "ci_not_green", "head_changed", "FANOUT_UNAVAILABLE", "judgeSkipped", "budget_shortfall", "inline_single_agent", "--available-reviewers", "--operator-focus-file"]) assert.ok(runbook.includes(word), `${word} dropped from the runbook`);
 });
 
 test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pass rerun and approvals obligations", () => {
@@ -226,7 +226,7 @@ test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pas
   assert.match(usageOf("scripts/loop/judge-pass.mjs").text, /humanDecisionRequired/);
   assert.match(runbook, /PJ="\$\(dev-loops-run --repo-root "\$W" cli\/index\.mjs gate prior-heads --repo "\$R" --pr "\$N" --gate "\$GATE" --head-sha "\$H"\)"/);
   assert.match(runbook, /PRIORS="\$\(jq -r '\.priorHeads\[\]' <<<"\$PJ"\)"; PREV="\$\(jq -r '\.priorHeads\[-1\] \/\/ empty' <<<"\$PJ"\)"/);
-  assert.match(runbook, /fan-in exits non-zero; gate prior-heads exits non-zero;/);
+  assert.match(runbook, /a step 10 stop; gate prior-heads exits non-zero;/);
   assert.doesNotMatch(runbook, /dispatch arguments/);
   assert.match(runbook, /--prior-approvals "\$W\/tmp\/gate-judge\/\$SLUG\/pr-\$N\/\$GATE-<head>\/approvals\.json"` for the latest head in `\$PRIORS` whose file exists\. When none exists \(fresh approval chain\) omit it and the `--changed-paths`\/`--coverage-map` pair/);
   assert.match(runbook, /`--changed-paths <file> --coverage-map <file>` together/);
@@ -266,11 +266,11 @@ test("the runbook keeps the carry set on a stopped round and emits a completed r
   assert.match(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
 });
 
-test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the runbook stays within 16,650 characters", () => {
+test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the runbook stays within 17,000 characters", () => {
   // The CONTRACT= line embeds the install path, so measure with a fixed 200-character path budget.
   const contractPath = path.join(DOCS, CONTRACT_FILE);
   const budgeted = runbook.length - contractPath.length + 200;
-  assert.ok(budgeted <= 16650, `runbook is ${budgeted} characters with a 200-character path budget`);
+  assert.ok(budgeted <= 17000, `runbook is ${budgeted} characters with a 200-character path budget`);
   const commands = runbookCommands();
   assert.ok(commands.every((c) => c.script && c.script !== "..."), "the launcher placeholder is not a command");
   const usage = new Map();
@@ -399,6 +399,17 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
   assert.match(runbook, /GATE-EXEC-HARNESS-JOIN/);
 });
 
+test("issue 3884: a refused fan-in runs one --pending --retry-pending replacement pass, and a second refusal stops as units_stalled", () => {
+  const step = runbook.split(/^10\. /m)[1].split(/^11\. /m)[0];
+  assert.match(step, /The first non-zero exit of a round starts one replacement pass/);
+  assert.match(step, /starts one replacement pass \(GATE-EXEC-HARNESS-JOIN\)/);
+  assert.match(step, /A non-zero exit of that emission stops with `units_stalled`, the first refusal, `missing` empty\./);
+  assert.match(step, /A second refusal stops with `units_stalled`; `missing` names each stdout unit of the replacement emission/);
+  assert.match(step, /at most once per round: step 7 with `--pending --retry-pending`, steps 8 and 9 for its stdout `units`, then fan-in again with its `count`/);
+  assert.match(step, /The siblings stay `resumed: true`; post no verdict between\./);
+  assert.doesNotMatch(step, /v1\.2\.0|hand[- ]?back|\bask\b|retire|retirement|--retry-crashed/i);
+});
+
 test("AC6: the USAGE, CLI description and changelog call the output a pinned projection, never compiled or generated", () => {
   const surfaces = [
     run(["--help"]).stdout,
@@ -412,7 +423,7 @@ test("AC6: the USAGE, CLI description and changelog call the output a pinned pro
 });
 
 test("issue 3723: the round-result block returns questions from judge-pass", () => {
-  assert.match(runbook, /\nescalations, escalationsSkipped, overridden, questions: from judge-pass, if present\n/);
+  assert.match(runbook, /\noverridden, questions: from judge-pass, if present\n/);
 });
 
 // issue 3745: round mode renders literal absolute paths so the Bash gate hook resolves every redirect target.

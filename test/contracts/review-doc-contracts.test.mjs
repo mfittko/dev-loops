@@ -138,7 +138,7 @@ test("copilot skill does not contain known imported blocker phrases", async () =
 });
 
 test("review agent does not hardcode reviewer identity or stale plan path", async () => {
-  const content = await readRepo("agents/review.agent.md");
+  const content = await readRepo("agents/templates/review.md");
 
   assert.doesNotMatch(content, /mfittko/);
   assert.doesNotMatch(content, /docs\/plans\//);
@@ -181,6 +181,7 @@ test("review workflow resolves pre-approval gate angles from config with explici
     readRepo("skills/dev-loop/templates/review.md"),
     readRepo("skills/docs/reviewer-loop-state-graph.md"),
   ]);
+  const reviewRoleTemplate = await readRepo("agents/templates/review.md");
 
   // The pre-approval gate angle fan-out is a pull-request lifecycle activity,
   // not a developer-phase one. local-implementation deliberately does NOT
@@ -217,7 +218,7 @@ test("review workflow resolves pre-approval gate angles from config with explici
   // The review agent's gate phrasing, fresh-context and limitation duties are checked structurally: the
   // angle resolver literal, the `defaultContext` frontmatter field, and the parallel-limitation claim.
   assert.equal(parseFrontmatter(reviewAgent).defaultContext, "fresh");
-  const focus = reviewAgent.slice(reviewAgent.indexOf("## Review Focus")).split("\n## ")[0];
+  const focus = reviewRoleTemplate.slice(reviewRoleTemplate.indexOf("## Review Focus")).split("\n## ")[0];
   assertClaims(focus, [
     ["pre-approval gate", "`resolveGateAngles(config, \"preApproval\")`"],
     ["configured angle", "fresh context", "parallel"],

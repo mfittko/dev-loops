@@ -10,8 +10,9 @@ import { afterEach, test } from "bun:test";
 
 import { runCli } from "../../cli/index.mjs";
 import { pathsMissingFromMatrix } from "../../scripts/github/waive-adr-tripwire.mjs";
-import { detectSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
-import { forecastWlocs, indexDecisionRecords, lintContractDocsInMatrix, lintRuleOwnerDocsInMatrix, lintSimplestDesign, lintSizeForecast, lintMergeConditionRows, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
+import { readSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
+import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { forecastWlocs, indexDecisionRecords, lintContractDocsInMatrix, lintRuleOwnerDocsInMatrix, lintSimplestDesign, lintSizeForecast, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -304,19 +305,19 @@ test("the CLI route prints help and rejects bad input", async () => {
 const forecastLine = (slice, wloc) => `- forecast: slice=${slice} wloc=${wloc} files=a.mjs,b.mjs`;
 const sizeKinds = (findings) => findings.filter((f) => f.kind.startsWith("size_forecast_")).map(({ kind, id }) => `${kind}:${id}`);
 
-test("size forecast: no line gives size_forecast_missing", async () => {
+test("size forecast: an absent forecast is unknown, never a finding", async () => {
   const root = await fixtureRepo();
   for (const body of ["no forecast here", "## Size forecast\n\nprose only", `${forecastLine(1, 100)}\n(outside the section)`, `## Size forecast\n\n~~~\n${forecastLine(1, 100)}\n~~~`]) {
-    assert.deepEqual(sizeKinds((await lintSpec({ body, repoRoot: root })).findings), ["size_forecast_missing:size-forecast"]);
+    assert.deepEqual(sizeKinds((await lintSpec({ body, repoRoot: root })).findings), []);
   }
 });
 
-test("size forecast: two lines under waiverLoc pass; a line at or above it gives size_forecast_split_required", async () => {
+test("size forecast: lines at any wloc pass without a split finding, for the four planning shapes", async () => {
   const root = await fixtureRepo();
   const run = (...lines) => lintSpec({ body: `## Size forecast\n\n${lines.join("\n")}\n\nwLOC: note`, repoRoot: root });
-  assert.deepEqual(sizeKinds((await run(forecastLine(1, 240), forecastLine(2, 235))).findings), []);
-  assert.deepEqual(sizeKinds((await run(forecastLine(1, 1499))).findings), []);
-  assert.deepEqual(sizeKinds((await run(forecastLine(1, 1500), forecastLine("b", 1501), forecastLine(3, 10))).findings), ["size_forecast_split_required:1", "size_forecast_split_required:b"]);
+  // mixed-purpose small change, coherent cross-file change, staged migration, mechanical change
+  assert.deepEqual(sizeKinds((await run(forecastLine(1, 30), forecastLine(2, 900), forecastLine(3, 40), forecastLine(4, 2500))).findings), []);
+  assert.deepEqual(sizeKinds((await run(forecastLine(1, 1500), forecastLine("b", 1501))).findings), []);
 });
 
 test("size forecast: a malformed forecast bullet next to a valid one is a size_forecast_malformed finding, not dropped", async () => {
@@ -352,12 +353,13 @@ test("size forecast: a malformed forecast bullet next to a valid one is a size_f
     assert.deepEqual(findings.find((f) => f.kind === "size_forecast_malformed").detail, { line }, line);
   }
   // Accepted forms stay clean, including a comma-joined files list.
-  assert.deepEqual(sizeKinds((await run(valid, "- forecast: slice=2 wloc=1800 files=a.mjs,b.mjs")).findings), ["size_forecast_split_required:2"]);
+  assert.deepEqual(sizeKinds((await run(valid, "- forecast: slice=2 wloc=1800 files=a.mjs,b.mjs")).findings), []);
+  assert.deepEqual(sizeKinds((await run(valid, "- forecast: slice=2 wloc=1800")).findings), []);
   assert.deepEqual(sizeKinds((await run(valid)).findings), []);
   // Non-list lines are never claimed, even when they look like a forecast.
   assert.deepEqual(sizeKinds((await run(valid, "wLOC = source + 0.25 × test: 130 + 440 and 85 + 600.", "Each slice = one PR.", "Forecast: two slices, both under budget.", "Forecast is below", "The forecast for slice 2 is below.", "forecast: slice=2 wloc=1800 files=b.mjs", "slice=2 wloc=1800 files=b.mjs")).findings), []);
-  // A malformed bullet with no valid line still reports the missing forecast too.
-  assert.deepEqual(sizeKinds((await run("- forecast: slice=2 wloc=1800 files=a.mjs, b.mjs")).findings), ["size_forecast_missing:size-forecast", "size_forecast_malformed:size-forecast"]);
+  // A malformed bullet with no valid line reports only the malformed bullet.
+  assert.deepEqual(sizeKinds((await run("- forecast: slice=2 wloc=1800 files=a.mjs, b.mjs")).findings), ["size_forecast_malformed:size-forecast"]);
 });
 
 test("simplest design: a Size forecast body without the section gives simplest_design_missing; the section, a fenced heading, or no forecast section behave as stated", () => {
@@ -367,6 +369,9 @@ test("simplest design: a Size forecast body without the section gives simplest_d
   assert.deepEqual(lintSimplestDesign(`## Simplest design\n\nx\n\n${forecast}`), []);
   assert.deepEqual(lintSimplestDesign(`${forecast}\n\n\`\`\`\n## Simplest design\n\`\`\``).map((f) => f.kind), ["simplest_design_missing"]);
   assert.deepEqual(lintSimplestDesign("## Objective\n\nNo forecast here."), []);
+  const matrix = "## AC / DoD matrix\n\n| a | b |\n| --- | --- |\n| x | y |";
+  assert.deepEqual(lintSimplestDesign(matrix).map((f) => f.kind), ["simplest_design_missing"]);
+  assert.deepEqual(lintSimplestDesign(`${matrix}\n\n## Simplest design\n\nMinimal approach.`), []);
   assert.deepEqual(lintSimplestDesign(`${forecast}\n\n## Simplest design\n\n`).map((f) => f.kind), ["simplest_design_missing"]);
 });
 
@@ -430,16 +435,18 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing` is also not disposable[\s\S]{0,80}only by writing/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_\*`, `simplest_design_missing` or `contract_doc_not_in_matrix` finding blocks `grill-clean`/);
   assert.match(await read("skills/docs/structural-quality.md"), /binds every role[\s\S]{0,200}proposes it to the operator and does not add it/);
+  // The dev-loop, fixer, judge and review procedure lives in their role templates (ADR 2482).
+  const templated = { "dev-loop": "coordinator", fixer: "fixer", judge: "judge", review: "review" };
   for (const file of ["dev-loop", "developer", "docs", "fixer", "gate-coordinator", "judge", "quality", "refiner", "review"]) {
-    const text = await read(`agents/${file}.agent.md`);
+    const text = await read(templated[file] ? `agents/templates/${templated[file]}.md` : `agents/${file}.agent.md`);
     const cite = text.indexOf("DESIGN-SIMPLEST-FIRST");
-    assert.ok(cite >= 0 && cite < text.search(/^## /m), `${file} cites the rule before its first heading`);
+    assert.ok(cite >= 0 && (templated[file] || cite < text.search(/^## /m)), `${file} cites the rule before its first heading`);
   }
   for (const file of ["review", "judge"]) {
-    assert.match(await read(`agents/${file}.agent.md`), /no AC row[\s\S]{0,40}at least `medium`/, file);
+    assert.match(await read(`agents/templates/${file}.md`), /no AC row[\s\S]{0,40}at least `medium`/, file);
   }
-  assert.match(await read("agents/judge.agent.md"), /new file, persisted state or a recovery path that no AC row names[\s\S]{0,60}`defer` on a medium or low cluster[\s\S]{0,80}`act` with the smallest remedy[\s\S]{0,40}on a high cluster[\s\S]{0,40}`reject` on an all-nit cluster/);
-  assert.match(await read("agents/fixer.agent.md"), /An `act` item does not authorize a new file, persisted state or a recovery path that no AC row names[\s\S]{0,80}Review Workflow step 4/);
+  assert.match(await read("agents/templates/judge.md"), /new file, persisted state or a recovery path that no AC row names[\s\S]{0,60}`defer` on a medium or low cluster[\s\S]{0,80}`act` with the smallest remedy[\s\S]{0,40}on a high cluster[\s\S]{0,40}`reject` on an all-nit cluster/);
+  assert.match(await read("agents/templates/fixer.md"), /An `act` item does not authorize a new file, persisted state or a recovery path that no AC row names[\s\S]{0,80}Review Workflow step 4/);
   const grill = await read("skills/loop-grill/SKILL.md");
   const grillCite = grill.indexOf("`DESIGN-SIMPLEST-FIRST` binds the grill");
   assert.ok(grillCite >= 0 && grillCite < grill.indexOf("## State machine"));
@@ -455,40 +462,10 @@ test("the loop-grill skill schedules the simplicity review after synthesis and d
   assert.ok(review < skill.indexOf("comment-issue.mjs --repo <owner/repo> --issue <n>"), "the review runs before the comment write");
   assert.match(skill, /gate resolve-role --gate review --angle <role>` for every role in `refinement\.roles`/);
   assert.match(skill, /5\. On an issue, a `grill-clean` results comment has the `simplicity-review:/);
-  const line = skill.match(/`(simplicity-review: <n> findings, <n> corrected, <n> rejected)`/)?.[1];
+  const line = skill.match(/`(simplicity-review: <n> finding\(s\), <n> corrected, <n> rejected)`/)?.[1];
   assert.ok(line, "the documented line exists");
   const results = (text) => [{ body: `## 🔬 Grill / refinement results\n\n${text}`, createdAt: "2026-11-06T10:00:00Z" }];
-  assert.equal(detectSimplicityReview(results(line.replace("<n> findings", "3 findings").replace("<n> corrected", "2 corrected").replace("<n> rejected", "1 rejected"))), true);
-});
-
-test("size forecast: a null waiverLoc never reports size_forecast_split_required", () => {
-  assert.deepEqual(lintSizeForecast("## Size forecast\n\n- forecast: slice=1 wloc=10 files=a.mjs", { waiverLoc: null }), []);
-  assert.deepEqual(lintSizeForecast("## Size forecast\n\n- forecast: slice=1 wloc=1800 files=a.mjs", { waiverLoc: 1500 }).map((f) => f.kind), ["size_forecast_split_required"]);
-});
-
-test("size forecast: a waiverLoc below minLoc gives only the split finding at or above the waiver bound", () => {
-  const body = "## Size forecast\n\n- forecast: slice=1 wloc=100 files=a.mjs";
-  assert.deepEqual(lintSizeForecast(body, { softLoc: 40, waiverLoc: 75, minLoc: 150 }).map((f) => f.kind), ["size_forecast_split_required"]);
-});
-
-test("size forecast: the split bound moves with a .devloops waiverLoc override", async () => {
-  const root = await fixtureRepo();
-  const body = `## Size forecast\n\n${forecastLine(1, 600)}`;
-  assert.deepEqual(sizeKinds((await lintSpec({ body, repoRoot: root })).findings), []);
-  await writeFile(path.join(root, ".devloops"), "version: 1\ngates:\n  size:\n    tiers:\n      default:\n        softLoc: 400\n        waiverLoc: 600\n");
-  const { findings } = await lintSpec({ body, repoRoot: root });
-  assert.deepEqual(sizeKinds(findings), ["size_forecast_split_required:1"]);
-  assert.deepEqual(findings.find((f) => f.kind === "size_forecast_split_required").detail, { wloc: 600, waiverLoc: 600 });
-});
-
-test("a broken .devloops exits 2 instead of falling back to the default bounds", async () => {
-  const root = await fixtureRepo();
-  await writeFile(path.join(root, ".devloops"), "gates:\n  size:\n    tiers:\n      default:\n        waiverLoc: 100\n");
-  const bodyFile = path.join(root, "body.md");
-  await writeFile(bodyFile, `## Size forecast\n\n${forecastLine(1, 500)}`);
-  const stdout = buffer();
-  assert.equal(await main(["--body-file", bodyFile, "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream }), 2);
-  assert.equal(stdout.read(), "");
+  assert.equal(readSimplicityReview(results(line.replace("<n> finding(s)", "3 findings").replace("<n> corrected", "2 corrected").replace("<n> rejected", "1 rejected"))).reason === null, true);
 });
 
 test("a rule citation with a one-character later segment is read whole", async () => {
@@ -544,53 +521,34 @@ test("contract_doc_not_in_matrix: a forecast contract doc must be named in a mat
 });
 
 const forecastBody = (wloc) => `## Size forecast\n\n${forecastLine(1, wloc)}`;
-const bandOf = (config) => ({ softLoc: 400, waiverLoc: 1500, minLoc: 150, ...config });
 
-test("size band: a forecast between softLoc and waiverLoc reports size_band_above_soft_loc with the bound", () => {
-  assert.deepEqual(lintSizeForecast(forecastBody(500), bandOf()), [
-    { kind: "size_band_above_soft_loc", id: "1", detail: { wloc: 500, softLoc: 400, message: "split assessment required in the results comment (softLoc 400)" } },
-  ]);
-});
-
-test("size band: a forecast below minLoc reports size_band_below_min_loc with the bound", () => {
-  assert.deepEqual(lintSizeForecast(forecastBody(45), bandOf()), [
-    { kind: "size_band_below_min_loc", id: "1", detail: { wloc: 45, minLoc: 150, message: "merge assessment required in the results comment (minLoc 150)" } },
-  ]);
-});
-
-test("size band: waiver line, in-band line, minLoc 0 and null softLoc report no size_band finding", () => {
-  const kinds = (wloc, band) => lintSizeForecast(forecastBody(wloc), bandOf(band)).map((f) => f.kind);
-  assert.deepEqual(kinds(1500), ["size_forecast_split_required"]);
-  assert.deepEqual(kinds(400), []);
-  assert.deepEqual(kinds(150), []);
-  assert.deepEqual(kinds(10, { minLoc: 0 }), []);
-  assert.deepEqual(kinds(900, { softLoc: null }), []);
-  assert.deepEqual(lintSizeForecast(forecastBody(5000), bandOf({ waiverLoc: null })), [
-    { kind: "size_band_above_soft_loc", id: "1", detail: { wloc: 5000, softLoc: 400, message: "split assessment required in the results comment (softLoc 400)" } },
-  ]);
-});
-
-test("size band: three slices report per-slice ids, split_required first then informational in forecast order", () => {
-  const body = `## Size forecast\n\n${[45, 500, 1600].map((wloc, i) => forecastLine(i + 1, wloc)).join("\n")}`;
-  assert.deepEqual(lintSizeForecast(body, bandOf()).map((f) => [f.kind, f.id]), [
-    ["size_forecast_split_required", "3"],
-    ["size_band_below_min_loc", "1"],
-    ["size_band_above_soft_loc", "2"],
-  ]);
-});
-
-test("size band: spec-lint prints the resolved band, shipped fallbacks and .devloops overrides", async () => {
+test("size band: no wloc, in or out of any former band, gives a finding, and the output carries no band", async () => {
+  for (const wloc of [0, 45, 150, 400, 500, 1500, 5000]) assert.deepEqual(lintSizeForecast(forecastBody(wloc)), [], String(wloc));
   const root = await fixtureRepo();
   const bodyFile = path.join(root, "body.md");
-  await writeFile(bodyFile, forecastBody(200));
-  const bandFor = async () => {
-    const stdout = buffer();
-    assert.equal(await main(["--body-file", bodyFile, "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream }), 0);
-    return JSON.parse(stdout.read()).checks.sizeForecast.band;
-  };
-  assert.deepEqual(await bandFor(), { minLoc: 150, softLoc: 400, waiverLoc: 1500, absoluteHardLoc: 2000 });
-  await writeFile(path.join(root, ".devloops"), "version: 1\ngates:\n  size:\n    absoluteHardLoc: 900\n    planningBand:\n      minLoc: 20\n    tiers:\n      default:\n        softLoc: 300\n        waiverLoc: 600\n");
-  assert.deepEqual(await bandFor(), { minLoc: 20, softLoc: 300, waiverLoc: 600, absoluteHardLoc: 900 });
+  await writeFile(bodyFile, forecastBody(5000));
+  const stdout = buffer();
+  assert.equal(await main(["--body-file", bodyFile, "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream }), 0);
+  const parsed = JSON.parse(stdout.read());
+  assert.deepEqual(parsed.checks.sizeForecast, { status: "ran" });
+  assert.deepEqual(parsed.findings.filter((f) => f.kind.startsWith("size_")), []);
+});
+
+test("a broken .devloops still exits 2 (CONFIG-LOAD-FAIL-CLOSED)", async () => {
+  const root = await fixtureRepo();
+  await writeFile(path.join(root, ".devloops"), "gates:\n  size:\n    tiers:\n      default:\n        waiverLoc: 100\n");
+  const bodyFile = path.join(root, "body.md");
+  await writeFile(bodyFile, `## Size forecast\n\n${forecastLine(1, 500)}`);
+  const stdout = buffer();
+  assert.equal(await main(["--body-file", bodyFile, "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream }), 2);
+  assert.equal(stdout.read(), "");
+});
+
+test("size forecast: files= is optional, a line without it feeds forecastWlocs and a files-less claimed line is not malformed", () => {
+  const body = "## Size forecast\n\n- forecast: slice=A wloc=120\n- forecast: slice=B wloc=80 files=a.mjs";
+  assert.deepEqual(forecastWlocs(body), [120, 80]);
+  assert.deepEqual(lintSizeForecast(body), []);
+  assert.deepEqual(lintContractDocsInMatrix(`${body}\n`), []);
 });
 
 const ruleMatrix = (row) => `## AC / DoD matrix\n\n| Acceptance criterion | Completion evidence |\n| --- | --- |\n| Row. | ${row} |\n`;
@@ -687,37 +645,20 @@ test("state_recovery_rows_missing: an empty row yields no finding", () => {
   assert.deepEqual(lintStateRecoveryRows(recoverySpec(["", "unit test"])), []);
 });
 
-test("merge_condition_row: a row holding a merge-time phrase is flagged by row number with the prose-line recovery", async () => {
-  const body = recoverySpec(
-    ["The parser rejects bad input", "unit test"],
-    ["Size is recorded", "the operator's size approval is recorded on the PR"],
-    ["Gate passes", "Gate Evidence At The Final Head is clean"],
-  );
-  const flagged = lintMergeConditionRows(body);
-  assert.deepEqual(flagged.map((f) => [f.kind, f.id]), [["merge_condition_row", "2"], ["merge_condition_row", "3"]]);
-  assert.ok(flagged.every((f) => f.detail.reason.includes("Merge conditions, outside the checklist:")));
-  const linted = (await lintSpec({ body: `${body}\n${FORECAST}`, repoRoot: await fixtureRepo() })).findings.filter((f) => f.kind === "merge_condition_row");
-  assert.deepEqual(linted.map((f) => f.id), ["2", "3"]);
-  assert.ok(linted.every((f) => f.detail.reason.includes("Merge conditions, outside the checklist:")));
-});
-
-test("merge_condition_row: an identifier-only row before the flagged row does not shift the id", () => {
-  const flagged = lintMergeConditionRows(recoverySpec(["AC1", "D1"], ["Size recorded", "the operator's size approval is recorded"]));
-  assert.deepEqual(flagged.map((f) => f.id), ["2"]);
-  assert.match(flagged[0].detail.reason, /matrix row 2 /);
-});
-
-test("merge_condition_row: the phrase matcher accepts the typographic apostrophe and rejects near-misses", () => {
-  const accepted = ["the operator's size approval", "the operator’s size approval", "Operator's Size Approval", "gate evidence at the final head"];
-  const rejected = ["", "operators size approval", "operator size approval"];
-  for (const evidence of accepted) assert.equal(lintMergeConditionRows(recoverySpec(["Row", evidence])).length, 1, evidence);
-  for (const evidence of rejected) assert.deepEqual(lintMergeConditionRows(recoverySpec(["Row", evidence])), [], evidence);
-});
-
-test("merge_condition_row: the prose line after the matrix yields no finding", async () => {
-  const body = `${recoverySpec(["The verdict is blocked while a row is unticked", "test/gate.test.mjs asserts a `blocked` gate verdict"])}\nMerge conditions, outside the checklist: the operator's size approval and gate evidence at the final head.\n${FORECAST}`;
-  assert.deepEqual(lintMergeConditionRows(body), []);
-  assert.deepEqual((await lintSpec({ body, repoRoot: await fixtureRepo() })).findings.filter((f) => f.kind === "merge_condition_row"), []);
+test("spec-lint reports no merge_condition_row and still parses a matrix with a Slice column", async () => {
+  const body = [
+    "## AC / DoD matrix", "",
+    "| Slice | Acceptance criterion | Completion evidence |",
+    "|---|---|---|",
+    "| a | The parser rejects bad input | unit test |",
+    "| b | Size is recorded | the operator's size approval is recorded on the PR |",
+    "",
+    FORECAST,
+  ].join("\n");
+  const { findings } = await lintSpec({ body, repoRoot: await fixtureRepo() });
+  assert.deepEqual(findings.filter((f) => f.kind === "merge_condition_row"), []);
+  assert.equal(lintStateRecoveryRows(body).length, 0);
+  assert.equal(detectAcDodMatrix(body).rows.length, 2);
 });
 
 test("forecastWlocs returns the wloc of every forecast line under Size forecast, in order, and nothing outside it (GATE-EXEC-CAP-BRAKES growth)", () => {
@@ -818,4 +759,61 @@ test("adr_required_read: an unknown-status record is never listed and a fenced f
   assert.deepEqual(await adrRequired(decisions, adrBody("src/hit.mjs", ["Row", "evidence"])), []);
   const fenced = `${recoverySpec(["Row", "evidence"])}\n## Size forecast\n\n\`\`\`\n- forecast: slice=1 wloc=200 files=src/hit.mjs\n\`\`\`\n`;
   assert.deepEqual(await adrRequired({ "0002-ok.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."] }, fenced), []);
+});
+
+test("--issue lints the fetched body like --body-file and exempts only the issue's own ADR", async () => {
+  const root = await fixtureRepo({ decisions: { "0002-proposed.md": "Proposed" } });
+  const body = "Cites ADR 0042, ADR 0043 and ADR 0002 and MISSING-RULE-ID.";
+  const bodyFile = path.join(root, "body.md");
+  await writeFile(bodyFile, body);
+  const run = async (argv) => {
+    const stdout = buffer();
+    const calls = [];
+    const fetchBody = async (target) => { calls.push(target); return body; };
+    assert.equal(await main([...argv, "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream, fetchBody, detectRepo: () => "o/r" }), 0);
+    return { out: JSON.parse(stdout.read()), calls };
+  };
+  const viaFile = await run(["--body-file", bodyFile]);
+  const viaIssue = await run(["--issue", "42"]);
+  assert.deepEqual(viaIssue.calls, [{ repo: "o/r", issue: 42 }]);
+  const key = ({ kind, id }) => `${kind}:${id}`;
+  assert.deepEqual(viaFile.out.findings.map(key), ["unknown_rule_id:MISSING-RULE-ID", "unknown_adr:0042", "unknown_adr:0043", "adr_not_accepted:0002"]);
+  assert.deepEqual(viaIssue.out.findings.map(key), ["unknown_rule_id:MISSING-RULE-ID", "unknown_adr:0043", "adr_not_accepted:0002"]);
+  assert.deepEqual(viaIssue.out.checks, viaFile.out.checks);
+});
+
+test("--issue excludes --body-file, refuses a bad number or repo and fetches nothing", async () => {
+  const calls = [];
+  const fetchBody = async (target) => { calls.push(target); return ""; };
+  const bad = [["--body-file", "b.md", "--issue", "42"], ["--body-file", "", "--issue", "42"], ["--body-file", ""],
+    ["--issue", "x"], ["--issue", "0"], ["--issue", "042"], ["--repo", "o/r", "--issue", "42"]];
+  for (const argv of bad) {
+    const stderr = buffer();
+    assert.equal(await main(argv, { stdout: buffer().stream, stderr: stderr.stream, fetchBody, detectRepo: () => "d/r" }), 1, argv.join(" "));
+    assert.match(stderr.read(), /Provide exactly one|Invalid --issue|Unknown option/);
+  }
+  for (const detected of [undefined, "nope"]) {
+    const stderr = buffer();
+    assert.equal(await main(["--issue", "42"], { stdout: buffer().stream, stderr: stderr.stream, fetchBody, detectRepo: () => detected }), 1);
+    assert.match(stderr.read(), /no owner\/name repository detected/);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("--issue uses the repo detected from --repo-root", async () => {
+  const root = await fixtureRepo();
+  const calls = [];
+  const detected = [];
+  const fetchBody = async (target) => { calls.push(target); return ""; };
+  const detectRepo = (dir) => { detected.push(dir); return "d/r"; };
+  assert.equal(await main(["--issue", "42", "--repo-root", root], { stdout: buffer().stream, stderr: buffer().stream, fetchBody, detectRepo }), 0);
+  assert.deepEqual(calls, [{ repo: "d/r", issue: 42 }]);
+  assert.deepEqual(detected, [root]);
+});
+
+test("--issue exempts only a missing own ADR, not an existing one that is not accepted", async () => {
+  const root = await fixtureRepo({ decisions: { "0042-x.md": "Proposed" } });
+  const stdout = buffer();
+  assert.equal(await main(["--issue", "42", "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream, fetchBody: async () => "Cites ADR 0042.", detectRepo: () => "o/r" }), 0);
+  assert.deepEqual(JSON.parse(stdout.read()).findings.map(({ kind, id }) => `${kind}:${id}`), ["adr_not_accepted:0042"]);
 });

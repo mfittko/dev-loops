@@ -93,7 +93,7 @@ test("issue-intake follow-up uses the request, CI and reply owners", async () =>
 });
 
 test("fixer agent documentation includes GitHub autolink guidance", async () => {
-  const content = await readRepo("agents/fixer.agent.md");
+  const content = await readRepo("agents/templates/fixer.md");
 
   assert.match(content, /keep commit SHAs and issue\/PR refs unwrapped/i);
   assert.match(content, /intent is GitHub autolinks/i);
@@ -158,7 +158,7 @@ test("issue-based shorthand auto dev-loop trigger is documented as one public in
     readRepo("skills/docs/public-dev-loop-contract.md"),
     readRepo("skills/dev-loop/SKILL.md"),
     readIssueIntakeSurface(),
-    readRepo("agents/dev-loop.agent.md"),
+    readRepo("agents/templates/coordinator.md"),
   ]);
 
   for (const content of [publicContract, devLoopSkill, issueIntakeSkill, devLoopAgent]) {

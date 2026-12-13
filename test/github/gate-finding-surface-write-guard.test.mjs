@@ -4,8 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { commentDeferredFindings } from "../../scripts/github/_gate-finding-surface.mjs";
-import { writeGhStub } from "../_helpers.mjs";
+import { buildDeferredFindingsComment, commentDeferredFindings } from "../../scripts/github/_gate-finding-surface.mjs";
+import { trustCommentFixtures, writeGhStub } from "../_helpers.mjs";
 
 // AC4 regression for issue #2216: the PR-2215 incident path let an unstubbed
 // `bun run verify` reach a live GitHub write. The deferral path now writes
@@ -23,10 +23,16 @@ const entries = [{ fingerprint: "1111111111111111", severity: "low", angle: "sco
 async function withFakeGh(fn) {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "deferral-write-guard-"));
   try {
+    const listed = buildDeferredFindingsComment({ repo: "owner/repo", pr: 2215, entries });
+    const view = (closing, body = "") => `${JSON.stringify({ body, closingIssuesReferences: closing.map((number) => ({ number, repository: { name: "repo", owner: { login: "owner" } } })) })}\n`;
     const { env, ghPath } = await writeGhStub(tmpDir, [
-      { assertArgs: ["pr", "view"], stdout: `${JSON.stringify({ closingIssuesReferences: [{ number: 999, repository: { name: "repo", owner: { login: "owner" } } }] })}\n` },
+      { assertArgs: ["pr", "view"], stdout: view([999]) },
       { assertArgs: ["api"], stdout: "[]\n" },
       { assertArgs: ["issue", "comment", "999"], stdout: "https://github.com/owner/repo/issues/999#issuecomment-1\n" },
+      // ADR 3892: the reread lists the posted comment, then the release reads a body that already holds its Refs slice line and rereads the link.
+      { assertArgs: ["api"], stdout: `${JSON.stringify(trustCommentFixtures([[{ body: listed }]]))}\n` },
+      { assertArgs: ["pr", "view"], stdout: view([999], "Refs #999 [slice: s1]") },
+      { assertArgs: ["pr", "view"], stdout: view([]) },
     ]);
     return await fn({ env, ghPath });
   } finally {

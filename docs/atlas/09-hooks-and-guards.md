@@ -358,7 +358,7 @@ flowchart TD
 
 Type: `flowchart`
 
-Shows how `.claude/bin/dev-loops-run` picks the toolchain root and rejects unsafe script paths. The launcher matters for permissions: `Bash(dev-loops-run:*)` is one of only 2 project allow rules (count from `jq '.permissions | map_values(length)' .claude/settings.json`). The bash gate denies a `timeout N` wrapper in front of it because the wrapper hides that head from the allow rule. The insight: a live source checkout always wins over the installed package, and an absolute path or `..` segment exits 2 before any spawn. Derived from `.claude/bin/dev-loops-run`, `.claude/settings.json` and `.claude/hooks/_bash-gate-decisions.mjs`.
+Shows how `.claude/bin/dev-loops-run` picks the toolchain root and rejects unsafe script paths. The launcher matters for permissions: `Bash(dev-loops-run:*)` is one of only 2 project allow rules (count from `jq '.permissions | map_values(length)' .claude/settings.json`). The bash gate denies a `timeout N` wrapper in front of it because the wrapper hides that head from the allow rule. The insight: a live source checkout wins over the installed package when the main-worktree trust rule of ADR 3920 honors it, and an absolute path or `..` segment exits 2 before any spawn. Derived from `.claude/bin/dev-loops-run`, `.claude/settings.json` and `.claude/hooks/_bash-gate-decisions.mjs`.
 
 ```mermaid
 flowchart TD

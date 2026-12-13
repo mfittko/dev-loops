@@ -34,7 +34,7 @@ const CLEAN_DRAFT_REVIEW = [{ id: 55, state: "COMMENTED", submitted_at: "2026-10
 function makeRunChild(posted, { isDraft: initialDraft = true, mutations = [], reviews = [] } = {}) {
   let isDraft = initialDraft;
   const prJson = () => JSON.stringify({
-    number: 17, state: "OPEN", isDraft, headRefOid: HEAD, baseRefName: "main", body: DEFAULT_TEST_PR_BODY,
+    number: 17, state: "OPEN", isDraft, headRefOid: HEAD, baseRefName: "main", baseRefOid: "b".repeat(40), body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: reviews.length ? [{ author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", submittedAt: "2026-05-31T20:00:00Z", commit: { oid: HEAD } }] : [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
   }) + "\n";
   return async (cmd, args = [], _env, stdin = "") => {
@@ -70,14 +70,12 @@ async function postClean(tempDir, checkBaseFreshness, { verdict = "clean", isDra
       ? { severity: "low", angle: "correctness", summary: "low finding", judgeDisposition: "reject", judgeRationale: "test" }
       : { severity: "medium", angle: "correctness", summary: "medium finding", judgeDisposition: "act", judgeRationale: "test" }],
   }), "utf8");
-  const sizePath = path.join(tempDir, "size.json");
-  await writeFile(sizePath, JSON.stringify({ ok: true, outcome: "pass", wholeLogicLoc: 10, t1SliceLoc: 0, waiver: { requested: false, t1Valid: false, defaultValid: false } }), "utf8");
   const jsonPath = path.join(tempDir, "findings.json");
   if (actInFindingsJson || rejectedInFindingsJson) await writeFile(jsonPath, JSON.stringify([{ angle: "correctness", findings: [{ severity: "low", angle: "correctness", summary: "json finding", judgeDisposition: actInFindingsJson ? "act" : "reject", judgeRationale: "test" }] }]), "utf8");
   const options = parseUpsertCheckpointVerdictCliArgs([
     "--repo", "owner/repo", "--pr", "17", "--gate", gate, "--head-sha", HEAD, ...(omitVerdict ? [] : ["--verdict", verdict]),
     "--findings-summary", "base freshness test", ...(noLedger ? [] : ["--findings-ledger", ledgerPath]),...(actInFindingsJson || rejectedInFindingsJson ? ["--findings-json", jsonPath] : []),
-    "--next-action", "mark ready for review", "--inline-reason", "base freshness test", ...(gate === "pre_approval_gate" ? ["--size-budget-json", sizePath] : []),
+    "--next-action", "mark ready for review", "--inline-reason", "base freshness test",
     "--findings-severity-counts", JSON.stringify(clean ? { high: 0, medium: 0, low: 1, question: 0, nit: 0 } : { high: 0, medium: 1, low: 0, question: 0, nit: 0 }),
   ]);
   const posted = [];
@@ -85,7 +83,7 @@ async function postClean(tempDir, checkBaseFreshness, { verdict = "clean", isDra
   const mutations = [];
   const check = async (input) => { calls.push(input); return checkBaseFreshness(input); };
   try {
-    const result = await upsertCheckpointVerdict(options, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: makeRunChild(posted, { isDraft, mutations, reviews: gate === "pre_approval_gate" ? CLEAN_DRAFT_REVIEW : [] }), checkBaseFreshness: check });
+    const result = await upsertCheckpointVerdict(options, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: makeRunChild(posted, { isDraft, mutations, reviews: gate === "pre_approval_gate" ? CLEAN_DRAFT_REVIEW : [] }), checkBaseFreshness: check, evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0 }) });
     return { result, posted, calls, mutations };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error), posted, calls, mutations };

@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
-import { spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { initGitFixture, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { REVIEWER_VERIFIED_ITEMS_INSTRUCTION, REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, listPriorFindingsLogHeads, main as emitMain, unitBudgetBasis } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, listPriorFindingsLogHeads, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mjs";
 import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mjs";
+import { buildSourceTemplate, registerRoleTemplate, roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey, parseWriteGateContextCliArgs, readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
+import { fileURLToPath } from "node:url";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
-import { countFreshDispatchUnits, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
+import { countFreshDispatchUnits } from "@dev-loops/core/loop/gate-fanin";
 import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mjs";
 import { verifyEmitPlanProvenance, writeGateFindingsLog as writeGateFindingsLogRaw } from "../../scripts/github/write-gate-findings-log.mjs";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
@@ -22,7 +24,10 @@ import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/github/verify-fresh-re
 import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mjs";
 import { createHash } from "node:crypto";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { executionIndexPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { executionIndexPath, filterTemplateSections, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+
+// The angle sections a unit's pinned template prints (ADR 2482): the persona and focus prompt of each angle of the unit.
+const unitAngleText = async (unit) => filterTemplateSections(await readFile(unit.workOrder.roleTemplate.path, "utf8"), unit.workOrder.roleTemplate.keys);
 
 const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
 
@@ -54,8 +59,12 @@ function runEmitCli(args = [], { noGreenCi = false, ...opts } = {}) {
 const main = (argv, ...rest) => emitMain(withGreenCi(argv), ...rest);
 
 // The reviewer's first step (#2416): pull its work order with the compact reference.
+// A reviewer unit counts only with its template receipt too (ADR 2482), so a successful context pull is followed by the bound template pull.
 function runPullCli(unit, opts = {}) {
-  return spawnSync("node", [path.resolve("scripts/github/pull-work-order.mjs"), unit.executionIdentity], { encoding: "utf8", ...opts });
+  const pull = path.resolve("scripts/github/pull-work-order.mjs");
+  const context = spawnSync("node", [pull, unit.executionIdentity], { encoding: "utf8", ...opts });
+  if (context.status === 0) spawnSync("node", [pull, "--role", "review", unit.executionIdentity], { encoding: "utf8", ...opts });
+  return context;
 }
 
 async function withTmpDir(fn) {
@@ -155,10 +164,13 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     assert.equal(scoped.status, 0, scoped.stderr || scoped.stdout);
     const scopedUnit = JSON.parse(scoped.stdout).units[0];
     const suffix = await readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.angle-suffix-${scopedUnit.scope}.txt`), "utf8");
-    assert.match(suffix, /Resolution scope: .*\("src\/resolved\.mjs"\)/);
-    assert.ok(suffix.includes(`git diff-tree --cc --no-ext-diff -p ${"c".repeat(40)}`));
-    assert.match(suffix, /Findings outside those hunks are out of scope for the resolution files\./);
-    assert.match(suffix, /review the PR hunks of these re-run files in full \("src\/z\.mjs"\)/);
+    assert.match(suffix, /Resolution files: "src\/resolved\.mjs"/);
+    assert.ok(suffix.includes(`Resolution merges: ${"c".repeat(40)}`));
+    assert.match(suffix, /Full-review files: "src\/z\.mjs"/);
+    assert.deepEqual(scopedUnit.workOrder.roleTemplate.keys.filter((key) => !key.startsWith("angle:")), ["resolution-scope"]);
+    const template = await readFile(scopedUnit.workOrder.roleTemplate.path, "utf8");
+    assert.ok(template.includes("`git diff-tree --cc --no-ext-diff -p <merge>`"));
+    assert.match(template, /findings outside those hunks are out of scope for the resolution files/);
 
     // A resolution file with a PR-own edit is listed only for full review: no resolution-hunk limit applies to it.
     await writeFile(planPath, JSON.stringify({ ok: true, repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, prevHead: priorHead, carried: [], mustRerun: [], resolutionDeltaPaths: [], resolutionDeltaFullPaths: ["src/foo.mjs"], resolutionDeltaMerges: ["c".repeat(40)] }), "utf8");
@@ -166,7 +178,7 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     assert.equal(ownEdit.status, 0, ownEdit.stderr || ownEdit.stdout);
     const ownUnit = JSON.parse(ownEdit.stdout).units[0];
     const ownSuffix = await readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.angle-suffix-${ownUnit.scope}.txt`), "utf8");
-    assert.doesNotMatch(ownSuffix, /out of scope for the resolution files/);
+    assert.doesNotMatch(ownSuffix, /Resolution files/);
   });
 });
 
@@ -288,9 +300,8 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
     const { config, errors } = await loadDevLoopConfig({ repoRoot });
     assert.deepEqual(errors, []);
-    const findings = [{ angle: "coverage", severity: "high", summary: "Prior coverage defect remains open", recommendation: "Cover the omitted path", files: ["src/a.mjs", "src/b.mjs"], line: 7 }];
     const plan = buildCarryForwardPlan({
-      log: { headSha: "b".repeat(40), verdict: "findings_present", findings,
+      log: { headSha: "b".repeat(40), verdict: "clean", findings: [],
         provenance: { perAngle: ["coverage", "correctness"].map((angle) => ({ angle, reviewer: "prior-reviewer", model: "review-model" })) } },
       changedFiles: ["docs/readme.md"],
     });
@@ -348,28 +359,19 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     assert.equal(parsedRound.repo, REPO);
     assert.equal(parsedRound.pr, PR);
     const fanin = await consolidateGateFanin(faninOptions);
-    assert.equal(fanin.overallVerdict, "findings_present");
-    assert.equal(fanin.findingsJson[0].angle, "coverage");
-    const consolidatedFindings = toFindingsLogShape(fanin.findings);
-    assert.deepEqual(consolidatedFindings[0], { ...findings[0], disposition: "unjudged" });
-    const provenance = { distinctReviewers: 1, perAngle: plan.carried.map(({ angle, reviewer, model, carriedFromHead, prevVerdict }) =>
-      ({ angle, reviewer, model, carriedFromHead, carriedVerdict: prevVerdict })) };
+    assert.equal(fanin.overallVerdict, "clean");
+    assert.deepEqual(fanin.findings, []);
+    const provenance = { distinctReviewers: 1, perAngle: plan.carried.map(({ angle, reviewer, model, carriedFromHead }) =>
+      ({ angle, reviewer, model, carriedFromHead, carriedVerdict: "clean" })) };
     const writeOptions = { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA,
-      verdict: fanin.overallVerdict, findings: JSON.stringify(consolidatedFindings), executionMode: "fanout_fanin",
+      verdict: fanin.overallVerdict, findings: "[]", executionMode: "fanout_fanin",
       provenance: JSON.stringify(provenance), emitPlan, tmpRoot: path.join(repoRoot, "tmp") };
     const written = await writeGateFindingsLog(writeOptions, { repoRoot });
-    assert.deepEqual(written.log.findings, consolidatedFindings);
+    assert.deepEqual(written.log.findings, []);
     assert.deepEqual(written.log.provenance.perAngle, provenance.perAngle);
-    const newFinding = { ...consolidatedFindings[0], summary: "New High without a fresh review" };
-    for (const extra of [newFinding, consolidatedFindings[0]]) {
-      await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-        findings: JSON.stringify([...consolidatedFindings, extra]) }, { repoRoot }), /unproven findings/);
-    }
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, findings: "[]" }, { repoRoot }), /preserved findings/);
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-      findings: JSON.stringify(consolidatedFindings.map((finding) => ({ ...finding, recommendation: "changed" }))) }, { repoRoot }), /preserved findings/);
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-      findings: JSON.stringify(consolidatedFindings.map((finding) => ({ ...finding, files: ["src/foreign.mjs"] }))) }, { repoRoot }), /preserved findings/);
+    // An all-carried round carries clean angles only, so a finding with no fresh review is refused.
+    const newFinding = { angle: "coverage", severity: "high", summary: "New High without a fresh review", disposition: "unjudged" };
+    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, findings: JSON.stringify([newFinding]) }, { repoRoot }), /unproven findings/);
     for (const identity of [{ repo: "foreign/repo" }, { pr: Number(PR) + 1 }, { repo: undefined }, { pr: undefined }]) {
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions, ...identity }), /round identities/);
     }
@@ -384,7 +386,7 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
         { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA }, { repoRoot }), expected, name);
     }
     await assert.rejects(() => consolidateGateFanin({ ...faninOptions, carryForwardPlan: [] }), /zero-unit carry proof must cover exactly every resolved angle/);
-    for (const replacement of [{ carriedFromHead: "e".repeat(40) }, { reviewer: "unreviewed-identity" }, { findings: [{ ...findings[0], summary: "altered finding" }] }]) {
+    for (const replacement of [{ carriedFromHead: "e".repeat(40) }, { reviewer: "unreviewed-identity" }]) {
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions,
         carryForwardPlan: [{ ...plan.carried[0], ...replacement }, plan.carried[1]] }), /zero-unit carry proof differs from the emitted round's carry-forward plan/);
     }
@@ -485,8 +487,9 @@ test("shares a reviewer for a configured group AND an auto-chunk bundle alike; o
       const composed = await readFile(unit.promptPath, "utf8");
       assert.ok(composed.startsWith(PREFIX_BYTES), `prefix-first for ${unit.scope}`);
       for (const angle of unit.angles) assert.match(composed, new RegExp(angle));
-      for (const instruction of unit.workOrder.angleInstructions) assert.ok(composed.includes(instruction.prompt), `${unit.scope} carries ${instruction.angle} prompt`);
-      assert.ok(composed.includes(`--scope ${unit.scope}`), `composed prompt for ${unit.scope} must state its own --scope value verbatim`);
+      const angleText = await unitAngleText(unit);
+      for (const angle of unit.angles) assert.ok(angleText.includes(`### Angle: ${angle} (persona:`), `${unit.scope} template prints the ${angle} section`);
+      assert.ok(composed.includes(`Dispatch scope: \`${unit.scope}\``), `composed prompt for ${unit.scope} must state its own scope value verbatim`);
     }
   });
 });
@@ -564,7 +567,7 @@ test("fan-in join: consolidateGateFanin consumes per-angle findings artifacts fo
 
     // Reviewers pull first; a result only counts when written after its pull.
     for (const unit of payload.units) {
-      assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
+      assert.match(unit.dispatchPrompt, new RegExp(`^Run \`dev-loops-run --repo-root /\\S+ scripts/github/pull-work-order\\.mjs ${unit.executionIdentity}\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`));
       const pulled = runPullCli(unit, { cwd: tmpDir });
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     }
@@ -627,8 +630,7 @@ test("contradiction-lens's emitted unit leads with the invariant prefix and carr
     assert.equal(role.persona, "review");
     assert.ok(role.prompt && role.prompt.length > 0, "contradiction-lens must resolve a non-empty prompt");
     assert.match(role.prompt, /contradict/i);
-    assert.ok(composed.slice(unit.sectionBytes.prefix).includes(role.prompt), "the work order carries the resolved angle prompt in its suffix");
-    assert.deepEqual(unit.workOrder.angleInstructions, [{ angle: "contradiction-lens", persona: role.persona, prompt: role.prompt }]);
+    assert.ok((await unitAngleText(unit)).includes(`### Angle: contradiction-lens (persona: ${role.persona})\n${role.prompt}`), "the pinned template prints the resolved angle prompt");
   });
 });
 
@@ -647,9 +649,7 @@ test("emits a unit for a resolved angle the config disables (SECURITY_SENSITIVE_
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const unit = JSON.parse(result.stdout).units.find((u) => u.scope === "pre-approval-gate-threat-model");
     assert.ok(unit, "threat-model unit must be emitted");
-    const [instruction] = unit.workOrder.angleInstructions;
-    assert.equal(instruction.angle, "threat-model");
-    assert.match(instruction.prompt, /trust-boundary CHECKLIST/);
+    assert.match(await unitAngleText(unit), /### Angle: threat-model \(persona: [^)]+\)\n[\s\S]*trust-boundary CHECKLIST/);
   });
 });
 
@@ -1043,8 +1043,8 @@ test("--pending --retry-crashed <unit> tells only the named unit to pass --same-
     const result = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", "contradiction-lens"], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr);
     const prompts = await composedPrompts(result);
-    assert.match(prompts["contradiction-lens"], /--scope \S+.*--same-head-retry/);
-    assert.equal(prompts["design-simplicity"].includes("--same-head-retry"), false);
+    assert.match(prompts["contradiction-lens"], /Dispatch scope: `\S+`[\s\S]*Same-head retry: yes/);
+    assert.equal(prompts["design-simplicity"].includes("Same-head retry"), false);
   });
 });
 
@@ -1054,7 +1054,7 @@ test("a plain --pending and a first emission tell no unit to pass --same-head-re
       await seedBundle(tmpDir, { fanout: TWO_PENDING });
       const result = runEmitCli([...RETRY_ARGS, ...extra], { cwd: tmpDir });
       assert.equal(result.status, 0, result.stderr);
-      for (const text of Object.values(await composedPrompts(result))) assert.equal(text.includes("--same-head-retry"), false);
+      for (const text of Object.values(await composedPrompts(result))) assert.equal(text.includes("Same-head retry"), false);
     });
   }
 });
@@ -1086,7 +1086,7 @@ test("the --flag=value form of --retry-crashed keeps its refusal and the inline 
     await seedBundle(tmpDir, { fanout: TWO_PENDING });
     const ok = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
     assert.equal(ok.status, 0, ok.stderr);
-    assert.equal((await composedPrompts(ok))["contradiction-lens"].includes("--same-head-retry"), true);
+    assert.equal((await composedPrompts(ok))["contradiction-lens"].includes("Same-head retry: yes"), true);
     const withoutPending = runEmitCli([...RETRY_ARGS, "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
     assert.equal(withoutPending.status, 2);
     assert.match(withoutPending.stderr, /--retry-crashed applies only to a --pending emission/);
@@ -1113,7 +1113,7 @@ test("a flag-like value for --tmp-root exits 2 before any filesystem step (AC5)"
 
 async function retryFlags(result) {
   const out = {};
-  for (const unit of JSON.parse(result.stdout).units) out[unit.scope] = (await readFile(unit.promptPath, "utf8")).includes("--same-head-retry");
+  for (const unit of JSON.parse(result.stdout).units) out[unit.scope] = (await readFile(unit.promptPath, "utf8")).includes("Same-head retry: yes");
   return out;
 }
 
@@ -1161,8 +1161,8 @@ test("--retry-crashed naming a unit that is not pending refuses and names the pe
 
 test("buildAngleNamingSuffix adds the same-head-retry instruction only when asked (#3642)", () => {
   const unit = { name: "coverage", angles: ["coverage"] };
-  assert.doesNotMatch(buildAngleNamingSuffix(unit, "draft-gate-coverage"), /--same-head-retry/);
-  assert.match(buildAngleNamingSuffix(unit, "draft-gate-coverage", [], [], undefined, null, undefined, [], [], [], true), /--scope draft-gate-coverage.*--same-head-retry/);
+  assert.doesNotMatch(buildAngleNamingSuffix(unit, "draft-gate-coverage"), /Same-head retry/);
+  assert.match(buildAngleNamingSuffix(unit, "draft-gate-coverage", [], undefined, null, undefined, [], [], [], true), /Dispatch scope: `draft-gate-coverage`[\s\S]*Same-head retry: yes/);
 });
 
 test("--pending emits only the pendingGroups subset", async () => {
@@ -1213,6 +1213,22 @@ test("--pending with pending units refuses a malformed --carry-forward-plan-file
     const out = result.stdout + result.stderr;
     assert.match(out, /--carry-forward-plan-file must have a .{1,3}carried.{1,3} array/);
     assert.doesNotMatch(out, /"units"/);
+  });
+});
+
+test("--pending refuses a pre-upgrade --carry-forward-plan-file whose carried entry holds prevVerdict findings_present, with a recovery", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir);
+    const staleFile = path.join(tmpDir, "carry-plan-stale.json");
+    await writeFile(staleFile, JSON.stringify({ carried: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "findings_present" }] }), "utf8");
+    const result = runEmitCli(
+      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", staleFile],
+      { cwd: tmpDir },
+    );
+    assert.notEqual(result.status, 0);
+    const payload = JSON.parse(result.stdout);
+    assert.match(payload.error, /prevVerdict must be "clean"/);
+    assert.match(payload.recovery, /--carry-forward-plan-file/);
   });
 });
 
@@ -1317,6 +1333,30 @@ test("a colliding execution index entry refuses the emission and persists no pla
     assert.equal(body.refusal, "execution_index_collision");
     assert.match(body.error, /^GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — execution index .* already names a different unit/);
     assert.deepEqual(JSON.parse(await readFile(executionIndexPath(tmpRoot, other.executionIdentity), "utf8")), { ...other, emitterRoot: TOOLCHAIN_ROOT });
+    await assert.rejects(() => readFile(buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot }), "utf8"), { code: "ENOENT" });
+  });
+});
+
+test("a unit key that the review template defines no section for refuses the emission with an operator recovery and persists no plan (A5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir, { fanout: { groups: [{ name: "acceptance-criteria", angles: ["acceptance-criteria"] }] } });
+    const tmpRoot = path.join(tmpDir, "tmp");
+    const real = roleTemplateBuilder("review");
+    registerRoleTemplate("review", () => ({ ok: true, text: "# review role template\n\nNo keyed sections.\n" }));
+    const out = [];
+    const write = process.stdout.write;
+    process.stdout.write = (chunk) => (out.push(String(chunk)), true);
+    let status;
+    try {
+      status = await main(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { tmpRootDefault: tmpRoot, ledgerTmpRootDefault: tmpRoot, roundId: "r1-0000beef" });
+    } finally {
+      process.stdout.write = write;
+      registerRoleTemplate("review", real);
+    }
+    assert.equal(status, 1);
+    const body = JSON.parse(out.join(""));
+    assert.deepEqual({ refusal: body.refusal, recovery: /^operator: /.test(body.recovery) }, { refusal: "role_template_key_unknown", recovery: true });
+    assert.match(body.error, /defines no section keyed "angle:acceptance-criteria"/);
     await assert.rejects(() => readFile(buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot }), "utf8"), { code: "ENOENT" });
   });
 });
@@ -2058,45 +2098,41 @@ test("sanitizeScopeSegment collapses non-alphanumeric runs to single hyphens", (
   assert.equal(sanitizeScopeSegment("--edge--"), "edge");
 });
 
-test("buildAngleNamingSuffix names angles and carries their supplied instructions", () => {
-  const single = buildAngleNamingSuffix({ name: "coverage", angles: ["coverage"] }, "draft-gate-coverage", [{ angle: "coverage", persona: "review", prompt: "COVERAGE-PROMPT" }]);
-  assert.match(single, /coverage/);
-  assert.match(single, /COVERAGE-PROMPT/);
-  const group = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity",
-    [{ angle: "dry", persona: "review", prompt: "D" }, { angle: "kiss", persona: "review", prompt: "K" }]);
+test("buildAngleNamingSuffix names the angles and carries no angle prompt", () => {
+  const single = buildAngleNamingSuffix({ name: "coverage", angles: ["coverage"] }, "draft-gate-coverage");
+  assert.match(single, /## Your review angle: coverage/);
+  const group = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity");
   assert.match(group, /dry, kiss/);
-  assert.match(group, /one findings artifact PER ANGLE/);
+  assert.doesNotMatch(group, /### Angle:/);
 });
 
-test("buildAngleNamingSuffix names the Secret leaks check as an exception to the unassigned-angle prohibition for a unit without a security angle", () => {
-  const suffix = buildAngleNamingSuffix({ name: "coverage", angles: ["coverage"] }, "draft-gate-coverage");
-  assert.match(suffix, /reviewing an unassigned angle is prohibited\. The one exception: also apply the Secret leaks check/);
-  assert.match(suffix, /it is never an unassigned angle/);
+// The review template source: the procedure, bounded contract and keyed optional sections of every reviewer unit (ADR 2482).
+const REVIEW_TEMPLATE = readFileSync(path.resolve(import.meta.dirname, "../../agents/templates/review.md"), "utf8");
+
+test("the review template names the Secret leaks check as an exception to the unassigned-angle prohibition", () => {
+  assert.match(REVIEW_TEMPLATE, /reviewing an unassigned angle is prohibited\. The one exception: also apply the Secret leaks check/);
+  assert.match(REVIEW_TEMPLATE, /it is never an unassigned angle/);
 });
 
-test("buildAngleNamingSuffix delivers the resolution_delta resolution paths to the re-run reviewer and adds nothing otherwise (#3284)", () => {
+test("buildAngleNamingSuffix delivers the resolution_delta resolution paths to the re-run reviewer as unit context and adds nothing otherwise (#3284)", () => {
   const unit = { name: "coverage", angles: ["coverage"] };
   const none = buildAngleNamingSuffix(unit, "draft-gate-coverage");
-  assert.doesNotMatch(none, /Resolution scope/);
-  const scoped = buildAngleNamingSuffix(unit, "draft-gate-coverage", [], [], undefined, null, undefined, ["src/foo.mjs"]);
-  assert.match(scoped, /Resolution scope: .*\("src\/foo\.mjs"\)/);
-  assert.doesNotMatch(scoped, /in full/);
-  const withFull = buildAngleNamingSuffix(unit, "draft-gate-coverage", [], [], undefined, null, undefined, ["src/foo.mjs"], ["a".repeat(40)], ["src/z.mjs"]);
-  assert.match(withFull, /review the PR hunks of these re-run files in full \("src\/z\.mjs"\)/);
+  assert.doesNotMatch(none, /Resolution files/);
+  const scoped = buildAngleNamingSuffix(unit, "draft-gate-coverage", [], undefined, null, undefined, ["src/foo.mjs"]);
+  assert.match(scoped, /Resolution files: "src\/foo\.mjs"/);
+  assert.doesNotMatch(scoped, /Full-review files/);
+  const withFull = buildAngleNamingSuffix(unit, "draft-gate-coverage", [], undefined, null, undefined, ["src/foo.mjs"], ["a".repeat(40)], ["src/z.mjs"]);
+  assert.match(withFull, /Full-review files: "src\/z\.mjs"/);
+  assert.match(REVIEW_TEMPLATE, /also review the PR hunks of those re-run files in full/);
 });
 
-test("buildAngleNamingSuffix requires the file-write tool for single-angle and grouped units and keeps the blocked invocation (#2510)", () => {
-  const single = buildAngleNamingSuffix({ name: "acceptance-criteria", angles: ["acceptance-criteria"] }, "pre-approval-gate-acceptance-criteria");
-  const group = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity");
-  for (const suffix of [single, group]) {
-    assert.ok(suffix.includes("with the file-write tool (the `write` builtin, `Write` on Claude Code), never a shell write (redirect, heredoc, `tee`, or an inline script)"));
-    assert.ok(suffix.includes("emit a durable blocked result via: dev-loops-run scripts/github/emit-reviewer-blocked.mjs --run <reviewed head sha> --head-sha <reviewed head sha> --angles <your assigned angles, comma-separated> --completed-angles <angles you finished>"));
-  }
-  assert.match(single, /Write one findings artifact for this angle at its per-angle path with the file-write tool/);
-  assert.match(group, /Write one findings artifact PER ANGLE at its per-angle path, each with the file-write tool .*, never one merged artifact for the unit\./);
+test("the review template requires the file-write tool for single-angle and grouped units and keeps the blocked invocation (#2510)", () => {
+  assert.ok(REVIEW_TEMPLATE.includes("with the file-write tool (the `write` builtin, `Write` on Claude Code), never a shell write (redirect, heredoc, `tee`, or an inline script)"));
+  assert.ok(REVIEW_TEMPLATE.includes("emit a durable blocked result via `dev-loops-run scripts/github/emit-reviewer-blocked.mjs --run <reviewed head sha> --head-sha <reviewed head sha> --angles <your assigned angles, comma-separated> --completed-angles <angles you finished>"));
+  assert.match(REVIEW_TEMPLATE, /Write one findings artifact PER ANGLE at its per-angle path/);
 });
 
-test("buildAngleNamingSuffix adds the fixed verifiedItems instruction to every unit carrying an AC angle, keyed on membership", () => {
+test("unitTemplateKeys names the verified-items section for every unit carrying an AC angle, keyed on membership", () => {
   const units = [
     { name: "acceptance-criteria", angles: ["acceptance-criteria"] },
     { name: "pr-checklist", angles: ["pr-checklist"] },
@@ -2108,14 +2144,13 @@ test("buildAngleNamingSuffix adds the fixed verifiedItems instruction to every u
     ], 1),
   ];
   assert.equal(units[3].angles.length, 3, "a packed unit holding pr-checklist with other angles");
-  for (const unit of units) {
-    const suffix = buildAngleNamingSuffix(unit, "pre-approval-gate-x", [{ angle: unit.angles[0], persona: "review", prompt: "UNRELATED FOCUS" }]);
-    assert.ok(suffix.includes(REVIEWER_VERIFIED_ITEMS_INSTRUCTION), unit.name);
-  }
+  const angleKeys = (angles) => angles.map((angle) => `angle:${angle}`);
+  for (const unit of units) assert.deepEqual(unitTemplateKeys({ angles: unit.angles }), [...angleKeys(unit.angles), "verified-items"], unit.name);
   for (const unit of [{ name: "coverage", angles: ["coverage"] }, ...packDispatchUnits([{ name: "dry", angles: ["dry"] }, { name: "kiss", angles: ["kiss"] }], 1)]) {
-    const suffix = buildAngleNamingSuffix(unit, "pre-approval-gate-x");
-    assert.doesNotMatch(suffix, /verifiedItems/, unit.name);
+    assert.deepEqual(unitTemplateKeys({ angles: unit.angles }), angleKeys(unit.angles), unit.name);
+    assert.doesNotMatch(buildAngleNamingSuffix(unit, "pre-approval-gate-x"), /verifiedItems/, unit.name);
   }
+  assert.match(REVIEW_TEMPLATE, /<!-- section: verified-items -->\nVerified items: in the findings artifact of each `acceptance-criteria` or `pr-checklist` angle you review/);
 });
 
 test("a packed unit carrying acceptance-criteria emits the verifiedItems instruction and stays under the work-order ceiling", async () => {
@@ -2128,7 +2163,7 @@ test("a packed unit carrying acceptance-criteria emits the verifiedItems instruc
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const payload = JSON.parse(result.stdout);
     const prompt = await readFile(payload.units[0].promptPath, "utf8");
-    assert.ok(prompt.includes(REVIEWER_VERIFIED_ITEMS_INSTRUCTION));
+    assert.deepEqual(payload.units[0].workOrder.roleTemplate.keys, [...angles.map((angle) => `angle:${angle}`), "verified-items"]);
     assert.ok(Buffer.byteLength(prompt) < REVIEWER_WORK_ORDER_MAX_BYTES, `${Buffer.byteLength(prompt)} bytes`);
   });
 });
@@ -2136,10 +2171,11 @@ test("a packed unit carrying acceptance-criteria emits the verifiedItems instruc
 // #2372: the suffix states the unit's own emitted scope verbatim as the
 // --scope value, never a value derived from the unit name inside the suffix
 // text itself (an auto-chunk unit's raw name is not a valid scope).
-test("buildAngleNamingSuffix states the unit's emitted scope verbatim as the --scope value", () => {
+test("buildAngleNamingSuffix states the unit's emitted scope verbatim as the Dispatch scope of the unit context", () => {
   const scope = "pre-approval-gate-group-determinism-state-concurrency";
   const suffix = buildAngleNamingSuffix({ name: "group:determinism+state-concurrency", angles: ["determinism", "state-concurrency"] }, scope);
-  assert.ok(suffix.includes(`--scope ${scope}`));
+  assert.ok(suffix.includes(`Dispatch scope: \`${scope}\``));
+  assert.match(REVIEW_TEMPLATE, /pass `--scope <the Dispatch scope of your Unit context>` verbatim to the mandatory `verify-fresh-review-context\.mjs` sentinel/);
 });
 
 // Copilot review on PR 2404: a caller that omits `scope` must not render the
@@ -2162,9 +2198,9 @@ test("buildAngleNamingSuffix throws when scope is missing", () => {
 test("buildAngleNamingSuffix carries the bounded reviewer contract: budget, prohibited probes, scope, blocked escape hatch for both bound failures", () => {
   assert.equal(REVIEWER_UNIT_BUDGET.maxModelTurns, 45);
   assert.equal(REVIEWER_UNIT_BUDGET.maxToolCalls, 50);
-  const suffix = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity");
-  assert.match(suffix, new RegExp(String(REVIEWER_UNIT_BUDGET.maxModelTurns)));
-  assert.match(suffix, new RegExp(String(REVIEWER_UNIT_BUDGET.maxToolCalls)));
+  const context = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity");
+  assert.match(context, new RegExp(`Budget: ${REVIEWER_UNIT_BUDGET.maxModelTurns} model turns, ${REVIEWER_UNIT_BUDGET.maxToolCalls} tool calls`));
+  const suffix = REVIEW_TEMPLATE;
   assert.equal(PROHIBITED_REVIEWER_OPERATIONS.length, 7);
   const expectedProhibitedPhrases = [
     /poll PR state/,
@@ -2176,7 +2212,7 @@ test("buildAngleNamingSuffix carries the bounded reviewer contract: budget, proh
     /unassigned angles/,
   ];
   for (const phrase of expectedProhibitedPhrases) assert.match(suffix, phrase);
-  assert.match(suffix, /review ONLY the angle\(s\) named above/);
+  assert.match(suffix, /review ONLY the angle\(s\) named in your execution context/);
   assert.match(suffix, /emit-reviewer-blocked\.mjs/);
   // Broadened wording: not limited to budget exhaustion — also covers being
   // unable to finish every assigned angle (reviewer_coverage_incomplete).
@@ -2204,20 +2240,14 @@ test("buildAngleNamingSuffix carries the bounded reviewer contract: budget, proh
   assert.doesNotMatch(suffix, /node scripts\/github\/emit-reviewer-blocked\.mjs/);
 });
 
-test("buildAngleNamingSuffix carries each angle's resolved persona and prompt, and any unit-scoped required read", () => {
-  const instructions = [
-    { angle: "dry", persona: "review", prompt: "DRY-PROMPT-TEXT" },
-    { angle: "kiss", persona: "review", prompt: "KISS-PROMPT-TEXT" },
-  ];
-  const suffix = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity", instructions,
+test("buildAngleNamingSuffix carries any unit-scoped required read", () => {
+  const suffix = buildAngleNamingSuffix({ name: "design-simplicity", angles: ["dry", "kiss"] }, "pre-approval-gate-group-design-simplicity",
     [{ kind: "scoped-evidence", path: "/w/tmp/x.briefing-docs-only.txt", sha256: "f".repeat(64), bytes: 12, required: true }]);
-  assert.match(suffix, /### Angle: dry \(persona: review\)\nDRY-PROMPT-TEXT/);
-  assert.match(suffix, /### Angle: kiss \(persona: review\)\nKISS-PROMPT-TEXT/);
   assert.ok(suffix.includes("/w/tmp/x.briefing-docs-only.txt") && suffix.includes("f".repeat(64)));
   assert.doesNotMatch(suffix, /resolveReviewerRole/);
 });
 
-test("emitter: angleInstructions carry the merged-config resolved prompt of every covered angle, inside the prompt suffix", async () => {
+test("emitter: the pinned template carries the merged-config resolved prompt of every covered angle as a keyed section", async () => {
   await withTmpDir(async (tmpDir) => {
     await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  preApproval:\n    angles:\n      - name: kiss\n        persona: review\n        prompt: CUSTOM-KISS-PROMPT from the repo layer\n", "utf8");
     await seedBundle(tmpDir);
@@ -2227,13 +2257,11 @@ test("emitter: angleInstructions carry the merged-config resolved prompt of ever
     const { config } = await loadDevLoopConfig({ repoRoot: tmpDir });
     assert.equal(resolveReviewerRole(config, "kiss").prompt, "CUSTOM-KISS-PROMPT from the repo layer");
     for (const unit of payload.units) {
-      assert.deepEqual(unit.workOrder.angleInstructions.map((i) => i.angle), unit.angles);
-      const composed = await readFile(unit.promptPath, "utf8");
-      for (const instruction of unit.workOrder.angleInstructions) {
-        const role = resolveReviewerRole(config, instruction.angle);
-        assert.equal(instruction.prompt, role.prompt);
-        assert.equal(instruction.persona, role.persona);
-        assert.ok(composed.slice(unit.sectionBytes.prefix).includes(role.prompt), `${instruction.angle} prompt sits in the suffix`);
+      assert.equal("angleInstructions" in unit.workOrder, false);
+      const angleText = await unitAngleText(unit);
+      for (const angle of unit.angles) {
+        const role = resolveReviewerRole(config, angle);
+        assert.ok(angleText.includes(`### Angle: ${angle} (persona: ${role.persona})\n${role.prompt}`), `${angle} prompt sits in the pinned template`);
       }
     }
   });
@@ -2266,16 +2294,13 @@ test("emitter: refuses a composed prompt over the work-order ceiling or carrying
   }
 });
 
-test("emitter: an oversized consumer-configured angle prompt refuses (exit 1) naming the unit, its angles, and the byte count", async () => {
+test("emitter: an oversized consumer-configured angle prompt stays in the pinned template and out of the composed prompt", async () => {
   await withTmpDir(async (tmpDir) => {
     await writeFile(path.join(tmpDir, ".devloops"), `version: 1\ngates:\n  preApproval:\n    angles:\n      - name: kiss\n        persona: review\n        prompt: ${"k".repeat(REVIEWER_WORK_ORDER_MAX_BYTES)}\n`, "utf8");
     await seedBundle(tmpDir);
     const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
-    assert.equal(result.status, 1, result.stderr || result.stdout);
-    const { error } = JSON.parse(result.stdout);
-    assert.match(error, /unit "design-simplicity"/);
-    assert.match(error, /angles dry, kiss/);
-    assert.match(error, /is \d+ bytes \(prefix \d+, volatile \d+, suffix \d+\), over the REVIEWER_WORK_ORDER_MAX_BYTES ceiling/);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    for (const unit of JSON.parse(result.stdout).units) assert.ok(Buffer.byteLength(await readFile(unit.promptPath, "utf8")) < REVIEWER_WORK_ORDER_MAX_BYTES, unit.scope);
   });
 });
 
@@ -2306,7 +2331,7 @@ test("each unit's budget scales with the filtered diff it reads; a docs-only uni
     assert.deepEqual([fullUnit.budget.maxToolCalls, fullUnit.budget.maxModelTurns], [52, 47]);
     assert.deepEqual(fullUnit.workOrder.executionRules.budget, fullUnit.budget);
     const suffix = await readFile(path.join(tmpDir, "tmp", "gate-context", "o-r", "pr-7", `${GATE}-${HEAD_SHA}.angle-suffix-${fullUnit.scope}.txt`), "utf8");
-    assert.match(suffix, /--max-model-turns 47 --max-tool-calls 52/);
+    assert.match(suffix, /Budget: 47 model turns, 52 tool calls/);
   });
 });
 
@@ -2350,10 +2375,8 @@ test("unitBudgetBasis counts every block when a unit mixes a docs-only angle wit
 });
 
 test("buildAngleNamingSuffix prints a scaled unit's computed budget, never the floor constants", () => {
-  const suffix = buildAngleNamingSuffix({ name: "coverage", angles: ["coverage"] }, "pre-approval-gate-coverage", [], [], { maxModelTurns: 70, maxToolCalls: 75, maxAngles: 5 });
-  assert.match(suffix, /Budget: at most 70 model turns and 75 tool calls for this unit/);
-  assert.match(suffix, /more than 70 model turns or 75 tool calls/);
-  assert.match(suffix, /--max-model-turns 70 --max-tool-calls 75 /);
+  const suffix = buildAngleNamingSuffix({ name: "coverage", angles: ["coverage"] }, "pre-approval-gate-coverage", [], { maxModelTurns: 70, maxToolCalls: 75, maxAngles: 5 });
+  assert.match(suffix, /Budget: 70 model turns, 75 tool calls/);
   assert.doesNotMatch(suffix, /\b45 model turns|\b50 tool calls/);
 });
 
@@ -2719,7 +2742,7 @@ test("packDispatchUnits: the recorded bound sets bin capacity, a missing bound m
   assert.equal(packDispatchUnits([unit("p", 4), unit("q", 6)], 1), null);
 });
 
-const BOUND_ANGLES = ["srp", "soc", "ocp", "lsp", "isp", "dip", "dry", "kiss", "yagni", "deep", "determinism"];
+const BOUND_ANGLES = ["srp", "soc", "ocp", "lsp", "isp", "dip", "docs", "kiss", "correctness-final", "deep", "determinism"];
 
 // Writes a real context whose one configured group holds `groupAngles`, then
 // stamps the recorded bound on the artifact's fanout plan like the producer.
@@ -2843,11 +2866,11 @@ test("main(): a missing recorded bound splits the same 6-angle group at 5 and re
   });
 });
 
-test("buildAngleNamingSuffix passes --unit-bound to the blocked command only above the default bound", () => {
+test("buildAngleNamingSuffix names the Unit bound only above the default bound, and the template tells the reviewer to pass it to the blocked command", () => {
   const unit = { name: "design-simplicity", angles: ["dry", "kiss"] };
-  const at10 = buildAngleNamingSuffix(unit, "pre-approval-gate-group-design-simplicity", [], [], REVIEWER_UNIT_BUDGET, null, 10);
-  assert.match(at10, /--max-tool-calls \d+ --unit-bound 10 --findings-dir/);
-  assert.doesNotMatch(buildAngleNamingSuffix(unit, "pre-approval-gate-group-design-simplicity"), /--unit-bound/);
+  assert.match(buildAngleNamingSuffix(unit, "pre-approval-gate-group-design-simplicity", [], REVIEWER_UNIT_BUDGET, null, 10), /Unit bound: 10/);
+  assert.doesNotMatch(buildAngleNamingSuffix(unit, "pre-approval-gate-group-design-simplicity"), /Unit bound/);
+  assert.match(REVIEW_TEMPLATE, /When your Unit context has a Unit bound line, add `--unit-bound <that unit bound>`/);
 });
 
 // #3166 AC1: a size-tier plan recorded in the gate-context artifact survives emit-fanout-dispatch on both gates as one unit and one scope.
@@ -2874,6 +2897,115 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) {
     });
   });
 }
+
+// issue 3784 slice pack: the shipped size tier packs this repo's resolved draft and pre-approval sets.
+const PACK_REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const { config: PACK_CONFIG } = await loadDevLoopConfig({ repoRoot: PACK_REPO_ROOT });
+const RISK_FILE = "scripts/loop/consolidate-fanin.mjs";
+const packDiff = (files, lines, seam) => ({
+  nameStatusOutput: files.map((file) => `M\t${file}\n`).join(""),
+  diffOutput: files.map((file) => {
+    const body = file.endsWith(".md") ? Array.from({ length: 3 }, (_, i) => `+Line ${i} of the guide.`) : [...(seam ? ['+spawnSync("git", ["status"]);'] : []), ...Array.from({ length: lines }, (_, i) => `+const v${i} = ${i} * 2;`)];
+    return `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,${body.length} @@\n${body.join("\n")}\n`;
+  }).join(""),
+});
+const packSize = (wholeLogicLoc) => ({ outcome: wholeLogicLoc > 400 ? "escalate" : "pass", wholeLogicLoc, tierLogicLoc: { t1: 0 } });
+const packEnv = (harness) => {
+  const env = { ...process.env };
+  delete env.CLAUDECODE;
+  delete env.CODEX_THREAD_ID;
+  if (harness === "claude") env.CLAUDECODE = "1";
+  if (harness === "codex") env.CODEX_THREAD_ID = "codex-thread-1";
+  return env;
+};
+const packUnits = (plan) => expandDispatchUnits(plan.groups, new Set(), plan.unitBound);
+async function packRound(config, key, { files = [RISK_FILE], lines = 30, seam = false, fullLabel = false, harness = "pi" } = {}) {
+  const sizeOutcome = packSize(lines);
+  const resolved = await resolveGateAnglesDynamic(config, key, { diff: packDiff(files, lines, seam), hasFullLabel: fullLabel, checkFloors: true, sizeOutcome, seamFirstRound: true });
+  const angles = resolved.recommendedAngles ?? resolveGateAngles(config, key);
+  const plan = resolveFanoutDispatch(config, key, angles, { env: packEnv(harness), harness, fullLabel, sizeOutcome, changedFiles: files });
+  return { angles, plan };
+}
+
+for (const lines of [30, 900]) {
+  test(`issue 3784: a default draft_gate on a ${lines}-line risk-path diff packs every resolved angle into 2 dispatch units of at most 10`, async () => {
+    const { angles, plan } = await packRound(PACK_CONFIG, "draft", { lines });
+    const units = packUnits(plan);
+    assert.equal(units.length, 2);
+    assert.ok(units.every((unit) => unit.angles.length <= 10));
+    assert.deepEqual(units.flatMap((unit) => unit.angles).sort(), [...angles].sort());
+    assert.equal(plan.sizeTier.tier.maxAnglesPerUnit, 10);
+    assert.ok(angles.includes("dry"), "dry is a normal draft pool angle");
+    assert.ok(!angles.includes("threat-model"), "no seam, no threat-model");
+  });
+}
+
+test("issue 3784: a security-seam diff adds threat-model inside the packed draft units", async () => {
+  const { angles, plan } = await packRound(PACK_CONFIG, "draft", { seam: true });
+  assert.ok(angles.includes("threat-model"));
+  assert.ok(packUnits(plan).some((unit) => unit.angles.includes("threat-model")));
+  assert.ok(packUnits(plan).length <= 2);
+});
+
+test("issue 3784: a gate:full round resolves threat-model on a seam diff, records no applied tier and fits one wave, as does the full static pool", async () => {
+  const { angles, plan } = await packRound(PACK_CONFIG, "draft", { fullLabel: true, seam: true });
+  assert.ok(angles.includes("dry") && angles.includes("threat-model"));
+  for (const roundPlan of [plan, resolveFanoutDispatch(PACK_CONFIG, "draft", [...resolveGateAngles(PACK_CONFIG, "draft"), "threat-model"], { env: packEnv("pi"), fullLabel: true, sizeOutcome: packSize(30), changedFiles: [RISK_FILE] })]) {
+    assert.equal(roundPlan.sizeTier.tier, null);
+    assert.deepEqual(roundPlan.sizeTier.reasons, ["gate_full_label"]);
+    assert.equal(roundPlan.unitBound, 5);
+    assert.equal(roundPlan.wavePlan.length, 1);
+  }
+});
+
+for (const seam of [false, true]) {
+  test(`issue 3784: pre_approval_gate dispatches its six angles${seam ? " plus threat-model" : ""} in one dispatch unit, with neither dry nor yagni`, async () => {
+    const { angles, plan } = await packRound(PACK_CONFIG, "preApproval", { seam, files: [RISK_FILE, "docs/guide.md"] });
+    const expected = ["docs", "pr-checklist", "holistic", "contradiction-lens", "acceptance-criteria", "renderer-security", ...(seam ? ["threat-model"] : [])];
+    assert.deepEqual([...angles].sort(), expected.sort());
+    assert.equal(packUnits(plan).length, 1);
+    assert.deepEqual(packUnits(plan)[0].angles.slice().sort(), [...angles].sort());
+  });
+}
+
+test("issue 3784: a logic-change fixture under this repo's dynamic.subtractive resolves dry at draft_gate and packs it into a unit", async () => {
+  assert.equal(PACK_CONFIG.gates.draft.dynamic.subtractive, true);
+  const { angles, plan } = await packRound(PACK_CONFIG, "draft", { lines: 60 });
+  assert.ok(angles.includes("dry"));
+  assert.ok(packUnits(plan).some((unit) => unit.angles.includes("dry")));
+});
+
+// A consumer with no gates.fanout keys and no angle entries inherits the shipped tier, pool and groups on every harness.
+for (const harness of ["pi", "claude", "codex"]) {
+  test(`issue 3784 (${harness}): a consumer config with no fanout keys packs the same memberships, resolves dry at draft_gate and neither dry nor yagni at pre_approval_gate`, async () => {
+    await withTmpDir(async (consumerRoot) => {
+      const { config, errors } = await loadDevLoopConfig({ repoRoot: consumerRoot });
+      assert.deepEqual(errors, []);
+      const draft = await packRound(config, "draft", { files: ["src/app.mjs"], harness });
+      assert.ok(draft.angles.includes("dry"));
+      assert.equal(draft.plan.unitBound, 10);
+      assert.ok(packUnits(draft.plan).every((unit) => unit.angles.length <= 10));
+      assert.deepEqual(packUnits(draft.plan).flatMap((unit) => unit.angles).sort(), [...draft.angles].sort());
+      const reference = await packRound(config, "draft", { files: ["src/app.mjs"], harness: "pi" });
+      assert.deepEqual(draft.plan.groups.map((g) => [...g.angles].sort()), reference.plan.groups.map((g) => [...g.angles].sort()), "the same memberships on every harness");
+      const preApproval = await packRound(config, "preApproval", { files: ["src/app.mjs"], harness });
+      assert.ok(!preApproval.angles.includes("dry") && !preApproval.angles.includes("yagni"));
+      assert.equal(packUnits(preApproval.plan).length, 1);
+    });
+  });
+}
+
+test("issue 3784: a consumer whose angles resolve to two model tiers keeps existing grouping with mixed_model_base_unit", async () => {
+  await withTmpDir(async (consumerRoot) => {
+    await writeFile(path.join(consumerRoot, ".devloops"), JSON.stringify({ version: 1, models: { tiers: { low: { claude: "sonnet" }, high: { claude: "opus" } } }, gates: { draft: { angles: [{ name: "link-check", tier: "low" }] } } }));
+    const { config, errors } = await loadDevLoopConfig({ repoRoot: consumerRoot });
+    assert.deepEqual(errors, []);
+    const plan = resolveFanoutDispatch(config, "draft", ["link-check", "config-drift"], { env: packEnv("claude"), harness: "claude", sizeOutcome: packSize(30), changedFiles: ["src/app.mjs"] });
+    assert.deepEqual(plan.sizeTier.reasons, ["mixed_model_base_unit"]);
+    assert.equal(plan.sizeTier.tier, null);
+    assert.equal(plan.unitBound, 5);
+  });
+});
 
 test("a multi-part filtered diff: the unit prompt lists every diff part with its size, in order, and the budget counts the whole diff", async () => {
   await withTmpDir(async (tmpDir) => {
@@ -2905,18 +3037,17 @@ test("a multi-part filtered diff: the unit prompt lists every diff part with its
   });
 });
 
-test("the unit prompt describes the optional bundle files and their fields, under the work-order ceiling", async () => {
+test("the unit prompt holds no optional-field procedure (the review role template carries it), under the work-order ceiling", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedRealConfiguredGroupBundle(tmpDir);
     const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const [unit] = JSON.parse(result.stdout).units;
     const prompt = await readFile(path.resolve(tmpDir, unit.promptPath), "utf8");
-    const start = prompt.indexOf("## Optional read fields");
-    const section = prompt.slice(start, prompt.indexOf("\n\n## ", start));
-    assert.ok(section.length > 0 && Buffer.byteLength(section) < 900);
+    assert.ok(!prompt.includes("## Optional read fields"));
+    const fields = buildSourceTemplate("review").text;
     for (const field of ["adjacentCode.files[]", "`path`", "`role`", "`bytes`", "`allPassed`", "suites[]", "raw-diff"]) {
-      assert.ok(section.includes(field), field);
+      assert.ok(fields.includes(field), field);
     }
     assert.ok(unit.promptBytes < REVIEWER_WORK_ORDER_MAX_BYTES);
   });
@@ -2928,6 +3059,16 @@ async function writeAngleArtifact(tmpDir, tmpRoot) {
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, "contradiction-lens.json"), JSON.stringify({ angle: "contradiction-lens", verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
 }
+
+test("a relative --tmp-root still yields the root form of the dispatch pointer", async () => {
+  await withTmpDir(async (raw) => {
+    const tmpDir = await realpath(raw);
+    await seedBundle(tmpDir);
+    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", "tmp"], { cwd: tmpDir });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    for (const unit of JSON.parse(result.stdout).units) assert.match(unit.dispatchPrompt, new RegExp(`--repo-root ${tmpDir} scripts/github/pull-work-order.mjs`));
+  });
+});
 
 test("issue 3416: with a distinct --tmp-root the sentinels under cwd/tmp still retire and the findings follow --tmp-root", async () => {
   await withTmpDir(async (tmpDir) => {
@@ -3141,7 +3282,9 @@ test("emit-fanout-dispatch.mjs draft_gate without --ci-file refuses with ci_file
 
 test("a --pending --retry-crashed emit against a stale context drops finished units and keeps their identity (#3661)", async () => {
   await withTmpDir(async (repoRoot) => {
-    const { id, tmpRoot, emitArgs, wave1 } = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const { id, tmpRoot, emitArgs, wave1 } = round;
+    await pullFinished(round, repoRoot, ["srp", "soc"]);
     const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["pr-description"]]);
@@ -3153,11 +3296,124 @@ test("a --pending --retry-crashed emit against a stale context drops finished un
   });
 });
 
+test("issue 3884: --pending --retry-crashed resumes only a unit whose artifact is blocked and leaves the finished siblings' artifacts unchanged", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const { id, tmpRoot, emitArgs, wave1, findingsDir } = round;
+    await pullFinished(round, repoRoot, ["srp", "soc"]);
+    await writeFile(path.join(findingsDir, "pr-description.json"), JSON.stringify({ angle: "pr-description", verdict: "blocked", headSha: HEAD_SHA, findings: [] }), "utf8");
+    const before = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
+    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["pr-description"]]);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.map((unit) => unit.resumed === true), [true, true, false]);
+    for (const unit of plan.units.filter((u) => u.resumed)) {
+      assert.equal(unit.executionIdentity, wave1.find((w) => w.scope === unit.scope).executionIdentity);
+    }
+    const after = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
+    assert.deepEqual(after, before);
+  });
+});
+
+const promptHasSameHeadRetry = async (unit) => (await readFile(unit.promptPath, "utf8")).includes("Same-head retry: yes");
+
+test("issue 3884: --pending emits a receipt-less unit with newer clean artifacts, --retry-crashed accepts it, and a unit with a matching receipt stays resumed", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const { id, tmpRoot, emitArgs } = round;
+    await pullFinished(round, repoRoot, ["srp"]);
+    const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
+    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "soc"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    const units = JSON.parse(retry.stdout).units;
+    const soc = units.find((unit) => unit.angles[0] === "soc");
+    assert.equal(await promptHasSameHeadRetry(soc), true);
+    assert.equal(await promptHasSameHeadRetry(units.find((unit) => unit.angles[0] === "pr-description")), false);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.map((unit) => unit.resumed === true), [true, false, false]);
+  });
+});
+
+test("issue 3884: --pending keeps a pulled unit pending when its result predates the pull receipt", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+    // The context is older than the artifact, and the artifact is older than the receipt, regardless of filesystem timestamp granularity.
+    const now = Date.now();
+    await utimes(round.contextPath, new Date(now - 20_000), new Date(now - 20_000));
+    await utimes(path.join(round.findingsDir, "srp.json"), new Date(now - 10_000), new Date(now - 10_000));
+    const pulled = runPullCli(round.wave1.find((unit) => unit.angles[0] === "srp"), { cwd: repoRoot });
+    assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"], ["srp"]]);
+  });
+});
+
+test("issue 3884: --pending --retry-pending emits each pending unit with --same-head-retry, and --retry-pending alone is a usage error", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+    const { emitArgs } = round;
+    await pullFinished(round, repoRoot, ["srp"]);
+    const retry = runEmitCli([...emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    const units = JSON.parse(retry.stdout).units;
+    assert.deepEqual(units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
+    for (const unit of units) assert.equal(await promptHasSameHeadRetry(unit), true);
+    const usage = runEmitCli([...emitArgs, "--retry-pending"], { cwd: repoRoot });
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /--retry-pending applies only to a --pending emission/);
+  });
+});
+
+test("issue 3884: --pending keeps a unit pending when no prior plan entry covers its angles", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    await pullFinished(round, repoRoot, ["srp", "soc"]);
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    plan.units = plan.units.filter((entry) => !entry.angles.includes("srp"));
+    await writeFile(planPath, JSON.stringify(plan), "utf8");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["srp"]]);
+  });
+});
+
+test("issue 3884: --pending keeps a multi-angle unit pending when its prior entry covers only part of it", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"], [{ name: "pair", angles: ["srp", "soc"] }, { name: "pr-description", angles: ["pr-description"] }]);
+    await pullFinished(round, repoRoot, ["srp"]);
+    await round.writeArtifact("soc");
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    const pair = plan.units.find((entry) => entry.angles.includes("soc"));
+    pair.angles = ["srp"];
+    if (pair.workOrder?.outputRefs) pair.workOrder.outputRefs = pair.workOrder.outputRefs.slice(0, 1);
+    if (pair.outputRefs) pair.outputRefs = pair.outputRefs.slice(0, 1);
+    await writeFile(planPath, JSON.stringify(plan), "utf8");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["srp", "soc"]]);
+  });
+});
+
+// Pulls each finished unit's work order, then rewrites its artifact so the result is newer than the pull receipt.
+async function pullFinished({ wave1, writeArtifact }, repoRoot, angles) {
+  for (const unit of wave1.filter((w) => angles.includes(w.angles[0]))) {
+    const pulled = runPullCli(unit, { cwd: repoRoot });
+    assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
+  }
+  for (const angle of angles) await writeArtifact(angle);
+}
+
 // Builds the three-angle round, emits wave 1 and writes a clean artifact for each finished angle.
-async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-description"]) {
+async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-description"], groups = null) {
   const gate = "draft_gate";
   const angles = ["srp", "soc", "pr-description"];
-  await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: angles.map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
+  await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: groups ?? angles.map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
   const { config } = await loadDevLoopConfig({ repoRoot });
   const id = { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA };
   const tmpRoot = path.join(repoRoot, "tmp");
@@ -3167,13 +3423,33 @@ async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-desc
   const full = runEmitCli(emitArgs, { cwd: repoRoot });
   assert.equal(full.status, 0, full.stderr || full.stdout);
   const wave1 = JSON.parse(full.stdout).units;
-  assert.equal(wave1.length, 3);
+  assert.equal(wave1.length, groups ? groups.length : 3);
   const findingsDir = buildGateReviewsDir({ ...id, tmpRoot });
   await mkdir(findingsDir, { recursive: true });
   const writeArtifact = (angle) => writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
   for (const angle of finished) await writeArtifact(angle);
   return { id, tmpRoot, emitArgs, wave1, findingsDir, writeArtifact, contextPath: buildGateContextPath({ ...id, tmpRoot }) };
 }
+
+test("each unit's dispatchPrompt names the checkout that holds its index entry, and a pull from another repository works", async () => {
+  await withTmpDir(async (rawB) => withTmpDir(async (rawA) => {
+    const [repoB, repoA] = [await realpath(rawB), await realpath(rawA)];
+    initGitFixture(repoA, { branch: "main" });
+    initGitFixture(repoB, { branch: "main" });
+    const { wave1 } = await setupThreeAngleRound(repoB);
+    for (const unit of wave1) {
+      assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run --repo-root ${repoB} scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
+      assert.ok(existsSync(executionIndexPath(path.join(repoB, "tmp"), unit.executionIdentity)));
+    }
+    const unit = wave1[0];
+    const [, ...args] = /`([^`]+)`/.exec(unit.dispatchPrompt)[1].split(" ");
+    const pulled = spawnSync("node", [path.resolve(".claude/bin/dev-loops-run"), ...args], { encoding: "utf8", cwd: repoA });
+    assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
+    assert.equal(pulled.stdout, await readFile(unit.promptPath, "utf8"));
+    assert.ok(existsSync(pullReceiptPath(path.join(repoB, "tmp"), unit.workOrderRef)));
+    assert.equal(existsSync(path.join(repoA, "tmp", "work-order-receipts")), false);
+  }));
+});
 
 test("fan-in accepts the resumed units and the retried unit of a --pending --retry-crashed round (#3661)", async () => {
   await withTmpDir(async (repoRoot) => {
@@ -3184,6 +3460,7 @@ test("fan-in accepts the resumed units and the retried unit of a --pending --ret
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     };
     for (const unit of wave1.filter((w) => w.angles[0] !== "pr-description")) pull(unit);
+    for (const angle of ["srp", "soc"]) await writeArtifact(angle);
     const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     pull(JSON.parse(retry.stdout).units[0]);
@@ -3214,7 +3491,9 @@ test("a --pending emit drops nothing when the context was rebuilt after the arti
 
 test("a --pending emit with every unit finished refuses with fan-in recovery and keeps the keyed plan (#3661)", async () => {
   await withTmpDir(async (repoRoot) => {
-    const { id, tmpRoot, emitArgs, contextPath } = await setupThreeAngleRound(repoRoot);
+    const round = await setupThreeAngleRound(repoRoot);
+    const { id, tmpRoot, emitArgs, contextPath } = round;
+    await pullFinished(round, repoRoot, ["srp", "soc", "pr-description"]);
     const past = new Date(Date.now() - 60_000);
     await utimes(contextPath, past, past);
     const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
@@ -3229,7 +3508,9 @@ test("a --pending emit with every unit finished refuses with fan-in recovery and
 
 test("a --pending emit whose keyed-plan restore fails returns the structured refusal (#3661)", async () => {
   await withTmpDir(async (repoRoot) => {
-    const { tmpRoot, contextPath } = await setupThreeAngleRound(repoRoot);
+    const round = await setupThreeAngleRound(repoRoot);
+    const { tmpRoot, contextPath } = round;
+    await pullFinished(round, repoRoot, ["srp", "soc", "pr-description"]);
     const past = new Date(Date.now() - 60_000);
     await utimes(contextPath, past, past);
     const writes = [];

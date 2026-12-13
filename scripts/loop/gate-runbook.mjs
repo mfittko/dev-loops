@@ -9,12 +9,13 @@
  * no pin does not reach the runbook, so the contract stays canonical and a pin is added with each new
  * load-bearing command argument or stop value.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "../_core-helpers.mjs";
+import { buildRoleTemplate, ruleIdsIn } from "../github/_role-template.mjs";
 import { isDevLoopsCheckout, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: gate-runbook.mjs [--docs-dir <path>] [--repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>]
@@ -30,7 +31,6 @@ export const CONTRACT_FILE = "gate-review-sub-loop-contract.md";
 export const GATE_DOCS = [CONTRACT_FILE, "gate-coordinator-contract.md", "gate-coordinator-fanout-contract.md", "gate-judge-contract.md", "gate-fixer-contract.md"];
 export const RUNBOOK_COMMAND = "dev-loops-run --repo-root <checkout> cli/index.mjs gate runbook";
 const DEFAULT_DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../skills/docs");
-const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 
 /** Each load-bearing runbook value: the contract phrase that owns it and the runbook phrase that projects it. */
 export const CONTRACT_PINS = [
@@ -106,12 +106,12 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 9. Dispatch and join one wave.
    Models (MAIN-CLAUDE-DISPATCH-MODEL): \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-role --gate "$GATE" --angle <angle> --harness "$HARNESS"\` per angle of the unit. Use the common model, else the \`review\` role model (\`gate resolve-role --role review --harness "$HARNESS"\`). On Pi use \`resolveRoleModel\`, non-null.
    Dispatch (GATE-EXEC-FANOUT-DISPATCH-EMIT): every unit of the wave in ONE message, one \`Agent\` call per unit with \`subagent_type: "dev-loops:review"\` and \`prompt\` = that unit's \`dispatchPrompt\` byte for byte, with no added prose. On Pi send the wave as ONE \`subagent\` call with one \`runs.all\` and a unique key per unit.
-   Collect (GATE-EXEC-COLLECTABLE-DISPATCH): reviewers write \`tmp/gate-reviews/$SLUG/pr-$N/$GATE-$H/<angle>.json\`; a killed reviewer is failed, never evidence.
+   Collect (GATE-EXEC-COLLECTABLE-DISPATCH): reviewers write \`tmp/gate-reviews/$SLUG/pr-$N/$GATE-$H/<angle>.json\`.
    Join (GATE-EXEC-HARNESS-JOIN) in the same turn, in the foreground, with an explicit \`--timeout\` and one \`--unit <scope>\` per unit of the wave:
    \`dev-loops-run --repo-root "$W" cli/index.mjs gate wait-for-units --emit-plan "$G/$GATE-$H.emit-plan.json" --unit <scope> --timeout 540\`
-   The outcome decides, never a notification. \`all_done\`: continue. \`pending\` (GATE-EXEC-BOUNDED-WAIT-CAP): run \`reissue\` unchanged. \`timeout\`: re-run the original command with the original \`--timeout\`; after three consecutive \`timeout\` outcomes with the same \`missing\` scopes, stop with \`units_stalled\`. \`round_retired\`: stop with \`round_retired\` (GATE-EXEC-ROUND-RETIREMENT). Never join in the background, wait with \`sleep\`, a poll loop or \`Monitor\`, or end the turn to await a child (END-TURN-AND-AWAIT-WAKE). On Pi the blocking \`runs.all\` call is the join.
+   \`all_done\`: continue. \`pending\` (GATE-EXEC-BOUNDED-WAIT-CAP): run \`reissue\` unchanged. \`timeout\`: re-run the original command with the original \`--timeout\`; after three consecutive \`timeout\` outcomes with the same \`missing\` scopes, stop with \`units_stalled\`. \`round_retired\`: stop with \`round_retired\` (GATE-EXEC-ROUND-RETIREMENT). Never join in the background, wait with \`sleep\`, a poll loop or \`Monitor\`, or end the turn to await a child (END-TURN-AND-AWAIT-WAKE). On Pi the blocking \`runs.all\` call is the join.
    A failed unit follows GATE-EXEC-DISPATCH-RETRY-BACKOFF. Retry the same unit on a transient 429 or 5xx after 30s, 60s and 120s (\`planDispatchRetry\`). Never abort the round on a transient failure. When \`planDispatchRetry\` returns \`reduceConcurrency: true\`, halve the concurrency through \`backoffMaxConcurrent\`, recompute the waves, then fall back to foreground one-at-a-time dispatch. On a hard 4xx (for example 402) retry nothing and escalate to the supervisor at once.
-10. Fan-in (Phase 3; GATE-EXEC-ARTIFACT-HEAD-STAMP). \`--expected-dispatch-units\` is the emitter's stdout \`count\`. At a \`count\` of 0 omit \`--expected-dispatch-units\`. On a carry-forward round add \`--carried-angles "$CARRIED" --carry-forward-plan-file "$PLAN"\`. A non-zero exit stops the round.
+10. Fan-in (Phase 3; GATE-EXEC-ARTIFACT-HEAD-STAMP). \`--expected-dispatch-units\` is the emitter's stdout \`count\`. At a \`count\` of 0 omit \`--expected-dispatch-units\`. On a carry-forward round add \`--carried-angles "$CARRIED" --carry-forward-plan-file "$PLAN"\`. The first non-zero exit of a round starts one replacement pass (GATE-EXEC-HARNESS-JOIN), at most once per round: step 7 with \`--pending --retry-pending\`, steps 8 and 9 for its stdout \`units\`, then fan-in again with its \`count\`. A non-zero exit of that emission stops with \`units_stalled\`, the first refusal, \`missing\` empty. The siblings stay \`resumed: true\`; post no verdict between. A second refusal stops with \`units_stalled\`; \`missing\` names each stdout unit of the replacement emission.
     \`dev-loops-run --repo-root "$W" cli/index.mjs gate consolidate-fanin --repo "$R" --pr "$N" --findings-dir "$W/tmp/gate-reviews/$SLUG/pr-$N/$GATE-$H" --head-sha "$H" --gate "$GATE" --expected-dispatch-units <n> --out "$F/findings.json" --ledger-out "$F/ledger.json" --spec-authority "$G/$GATE-$H.spec-identity.json" --emit-plan "$G/$GATE-$H.emit-plan.json" > "$F/fanin-result.json"\`
     Read \`jq -c '{overallVerdict, severityCounts}' "$F/fanin-result.json"\`.
 11. Judge work order (Phase 3.5; GATE-EXEC-JUDGE-PHASE, GATE-EXEC-JUDGE-NOT-FRESH). Pass no \`--round\`: the emitter derives it. For each head in \`$PRIORS\` add \`--prior-verdict <that head's judge-verdict path>\`, read from its \`judge-emit-plan.json\` \`.workOrder.outputRefs\`. No \`FOCUS\`: omit it.
@@ -120,16 +120,16 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 12. Dispatch the judge. Read \`jq -r '.planPath, .dispatchPrompt' "$F/judge-emit.json"\`. One \`Agent\` call, \`subagent_type: "dev-loops:judge"\`, \`prompt\` = \`dispatchPrompt\` byte for byte, model per MAIN-CLAUDE-DISPATCH-MODEL (\`gate resolve-role --role judge --harness "$HARNESS"\`). Join it as in step 9:
     \`dev-loops-run --repo-root "$W" cli/index.mjs gate wait-for-units --judge-plan <planPath> --timeout 540\`
     On a judge failure, emit and dispatch once more at the same head.
-13. Judge pass (GATE-EXEC-RECURRENCE-ESCALATION). The judge outputs (\`judge-verdict.json\`, \`spec-authority-verdict.json\`, directory \`J\`) are \`jq -r '.workOrder.outputRefs[]' <planPath>\`. On re-entry add \`--prior-approvals "$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-<head>/approvals.json"\` for the latest head in \`$PRIORS\` whose file exists. When none exists (fresh approval chain) omit it and the \`--changed-paths\`/\`--coverage-map\` pair. On a fixer-push re-entry with a coverage map pass \`--changed-paths <file> --coverage-map <file>\` together (paths: \`scripts/loop/spec-context.mjs changed-paths --base <approvals head> --head "$H"\`).
+13. Judge pass. The judge outputs (\`judge-verdict.json\`, \`spec-authority-verdict.json\`, directory \`J\`) are \`jq -r '.workOrder.outputRefs[]' <planPath>\`. On re-entry add \`--prior-approvals "$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-<head>/approvals.json"\` for the latest head in \`$PRIORS\` whose file exists. When none exists (fresh approval chain) omit it and the \`--changed-paths\`/\`--coverage-map\` pair. On a fixer-push re-entry with a coverage map pass \`--changed-paths <file> --coverage-map <file>\` together (paths: \`scripts/loop/spec-context.mjs changed-paths --base <approvals head> --head "$H"\`).
     \`dev-loops-run --repo-root "$W" cli/index.mjs gate judge-pass --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --findings-file "$F/ledger.json" --judge-verdict "$J/judge-verdict.json" --judge-plan <planPath> --out "$A/act-list.json" --ledger-out "$F/enriched-ledger.json" --approvals-out "$A/approvals.json" --spec-file "$G/$GATE-$H.spec.json" --content-digest "$DIGEST" --spec-authority-verdict "$J/spec-authority-verdict.json" > "$F/judge-pass.json"\`
-    When it fails with \`humanDecisionRequired\` (exit 1), stop at once at the human spec decision and hand back its output. On any other failure rerun steps 11 to 13 once at the same head; stop on a second failure. Read \`jq -c '{counts, scopeDrift, escalations, escalationsSkipped, overridden, questions}' "$F/judge-pass.json"\`. Add escalations, escalationsSkipped, overridden and questions to the result; an escalation withholds its cluster siblings (\`clusterFingerprints[]\`).
+    When it fails with \`humanDecisionRequired\` (exit 1), stop at once at the human spec decision and hand back its output. On any other failure rerun steps 11 to 13 once at the same head; stop on a second failure. Read \`jq -c '{counts, scopeDrift, overridden, questions}' "$F/judge-pass.json"\`. Add overridden and questions to the result.
 14. Durable findings log (GATE-EXEC-DISPOSITION-LEDGER). On a judged round write from the enriched ledger of step 13 and omit \`--verdict\`: the keyed fan-in ledger supplies it. On a \`judgeSkipped\` round or on \`review\` pass \`--findings-file "$F/ledger.json"\` and no \`--judge-verdict\`; \`review\` also passes no \`--spec-authority\`. Pass \`--context-tmp-root "$W/tmp"\` when the bundle was relocated, and on \`gate:full\` also \`--full-label\`. Pass \`--tmp-root\` only as the ledger root from the round arguments, never a path inside a linked worktree.
     \`dev-loops-run --repo-root "$W" cli/index.mjs gate write-findings-log --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --findings-file "$F/enriched-ledger.json" --judge-verdict "$J/judge-verdict.json" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/findings-log.json"\`
     Read \`jq -c '{ok, path}' "$F/findings-log.json"\`, then \`jq -r .verdict <path>\` and return that persisted verdict, not the fan-in verdict.
 
 ## Stop conditions
 
-Return the typed observation, not the result, when: step 0 finds no dispatch tool (\`FANOUT_UNAVAILABLE\`); the head changed (step 1 or a script); the emitter refuses \`ci_not_green\`; a dispatch fails with a hard 4xx; a join returns \`units_stalled\` or \`round_retired\`; fan-in exits non-zero; gate prior-heads exits non-zero; the judge or \`judge-pass\` fails twice; \`judge-pass\` returns \`humanDecisionRequired\`. A script refusal with a \`recovery\` field runs that command once, then re-runs the refused step once (RECOVERY-COMMAND-REQUIRED); hand the refusal back when the recovery fails, names \`operator\`, or recurs. Never repair a refused step by hand (GATE-EXEC-NO-DEAD-END).
+Return the typed observation, not the result, when: step 0 finds no dispatch tool (\`FANOUT_UNAVAILABLE\`); the head changed (step 1 or a script); the emitter refuses \`ci_not_green\`; a dispatch fails with a hard 4xx; a join returns \`units_stalled\` or \`round_retired\`; a step 10 stop; gate prior-heads exits non-zero; the judge or \`judge-pass\` fails twice; \`judge-pass\` returns \`humanDecisionRequired\`. A script refusal with a \`recovery\` field runs that command once, then re-runs the refused step once (RECOVERY-COMMAND-REQUIRED); hand the refusal back when the recovery fails, names \`operator\`, or recurs. Never repair a refused step by hand (GATE-EXEC-NO-DEAD-END).
 
 ## Boundary
 
@@ -147,47 +147,22 @@ findingsLog: <path from step 14>
 actList: $A/act-list.json
 specAuthorityIdentity: $G/$GATE-$H.spec-identity.json
 judgeSummary: act/defer/reject counts; scopeDrift; one line per act item (severity, angle, fingerprint, remedy)
-escalations, escalationsSkipped, overridden, questions: from judge-pass, if present
+overridden, questions: from judge-pass, if present
 \`\`\`
 `.replaceAll("\\`", "`");
 
-function refuse(reason, error, recovery) {
-  return { ok: false, refused: true, reason, error, recovery };
-}
-
 /** Rule IDs the runbook text names. */
 export function runbookRuleIds(text = renderRunbook(DEFAULT_DOCS_DIR)) {
-  return [...new Set(text.match(RULE_ID_PATTERN) ?? [])].sort();
+  return ruleIdsIn(text);
 }
 
-/** Rule IDs that carry a `<!-- rule: ID -->` marker in any doc under `docsDir`. */
-function markedRuleIds(docsDir) {
-  const ids = new Set();
-  for (const file of readdirSync(docsDir).filter((name) => name.endsWith(".md"))) {
-    for (const match of readFileSync(path.join(docsDir, file), "utf8").matchAll(/<!--\s*rule:\s*([A-Z0-9-]+)\s*-->/g)) ids.add(match[1]);
-  }
-  return ids;
-}
-
+// The checks live in the shared role-template builder (ADR 2482); the runbook keeps its text and its pins.
 export function buildGateRunbook({ docsDir = DEFAULT_DOCS_DIR } = {}) {
-  const rerun = `then rerun ${RUNBOOK_COMMAND}.`;
-  const gateDocs = GATE_DOCS.map((file) => path.join(docsDir, file));
-  const missing = gateDocs.find((file) => !existsSync(file));
-  if (missing) {
-    return refuse("contract_missing", `The gate contract is missing: ${missing}`, `operator: reinstall the dev-loops package or restore ${missing} from the dev-loops source checkout, ${rerun}`);
-  }
-  const marked = markedRuleIds(docsDir);
-  // Scan a placeholder-path render: an uppercase hyphenated directory name is not a rule ID.
-  const unresolved = runbookRuleIds(renderRunbook("docs")).filter((id) => !marked.has(id));
-  if (unresolved.length > 0) {
-    return refuse("rule_unresolved", `The runbook names rule IDs with no rule marker in ${docsDir}: ${unresolved.join(", ")}`, `operator: reinstall the dev-loops package, or fix the source: add the rule marker for ${unresolved[0]} under ${docsDir} or update scripts/loop/gate-runbook.mjs to the current rule ID, ${rerun}`);
-  }
-  const text = gateDocs.map((file) => readFileSync(file, "utf8")).join("\n");
-  const drifted = CONTRACT_PINS.map(([pin]) => pin).filter((pin) => !text.includes(pin));
-  if (drifted.length > 0) {
-    return refuse("contract_drift", `The gate docs no longer hold pinned phrases the runbook projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update scripts/loop/gate-runbook.mjs to the current contract text for ${drifted[0]}, ${rerun}`);
-  }
-  return { ok: true, runbook: renderRunbook(docsDir) };
+  const built = buildRoleTemplate({
+    docsDir, docs: GATE_DOCS, pins: CONTRACT_PINS, render: renderRunbook,
+    subject: "gate", artifact: "runbook", source: "scripts/loop/gate-runbook.mjs", rerun: `then rerun ${RUNBOOK_COMMAND}.`,
+  });
+  return built.ok ? { ok: true, runbook: built.text } : built;
 }
 
 const ROUND_FLAGS = ["repo", "pr", "gate", "head-sha"];

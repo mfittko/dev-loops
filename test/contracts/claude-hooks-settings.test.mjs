@@ -203,6 +203,7 @@ test("write-guard hook lets the judge write only its verdict files under a check
     for (const tool_input of [{}, { file_path: "" }, { file_path: "package.json" }, { file_path: path.join(root, "scripts/github/pull-work-order.mjs") },
       { file_path: `${rel}/../../../../../scripts/judge-verdict.json` }, { file_path: `${rel}/link/judge-verdict.json` }, { file_path: `${rel}/package.json` },
       { file_path: `${rel}/judge-verdict.json` }, { file_path: "tmp/gate-judge/o-r/dangling/judge-verdict.json" },
+      { file_path: "tmp/gate-judge/o-r/dangling/tmp/gate-judge/a/b/c/d/judge-verdict.json" },
       { file_path: path.join(root, "scripts/tmp/gate-judge/z/judge-verdict.json") },
       { file_path: "/tmp/gate-judge/z/spec-authority-verdict.json" }]) {
       assert.equal(decide(tool_input), "deny", JSON.stringify(tool_input));
@@ -1158,6 +1159,43 @@ test("write-guard hook denies a submodule git-dir hook write (rev-parse succeeds
     fs.mkdirSync(path.dirname(hook), { recursive: true });
     assert.equal(decisionOf(main, hook, "dev-loop", { DEVLOOPS_COORDINATOR_READONLY: "1" }), "deny", "coordinator");
     assert.equal(decisionOf(main, hook, undefined, { DEVLOOPS_MAIN_AGENT_READONLY: "1", DEVLOOPS_ALLOW_MAIN: "1" }), "deny", "main agent");
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("write-guard hook lets the judge write a verdict in the emitter layout under a round root below a symlinked directory", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "write-guard-judge-")));
+  const id = "j1790000000000-abcdef12";
+  try {
+    fs.mkdirSync(path.join(base, "real", "round", "tmp", "work-order-executions"), { recursive: true });
+    fs.mkdirSync(path.join(base, "session"));
+    fs.symlinkSync(path.join(base, "real"), path.join(base, "link"));
+    const verdict = path.join(base, "link", "round", "tmp", "gate-judge", "o-r", "pr-7", "draft_gate-abc", id, "judge-verdict.json");
+    const cwd = path.join(base, "session");
+    assert.equal(decisionOf(cwd, verdict, "judge"), "deny", "no index entry for the identity");
+    fs.writeFileSync(path.join(base, "real", "round", "tmp", "work-order-executions", `${id}.json`), "{}");
+    assert.equal(decisionOf(cwd, verdict, "judge"), "allow");
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("write-guard hook denies an emitter-layout verdict when the repo slug directory under the root is a symlink", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "write-guard-judge-slug-link-")));
+  const id = "j1790000000000-abcdef12";
+  try {
+    const root = path.join(base, "round");
+    fs.mkdirSync(path.join(root, "tmp", "work-order-executions"), { recursive: true });
+    fs.mkdirSync(path.join(root, "tmp", "gate-judge"), { recursive: true });
+    fs.mkdirSync(path.join(root, "tmp", "gate-judge", "real-o-r", "pr-7", "draft_gate-abc", id), { recursive: true });
+    fs.mkdirSync(path.join(base, "session"));
+    fs.writeFileSync(path.join(root, "tmp", "work-order-executions", `${id}.json`), "{}");
+    fs.symlinkSync(path.join(root, "tmp", "gate-judge", "real-o-r"), path.join(root, "tmp", "gate-judge", "o-r"));
+    const verdict = path.join(root, "tmp", "gate-judge", "o-r", "pr-7", "draft_gate-abc", id, "judge-verdict.json");
+    const res = runHook("pre-tool-use-write-guard.mjs", { tool_name: "Write", tool_input: { file_path: verdict }, cwd: path.join(base, "session"), agent_type: "judge" });
+    assert.equal(res.json?.hookSpecificOutput?.permissionDecision, "deny");
+    assert.match(res.json.hookSpecificOutput.permissionDecisionReason, /JUDGE_WRITE_BOUNDARY/);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

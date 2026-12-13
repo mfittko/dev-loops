@@ -270,7 +270,6 @@ mindmap
       suppressed_same_head_clean
       no_changes_since_last_review
       suppressed_post_convergence
-      suppressed_post_convergence_docs_only
       suppressed_draft
       round_cap_reached
       copilot_unavailable

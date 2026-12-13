@@ -513,6 +513,44 @@ test("failure digest keeps a whole real Bun unhandled-error block, code frame an
   }
 });
 
+test("failure digest closes an unhandled-error block at its second dashed line when same-file passes follow", async () => {
+  let capture;
+  let stderr = "";
+  const dashes = "-".repeat(31);
+  const content = [
+    "test/loop/a.test.mjs:",
+    "# Unhandled error between tests",
+    dashes,
+    "error: leaked rejection",
+    "      at <anonymous> (/work/leak.test.mjs:6:41)",
+    dashes,
+    "(pass) SAME-FILE-CHATTER one [0.10ms]",
+    "(pass) SAME-FILE-CHATTER two [0.10ms]",
+    "",
+    " 2 pass",
+    " 1 error",
+    "Ran 2 tests across 1 file. [1.00s]",
+    "",
+  ].join("\n");
+  try {
+    const code = await runBunTest(["example.test.mjs"], {
+      captureFactory: async () => {
+        capture = await createOutputCapture();
+        return capture;
+      },
+      spawnImpl: fakeChild((fd) => writeSync(fd, content), [1, null]),
+      stdout: { write() {} },
+      stderr: { write: (chunk) => { stderr += chunk; } },
+    });
+    assert.equal(code, 1);
+    const block = content.slice(content.indexOf("# Unhandled error"), content.lastIndexOf(dashes) + dashes.length);
+    assert.ok(stderr.includes(block), stderr);
+    assert.doesNotMatch(stderr, /SAME-FILE-CHATTER/);
+  } finally {
+    if (capture) await rm(path.dirname(capture.path), { recursive: true, force: true });
+  }
+});
+
 test("failure digest caps multi-megabyte lines while retaining the complete raw line", async () => {
   let capture;
   let stderr = "";

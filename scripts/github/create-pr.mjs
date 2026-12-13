@@ -22,10 +22,10 @@ import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-
 import { detectLinkedIssuePr } from "./detect-linked-issue-pr.mjs";
 import { evaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
 import { evaluateEarlySurface } from "../loop/early-surface-checks.mjs";
-import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { PRE_PR_REVIEW_MISSING, validatePrePrReview } from "../loop/_pre-pr-review-record.mjs";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mjs";
 import { createGitClient, main as validateChangelog } from "../docs/validate-changelog-completeness.mjs";
 import { readFileSync } from "node:fs";
 import { validateSpikeExplorationSections } from "../refine/validate-spike-file.mjs";
@@ -81,13 +81,13 @@ Behavior:
   - refuses with \`head_unresolvable\` (a defensive fallback; the earlier pre-PR record guard normally refuses the same input with \`pre_pr_review_missing\`, which also names \`git fetch origin\`) when \`origin/<base>\` resolves but \`--head\` resolves neither locally nor as \`origin/<branch>\`; run \`git fetch origin\` and retry
   - refuses any \`adr-tripwire:allow\` line in the body, and \`--fill\`/\`--fill-verbose\`/\`--fill-first\`/\`--template\` without \`--body\`/\`--body-file\`, and \`--recover\`/\`--editor\`/\`--web\` always (gh would source a body this wrapper cannot check); write a waiver only through \`dev-loops pr waive-adr-tripwire\`
   - refuses an empty, whitespace-only or literal \`null\` \`--body\`/\`--body-file\` (a failed read written back); \`--allow-empty-body\` (boolean: bare or \`=value\`, never a space-separated value; consumed here, never forwarded to \`gh\`) overrides all of these refusals
+  - on a tracker-backed PR (a closing reference or a \`Refs #N [slice: <id>]\` line), reads the issue (a tracker-backed create without \`--repo\` is refused; rerun with \`--repo <owner/name>\`) and replaces or inserts the \`## Acceptance criteria\` and \`## Definition of done\` sections and the issue's \`Merge conditions, outside the checklist:\` line in the body from the issue's AC / DoD matrix before the PR-body spec check; a \`Slice\` column limits the rows to the PR's \`[slice: <id>]\` line, and a \`Refs\` slice PR on a matrix with no \`Slice\` column, or any slice PR whose id no \`Slice\` cell names, is refused before any write, and a \`pr-<N>\` slice id renders every row (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or fix the \`[slice: <id>]\` line in the \`--body-file\` and rerun)
   - forwards every other argument to \`gh pr create\` unchanged
   - preserves the underlying \`gh pr create\` stdout, stderr, and exit code
-  - refuses with \`size_split_required_before_pr\` before creating when the local \`origin/<base>...<head>\` whole-PR logic LOC is at or above the resolved default-tier \`waiverLoc\` (PRE-PR-SIZE-CHECK); no override flag; an unknown size does not refuse
-  - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) skips that refusal, stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
-  - fetches only \`origin <base>\` before size and changelog checks; refuses with \`base_fetch_failed_before_pr\` on fetch failure
+  - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
+  - fetches only \`origin <base>\` before the changelog check; refuses with \`base_fetch_failed_before_pr\` on fetch failure
   - validates \`--base\` as a non-empty literal branch name before that fetch: refuses empty values, options, refspecs and revision syntax; valid branch names remain supported
-  - refuses with \`changelog_incomplete_before_pr\` (LIFECYCLE-CHANGELOG-COMPLETENESS) after size checks against the fetched base when the selected head equals checkout HEAD; skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
+  - refuses with \`changelog_incomplete_before_pr\` (LIFECYCLE-CHANGELOG-COMPLETENESS) against the fetched base when the selected head equals checkout HEAD; skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
   - after a successful create, prints one JSON line \`{"adrTripwire":...,"sizeBudget":...}\` (ADR-TRIPWIRE-EARLY-SURFACE);
     a block or unknown outcome is advisory and never refuses the already-created PR
 Examples:
@@ -104,7 +104,6 @@ Exit codes:
   1  wrapper validation failed or \`gh\` could not be spawned
   N  same non-zero exit code returned by \`gh pr create\``.trim();
 const parseError = buildParseError(USAGE);
-const SIZE_SPLIT_REQUIRED_BEFORE_PR = "size_split_required_before_pr";
 const BASE_FETCH_FAILED_BEFORE_PR = "base_fetch_failed_before_pr";
 const CHANGELOG_INCOMPLETE_BEFORE_PR = "changelog_incomplete_before_pr";
 const READY_FLAG_PATTERN = /^--ready(?:$|=)/u;
@@ -116,7 +115,7 @@ const LIGHTWEIGHT_FLAG_PATTERN = /^--lightweight(?:=(.*))?$/iu;
 // `--issue <n>` declares the tracker link this PR closes. Consumed by the
 // wrapper (never forwarded to gh), same shape as --repo.
 const ISSUE_FLAG_PATTERN = /^--issue(?:=(.*))?$/u;
-// `--spike-file <findings.md>` opens a spike PR: skips the size refusal and stamps the no-merge marker (ADR 0293). Consumed by the wrapper.
+// `--spike-file <findings.md>` opens a spike PR: stamps the no-merge marker (ADR 0293). Consumed by the wrapper.
 const SPIKE_FILE_FLAG_PATTERN = /^--spike-file(?:=(.*))?$/u;
 // `--allow-replacement-pr <prior>` records a deliberate replacement of
 // an existing open linked PR, overriding the duplicate-refusal guard. Consumed
@@ -569,7 +568,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   if (sources.body !== null && sources.bodyFile !== null) {
     throw parseError("--body and --body-file are mutually exclusive; pass only one");
   }
-  const body = await resolveBody(forwardedArgv, allowEmptyBody);
+  let body = await resolveBody(forwardedArgv, allowEmptyBody);
   if (forwardedArgv.some((token) => token === "--recover" || token.startsWith("--recover="))) {
     throw parseError("ADR-TRIPWIRE-STANDING-WAIVER: --recover loads a saved body that this wrapper cannot check, even with --body or --body-file; remove --recover");
   }
@@ -708,21 +707,6 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       if (commentDiscipline.outcome === "block") {
         throw parseError(`comment discipline blocked before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}`);
       }
-      // PRE-PR-SIZE-CHECK: the one pre-creation size refusal. An evaluation failure
-      // (unknown) never refuses; the draft gate stays the authority.
-      let size = null;
-      try {
-        size = await (runtime.evaluatePrSizeBudget ?? evaluatePrSizeBudget)({ base: `origin/${bareBase}`, head: resolvedHead, repoRoot: resolveRepoRoot(diffCwd) });
-      } catch {
-        size = null;
-      }
-      const sizeWaiverLoc = size?.thresholds?.default?.waiverLoc;
-      if (spikeFile === null && typeof size?.wholeLogicLoc === "number" && typeof sizeWaiverLoc === "number" && size.wholeLogicLoc >= sizeWaiverLoc) {
-        throw Object.assign(
-          parseError(`${SIZE_SPLIT_REQUIRED_BEFORE_PR}: whole-PR logic LOC (${size.wholeLogicLoc}) is at or above default.waiverLoc (${sizeWaiverLoc}); split the local branch before any PR exists (PRE-PR-SIZE-CHECK)`),
-          { code: SIZE_SPLIT_REQUIRED_BEFORE_PR },
-        );
-      }
       const oid = (ref) => execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       }).trim();
@@ -770,6 +754,37 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   const refsSlice = extractSliceRef(body);
   const linkedIssue = closingIssue ?? (refsSlice?.keyword === "Refs" ? refsSlice.issue : null);
   if (linkedIssue !== null) {
+    // Render the Acceptance criteria and Definition of done sections and the Merge conditions line from the issue
+    // matrix before validation. The issue cannot be read without --repo, so a tracker-backed create without it is refused.
+    const repo = getFlagValue(forwardedArgv, REPO_FLAG_PATTERN);
+    if (repo === null || repo.trim() === "") {
+      throw parseError(`a tracker-backed PR (issue ${linkedIssue}) needs --repo to read the issue and render the Acceptance criteria and Definition of done sections. Recovery: rerun \`pr create\` with --repo <owner/name>`);
+    }
+    let rendered;
+    try {
+      rendered = await renderPrBodyFromIssue(
+        { prBody: body, repo, issue: linkedIssue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line in the --body-file and rerun `pr create`" },
+        { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild },
+      );
+    } catch (error) {
+      throw parseError(error.message);
+    }
+    if (rendered !== body) {
+      // The render adds issue-authored text: rerun the closing reference guard on the body that reaches gh.
+      const renderedHead = sources.head
+        || resolveCurrentBranch({ cwd: runtime.cwd ?? process.cwd(), env: runtime.env ?? process.env });
+      const renderedRefusal = resolveClosingRefMismatch({
+        body: rendered,
+        expectedIssue: issue !== null ? issue : extractIssueFromBranchSlug(renderedHead),
+        allowCrossIssue: issue !== null ? false : allowCrossIssue,
+      });
+      if (renderedRefusal) {
+        throw parseError(renderedRefusal);
+      }
+      body = rendered;
+      // The last --body wins; a spike PR keeps its marker on the last line.
+      ghArgs = [...ghArgs, "--body", spikeFile !== null && !hasSpikePrMarker(body) ? `${body}\n\n${SPIKE_PR_MARKER}\n` : body];
+    }
     // PR-description spec contract at CREATE time: a tracker-backed PR (a
     // closing issue is present via --issue or a `Closes #N` keyword) must
     // independently carry the spec-of-record sections the ready boundary
@@ -836,7 +851,7 @@ if (isDirectCliRun(import.meta.url)) {
   } catch (error) {
     // Preserve typed preflight refusals; formatCliError forwards config_load_failed alone.
     const envelope = JSON.parse(formatCliError(error));
-    if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, SIZE_SPLIT_REQUIRED_BEFORE_PR, BASE_FETCH_FAILED_BEFORE_PR, CHANGELOG_INCOMPLETE_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
+    if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR, CHANGELOG_INCOMPLETE_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
     process.stderr.write(`${JSON.stringify(envelope)}\n`);
     process.exitCode = 1;
   }

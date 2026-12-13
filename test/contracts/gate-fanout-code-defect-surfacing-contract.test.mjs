@@ -10,7 +10,10 @@ function assertAdversarialOwnerReference(content) {
 
 test("scoped reviewers reference the single adversarial-briefing owner", async () => {
   assertRuleOwned("COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING", "skills/copilot-pr-followup/SKILL.md");
-  assertAdversarialOwnerReference(await readRepo("agents/review.agent.md"));
+  // The reviewer procedure lives in the review role template (ADR 2482), which names the owner by ID and repository path.
+  const template = await readRepo("agents/templates/review.md");
+  assert.ok(template.includes("COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING"));
+  assert.ok(template.includes("skills/copilot-pr-followup/SKILL.md"));
   // Full-diff fallback and meaningful contextWidened attribution are agent
   // duties. Context/prompt tests cover supplied bytes and pointers; neither
   // keyword matching nor owner discovery proves that a reviewer finds bugs.

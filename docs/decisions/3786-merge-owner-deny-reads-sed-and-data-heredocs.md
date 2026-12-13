@@ -4,6 +4,8 @@
 
 Accepted — 2026-12-06 ([issue 3786](https://github.com/mfittko/dev-loops/issues/3786)). Amends [ADR 3727](3727-merge-owner-deny-matches-shell-words.md).
 
+Amended by [3744](3744-merge-owner-literal-allowlist-and-redirect-tokens.md): the data-heredoc exemption ends for the merge check. A data heredoc or a commit message that names the script is denied.
+
 ## Context
 
 ADR 3727 denies every heredoc whose body names `merge-pr.mjs`, so a data heredoc into `cat`, `tee` or `jq` that only mentions the script is denied. Each denial costs a retry, and the command does not run the script.

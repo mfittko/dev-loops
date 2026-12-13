@@ -7,7 +7,6 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import {
-  gitShowSource,
   judgePassCli as judgePassCliRaw,
   parseJudgePassCliArgs,
   runJudgePass,
@@ -15,7 +14,7 @@ import {
   validateCliArgs,
 } from "../../scripts/loop/judge-pass.mjs";
 import { trustCommentFixtures } from "../_helpers.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildDeferredFindingsComment, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mjs";
@@ -23,7 +22,7 @@ import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mj
 import { dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { executionIndexPath, pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
+import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { createHash } from "node:crypto";
@@ -789,21 +788,31 @@ test("judgePassCli: rejecting a clean+act round posts no deferral comment and wr
 // throws, so no test here can create an issue. `commentIssue` is stubbed so
 // nothing hits the real API. `closing` lists the PR's closing issue numbers;
 // `listed` holds the target's existing comment bodies.
-function stubDeferralDeps({ closing = [], listed = [] } = {}) {
+// The stub is stateful like GitHub (ADR 3892): a posted comment joins the target's list, and a `pr edit` replaces
+// the PR body and drops the closing relationship. `body` is the PR body.
+function stubDeferralDeps({ closing = [], listed = [], body = "" } = {}) {
   const runCalls = [];
   const commentCalls = [];
+  const posted = [...listed];
+  const state = { closing, body };
   const run = async (_cmd, args) => {
     runCalls.push(args);
     if (args[0] === "pr" && args[1] === "view") {
-      return { code: 0, stdout: JSON.stringify({ closingIssuesReferences: closing.map((number) => ({ number, repository: { name: "dev-loops", owner: { login: "mfittko" } } })) }), stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ body: state.body, closingIssuesReferences: state.closing.map((number) => ({ number, repository: { name: "dev-loops", owner: { login: "mfittko" } } })) }), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "edit") {
+      state.body = args[args.indexOf("--body") + 1];
+      state.closing = [];
+      return { code: 0, stdout: "", stderr: "" };
     }
     if (args[0] === "api" && args.some((arg) => /\/issues\/\d+\/comments/.test(arg))) {
-      return { code: 0, stdout: JSON.stringify(trustCommentFixtures([listed.map((body) => ({ body }))])), stderr: "" };
+      return { code: 0, stdout: JSON.stringify(trustCommentFixtures([posted.map((text) => ({ body: text }))])), stderr: "" };
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
   const commentIssue = async (opts) => {
     commentCalls.push(opts);
+    posted.push(opts.body);
     return { ok: true, repo: opts.repo, issue: opts.issue, commentUrl: `https://github.com/${opts.repo}/issues/${opts.issue}#issuecomment-1` };
   };
   return { deps: { run, commentIssue }, runCalls, commentCalls };
@@ -866,6 +875,48 @@ test("judgePassCli: GitHub tracker + one closing reference — one batched comme
   assert.equal(enriched.findings[1].followUpIssueNumber, 2425);
   assert.equal(enriched.findings[2].followUpIssueNumber, 2425);
   assertNoIssueCreate(runCalls);
+});
+
+const prEdits = (runCalls) => runCalls.filter((args) => args[0] === "pr" && args[1] === "edit");
+
+test("judgePassCli: a deferral to a closing issue releases it, prints closingRelationship, and a rerun records the issue through the slice line (ADR 3892)", async () => {
+  const stub = stubDeferralDeps({ closing: [2425], body: "Closes #2425" });
+  const round = () => runDeferRound({
+    findings: [finding({ summary: "defer this", severity: "medium" }), finding({ summary: "defer that too", severity: "low" })],
+    dispositions: [{ index: 0, ...DEFER }, { index: 1, ...DEFER }],
+    deps: stub.deps,
+  });
+  const first = await round();
+  assert.deepEqual(first.payload.closingRelationship, { issue: 2425, released: true, reason: null, recovery: null });
+  assert.equal(prEdits(stub.runCalls).length, 1);
+  const rerun = await round();
+  assert.equal(rerun.payload.closingRelationship, undefined, "a Refs slice target holds no closing reference to release");
+  assert.deepEqual(rerun.enriched.findings.map((f) => f.followUpIssueNumber), [2425, 2425]);
+  assert.equal(stub.commentCalls.length, 1, "the rerun posts no new comment");
+  assert.equal(prEdits(stub.runCalls).length, 1, "the rerun writes no body");
+});
+
+test("judgePassCli: the review gate posts no deferral comment and makes no PR body edit", async () => {
+  const stub = stubDeferralDeps({ closing: [2425], body: "Closes #2425" });
+  const { payload } = await runDeferRound({ findings: [finding({ summary: "defer this", severity: "medium" })], dispositions: [{ index: 0, ...DEFER }], deps: stub.deps, gate: "review" });
+  assert.equal(stub.commentCalls.length, 0);
+  assert.equal(prEdits(stub.runCalls).length, 0);
+  assert.equal(payload.closingRelationship, undefined);
+});
+
+test("judgePassCli: the merged PR 3888 shape (a lone Refs slice line for issue 3884) keeps a pre_approval_gate low_floor defer as defer, with no body write", async () => {
+  const stub = stubDeferralDeps({ closing: [], body: "## Summary\n\nRefs #3884 [slice: s1]\n" });
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-3888-"));
+  await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "clean", findings: [finding({ severity: "low", summary: "low one" })] }));
+  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "tempting to fix" }] })));
+  await judgePassCli(
+    { repo: "mfittko/dev-loops", pr: "3888", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", out: "./act.json", ledgerOut: "./enriched.json" },
+    { repoRoot: tmpDir, ...stub.deps },
+  );
+  const enriched = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8")).findings[0];
+  assert.equal(enriched.judgeDisposition, "defer");
+  assert.equal(enriched.followUpIssueNumber, 3884);
+  assert.equal(prEdits(stub.runCalls).length, 0);
 });
 
 for (const [label, closing] of [["no closing reference", []], ["more than one closing reference", [2425, 2426]]]) {
@@ -963,7 +1014,7 @@ test("judgePassCli: a reworded operator defer stays defer in rounds 2 and 3 and 
   assert.equal(roundTwo.commentCalls.length, 1);
   assert.match(roundTwo.commentCalls[0].body, new RegExp(fp), "the deferral entry carries the round 1 fingerprint");
   // Round 3: the target already lists the round 1 fingerprint, so a further rewording adds no comment.
-  const listed = [`<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- \`${fp}\` **medium** (\`correctness\`): guard holder pid is never recorded`];
+  const listed = [`${buildDeferredFindingsComment({ repo: "mfittko/dev-loops", pr: 1658, entries: [] })}\n- \`${fp}\` **medium** (\`correctness\`): guard holder pid is never recorded`];
   const roundThree = stubDeferralDeps({ closing: [2425], listed });
   const third = await runDeferRound({ findings: [finding({ severity: "medium", summary: "no pid is stored for whoever holds the guard" })], dispositions: [RESURFACE(fp)], deps: roundThree.deps, focus });
   assert.equal(third.payload.actCount, 0);
@@ -1001,7 +1052,7 @@ test("judgePassCli: a work order without operator lists coerces nothing", async 
 test("judgePassCli: a re-run does not re-append a fingerprint the target already lists", async () => {
   const deferred = finding({ summary: "defer this", severity: "medium" });
   const fp = fingerprintFinding(deferred);
-  const { deps, runCalls, commentCalls } = stubDeferralDeps({ closing: [2425], listed: [`<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- \`${fp}\` **medium** (\`correctness\`): defer this`] });
+  const { deps, runCalls, commentCalls } = stubDeferralDeps({ closing: [2425], listed: [`${buildDeferredFindingsComment({ repo: "mfittko/dev-loops", pr: 1658, entries: [] })}\n- \`${fp}\` **medium** (\`correctness\`): defer this`] });
   const { enriched } = await runDeferRound({ findings: [deferred], dispositions: [{ index: 0, ...DEFER }], deps });
   assert.equal(commentCalls.length, 0, "nothing new to append on a pure retry");
   assert.equal(enriched.findings[0].followUpIssueNumber, 2425, "still records the target");
@@ -1906,6 +1957,17 @@ test("judge-pass J5: prose-only, receipt-missing and foreign-invocation dispatch
   assert.equal(existsSync(path.join(root, "act.json")), false);
 });
 
+test("judge-pass J5: a context receipt without a template receipt, or a template receipt of another digest, refuses (A7)", async () => {
+  const { root, plan, runPass } = await deliveryCase();
+  const receiptFile = templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef);
+  const receipt = await readFile(receiptFile, "utf8");
+  await writeFile(receiptFile, JSON.stringify({ ...JSON.parse(receipt), templateDigest: `sha256:${"0".repeat(64)}` }));
+  await assert.rejects(runPass(), /judge delivery evidence failed \(template_receipt_mismatch\)/);
+  await rm(receiptFile);
+  await assert.rejects(runPass(), /judge delivery evidence failed \(template_receipt_missing\)/);
+  assert.equal(existsSync(path.join(root, "act.json")), false);
+});
+
 test("judge-pass J5: a verdict written before the pull (replayed or stale) and a swapped ledger refuse", async () => {
   const { root, plan, verdictPath, runPass } = await deliveryCase();
   await pullWorkOrder({ ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity, cwd: root, tmpRoots: [path.join(root, "tmp")], receiptTmpRoot: path.join(root, "tmp") });
@@ -2021,152 +2083,63 @@ test("judge-pass J5: a scoped (body-only rerun) retirement after emission refuse
   assert.equal(existsSync(path.join(root, "act.json")), false);
 });
 
-// Recurrence escalation: act items on one (file, symbol) surface in three counted rounds.
+// An act round whose decisions carry the remediation fields the fixer reads.
 const GUARD_FILE = "src/guard.mjs";
-const REC_REPO = "mfittko/dev-loops";
-const REC_PR = 2000;
 
-async function recurrenceCase({ priorRounds = [], extraAct = true, specFile = "spec.json", sameCluster = false, actFile = GUARD_FILE, hasCommit = async () => true, decisionExtra = {} } = {}) {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-recurrence-"));
+async function remediationFieldsCase({ specFile = "spec.json", decisionExtra = {} } = {}) {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-remediation-"));
   const { specDigest, contentDigest, criterionIds } = await specDigests();
-  await mkdir(path.join(tmpDir, "src"), { recursive: true });
-  await writeFile(path.join(tmpDir, GUARD_FILE), "export function isSameDefect(a, b) {}\n");
-  // An out-of-checkout file defines the symbol too, so only the containment guard keeps it out.
-  if (actFile.startsWith("..")) await writeFile(path.resolve(tmpDir, actFile), "export function isSameDefect(a, b) {}\n");
-  const findings = [finding({ file: actFile, summary: "`isSameDefect` still tuned to one fixture" })];
-  if (extraAct) findings.push(finding({ file: "README.md", summary: "a doc line is stale" }));
-  if (sameCluster) for (const f of findings) f.clusterId = 0;
+  const findings = [
+    finding({ file: GUARD_FILE, summary: "`isSameDefect` still tuned to one fixture" }),
+    finding({ file: "README.md", summary: "a doc line is stale" }),
+  ];
   const decisions = findings.map((_f, index) => ({
     index, outcome: "valid_compliant", specDigest, headSha: HEAD, contentDigest, checkedCriteria: criterionIds,
     rationale: "ok", authorizedRemediation: "x", defectClass: "c", siteQuery: "q", ...decisionExtra,
   }));
   await writeSpecAuthorityCase(tmpDir, { findings, decisions: { identity: { specDigest, headSha: HEAD, contentDigest }, list: decisions } });
-  const gateDir = path.join(tmpDir, "tmp", "gate-findings", "mfittko-dev-loops", `pr-${REC_PR}`);
-  await mkdir(gateDir, { recursive: true });
-  for (const [i, prior] of priorRounds.entries()) {
-    const sha = prior.sha ?? String(i + 1).repeat(40);
-    await writeFile(path.join(gateDir, `${prior.gate ?? "pre_approval_gate"}-${sha}.json`), JSON.stringify({
-      repo: prior.repo ?? REC_REPO, pr: prior.pr ?? REC_PR, gate: prior.gate ?? "pre_approval_gate", headSha: sha,
-      verdict: "findings_present", loggedAt: `2026-01-0${i + 1}T00:00:00Z`,
-      ...(prior.withDigest === false ? {} : { specAuthority: { specDigest: prior.specDigest ?? specDigest } }),
-      findings: [{ ...finding({ file: actFile, summary: "`isSameDefect` was flagged" }), judgeDisposition: "act" }],
-    }));
-  }
   const [options, deps] = specAuthorityArgs(tmpDir, contentDigest);
-  const payload = await judgePassCli({ ...options, specFile: `./${specFile}`, out: "./act.json", ledgerOut: "./out-ledger.json" }, { ...deps, hasCommit, readSource: async (root, sha, file) => (sha === HEAD ? readFile(path.join(root, file), "utf8").catch(() => null) : null) });
+  const payload = await judgePassCli({ ...options, specFile: `./${specFile}`, out: "./act.json", ledgerOut: "./out-ledger.json" }, deps);
   return { tmpDir, payload };
 }
 
-test("judge-pass recurrence: a third-round repeat lands in escalations[], not the act list; other act items proceed", async () => {
-  const { tmpDir, payload } = await recurrenceCase({ priorRounds: [{}, {}] });
+test("judge-pass: every act item stays in the act list and the result carries no escalation fields", async () => {
+  const { tmpDir, payload } = await remediationFieldsCase({});
   assert.equal(payload.ok, true);
-  assert.equal(payload.escalations.length, 1);
-  assert.deepEqual(payload.escalations[0].surfaceKey, { file: GUARD_FILE, symbol: "isSameDefect" });
-  assert.equal(payload.escalations[0].rounds, 3);
-  assert.deepEqual(payload.escalations[0].clusterFingerprints, []);
-  assert.deepEqual(payload.escalations[0].heads, ["1".repeat(40), "2".repeat(40), HEAD]);
-  assert.deepEqual(payload.act.map((f) => f.summary), ["a doc line is stale"]);
-  const actList = JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8"));
-  assert.deepEqual(actList.map((f) => f.summary), ["a doc line is stale"]);
+  assert.equal("escalations" in payload, false);
+  assert.equal("escalationsSkipped" in payload, false);
+  assert.deepEqual(payload.act.map((f) => f.summary), ["`isSameDefect` still tuned to one fixture", "a doc line is stale"]);
   const ledgerOut = JSON.parse(await readFile(path.join(tmpDir, "out-ledger.json"), "utf8"));
-  assert.equal(ledgerOut.escalations.length, 1);
-  assert.equal(ledgerOut.findings[0].judgeDisposition, "act", "the escalated item keeps its act disposition");
-  assert.equal(payload.counts.act, 2);
+  assert.equal("escalations" in ledgerOut, false);
 });
 
-test("judge-pass recurrence: a second-round repeat stays in the act list", async () => {
-  const { payload } = await recurrenceCase({ priorRounds: [{}] });
-  assert.equal(payload.escalations, undefined);
-  assert.equal(payload.act.length, 2);
-});
-
-const NOT_COUNTED_AXES = {
-  gate: { gate: "draft_gate" },
-  PR: { pr: 9 },
-  specDigest: { specDigest: "sha256:" + "f".repeat(64) },
-};
-for (const [axis, excluded] of Object.entries(NOT_COUNTED_AXES)) {
-  // One counted prior round plus the excluded one: a broken filter reaches 3 rounds and escalates.
-  test(`judge-pass recurrence: a round of another ${axis} is not counted`, async () => {
-    const { payload } = await recurrenceCase({ priorRounds: [{}, excluded] });
-    assert.equal(payload.escalations, undefined);
-    assert.equal(payload.act.length, 2);
-  });
-}
-
-test("judge-pass recurrence: ledgers written before the new fields count nothing and still pass", async () => {
-  const { payload } = await recurrenceCase({ priorRounds: [{ withDigest: false }, { withDigest: false }] });
-  assert.equal(payload.ok, true);
-  assert.equal(payload.escalations, undefined);
-  assert.equal(payload.act.length, 2);
-});
-
-test("judge-pass recurrence: the act item carries its class and site query to the fixer", async () => {
-  const { payload } = await recurrenceCase({});
+test("judge-pass remediation fields: the act item carries its class and site query to the fixer", async () => {
+  const { payload } = await remediationFieldsCase({});
   assert.equal(payload.act[0].defectClass, "c");
   assert.equal(payload.act[0].siteQuery, "q");
   assert.equal(payload.act[0].authorizedRemediation, "x");
 });
 
-test("judge-pass recurrence: the cluster siblings of an escalated item leave the fixer act list too", async () => {
-  const { tmpDir, payload } = await recurrenceCase({ priorRounds: [{}, {}], sameCluster: true });
-  assert.equal(payload.escalations.length, 1);
-  assert.deepEqual(payload.act, []);
-  assert.deepEqual(JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8")), []);
-  assert.equal(payload.actCount, 2, "actCount still counts the escalated items");
-  assert.equal(payload.escalations[0].clusterFingerprints.length, 1, "the withheld sibling is recorded");
-  const ledger = JSON.parse(await readFile(path.join(tmpDir, "out-ledger.json"), "utf8"));
-  assert.deepEqual(ledger.escalations[0].clusterFingerprints, payload.escalations[0].clusterFingerprints);
-});
-
-test("judge-pass recurrence: a finding file outside the checkout is never read, so it keys no escalation", async () => {
-  const outside = `../judge-pass-outside-${process.pid}.mjs`;
-  let tmpDir;
-  try {
-    const out = await recurrenceCase({ priorRounds: [{}, {}], actFile: outside });
-    tmpDir = out.tmpDir;
-    assert.equal(out.payload.ok, true);
-    assert.equal(out.payload.escalations, undefined);
-  } finally {
-    if (tmpDir) await rm(path.resolve(tmpDir, outside), { force: true });
-  }
-});
-
-test("judge-pass recurrence: a round head missing from the repository skips escalation with a marker", async () => {
-  const { payload } = await recurrenceCase({ priorRounds: [{}, {}], hasCommit: async () => false });
-  assert.equal(payload.ok, true);
-  assert.equal(payload.escalations, undefined);
-  assert.match(payload.escalationsSkipped, /is not available in this repository/);
-  assert.equal(payload.act.length, 2);
-});
-
-test("judge-pass recurrence: a matcher decision carries its accepted and rejected forms to the act list", async () => {
-  const { tmpDir, payload } = await recurrenceCase({ decisionExtra: { defectKind: "matcher", acceptedForms: ["a"], rejectedForms: ["r"] } });
+test("judge-pass remediation fields: a matcher decision carries its accepted and rejected forms to the act list", async () => {
+  const { tmpDir, payload } = await remediationFieldsCase({ decisionExtra: { defectKind: "matcher", acceptedForms: ["a"], rejectedForms: ["r"] } });
   assert.deepEqual(payload.act[0].acceptedForms, ["a"]);
   assert.deepEqual(payload.act[0].rejectedForms, ["r"]);
   const [first] = JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8"));
   assert.deepEqual([first.acceptedForms, first.rejectedForms], [["a"], ["r"]]);
 });
 
-test("judge-pass recurrence: matcher rejected forms reach the act list verbatim", async () => {
+test("judge-pass remediation fields: matcher rejected forms reach the act list verbatim", async () => {
   for (const rejectedForms of [["", "abc"], [" 12 "]]) {
-    const { payload } = await recurrenceCase({ decisionExtra: { defectKind: "matcher", acceptedForms: ["1"], rejectedForms } });
+    const { payload } = await remediationFieldsCase({ decisionExtra: { defectKind: "matcher", acceptedForms: ["1"], rejectedForms } });
     assert.deepEqual(payload.act[0].rejectedForms, rejectedForms);
   }
 });
 
-test("judge-pass recurrence: a doc_lag decision carries its stated surfaces to the act list", async () => {
-  const { tmpDir, payload } = await recurrenceCase({ decisionExtra: { defectKind: "doc_lag", statedSurfaces: ["PR body"] } });
+test("judge-pass remediation fields: a doc_lag decision carries its stated surfaces to the act list", async () => {
+  const { tmpDir, payload } = await remediationFieldsCase({ decisionExtra: { defectKind: "doc_lag", statedSurfaces: ["PR body"] } });
   assert.deepEqual(payload.act[0].statedSurfaces, ["PR body"]);
   const [first] = JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8"));
   assert.deepEqual(first.statedSurfaces, ["PR body"]);
-});
-
-test("gitShowSource reads a file at a commit and returns null for a missing path or commit", () => {
-  const root = path.resolve(import.meta.dirname, "..", "..");
-  assert.match(gitShowSource(root, "HEAD", "package.json"), /"name"/);
-  assert.equal(gitShowSource(root, "HEAD", "no/such/file.mjs"), null);
-  assert.equal(gitShowSource(root, "f".repeat(40), "package.json"), null);
 });
 
 // --- Review gate (standalone review judge phase) ---

@@ -25,18 +25,17 @@ Gate guard for gh pr ready (draft → ready-for-review transition). Blocks
 unless a visible clean draft_gate checkpoint verdict exists for the PR's
 current head SHA (on either surface it can live on: the round's PR review, or
 a legacy verdict issue comment) AND the fail-closed PR size budget
-(gates.size) does not return a block outcome AND — for a tracker-backed PR
+(gates.size) does not return a block outcome (an evidence failure; an
+escalate outcome proceeds) AND — for a tracker-backed PR
 (one or more closing issue references) — the PR's own body passes the
 PR-description contract (Acceptance criteria + Definition of done checklists,
 an explicit Non-goals section, and a Closes #N/Fixes #N reference; issue
-#1863). This is the guard the raw \`gh pr ready\` hook path runs — no
---waive-size-budget surface here; a size waiver can only be granted through
-ready-for-review.mjs. Also enforces the fail-closed ADR tripwire (issue
+#1863). This is the guard the raw \`gh pr ready\` hook path runs. Also enforces the fail-closed ADR tripwire (issue
 #1867): a PR touching a decision-shaped surface (skills/docs/*-contract.md,
 the shared gate config, or a rule-modality reversal) must add/update a
 docs/decisions/NNNN-*.md record or carry \`adr-tripwire:allow <reason>\` in its
-PR body. The ADR waiver is body-derived, so unlike the size-budget flag it is
-honored identically on this raw path. Also enforces the fail-closed
+PR body. The ADR waiver is body-derived and honored identically on this raw
+path. Also enforces the fail-closed
 comment-discipline guard (LOCAL-COMMENT-DISCIPLINE, issue #2054): a newly added
 runtime-source comment citing issue-number chronology or over the design-essay
 threshold blocks unless it carries the inline \`comment-discipline:allow\`
@@ -194,9 +193,8 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
 
   // Fail-closed PR size budget (gates.size): the same computation
   // readyForReview() runs, via the shared evaluatePrSizeBudget code path in
-  // check-size-budget.mjs — but with no waiver surface. A raw `gh pr ready`
-  // intercepted by this guard can never be waived; only ready-for-review.mjs's
-  // --waive-size-budget can grant one.
+  // check-size-budget.mjs. Only a `block` (evidence failure) refuses; an
+  // `escalate` proceeds and is cleared by the merge approval.
   if (!prState.baseRefName) throw new Error(`Could not resolve PR #${options.pr} base branch`);
   const sizeBudget = await evaluatePrSizeBudget({
     base: `origin/${prState.baseRefName}`,

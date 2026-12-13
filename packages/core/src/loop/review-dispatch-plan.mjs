@@ -608,6 +608,8 @@ export const DEFAULT_DIFF_EXCLUDE_GLOBS = Object.freeze([
   "Cargo.lock", "**/Cargo.lock",
   "Gemfile.lock", "**/Gemfile.lock",
   "composer.lock", "**/composer.lock",
+  "uv.lock", "**/uv.lock",
+  "poetry.lock", "**/poetry.lock",
   // Generated/vendored trees.
   "dist/**", "**/dist/**",
   "coverage/**", "**/coverage/**",

@@ -59,7 +59,6 @@ export const PR_CHECKPOINT_ACTION = Object.freeze({
   RUN_DRAFT_GATE: "run_draft_gate",
   MARK_READY_FOR_REVIEW: "mark_ready_for_review",
   RESOLVE_ADR_TRIPWIRE: "resolve_adr_tripwire",
-  RESOLVE_SIZE_BUDGET: "resolve_size_budget",
   REQUEST_COPILOT_REVIEW: "request_copilot_review",
   WAIT_FOR_COPILOT_REVIEW: "wait_for_copilot_review",
   WAIT_FOR_CI: "wait_for_ci",
@@ -167,7 +166,7 @@ function titleMarkerAgentRemedy(input) {
 }
 
 // Issue 3105: type the stuck early-surface stop. An unresolved ref gets a fetch remedy;
-// a non-waivable size block needs the operator.
+// a size block (an evidence failure) needs the operator.
 function stuckTyping(input, fetchable) {
   return fetchable
     ? remedyOrOperator(input, (_repo, pr) => ({
@@ -408,7 +407,7 @@ function normalizeRefinementArtifactStatus(value) {
 // matrix-malformed linked issue names the actually-missing/invalid artifact so
 // the fix is not misdirected.
 const REFINEMENT_MISSING_ARM_BY_FINDING = Object.freeze({
-  [MISSING_AC_DOD_MATRIX_FINDING]: "an AC→DoD mapping matrix (a two-column table mapping each acceptance-criterion outcome to its required completion evidence)",
+  [MISSING_AC_DOD_MATRIX_FINDING]: "an AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue, mapping each acceptance-criterion outcome to its required completion evidence)",
   [MALFORMED_AC_DOD_MATRIX_FINDING]: "a valid AC→DoD mapping matrix (the existing table is empty or identifier-only/tautological)",
   [MISSING_EXPLICIT_NON_GOALS_FINDING]: "an explicit Non-goals section",
 });
@@ -949,14 +948,13 @@ export function buildAdrTripwireField(evaluation) {
 /** Typed `sizeBudget` field from an `evaluatePrSizeBudget` result (null = evaluation failed). */
 export function buildSizeBudgetField(evaluation) {
   if (!evaluation || typeof evaluation.outcome !== "string") {
-    return { outcome: "unknown", wholeLogicLoc: null, thresholds: null, waivable: false, reasons: ["The size budget could not be evaluated (base or head ref does not resolve locally); run `git fetch origin` and re-run."] };
+    return { outcome: "unknown", wholeLogicLoc: null, thresholds: null, reasons: ["The size budget could not be evaluated (base or head ref does not resolve locally); run `git fetch origin` and re-run."] };
   }
   const outcome = ["pass", "escalate", "block"].includes(evaluation.outcome) ? evaluation.outcome : "unknown";
   return {
     outcome,
     wholeLogicLoc: evaluation.wholeLogicLoc ?? null,
     thresholds: evaluation.thresholds ?? null,
-    waivable: evaluation.waivable === true,
     reasons: evaluation.reasons ?? [],
   };
 }
@@ -992,12 +990,10 @@ function applyEarlySurfaceGuard(result, input) {
     unknownOutcome = true;
     decisions.push("The ADR tripwire outcome is unknown (the base or head ref does not resolve locally); run `git fetch origin` and re-run gate coordination.");
   }
-  if (size?.outcome === "block" && size.waivable === true) {
-    decisions.push(`The size budget blocks this head (whole-PR logic LOC ${size.wholeLogicLoc}); the operator decides a size-budget waiver (the orchestrator then runs \`pr ready-for-review --waive-size-budget\`) or a split.`);
-  } else if (size?.outcome === "block") {
+  if (size?.outcome === "block") {
     stuck = true;
     operatorStop = true;
-    decisions.push(`The size budget blocks this head (whole-PR logic LOC ${size.wholeLogicLoc}) and no waiver applies; split the PR.`);
+    decisions.push(`The size budget blocks this head (whole-PR logic LOC ${size.wholeLogicLoc}): ${(size.reasons ?? []).join("; ") || "the size evidence is incomplete"}.`);
   } else if (size?.outcome === "unknown") {
     stuck = true;
     unknownOutcome = true;
@@ -1009,7 +1005,7 @@ function applyEarlySurfaceGuard(result, input) {
 
   const nextAction = stuck
     ? PR_CHECKPOINT_ACTION.REPORT_BLOCKED
-    : (adr?.outcome === "block" ? PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE : PR_CHECKPOINT_ACTION.RESOLVE_SIZE_BUDGET);
+    : PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE;
   const forbiddenActions = [...result.forbiddenActions];
   pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW]);
   return {
@@ -1088,9 +1084,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // Carried convergence: set only when the caller verified, through the
   // shared carried-convergence predicate the Copilot request tool also uses,
   // that the prior converged Copilot review still stands for this head (no
-  // outstanding request, zero unresolved threads, and in strict mode a
-  // provably docs-only or integrate-only delta), or that an operator suppression marker re-verifies
-  // on the same terms. Never derived here from other snapshot facts: this
+  // outstanding request, zero unresolved threads), or that an operator
+  // suppression marker re-verifies on a provably docs-only or integrate-only delta. Never derived here from other snapshot facts: this
   // evaluator trusts the caller's verification, so the request tool and the
   // gate cannot disagree about the same head.
   const postConvergenceReviewSuppressed = input.postConvergenceReviewSuppressed === true;
@@ -1840,7 +1835,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       reason: roundCapReached
         ? `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has zero unresolved threads with ${describeAcceptedCiState(ciStatus, preApprovalRequireCi)}, so \`pre_approval_gate\` fallback is now the next legal boundary.`
         : (postConvergenceReviewSuppressed && !sameHeadCleanConverged
-          ? "The current head carries the prior converged Copilot review (carriedConvergence names the source review): no request is outstanding, no review thread is unresolved, and the carry rule holds (converged-once by default; a provably docs-only or integrate-only delta under refinement.requireCopilotConvergenceAtLatestHead), so `pre_approval_gate` is now the next legal boundary."
+          ? "The current head carries the prior converged Copilot review (carriedConvergence names the source review): no request is outstanding, no review thread is unresolved, and the carry rule holds (converged-once), so `pre_approval_gate` is now the next legal boundary."
           : (ciStatus === "crediblyGreen"
             ? "The current head has a clean settled post-draft review cycle, and its zero-suite CI state is accepted as credibly green, so `pre_approval_gate` is now the next legal boundary."
             : "The current head has a clean settled post-draft review cycle, so `pre_approval_gate` is now the next legal boundary.")),

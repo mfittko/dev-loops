@@ -4,12 +4,12 @@ import { assertRuleOwned } from "./_rule-helpers.mjs";
 const RULE = "OPS-POLICY-HOOK-DENIAL-RECOVERABLE";
 const OWNER = "skills/docs/copilot-loop-operations.md";
 const ROLE_FILES = [
-  "agents/fixer.agent.md",
+  "agents/templates/fixer.md",
   "agents/developer.agent.md",
-  "agents/review.agent.md",
-  "agents/judge.agent.md",
+  "agents/templates/review.md",
+  "agents/templates/judge.md",
   "agents/gate-coordinator.agent.md",
-  "agents/dev-loop.agent.md",
+  "agents/templates/coordinator.md",
   "skills/dev-loop/SKILL.md",
 ];
 
@@ -41,7 +41,7 @@ test("each role surface cites the rule and still states the permission or classi
 });
 
 test("the old unscoped stop wording is gone and the runner stop condition stays", async () => {
-  const fixer = await readRepo("agents/fixer.agent.md");
+  const fixer = await readRepo("agents/templates/fixer.md");
   const skill = await readRepo("skills/dev-loop/SKILL.md");
   assert.ok(!fixer.includes("A permission or classifier denial stops this actor immediately"), "fixer bullet is still unscoped");
   const workOrder = await readRepo("scripts/loop/emit-fixer-work-order.mjs");

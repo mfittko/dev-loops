@@ -64,7 +64,7 @@ test("the low/nit refusal and coercion code is pinned to the rule text", async (
   const text = ruleText("GATE-EXEC-LOW-ROUND-FLOOR");
   assert.match(text, /`low_floor`/);
   const code = "low_floor";
-  assert.match(read("scripts/loop/emit-fixer-work-order.mjs"), new RegExp(`"${code}", \`${code} \\(GATE-EXEC-LOW-ROUND-FLOOR\\)`));
+  assert.match(read("scripts/loop/_fixer-round-authority.mjs"), new RegExp(`"${code}", \`${code} \\(GATE-EXEC-LOW-ROUND-FLOOR\\)`));
   assert.match(read("packages/core/src/loop/gate-fanin.mjs"), new RegExp(`${code} \\(GATE-EXEC-LOW-ROUND-FLOOR\\)`));
 });
 

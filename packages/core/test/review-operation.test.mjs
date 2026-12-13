@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, test } from "bun:test";
+
+import { loadDevLoopConfig } from "../src/config/config.mjs";
 
 import {
   REVIEW_OPERATIONS,
@@ -243,5 +248,22 @@ describe("resolveOperationReviewerRole — payload shape", () => {
     };
     const result = resolveOperationReviewerRole({ config, errors: [] }, { operation: "draft_gate", angle: ANGLE, harness: "pi" });
     assert.equal(result.model, "claude-x");
+  });
+});
+
+describe("resolveOperationReviewerRole — shipped refinement roles (issue 3784)", () => {
+  test("a shipped-only config resolves the review operation for every shipped refinement role", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-review-operation-roles-"));
+    try {
+      const loadResult = await loadDevLoopConfig({ repoRoot: tmpDir });
+      assert.deepEqual(loadResult.errors, []);
+      assert.ok(loadResult.config.refinement.roles.length > 0);
+      for (const angle of loadResult.config.refinement.roles) {
+        const result = resolveOperationReviewerRole(loadResult, { operation: "review", angle, harness: "claude" });
+        assert.equal(result.ok, true, `${angle}: ${JSON.stringify(result)}`);
+      }
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

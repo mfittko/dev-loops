@@ -172,3 +172,20 @@ test("the hook denies a no-space redirect, xargs and find -exec shell writes", a
     }
   });
 });
+
+test("the hook denies a worker `<>` write and a write after a non-&& cd, and a coordinator tmp script behind any cd join (issue 3744)", async () => {
+  await withRepo(async (root) => {
+    for (const role of ["developer", "fixer"]) {
+      const diamond = bash(root, "echo x <> scripts/a.mjs", role);
+      assert.equal(diamond.decision, "deny", `${role}: <>`);
+      assert.match(diamond.reason, /OPS-EDITOR-TOOL-WRITES/);
+      const loose = bash(root, "cd /nonexistent || true; echo x > scripts/a.mjs", role);
+      assert.equal(loose.decision, "deny", `${role}: cd ||`);
+      assert.match(loose.reason, /OPS-EDITOR-TOOL-WRITES/);
+      assert.match(loose.reason, /rerun with a literal path/);
+    }
+    for (const command of ["cd tmp; node x.mjs", "cd tmp || true; node x.mjs", "cd tmp && node x.mjs"]) {
+      assert.equal(bash(root, command, "dev-loop", COORDINATOR).decision, "deny", command);
+    }
+  });
+});

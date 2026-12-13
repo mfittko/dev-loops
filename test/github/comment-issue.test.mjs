@@ -11,11 +11,15 @@ import {
   commentIssue,
   runCli,
 } from "../../scripts/github/comment-issue.mjs";
+import { detectGrillProvenance, detectSpecChangedSinceGrill } from "@dev-loops/core/loop/refinement-grill-state";
 import { captureStream, makeGhStub, writeGhStub } from "../_helpers.mjs";
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
 
 const stubGh = (responses) => makeGhStub(responses);
+
+const MARKER = "<!-- dev-loops:comment -->";
+const GRILL_HEADING = "## 🔬 Grill / refinement results";
 
 test("parseCommentIssueCliArgs: parses repo/issue/body", () => {
   const out = parseCommentIssueCliArgs(["--repo", "o/n", "--issue", "7", "--body", "hi"]);
@@ -55,7 +59,7 @@ test("commentIssue: an --allowed-refs deliberate cross-ref posts", async () => {
     { run },
   );
   assert.equal(result.ok, true);
-  assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", "deliberate cross-ref to issue #1670"]);
+  assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", `${MARKER}\ndeliberate cross-ref to issue #1670`]);
 });
 
 test("commentIssue: a raw unallowlisted id still refuses (guard, #1731)", async () => {
@@ -88,7 +92,44 @@ test("commentIssue: posts via gh issue comment and returns the URL", async () =>
     { run },
   );
   assert.deepEqual(result, { ok: true, repo: "o/n", issue: 7, commentUrl: COMMENT_URL });
-  assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", "hello"]);
+  assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", `${MARKER}\nhello`]);
+});
+
+// Issue 3783 slice B1: a loop comment carries the marker that the grill detector exempts.
+test("commentIssue: the marker is prepended unless the body already opens as a loop comment", async () => {
+  const cases = [
+    ["hello", `${MARKER}\nhello`],
+    ["\n\nhello", `${MARKER}\n\n\nhello`],
+    ["<!-- dev-loops:gate-verdict head=abc -->\nverdict", "<!-- dev-loops:gate-verdict head=abc -->\nverdict"],
+    [`${MARKER}\nhello`, `${MARKER}\nhello`],
+    ["\n  <!-- dev-loops:x -->\nhello", "\n  <!-- dev-loops:x -->\nhello"],
+    [`${GRILL_HEADING}\n\nNo gaps.`, `${GRILL_HEADING}\n\nNo gaps.`],
+    [`Re: ${GRILL_HEADING}`, `${MARKER}\nRe: ${GRILL_HEADING}`],
+    [`### ${GRILL_HEADING.slice(3)}`, `${MARKER}\n### ${GRILL_HEADING.slice(3)}`],
+    ["see <!-- dev-loops:x --> later", `${MARKER}\nsee <!-- dev-loops:x --> later`],
+  ];
+  for (const [body, posted] of cases) {
+    const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
+    await commentIssue({ repo: "o/n", issue: 7, body }, { run });
+    assert.equal(calls[0][6], posted, JSON.stringify(body));
+  }
+});
+
+// Round trip against the real detector, so a drift in the heading literal fails here.
+test("commentIssue: a posted grill results comment is recognised and a posted plain comment is exempt", async () => {
+  const post = async (body) => {
+    const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
+    await commentIssue({ repo: "o/n", issue: 7, body }, { run });
+    return calls[0][6];
+  };
+  const results = await post(`${GRILL_HEADING}\n\nNo gaps.`);
+  assert.equal(detectGrillProvenance([results]).provenanceRecorded, true);
+  const plain = await post("a follow-up note");
+  const comments = [
+    { body: results, createdAt: "2026-12-01T00:00:00Z" },
+    { body: plain, createdAt: "2026-12-02T00:00:00Z" },
+  ];
+  assert.equal(detectSpecChangedSinceGrill({ comments }), false);
 });
 
 test("commentIssue: reads the body from --body-file", async () => {
@@ -99,7 +140,7 @@ test("commentIssue: reads the body from --body-file", async () => {
     const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
     const result = await commentIssue({ repo: "o/n", issue: 7, bodyFile: file }, { run });
     assert.equal(result.ok, true);
-    assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", "from a file\n"]);
+    assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", `${MARKER}\nfrom a file\n`]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -125,7 +166,7 @@ test("commentIssue: rejects an empty --body", async () => {
 test("comment-issue --body-file - posts the stdin body under node", async () => {
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-stdin-"));
   try {
-    const { env } = await writeGhStub(dir, [{ assertArgs: ["issue", "comment", "7", "--body", "from stdin"], stdout: `${COMMENT_URL}\n` }]);
+    const { env } = await writeGhStub(dir, [{ assertArgs: ["issue", "comment", "7", "--body", `${MARKER}\nfrom stdin`], stdout: `${COMMENT_URL}\n` }]);
     const script = fileURLToPath(new URL("../../scripts/github/comment-issue.mjs", import.meta.url));
     const res = spawnSync(Bun.which("node") ?? "node", [script, "--repo", "o/n", "--issue", "7", "--body-file", "-"], { env, input: "from stdin", encoding: "utf8" });
     assert.equal(res.status, 0, res.stderr);
