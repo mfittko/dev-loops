@@ -39,7 +39,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-import { decideFixerWriteGuard, FIXER_AGENT_TYPE, decideJudgeWriteGuard, judgeVerdictRoot, JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
+import { decideFixerWriteGuard, decideWorkerWriteGuard, FIXER_AGENT_TYPE, workerContextRole, decideJudgeWriteGuard, judgeVerdictRoot, JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { isMainCheckout, isUnderWorktreePath, parseMainWorktreePath, parseAllWorktreePaths, resolveContainingWorktreeRoot, realpathNearestExisting, resolveTrackedFromCheckIgnore, classifyRepoMutation } from "./_worktree-guard.mjs";
 
@@ -56,10 +56,11 @@ const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cw
 // digest and execution, pulled by this agent_id. No pull, a superseded or foreign receipt,
 // another agent's pull, another branch or
 // a path outside allowedPaths denies before the write; so does an unresolvable target.
-if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type) === FIXER_AGENT_TYPE) {
+const editingRole = normalizeAgentType(input?.agent_type) === FIXER_AGENT_TYPE ? FIXER_AGENT_TYPE : workerContextRole(input?.agent_type);
+if (editingRole) {
   const fixerAbs = typeof filePath === "string" && filePath ? path.resolve(cwd, filePath) : null;
   // The target's repo first, so a cwd outside the repo cannot make an in-repo target look like scratch.
-  const { checkouts, grants, dropped } = loadFixerContext([...(fixerAbs ? [nearestExistingDir(fixerAbs)] : []), cwd], input?.agent_id);
+  const { checkouts, grants, dropped } = loadFixerContext([...(fixerAbs ? [nearestExistingDir(fixerAbs)] : []), cwd], input?.agent_id, editingRole);
   const roots = checkouts.map((c) => c.root);
   // A dangling symlink, or one that resolves into a checkout, on the literal path.
   const crossesSymlink = (p) => {
@@ -73,7 +74,8 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
       p = path.dirname(p);
     }
   };
-  const fixerDecision = decideFixerWriteGuard({
+  const decideGrant = editingRole === FIXER_AGENT_TYPE ? decideFixerWriteGuard : decideWorkerWriteGuard;
+  const grantDecision = decideGrant({
     agentType: input.agent_type,
     targetPath: fixerAbs ? realpathNearestExisting(fixerAbs) : null,
     symlinked: fixerAbs ? crossesSymlink(fixerAbs) : false,
@@ -81,8 +83,8 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
     grants,
     dropped,
   });
-  if (fixerDecision.decision === "deny") {
-    emitDeny(fixerDecision.reason);
+  if (grantDecision.decision === "deny") {
+    emitDeny(grantDecision.reason);
   }
 }
 

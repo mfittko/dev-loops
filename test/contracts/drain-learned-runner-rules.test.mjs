@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 
 import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/docs/validate-rule-ownership.mjs";
 import { assert, fromRepoRoot, readRepo, test } from "../imported-assets-helpers.mjs";
@@ -140,20 +141,21 @@ test("GATE-EXEC-NO-CWD-DEPENDENCE cites WORKTREE-SCRIPT-LAUNCHER-CWD by ID", asy
 // through the role bullet list and its trailer, located by that payload and the bullet list, not by opening words.
 function dispatchGuidance(content) {
   const paragraphs = sectionFrom(content, "<!-- rule: GATE-EXEC-GATE-COORDINATOR -->").split("\n\n");
-  const start = paragraphs.findIndex((p) => p.includes("The issue body is the spec; read it."));
+  const start = paragraphs.findIndex((p) => p.includes("scripts/loop/emit-worker-work-order.mjs"));
   assert.notEqual(start, -1, "expected the dispatch guidance paragraph");
   const bullets = paragraphs.findIndex((p, i) => i > start && p.startsWith("- "));
   assert.notEqual(bullets, -1, "expected the role bullet list");
   return paragraphs.slice(start, bullets + 2).join("\n\n");
 }
 
-test("GATE-EXEC-GATE-COORDINATOR dispatch guidance points to the issue body and cites rules by role", async () => {
+test("GATE-EXEC-GATE-COORDINATOR dispatch guidance pins worker scope and cites rules by role", async () => {
   const guidance = dispatchGuidance(await readRepo(GATE_DOC));
   assertClaims(guidance, [
     ["reviewer or judge dispatch", "exactly", "`dispatchPrompt`"],
-    ["worker dispatch (developer, docs, quality)", "linked issue", "The issue body is the spec; read it."],
-    ["fixer dispatch is exactly the `dispatchPayload`", "emit-fixer-work-order.mjs", "never a prose brief"],
-    ["`pr_body`", "PR body", "spec"],
+    ["developer, docs and quality", "emit-worker-work-order.mjs", "resolve the issue", "plan file"],
+    ["verify-worker-handback.mjs", "both of its pull receipts"],
+    ["fixer's `dispatchPayload` unchanged", "emit-fixer-work-order.mjs"],
+    ["`pr_body`", "PR body"],
     ["never restates", "issue-specific spec"],
     ["cites rules by rule ID", "never by copied text"],
     ["dispatches no children", "no join rule"],
@@ -263,7 +265,8 @@ test("every agent definition that grants Bash points to WORKTREE-NONINTERACTIVE-
   for (const name of bashAgents) {
     let content = await readRepo(`agents/${name}`);
     // A pull-line agent holds no procedure: its role template carries the pointer (ADR 2482).
-    const role = content.match(/pull-work-order\.mjs --role (\w+) <executionIdentity>/)?.[1];
+    const worker = name.replace(".agent.md", "");
+    const role = WORKER_CONTEXT_ROLES.includes(worker) ? worker : content.match(/pull-work-order\.mjs --role (\w+) <executionIdentity>/)?.[1];
     if (role) content = await readRepo(`agents/templates/${role}.md`);
     const namesCommands = ["command cp -f", "command mv -f", "command rm -f"].every((cmd) => content.includes(cmd));
     assert.ok(namesCommands || content.includes("`WORKTREE-NONINTERACTIVE-FILE-OPS`"), `expected ${name} to carry the file-ops pointer`);
@@ -344,25 +347,15 @@ function subagentDelegation(content) {
 }
 
 for (const surface of DEV_LOOP_AGENT_SURFACES) {
-  test(`${surface} Subagent delegation points to the issue body and cites rules by role`, async () => {
+  test(`${surface} Subagent delegation emits worker scope and verifies its receipt pair`, async () => {
     const section = subagentDelegation(await readRepo(surface));
-    assert.match(section, /a reviewer or judge dispatch is exactly the emitted `dispatchPrompt`\. Its pulled work order carries the spec pointer, and its agent definition cites the rules it needs\./);
-    assert.match(section, /A worker dispatch \(developer, docs, quality\) names the linked issue and states "The issue body is the spec; read it\."/);
+    assert.match(section, /Dispatch a reviewer or judge with its emitted `dispatchPrompt`/);
+    assert.match(section, /scripts\/loop\/emit-worker-work-order\.mjs --role <developer\|docs\|quality>/);
     assert.match(section, /A fixer dispatch is exactly the `dispatchPayload` that `scripts\/loop\/emit-fixer-work-order\.mjs` prints \(its pull line\), never a prose brief\./);
-    assert.doesNotMatch(section, /worker or fixer dispatch names the linked issue/);
-    assert.match(section, /`pr_body` path the PR body is the spec/);
-    assert.match(section, /never restates issue-specific spec/);
-    assert.match(section, /cites rules by rule ID, never by copied text/);
+    assert.match(section, /the PR for a `pr_body` spec, or the plan file for local planning/);
+    assert.match(section, /Dispatch the printed `dispatchPayload` unchanged/);
+    assert.match(section, /scripts\/loop\/verify-worker-handback\.mjs --role <role> <executionIdentity>/);
     const bullet = (label) => section.split("\n").find((line) => line.startsWith(`- ${label}`)) ?? assert.fail(`expected a ${label} bullet`);
-    assert.match(bullet("agents that dispatch children"), /`GATE-EXEC-HARNESS-JOIN`/);
-    const editing = bullet("editing workers");
-    assert.match(editing, /`WORKTREE-NONINTERACTIVE-FILE-OPS` and `OPS-NO-INLINE-INTERPRETER`/);
-    assert.doesNotMatch(section, /editing workers \(developer, fixer, docs\)/);
-    assert.doesNotMatch(editing, /HARNESS-JOIN/);
-    const runners = bullet("script runners");
-    assert.match(runners, /`WORKTREE-SCRIPT-LAUNCHER-CWD`/);
-    assert.match(runners, /a reviewer, judge or fixer gets it through its agent definition/);
-    assert.doesNotMatch(runners, /HARNESS-JOIN/);
     assert.match(section, /A worker, reviewer, judge or fixer dispatches no children and receives no join rule\./);
     assert.match(bullet("Awaiting any wait the run depends on"), /Join rule: `GATE-EXEC-HARNESS-JOIN`\./);
   });

@@ -283,8 +283,8 @@ test("PRE-PR-BEFORE-FIRST-PUSH names the pr create guard, its error code and the
   assert.ok(!readRepo("skills/docs/copilot-loop-operations.md").includes("loop pre-pr-review"), "operations doc must point to the rule, not the writer");
 });
 
-test("PRE-PR-STALE-SURFACE-SWEEP is cited on both the Pi and the Claude surfaces", () => {
-  for (const rel of ["agents/developer.agent.md", "skills/local-implementation/SKILL.md", ".claude/agents/developer.md", ".claude/skills/local-implementation/SKILL.md"]) {
+test("PRE-PR-STALE-SURFACE-SWEEP is cited in the pulled developer template and local implementation skills", () => {
+  for (const rel of ["agents/templates/developer.md", "skills/local-implementation/SKILL.md", ".claude/skills/local-implementation/SKILL.md"]) {
     assert.ok(readRepo(rel).includes("PRE-PR-STALE-SURFACE-SWEEP"), `${rel} must cite PRE-PR-STALE-SURFACE-SWEEP`);
   }
 });

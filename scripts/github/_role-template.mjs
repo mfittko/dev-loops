@@ -12,6 +12,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveReviewerRole } from "@dev-loops/core/config";
+import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mjs";
 import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mjs";
 import { SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
@@ -113,6 +114,32 @@ function ruleDefinitionsUnder(packageRoot) {
 
 const DEFAULT_DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../skills/docs");
 
+const IMPLEMENTATION_PROCEDURE = `## Required reads
+
+Use the execution context's \`target.checkout\` and \`target.branch\` for the work. Open the pinned spec, then read the following before the first edit.
+
+- \`<toolchainRoot>/skills/docs/structural-quality.md\`
+- \`<toolchainRoot>/changes/README.md\`
+
+Run targeted tests with \`dev-loops-run --repo-root <checkout> scripts/run-bun-test.mjs <file>\`.
+
+## Commit form
+
+\`\`\`text
+<type>(<scope>): <summary>
+
+<body>
+
+Refs #<issue>
+\`\`\`
+
+- The accepted types are feat, fix, chore, docs, test, refactor, revert, perf, style, ci, build.
+- Write issue numbers only in Closes, Fixes or Refs directives. Keep them out of the subject.
+- Commit locally and leave the first push to the coordinator after the pre-PR record covers the head.
+- Write the failing test first for non-trivial logic under \`LOCAL-TEST-FIRST-COVERAGE\`.
+
+Include your execution identity in the hand-back so the coordinator can verify both receipts.`;
+
 /**
  * The template of a role whose procedure lives in `agents/templates/<role>.md` (ADR 2482): the generic worker rules, the
  * source text, then the full text of every rule the source names, so the brief is complete before work starts. The text
@@ -123,7 +150,8 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
   const source = `../../agents/templates/${role}.md`;
   const defs = ruleDefinitionsUnder(path.resolve(docsDir, "../.."));
   const render = (dir) => {
-    const body = readFileSync(path.join(docsDir, source), "utf8").trimEnd();
+    const procedure = readFileSync(path.join(docsDir, source), "utf8").trimEnd();
+    const body = WORKER_CONTEXT_ROLES.includes(role) ? `${procedure}\n\n${IMPLEMENTATION_PROCEDURE}` : procedure;
     // The rules the procedure names, with their full text. The unresolved-ID scan (`dir` is "docs") covers the source only: a rule text may mention an ID that no marker defines.
     const rules = dir === "docs" ? [] : ruleIdsIn(body).filter((id) => defs.has(id)).map((id) => defs.get(id));
     const inlined = rules.length === 0 ? "" : `\n\n## Rules\n\n${rules.map((def) => `### ${def.id}\n\n${def.body.trim()}`).join("\n\n")}`;
@@ -144,15 +172,18 @@ function reviewAngleSections(config) {
   });
 }
 
-// The four roles of the contract step (S1). Later slices register theirs here. A builder takes `{ config }`, the resolved dev-loops config; only the review template reads it.
-for (const role of ["judge", "fixer", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
+// A builder takes `{ config }`, the resolved dev-loops config; only the review template reads it.
+for (const role of ["judge", "fixer", "coordinator", ...WORKER_CONTEXT_ROLES]) registerRoleTemplate(role, () => buildSourceTemplate(role));
 registerRoleTemplate("review", ({ config } = {}) => {
   const built = buildSourceTemplate("review");
   return built.ok ? { ...built, text: built.text + reviewAngleSections(config).join("") } : built;
 });
 
 /** The named steps of each role: the values a required read's `before` takes (ADR 2482, item 6). */
-export const ROLE_STEPS = Object.freeze({ review: ["review"], judge: ["judgment"], fixer: ["edit", "push"], coordinator: ["coordinate"] });
+export const ROLE_STEPS = Object.freeze({
+  review: ["review"], judge: ["judgment"], fixer: ["edit", "push"], coordinator: ["coordinate"],
+  ...Object.fromEntries(WORKER_CONTEXT_ROLES.map((role) => [role, ["edit"]])),
+});
 
 /**
  * The emitter-side read rule (ADR 2482, item 6): every required read names the step it must be read before, no path sits in both

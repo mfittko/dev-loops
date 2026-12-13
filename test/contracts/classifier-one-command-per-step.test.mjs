@@ -3,7 +3,7 @@ import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 const RULE = "OPS-ONE-COMMAND-PER-STEP";
 const OWNER = "skills/docs/copilot-loop-operations.md";
-const CITING_ROLES = ["agents/templates/coordinator.md", "agents/developer.agent.md", "agents/templates/fixer.md"];
+const CITING_ROLES = ["agents/templates/coordinator.md", "agents/templates/developer.md", "agents/templates/fixer.md"];
 
 test("the owner doc states the one-command form, the read forms and the ask-driven fallback", async () => {
   assertRuleOwned(RULE, OWNER);
