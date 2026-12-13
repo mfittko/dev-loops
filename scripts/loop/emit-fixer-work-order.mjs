@@ -26,7 +26,7 @@ import { decideFixerRoundAuthority } from "./_fixer-round-authority.mjs";
 import { buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
 import { readGateFindingsLedger } from "../github/_gate-finding-surface.mjs";
-import { closureFromHeadOf, countCapRounds, effectiveRounds, isBaseMergeRound, mapGateToConfigKey, readClosedPriorRoundLogs, renderRequiredReadLine, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
+import { closureFromHeadOf, countCapRounds, isBaseMergeRound, mapGateToConfigKey, readClosedPriorRoundLogs, renderRequiredReadLine, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";
@@ -432,7 +432,6 @@ async function emitPlan({
     countCapRounds: async ({ head, readPrBase }) => countCapRounds({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : undefined }),
     resolveDraftRoundCap: async ({ head, prBase, readPrBase }) => resolveDraftRoundCap({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : prBase }),
     readClosedPriorRoundLogs: ({ onUnreadable }) => readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), ...(onUnreadable ? { onUnreadable } : {}) }),
-    effectiveRounds: (closed, prBase) => effectiveRounds(closed, { prBase, repoRoot: resolveRepoRoot(cwd) }),
     isBaseOnlyMergeSince: ({ fromHead, baseRefName }) => isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }),
     missingCapLedgerRefusal: async (probeHead) => await missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
     readFindingsLedger: (ledgerFile, errorFactory) => readGateFindingsLedger(ledgerFile, { errorFactory }),

@@ -56,7 +56,6 @@ function makeIo(o = {}) {
       return o.resolve ? o.resolve(a) : { lowFixCapped: false, round: o.round ?? 1, cap: cap ?? 0 };
     },
     readClosedPriorRoundLogs: async ({ onUnreadable } = {}) => { ev.push(onUnreadable ? "closed onUnreadable" : "closed"); if (o.unreadable) onUnreadable?.(); return o.closed ?? []; },
-    effectiveRounds: async (closed, prBase) => { ev.push(`effective ${prBase}`); if (o.effectiveError) throw new Error("unreadable round"); return o.effective ?? closed; },
     isBaseOnlyMergeSince: async (a) => { ev.push(`baseOnly ${a.fromHead} ${a.baseRefName}`); return o.baseOnly ?? false; },
     readFindingsLedger: async (file, errorFactory) => {
       ev.push(`read ${file}`);
@@ -505,31 +504,10 @@ test("the base-only merge check never runs when the head has a raw ledger or the
   assert.ok(!carried.ev.some((e) => e.startsWith("baseOnly")), "the carry seam counted the round: no base-only read");
 });
 
-test("an earlier base-merge-forced round is dropped from the raw count of a ledger-less head before the cap+1 test", async () => {
-  // Raw count 4 holds a base-merge-forced round: the effective round is 3 = cap+1, which the base-only merge turns into the cap round.
-  const closed = CLOSED;
-  const io = makeIo({ files: [], rounds: 3, cap: 2, resolve: () => ({ lowFixCapped: false, round: 4, cap: 2 }), closed, effective: closed.slice(1), baseOnly: true });
-  assert.deepEqual(await decideFixerRoundAuthority(args({ operatorFocusRaw: decisions(MEDIUM.fingerprint) }), io), { capRoundHead: CAP_HEAD });
-  inOrder(io.ev, [`resolve ${HEAD} prBase=null`, "base", "closed", "effective main", "closed onUnreadable", `baseOnly ${CAP_HEAD} main`]);
-  // Without the adjustment the round stays 4 and the head is no cap round.
-  const kept = makeIo({ files: [], rounds: 3, cap: 2, resolve: () => ({ lowFixCapped: false, round: 4, cap: 2 }), closed, effective: closed, baseOnly: true });
-  assert.deepEqual(await decideFixerRoundAuthority(args({ operatorFocusRaw: decisions(MEDIUM.fingerprint) }), kept), { capRoundHead: HEAD });
-});
-
-test("an unreadable round or a missing PR base keeps the raw count instead of failing", async () => {
-  const resolve = () => ({ lowFixCapped: false, round: 4, cap: 2 });
-  const focus = { operatorFocusRaw: decisions(MEDIUM.fingerprint) };
-  const failing = makeIo({ files: [], rounds: 3, cap: 2, resolve, closed: CLOSED, effectiveError: true, baseOnly: true });
-  assert.deepEqual(await decideFixerRoundAuthority(args(focus), failing), { capRoundHead: HEAD });
-  const noBase = makeIo({ files: [], rounds: 3, cap: 2, resolve, closed: CLOSED, baseRef: undefined, baseOnly: true });
-  assert.deepEqual(await decideFixerRoundAuthority(args(focus), noBase), { capRoundHead: HEAD });
-  assert.ok(!noBase.ev.includes("closed"), "no PR base: the closed rounds are not read for the adjustment");
-});
-
-test("a head with a ledger skips the raw-count adjustment: its round is the resolved round", async () => {
-  const io = makeIo({ rounds: 3, cap: 2, resolve: () => ({ lowFixCapped: false, round: 4, cap: 2 }), closed: CLOSED, effective: [], baseOnly: true });
+test("the resolver already discounted closed base refreshes, even at a ledgerless head", async () => {
+  const io = MERGED({ resolve: () => ({ lowFixCapped: false, round: 4, cap: 2 }) });
   assert.deepEqual(await decideFixerRoundAuthority(args({ operatorFocusRaw: decisions(MEDIUM.fingerprint) }), io), { capRoundHead: HEAD });
-  assert.ok(!io.ev.includes("closed") && !io.ev.some((e) => e.startsWith("effective")));
+  assert.ok(!io.ev.includes("closed"));
 });
 
 // The past-cap round at an origin head under an accepted seam (no ADR 0197 rewrite)

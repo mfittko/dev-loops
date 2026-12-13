@@ -324,8 +324,7 @@ test("the count includes an unreadable in-range ledger and ignores sidecars", as
   }, { prefix: "dev-loops-round-cap-count-" });
 });
 
-// ADR 0189: replay of the PR 2922 round-5 ledger set. All four prior rounds were logged before the cap landed.
-test("a round-5 ledger after four pre-cap rounds does not compose round_cap_reached", async () => {
+test("four rounds before the old cutoff still put a security high past the cap", async () => {
   await withTempDir(async (tempDir) => {
     const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-17");
     await rm(dir, { recursive: true, force: true });
@@ -339,10 +338,10 @@ test("a round-5 ledger after four pre-cap rounds does not compose round_cap_reac
         repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: c.repeat(40), verdict, loggedAt, findings: [],
       }), "utf8");
     }
-    const out = await post(["--findings-ledger", await writeLedger(tempDir, { findings: [finding("high", "act")] })]);
+    const out = await post(["--findings-ledger", await writeLedger(tempDir, { findings: [finding("high", "act", { angle: "security" })] })]);
     assert.equal(out.error, undefined);
-    assert.equal(verdictOf(out), "findings_present");
-    assert.doesNotMatch(out.body, /round_cap_reached/);
+    assert.equal(verdictOf(out), "blocked");
+    assert.match(out.body, /round_cap_reached/);
   }, { prefix: "dev-loops-round-cap-replay-" });
 });
 
