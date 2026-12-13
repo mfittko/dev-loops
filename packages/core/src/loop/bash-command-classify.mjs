@@ -858,10 +858,18 @@ export function rawBodyWriteSegments(command) {
 /** The hook can exempt a body-shaped API call only when the endpoint is provably a different literal path. */
 export function rawBodyWriteApiTargetsProtectedPath(command) {
   const { segments, incomplete, ticks } = tokenizeShellCommand(command);
-  if (incomplete || ticks.length || segments.length !== 1 || segments[0].heredocs.length ||
-    segments[0].words.some((w) => w.subs.length || (w.op && !w.target))) return true;
-  // The tokenizer folds each file redirect and its target into one operator word.
-  const operands = segments[0].words.filter((w) => !w.op);
+  if (incomplete || ticks.length || segments.length !== 1) return true;
+  const { words, heredocs } = segments[0];
+  if (heredocs.length > 1 || heredocs.some((h) => !h.closed || !h.quoted) ||
+    words.some((w) => w.subs.length || (w.op && w.op !== "<<" && !w.target))) return true;
+  if (heredocs.length) {
+    const i = words.findIndex((w) => w.op === "<<");
+    // An attached fd isn't an operand, and a backslash-newline alone doesn't quote a delimiter.
+    if (words[i - 1]?.end === words[i].start && /^\d+$/.test(words[i - 1].value)) return true;
+    if (words[i + 1].raw.includes("\\\n")) return true;
+  }
+  // File redirects include their target, but a heredoc delimiter occupies the next word.
+  const operands = words.filter((w, i) => !w.op && words[i - 1]?.op !== "<<");
   const first = operands.findIndex((w) => !ENV_ASSIGNMENT_WORD_RE.test(w.raw));
   const [exe, verb, ...args] = operands.slice(first).map((word) => word.value);
   if (exe?.split("/").at(-1)?.toLowerCase() !== "gh" || verb?.toLowerCase() !== "api") return true;
