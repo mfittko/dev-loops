@@ -682,16 +682,45 @@ export function workerContextRole(agentType) {
   return isWorkerAgentType(agentType) && WORKER_CONTEXT_ROLES.includes(role) ? role : null;
 }
 const WORK_ORDER_PULL_SCRIPT = /(?:^|\/)pull-work-order\.mjs$/;
-const WORK_ORDER_PULL_RUNNER = /^(?:dev-loops-run|node|bun|pull-work-order\.mjs)$/;
+
+function runsPullScript(head, args) {
+  if (head === "pull-work-order.mjs") return true;
+  if (!["dev-loops-run", "node", "bun"].includes(head)) return false;
+  // An expansion before the script can supply options or disappear entirely.
+  const possiblePull = () => args.some((value) => WORK_ORDER_PULL_SCRIPT.test(value));
+  if (head === "dev-loops-run") {
+    const index = args[0] === "--repo-root" ? 2 : args[0]?.startsWith("--repo-root=") ? 1 : 0;
+    if (args.slice(0, index + 1).some((arg) => arg.includes("$"))) return possiblePull();
+    return WORK_ORDER_PULL_SCRIPT.test(args[index]);
+  }
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.includes("$")) return possiblePull();
+    if (head === "node" && (arg === "--check" || arg === "-c")) return false;
+    if (head === "bun" && arg === "run") continue;
+    if (/^(?:--require|-r|--import|--loader|--experimental-loader|--env-file|--conditions|--cwd|--preload)$/.test(arg)) {
+      if (WORK_ORDER_PULL_SCRIPT.test(args[++i])) return true;
+      continue;
+    }
+    if (!arg.startsWith("-")) return WORK_ORDER_PULL_SCRIPT.test(arg);
+    // Unknown options may consume the next word. Keep potential pulls guarded.
+    if (!/^(?:--|--no-warnings|--enable-source-maps|--trace-warnings)$/.test(arg)) {
+      return possiblePull();
+    }
+  }
+  return false;
+}
 
 /** Normalize shell words only to recognize an attempt. Authorization still uses the original exact line. */
 function isWorkerPullAttempt(command) {
   const matches = (segments) => segments.some(({ words }) => {
-    const args = words.map(({ value }) => value);
-    const unwrapped = stripLeadingWrappers(args.join(" ").replace(/^\(+/, ""));
-    const head = unwrapped.split(/\s+/, 1)[0];
-    if (WORK_ORDER_PULL_RUNNER.test(head) && args.some((value) => WORK_ORDER_PULL_SCRIPT.test(value))) return true;
-    if (head === "eval" && isWorkerPullAttempt(unwrapped.slice(head.length))) return true;
+    const argv = words.filter(({ op }) => !op).map(({ value }) => value);
+    // Keep each shell word in one slot while stripping wrappers, including quoted paths.
+    const masked = argv.map((arg) => arg.replace(/\s/g, "_") || "_").join(" ");
+    const [head, ...rest] = stripLeadingWrappers(masked.replace(/^\(+/, "")).split(/\s+/);
+    const args = argv.slice(argv.length - rest.length);
+    if (runsPullScript(head, args)) return true;
+    if (head === "eval" && isWorkerPullAttempt(args.join(" "))) return true;
     if (/^(?:ba|da|k|z)?sh$/.test(head)) {
       const flag = args.findIndex((arg) => /^-[A-Za-z]*c[A-Za-z]*$|^--command$/.test(arg));
       if (flag >= 0 && args[flag + 1] && isWorkerPullAttempt(args[flag + 1])) return true;
