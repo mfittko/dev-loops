@@ -11,14 +11,14 @@ import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from ".
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveWorkflowConfig } from "@dev-loops/core/config";
-import { countUnresolvedHumanChangesRequested, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
+import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mjs";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { syncMainCheckout, MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
 import {
   evaluateMergePreconditions,
-  consolidateSignedApprovalRecovery,
+  projectMergeApproval,
   evaluateCopilotConvergence,
   resolveCiGreenFromRollup,
   isValidGithubLogin,
@@ -85,7 +85,9 @@ Optional:
                                (standing_authorization | human_review |
                                comment_marker; null with mergeClass null when the
                                evidence is for another head or lacks the size
-                               outcome or the T1 fact),approveMergeLine (the exact
+                               outcome or the T1 fact). Signed Codex clears
+                               approveMergeLine and reports codexRecovery on
+                               fresh approval failures. Otherwise approveMergeLine (the exact
                                "approve merge <headSha>" line for comment_marker,
                                with " patch-id <id>" appended when the head
                                contains origin/<base>), approvalMatch (head |
@@ -687,17 +689,6 @@ async function runPostMergeSteps(context, injected = {}) {
 // --check without --human-approved-by: not a valid GitHub login, so no review or comment can match it.
 const CHECK_NO_APPROVER = "(no approver)";
 
-function describeApproval({ verdict, headSha, patchId = null, sizeClass }) {
-  const viaPath = { standing_authorization: "standing_authorization", approved_review: "human_review", comment_marker: "comment_marker" };
-  const approvalPath = viaPath[verdict.approvalVia] ?? "comment_marker";
-  return {
-    mergeClass: verdict.mergeClass,
-    approvalPath,
-    approveMergeLine: approvalPath === "comment_marker" ? `approve merge ${headSha}${patchId ? ` patch-id ${patchId}` : ""}` : null,
-    sizeClass: sizeClass ?? null,
-  };
-}
-
 // The merge record comment. No line starts with the approval marker, so it never reads as an approval.
 export function buildMergeRecordComment({ approvalVia, approvedBy, headSha, mergeClass }) {
   return `merge-pr record: merged head \`${headSha}\` (${mergeClass} merge); approvalVia \`${approvalVia}\`; approver \`${approvedBy}\`.`;
@@ -1058,47 +1049,19 @@ export async function mergePr(options, runtime = {}) {
     && verdict.copilotConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
     && options.lightweight !== true
     && resolveEffectiveCopilotRoundCap(capConfig, { lightweight: true }) < resolveEffectiveCopilotRoundCap(capConfig);
-  // Unreadable evidence, or evidence for another head, has no size outcome for this head: sizeClass is unknown, and so is mergeClass unless a stable release forces escalated.
-  const approval = {
-    ...describeApproval({ verdict, headSha: currentHeadSha, patchId: currentPatchId, sizeClass: evidence.sizeOutcome }),
-    ...(askApproval.codexRecovery
-      ? { approveMergeLine: null, ...(verdict.approvalVia === null ? { approvalPath: null } : {}) }
-      : {}),
-    // A missing size outcome or a missing T1 fact also leaves the class unknown, and the approval path with it: nothing is confirmed as standing_authorization or drain.
-    ...(evidenceHeadMismatch || !evidence.sizeOutcome || typeof evidence.touchesT1 !== "boolean"
-      ? { sizeClass: null, ...(options.stableRelease === true ? {} : { mergeClass: null, approvalPath: null, approveMergeLine: null }) }
-      : {}),
-  };
-  const reportCodexRecovery = askApproval.codexRecovery && verdict.failures.some(({ precondition, reason }) =>
-    precondition === "merge_approval"
-    || (precondition === "size_budget_human_approval" && unresolvedChangesRequestedCount === 0)
-    || (precondition === "gate_evidence" && reason.includes(askApproval.codexRecovery)));
-  const codexApproval = reportCodexRecovery
-    ? consolidateSignedApprovalRecovery(verdict.failures, askApproval.codexRecovery, askApproval.refusals)
-    : null;
-  if (codexApproval) approval.codexRecovery = codexApproval.recovery;
-  const preconditionFailures = codexApproval?.failures ?? verdict.failures;
-  const failures = (lightweightRemedy
+  const { approval, failures: preconditionFailures } = projectMergeApproval({
+    verdict, askApproval, currentHeadSha, currentPatchId, evidence, evidenceHeadMismatch,
+    stableRelease: options.stableRelease, unresolvedChangesRequestedCount, humanMergeOnly,
+  });
+  const failures = lightweightRemedy
     ? preconditionFailures.map((f) => (f.precondition === "copilot_convergence"
       ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
       : f))
-    : preconditionFailures
-  ).map((f) => ({
-    ...f,
-    ...(askApproval.codexRecovery && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
-      ? { reason: f.precondition === "merge_approval" ? "The merge requires fresh approval." : signedSizeApprovalBlocker(unresolvedChangesRequestedCount) }
-      : askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
-      ? { reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
-      : {}),
-    // approval.mergeClass is null when the class is unknown, so an unreadable or mismatched evidence gets no hint.
-    ...(f.precondition === "merge_approval" && approval.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly && !askApproval.codexRecovery
-      ? { recovery: "Only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md): re-run merge-pr with --standing-authorization. Otherwise the operator gives a fresh per-merge approval (MERGE-ASK-APPROVAL)." }
-      : {}),
-  }));
+    : preconditionFailures;
   // Escalated with no head-pinned approval: name the class, the exact approval line and the size class.
   const refusalClassFields = verdict.mergeClass === MERGE_CLASS.ESCALATED
     ? approval
-    : { mergeClass: approval.mergeClass, ...(codexApproval ? { codexRecovery: codexApproval.recovery } : {}) };
+    : { mergeClass: approval.mergeClass, ...(approval.codexRecovery ? { codexRecovery: approval.codexRecovery } : {}) };
   // --check collects this failure with the rest; a real run raises it after the verdict so an escalated refusal names the approval.
   if (fetchReason !== null && !options.check) refuseBaseNotIntegrated(fetchReason, refusalClassFields);
   const deferralClosingReason = await resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson });
@@ -1300,7 +1263,7 @@ export async function mergePr(options, runtime = {}) {
     mergeClass: verdict.mergeClass,
     approvalVia: verdict.approvalVia,
     approvalMatch: verdict.approvalMatch,
-    approveMergeLine: describeApproval({ verdict, headSha: currentHeadSha, patchId: currentPatchId, sizeClass: evidence.sizeOutcome }).approveMergeLine,
+    approveMergeLine: approval.approveMergeLine,
     method: options.method,
     repo: options.repo,
     pr: options.pr,

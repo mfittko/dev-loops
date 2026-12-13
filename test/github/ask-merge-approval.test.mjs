@@ -15,7 +15,7 @@ import {
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { consolidateSignedApprovalRecovery, evaluateMergePreconditions, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
+import { projectMergeApproval, evaluateMergePreconditions, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { countUnresolvedHumanChangesRequested, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
 
 // Paths resolve from this file, so the test runs from any working directory.
@@ -757,9 +757,9 @@ test("the historical Codex policy draft and post-ready size gate diagnose missin
     reviews,
   }, 0, null, null, { patchId: PATCH, env: readerEnv });
   const assertRecovery = (message) => {
-    assert.match(message, /no protected approval interaction/);
-    assert.match(message, /no independent authentication/);
-    assert.match(message, /no trusted approval recorder/);
+    assert.match(message, /protected approval interaction: unverified/);
+    assert.match(message, /independent owner authentication: unverified/);
+    assert.match(message, /trusted approval recording: unverified/);
     assert.match(message, /actual gate reader verifies a signed record in an isolated test/);
     assert.doesNotMatch(message, /APPROVED review|leave an|ask the operator the approval question again|removes|run the merge under Claude Code/i);
   };
@@ -770,27 +770,49 @@ test("the historical Codex policy draft and post-ready size gate diagnose missin
     const draftReason = policyChangeApprovalRefusal({ pr: 7, headSha: HEAD, approval: draft });
     assertRecovery(draftReason);
     assert.match(draftReason, /reader can load its signing trust/);
+    assert.match(draftReason, /consuming reader verification: unverified/);
+    assert.match(draftReason, /No alternate session has been verified here/);
     const afterReady = postReady(typed);
     assert.equal(afterReady.ok, false);
     assertRecovery(afterReady.failures.join(" "));
     assert.match(afterReady.failures.join(" "), /has no hook marker/);
     const unsigned = filter(env, [{ login: "owner", body: typed }]);
-    const preconditions = [
-      { precondition: "gate_evidence", reason: afterReady.failures.join("; ") },
-      { precondition: "size_budget_human_approval", reason: "Size approval missing." },
-      { precondition: "merge_approval", reason: "Merge approval missing." },
-    ];
-    const consolidated = consolidateSignedApprovalRecovery(preconditions, unsigned.codexRecovery, [...unsigned.refusals, ...unsigned.refusals]);
-    assert.equal(consolidated.recovery, [unsigned.codexRecovery, ...unsigned.refusals].join(" "));
-    assert.deepEqual(consolidated.failures, [
-      { precondition: "gate_evidence", reason: "The size-budget merge gate requires fresh human approval." },
-      ...preconditions.slice(1),
-    ]);
+    const project = (askApproval, sizeOutcome, gateEvidence, standingAuthorized = false) => {
+      const evidence = { sizeOutcome, touchesT1: false };
+      const verdict = evaluateMergePreconditions({
+        humanApprovedBy: "owner", mergeable: "MERGEABLE", ciGreen: { green: true }, title: "fixture",
+        currentHeadSha: HEAD, currentPatchId: PATCH, comments: askApproval.comments, reviews: [],
+        gateEvidence, ...evidence, standingAuthorized, unresolvedChangesRequestedCount: 0,
+      });
+      return projectMergeApproval({
+        verdict, askApproval, currentHeadSha: HEAD, currentPatchId: PATCH, evidence, unresolvedChangesRequestedCount: 0,
+      });
+    };
+    const escalated = project(unsigned, "escalate", afterReady);
+    assert.equal(escalated.approval.codexRecovery, [unsigned.codexRecovery, ...unsigned.refusals].join(" "));
+    assert.equal(escalated.approval.approvalPath, null);
+    assert.equal(escalated.approval.approveMergeLine, null);
+    assert.equal(escalated.failures.find(f => f.precondition === "gate_evidence").reason, "The size-budget merge gate requires fresh human approval.");
+    assert.doesNotMatch(JSON.stringify(escalated), /approve merge |--standing-authorization/);
+    const drain = project(unsigned, "pass", { ok: true });
+    const missing = drain.failures.find(f => f.precondition === "merge_approval");
+    assert.match(missing.reason, /standing authorization or fresh approval/);
+    assert.match(missing.recovery, /--standing-authorization/);
+    assert.match(drain.approval.codexRecovery, /^If no recorded standing authorization applies/);
+    const standing = project(unsigned, "pass", { ok: true }, true);
+    assert.equal(standing.approval.approvalPath, "standing_authorization");
+    assert.equal(standing.approval.codexRecovery, undefined);
 
     const marked = buildApprovalComment({ id, headSha: HEAD, patchId: PATCH });
     assert.equal((await ready(marked)).satisfied, true);
     assert.equal(postReady(marked, env, OTHER_HEAD).ok, true, "existing signed same-patch approval still counts");
-    assert.match(filter(env, [comment(id)]).codexRecovery, /verified a matching signed record/);
+    const signed = filter(env, [{ login: "owner", body: marked, type: "User" }]);
+    assert.match(signed.codexRecovery, /verified a matching signed record/);
+    assert.match(signed.codexRecovery, /trusted approval recording: unverified/);
+    const accepted = project(signed, "escalate", { ok: true });
+    assert.equal(accepted.approval.approvalPath, "comment_marker");
+    assert.equal(accepted.approval.approveMergeLine, null);
+    assert.equal(accepted.approval.codexRecovery, undefined);
     const reviews = [{ login: "reviewer", state: "CHANGES_REQUESTED", type: "User", trusted: true }];
     const blockedCheckpoint = postReady(marked, env, HEAD, reviews);
     assert.equal(blockedCheckpoint.ok, false);
@@ -819,6 +841,7 @@ test("the historical Codex policy draft and post-ready size gate diagnose missin
     ]) {
       assertRecovery(failure);
       assert.match(failure, /reader cannot load its configured signing trust/);
+      assert.match(failure, /consuming reader verification: unavailable/);
       assert.match(failure, /restore that reader's access to the existing signed trust configuration/);
     }
 
