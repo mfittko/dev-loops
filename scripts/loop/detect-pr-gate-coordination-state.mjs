@@ -1510,12 +1510,15 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const operatorClosed = operatorCleared || allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
   const notDeferred = (items) => (closedFps.size === 0 ? items : items.filter((f) => !closedFps.has(fingerprintFinding(f))));
   let open = notDeferred(allOpen);
+  // Focus decisions cover open acts only. Evidence disagreements still block the fixer.
+  const routingBlockers = (round) => pastCapBlockers(log.findings, { round, cap })
+    .filter((blocker) => !operatorCleared || blocker.reason === "severity_disagreement");
   const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
   // A ready PR can have actionable findings even when no inline thread exists.
   if (gate === "pre_approval_gate") {
     if (open.length === 0) return allOpen.length > 0 ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
     const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
-    const blockers = !operatorCleared && isPastRoundCap(round, cap) ? pastCapBlockers(log.findings, { round, cap }) : [];
+    const blockers = isPastRoundCap(round, cap) ? routingBlockers(round) : [];
     const severities = open.flatMap((f) => Array.isArray(f.clusterSeverities) && f.clusterSeverities.length ? f.clusterSeverities : [f.severity]);
     if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s) => ["low", "nit"].includes(normalizeSeverity(s))))) return null;
     return { headSha: head, openActCount: open.length, blockers, ...(operatorCleared ? { operatorCleared: true } : {}) };
@@ -1546,7 +1549,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   // A carried list (a base-only merge of the reviewed head) is body-only or nothing, except an operator-decided list past the cap (issue 3691).
   if (ledgerHead !== head && !(pastCap && operatorCleared)) return null;
   // An operator decision that names the act items clears a stop past the cap round, a security-floor blocker included (GATE-EXEC-CAP-BRAKES).
-  if (pastCap && operatorCleared) return { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [], operatorCleared: true };
+  if (pastCap && operatorCleared) return { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: routingBlockers(round), operatorCleared: true };
   // Past the ceiling (cap+2) the act list belongs to the operator: this route offers the fixer only once an operator decision cleared the stop. Rounds cap+1 and cap+2 route like the rounds below the cap.
   if (pastCeiling) return null;
   // The emitter refuses a nit-only act list outside draft round 1 (low_floor), so that list keeps the earlier routing.

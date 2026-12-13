@@ -4744,6 +4744,23 @@ async function actListFixture(ledgers, { nextAction = "fix", ledgerGate = "draft
 const ACT = { severity: "medium", summary: "fix x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
 const BODY_ACT = { severity: "medium", summary: "PR body lacks non-goals", judgeDisposition: "act" };
 
+for (const gate of ["draft_gate", "pre_approval_gate"]) {
+  test(`${gate}: focus past the cap clears a security act but preserves an unrelated rejected high`, async () => {
+    const security = { ...ACT, severity: "high", angle: "security" };
+    const rejected = { ...ACT, severity: "high", summary: "unrelated", judgeDisposition: "reject" };
+    for (const [findings, reasons] of [[[security], []], [[ACT, rejected], ["severity_disagreement"]]]) {
+      const fixture = await actListFixture({ "": { findings } }, { ledgerGate: gate });
+      try {
+        const prior = "1".repeat(40);
+        await writeSealed(path.join(fixture.findingsDir, `${gate}-${prior}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate, headSha: prior, verdict: "findings_present", loggedAt: "2026-11-11T00:00:00.000Z", findings: [ACT] }));
+        const list = await resolveDraftOpenActList({ repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha }, { repoRoot: fixture.tempDir, cap: 1, gate, operatorCleared: true });
+        assert.equal(list.operatorCleared, true);
+        assert.deepEqual(list.blockers.map((b) => b.reason), reasons);
+      } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+    }
+  });
+}
+
 test("3652: resolveDraftOpenActList drops deferred fingerprints and flags an all-deferred list", async () => {
   const second = { ...ACT, summary: "fix y", line: 9 };
   const fixture = await actListFixture({ "": { findings: [ACT, second] } });
