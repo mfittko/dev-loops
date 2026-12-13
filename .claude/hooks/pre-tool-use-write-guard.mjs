@@ -59,7 +59,7 @@ const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cw
 if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type) === FIXER_AGENT_TYPE) {
   const fixerAbs = typeof filePath === "string" && filePath ? path.resolve(cwd, filePath) : null;
   // The target's repo first, so a cwd outside the repo cannot make an in-repo target look like scratch.
-  const { checkouts, grants } = loadFixerContext([...(fixerAbs ? [nearestExistingDir(fixerAbs)] : []), cwd], input?.agent_id);
+  const { checkouts, grants, dropped } = loadFixerContext([...(fixerAbs ? [nearestExistingDir(fixerAbs)] : []), cwd], input?.agent_id);
   const roots = checkouts.map((c) => c.root);
   // A dangling symlink, or one that resolves into a checkout, on the literal path.
   const crossesSymlink = (p) => {
@@ -79,6 +79,7 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
     symlinked: fixerAbs ? crossesSymlink(fixerAbs) : false,
     checkouts,
     grants,
+    dropped,
   });
   if (fixerDecision.decision === "deny") {
     emitDeny(fixerDecision.reason);
