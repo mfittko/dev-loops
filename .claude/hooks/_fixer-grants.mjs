@@ -10,9 +10,9 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import path from "node:path";
 
 import { findRetirementAfter } from "./_gate-round-retirement.mjs";
-import { DEV_LOOP_AGENT_TYPE, normalizeAgentType, parseRoleTemplatePullLine, parseSanctionedPullLine } from "./_hook-decisions.mjs";
+import { DEV_LOOP_AGENT_TYPE, FIXER_AGENT_TYPE, WORKER_CONTEXT_ROLES, normalizeAgentType, parseRoleTemplatePullLine, parseRootContextPullLine, parseSanctionedPullLine } from "./_hook-decisions.mjs";
 import { realpathNearestExisting } from "./_worktree-guard.mjs";
-import { EXECUTION_IDENTITY_RE, executionIndexPath, workOrderDigest } from "./_work-order-digest.mjs";
+import { EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath, workOrderDigest } from "./_work-order-digest.mjs";
 
 /**
  * Env for every git call in this module: an inherited GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR/GIT_INDEX_FILE overrides `-C`, so a pointer at
@@ -120,10 +120,22 @@ function indexedBinding(mainRoot, executionIdentity, role) {
 export function parseTemplatePullBinding(command, checkouts, agentType) {
   const pull = parseRoleTemplatePullLine(command);
   if (!pull?.executionIdentity || normalizeAgentType(agentType) !== (pull.role === "coordinator" ? DEV_LOOP_AGENT_TYPE : pull.role)) return null;
+  return indexedPullBinding(pull, checkouts, true);
+}
+
+/** Match either exact context pull form of the worker's own role. */
+export function parseWorkerContextPull(command, agentType) {
+  const role = normalizeAgentType(agentType);
+  if (!WORKER_CONTEXT_ROLES.includes(role)) return null;
+  const context = parseRootContextPullLine(command) ?? parseSanctionedPullLine(command);
+  return context && IDENTITY_ROLES[context.executionIdentity[0]] === role ? { root: null, ...context, role } : null;
+}
+
+export function indexedPullBinding(pull, checkouts, template = false) {
   const named = pull.root === null ? null : realpathNearestExisting(pull.root);
   for (const { root } of checkouts) {
     const binding = (named === null || root === named) && indexedBinding(root, pull.executionIdentity, pull.role);
-    if (binding) return { ...binding, template: true, root };
+    if (binding) return { ...binding, template, root };
   }
   return null;
 }
@@ -156,14 +168,14 @@ const boundTo = (mainRoot, receipt, agentId, template = false) => {
 // and the template receipt the pull wrote names the pinned digest. An order that pins no template (absent or null) grants nothing, as acceptance refuses it.
 // A pin that is not `{ role: "fixer", path: <absolute>, digest: <string> }` is malformed and grants nothing (A7, S1).
 // The template receipt has the context receipt's file name under `templates/`.
-export const templateRequirementMet = (mainRoot, receipt, order, agentId, receiptName) => {
+export const templateRequirementMet = (mainRoot, receipt, order, agentId, receiptName, expectedRole = FIXER_AGENT_TYPE) => {
   if (order.roleTemplate == null) return false;
   try {
     // Re-hash the stored template on every call, as the context materialization is: a refused re-pull cannot ride an older receipt.
     const { role, path: templatePath, digest } = order.roleTemplate;
-    if (role !== "fixer" || typeof digest !== "string" || typeof templatePath !== "string" || !path.isAbsolute(templatePath) || `sha256:${sha256(readFileSync(templatePath))}` !== digest) return false;
+    if (role !== expectedRole || typeof digest !== "string" || typeof templatePath !== "string" || !path.isAbsolute(templatePath) || `sha256:${sha256(readFileSync(templatePath))}` !== digest) return false;
     const templateReceipt = JSON.parse(readFileSync(path.join(mainRoot, "tmp", "work-order-receipts", "templates", receiptName), "utf8"));
-    return boundTo(mainRoot, receipt, agentId, true) && templateReceipt.executionIdentity === receipt.executionIdentity && templateReceipt.workOrderDigest === receipt.workOrderDigest && templateReceipt.role === "fixer" && templateReceipt.templateDigest === order.roleTemplate.digest;
+    return boundTo(mainRoot, receipt, agentId, true) && templateReceipt.executionIdentity === receipt.executionIdentity && templateReceipt.workOrderDigest === receipt.workOrderDigest && templateReceipt.role === expectedRole && templateReceipt.templateDigest === order.roleTemplate.digest;
   } catch {
     return false;
   }
@@ -265,11 +277,51 @@ export function loadFixerGrants(mainRoot, agentId, checkoutRoots, dropped = []) 
  * (`[{ executionIdentity, reason }]`: why a receipt bound to `agentId` granted less than a full grant, or,
  * with a null `executionIdentity`, the `not_bound` entry recorded when no receipt binds `agentId`).
  */
-export function loadFixerContext(dirs, agentId) {
+function loadWorkerGrants(mainRoot, agentId, role) {
+  if (typeof agentId !== "string" || !agentId) return [];
+  const receiptDir = path.join(mainRoot, "tmp", "work-order-receipts");
+  let names;
+  try { names = readdirSync(receiptDir).filter((name) => name.endsWith(".json")); } catch { return []; }
+  const grants = [];
+  const trustedRead = (file) => {
+    if (realpathSync(file) !== file) throw new Error("symlinked worker material");
+    return readFileSync(file);
+  };
+  for (const name of names) {
+    try {
+      const receipt = JSON.parse(trustedRead(path.join(receiptDir, name)));
+      const { workOrderRef, workOrderDigest: digest, executionIdentity } = receipt;
+      const unit = /^(developer|docs|quality):([0-9a-f]{64})$/.exec(workOrderRef);
+      if (receipt.role !== role || unit?.[1] !== role || !EXECUTION_IDENTITY_RE.test(executionIdentity)
+          || IDENTITY_ROLES[executionIdentity[0]] !== role || name !== `sha256:${sha256(workOrderRef)}.json`
+          || !boundTo(mainRoot, receipt, agentId)) continue;
+      const dir = path.join(mainRoot, "tmp", "worker-work-orders", `${role}-${unit[2]}`);
+      // The latest emitted plan wins, including after a worker has already pulled.
+      const plan = JSON.parse(trustedRead(path.join(dir, "current.json")));
+      const { workOrder: order } = plan;
+      if (plan.executionIdentity !== executionIdentity || plan.workOrderRef !== workOrderRef
+          || plan.workOrderDigest !== digest || workOrderDigest(order) !== digest
+          || typeof order?.target?.branch !== "string" || order.role !== role || order.operation !== "implement") continue;
+      const executionDir = path.join(dir, executionIdentity);
+      if (`sha256:${sha256(trustedRead(path.join(executionDir, "context.md")))}` !== receipt.materializationHash
+          || `sha256:${sha256(trustedRead(path.join(executionDir, "spec.md")))}` !== order.specDigest
+          || receipt.templateDigest !== order.roleTemplate?.digest
+          || !templateRequirementMet(mainRoot, receipt, order, agentId, name, role)) continue;
+      grants.push({ branch: order.target.branch });
+    } catch { /* missing, unreadable or malformed material grants nothing */ }
+  }
+  return grants;
+}
+
+export function loadFixerContext(dirs, agentId, role = FIXER_AGENT_TYPE) {
   const checkouts = [];
   for (const dir of dirs) {
     for (const checkout of listCheckouts(dir)) if (!checkouts.some((c) => c.root === checkout.root)) checkouts.push(checkout);
   }
   const dropped = [];
-  return { checkouts, grants: checkouts[0] ? loadFixerGrants(checkouts[0].root, agentId, checkouts.map((c) => c.root), dropped) : [], dropped };
+  const mainRoot = checkouts[0]?.root;
+  const grants = !mainRoot ? [] : role === FIXER_AGENT_TYPE
+    ? loadFixerGrants(mainRoot, agentId, checkouts.map((c) => c.root), dropped)
+    : loadWorkerGrants(mainRoot, agentId, role);
+  return { checkouts, grants, dropped };
 }

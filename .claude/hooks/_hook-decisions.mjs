@@ -64,6 +64,12 @@ const SAFE_ROOT_RE = new RegExp(`^${SAFE_ROOT_PATTERN}$`);
 const hasDotDot = (root) => root.includes("..");
 const SANCTIONED_ROOT_PULL_RE = new RegExp(`^dev-loops-run --repo-root (${SAFE_ROOT_PATTERN}) scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
 
+/** Of the exact root context pull line with a safe root, its root and execution identity. */
+export function parseRootContextPullLine(command) {
+  const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
+  return match && !hasDotDot(match[1]) ? { root: match[1], executionIdentity: match[2] } : null;
+}
+
 // The two template forms of ADR 2482, each plain or with the root prefix: the bound pull `--role <role> <executionIdentity>`
 // and the lookup `--role <role>`. The role must be a registered role, and a bound pull's role must be the role of the identity prefix.
 const TEMPLATE_PULL_RE = new RegExp(`^dev-loops-run (?:--repo-root (${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs --role (${Object.values(IDENTITY_ROLES).join("|")})(?: (${IDENTITY_PATTERN}))?$`);
@@ -102,8 +108,8 @@ function isDirectory(path) {
  * The plain lines are not matched here.
  */
 export function isRootPullLineWithIndexEntry(command) {
-  const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
-  if (match) return !hasDotDot(match[1]) && isFile(executionIndexPath(`${match[1]}/tmp`, match[2]));
+  const context = parseRootContextPullLine(command);
+  if (context) return isFile(executionIndexPath(`${context.root}/tmp`, context.executionIdentity));
   const template = parseRoleTemplatePullLine(command);
   if (template?.root == null) return false;
   return template.executionIdentity === null
@@ -254,6 +260,14 @@ export function decideBashGate({
   }
   if (typeof command !== "string") {
     return ALLOW;
+  }
+  if (WORKER_CONTEXT_ROLES.includes(normalizeAgentType(agentType)) && command.includes("pull-work-order.mjs")
+      && WORKER_PULL_ARGUMENT_RE.test(command)
+      && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command)) {
+    return {
+      decision: "deny",
+      reason: "WORKER_PULL_LINE: Run the context and bound template pulls as printed, one command at a time.",
+    };
   }
 
   // The harness-neutral deny rules (COORDINATOR-VERIFY-BOUNDARY, the actor-independent guard
@@ -661,10 +675,29 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
 
 /** The editing fixer agent: its repo mutations need a current pulled work order (ADR 0106, 0107). */
 export const FIXER_AGENT_TYPE = "fixer";
+export const WORKER_CONTEXT_ROLES = Object.freeze(["developer", "docs", "quality"]);
+const WORKER_PULL_PREFIXES = Object.entries(IDENTITY_ROLES).filter(([, role]) => WORKER_CONTEXT_ROLES.includes(role)).map(([prefix]) => prefix).join("");
+const WORKER_PULL_ARGUMENT_RE = new RegExp(`\\b[${WORKER_PULL_PREFIXES}]\\d+-[0-9a-f]{8}\\b|--role\\s+(?:${WORKER_CONTEXT_ROLES.join("|")})\\b`);
 
 const isInsidePath = (p, root) => p === root || p.startsWith(`${root}/`);
 /** True when checkout-relative `rel` is under one of a grant's `allowedPaths` (segment prefix). */
 const inAllowedPaths = (rel, allowedPaths) => Array.isArray(allowedPaths) && allowedPaths.some((p) => p === "." || rel === p || rel.startsWith(`${p}/`));
+
+/** A worker's pulled context grants its branch; fixer path and output grants are handled separately. */
+export function decideWorkerWriteGuard({ agentType, targetPath, symlinked = false, checkouts = [], grants = [] }) {
+  if (!WORKER_CONTEXT_ROLES.includes(normalizeAgentType(agentType))) return ALLOW;
+  const deny = (why) => ({
+    decision: "deny",
+    reason: `WORKER_NO_GRANT: ${why}. Run the exact dispatched context pull, then its first required read, the bound role-template pull. Both must be pulled by this agent for the target branch.`,
+  });
+  if (typeof targetPath !== "string" || !targetPath.startsWith("/") || symlinked || !checkouts.length) {
+    return deny("the target must be an absolute path without symlinks and the checkout list must resolve");
+  }
+  const checkout = checkouts.filter((entry) => isInsidePath(targetPath, entry.root)).sort((a, b) => b.root.length - a.root.length)[0];
+  if (!checkout) return ALLOW;
+  if (checkout === checkouts[0] && isInsidePath(targetPath, `${checkout.root}/tmp`)) return deny("the main checkout's tmp/ holds protected workflow evidence");
+  return grants.some(({ branch }) => branch === checkout.branch) ? ALLOW : deny(`no current work-order pull grants branch ${JSON.stringify(checkout.branch)}`);
+}
 
 /**
  * Decide whether a PreToolUse Write/Edit by the `fixer` agent must be denied (ADR 0107,
@@ -820,13 +853,15 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
         dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
     };
   }
-  // The coordinator (main session -> `dev-loop`) and the fixer (`dev-loop` -> `fixer`) join the pointer-dispatch set (ADR 2482):
-  // each is dispatched only as its role's pointer, and the denial names the emitter to run. Other callers keep their path.
-  const pointerRole = !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator" : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null;
+  const pointerRole = caller !== GATE_COORDINATOR_AGENT_TYPE && WORKER_CONTEXT_ROLES.includes(target) ? target
+    : !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator"
+      : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null;
   if (pointerRole && !isDispatchPointer(prompt, pointerRole)) {
     const emitter = pointerRole === "coordinator"
       ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
-      : "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`";
+      : pointerRole === FIXER_AGENT_TYPE
+        ? "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`"
+        : `\`dev-loops-run scripts/loop/emit-worker-work-order.mjs --role ${pointerRole} --harness claude --repo <owner/name> (--issue <n> | --pr <n> | --plan-file <path>)\``;
     return {
       decision: "deny",
       reason: withHookMarker("GATE_DISPATCH_NOT_VERBATIM",
