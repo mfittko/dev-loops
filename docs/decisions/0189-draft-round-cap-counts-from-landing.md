@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [4007](4007-count-closed-rounds-by-cause.md) — 2026-12-12 ([issue 3793](https://github.com/mfittko/dev-loops/issues/3793))
+
 Accepted — 2026-10-26 ([issue 2462](https://github.com/mfittko/dev-loops/issues/2462))
 
 Amended by [ADR 0208](./0208-draft-cap-round-fixed-goes-ready.md).
