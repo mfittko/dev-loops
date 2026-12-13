@@ -7,6 +7,7 @@ test("Codex coordinator learns verified role and runtime setup after the unchang
   const main = await readRepo("skills/docs/main-agent-contract.md");
   const coordinator = main.slice(main.indexOf("## Codex coordinator dispatch"), main.indexOf("## Codex active joins"));
   for (const text of [/codexBootstrap/, /task_name/, /fork_turns/, /unchanged/, /shasum/, /sha256/, /requiredReads/, /actual.*cwd/, /stop/, /no cwd/]) assert.match(coordinator, text);
+  assert.match(coordinator, /handoff `nextAction` subject to the direct-handoff progress check.*confirms `laneCommits` for the verified branch.*pre-PR review `nextAction` within the pinned authority/s);
   assert.match(await readRepo("agents/templates/coordinator.md"), /codexBootstrap/);
 });
 

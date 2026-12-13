@@ -179,7 +179,10 @@ Check actual shell cwd, repository and branch independently. The recorded cwd de
 emission only, not an instruction to move the shell. Verify `handoff.cwd` and branch authority,
 then use its valid isolated root explicitly as cwd for continuation. Invalid or conflicting
 handoff cwd remains a stop; bootstrap facts never authorize creating/acquiring a worktree.
-Preserve nextAction, stopRules, allowedFiles, outputRefs and authority. Record genuine native
+Preserve `stopRules`, `allowedFiles`, `outputRefs` and handoff authority. Follow the
+handoff `nextAction` subject to the direct-handoff progress check in the coordinator role template.
+When the check confirms `laneCommits` for the verified branch, follow the refreshed
+pre-PR review `nextAction` within the pinned authority. Record genuine native
 runtime provenance per [Codex runtime setup](copilot-loop-operations.md#codex-runtime-setup),
 without claiming Claude roles/hooks, and follow [Codex active joins](#codex-active-joins).
 
