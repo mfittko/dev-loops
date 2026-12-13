@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { recordGhCall } from "../github/gh-call-log.mjs";
 import { assertWritableBody } from "../github/issue-ops.mjs";
@@ -186,13 +187,25 @@ export function parseAllowedRefsCsv(value, flag, parseError = null) {
 // A secondary rate limit or pre-send transport failure backs off once, retakes a slot and retries; a second secondary limit throws RATE_LIMITED, and a second transport failure returns the failed result unchanged.
 // `sleep` is a test seam. gh-throttle and gh are imported lazily to avoid an import cycle.
 // `cwd` is optional: it sets the child's working directory and the checkout the gh slot is taken for.
-export async function runChild(command, args, env = process.env, stdinText = undefined, { timeoutMs, sleep, cwd } = {}) {
+export async function runChild(command, args, env = process.env, stdinText = undefined, { timeoutMs, sleep, cwd, remainingMs } = {}) {
+  const timeLeft = (delayMs = 0) => {
+    const left = remainingMs?.() ?? Infinity;
+    if (left <= delayMs) throw Object.assign(new Error("The GitHub read could not finish within the remaining wait budget."), { code: "GH_TIMEOUT" });
+    return left;
+  };
+  const boundedSleep = remainingMs ? (ms) => {
+    timeLeft(ms);
+    return (sleep ?? delay)(ms);
+  } : undefined;
   const once = async () => {
-    if (command === "gh") await (await import("../github/gh-throttle.mjs")).takeGhSlot({ env, cwd });
-    return spawnChild(command, args, env, stdinText, timeoutMs, cwd);
+    timeLeft();
+    if (command === "gh") await (await import("../github/gh-throttle.mjs")).takeGhSlot({ env, cwd, sleep: boundedSleep });
+    const budget = timeLeft();
+    const childTimeout = remainingMs ? Math.ceil(Math.min(timeoutMs ?? Infinity, budget)) : timeoutMs;
+    return spawnChild(command, args, env, stdinText, childTimeout, cwd);
   };
   if (command !== "gh") return once();
-  return (await import("../github/gh.mjs")).withSecondaryLimitBackoff(once, { sleep });
+  return (await import("../github/gh.mjs")).withSecondaryLimitBackoff(once, { sleep: boundedSleep ?? sleep });
 }
 
 function spawnChild(command, args, env, stdinText, timeoutMs, cwd) {
