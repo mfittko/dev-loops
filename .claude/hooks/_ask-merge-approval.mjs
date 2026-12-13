@@ -342,9 +342,9 @@ function codexApprovalRecovery(keyError, verifiedRecord) {
   const reader = keyError
     ? "The consuming reader cannot load its configured signing trust. Have the operator restore that reader's access to the existing signed trust configuration."
     : verifiedRecord
-      ? "The consuming reader verified a matching signed record. Recorder availability for fresh consent is unverified."
+      ? "The consuming reader verified a matching signed record. This does not verify a future recorder."
       : "The consuming reader can load its signing trust. Verification of a matching signed record is unconfirmed.";
-  return `MERGE-ASK-APPROVAL: This Codex session has no protected approval interaction, no independent authentication of the owner's answer, and no trusted approval recorder. ${reader} Alternate session capability is unverified. Before requesting fresh consent, have the operator verify protected interaction, independent owner authentication, and recording in the proposed session, then confirm that the actual gate reader verifies a signed record in an isolated test. Rerun the affected gates after obtaining fresh consent through that verified route.`;
+  return `MERGE-ASK-APPROVAL: For fresh consent in Codex, protected approval interaction: unverified, independent owner authentication: unverified, trusted approval recording: unverified, consuming reader verification: ${keyError ? "unavailable" : "unverified"}. ${reader} No alternate session has been verified here. Stop before requesting consent. Have the operator confirm protected interaction and independent owner authentication in the proposed session, use its trusted recorder with disposable data, and confirm that the actual gate reader verifies a signed record in an isolated test. Only after all four checks pass, obtain fresh consent through that session and rerun the affected gates.`;
 }
 
 export const ASK_APPROVAL_RECOVERY = RECOVERY;
