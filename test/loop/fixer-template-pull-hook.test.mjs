@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { loadFixerGrants, parseFixerPullCommand, parseTemplatePullBinding, recordFixerAgentBinding, templateRequirementMet } from "../../.claude/hooks/_fixer-grants.mjs";
+import { decideFixerWriteGuard } from "../../.claude/hooks/_hook-decisions.mjs";
 import { workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 
@@ -133,7 +134,7 @@ test("loadFixerGrants grants a pinned order only after the same agent's template
     const templateFile = path.join(root, "template.md");
     await writeFile(templateFile, "template\n");
     const pin = { role: "fixer", path: templateFile, digest: `sha256:${createHash("sha256").update("template\n").digest("hex")}` };
-    const order = { role: "fixer", headSha: git("rev-parse", "HEAD"), requiredReads: [], mutationAuthority: { branch: "main", allowedPaths: ["a.txt"] }, roleTemplate: pin };
+    const order = { role: "fixer", headSha: git("rev-parse", "HEAD"), requiredReads: [], source: "act-list", gate: "draft_gate", mutationAuthority: { branch: "main", allowedPaths: ["a.txt"] }, roleTemplate: pin };
     const entry = { ...ENTRY, workOrderDigest: workOrderDigest(order) };
     const planDir = path.join(root, "tmp", "gate-fixer", "plan");
     await mkdir(path.join(planDir, "work-orders"), { recursive: true });
@@ -145,7 +146,16 @@ test("loadFixerGrants grants a pinned order only after the same agent's template
     await mkdir(path.join(receiptsDir, "templates"), { recursive: true });
     await writeFile(path.join(receiptsDir, "receipt.json"), JSON.stringify({ ...entry, role: "fixer", materializationHash: `sha256:${createHash("sha256").update(text).digest("hex")}`, subject: { planPath } }));
     recordFixerAgentBinding(root, { agentId: "agent-a", ...entry });
-    assert.deepEqual(loadFixerGrants(root, "agent-a", [root]), [], "the context pull alone grants nothing for a pinned order");
+    // A malformed retirement record must not hide the missing template pull: the template check runs before isStale.
+    const malformed = path.join(root, "tmp", "retired-gate-rounds", order.headSha, "r1");
+    await mkdir(malformed, { recursive: true });
+    await writeFile(path.join(malformed, "retirement.json"), "not json");
+    const dropped = [];
+    assert.deepEqual(loadFixerGrants(root, "agent-a", [root], dropped), [], "the context pull alone grants nothing for a pinned order");
+    assert.deepEqual(dropped, [{ executionIdentity: ID, reason: "template_pull_missing" }]);
+    const deny = decideFixerWriteGuard({ agentType: "fixer", targetPath: path.join(root, "tmp", "gate-fixer", "plan", ID, "fixer-disposition.json"), checkouts: [{ root, branch: "main" }], grants: [], dropped });
+    assert.match(deny.reason, /template_pull_missing/, "the deny text names the cause on the outputRef");
+    await rm(path.join(root, "tmp", "retired-gate-rounds"), { recursive: true });
     recordFixerAgentBinding(root, { agentId: "agent-a", ...entry, template: true });
     await writeFile(path.join(receiptsDir, "templates", "receipt.json"), JSON.stringify({ ...entry, role: "fixer", templateDigest: pin.digest }));
     const grants = loadFixerGrants(root, "agent-a", [root]);
