@@ -81,20 +81,24 @@ describe("gh.mjs (#1695 shared gh CLI helper extraction)", () => {
       assert.deepEqual(payload, { data: { user: { id: "U_1" } } });
     });
 
-    test("builds the pinned `gh api graphql` argv with a --field per variable", async () => {
+    test("keeps typed GraphQL variables on --field alongside raw strings", async () => {
       const calls = [];
       const captureRunChild = async (cmd, args, env) => {
         calls.push({ cmd, args, env });
         return { code: 0, stdout: '{"data":{}}', stderr: "" };
       };
-      await ghGraphql("query($a:String!,$b:Int!){x}", { a: "one", b: "2" }, { GH_TOKEN: "t" }, captureRunChild);
+      const query = "query($a:String!,$b:Int!,$flag:Boolean!,$optionId:String!){x}";
+      await ghGraphql(query, { a: "one", b: "2", flag: false, optionId: "12345678" },
+        { GH_TOKEN: "t" }, captureRunChild, { rawFields: ["optionId"] });
       assert.equal(calls.length, 1);
       assert.equal(calls[0].cmd, "gh");
       assert.deepEqual(calls[0].args, [
         "api", "graphql",
-        "--field", "query=query($a:String!,$b:Int!){x}",
+        "--field", `query=${query}`,
         "--field", "a=one",
         "--field", "b=2",
+        "--field", "flag=false",
+        "--raw-field", "optionId=12345678",
       ]);
       assert.deepEqual(calls[0].env, { GH_TOKEN: "t" });
     });

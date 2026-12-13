@@ -82,6 +82,7 @@ Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}
 // The one marker grammar: this filter and the marker check of _role-template.mjs both build on these two sources.
 export const SECTION_OPEN = String.raw`<!-- section: (\S+) -->\n`;
 export const SECTION_CLOSE = String.raw`<!-- \/section -->`;
+export const REVIEWER_WORK_ORDER_MAX_BYTES = 30 * 1024;
 const SECTION_RE = new RegExp(`${SECTION_OPEN}([\\s\\S]*?)${SECTION_CLOSE}\\n?`, "g");
 export const filterTemplateSections = (text, keys = []) => text.replace(SECTION_RE, (_, key, body) => (key.split("|").some((alternative) => keys.includes(alternative)) ? body : ""));
 

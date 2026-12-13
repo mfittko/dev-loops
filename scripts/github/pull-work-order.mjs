@@ -36,14 +36,15 @@ are searched (default: tmp/ of every checkout of this repo, current checkout fir
 --role <role> <executionIdentity> (ADR 2482) is the bound template pull: <role> is the role of the identity's
 prefix. When the verified context pins a role template, the pull prints the stored template bytes after
 the materializationHash check and writes a template receipt under tmp/work-order-receipts/templates/.
---role <role> alone prints the current template of <role>, built from this checkout and its resolved config (the review template holds the angle sections of every configured angle), with its digest and a toolchainRoot: line (the root the template's <toolchainRoot> contract paths resolve against), and writes no receipt.
+--role <role> alone prints the current template of <role>, built from this checkout and its resolved config, with its digest and a toolchainRoot: line (the root the template's <toolchainRoot> contract paths resolve against), and writes no receipt. For reviewer and implementation templates it includes the full configured angle prompts.
 Refusals (stdout JSON, exit 1; a refusal that names a recovery carries it in "recovery"): dispatch_reference_mismatch (retryable: a caller that
 passed --tmp-root re-runs with no --tmp-root, otherwise re-dispatch the SAME unit
 with its canonical reference), dispatch_identity_mismatch,
 stale_dispatch, unknown_role, invalid_work_order, semantic_identity_mismatch,
 local_materialization_integrity_failure, role_template_missing (the role has no template source yet),
 role_template_not_pinned (the context pins no template). The lookup form also relays the template builder's
-refusals contract_missing, rule_unresolved and contract_drift. The lookup form takes no --tmp-root (exit 2).
+refusals contract_missing, rule_unresolved, contract_drift and role_template_markers_invalid.
+The lookup form takes no --tmp-root (exit 2).
 Exit codes: 0 pulled, 1 refused (an unknown --role is a usage error with exit 1 that lists the registered roles), 2 usage/IO error.`;
 
 // Gate reviewer adapter. ref = review:<owner/repo>#<pr>:<gate>:<headSha>:<scope>;

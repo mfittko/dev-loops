@@ -127,7 +127,6 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/build-handoff-envelope.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/ready-for-review.mjs` | Fail closed: `config_load_failed` on its own load, plus the size budget block |
 | `scripts/loop/judge-pass.mjs` | Fail closed: throws |
-| `scripts/loop/_self-check-items.mjs` | Best-effort: the shipped defaults, not a gate decision |
 | `scripts/loop/spec-lint.mjs` | Fail closed: throws, so a broken `.devloops` cannot relax the size forecast bound |
 | `scripts/loop/info.mjs` | Best-effort: the lane check keeps the shipped defaults on a config problem and reports only, it makes no gate decision |
 | `scripts/loop/consolidate-fanin.mjs` | Fail closed: throws with `--gate` |

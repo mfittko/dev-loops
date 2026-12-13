@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { main } from "../../scripts/projects/move-queue-item.mjs";
+import { main as syncStatus } from "../../scripts/projects/sync-item-status.mjs";
 import {
   userPayload,
   noUserPayload,
@@ -43,10 +44,10 @@ function ghNotFound(payload, stderr) {
 function recordingRunChild(responses, calls) {
   let callIndex = 0;
   return async (cmd, args, _env) => {
-    // Reconstruct the query + variables from the `--field key=value` args.
+    // Reconstruct the query and variables from both kinds of field arguments.
     const fields = {};
     for (let i = 0; i < args.length; i++) {
-      if (args[i] === "--field" && typeof args[i + 1] === "string") {
+      if (["--field", "--raw-field"].includes(args[i]) && typeof args[i + 1] === "string") {
         const eq = args[i + 1].indexOf("=");
         if (eq !== -1) fields[args[i + 1].slice(0, eq)] = args[i + 1].slice(eq + 1);
       }
@@ -107,6 +108,44 @@ function makeContent(type, number, repo = "mfittko/dev-loops") {
 // ── Tests ───────────────────────────────────────────────────────────────
 
 describe("move-queue-item", () => {
+  for (const command of ["move", "sync-status"]) {
+    it.each(["12345678", "ab345678"])(`queue ${command} sends Done option %s as a raw string`, async (optionId) => {
+      const cwd = mkdtempSync(nodePath.join(tmpdir(), "queue-done-option-"));
+      try {
+        writeFileSync(nodePath.join(cwd, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 1\n");
+        const args = { repo: "mfittko/dev-loops", item: "10", toColumn: "Done" };
+        const field = `optionId=${optionId}`;
+        const calls = [];
+        const respond = recordingRunChild([
+          { payload: userPayload() },
+          { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+          { payload: getFieldsResponse([{ ...STATUS_FIELD, options: [{ id: optionId, name: "Done" }] }]) },
+          { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("PR", 10), "In Progress")]) },
+          { payload: updateItemFieldResponse() },
+        ], calls);
+        const runChild = async (cmd, argv, env) => {
+          const response = await respond(cmd, argv, env);
+          if (optionId === "12345678" && argv[argv.indexOf(field) - 1] === "--field") {
+            return { code: 1, stdout: "", stderr: "Variable $optionId of type String! was provided invalid value" };
+          }
+          return response;
+        };
+        const deps = { cwd, env: {}, runChild };
+        const result = command === "move"
+          ? await main({ ...args, project: "1" }, deps)
+          : (await syncStatus(args, deps)).result;
+        const mutation = calls.find(({ query }) => query?.includes("updateProjectV2ItemFieldValue"));
+        assert.ok(mutation, "expected a Status mutation");
+        const fieldIndex = mutation.args.findIndex((arg) => arg.startsWith("optionId="));
+        assert.deepEqual(mutation.args.slice(fieldIndex - 1, fieldIndex + 1), ["--raw-field", field]);
+        assert.equal(result?.ok, true);
+        assert.equal(result.item.newColumn, "Done");
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+  }
+
   describe("argument parsing", () => {
     it("requires --repo", async () => {
       await assert.rejects(

@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { loadDevLoopConfigStrict, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config";
+import { GATE_FULL_LABEL, loadDevLoopConfigStrict, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config";
 import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
@@ -19,6 +19,7 @@ import { emitResult, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, preflightFieldsSp
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import "./emit-coordinator-work-order.mjs";
 import { buildImplementationBrief } from "./implementation-brief.mjs";
+import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mjs";
 
 const USAGE = `Usage: emit-worker-work-order.mjs --role <developer|docs|quality> --harness <claude|pi|codex> --repo <owner/name>
   (--issue <n> | --pr <n> | --lightweight-context <coordinator execution> | --plan-file <path>) [--paths <p,...>]
@@ -100,11 +101,11 @@ async function resolveSpec(values, repo, checkout) {
   }
   if (values.pr !== undefined) {
     const pr = parsePrNumber(values.pr);
-    const { pr: found } = await viewPr({ repo, pr, fields: "number,body" });
+    const { pr: found } = await viewPr({ repo, pr, fields: "number,body,baseRefName,headRefOid,labels" });
     if (found.number !== pr || typeof found.body !== "string" || resolveSpecFromBody(found.body, { prDescription: true }).specSource !== "pr_body") {
       throw refuse("invalid_spec", `PR ${pr} returned no formal PR-body spec`);
     }
-    return { specSource: "pr_body", specRef: pr, spec: Buffer.from(found.body) };
+    return { specSource: "pr_body", specRef: pr, spec: Buffer.from(found.body), prState: found };
   }
   const plan = await realpath(path.resolve(checkout, values["plan-file"]));
   if (!plan.startsWith(await realpath(checkout) + path.sep) || !(await stat(plan)).isFile()) {
@@ -140,7 +141,13 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const branch = git("branch", "--show-current");
     if (!branch) throw refuse("invalid_worker_checkout", "the authorized checkout needs a named branch");
     const target = { repo, checkout, branch, headSha: git("rev-parse", "HEAD") };
-    const { specSource, specRef, spec } = await resolveSpec(values, repo, checkout);
+    const { specSource, specRef, spec, prState } = await resolveSpec(values, repo, checkout);
+    if (prState && prState.headRefOid !== target.headSha) {
+      const error = prState.headRefOid
+        ? `checkout HEAD ${target.headSha} differs from the current PR head ${prState.headRefOid}`
+        : `PR ${repo}#${specRef} returned no headRefOid`;
+      throw new WorkOrderRefusal("invalid_worker_checkout", error, false, "refresh the PR head, use its authorized checkout, then emit the work order again");
+    }
     const paths = values.paths === undefined ? [] : values.paths.split(",");
     const brief = await buildImplementationBrief({ body: spec.toString("utf8"), repoRoot: checkout, paths });
     const tmpRoot = resolveGateArtifactTmpRoot(checkout);
@@ -158,8 +165,15 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     assertContextReads(role, { requiredReads }, checkout);
     const configResult = await loadDevLoopConfigStrict({ repoRoot: checkout });
     const { config } = configResult;
-    const roleTemplate = await pinRoleTemplate({ role, tmpRoot: executionTmpRoot, config });
-    const workOrder = { role, operation: "implement", target, specSource, specRef, specDigest, brief, roleTemplate, requiredReads };
+    const angleDiff = await readImplementationAngleDiff(config, { repoRoot: checkout, head: target.headSha, baseRefName: prState?.baseRefName });
+    const angleSelection = await resolveImplementationAngles(config, {
+      ...angleDiff,
+      plannedPaths: brief.touchedPaths,
+      fullLabel: prState?.labels?.some((label) => (label?.name ?? label) === GATE_FULL_LABEL),
+      seamInput: { repo, pr: prState?.number, headSha: target.headSha, tmpRoot: executionTmpRoot },
+    }, checkout);
+    const roleTemplate = await pinRoleTemplate({ role, tmpRoot: executionTmpRoot, config, angleSelection });
+    const workOrder = { role, operation: "implement", target, specSource, specRef, specDigest, brief, angleSelection, roleTemplate, requiredReads };
     const identity = { workOrderRef, workOrderDigest: workOrderDigest(workOrder), executionIdentity };
     const model = harness === "codex" ? null : resolveRoleModel(config, { role, harness });
     const nativeOverrides = harness === "codex" ? resolveRoleDispatch(configResult, { role, harness }).nativeOverrides : {};
