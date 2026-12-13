@@ -191,6 +191,21 @@ test("Codex bootstrap pins emitting source bytes and keeps canonical authority a
   });
 });
 
+test("fresh Codex issue dispatch pins the three required bootstrap contracts", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    const result = await runNode(script, ["--entry", "fresh", "--harness", "codex", "--repo", "o/r", "--issue", "42", "--tmp-root", tmp], { cwd: dir });
+    assert.equal(result.code, 0, result.stderr);
+    const { planPath } = JSON.parse(result.stdout);
+    const { workOrder } = JSON.parse(await readFile(planPath, "utf8"));
+    const { contracts } = workOrder.codexBootstrap;
+    assert.deepEqual(contracts.map(({ path }) => path), ["agents/dev-loop.agent.md", "skills/docs/copilot-loop-operations.md", "skills/docs/main-agent-contract.md"]);
+    for (const contract of contracts) {
+      assert.equal(contract.absolutePath, path.resolve(contract.path));
+      assert.equal(contract.digest, createHash("sha256").update(await readFile(contract.absolutePath)).digest("hex"));
+    }
+  });
+});
+
 test("Codex bootstrap uses the supplied cwd despite inherited Git directory overrides", async () => {
   await withDirs(async (ctx) => withDirs(async (foreign) => {
     execFileSync("git", ["-C", ctx.dir, "symbolic-ref", "HEAD", "refs/heads/issue-2843"]);

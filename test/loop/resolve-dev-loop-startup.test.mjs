@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll as after, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { captureStream, resolverTestEnv, runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
 import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
@@ -28,7 +28,7 @@ import {
   withClaimRunContext,
   OPERATOR_BRIEFING,
 } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
-import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
+import { buildDevLoopHandoffEnvelope, resolveWorktreePath, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { ISSUE_PARENT_QUERY, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
@@ -2370,6 +2370,50 @@ async function initRepoWithOrigin(tempDir) {
   execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
   execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: tempDir, stdio: "ignore" });
 }
+
+test("--issue resumes a committed worker at pre-PR review without writing lane state", async () => {
+  await withTempDir(async (tempDir) => {
+    initGitFixture(tempDir, { branch: "main", remote: "git@github.com:mfittko/dev-loops.git" });
+    const git = (args, cwd = tempDir) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    const lane = resolveWorktreePath({ repoRoot: realpathSync(tempDir), kind: "issue", number: 3891 });
+    const startup = (cwd = tempDir) => withTempDir(async (stubDir) => {
+      const stub = await writeGhStubHelper(stubDir, [
+        noLinkedPrGraphqlEntry(),
+        { assertArgs: ["api", "graphql", "number=3891", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
+        { assertArgs: ["issue", "view", "3891", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
+        parentEntry(3891),
+      ], { matchMode: "claims" });
+      const result = await runNode(["--issue", "3891"], { cwd, env: { ...stub.env, ...resolverTestEnv() } });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    });
+
+    const noWorktree = await startup();
+    assert.equal(noWorktree.laneCommits, undefined);
+    git(["worktree", "add", "--quiet", "-b", "issue-3891", lane]);
+    assert.deepEqual(await startup(), noWorktree, "zero ahead preserves startup output");
+
+    git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "worker completed"], lane);
+    const head = git(["rev-parse", "HEAD"], lane);
+    const tmp = path.join(tempDir, "tmp");
+    const before = readdirSync(tmp, { recursive: true }).sort();
+    const resumed = await startup();
+    assert.deepEqual(resumed.laneCommits, { branch: "issue-3891", head });
+    assert.match(resumed.nextAction, new RegExp(`pre-PR review.*${head}`));
+    assert.doesNotMatch(resumed.nextAction, /dispatch|plan or implement/i);
+    const envelope = buildDevLoopHandoffEnvelope(resumed, {}, {}, { repoSlug: "mfittko/dev-loops", repoRoot: tempDir });
+    assert.equal(envelope.nextAction, resumed.nextAction);
+    assert.deepEqual(await startup(lane), resumed);
+    assert.deepEqual(readdirSync(tmp, { recursive: true }).sort(), before);
+
+    git(["update-ref", "-d", "refs/remotes/origin/main"]);
+    const { warnings, ...failedRead } = await startup();
+    assert.deepEqual(failedRead, noWorktree);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /laneCommits.*origin\/main/);
+  });
+});
 
 test("--issue assigned_to_other fails closed naming the foreign assignee (no readiness bundle)", async () => {
   await withTempDir(async (tempDir) => {
@@ -5267,11 +5311,11 @@ test("loop startup refreshes lastHeartbeatAt only when the resolved run id match
       issueLinkageResolution: "not_applicable",
     });
     // A foreign run id (the loop info preview) writes nothing.
-    await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, DEVLOOPS_RUN_ID: "info-readonly-placeholder" } });
+    await runNode(["--input", inputPath], { cwd: tempDir, env: { DEVLOOPS_RUN_ID: "info-readonly-placeholder" } });
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), stamped);
     // Two matching startups keep runId and mintedAt, move only lastHeartbeatAt, and leave no temp file.
     for (let i = 0; i < 2; i++) {
-      await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, DEVLOOPS_RUN_ID: "devloops-lane" } });
+      await runNode(["--input", inputPath], { cwd: tempDir, env: { DEVLOOPS_RUN_ID: "devloops-lane" } });
       const after = JSON.parse(readFileSync(file, "utf8"));
       assert.equal(after.runId, stamped.runId);
       assert.equal(after.mintedAt, stamped.mintedAt);

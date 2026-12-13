@@ -128,18 +128,15 @@ separate from observed runtime telemetry; missing telemetry is unknown.
 
 ## Codex coordinator dispatch
 
-Before an initial agent-driven Codex conductor spawn, run the config-only selector
-`node <dev-loops-package-root>/cli/index.mjs gate resolve-role --conductor --harness codex`
-from the target repository. Consume only exit 0; exit 1 reports config errors and
-exit 2 reports invalid selectors/runtime output. Neither permits a spawn. Pass the
-returned `nativeOverrides` unchanged as native `collaboration.spawn_agent` fields,
-alongside the authorized task/message and `fork_turns: "none"`. The child still
-runs startup first; this selector never runs startup in MAIN. With no overrides,
-omit `model` and `reasoning_effort`. Native rejection stops that dispatch: report
-the harness, conductor target, `.devloops` path and requested values, and correct
-the configuration before a new authorized attempt; never retry by dropping a
-field or inheriting. Native compatibility is established at launch, not by a
-shared model catalog. Do not change the root session or global settings.
+For the initial Codex coordinator dispatch, MAIN runs
+`scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness codex`
+from the target repository with the repo and entry arguments below. The emitter
+resolves the native conductor overrides and pins the bootstrap contracts.
+On success, dispatch its `dispatchPayload` unchanged through `collaboration.spawn_agent`.
+The child runs startup after its pull and bootstrap reads. Configuration or native
+rejection stops dispatch. Report the harness, conductor target, `.devloops` path
+and requested values. A new authorized attempt requires correcting the configuration.
+Native compatibility is established at launch. Leave root session and global settings alone.
 
 Opt-in example (synthetic values; use tokens supported by the native harness):
 
@@ -202,6 +199,15 @@ while authorized child work is outstanding. On completion or a blocker, immediat
 the child's handback into the next authorized dispatch or the user result. Do not end the parent turn
 solely because a child was spawned. Pi's dispatch-and-return posture below remains Pi-only; Claude's
 existing completion join is unchanged.
+
+When an interim coordinator hand-back lists workers still in flight, MAIN joins
+each listed child with bounded `collaboration.wait_agent` calls. Verify each named
+worker by agent id with `collaboration.list_agents` and read its completed result.
+Once the children have completed successfully, MAIN emits the resumed coordinator
+with `--entry direct --input <startup-output path>` using the path in the hand-back
+and dispatches its payload unchanged, without waiting for an operator message.
+When the runtime refuses the join, MAIN reports an immediate blocker with the
+worker's agent id, worktree path and branch, and dispatches no coordinator or worker.
 
 After five minutes without meaningful progress, flag needs-attention and diagnose native structured status and messages
 before redispatch. Distinguish a bounded sanctioned wait from unknown progress; silence or an outstanding

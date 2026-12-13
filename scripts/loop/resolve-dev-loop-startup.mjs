@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -11,6 +11,7 @@ import {
 import { CHECKPOINT_FILE, resolveCheckpointRepoRoot } from "./checkpoint-contract.mjs";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
+import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
 import { shellWord } from "../lib/timeout-flag.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mjs";
@@ -95,6 +96,7 @@ artifact (read-only: no tracker mutation, no issue/PR number).
 Required (exactly one):
   --issue <n>    Target an issue by number (auto-resolves all state;
                  without an open PR it needs a clean grill: a results comment, a valid AC / DoD matrix (or linked refinement doc), Non-goals, a "## Simplest design" section and a "simplicity-review:" line, else it stops and prints the grill command)
+                 A routed issue with committed work ahead of origin/<base> reports laneCommits and resumes at pre-PR review.
   --pr <n>       Target a PR by number (auto-resolves all state)
   --input <path>  Path to a JSON file with canonical-state payload
   --plan-file <path>  Path to a phase-doc-format plan to start locally
@@ -1818,6 +1820,29 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
   }
   return failure;
 }
+function withIssueLaneCommits(result, { issue, cwd, config, env }) {
+  const gitEnv = gitEnvNoDirOverrides(env);
+  const timeout = 10_000;
+  try {
+    const [main, ...linked] = listWorktreeEntries(cwd, { env: gitEnv, timeout });
+    const lanePath = resolveWorktreePath({ repoRoot: main.path, kind: "issue", number: issue });
+    const lane = linked.find((entry) => entry.path === lanePath);
+    // Git can still list a removed worktree until pruning. Read only the live lane.
+    if (!lane?.branch || !lstatSync(lane.path, { throwIfNoEntry: false })?.isDirectory()) return result;
+    const branch = lane.branch.replace(/^refs\/heads\//u, "");
+    const base = resolveBaseBranch(config, { cwd: main.path });
+    const ahead = execFileSync("git", ["rev-list", "--count", `refs/remotes/origin/${base}..${lane.head}`], {
+      cwd: main.path, env: gitEnv, timeout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+    if (ahead === "0") return result;
+    const nextAction = `Continue at the pre-PR review of head ${lane.head} on ${branch} (PRE-PR-BEFORE-FIRST-PUSH).`;
+    return { ...result, laneCommits: { branch, head: lane.head }, nextAction, bundle: { ...result.bundle, nextAction } };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ...result, warnings: [...(result.warnings ?? []), `laneCommits: Git read failed: ${detail.trim()}`] };
+  }
+}
+
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild } = {}) {
   const sessionCwd = adapter.getCwd();
   const options = parseResolveDevLoopStartupCliArgs(argv);
@@ -1918,6 +1943,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }), { claim: options.claim, env: adapter.getEnv(), cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr });
   if (options.claim && result.ok === true) {
     result = await withPrRunnerClaim(result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
+  }
+  if (options.issue !== undefined && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
+    result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv() });
   }
   if (result.ok === false) {
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });

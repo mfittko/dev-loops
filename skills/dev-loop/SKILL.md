@@ -42,11 +42,11 @@ After async dispatch, follow [Async dispatch posture](../docs/main-agent-contrac
 
 ### Resolve authoritative state
 
-For an initial Codex conductor spawn, MAIN first consumes the config-only
-`gate resolve-role --conductor --harness codex` result and applies its native
-overrides per [Codex coordinator dispatch](../docs/main-agent-contract.md#codex-coordinator-dispatch).
-Startup remains the child's first workflow action; configuration/native refusal
-stops dispatch without an inherited replacement.
+For the initial Codex coordinator dispatch, MAIN uses
+`scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness codex`
+and dispatches its `dispatchPayload` unchanged per
+[Codex coordinator dispatch](../docs/main-agent-contract.md#codex-coordinator-dispatch).
+The coordinator retains startup authority. Configuration or native refusal stops dispatch.
 
 > Under the Claude Code harness the main session dispatches the `dev-loops:dev-loop` coordinator (`dev-loop` inside the dev-loops repo itself). The coordinator is one agent: it runs these steps and drives its own children. The main session runs no gate, fixer or reviewer step. The coordinator has an opt-in read-only boundary for tracked repo files and code-verification/build commands (`DEVLOOPS_COORDINATOR_READONLY=1`, enforced by the guard hooks). See [Main Agent Contract](../docs/main-agent-contract.md). Before the initial dispatch the main session runs `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role dev-loop --harness claude` and dispatches per `MAIN-CLAUDE-DISPATCH-MODEL` in [Main Agent Contract](../docs/main-agent-contract.md), which names the fresh and resumed coordinator work-order emitter.
 
