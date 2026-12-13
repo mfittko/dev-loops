@@ -54,11 +54,11 @@ At least one edit:
                                 refused before the write; a \`pr-<N>\` slice id renders every row
                                 (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or
                                 fix the \`[slice: <id>]\` line with \`edit-pr\`).
-  --allow-untick                Allow a body that unticks or removes a checked
-                                \`[x]\` checkbox row (a flip to \`[ ]\`, a delete,
-                                a reworded label, or a heading edit that moves
-                                the row out of or into its AC/DoD scope; refused
-                                by default, naming the rows).
+  --allow-untick                Allow only the loss of an existing tick when you
+                                uncheck, delete or rename a row, or a heading edit
+                                moves the row out of or into its AC/DoD scope.
+                                Leave new or replacement AC/DoD rows unchecked
+                                for verification.
   --allow-cross-issue           Waive the branch-derived closing-reference
                                 mismatch guard for a deliberate cross-issue
                                 reference. By default a new body whose closing
@@ -293,7 +293,10 @@ export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, a
   if (waiverRefusal) throw new Error(waiverRefusal);
   const unticked = untickedRows(baseline, body);
   if (unticked.length > 0 && !allowUntick) {
-    throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to untick or remove ${unticked.length} checked row(s) on ${subject} (unticked, deleted, reworded, or moved into or out of its AC/DoD scope): ${unticked.map((l) => JSON.stringify(l)).join("; ")}. Edit from the current body, or pass --allow-untick for a deliberate change.`);
+    const recovery = viewCommand === "gh pr view"
+      ? "Edit from the current body. Pass --allow-untick only to remove the old tick. Leave new or replacement AC/DoD rows unchecked for verification."
+      : "Edit from the current body, or pass --allow-untick for a deliberate change.";
+    throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to untick or remove ${unticked.length} checked row(s) on ${subject} (unticked, deleted, reworded, or moved into or out of its AC/DoD scope): ${unticked.map((l) => JSON.stringify(l)).join("; ")}. ${recovery}`);
   }
 }
 

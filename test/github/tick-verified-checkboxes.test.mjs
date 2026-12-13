@@ -167,27 +167,18 @@ test("parseTickVerifiedCliArgs: rejects empty and whitespace-only --verified lab
 
 test("runCli: fetches body then issues one gh pr edit with the flipped body", async () => {
   const { run, calls } = stubGh([
-    bodyJson("- [ ] Alpha\n- [ ] Beta\n"),
+    bodyJson("## Acceptance criteria\n- [ ] Alpha\n- [ ] Beta\n"),
     { stdout: "https://github.com/o/n/pull/17\n" },
   ]);
-  // Capture the body-file content at edit time; the temp file is removed once tickCheckboxes returns.
-  let editedBody;
-  const runCapturing = async (cmd, args, env) => {
-    if (args[1] === "edit") {
-      editedBody = args[args.indexOf("--body") + 1];
-    }
-    return run(cmd, args, env);
-  };
   const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "17", "--verified", "Alpha"], { run: runCapturing, stdout });
+  const code = await runCli(["--repo", "o/n", "--pr", "17", "--verified", "Alpha"], { run, stdout });
   assert.equal(code, 0);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0], ["pr", "view", "17", "--repo", "o/n", "--json", "body"]);
   assert.equal(calls[1][0], "pr");
   assert.equal(calls[1][1], "edit");
   assert.notEqual(calls[1].indexOf("--body"), -1);
-  assert.equal(calls[1][calls[1].indexOf("--body") + 1], "- [x] Alpha\n- [ ] Beta\n");
-  assert.equal(editedBody, "- [x] Alpha\n- [ ] Beta\n");
+  assert.equal(calls[1][calls[1].indexOf("--body") + 1], "## Acceptance criteria\n- [x] Alpha\n- [ ] Beta\n");
   assert.match(stdout.get(), /"edited":true/);
 });
 

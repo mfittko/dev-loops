@@ -504,6 +504,21 @@ test("editPr (#2898): refuses a body that unticks checked rows, naming them; --a
   assert.equal(parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--body", "x", "--allow-untick"]).allowUntick, true);
 });
 
+test("editPr explains how to replace a checked AC row without granting a new tick", async () => {
+  const currentBody = "## AC\n- [x] Alpha";
+  const body = "## AC\n- [x] Beta";
+  const { run, calls } = stubGh();
+  await assert.rejects(
+    () => editPr(editOpts({ body }), { run, currentBody }),
+    /"Alpha".*--allow-untick only.*old tick.*unchecked for verification/,
+  );
+  await assert.rejects(
+    () => editPr(editOpts({ body, allowUntick: true }), { run, currentBody }),
+    /refusing to add 1 checked row.*"Beta"/,
+  );
+  assert.equal(calls.length, 0);
+});
+
 test("editPr refuses new AC and DoD ticks and names the authorized recovery", async () => {
   const live = "## AC\n- [x] Tests pass\n- [ ] Tests pass\n### Definition of done\n- [ ] Docs updated";
   const { run, calls } = stubGh();
