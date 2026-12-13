@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { renderPiAgent } from "../../extension/pi-agent-render.mjs";
-import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig, resolveGateTier, resolveRoleModel } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveConductorSettings, resolveGateAngleContract, resolveGateConfig, resolveGateTier, resolveRoleModel } from "@dev-loops/core/config";
 
 // ---------------------------------------------------------------------------
 // gates.<gate>.tiers (GATE-EXEC-DIFF-CLASS-TIER) is a plain string array of
@@ -20,20 +20,28 @@ import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig, resolve
 
 const GATE_KEYS = ["draft", "preApproval"];
 
-test("this repo's Codex role mappings preserve the shared tier structure without changing conductor or angle dispatch", async () => {
+test("this repo's Codex coordinators select the high model while shared role tiers and angle dispatch are preserved", async () => {
   const { config, errors } = await loadDevLoopConfig({ repoRoot: process.cwd() });
   assert.deepEqual(errors, []);
-  const tiers = config.models.harnesses.codex?.tiers;
+  const codex = config.models.harnesses.codex;
+  const tiers = codex?.tiers;
   for (const tier of ["low", "high", "pre-pr-strong"]) {
     assert.equal(typeof tiers?.[tier]?.model, "string", `${tier} must carry a Codex model`);
     assert.ok(tiers[tier].model.trim(), `${tier} must carry a nonempty Codex model`);
   }
-  for (const [role, tier] of [["developer", "low"], ["docs", "low"], ["quality", "low"], ["fixer", "low"], ["gate-coordinator", "low"], ["refiner", "high"], ["judge", "high"], ["pre-push-reviewer", "pre-pr-strong"]]) {
+  for (const [role, tier] of [["developer", "low"], ["docs", "low"], ["quality", "low"], ["fixer", "low"], ["refiner", "high"], ["judge", "high"], ["pre-push-reviewer", "pre-pr-strong"]]) {
     assert.equal(config.models.roleTiers[role] ?? (["docs", "quality"].includes(role) ? "low" : role === "refiner" ? "high" : undefined), tier, `${role} must map to ${tier}`);
     assert.equal(resolveRoleModel(config, { role, harness: "codex" }), tiers[tier].model);
     assert.equal(resolveRoleModel(config, { role, harness: "codex", kind: "angle" }), null);
   }
-  assert.equal(config.models.harnesses.codex.conductor, undefined);
+  const high = tiers.high.model;
+  assert.equal(resolveConductorSettings(config, { harness: "codex" }).model, high);
+  for (const role of ["dev-loop", "gate-coordinator"]) {
+    assert.equal(config.models.roleTiers[role], "low", `${role} must keep the shared low tier`);
+    assert.equal(codex.roles?.[role]?.model, high, `${role} must explicitly override the Codex model`);
+    assert.equal(resolveRoleModel(config, { role, harness: "codex" }), high);
+    assert.equal(resolveRoleModel(config, { role, harness: "codex", kind: "angle" }), null);
+  }
 });
 
 // Keep the repo's Pi policy guard local: concrete ids and tier distinctness are
@@ -357,16 +365,16 @@ test("no tracked file outside .devloops, docs/decisions and changes names a conc
   assert.deepEqual(hits, [], "tier model ids belong only in .devloops");
 });
 
-test("the Pi render pins dev-loop and gate-coordinator to the low tier's model and replaces an existing model line (#2854)", async () => {
+test("the Pi render pins coordinator and judge models from their respective tiers and replaces an existing model line", async () => {
   const { config, errors } = await loadDevLoopConfig({ repoRoot: process.cwd() });
   assert.deepEqual(errors, [], `config load errors: ${JSON.stringify(errors)}`);
-  const lowPi = config.models.tiers.low.pi;
-  assert.ok(lowPi, "the low tier carries a Pi model");
   const resolveModel = (role) => resolveRoleModel(config, { role, harness: "pi" });
-  for (const role of ["dev-loop", "gate-coordinator"]) {
+  for (const [role, tier] of [["dev-loop", "low"], ["gate-coordinator", "low"], ["judge", "high"]]) {
+    const model = config.models.tiers[tier].pi;
+    assert.ok(model, `the ${tier} tier carries a Pi model`);
     const raw = readFileSync(`agents/${role}.agent.md`, "utf8");
     assert.doesNotMatch(raw, /^model:/m, `${role} source declares no model`);
-    assert.match(renderPiAgent(raw, resolveModel), new RegExp(`^model: "${lowPi.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"$`, "m"), `${role} renders the pinned id`);
+    assert.match(renderPiAgent(raw, resolveModel), new RegExp(`^model: "${model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"$`, "m"), `${role} renders the pinned id`);
     assert.equal(renderPiAgent(raw), renderPiAgent(raw, () => null), `${role} without a resolved model is unchanged`);
   }
   const withModel = "---\nname: x\nmodel: old/id\ntools: read\n---\nbody\n";
