@@ -3602,9 +3602,9 @@ export function resolveWorkflowConfig(config, key) {
 
 /** Best-effort `git` probe: stdout trimmed on success, `null` on any failure
  * (missing repo, missing ref, git not on PATH, etc.) — never throws. */
-function tryGit(args, cwd) {
+function tryGit(args, { cwd, env }) {
   try {
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    return execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   } catch {
     return null;
   }
@@ -3620,17 +3620,17 @@ const AUTO_DETECT_BASE_BRANCH_FALLBACK = "main";
  * probe `main`/`master` as a remote-tracking or local ref, else fall back to
  * the literal "main". Every probe is best-effort; a missing/unreadable repo
  * degrades to the literal fallback rather than throwing.
- * @param {string} cwd
+ * @param {{ cwd: string, env?: NodeJS.ProcessEnv }} options
  * @returns {string}
  */
-function autoDetectDefaultBranch(cwd) {
-  const originHead = tryGit(["rev-parse", "--abbrev-ref", "origin/HEAD"], cwd);
+function autoDetectDefaultBranch(options) {
+  const originHead = tryGit(["rev-parse", "--abbrev-ref", "origin/HEAD"], options);
   if (originHead && originHead.startsWith("origin/")) {
     return originHead.slice("origin/".length);
   }
   for (const candidate of ["main", "master"]) {
-    if (tryGit(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${candidate}`], cwd) !== null) return candidate;
-    if (tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${candidate}`], cwd) !== null) return candidate;
+    if (tryGit(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${candidate}`], options) !== null) return candidate;
+    if (tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${candidate}`], options) !== null) return candidate;
   }
   return AUTO_DETECT_BASE_BRANCH_FALLBACK;
 }
@@ -3644,10 +3644,10 @@ function autoDetectDefaultBranch(cwd) {
  * gh/PR base passes the bare name through).
  *
  * @param {DevLoopConfig|null|undefined} config
- * @param {{ cwd?: string }} [options]
+ * @param {{ cwd?: string, env?: NodeJS.ProcessEnv }} [options]
  * @returns {string} bare branch name
  */
-export function resolveBaseBranch(config, { cwd = process.cwd() } = {}) {
+export function resolveBaseBranch(config, { cwd = process.cwd(), env } = {}) {
   const configured = config?.workflow?.baseBranch;
   if (typeof configured === "string" && configured.trim().length > 0) {
     // A prefix-only value (e.g. "origin/", "refs/heads/") normalizes to empty —
@@ -3655,7 +3655,7 @@ export function resolveBaseBranch(config, { cwd = process.cwd() } = {}) {
     const bare = normalizeToBareBranch(configured.trim());
     if (bare.length > 0) return bare;
   }
-  return autoDetectDefaultBranch(cwd);
+  return autoDetectDefaultBranch({ cwd, env });
 }
 
 /**

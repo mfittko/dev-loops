@@ -2377,7 +2377,15 @@ test("--issue resumes a committed worker at pre-PR review without writing lane s
     const git = (args, cwd = tempDir) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
     const lane = resolveWorktreePath({ repoRoot: realpathSync(tempDir), kind: "issue", number: 3891 });
-    const startup = (cwd = tempDir) => withTempDir(async (stubDir) => {
+    const startup = (cwd = tempDir, listing) => withTempDir(async (stubDir) => {
+      if (listing) {
+        const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+        await writeFile(path.join(stubDir, "git.listing"), listing);
+        await writeFile(path.join(stubDir, "git"), `#!/bin/sh
+if [ "$*" = "worktree list --porcelain" ]; then exec cat "$0.listing"; fi
+exec "${realGit}" "$@"
+`, { mode: 0o755 });
+      }
       const stub = await writeGhStubHelper(stubDir, [
         noLinkedPrGraphqlEntry(),
         { assertArgs: ["api", "graphql", "number=3891", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
@@ -2393,6 +2401,7 @@ test("--issue resumes a committed worker at pre-PR review without writing lane s
     assert.equal(noWorktree.laneCommits, undefined);
     git(["worktree", "add", "--quiet", "-b", "issue-3891", lane]);
     assert.deepEqual(await startup(), noWorktree, "zero ahead preserves startup output");
+    const beforeCommit = git(["worktree", "list", "--porcelain"]);
 
     git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "worker completed"], lane);
     const head = git(["rev-parse", "HEAD"], lane);
@@ -2401,6 +2410,18 @@ test("--issue resumes a committed worker at pre-PR review without writing lane s
     const resumed = await startup();
     assert.deepEqual(resumed.laneCommits, { branch: "issue-3891", head });
     assert.match(resumed.nextAction, new RegExp(`pre-PR review.*${head}`));
+    assert.deepEqual(await startup(tempDir, beforeCommit), resumed, "live HEAD wins over the pre-commit listing");
+    await withTempDir(async (foreign) => {
+      initGitFixture(foreign, { branch: "master", remote: "git@github.com:mfittko/dev-loops.git" });
+      const previous = process.env.GIT_DIR;
+      try {
+        process.env.GIT_DIR = path.join(foreign, ".git");
+        assert.deepEqual((await startup()).laneCommits, resumed.laneCommits, "base detection ignores a foreign Git directory");
+      } finally {
+        if (previous === undefined) delete process.env.GIT_DIR;
+        else process.env.GIT_DIR = previous;
+      }
+    });
     assert.doesNotMatch(resumed.nextAction, /dispatch|plan or implement/i);
     const envelope = buildDevLoopHandoffEnvelope(resumed, {}, {}, { repoSlug: "mfittko/dev-loops", repoRoot: tempDir });
     assert.equal(envelope.nextAction, resumed.nextAction);
