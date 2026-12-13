@@ -16,6 +16,7 @@ import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/cor
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
+import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";
 
 const USAGE = `Usage: ready-for-review.mjs --repo <owner/name> --pr <number>
 Wrapper around gh pr ready that enforces gate-evidence validation and the
@@ -49,7 +50,7 @@ line (ADR 0293); no waiver surface exists.
 
 ${JQ_OUTPUT_USAGE}`;
 const parseError = buildParseError(USAGE);
-const PR_VIEW_QUERY = `query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { id, isDraft, headRefOid, baseRefName, state, mergeStateStatus, title, body, closingIssuesReferences(first:10){ nodes{ number } } } } }`;
+const PR_VIEW_QUERY = `query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { id, isDraft, headRefOid, baseRefOid, baseRefName, state, mergeStateStatus, title, body, closingIssuesReferences(first:10){ nodes{ number } } } } }`;
 
 export function parseReadyForReviewCliArgs(argv) {
   const { tokens } = parseArgs({
@@ -138,7 +139,7 @@ async function fetchPrState({ repo, pr }, { env, ghCommand, runChild: runChildIm
   const closingIssues = (d.closingIssuesReferences?.nodes ?? [])
     .map((n) => n?.number)
     .filter((n) => Number.isInteger(n) && n > 0);
-  return { id: d.id, isDraft: d.isDraft === true, headRefOid: typeof d.headRefOid === "string" ? d.headRefOid.trim() : null, baseRefName: typeof d.baseRefName === "string" ? d.baseRefName.trim() : null, state: typeof d.state === "string" ? d.state.trim() : null, mergeStateStatus: typeof d.mergeStateStatus === "string" ? d.mergeStateStatus.trim() : null, title: typeof d.title === "string" ? d.title : null, body: typeof d.body === "string" ? d.body : "", closingIssues };
+  return { id: d.id, isDraft: d.isDraft === true, headRefOid: typeof d.headRefOid === "string" ? d.headRefOid.trim() : null, baseRefOid: d.baseRefOid, baseRefName: typeof d.baseRefName === "string" ? d.baseRefName.trim() : null, state: typeof d.state === "string" ? d.state.trim() : null, mergeStateStatus: typeof d.mergeStateStatus === "string" ? d.mergeStateStatus.trim() : null, title: typeof d.title === "string" ? d.title : null, body: typeof d.body === "string" ? d.body : "", closingIssues };
 }
 
 export function normalizeCheckBucket(check = {}) {
@@ -236,7 +237,14 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     { env, ghCommand, runChild: runChildImpl },
   );
   if (!policyApproval.satisfied) {
-    throw new Error(policyChangeApprovalRefusal({ pr: options.pr, headSha, approval: policyApproval }));
+    const error = new Error(policyChangeApprovalRefusal({ pr: options.pr, headSha, approval: policyApproval }));
+    if (policyApproval.codexRecovery) {
+      error.approvalHandoff = buildDecisionHandoff({
+        repo: options.repo, pr: options.pr, operation: "ready", headSha, baseSha: prState.baseRefOid,
+        owner: policyApproval.approvedBy, title: prState.title, sizeClass: sizeBudget.outcome, recovery: policyApproval.codexRecovery,
+      });
+    }
+    throw error;
   }
   // Fail-closed comment-discipline guard (LOCAL-COMMENT-DISCIPLINE, #2054):
   // added-lines-only; blocks a newly added runtime comment that narrates
@@ -290,5 +298,11 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
 
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseReadyForReviewCliArgs(process.argv.slice(2)).help);
-  main().then(c => { process.exitCode = c; }).catch(e => { process.stderr.write(`${formatCliError(e)}\n`); process.exitCode = 1; });
+  main().then(c => { process.exitCode = c; }).catch(e => {
+    const failure = e.approvalHandoff
+      ? JSON.stringify({ ok: false, error: e.message, approvalHandoff: e.approvalHandoff })
+      : formatCliError(e);
+    process.stderr.write(`${failure}\n`);
+    process.exitCode = 1;
+  });
 }

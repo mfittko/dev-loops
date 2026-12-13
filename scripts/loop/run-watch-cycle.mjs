@@ -8,6 +8,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { watchCopilotReview } from "../github/probe-copilot-review.mjs";
 import { watchCiStatus } from "../github/probe-ci-status.mjs";
+import { parseDecisionWatch, watchSignedDecision } from "../github/_signed-decision-handoff.mjs";
 import { runHandoff } from "./copilot-pr-handoff.mjs";
 import { STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
@@ -33,6 +34,9 @@ Run one deterministic Copilot wait-cycle boundary.
 Required:
   --repo <owner/name>       Repository slug (e.g. owner/repo)
   --pr <number>             Pull request number
+Optional:
+  --approval-watch <value>  Observe one Codex signed decision using the gate's approvalHandoff.watch value
+                            Prints { ok, repo, pr, approval: { status, ... } } as JSON.
 Output (stdout, JSON):
   { "ok": true, "handoffAction": "watch"|"fix"|"stop", "state": "...",
     "allowedTransitions": [...], "nextAction": "...", "snapshot": {...},
@@ -276,6 +280,7 @@ export function parseWatchCycleCliArgs(argv) {
       pr: { type: "string" },
       concise: { type: "boolean" },
       summary: { type: "boolean" },
+      "approval-watch": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -306,6 +311,14 @@ export function parseWatchCycleCliArgs(argv) {
     }
     if (token.name === "concise" || token.name === "summary") {
       options.concise = true;
+      continue;
+    }
+    if (token.name === "approval-watch") {
+      try {
+        options.approvalWatch = parseDecisionWatch(requireTokenValue(token, parseError));
+      } catch (error) {
+        throw parseError(error.message);
+      }
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
@@ -522,6 +535,12 @@ export async function runWatchCycle(
     cwd = process.cwd(),
   } = {},
 ) {
+  if (options.approvalWatch) {
+    if (resolveRuntimeHarness(env) !== "codex") throw new Error("The signed approval handoff watch is for Codex sessions.");
+    const { repo, pr, approvalWatch } = options;
+    const approval = await watchSignedDecision({ repo, pr, ...approvalWatch }, { env, ghCommand, runChild });
+    return { ok: approval.status !== "blocked", repo, pr, approval };
+  }
   const leaseCwd = resolveRepoRoot(cwd);
   const nowMs = Date.now();
   const exclusivityStaleAfterMs = resolveStaleRunnerMaxAgeMs({}, env);
@@ -811,7 +830,7 @@ export async function runCli(
     watchCopilotReviewImpl,
     detectSessionActivity: true,
   });
-  if (options.concise && options.jq === undefined && !options.silent) {
+  if (options.concise && !options.approvalWatch && options.jq === undefined && !options.silent) {
     stdout.write(`${formatWatchCycleConcise(result)}\n`);
     return result.ok === false ? 1 : 0;
   }

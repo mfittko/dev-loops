@@ -101,6 +101,18 @@ budget is reached. Do not exit just to have a parent re-dispatch the watch loop.
 
 Before reporting merge-ready or stopping at the human approval checkpoint, you must complete the pre_approval_gate procedure and verify that a visible clean checkpoint verdict comment exists on the PR for the current head SHA. Do not stop or report completion without this evidence.
 
+## Signed owner decision from Codex
+
+Follow the [signed owner approval capability checks](main-agent-contract.md#signed-owner-approval-from-codex) first. Use the current ready refusal or the orchestrator's current post-ready merge preflight. Copy its `approvalHandoff.text` for each target whose remaining blocker is the owner decision or evidence that depends on it. For a merge preflight, pass the actual required approver so the report can see their existing evidence. Include each PR's facts and blocker in a separate section when several targets can share one handoff.
+
+- A policy draft needs fresh owner evidence accepted by the ready gate. An independently authenticated owner can leave an APPROVED review only if GitHub permits that owner to review the PR. The existing signed question records merge consent. If the owner authored the draft and no verified route accepts a ready-specific decision, report that missing capability and leave the draft blocked. Ask for no merge consent on the draft. A later ready state re-enters startup and does not authorize merge.
+- For a ready PR, use the exact [merge question and options](main-agent-contract.md#questions-to-the-operator) only inside a verified alternate session. Before each question re-run its preflight and compare the operation, full head, live base tip, patch ID, approver, and size escalation against the handoff. After any earlier merge in the batch, do this again for the remaining PRs. If the facts change, discard the stale request and resolve the current one. The existing reader decides whether evidence still applies after a same-patch head change.
+- A refusal ends that PR's pending decision. Cancel its wait if active, then continue independently eligible lanes. When the alternate is unavailable or unverified, return the missing capability and the isolated verification step. A handoff, generic answer, or ordinary comment cannot stand in for the required approval evidence.
+
+While a verified route is handling a decision, start one bounded read-only observation in Codex per pending PR via `dev-loops-run --repo-root <checkout> cli/index.mjs loop watch-cycle --repo <owner/name> --pr <N> --approval-watch <approvalHandoff.watch>`. Use the value from that PR's current gate result. If it is absent, re-resolve the missing approver or ref before waiting. Keep independent lanes moving. The watch returns when the reader sees accepted evidence, the PR is externally readied or merged, the facts change, or the budget expires. It can also report a closed PR, unreadable facts, or a failed reader.
+
+After `observed`, `completed`, or `stale`, make the fresh startup and envelope reads above. On restart, resolve current state through startup before rebuilding any handoff. Skip a ready or merge transition already completed on GitHub. Otherwise re-run the existing gate for the current facts before taking any permitted action. Existing signed enforcement, independent GitHub evidence, size escalation and merge authorization still apply. At `timeout` or `blocked`, report the returned reason and recovery and stop waiting on that PR. Start a new wait only when a new verified handoff is pending.
+
 ## Cross-references
 
 - [Public dev-loop contract](public-dev-loop-contract.md)

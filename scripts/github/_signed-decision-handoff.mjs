@@ -1,0 +1,112 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
+import { ghJson } from "@dev-loops/core/github/gh";
+import { isValidGithubLogin, projectSubmittedReviewFacts, toReviewFact, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
+import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
+import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
+import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
+import { waitWithHeartbeat } from "./_watch-heartbeat.mjs";
+
+export function buildDecisionHandoff({ repo, pr, operation, owner, title, headSha, baseSha, patchId = null, sizeClass, mergeClass, recovery }) {
+  const ready = operation === "ready";
+  const text = [
+    `PR: https://github.com/${repo}/pull/${pr}`,
+    ready ? "Operation: Mark ready for review" : "Operation: Merge the ready PR",
+    ready ? "Purpose: Owner decision on the change to standing authorizations before draft exit."
+      : "Purpose: Fresh owner consent for this PR's merge.",
+    ...(title ? [`PR title: ${title.replace(/\s+/gu, " ").trim()}`] : []),
+    owner ? `Required approver: ${owner}` : "Resolve the required approver in the preflight.",
+    `Head: ${headSha}`,
+    baseSha ? `Base tip: ${baseSha}` : "Resolve the current base tip in the preflight.",
+    ...(patchId ? [`Patch ID: ${patchId}`] : []),
+    ...(sizeClass ? [`Size outcome: ${sizeClass}`] : []),
+    ...(mergeClass ? [`Merge class: ${mergeClass}`] : []),
+    recovery,
+    ready ? "This draft needs a ready-specific consent route whose evidence the ready gate accepts."
+      : "Use the existing merge question only in a verified alternate after rechecking these facts.",
+  ].filter(Boolean).join("\n");
+  const watch = normalizeFullHeadSha(headSha) && normalizeFullHeadSha(baseSha) && isValidGithubLogin(owner)
+    ? [operation, headSha, baseSha, owner, patchId].filter(Boolean).join(",")
+    : null;
+  return { text, watch };
+}
+
+export function parseDecisionWatch(value) {
+  const [operation, rawHead, rawBase, owner, rawPatch, ...extra] = value.split(",");
+  const headSha = normalizeFullHeadSha(rawHead);
+  const baseSha = normalizeFullHeadSha(rawBase);
+  const patchId = rawPatch === undefined ? null : normalizeFullHeadSha(rawPatch);
+  if (!headSha || !baseSha || (rawPatch !== undefined && patchId?.length !== 40)) {
+    throw new Error("The approval watch requires a full head and base SHA and a full patch ID if present.");
+  }
+  if (!["ready", "merge"].includes(operation) || !isValidGithubLogin(owner) || extra.length
+      || (operation === "ready" && patchId)) {
+    throw new Error("Use the approval watch value from the current gate preflight.");
+  }
+  return { operation, headSha, baseSha, owner, patchId };
+}
+
+async function readFreshDecision({ repo, pr, operation, headSha, patchId, owner }, read, env) {
+  const list = async (suffix) => flattenPaginatedSlurp(await read(
+    ["api", "--paginate", "--slurp", `repos/${repo}/${suffix}?per_page=100`],
+  ));
+  const apiReviews = await list(`pulls/${pr}/reviews`);
+  const reviews = operation === "merge" ? projectSubmittedReviewFacts(apiReviews) : apiReviews.map(toReviewFact);
+  const allComments = await list(`issues/${pr}/comments`);
+  const filtered = filterAskApprovalComments({ comments: allComments, repo, pr, currentHeadSha: headSha, currentPatchId: patchId, env });
+  if (!filtered.codexRecovery) throw new Error("The consuming reader no longer reports signed enforcement in Codex.");
+  const comments = filtered.comments.map((comment) => ({ login: comment?.user?.login, type: comment?.user?.type, body: comment?.body }));
+  const decision = verifyFreshHumanApproval({ approvedBy: owner, currentHeadSha: headSha, currentPatchId: patchId, reviews, comments });
+  return { satisfied: decision.satisfied, reason: filtered.refusals.join(" "), recovery: filtered.codexRecovery };
+}
+
+export async function watchSignedDecision(target, {
+  env = process.env, ghCommand = "gh", runChild, readImpl = ghJson, readDecision = readFreshDecision,
+  now = Date.now, delayImpl = delay, timeoutMs = 45_000, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+} = {}) {
+  const { repo, pr, headSha, baseSha, owner, operation } = target;
+  const watchStartedAtMs = now();
+  const remaining = () => watchStartedAtMs + timeoutMs - now();
+  const preflight = "Re-run startup and the applicable preflight on current PR facts before proceeding.";
+  let latest;
+  const timeout = () => ({
+    status: "timeout",
+    reason: `No accepted evidence from ${owner} was observable for PR #${pr} at ${headSha} before the approval wait ended.${latest?.reason ? ` ${latest.reason}` : ""}`,
+    recovery: [latest?.recovery, preflight].filter(Boolean).join(" "),
+  });
+  const read = (args) => {
+    if (remaining() <= 0) throw Object.assign(new Error("Approval wait timed out."), { code: "GH_TIMEOUT" });
+    return readImpl(args, { env, ghCommand, runChild, timeoutMs: remaining() });
+  };
+  const checkTarget = async () => {
+    const facts = await read(["pr", "view", String(pr), "--repo", repo, "--json", "state,headRefOid,baseRefOid,isDraft"]);
+    if (facts?.state === "MERGED") return { status: "completed", state: "MERGED" };
+    if (facts?.state === "CLOSED") return { status: "blocked", reason: "The PR is closed." };
+    const liveHead = normalizeFullHeadSha(facts?.headRefOid);
+    const liveBase = normalizeFullHeadSha(facts?.baseRefOid);
+    if (facts?.state !== "OPEN" || typeof facts.isDraft !== "boolean" || !liveHead || !liveBase) {
+      return { status: "blocked", reason: "The current PR state, head or base tip could not be verified.", recovery: preflight };
+    }
+    if (operation === "ready" && !facts.isDraft) return { status: "completed", state: "READY" };
+    if (liveHead !== headSha || liveBase !== baseSha || (operation === "merge" && facts.isDraft)) {
+      return { status: "stale", headSha: liveHead, baseSha: liveBase };
+    }
+    return null;
+  };
+
+  for (let attempt = 1; remaining() > 0; attempt++) {
+    try {
+      const state = await checkTarget();
+      if (state) return state;
+      latest = await readDecision(target, read, env);
+      if (latest?.satisfied) return await checkTarget() ?? { status: "observed" };
+    } catch (error) {
+      if (error?.code === "GH_TIMEOUT" && remaining() <= 0) return timeout();
+      return { status: "blocked", reason: error instanceof Error ? error.message : String(error), recovery: preflight };
+    }
+    await waitWithHeartbeat(Math.min(pollIntervalMs, remaining()), {
+      attempt, attemptBudget: Math.ceil(timeoutMs / pollIntervalMs), watchStartedAtMs, timeoutMs, now, delayImpl,
+    });
+  }
+  return timeout();
+}
