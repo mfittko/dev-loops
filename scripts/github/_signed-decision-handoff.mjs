@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
 import { ghJson } from "@dev-loops/core/github/gh";
+import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isValidGithubLogin, projectSubmittedReviewFacts, toReviewFact, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
@@ -26,13 +27,18 @@ export function buildDecisionHandoff({ repo, pr, operation, owner, title, headSh
       : "Use the existing merge question only in a verified alternate after rechecking these facts.",
   ].filter(Boolean).join("\n");
   const watch = normalizeFullHeadSha(headSha) && normalizeFullHeadSha(baseSha) && isValidGithubLogin(owner)
-    ? [operation, headSha, baseSha, owner, patchId].filter(Boolean).join(",")
+    ? [repo, pr, operation, headSha, baseSha, owner, patchId].filter(Boolean).join(",")
     : null;
   return { text, watch };
 }
 
 export function parseDecisionWatch(value) {
-  const [operation, rawHead, rawBase, owner, rawPatch, ...extra] = value.split(",");
+  const [repo, rawPr, operation, rawHead, rawBase, owner, rawPatch, ...extra] = value.split(",");
+  parseRepoSlug(repo);
+  const pr = Number(rawPr);
+  if (!Number.isSafeInteger(pr) || pr < 1 || String(pr) !== rawPr) {
+    throw new Error("The approval watch requires the PR number from the current gate preflight.");
+  }
   const headSha = normalizeFullHeadSha(rawHead);
   const baseSha = normalizeFullHeadSha(rawBase);
   const patchId = rawPatch === undefined ? null : normalizeFullHeadSha(rawPatch);
@@ -43,7 +49,7 @@ export function parseDecisionWatch(value) {
       || (operation === "ready" && patchId)) {
     throw new Error("Use the approval watch value from the current gate preflight.");
   }
-  return { operation, headSha, baseSha, owner, patchId };
+  return { repo, pr, operation, headSha, baseSha, owner, patchId };
 }
 
 async function readFreshDecision({ repo, pr, operation, headSha, patchId, owner }, read, env) {
@@ -62,21 +68,29 @@ async function readFreshDecision({ repo, pr, operation, headSha, patchId, owner 
 
 export async function watchSignedDecision(target, {
   env = process.env, ghCommand = "gh", runChild, readImpl = ghJson, readDecision = readFreshDecision,
-  now = Date.now, delayImpl = delay, timeoutMs = 45_000, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+  now = () => performance.now(), delayImpl = delay, timeoutMs = 45_000, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
 } = {}) {
   const { repo, pr, headSha, baseSha, owner, operation } = target;
   const watchStartedAtMs = now();
   const remaining = () => watchStartedAtMs + timeoutMs - now();
   const preflight = "Re-run startup and the applicable preflight on current PR facts before proceeding.";
   let latest;
-  const timeout = () => ({
+  const timeout = (detail) => ({
     status: "timeout",
-    reason: `No accepted evidence from ${owner} was observable for PR #${pr} at ${headSha} before the approval wait ended.${latest?.reason ? ` ${latest.reason}` : ""}`,
+    reason: [
+      `No accepted evidence from ${owner} was observable for PR #${pr} at ${headSha} before the approval wait ended.`,
+      latest?.reason, detail,
+    ].filter(Boolean).join(" "),
     recovery: [latest?.recovery, preflight].filter(Boolean).join(" "),
   });
-  const read = (args) => {
+  const assertTime = () => {
     if (remaining() <= 0) throw Object.assign(new Error("Approval wait timed out."), { code: "GH_TIMEOUT" });
-    return readImpl(args, { env, ghCommand, runChild, timeoutMs: remaining() });
+  };
+  const read = async (args) => {
+    assertTime();
+    const result = await readImpl(args, { env, ghCommand, runChild, timeoutMs: Math.ceil(remaining()), remainingMs: remaining });
+    assertTime();
+    return result;
   };
   const checkTarget = async () => {
     const facts = await read(["pr", "view", String(pr), "--repo", repo, "--json", "state,headRefOid,baseRefOid,isDraft"]);
@@ -99,9 +113,11 @@ export async function watchSignedDecision(target, {
       const state = await checkTarget();
       if (state) return state;
       latest = await readDecision(target, read, env);
+      assertTime();
       if (latest?.satisfied) return await checkTarget() ?? { status: "observed" };
     } catch (error) {
-      if (error?.code === "GH_TIMEOUT" && remaining() <= 0) return timeout();
+      if (remaining() <= 0) return timeout();
+      if (error?.code === "GH_TIMEOUT") return timeout(error.message);
       return { status: "blocked", reason: error instanceof Error ? error.message : String(error), recovery: preflight };
     }
     await waitWithHeartbeat(Math.min(pollIntervalMs, remaining()), {

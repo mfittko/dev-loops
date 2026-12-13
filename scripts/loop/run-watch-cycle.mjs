@@ -4,7 +4,7 @@ import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { isUnpaced, takeGhSlot } from "@dev-loops/core/github/gh-throttle";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { watchCopilotReview } from "../github/probe-copilot-review.mjs";
 import { watchCiStatus } from "../github/probe-ci-status.mjs";
@@ -535,12 +535,6 @@ export async function runWatchCycle(
     cwd = process.cwd(),
   } = {},
 ) {
-  if (options.approvalWatch) {
-    if (resolveRuntimeHarness(env) !== "codex") throw new Error("The signed approval handoff watch is for Codex sessions.");
-    const { repo, pr, approvalWatch } = options;
-    const approval = await watchSignedDecision({ repo, pr, ...approvalWatch }, { env, ghCommand, runChild });
-    return { ok: approval.status !== "blocked", repo, pr, approval };
-  }
   const leaseCwd = resolveRepoRoot(cwd);
   const nowMs = Date.now();
   const exclusivityStaleAfterMs = resolveStaleRunnerMaxAgeMs({}, env);
@@ -548,6 +542,25 @@ export async function runWatchCycle(
     { repo: options.repo, pr: options.pr, head, waitKind, env, cwd: leaseCwd },
     { recordWatchClaimImpl, nowMs, staleAfterMs: exclusivityStaleAfterMs },
   );
+  if (options.approvalWatch) {
+    if (resolveRuntimeHarness(env) !== "codex") throw new Error("The signed approval handoff watch is for Codex sessions.");
+    const { repo, pr, approvalWatch } = options;
+    if (!repoSlugEquals(repo, approvalWatch.repo) || pr !== approvalWatch.pr) {
+      throw new Error(`The approval handoff belongs to ${approvalWatch.repo}#${approvalWatch.pr}. Use that PR or re-run the preflight for ${repo}#${pr}.`);
+    }
+    const blocked = (gate) => attachWatcherExclusivityBlock({
+      ok: false, repo, pr, approval: {
+        status: "blocked", reason: gate.detail ?? gate.reason,
+        recovery: "Use the existing lane owner or re-run startup to reconcile ownership before watching.",
+      },
+    }, gate);
+    const ownership = await ensureOwnershipImpl({ repo, pr, env, cwd: leaseCwd });
+    if (!ownership.ok) return blocked({ reason: ownership.error, detail: ownership.message, target: `${repo}#${pr}`, waitKind: "approval" });
+    const gate = await gateExclusivity("approval", approvalWatch.headSha);
+    if (!gate.ok) return blocked(gate);
+    const approval = await watchSignedDecision(approvalWatch, { env, ghCommand, runChild });
+    return { ok: approval.status !== "blocked", repo, pr, approval };
+  }
   // Counts the actual gh/network calls this cycle issues through the shared
   // runChild seam — buildWatchCycleExecutionRecord's toolCalls must report
   // the real count, never a hardcoded telemetry zero.

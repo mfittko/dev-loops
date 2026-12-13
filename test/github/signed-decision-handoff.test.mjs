@@ -1,5 +1,9 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { runChild } from "@dev-loops/core/cli/primitives";
 import {
   buildDecisionHandoff,
   parseDecisionWatch,
@@ -55,8 +59,8 @@ describe("signed decision handoff", () => {
     assert.match(result.text, /escalated/);
     assert.doesNotMatch(result.text, /Approve merge/);
     const { watch } = result;
-    assert.deepEqual(parseDecisionWatch(watch), { operation: "merge", headSha, baseSha, owner: "owner", patchId });
-    assert.throws(() => parseDecisionWatch("merge,short,missing,owner"), /full head and base SHA/i);
+    assert.deepEqual(parseDecisionWatch(watch), target);
+    assert.throws(() => parseDecisionWatch("example/project,1,merge,short,missing,owner"), /full head and base SHA/i);
   });
 
   it("waits for the simulated consuming reader, then rechecks the refs", async () => {
@@ -100,20 +104,74 @@ describe("signed decision handoff", () => {
   it("re-enters a completed transition through the Codex watch-cycle without calling the ordinary handoff", async () => {
     const { watch } = buildDecisionHandoff(target);
     const options = parseWatchCycleCliArgs(["--repo", repo, "--pr", "1", "--approval-watch", watch]);
+    const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-child-"));
+    const id = "01a15519-285b-74b3-8f36-01e51619bba3";
+    const directory = path.join(root, "sessions/2026/10/19");
     let reads = 0;
-    const runtime = {
-      env: { CODEX_THREAD_ID: "watch-fixture" },
-      runHandoffImpl: () => { throw new Error("The observation ran the ordinary handoff."); },
-      runChild: async () => {
-        reads++;
-        return { code: 0, stdout: JSON.stringify({ state: "MERGED" }) };
-      },
-    };
-    const result = await runWatchCycle(options, runtime);
-    assert.deepEqual(result, { ok: true, repo, pr: 1, approval: { status: "completed", state: "MERGED" } });
-    for (const env of [{ CLAUDECODE: "1" }, {}, { GITHUB_ACTIONS: "true" }]) {
-      await assert.rejects(() => runWatchCycle(options, { ...runtime, env }), /for Codex sessions/);
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(path.join(directory, `rollout-child-${id}.jsonl`), JSON.stringify({
+        type: "session_meta", payload: { id, parent_thread_id: "parent", source: {
+          subagent: { thread_spawn: { parent_thread_id: "parent", depth: 1, agent_path: null, agent_role: null } },
+        } },
+      }) + "\n");
+      const runtime = {
+        env: { CODEX_HOME: root, CODEX_THREAD_ID: id },
+        runHandoffImpl: () => { throw new Error("The observation ran the ordinary handoff."); },
+        ensureOwnershipImpl: async () => ({ ok: true }),
+        recordWatchClaimImpl: async ({ runId, head, waitKind }) => {
+          assert.equal(runId, `codex-thread-${id}`);
+          assert.equal(waitKind, "approval");
+          return { ok: true, watch: { head, waitKind, updatedAt: new Date().toISOString() } };
+        },
+        runChild: async () => {
+          reads++;
+          return { code: 0, stdout: JSON.stringify({ state: "MERGED" }) };
+        },
+      };
+      for (const otherTarget of [{ repo, pr: 2 }, { repo: "example/other", pr: 1 }]) {
+        await assert.rejects(() => runWatchCycle({ ...options, ...otherTarget }, runtime), /handoff belongs to example\/project#1/i);
+      }
+      const refused = await runWatchCycle(options, {
+        ...runtime,
+        recordWatchClaimImpl: async () => ({ ok: false, error: "ownership_lost", message: "Another runner owns the watch." }),
+      });
+      assert.equal(refused.approval.status, "blocked");
+      assert.equal(refused.watcherExclusivity.reason, "ownership_lost");
+      assert.equal(reads, 0);
+      const result = await runWatchCycle(options, runtime);
+      assert.deepEqual(result, { ok: true, repo, pr: 1, approval: { status: "completed", state: "MERGED" } });
+      for (const env of [{ CLAUDECODE: "1" }, {}, { GITHUB_ACTIONS: "true" }]) {
+        await assert.rejects(() => runWatchCycle(options, { ...runtime, env }), /for Codex sessions/);
+      }
+      assert.equal(reads, 1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
-    assert.equal(reads, 1);
+  });
+
+  it("discards a late completed, stale or observed result at the same deadline", async () => {
+    for (const lateFacts of [{ state: "MERGED" }, { ...facts, baseRefOid: newBase }, facts]) {
+      let time = 0;
+      let refsReads = 0;
+      const result = await watchSignedDecision(target, {
+        now: () => time, timeoutMs: 20,
+        readImpl: async (_args, { remainingMs }) => {
+          assert.equal(remainingMs(), 20);
+          if (++refsReads === 1 && lateFacts === facts) return facts;
+          time = 20;
+          return lateFacts;
+        },
+        readDecision: async () => ({ satisfied: true }),
+      });
+      assert.equal(result.status, "timeout");
+    }
+  });
+
+  it("fails an expired child deadline before attempting to execute a command", async () => {
+    await assert.rejects(
+      () => runChild("unused-watch-fixture-command", [], {}, undefined, { remainingMs: () => 0 }),
+      { code: "GH_TIMEOUT" },
+    );
   });
 });

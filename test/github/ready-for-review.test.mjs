@@ -960,7 +960,7 @@ test("the Codex policy-ready refusal carries a handoff for ready and leaves the 
         assert.match(approvalHandoff.text, /Operation: Mark ready for review/);
         assert.match(approvalHandoff.text, /Size outcome: escalate/);
         assert.doesNotMatch(approvalHandoff.text, /Approve merge|Patch ID/);
-        assert.equal(approvalHandoff.watch, `ready,${headSha},${baseSha},owner`);
+        assert.equal(approvalHandoff.watch, `owner/repo,17,ready,${headSha},${baseSha},owner`);
         return true;
       },
     );
