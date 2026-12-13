@@ -175,19 +175,19 @@ for (const role of Object.keys(emitters)) {
       assert.equal(template.stdout.includes('"workOrderDigest"'), false);
       const stored = await readFile(pin.path, "utf8");
       assert.equal(materializationHash(stored), pin.digest);
-      const templateReceipt = JSON.parse(await readFile(templateReceiptPath(receiptRoot(root), unit.workOrderRef), "utf8"));
+      const templateReceipt = JSON.parse(await readFile(templateReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity), "utf8"));
       assert.deepEqual({ ...templateReceipt, pulledAt: undefined }, { executionIdentity: unit.executionIdentity, role, workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, templateDigest: pin.digest, pulledAt: undefined });
       assert.equal((await verifyPullReceipt(query)).ok, true);
 
       // A template receipt of another digest is refused (A7).
-      const receiptFile = templateReceiptPath(receiptRoot(root), unit.workOrderRef);
+      const receiptFile = templateReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity);
       await writeFile(receiptFile, JSON.stringify({ ...templateReceipt, templateDigest: `sha256:${"0".repeat(64)}` }));
       const mismatch = await verifyPullReceipt(query);
       assert.deepEqual({ reason: mismatch.reason, recovery: typeof mismatch.recovery }, { reason: "template_receipt_mismatch", recovery: "string" });
       await writeFile(receiptFile, JSON.stringify(templateReceipt));
 
       // E5: a context receipt that pins no template is refused at acceptance.
-      const contextReceiptFile = pullReceiptPath(receiptRoot(root), unit.workOrderRef);
+      const contextReceiptFile = pullReceiptPath(receiptRoot(root), unit.workOrderRef, unit.executionIdentity);
       const contextReceipt = JSON.parse(await readFile(contextReceiptFile, "utf8"));
       assert.equal(contextReceipt.templateDigest, pin.digest);
       const { templateDigest, ...unpinned } = contextReceipt;
@@ -231,13 +231,13 @@ for (const role of Object.keys(emitters)) {
 
       // A6: change the stored template after the first pull; the pull refuses, prints no template and keeps the earlier receipt.
       const pin = b.workOrder.roleTemplate;
-      const before = await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef), "utf8");
+      const before = await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef, b.executionIdentity), "utf8");
       await writeFile(pin.path, `${await readFile(pin.path, "utf8")}tampered\n`);
       const changed = run(PULL, ["--role", role, b.executionIdentity], rootB);
       const body = refusalOf(changed);
       assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "local_materialization_integrity_failure", recovery: true });
       assert.equal(changed.stdout.includes(`# ${role} role template`), false, "the refusal prints no template bytes");
-      assert.equal(await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef), "utf8"), before);
+      assert.equal(await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef, b.executionIdentity), "utf8"), before);
       await rm(pin.path);
       assert.equal(refusalOf(run(PULL, ["--role", role, b.executionIdentity], rootB)).refusal, "local_materialization_integrity_failure");
     }));

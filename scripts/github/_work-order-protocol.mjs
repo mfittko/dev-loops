@@ -216,11 +216,15 @@ export class WorkOrderRefusal extends Error {
   constructor(refusal, message, retryable = false, recovery = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
 }
 
-/** Receipt location: one file per work-order ref under the MAIN checkout's tmp root. */
-export const pullReceiptPath = (receiptTmpRoot, workOrderRef) => path.join(receiptTmpRoot, "work-order-receipts", `${sha256Hex(workOrderRef)}.json`);
+// A worker ref survives replacement, so a late pull must publish only to its own execution.
+function receiptName(ref, execution) {
+  const worker = WORKER_CONTEXT_ROLES.includes(ref.split(":", 1)[0]);
+  return `${sha256Hex(worker ? `${ref}\n${execution}` : ref)}.json`;
+}
+export const pullReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", receiptName(ref, execution));
 
 /** Template receipt location (ADR 2482): a `templates/` subdirectory, so the fixer grant scan of `work-order-receipts/*.json` never reads it. */
-export const templateReceiptPath = (receiptTmpRoot, workOrderRef) => path.join(receiptTmpRoot, "work-order-receipts", "templates", `${sha256Hex(workOrderRef)}.json`);
+export const templateReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", "templates", receiptName(ref, execution));
 
 /**
  * Verify a compact reference and pull its work order. Without a `ref` (the short pull, ADR 0115)
@@ -257,7 +261,7 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
   const workOrderText = await readFile(unit.materializationPath, "utf8").catch(() => null);
   if (workOrderText === null || materializationHash(workOrderText) !== unit.materializationHash) throw new WorkOrderRefusal("local_materialization_integrity_failure", `local work order ${unit.materializationPath} is missing or no longer matches materializationHash while workOrderDigest still reproduces; never re-dispatch a different work order`);
   if (templateRole !== undefined) return pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTmpRoot });
-  const receiptPath = pullReceiptPath(receiptTmpRoot, ref);
+  const receiptPath = pullReceiptPath(receiptTmpRoot, ref, execution);
   // A re-pull of the same execution keeps the first receipt, so its mtime stays the first pull.
   // The keep needs an ok receipt, an equal materializationHash and an equal subject: consumers read receipt.subject (the fixer planPath), so a stale subject must be rewritten.
   const kept = await verifyPullReceipt({ receiptTmpRoot, workOrderRef: ref, workOrderDigest: digest, executionIdentity: execution, role, requireTemplate: false });
@@ -282,7 +286,7 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
   if (text === null || typeof pin.digest !== "string" || materializationHash(text) !== pin.digest) {
     throw new WorkOrderRefusal("local_materialization_integrity_failure", `the stored role template ${JSON.stringify(pin.path)} is missing or no longer matches its pinned digest ${JSON.stringify(pin.digest)}; never rebuild it`, false, `re-emit the context of ${execution} with its emitter, then pull its new execution identity`);
   }
-  const receiptPath = templateReceiptPath(receiptTmpRoot, ref);
+  const receiptPath = templateReceiptPath(receiptTmpRoot, ref, execution);
   const kept = await readFile(receiptPath, "utf8").then(JSON.parse).catch(() => undefined);
   // A re-pull of the same template keeps the first receipt, as the context pull does.
   // The printed text omits the keyed sections the context does not name; the digest and the receipt cover the whole template.
@@ -303,7 +307,7 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
  * template receipt of the same digest. `requireTemplate: false` is the context pull's own keep check, never an acceptance.
  */
 export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity, role, requireTemplate = true }) {
-  const receipt = await readFile(pullReceiptPath(receiptTmpRoot, workOrderRef), "utf8").then(JSON.parse).catch(() => undefined);
+  const receipt = await readFile(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);
   if (receipt === undefined) return { ok: false, reason: "receipt_missing", recovery: `pull the context of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs ${executionIdentity}` };
   if (receipt?.workOrderRef !== workOrderRef) return { ok: false, reason: "unit_mismatch" };
   if (receipt.role !== role) return { ok: false, reason: "role_mismatch" };
@@ -311,7 +315,7 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
   if (receipt.workOrderDigest !== digest) return { ok: false, reason: "digest_mismatch" };
   if (requireTemplate && typeof receipt.templateDigest !== "string") return { ok: false, reason: "template_not_pinned", recovery: `re-emit the context of ${executionIdentity} with its emitter: it pins no role template` };
   if (requireTemplate) {
-    const template = await readFile(templateReceiptPath(receiptTmpRoot, workOrderRef), "utf8").then(JSON.parse).catch(() => undefined);
+    const template = await readFile(templateReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);
     if (template === undefined) return { ok: false, reason: "template_receipt_missing", recovery: `pull the role template of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs --role ${role} ${executionIdentity}` };
     if (template?.workOrderRef !== workOrderRef || template.role !== role || template.executionIdentity !== executionIdentity || template.workOrderDigest !== digest || template.templateDigest !== receipt.templateDigest) return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${executionIdentity} with its emitter, then pull the role template of its new execution identity` };
   }
@@ -333,6 +337,9 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
   if (workOrderDigest(unit.workOrder) !== digest || check.receipt.templateDigest !== unit.workOrder?.roleTemplate?.digest) {
     return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${execution} and pull both receipts for the new pointer` };
   }
+  if (WORKER_CONTEXT_ROLES.includes(role) && check.receipt.materializationHash !== unit.materializationHash) {
+    return { ok: false, reason: "materialization_mismatch", recovery: `pull the context of ${execution} again` };
+  }
   return unit.workOrder?.target ? { ...check, target: unit.workOrder.target } : check;
 }
 
@@ -351,8 +358,8 @@ export async function verifyPulledResult({ resultPath, ...receiptQuery }) {
   // Both mtimes come from the same filesystem clock, so a coarse mtime never refuses a post-pull result.
   // The execution is pulled once both receipts exist, so the result must postdate the later of the two.
   const mtimeOf = (file) => stat(file).then((stats) => stats.mtimeMs, () => null);
-  const { receiptTmpRoot, workOrderRef } = receiptQuery;
-  const contextMs = await mtimeOf(pullReceiptPath(receiptTmpRoot, workOrderRef));
-  const pulledMs = contextMs === null ? null : Math.max(contextMs, await mtimeOf(templateReceiptPath(receiptTmpRoot, workOrderRef)) ?? 0);
+  const { receiptTmpRoot, workOrderRef, executionIdentity } = receiptQuery;
+  const contextMs = await mtimeOf(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity));
+  const pulledMs = contextMs === null ? null : Math.max(contextMs, await mtimeOf(templateReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity)) ?? 0);
   return pulledMs !== null && writtenMs >= pulledMs ? check : { ok: false, reason: "result_predates_pull", receipt: check.receipt };
 }

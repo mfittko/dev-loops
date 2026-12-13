@@ -69,11 +69,11 @@ test("the bound template pull prints the stored bytes and writes a template rece
     const { tmp, digest, unit, query, pull } = await seed(root);
     const pulled = await pull({ templateRole: "quality" });
     assert.equal(pulled.workOrderText, TEMPLATE);
-    const receipt = JSON.parse(await readFile(templateReceiptPath(tmp, REF), "utf8"));
+    const receipt = JSON.parse(await readFile(templateReceiptPath(tmp, REF, IDENTITY), "utf8"));
     assert.deepEqual({ ...receipt, pulledAt: undefined }, { executionIdentity: IDENTITY, role: "quality", workOrderRef: REF, workOrderDigest: unit.workOrderDigest, templateDigest: digest, pulledAt: undefined });
     // A re-pull keeps the first template receipt.
     assert.equal((await pull({ templateRole: "quality" })).receipt.pulledAt, receipt.pulledAt);
-    assert.equal(existsSync(pullReceiptPath(tmp, REF)), false, "the template pull writes no context receipt");
+    assert.equal(existsSync(pullReceiptPath(tmp, REF, IDENTITY)), false, "the template pull writes no context receipt");
     assert.equal((await pull()).workOrderText, CONTEXT);
     assert.equal((await verifyPullReceipt(query)).ok, true);
   });
@@ -93,12 +93,12 @@ test("an order that pins a template passes acceptance only with a matching templ
     await writeFile(result, "{}", "utf8"); // the result postdates both pulls
     assert.equal((await verifyPullReceipt(query)).ok, true);
     assert.equal((await verifyPulledResult({ ...query, resultPath: result })).ok, true);
-    const stored = JSON.parse(await readFile(templateReceiptPath(tmp, REF), "utf8"));
+    const stored = JSON.parse(await readFile(templateReceiptPath(tmp, REF, IDENTITY), "utf8"));
     for (const over of [{ templateDigest: `sha256:${"0".repeat(64)}` }, { executionIdentity: "q1-deadbeef" }, { role: "review" }, { workOrderDigest: "sha256:0" }, { workOrderRef: "quality:other" }]) {
-      await writeFile(templateReceiptPath(tmp, REF), JSON.stringify({ ...stored, ...over }), "utf8");
+      await writeFile(templateReceiptPath(tmp, REF, IDENTITY), JSON.stringify({ ...stored, ...over }), "utf8");
       assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_mismatch", JSON.stringify(over));
     }
-    await writeFile(templateReceiptPath(tmp, REF), "{ truncated", "utf8");
+    await writeFile(templateReceiptPath(tmp, REF, IDENTITY), "{ truncated", "utf8");
     assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_missing");
   });
 });
@@ -108,10 +108,10 @@ test("a kept context receipt without templateDigest is rewritten for a pinned or
     const { tmp, digest, query, pull } = await seed(root);
     const { templateDigest, ...stale } = (await pull()).receipt;
     assert.equal(templateDigest, digest);
-    await writeFile(pullReceiptPath(tmp, REF), JSON.stringify(stale), "utf8");
+    await writeFile(pullReceiptPath(tmp, REF, IDENTITY), JSON.stringify(stale), "utf8");
     assert.equal((await verifyPullReceipt(query)).reason, "template_not_pinned", "the stale receipt names no pinned template, so acceptance refuses it");
     assert.equal((await pull()).receipt.templateDigest, digest);
-    assert.equal(JSON.parse(await readFile(pullReceiptPath(tmp, REF), "utf8")).templateDigest, digest);
+    assert.equal(JSON.parse(await readFile(pullReceiptPath(tmp, REF, IDENTITY), "utf8")).templateDigest, digest);
     assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_missing");
   });
 });
@@ -126,7 +126,7 @@ test("an order that pins no template is refused at acceptance with template_not_
     const refused = await refusalOf(pull({ templateRole: "quality" }));
     assert.equal(refused.refusal, "role_template_not_pinned");
     assert.match(refused.recovery, /no template pull is needed/);
-    assert.equal(existsSync(templateReceiptPath(tmp, REF)), false);
+    assert.equal(existsSync(templateReceiptPath(tmp, REF, IDENTITY)), false);
   });
 });
 
@@ -138,7 +138,7 @@ test("a role other than the identity's role refuses with dispatch_identity_misma
       assert.equal(refused.refusal, "dispatch_identity_mismatch");
       assert.ok(execution !== IDENTITY || refused.recovery === `dev-loops-run scripts/github/pull-work-order.mjs --role quality ${IDENTITY}`, refused.recovery);
     }
-    assert.equal(existsSync(templateReceiptPath(tmp, REF)), false);
+    assert.equal(existsSync(templateReceiptPath(tmp, REF, IDENTITY)), false);
   });
 });
 
@@ -162,7 +162,7 @@ test("a stored template that changed or vanished refuses with local_materializat
     assert.match(changed.recovery, /re-emit the context/);
     await rm(templatePath);
     assert.equal((await refusalOf(pull({ templateRole: "quality" }))).refusal, "local_materialization_integrity_failure");
-    assert.equal(existsSync(templateReceiptPath(tmp, REF)), false);
+    assert.equal(existsSync(templateReceiptPath(tmp, REF, IDENTITY)), false);
     // A pin without a string path or digest refuses the same way.
     const malformed = { role: "quality", task: "fixture", roleTemplate: { role: "quality" } };
     registerWorkOrderRole("quality", { locate: async () => ({ workOrder: malformed, workOrderDigest: workOrderDigest(malformed), executionIdentity: IDENTITY, materializationPath: path.join(tmp, "context.md"), materializationHash: materializationHash(CONTEXT), subject: {} }), validate: () => null });
@@ -181,7 +181,7 @@ test("a pin with a relative path, or with the role of another work order, refuse
     };
     assert.equal((await refuseWith({ role: "quality", path: path.relative(process.cwd(), templatePath), digest })).refusal, "local_materialization_integrity_failure");
     assert.equal((await refuseWith({ role: "review", path: templatePath, digest })).refusal, "local_materialization_integrity_failure");
-    assert.equal(existsSync(templateReceiptPath(tmp, REF)), false);
+    assert.equal(existsSync(templateReceiptPath(tmp, REF, IDENTITY)), false);
   });
 });
 

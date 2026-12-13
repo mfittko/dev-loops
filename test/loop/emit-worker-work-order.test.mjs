@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { mock, test } from "bun:test";
 import { initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { pullReceiptPath, pullWorkOrder, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mjs";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
 import "../../scripts/loop/emit-worker-work-order.mjs";
 
@@ -45,8 +45,8 @@ test("worker emission resolves the referenced spec and pins the same projection 
       for (const key of ["selfCheck", "workerRules", "commit", "requiredReads"]) assert.equal(Object.hasOwn(order.brief, key), false, key);
 
       const verify = (...selectors) => runNode(verifier, ["--role", role, emitted.executionIdentity, ...selectors], options);
-      const contextReceipt = pullReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef);
-      const templateReceipt = templateReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef);
+      const contextReceipt = pullReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef, emitted.executionIdentity);
+      const templateReceipt = templateReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef, emitted.executionIdentity);
       const contextText = await readFile(contextReceipt, "utf8");
       assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_missing");
       const missing = await verify("--jq", ".reason");
@@ -67,6 +67,10 @@ test("worker emission resolves the referenced spec and pins the same projection 
       await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), templateDigest: "mismatch" }));
       assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_mismatch", "two matching receipts still need the emitted digest");
       await writeFile(templateReceipt, JSON.stringify(template));
+      for (const materializationHash of [undefined, "mismatch"]) {
+        await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), materializationHash }));
+        assert.equal(JSON.parse((await verify()).stdout).reason, "materialization_mismatch");
+      }
       await writeFile(contextReceipt, JSON.stringify({ ...JSON.parse(contextText), workOrderDigest: "mismatch" }));
       assert.equal(JSON.parse((await verify()).stdout).reason, "digest_mismatch");
       await rm(contextReceipt);
@@ -84,6 +88,58 @@ test("worker emission resolves the referenced spec and pins the same projection 
     assert.equal(plain.code, 0, plain.stderr || plain.stdout);
     const order = JSON.parse(plain.stdout.split("\n```json\n").at(-1).slice(0, -5));
     assert.equal(await readFile(order.requiredReads[0].path, "utf8"), spec + "\n");
+  });
+});
+
+test("worker plans must resolve to regular files inside the checkout", async () => {
+  await withTempDir(async (dir) => {
+    const cwd = path.join(dir, "repo");
+    await mkdir(cwd);
+    initGitFixture(cwd);
+    await writeFile(path.join(dir, "outside.md"), spec);
+    await symlink("../outside.md", path.join(cwd, "escape-link.md"));
+    await mkdir(path.join(cwd, "plan-directory"));
+    for (const plan of ["../outside.md", "escape-link.md", "plan-directory"]) {
+      const result = await runNode(emitter, ["--role", "developer", "--repo", "o/r", "--harness", "codex", "--plan-file", plan], { cwd });
+      assert.equal(result.code, 1, plan);
+      assert.equal(JSON.parse(result.stdout).refusal, "invalid_spec", plan);
+    }
+  });
+});
+
+test("late context and template pulls cannot replace the next execution's receipts", async () => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd);
+    await writeFile(path.join(cwd, "plan.md"), spec);
+    const role = "developer";
+    const emit = async () => {
+      const result = await runNode(emitter, ["--role", role, "--repo", "o/r", "--harness", "codex", "--plan-file", "plan.md"], { cwd });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout).executionIdentity;
+    };
+    const tmp = path.join(cwd, "tmp");
+    const pull = (execution, templateRole) => pullWorkOrder({ execution, templateRole, cwd, tmpRoots: [tmp], receiptTmpRoot: tmp });
+    const adapter = WORK_ORDER_ROLES.get(role);
+    const { locate } = adapter;
+    for (const templateRole of [undefined, role]) {
+      const old = await emit();
+      let next;
+      adapter.locate = async (query) => {
+        const unit = await locate(query);
+        adapter.locate = locate;
+        next = await emit();
+        await pull(next);
+        await pull(next, role);
+        return unit;
+      };
+      try {
+        await pull(old, templateRole);
+      } finally {
+        adapter.locate = locate;
+      }
+      const result = await runNode(verifier, ["--role", role, next], { cwd });
+      assert.equal(result.code, 0, result.stdout);
+    }
   });
 });
 

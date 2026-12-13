@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { loadDevLoopConfigStrict, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config";
@@ -78,7 +78,7 @@ for (const role of WORKER_CONTEXT_ROLES) {
   });
 }
 
-async function resolveSpec(values, repo, cwd) {
+async function resolveSpec(values, repo, checkout) {
   if (values.issue !== undefined) {
     const issue = parseIssueNumber(values.issue);
     const { issue: found } = await viewIssue({ repo, issue, fields: "number,body" });
@@ -93,7 +93,10 @@ async function resolveSpec(values, repo, cwd) {
     }
     return { specSource: "pr_body", specRef: pr, spec: Buffer.from(found.body) };
   }
-  const plan = path.resolve(cwd, values["plan-file"]);
+  const plan = await realpath(path.resolve(checkout, values["plan-file"]));
+  if (!plan.startsWith(await realpath(checkout) + path.sep) || !(await stat(plan)).isFile()) {
+    throw refuse("invalid_spec", "the plan must be a regular file inside the authorized checkout");
+  }
   return { specSource: "plan_file", specRef: plan, spec: await readFile(plan) };
 }
 
@@ -124,7 +127,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const branch = git("branch", "--show-current");
     if (!branch) throw refuse("invalid_worker_checkout", "the authorized checkout needs a named branch");
     const target = { repo, checkout, branch, headSha: git("rev-parse", "HEAD") };
-    const { specSource, specRef, spec } = await resolveSpec(values, repo, cwd);
+    const { specSource, specRef, spec } = await resolveSpec(values, repo, checkout);
     const paths = values.paths === undefined ? [] : values.paths.split(",");
     const brief = await buildImplementationBrief({ body: spec.toString("utf8"), repoRoot: checkout, paths });
     const tmpRoot = resolveGateArtifactTmpRoot(checkout);
