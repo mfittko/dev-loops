@@ -91,6 +91,33 @@ test("worker emission resolves the referenced spec and pins the same projection 
   });
 });
 
+test("first issue-less worker pins the draft body from its pulled coordinator context", async () => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd);
+    const body = spec.trim();
+    const start = await runNode(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"),
+      ["--entry", "fresh", "--repo", "o/r", "--harness", "codex", "--lightweight", "--lightweight-text", body], { cwd });
+    assert.equal(start.code, 0, start.stderr);
+    const { executionIdentity } = JSON.parse(start.stdout);
+    const emit = (repo, ref) => runNode(emitter, ["--role", "developer", "--repo", repo, "--harness", "codex", "--lightweight-context", ref], { cwd });
+    assert.equal((await emit("o/r", executionIdentity)).code, 1);
+    for (const args of [[executionIdentity], ["--role", "coordinator", executionIdentity]]) {
+      const pull = await runNode(puller, args, { cwd });
+      assert.equal(pull.code, 0, pull.stderr);
+    }
+    assert.equal((await emit("o/other", executionIdentity)).code, 1);
+    assert.equal((await emit("o/r", body)).code, 1);
+    const worker = await emit("o/r", executionIdentity);
+    assert.equal(worker.code, 0, worker.stderr);
+    const pull = await runNode(puller, [JSON.parse(worker.stdout).executionIdentity], { cwd });
+    assert.equal(pull.code, 0, pull.stderr);
+    const order = JSON.parse(pull.stdout.split("\n```json\n").at(-1).slice(0, -5));
+    assert.equal(order.specSource, "pr_body");
+    assert.equal(order.specRef, executionIdentity);
+    assert.equal(await readFile(order.requiredReads[0].path, "utf8"), body);
+  });
+});
+
 test("worker plans must resolve to regular files inside the checkout", async () => {
   await withTempDir(async (dir) => {
     const cwd = path.join(dir, "repo");

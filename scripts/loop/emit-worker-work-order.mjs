@@ -12,18 +12,20 @@ import { resolveSpecFromBody } from "@dev-loops/core/loop/spec-authority";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseIssueNumber, parsePrNumber } from "../_cli-primitives.mjs";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
-import { assertDispatchAdapter, buildDispatchPayload, buildDispatchPointer, materializationHash, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest, WorkOrderRefusal, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
+import { assertDispatchAdapter, buildDispatchPayload, buildDispatchPointer, materializationHash, registerWorkOrderRole, renderTemplatePullRead, verifyExecutionReceipts, workOrderDigest, WorkOrderRefusal, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
 import { viewIssue } from "../github/view-issue.mjs";
 import { viewPr } from "../github/view-pr.mjs";
 import { emitResult, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
-import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import "./emit-coordinator-work-order.mjs";
 import { buildImplementationBrief } from "./implementation-brief.mjs";
 
 const USAGE = `Usage: emit-worker-work-order.mjs --role <developer|docs|quality> --harness <claude|pi|codex> --repo <owner/name>
-  (--issue <n> | --pr <n> | --plan-file <path>) [--paths <p,...>]
+  (--issue <n> | --pr <n> | --lightweight-context <coordinator execution> | --plan-file <path>) [--paths <p,...>]
 
 Emit a worker context and its exact dispatch payload from the referenced spec.
 Run from the authorized branch checkout. A PR reference requires a formal PR-body spec.
+Before PR creation, --lightweight-context reads the draft body from the pulled issue-less coordinator.
 Exit 0 publishes the pointer; exit 1 prints a refusal and its recovery.
 Invalid output selectors exit 2 without superseding a worker context.
 
@@ -85,6 +87,17 @@ async function resolveSpec(values, repo, checkout) {
     if (found.number !== issue || typeof found.body !== "string") throw refuse("invalid_spec", `issue ${issue} returned no matching body`);
     return { specSource: "issue", specRef: issue, spec: Buffer.from(found.body) };
   }
+  const execution = values["lightweight-context"];
+  if (execution !== undefined) {
+    const context = await verifyExecutionReceipts({
+      role: "coordinator", execution, cwd: checkout, receiptTmpRoot: resolveGateArtifactTmpRoot(checkout),
+      tmpRoots: resolveLedgerCheckouts(checkout).map((root) => path.join(root, "tmp")),
+    });
+    if (!context.ok || context.target?.repo !== repo || !context.lightweightText) {
+      throw refuse("invalid_spec", "expected a pulled issue-less lightweight coordinator for this repository");
+    }
+    return { specSource: "pr_body", specRef: execution, spec: Buffer.from(context.lightweightText) };
+  }
   if (values.pr !== undefined) {
     const pr = parsePrNumber(values.pr);
     const { pr: found } = await viewPr({ repo, pr, fields: "number,body" });
@@ -105,7 +118,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
   try {
     ({ values } = parseArgs({ args: argv, options: {
       role: { type: "string" }, harness: { type: "string" }, repo: { type: "string" },
-      issue: { type: "string" }, pr: { type: "string" }, "plan-file": { type: "string" }, paths: { type: "string" },
+      issue: { type: "string" }, pr: { type: "string" }, "lightweight-context": { type: "string" }, "plan-file": { type: "string" }, paths: { type: "string" },
       help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
     } }));
     if (values.help) {
@@ -116,8 +129,8 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       ?? preflightJqFilter(values.jq, { stderr });
     if (outputError !== undefined) return outputError;
     const { role, harness } = values;
-    if (!WORKER_CONTEXT_ROLES.includes(role) || [values.issue, values.pr, values["plan-file"]].filter((v) => v !== undefined).length !== 1) {
-      throw refuse("invalid_worker_request", "choose a worker role and one of --issue, --pr or --plan-file");
+    if (!WORKER_CONTEXT_ROLES.includes(role) || [values.issue, values.pr, values["lightweight-context"], values["plan-file"]].filter((v) => v !== undefined).length !== 1) {
+      throw refuse("invalid_worker_request", "choose a worker role and one of --issue, --pr, --lightweight-context or --plan-file");
     }
     assertDispatchAdapter(role, harness);
     const { owner, name } = parseRepoSlug(values.repo);

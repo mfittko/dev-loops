@@ -56,6 +56,7 @@ test("worker template lookup accepts only the sanctioned role argument form", ()
     `dev-loops-run --repo-root="${root}" ${script} --role developer`,
     `node ./${script} --role developer`,
     `${launcher} "d1-0123abcd"`,
+    `${launcher} "$id"`,
     `echo $(${launcher} "--role" developer)`,
     `echo \`${launcher} "--role" developer\``,
     `bash -lc '${launcher} "--role" developer'`,

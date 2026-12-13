@@ -340,6 +340,9 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
   if (WORKER_CONTEXT_ROLES.includes(role) && check.receipt.materializationHash !== unit.materializationHash) {
     return { ok: false, reason: "materialization_mismatch", recovery: `pull the context of ${execution} again` };
   }
+  if (role === "coordinator" && unit.workOrder.entry === "fresh" && unit.workOrder.startup?.lightweight) {
+    return { ...check, target: unit.workOrder.target, lightweightText: unit.workOrder.startup.lightweightText };
+  }
   return unit.workOrder?.target ? { ...check, target: unit.workOrder.target } : check;
 }
 
