@@ -8,6 +8,8 @@ Amended by [ADR 3544](./3544-operator-focus-directive-channel.md): the operator 
 
 Amended by [ADR 3784](./3784-delete-judge-track-recurrence-escalation-and-copilot-strict-mode.md): the clause that binds an act finding that the recurrence escalation withheld lapses with the escalation.
 
+Amended by [ADR 3793](./3793-one-round-ceiling-replaces-the-cap-clear-machinery.md): the clear of a cap stop is the direct operator focus file alone, the issued fixer plan clears nothing, and one clear raises the ceiling by one round.
+
 ## Context
 
 A draft PR at the round cap went ready only when a chain of sealed delta records, linked by commit SHAs, proved the cap round fixed. A base merge, an amend, a thread-route fix or a CI fix broke the chain, and each break received its own exception. PR 3447 ended with five interacting conditions and recovery advice that was wrong for several combinations. In issue 3523 the operator decided to fix an escalated item in the same PR, the emitter refused the item as operator focus, and the chain could not reach the head.

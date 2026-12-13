@@ -2164,6 +2164,9 @@ describe("fan-in never disposes; the judge disposes each cluster and authors its
     for (const field of ["title", "detail", "fix"]) {
       assert.throws(() => validateJudgeVerdict(verdict({ ...base, [field]: " " })), new RegExp(`${field} must be a non-empty string`));
     }
+    // AC 12 (M5): an act disposition with a missing fix is refused too, so every act item carries a judgeFix.
+    const { fix: _missing, ...noFix } = base;
+    assert.throws(() => validateJudgeVerdict(verdict(noFix)), /fix must be a non-empty string/);
     const followUpDraft = { title: "t", body: "b" };
     assert.throws(() => validateJudgeVerdict(verdict({ ...base, disposition: "reject" })), /reason must be a non-empty one-sentence string/);
     assert.throws(() => validateJudgeVerdict(verdict({ ...base, disposition: "defer", followUpDraft })), /reason must be a non-empty one-sentence string/);
@@ -2175,18 +2178,23 @@ describe("fan-in never disposes; the judge disposes each cluster and authors its
 describe("pastCapBlockers evidence_only act items", () => {
   const item = (overrides) => ({ severity: "high", summary: "needs a body edit", judgeDisposition: "act", ...overrides });
 
-  test("an evidence_only act item at the cap round composes no blocker while an ordinary high without a fix blocks", () => {
+  test("an evidence_only act item and a non-security high compose no blocker at or past the cap round", () => {
     assert.deepEqual(fanin.pastCapBlockers([item({ remedyKind: "evidence_only" })], { round: 4, cap: 4 }), []);
-    assert.equal(fanin.pastCapBlockers([item({})], { round: 4, cap: 4 }).length, 1);
+    assert.deepEqual(fanin.pastCapBlockers([item({ angle: "holistic" })], { round: 4, cap: 4 }), []);
+    assert.deepEqual(fanin.pastCapBlockers([item({ angle: "correctness" })], { round: 6, cap: 4 }), []);
   });
 
-  test("pre_approval_gate cap 2: at the cap round a high with a fix goes to the fixer, a high without one blocks, and the scoped round blocks every act item", () => {
-    const fixed = item({ judgeFix: "add the guard" });
-    const medium = item({ severity: "medium", judgeFix: "add the guard" });
-    assert.deepEqual(fanin.pastCapBlockers([fixed, medium], { round: 2, cap: 2 }), []);
-    assert.equal(fanin.pastCapBlockers([item({})], { round: 2, cap: 2 }).length, 1);
-    assert.deepEqual(fanin.pastCapBlockers([item({ severity: "question" })], { round: 2, cap: 2 }), []);
-    assert.equal(fanin.pastCapBlockers([fixed, medium], { round: 3, cap: 2, scoped: true }).length, 2);
+  test("pre_approval_gate cap 2: a non-security high goes to the fixer at and past the cap round, a security high blocks only past it", () => {
+    const fixed = item({ judgeFix: "add the guard", angle: "holistic" });
+    const medium = item({ severity: "medium", judgeFix: "add the guard", angle: "holistic" });
+    for (const round of [2, 3, 4]) assert.deepEqual(fanin.pastCapBlockers([fixed, medium], { round, cap: 2 }), [], String(round));
+    assert.deepEqual(fanin.pastCapBlockers([item({ severity: "question" })], { round: 3, cap: 2 }), []);
+    for (const angle of ["threat-model", "security", "renderer-security", "security-delta-at-abc1234", "threat-model-delta-at-abc1234"]) {
+      assert.deepEqual(fanin.pastCapBlockers([item({ angle })], { round: 2, cap: 2 }), [], `${angle} at the cap round`);
+      assert.deepEqual(fanin.pastCapBlockers([item({ angle })], { round: 3, cap: 2 }).map((b) => b.reason), ["new_act"], `${angle} past the cap round`);
+    }
+    assert.deepEqual(fanin.pastCapBlockers([item({ angle: "security", resurfaces: "abcd" })], { round: 4, cap: 2 }).map((b) => b.reason), ["resurfaced"]);
+    assert.deepEqual(fanin.pastCapBlockers([item({ angle: "security", severity: "medium" })], { round: 4, cap: 2 }), []);
   });
 
   test("hasSeverityText accepts only a non-blank severity string", () => {

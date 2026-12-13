@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [3793](3793-one-round-ceiling-replaces-the-cap-clear-machinery.md) — 2026-12-12 ([issue 3793](https://github.com/mfittko/dev-loops/issues/3793))
+
 Accepted — 2026-11-25 ([issue 3357](https://github.com/mfittko/dev-loops/issues/3357), with issue 3566 and the soft-cap rows of issue 3105 folded in). Amends ADR 0208, ADR 0251 and ADR 0320. Slice 1 covers `pre_approval_gate` and the shared brakes. Slice 2 (issue 3464) moves the `draft_gate` exit and deletes the cap exit of ADR 0320.
 
 ## Context

@@ -148,20 +148,20 @@ test("past the cap the poster accepts the rerun of a retained body-only round an
     await rm(dir, { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
     await mkdir(path.dirname(ctx), { recursive: true });
-    for (const c of ["1", "2", "3", "4"]) {
+    for (const c of ["1", "2", "3", "4", "5"]) {
       const head = c.repeat(40);
-      await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${c}T00:00:00.000Z`, findings: c === "4" ? [{ severity: "medium", summary: "open act", judgeDisposition: "act", judgeFix: "fix it", file: "a.mjs", line: 1 }] : [] }), "utf8");
+      await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${c}T00:00:00.000Z`, findings: c === "5" ? [{ severity: "medium", summary: "open act", judgeDisposition: "act", judgeFix: "fix it", file: "a.mjs", line: 1 }] : [] }), "utf8");
     }
-    // Round 5 posted at A with one PR-body act item; the automatic retirement moved its ledger to a retained round.
-    await writeFile(path.join(dir, `draft_gate-${A}.round-1.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, verdict: "findings_present", loggedAt: "2026-11-05T00:00:00.000Z", prBodySha256: prBodySha256(DEFAULT_TEST_PR_BODY), findings: [{ ...bodyFinding("medium", 1), remedyKind: "pr_body", judgeFix: "edit the PR body", file: "README.md", line: 1 }] }), "utf8");
+    // Round 6 posted at A (past the ceiling cap 4 plus 2 is round 7) with one PR-body act item; the automatic retirement moved its ledger to a retained round.
+    await writeFile(path.join(dir, `draft_gate-${A}.round-1.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, verdict: "findings_present", loggedAt: "2026-11-06T00:00:00.000Z", prBodySha256: prBodySha256(DEFAULT_TEST_PR_BODY), findings: [{ ...bodyFinding("medium", 1), remedyKind: "pr_body", judgeFix: "edit the PR body", file: "README.md", line: 1 }] }), "utf8");
     // The --pending path: the emitter never moved the superseded ledger, so the findings-log writer retained it and wrote the rerun's live ledger, which the poster must not read as the superseded round.
-    await writeFile(path.join(dir, `draft_gate-${A}.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, verdict: "findings_present", loggedAt: "2026-11-06T00:00:00.000Z", prBodySha256: prBodySha256(EDITED_BODY), findings: [{ ...bodyFinding("medium", 1), remedyKind: "pr_body", judgeFix: "edit the PR body", file: "README.md", line: 1 }] }), "utf8");
+    await writeFile(path.join(dir, `draft_gate-${A}.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, verdict: "findings_present", loggedAt: "2026-11-07T00:00:00.000Z", prBodySha256: prBodySha256(EDITED_BODY), findings: [{ ...bodyFinding("medium", 1), remedyKind: "pr_body", judgeFix: "edit the PR body", file: "README.md", line: 1 }] }), "utf8");
     try {
       const findings = [finding("low", 1), finding("nit", 2)];
       for (const [body, refused] of [[DEFAULT_TEST_PR_BODY, true], [EDITED_BODY, false]]) {
         await writeFile(ctx, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(body) }] }), "utf8");
         const out = await post(tempDir, { findings, verdict: "clean", runChildOptions: { currentHead: A }, root: capOnRoot });
-        if (refused) assert.match(out.error ?? "", /^round_cap_reached: this would be draft_gate round 6 and the cap is 4/);
+        if (refused) assert.match(out.error ?? "", /^round_cap_reached: this would be draft_gate round 7 and the ceiling is 6/);
         else assert.doesNotMatch(out.error ?? "", /^round_cap_reached/, out.error);
       }
     } finally {
