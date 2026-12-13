@@ -6,6 +6,8 @@ Accepted, 2026-11-16 ([issue 2752](https://github.com/mfittko/dev-loops/issues/2
 
 Amends [0156](./0156-carry-gate-verdict-across-base-only-merge.md). Cites [0197](./0197-closure-round-survives-a-base-only-merge.md), as amended by [0225](./0225-delta-input-authenticates-cap-round-log-across-fixer-chain.md), for the base-only cap-round handling this seam sits beside. Records 0156, 0197 and 0225 stay unedited.
 
+Amended by [ADR 3793](./3793-one-round-ceiling-replaces-the-cap-clear-machinery.md): the sentence "A round after the cap round stays refused" lapses; rounds N+1 and N+2 reach the fixer and a round past N+2 is refused.
+
 ## Context
 
 `GATE-EXEC-POST-BEFORE-FIX` makes `emit-fixer-work-order` refuse an act-list order with `verdict_not_posted` until the gate's verdict review is posted at the PR head. On PR 3223 a `draft_gate` verdict was posted at one head. A merge of the base then gave a new head with an unchanged PR patch. The emit refused at the new head, and at the old head because it was no longer the PR head. The five judged act items had no route to a fixer, and the lane spent a third gate round re-reviewing the same patch.

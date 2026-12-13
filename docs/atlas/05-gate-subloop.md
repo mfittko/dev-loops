@@ -232,16 +232,18 @@ stateDiagram-v2
 
 Type: `flowchart`
 
-How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Round cap+1 is the scoped final round of `GATE-EXEC-CAP-BRAKES`, and its clean verdict is the only draft exit after the cap round. A later round goes to the operator. Below the cap, act items go to the fixer and the next full round runs. At the cap, only a named human decision blocks (`pastCapBlockers`); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. Derived from `packages/core/src/loop/review-round-cap.mjs`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mjs`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/fixer-disposition.mjs`, and `countCompletedRounds` in `scripts/github/write-gate-context.mjs`.
+How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Rounds cap+1 and cap+2 are the scoped rounds of `GATE-EXEC-CAP-BRAKES`: their act list goes to the fixer with no operator question, and a clean scoped verdict is the draft exit. A round past cap+2 goes to the operator, and a direct operator focus file that decides each open act fingerprint allows exactly one more scoped round once; the round after it is refused again and the operator raises `maxReviewRounds` or retires the PR route. Below the cap, act items go to the fixer and the next full round runs. From the cap round on, only a named human decision blocks (`pastCapBlockers`), and past the cap round a `high` from `threat-model` or a security angle is one of them (the security floor); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. The operator accepts growth once per PR: with the operator's approval the forecast line of the linked issue is raised to the accepted `wholeLogicLoc`, and the brake stops again only above twice that value. Derived from `packages/core/src/loop/review-round-cap.mjs`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mjs`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/fixer-disposition.mjs`, and `countCompletedRounds` in `scripts/github/write-gate-context.mjs`.
 
 ```mermaid
 flowchart TD
   N["Round n posted<br/>(n = closed rounds + 1)"] --> RF{"n greater than cap?"}
-  RF -->|"yes, n = cap+1"| SCP["Scoped final round"]
-  RF -->|"yes, later round"| HUM
+  RF -->|"yes, n = cap+1 or cap+2"| SCP["Scoped round"]
+  RF -->|"yes, n past cap+2"| HUM
   SCP --> SCL{"Posted clean?"}
   SCL -->|yes| RDY
-  SCL -->|no| HUM
+  SCL -->|no| SBK{"Security high<br/>(pastCapBlockers)?"}
+  SBK -->|yes| HUM
+  SBK -->|no| FIX
   RF -->|no| CLN{"Posted clean?"}
   CLN -->|yes| PASS["Stop early: gate passes"]
   CLN -->|no| CAP{"n equals cap?"}
@@ -263,14 +265,14 @@ flowchart TD
 
 Type: `flowchart`
 
-How `pastCapBlockers` classifies one ledger finding at or after the draft-gate cap round. Only a named human decision blocks, and each blocker carries the kind `round_cap_reached` with the reason `new_act`, `resurfaced` or `severity_disagreement`. A `high` act item with a non-blank `judgeFix` goes to the fixer at the cap round and blocks only after it. Medium, low, nit and question act items never block. Derived from `pastCapBlockers`, `isOpenActItem` and `JUDGE_DISPOSITIONS` in `packages/core/src/loop/gate-fanin.mjs`.
+How `pastCapBlockers` classifies one ledger finding at or after the draft-gate cap round. Only a named human decision blocks, and each blocker carries the kind `round_cap_reached` with the reason `new_act`, `resurfaced` or `severity_disagreement`. A `high` act item blocks only past the cap round and only from `threat-model` or a security angle (the security floor); every other `high` goes to the fixer. Medium, low, nit and question act items never block. Derived from `pastCapBlockers`, `isOpenActItem` and `JUDGE_DISPOSITIONS` in `packages/core/src/loop/gate-fanin.mjs`.
 
 ```mermaid
 flowchart TD
   F["Ledger finding"] --> OA{"Open act item?"}
   OA -->|yes| SV{"Severity text present?"}
   SV -->|no| SD1["Blocker: severity_disagreement"]
-  SV -->|yes| Q{"high without<br/>(cap round and judgeFix)?"}
+  SV -->|yes| Q{"high from a security angle<br/>past the cap round?"}
   Q -->|yes| RS{"resurfaces set?"}
   RS -->|yes| B1["Blocker: resurfaced"]
   RS -->|no| B2["Blocker: new_act"]

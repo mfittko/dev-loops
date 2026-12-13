@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [3793](3793-one-round-ceiling-replaces-the-cap-clear-machinery.md) — 2026-12-12 ([issue 3793](https://github.com/mfittko/dev-loops/issues/3793))
+
 Accepted — 2026-12-02 ([issue 3746](https://github.com/mfittko/dev-loops/issues/3746)). Amends [ADR 0322](0322-cap-brakes-and-the-scoped-final-round.md) as amended by [ADR 0324](0324-draft-cap-two-and-scoped-draft-exit.md), [ADR 0327](0327-delete-the-non-convergence-brake.md), [ADR 0329](0329-direct-focus-file-clears-cap-brake-stops.md) and [ADR 0345](0345-a-question-never-blocks.md).
 
 ## Context

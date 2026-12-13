@@ -11,9 +11,9 @@ import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_ga
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
-// GATE-EXEC-ROUND-CAP + GATE-EXEC-SOFT-CAP: the cap reads only the judged ledger and counts completed rounds. Past the cap
-// only a high act item without judgeFix or a closed finding with a named human decision blocks;
-// medium/low/nit act items and medium defer/reject never block.
+// GATE-EXEC-ROUND-CAP + GATE-EXEC-SOFT-CAP: the cap reads only the judged ledger and counts completed rounds. Past the cap round
+// only a high act item from a security angle or a closed finding with a named human decision blocks;
+// every other act item and medium defer/reject never block.
 
 const HEAD = "abc1234000000000000000000000000000000000";
 const priorHeads = ["1", "2", "3"].map((c) => c.repeat(40));
@@ -190,14 +190,24 @@ test("the structured findings path posts a defer target and a reason holding an 
   }, { prefix: "dev-loops-round-cap-structured-ids-" });
 });
 
-test("past the cap a new high act item without judgeFix composes blocked with round_cap_reached", async () => {
+// Past the cap round (round 5 of cap 4) only a high act item from a security angle blocks.
+const pastCapRound = (tempDir, findings, opts) => seedPrior(repoRoot, [...priorHeads, "4".repeat(40)]).then(async () => post(["--findings-ledger", await writeLedger(tempDir, { findings }), ...(opts?.extraArgs ?? [])]));
+
+test("past the cap a security high act item composes blocked with round_cap_reached, and a non-security high goes to the fixer", async () => {
   await withTempDir(async (tempDir) => {
-    const out = await pastCap(tempDir, [finding("high", "act")]);
-    assert.equal(out.error, undefined);
-    assert.equal(verdictOf(out), "blocked");
-    assert.match(out.body, /round_cap_reached/);
-    const explicit = await pastCap(tempDir, [finding("high", "act")], { extraArgs: ["--verdict", "findings_present"] });
+    for (const angle of ["threat-model", "security", "renderer-security-delta-at-abc1234"]) {
+      const out = await pastCapRound(tempDir, [finding("high", "act", { angle })]);
+      assert.equal(out.error, undefined);
+      assert.equal(verdictOf(out), "blocked", angle);
+      assert.match(out.body, /round_cap_reached/);
+    }
+    const explicit = await pastCapRound(tempDir, [finding("high", "act", { angle: "threat-model" })], { extraArgs: ["--verdict", "findings_present"] });
     assert.match(explicit.error, /--verdict "findings_present"/);
+    for (const angle of ["holistic", "correctness"]) {
+      const out = await pastCapRound(tempDir, [finding("high", "act", { angle })]);
+      assert.equal(verdictOf(out), "findings_present", angle);
+      assert.doesNotMatch(out.body, /round_cap_reached/);
+    }
   }, { prefix: "dev-loops-round-cap-new-" });
 });
 
@@ -286,9 +296,9 @@ test("the count reads the ledger's own gate-findings root, so a relocated --tmp-
   await withTempDir(async (tempDir) => {
     const root = path.join(tempDir, "relocated");
     await seedPrior(repoRoot, []); // the default root holds no prior ledger
-    await seedPrior(root, priorHeads);
+    await seedPrior(root, [...priorHeads, "4".repeat(40)]);
     const dir = path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17");
-    const ledger = await writeLedger(dir, { findings: [finding("high", "act")], name: `draft_gate-${HEAD}.json` });
+    const ledger = await writeLedger(dir, { findings: [finding("high", "act", { angle: "threat-model" })], name: `draft_gate-${HEAD}.json` });
     const out = await post(["--findings-ledger", ledger]);
     assert.equal(verdictOf(out), "blocked");
     assert.match(out.body, /round_cap_reached/);
@@ -305,12 +315,12 @@ test("an inline clean post with a bare-array-written ledger carrying overallVerd
 
 test("the count includes an unreadable in-range ledger and ignores sidecars", async () => {
   await withTempDir(async (tempDir) => {
-    const ledger = await writeLedger(tempDir, { findings: [finding("high", "act")] });
-    const sidecars = priorHeads.slice(0, 2).flatMap((h) => [`draft_gate-${h}.act-list.json`, `draft_gate-${h}.judged-ledger.json`]);
-    await seedPrior(repoRoot, priorHeads.slice(0, 2), { extraNames: sidecars });
-    assert.equal(verdictOf(await post(["--findings-ledger", ledger])), "findings_present", "2 rounds plus sidecars is round 3");
-    await seedPrior(repoRoot, priorHeads.slice(0, 2), { unreadable: [priorHeads[2]] });
-    assert.equal(verdictOf(await post(["--findings-ledger", ledger])), "blocked", "an unreadable in-range ledger is the third prior round");
+    const ledger = await writeLedger(tempDir, { findings: [finding("high", "act", { angle: "threat-model" })] });
+    const sidecars = priorHeads.flatMap((h) => [`draft_gate-${h}.act-list.json`, `draft_gate-${h}.judged-ledger.json`]);
+    await seedPrior(repoRoot, priorHeads, { extraNames: sidecars });
+    assert.equal(verdictOf(await post(["--findings-ledger", ledger])), "findings_present", "3 rounds plus sidecars is the cap round 4, not past it");
+    await seedPrior(repoRoot, priorHeads, { unreadable: ["4".repeat(40)] });
+    assert.equal(verdictOf(await post(["--findings-ledger", ledger])), "blocked", "an unreadable in-range ledger is the fourth prior round, so the security high is past the cap");
   }, { prefix: "dev-loops-round-cap-count-" });
 });
 
@@ -337,7 +347,7 @@ test("a round-5 ledger after four pre-cap rounds does not compose round_cap_reac
 });
 
 // Operator-cleared cap round: the writer reads the focus file through the same operatorClearsCapStop predicate as the router.
-const capPriorHeads = ["1", "2", "3", "4", "5"].map((c) => c.repeat(40));
+const capPriorHeads = ["1", "2", "3", "4", "5", "6"].map((c) => c.repeat(40));
 const capActs = [
   { severity: "medium", summary: "first medium act", judgeDisposition: "act", judgeFix: "fix one", files: ["a.mjs"], line: 1 },
   { severity: "medium", summary: "second medium act", judgeDisposition: "act", judgeFix: "fix two", files: ["b.mjs"], line: 2 },
@@ -396,9 +406,9 @@ for (const [name, decided] of [["no focus file", null], ["a focus file that miss
   });
 }
 
-test("a repeated act set past the scoped final round refuses with the notClearable text, even with a covering focus file", async () => {
+test("the round after the one more scoped round is refused again, even with a covering focus file", async () => {
   await withTempDir(async (tempDir) => {
-    const heads = [...priorHeads, ...extraPriors, "6".repeat(40)];
+    const heads = [...priorHeads, ...extraPriors, "6".repeat(40), "7".repeat(40)];
     await seedPrior(repoRoot, heads, { withAct: true });
     const log = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-17", `draft_gate-${heads[0]}.json`), "utf8"));
     const fingerprints = actFingerprintSet(log);
@@ -410,12 +420,9 @@ test("a repeated act set past the scoped final round refuses with the notClearab
     ]);
     const error = await upsertCheckpointVerdict(options, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: makeRunChild([]) }).catch((e) => e);
     assert.match(error.message, /round_cap_reached/);
-    assert.doesNotMatch(error.message, /operator clears it/);
-    assert.match(error.message, /already had its one re-open/);
-    assert.doesNotMatch(error.recovery, /--operator-focus-file/);
-    assert.match(error.recovery, /no focus file clears it/);
+    assert.match(error.message, /round 8 /);
     for (const fingerprint of fingerprints) assert.ok(error.recovery.includes(fingerprint));
-  }, { prefix: "dev-loops-round-cap-not-clearable-" });
+  }, { prefix: "dev-loops-round-cap-refused-again-" });
 });
 
 const focusArgs = (gate) => ["--repo", "owner/repo", "--pr", "17", "--gate", gate, "--head-sha", HEAD, "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r", "--operator-focus-file", "focus.json"];
@@ -444,33 +451,42 @@ test("at the cap round judge-acted findings with a remedy compose findings_prese
   }, { prefix: "dev-loops-round-cap-closure-cap-" });
 });
 
-test("round cap+1 posts as the draft scoped final round, and a round after it is refused with round_cap_reached (GATE-EXEC-CAP-BRAKES, ADR 0324)", async () => {
+test("rounds cap+1 and cap+2 post as draft scoped rounds that go to the fixer, and a round past them is refused with round_cap_reached and the focus-file recovery (GATE-EXEC-CAP-BRAKES)", async () => {
   await withTempDir(async (tempDir) => {
-    await seedPrior(repoRoot, [...priorHeads, extraPriors[0]]);
-    const scoped = await post(["--findings-ledger", await writeLedger(tempDir, { findings: pr2944Shape() })]);
-    assert.equal(scoped.error, undefined, "the scoped round is not refused");
-    assert.equal(verdictOf(scoped), "blocked", "every finding of the scoped round goes to the operator");
-    await seedPrior(repoRoot, [...priorHeads, ...extraPriors], { withAct: true });
-    const out = await post(["--findings-ledger", await writeLedger(tempDir, { findings: pr2944Shape() })]);
-    assert.match(out.error ?? "", /round_cap_reached.*round 6 .*cap is 4/);
-    assert.equal(out.body, undefined, "nothing is posted");
+    for (const priors of [[...priorHeads, extraPriors[0]], [...priorHeads, ...extraPriors]]) {
+      await seedPrior(repoRoot, priors);
+      const scoped = await post(["--findings-ledger", await writeLedger(tempDir, { findings: pr2944Shape() })]);
+      assert.equal(scoped.error, undefined, "the scoped round is not refused");
+      assert.equal(verdictOf(scoped), "findings_present", "a scoped round with non-security act items goes to the fixer, no operator question");
+      assert.doesNotMatch(scoped.body, /round_cap_reached/);
+    }
+    await seedPrior(repoRoot, [...priorHeads, ...extraPriors, "6".repeat(40)], { withAct: true });
+    const options = parseUpsertCheckpointVerdictCliArgs([
+      "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD, "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r",
+      "--findings-ledger", await writeLedger(tempDir, { findings: pr2944Shape() }),
+    ]);
+    const posted = [];
+    const error = await upsertCheckpointVerdict(options, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: makeRunChild(posted) }).catch((e) => e);
+    assert.match(error.message ?? "", /round_cap_reached.*round 7 .*ceiling is 6/);
+    assert.match(error.recovery, /loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
+    assert.deepEqual(posted, [], "nothing is posted");
   }, { prefix: "dev-loops-round-cap-closure-next-" });
 });
 
-test("an inline clean draft_gate post with only --findings-summary is refused after the scoped round and accepted at the cap round (ADR 0208)", async () => {
-  await seedPrior(repoRoot, [...priorHeads, ...extraPriors], { withAct: true });
+test("an inline clean draft_gate post with only --findings-summary is refused past the ceiling and accepted at the cap round (ADR 0208)", async () => {
+  await seedPrior(repoRoot, [...priorHeads, ...extraPriors, "6".repeat(40)], { withAct: true });
   const refused = await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"]);
-  assert.match(refused.error ?? "", /round_cap_reached.*round 6 .*cap is 4/);
+  assert.match(refused.error ?? "", /round_cap_reached.*round 7 .*ceiling is 6/);
   assert.equal(refused.body, undefined, "nothing is posted");
   await seedPrior(repoRoot, priorHeads);
   assert.equal(verdictOf(await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"])), "clean");
 });
 
-test("at the cap round a high act item without judgeFix blocks, and with judgeFix goes to the fixer", async () => {
+test("at the cap round a high act item goes to the fixer with or without judgeFix, a security high included", async () => {
   await withTempDir(async (tempDir) => {
-    const out = await pastCap(tempDir, [finding("high", "act")]);
-    assert.equal(verdictOf(out), "blocked");
+    assert.equal(verdictOf(await pastCap(tempDir, [finding("high", "act")])), "findings_present");
     assert.equal(verdictOf(await pastCap(tempDir, [finding("high", "act", withFix)])), "findings_present");
+    assert.equal(verdictOf(await pastCap(tempDir, [finding("high", "act", { ...withFix, angle: "threat-model" })])), "findings_present");
   }, { prefix: "dev-loops-round-cap-closure-nofix-" });
 });
 
@@ -525,7 +541,7 @@ const visibleCleanDraft = { id: 98, user: { login: "gate-bot" }, author_associat
 
 // GATE-EXEC-CAP-BRAKES: pre_approval_gate has its own cap (default 2). At the cap round a high without a judgeFix blocks;
 // a high with a judgeFix goes to the fixer. A scoped final round (count cap+1) sends every act item to the operator.
-async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, extraArgs = [], threads = [], liveLog = false } = {}) {
+async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, extraArgs = [], threads = [], liveLog = false, priorAct = false } = {}) {
   const root = path.join(tempDir, "pre-cap-root");
   await mkdir(path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17"), { recursive: true });
   await writeFile(path.join(root, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\ngates:\n  requireFanoutEvidence: false\n", "utf8");
@@ -533,7 +549,7 @@ async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, 
   const { head, priors } = setup ? await setup(root) : { head: HEAD, priors: priorHeads.slice(0, priorHeadCount) };
   for (const [i, prior] of priors.entries()) {
     await writeFile(path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17", `pre_approval_gate-${prior}.json`), JSON.stringify({
-      repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: prior, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: [],
+      repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: prior, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: priorAct ? [{ severity: "medium", summary: "open act", judgeDisposition: "act", judgeFix: "fix it", file: "a.mjs", line: 1 }] : [],
     }), "utf8");
   }
   // A decline-closed item needs this head's live round log, which the thread reply must postdate.
@@ -584,6 +600,19 @@ test("pre_approval_gate cap: a round forced by a base merge is the cap round, so
   }
 });
 
+test("pre_approval_gate refuses a post past the ceiling with round_cap_reached and the focus-file recovery, and still posts the scoped rounds cap+1 and cap+2", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = finding("medium", "act", { judgeFix: "add the guard" });
+    // Cap 2: three closed prior rounds make round 4 (cap+2), still scoped.
+    const scoped = await postPreApprovalRound(tempDir, [act], 3, { priorAct: true });
+    assert.equal(scoped.error, undefined);
+    assert.equal(verdictOf(scoped), "findings_present");
+    // Four closed prior rounds make round 5 (cap+3): refused for the operator.
+    const past = await postPreApprovalRound(tempDir, [act], 0, { priorAct: true, setup: async () => ({ head: HEAD, priors: [...priorHeads, extraPriors[0]] }) });
+    assert.match(past.error ?? "", /round_cap_reached: this would be pre_approval_gate round 5 and the ceiling is 4 \(cap 2/);
+  }, { prefix: "dev-loops-pre-ceiling-" });
+});
+
 test("an operator-deferred act item on a ready PR posts clean on pre_approval_gate with the focus file", async () => {
   await withTempDir(async (tempDir) => {
     const act = finding("medium", "act", { judgeFix: "add the guard" });
@@ -627,13 +656,17 @@ test("pre_approval_gate past the cap: a decline-closed medium act item posts cle
 
 for (const [name, findings, priorCount, expected] of [
   ["round 1 ignores the cap: a high without a judgeFix stays findings_present", [finding("high", "act")], 0, "findings_present"],
-  ["the cap round blocks a high act without a judgeFix", [finding("high", "act")], 1, "blocked"],
+  ["the cap round sends a high act to the fixer, with or without a judgeFix", [finding("high", "act")], 1, "findings_present"],
   ["the cap round composes findings_present for a question act (issue 3723)", [finding("question", "act")], 1, "findings_present"],
   ["the cap round sends a high act with a judgeFix to the fixer", [finding("high", "act", { judgeFix: "add the guard" })], 1, "findings_present"],
+  ["the cap round sends a security high act to the fixer: the floor starts past it", [finding("high", "act", { judgeFix: "add the guard", angle: "threat-model" })], 1, "findings_present"],
   ["the cap round sends a medium act to the fixer", [finding("medium", "act", { judgeFix: "add the guard" })], 1, "findings_present"],
-  ["the scoped final round sends a medium act with a judgeFix to the operator", [finding("medium", "act", { judgeFix: "add the guard" })], 2, "blocked"],
-  ["the scoped final round sends a high act with a judgeFix to the operator", [finding("high", "act", { judgeFix: "add the guard" })], 2, "blocked"],
-  ["a clean scoped final round is the exit: it posts clean", [finding("low", "reject")], 2, "clean"],
+  ["scoped round cap+1 sends a medium act to the fixer", [finding("medium", "act", { judgeFix: "add the guard" })], 2, "findings_present"],
+  ["scoped round cap+1 sends a non-security high act to the fixer", [finding("high", "act", { judgeFix: "add the guard" })], 2, "findings_present"],
+  ["scoped round cap+1 blocks a security high act", [finding("high", "act", { judgeFix: "add the guard", angle: "threat-model" })], 2, "blocked"],
+  ["scoped round cap+2 sends a medium act to the fixer", [finding("medium", "act", { judgeFix: "add the guard" })], 3, "findings_present"],
+  ["scoped round cap+2 blocks a high act from a security angle", [finding("high", "act", { judgeFix: "add the guard", angle: "renderer-security" })], 3, "blocked"],
+  ["a clean scoped round is the exit: it posts clean", [finding("low", "reject")], 2, "clean"],
 ]) {
   test(`pre_approval_gate cap: ${name}`, async () => {
     await withTempDir(async (tempDir) => {

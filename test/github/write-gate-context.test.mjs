@@ -30,9 +30,7 @@ import {
   buildGateReviewsDir,
   buildValidationResultsPath,
   captureDiffFromBase,
-  capFixBudgetFacts,
   closureDeltaFrom,
-  actSetAlreadyHeld,
   refusesPastScopedRound,
   resolveScopedFinalRound,
   collapsePureSubstitutionRuns,
@@ -8864,7 +8862,7 @@ async function seedClosedRounds(repoRoot, pr, heads, gate = "draft_gate") {
   }
 }
 
-test("resolveClosureRound returns the cap round head and the prior act items only at count cap+1 of a draft_gate", async () => {
+test("resolveClosureRound returns the previous round head and the prior act items only at count cap+1 and cap+2 of a draft_gate", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     const opts = { repo: "owner/repo", pr: 41, gate: "draft_gate", headSha };
@@ -8877,7 +8875,10 @@ test("resolveClosureRound returns the cap round head and the prior act items onl
     assert.equal(closure.fromHead, baseSha);
     assert.deepEqual(closure.priorActItems.map((i) => i.title), ["Guard is missing"]);
     await seedClosedRounds(repoRoot, 41, ["1".repeat(40), "2".repeat(40), "3".repeat(40), baseSha, "5".repeat(40)]);
-    assert.equal(await resolveClosureRound(opts, { repoRoot, cap: 4 }), null, "a round counted cap+2 is not a closure round");
+    const second = await resolveClosureRound(opts, { repoRoot, cap: 4 });
+    assert.equal(second?.fromHead, "5".repeat(40), "a round counted cap+2 is a closure round from the previous round head");
+    await seedClosedRounds(repoRoot, 41, ["1".repeat(40), "2".repeat(40), "3".repeat(40), baseSha, "5".repeat(40), "7".repeat(40)]);
+    assert.equal(await resolveClosureRound(opts, { repoRoot, cap: 4 }), null, "a round counted cap+3 is past the ceiling, not a closure round");
     // A blocked closure ledger does not count, so the next head is again counted cap+1 and resolves from the last closed head.
     await seedClosedRounds(repoRoot, 44, ["1".repeat(40), "2".repeat(40), "3".repeat(40), baseSha]);
     const blockedHead = "6".repeat(40);
@@ -8949,7 +8950,7 @@ test("CLI refuses a draft_gate context at count cap+1 with round_cap_reached, al
   }
 });
 
-test("CLI refuses a same-head draft_gate rerun past the scoped final round (cap 2) with round_cap_reached: the live current-head ledger counts", async () => {
+test("CLI: a same-head draft_gate rerun reads the same round decision from the ledgers alone, a scoped round at cap+2 and a refusal past the ceiling (cap 2): the live current-head ledger counts", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   const priorExitCode = process.exitCode;
   const stderrWrite = process.stderr.write.bind(process.stderr);
@@ -8957,16 +8958,25 @@ test("CLI refuses a same-head draft_gate rerun past the scoped final round (cap 
   let out = "";
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
-    await seedClosedRounds(repoRoot, 47, ["1".repeat(40), "2".repeat(40)]);
-    await writeFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-47", `draft_gate-${headSha}.json`), JSON.stringify({
-      repo: "owner/repo", pr: 47, gate: "draft_gate", headSha, verdict: "findings_present", loggedAt: "2026-11-09T00:00:00.000Z",
+    const live = (pr) => writeFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", `pr-${pr}`, `draft_gate-${headSha}.json`), JSON.stringify({
+      repo: "owner/repo", pr, gate: "draft_gate", headSha, verdict: "findings_present", loggedAt: "2026-11-09T00:00:00.000Z",
       findings: [{ severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" }],
     }), "utf8");
     process.stdout.write = (chunk) => { out += String(chunk); return true; };
     process.stderr.write = (chunk) => { out += String(chunk); return true; };
-    await main(["--repo", "owner/repo", "--pr", "47", "--gate", "draft_gate", "--head-sha", headSha, "--angles", '["scope"]', "--base", headSha], { repoRoot, run: stubGhRun });
-    assert.equal(process.exitCode, 1);
-    assert.match(out, /round_cap_reached/);
+    const run = async (pr) => { out = ""; process.exitCode = undefined; await main(["--repo", "owner/repo", "--pr", String(pr), "--gate", "draft_gate", "--head-sha", headSha, "--angles", '["scope"]', "--base", baseSha], { repoRoot, run: stubGhRun }); return { exitCode: process.exitCode, out }; };
+    // 2 closed rounds and the live ledger: the rerun is round cap+2, a scoped round, both times.
+    await seedClosedRounds(repoRoot, 47, ["1".repeat(40), baseSha]);
+    await live(47);
+    for (let i = 0; i < 2; i += 1) { const scoped = await run(47); assert.notEqual(scoped.exitCode, 1, `scoped round, attempt ${i}: ${scoped.out}`); }
+    // 3 closed rounds and the live ledger: the rerun is past the ceiling, refused both times.
+    await seedClosedRounds(repoRoot, 48, ["1".repeat(40), "2".repeat(40), "3".repeat(40)]);
+    await live(48);
+    for (let i = 0; i < 2; i += 1) {
+      const refused = await run(48);
+      assert.equal(refused.exitCode, 1);
+      assert.match(refused.out, /round_cap_reached/);
+    }
   } finally {
     process.stdout.write = stdoutWrite;
     process.stderr.write = stderrWrite;
@@ -10250,7 +10260,7 @@ test("issue 3416: the CLI refusal for a live round at an abbreviated head carrie
 });
 
 // GATE-EXEC-CAP-BRAKES: a pre_approval_gate round after cap round 2 runs only as the scoped final round.
-async function runPreApprovalContext(repoRoot, pr, headSha, base, gate = "pre_approval_gate") {
+async function runPreApprovalContext(repoRoot, pr, headSha, base, gate = "pre_approval_gate", extra = []) {
   const priorExitCode = process.exitCode;
   const stderrWrite = process.stderr.write.bind(process.stderr);
   const stdoutWrite = process.stdout.write.bind(process.stdout);
@@ -10259,7 +10269,7 @@ async function runPreApprovalContext(repoRoot, pr, headSha, base, gate = "pre_ap
   process.stderr.write = (chunk) => { out += String(chunk); return true; };
   process.exitCode = undefined;
   try {
-    await main(["--repo", "owner/repo", "--pr", String(pr), "--gate", gate, "--head-sha", headSha, "--angles", '["scope"]', "--base", base], { repoRoot, run: stubGhRun });
+    await main(["--repo", "owner/repo", "--pr", String(pr), "--gate", gate, "--head-sha", headSha, "--angles", '["scope"]', "--base", base, ...extra], { repoRoot, run: stubGhRun });
     return { out, exitCode: process.exitCode };
   } finally {
     process.stdout.write = stdoutWrite;
@@ -10288,7 +10298,7 @@ test("CLI builds a scoped final pre_approval_gate context at count cap+1: PR-own
   }
 });
 
-test("CLI refuses a scoped final pre_approval_gate context with the policy reason when the fix adds a file, and refuses round cap+2", async () => {
+test("CLI builds the scoped pre_approval_gate rounds cap+1 and cap+2 whatever the fix adds, and refuses round cap+3 with the focus-file recovery", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
@@ -10296,16 +10306,25 @@ test("CLI refuses a scoped final pre_approval_gate context with the policy reaso
     git(repoRoot, ["add", "-A"]);
     git(repoRoot, ["commit", "-q", "-m", "add a file"]);
     const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    const artifactOf = (pr) => path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `pre_approval_gate-${newHead}.json`);
+    // Round cap+1 (2 closed rounds) and round cap+2 (3 closed rounds) are scoped rounds: the added file is no budget stop.
     await seedClosedRounds(repoRoot, 62, ["1".repeat(40), baseSha], "pre_approval_gate");
-    const added = await runPreApprovalContext(repoRoot, 62, newHead, baseSha);
-    assert.equal(added.exitCode, 1);
-    assert.match(added.out, /cap_fix_over_budget/);
-    assert.equal(existsSync(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-62", `pre_approval_gate-${newHead}.json`)), false, "no artifact");
+    const first = await runPreApprovalContext(repoRoot, 62, newHead, baseSha);
+    assert.notEqual(first.exitCode, 1, first.out);
+    assert.equal(JSON.parse(await readFile(artifactOf(62), "utf8")).scope.closureRound.fromHead, baseSha);
     await seedClosedRounds(repoRoot, 63, ["1".repeat(40), baseSha, headSha], "pre_approval_gate");
-    const past = await runPreApprovalContext(repoRoot, 63, newHead, baseSha);
+    const second = await runPreApprovalContext(repoRoot, 63, newHead, baseSha);
+    assert.notEqual(second.exitCode, 1, second.out);
+    assert.equal(JSON.parse(await readFile(artifactOf(63), "utf8")).scope.closureRound.fromHead, headSha, "round cap+2 diffs from the previous round head");
+    // Round cap+3 (4 closed rounds) is past the ceiling: refused with the recovery naming the fingerprints and every focus-file command.
+    await seedClosedRounds(repoRoot, 64, ["1".repeat(40), baseSha, "2".repeat(40), headSha], "pre_approval_gate");
+    const past = await runPreApprovalContext(repoRoot, 64, newHead, baseSha);
     assert.equal(past.exitCode, 1);
     assert.match(past.out, /round_cap_reached/);
     assert.match(past.out, /"recovery":"stop: report_blocked with blockedOn operator_decision \(round_cap_reached\)/);
+    assert.match(past.out, /loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
+    assert.match(past.out, /Open act items: [0-9a-f]+/);
+    assert.equal(existsSync(artifactOf(64)), false, "no artifact");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -10574,7 +10593,7 @@ test("a clean round followed only by a base merge into a PR-changed file writes 
   }
 });
 
-test("a round past the scoped round that follows a clean round runs as a scoped round within the fix budget and refuses over it", async () => {
+test("a PR-own commit after a clean cap+2 round requires a cap change or route retirement", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
@@ -10593,9 +10612,9 @@ test("a round past the scoped round that follows a clean round runs as a scoped 
     git(repoRoot, ["commit", "-q", "-m", "adds a file"]);
     const over = git(repoRoot, ["rev-parse", "HEAD"]).trim();
     await writeFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-73", `pre_approval_gate-${within}.json`), JSON.stringify({ repo: "owner/repo", pr: 73, gate: "pre_approval_gate", headSha: within, verdict: "clean", loggedAt: "2026-11-10T00:00:00.000Z", findings: [] }), "utf8");
-    const refused = await runPreApprovalContext(repoRoot, 73, over, baseSha);
-    assert.equal(refused.exitCode, 1);
-    assert.match(refused.out, /cap_fix_over_budget/);
+    const added = await runPreApprovalContext(repoRoot, 73, over, baseSha);
+    assert.equal(added.exitCode, 1, added.out);
+    assert.match(added.out, /round_cap_reached.*no longer clears.*maxReviewRounds.*PR route.*none recorded/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -10626,7 +10645,7 @@ test("a pre_approval_gate round forced by a pure base merge does not count towar
   }
 });
 
-test("an operator decision naming every act item by fingerprint runs the round past the scoped round as one scoped round, once per act-item set", async () => {
+test("a direct focus file naming every act item by fingerprint allows exactly one more scoped round past the ceiling, an issued fixer plan alone clears nothing, and the round after is refused again", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
@@ -10635,98 +10654,129 @@ test("an operator decision naming every act item by fingerprint runs the round p
     git(repoRoot, ["commit", "-q", "-m", "fix the named item"]);
     const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
     const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
-    await seedClosedRounds(repoRoot, 65, ["1".repeat(40), baseSha, headSha], "pre_approval_gate");
-    const undecided = await runPreApprovalContext(repoRoot, 65, newHead, baseSha);
+    // Four closed rounds: the next round is cap+3, past the ceiling.
+    await seedClosedRounds(repoRoot, 65, ["1".repeat(40), baseSha, "2".repeat(40), headSha], "pre_approval_gate");
+    const run = async (head, ...extra) => {
+      const prior = process.exitCode, write = process.stderr.write.bind(process.stderr), out = process.stdout.write.bind(process.stdout);
+      let text = "";
+      process.exitCode = undefined; process.stderr.write = (c) => { text += String(c); return true; }; process.stdout.write = (c) => { text += String(c); return true; };
+      try {
+        await main(["--repo", "owner/repo", "--pr", "65", "--gate", "pre_approval_gate", "--head-sha", head, "--angles", '["scope"]', "--base", baseSha, ...extra], { repoRoot, run: stubGhRun });
+        return { text, exitCode: process.exitCode };
+      } finally { process.stderr.write = write; process.stdout.write = out; process.exitCode = prior; }
+    };
+    const undecided = await run(newHead);
     assert.equal(undecided.exitCode, 1);
-    assert.match(undecided.out, /round_cap_reached/);
+    assert.match(undecided.text, /round_cap_reached/);
+    // An issued fixer plan that decides the item clears nothing.
     const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-65");
     await mkdir(planDir, { recursive: true });
-    const writePlan = async (workOrder) => writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
-    const focus = { items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] };
-    // A plan bound to another head, another gate or with a stale digest never clears.
-    await writePlan({ gate: "pre_approval_gate", headSha: "9".repeat(40), operatorFocus: focus });
-    assert.equal((await runPreApprovalContext(repoRoot, 65, newHead, baseSha)).exitCode, 1, "plan bound to another head");
-    await writePlan({ gate: "draft_gate", headSha, operatorFocus: focus });
-    assert.equal((await runPreApprovalContext(repoRoot, 65, newHead, baseSha)).exitCode, 1, "plan of another gate");
-    await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder: { gate: "pre_approval_gate", headSha, operatorFocus: focus }, workOrderDigest: "0".repeat(64) }), "utf8");
-    assert.equal((await runPreApprovalContext(repoRoot, 65, newHead, baseSha)).exitCode, 1, "plan with a stale digest");
-    await writePlan({ gate: "pre_approval_gate", headSha, operatorFocus: focus });
-    const cleared = await runPreApprovalContext(repoRoot, 65, newHead, baseSha);
-    assert.notEqual(cleared.exitCode, 1, cleared.out);
-    const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-65", `pre_approval_gate-${newHead}.json`), "utf8"));
-    assert.equal(artifact.scope.closureRound.fromHead, headSha);
-    // The re-opened round found the same set again: a second clear of that set goes to the operator.
+    const workOrder = { gate: "pre_approval_gate", headSha, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] } };
+    await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
+    assert.equal((await run(newHead)).exitCode, 1, "an issued plan alone clears nothing");
+    const focusFile = path.join(repoRoot, "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] }), "utf8");
+    const cleared = await run(newHead, "--operator-focus-file", focusFile);
+    assert.notEqual(cleared.exitCode, 1, cleared.text);
+    assert.equal(JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-65", `pre_approval_gate-${newHead}.json`), "utf8")).scope.closureRound.fromHead, headSha);
+    // The one more round found the same set again: the round after it is refused even with the focus file.
     await writeFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-65", `pre_approval_gate-${newHead}.json`), JSON.stringify({ repo: "owner/repo", pr: 65, gate: "pre_approval_gate", headSha: newHead, verdict: "findings_present", loggedAt: "2026-11-09T00:00:00.000Z", findings: [act] }), "utf8");
     await writeFile(path.join(repoRoot, "src/changed.mjs"), 'import { helper } from "./dep.mjs";\nexport function changed() { return helper() + 4; }\n', "utf8");
     git(repoRoot, ["add", "-A"]);
     git(repoRoot, ["commit", "-q", "-m", "fix again"]);
     const third = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    await writePlan({ gate: "pre_approval_gate", headSha: newHead, operatorFocus: focus });
-    const second = await runPreApprovalContext(repoRoot, 65, third, baseSha);
+    const second = await run(third, "--operator-focus-file", focusFile);
     assert.equal(second.exitCode, 1);
-    assert.match(second.out, /round_cap_reached/);
+    assert.match(second.text, /round_cap_reached/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("refusesPastScopedRound, the draft poster and detector refusal, refuses round cap+2 until an operator decision names every act item, and never refuses cap+1", async () => {
+test("refusesPastScopedRound, the draft poster and detector refusal, never refuses cap+1 or cap+2, refuses cap+3 until a direct focus decision names every act item, and refuses cap+4 always", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
-    await seedClosedRounds(repoRoot, 66, ["1".repeat(40), baseSha, headSha], "draft_gate");
+    await seedClosedRounds(repoRoot, 66, ["1".repeat(40), baseSha, "2".repeat(40), headSha], "draft_gate");
     const options = { repo: "owner/repo", pr: 66, gate: "draft_gate", headSha: "9".repeat(40) };
-    const refuses = (round) => refusesPastScopedRound(options, { repoRoot, prBase: baseSha, cap: 2, round });
-    assert.equal(await refuses(3), false, "round cap+1 is the scoped final round");
-    assert.equal(await refuses(4), true, "round cap+2 without an operator decision");
+    const refuses = (round, opts = options) => refusesPastScopedRound(opts, { repoRoot, cap: 2, round });
+    assert.equal(await refuses(3), false, "round cap+1 is a scoped round");
+    assert.equal(await refuses(4), false, "round cap+2 is a scoped round");
+    assert.equal(await refuses(5), true, "round cap+3 without an operator decision");
+    // An issued fixer plan that decides the act item clears nothing.
     const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-66");
     await mkdir(planDir, { recursive: true });
     const workOrder = { gate: "draft_gate", headSha, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] } };
     await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
-    assert.equal(await refuses(4), false, "an operator decision on the act item clears round cap+2");
-    // The detector's no-clear fact: the latest set repeats a round from the effective cap round on only when a round follows the cap.
-    assert.equal(await actSetAlreadyHeld(options, { repoRoot, prBase: baseSha, cap: 2 }), false);
+    assert.equal(await refuses(5), true, "an issued plan alone clears nothing");
+    const focus = path.join(repoRoot, "focus.json");
+    await writeFile(focus, JSON.stringify({ items: [{ fingerprint: "0".repeat(16), decision: "fix it" }] }), "utf8");
+    assert.equal(await refuses(5, { ...options, operatorFocusFile: focus }), true, "a decision on another fingerprint keeps the stop");
+    await writeFile(focus, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] }), "utf8");
+    assert.equal(await refuses(5, { ...options, operatorFocusFile: focus }), false, "a decision on the act item clears round cap+3");
+    assert.equal(await refuses(6, { ...options, operatorFocusFile: focus }), true, "the round after the one more scoped round is refused again");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("refusesPastScopedRound applies the base-merge-forced union rule: a decision on the forced set alone keeps the round refused, the forced and the effective latest set clear it (GATE-EXEC-CAP-BRAKES)", async () => {
+test("the past-ceiling refusal of resolveScopedFinalRound names the open act fingerprints of the latest closed round and every focus-file command, from the ledgers alone (same-head rerun)", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
-    git(repoRoot, ["checkout", "-q", "-b", "mainline", baseSha]);
-    await writeFile(path.join(repoRoot, "src/other.mjs"), "export const other = 1;\n", "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "main advances"]);
-    const mainSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    git(repoRoot, ["update-ref", "refs/remotes/origin/main", mainSha]);
-    git(repoRoot, ["checkout", "-q", "--detach", headSha]);
-    git(repoRoot, ["merge", "--no-ff", "--no-commit", mainSha]);
-    git(repoRoot, ["commit", "-q", "-m", "merge main"]);
-    const forced = git(repoRoot, ["rev-parse", "HEAD"]).trim();
     const act = (k) => ({ severity: "medium", summary: `defect ${k}`, files: [`src/${k}.mjs`], line: 1, judgeDisposition: "act", judgeTitle: `defect ${k}`, judgeFix: "fix it" });
     const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-67");
     await mkdir(dir, { recursive: true });
-    for (const [i, [head, key]] of [["1".repeat(40), "a"], ["2".repeat(40), "b"], [baseSha, "c"], [headSha, "e"], [forced, "f"]].entries()) {
+    for (const [i, [head, key]] of [["1".repeat(40), "a"], ["2".repeat(40), "b"], [baseSha, "c"], [headSha, "e"]].entries()) {
       await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 67, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: [act(key)] }), "utf8");
     }
-    const options = { repo: "owner/repo", pr: 67, gate: "draft_gate", headSha: "9".repeat(40) };
-    const focus = path.join(repoRoot, "focus.json");
-    const decide = async (...keys) => writeFile(focus, JSON.stringify({ items: keys.map((k) => ({ fingerprint: fingerprintFinding(act(k)), decision: "fix it" })) }), "utf8");
-    // Five closed rounds, the last forced by the base merge: the effective round count is 4, past the scoped round of cap 2.
-    const refused = () => refusesPastScopedRound({ ...options, operatorFocusFile: focus }, { repoRoot, prBase: "main", cap: 2, round: 4 });
-    await decide("f");
-    assert.equal(await refused(), true, "the forced set alone does not clear");
-    await decide("e");
-    assert.equal(await refused(), true, "the effective latest set alone does not clear");
-    await decide("f", "e");
-    assert.equal(await refused(), false, "the union clears");
-    // The refusal names the union an operator must decide, not only the latest closed round's set.
-    await assert.rejects(resolveScopedFinalRound(options,{ repoRoot, prBase: "main", config: {} }), (error) => {
-      assert.match(error.message, /Open act items:/);
-      for (const k of ["e", "f"]) assert.ok(error.message.includes(fingerprintFinding(act(k))), `names the ${k} set`);
+    const options = { repo: "owner/repo", pr: 67, gate: "draft_gate", headSha };
+    const refusal = () => assert.rejects(resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} }), (error) => {
+      assert.match(error.message, /round_cap_reached/);
+      assert.ok(error.message.includes(fingerprintFinding(act("e"))), "names the latest set");
+      assert.ok(!error.message.includes(fingerprintFinding(act("c"))), "names only the latest closed round's set");
+      assert.match(error.recovery, /loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
+      assert.ok(error.recovery.includes(fingerprintFinding(act("e"))));
       return true;
     });
+    options.operatorFocusFile = path.join(repoRoot, "focus.json");
+    const decide = (key) => writeFile(options.operatorFocusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(act(key)), decision: "fix it" }] }));
+    for (const retained of [false, true]) {
+      if (retained) await rename(path.join(dir, `draft_gate-${headSha}.json`), path.join(dir, `draft_gate-${headSha}.round-1.json`));
+      await decide("c");
+      await refusal();
+      await decide("e");
+      const scoped = await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} });
+      assert.equal(scoped.fromHead, baseSha, "the delta starts at the preceding distinct head");
+    }
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("the recovery of a refusal from round cap+4 on leads with the spent focus file and the config exits, and keeps the fingerprints and commands; round cap+3 keeps the focus-file lead", async () => {
+  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
+  try {
+    const act = (k) => ({ severity: "medium", summary: `defect ${k}`, files: [`src/${k}.mjs`], line: 1, judgeDisposition: "act", judgeTitle: `defect ${k}`, judgeFix: "fix it" });
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-69");
+    await mkdir(dir, { recursive: true });
+    const options = { repo: "owner/repo", pr: 69, gate: "draft_gate", headSha: "9".repeat(40) };
+    const seed = async (heads) => {
+      for (const [i, head] of heads.entries()) {
+        await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 69, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: [act(String.fromCharCode(97 + i))] }), "utf8");
+      }
+    };
+    const recoveryOf = async () => (await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} }).catch((error) => error)).recovery;
+    // Four closed rounds: the next round is cap+3, where the focus file still clears.
+    await seed(["1".repeat(40), "2".repeat(40), baseSha, headSha]);
+    const atClear = await recoveryOf();
+    assert.doesNotMatch(atClear, /no longer clears/);
+    assert.match(atClear, /the operator passes --operator-focus-file/);
+    // A fifth closed round: the next round is cap+4, where the focus file clears nothing.
+    await seed(["1".repeat(40), "2".repeat(40), baseSha, headSha, "3".repeat(40)]);
+    const spent = await recoveryOf();
+    assert.match(spent, /^stop: report_blocked with blockedOn operator_decision \(round_cap_reached\); an operator focus file no longer clears this round; the exits are raising `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\) or retiring the PR route; the open act fingerprints/);
+    assert.ok(spent.includes(fingerprintFinding(act("e"))), "still names the latest set");
+    assert.match(spent, /loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -10799,66 +10849,7 @@ test("closureDeltaFrom keeps fromHead and reads a signalled merge-tree as not co
   }
 });
 
-test("capFixBudgetFacts refuses when the added-file git diff exits nonzero, never counting zero added files", async () => {
-  const { repoRoot, baseSha } = await makeBaseDiffRepo();
-  try {
-    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
-    await writeFile(path.join(repoRoot, "src/added.mjs"), "export const added = 1;\n", "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "add a file"]);
-    const headSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    const args = { fromHead: baseSha, headSha, prBase: "main", repoRoot };
-    assert.equal((await capFixBudgetFacts(args)).addedFiles, 1);
-    const failing = async () => ({ code: 128, stdout: "", stderr: "fatal: bad object" });
-    await assert.rejects(capFixBudgetFacts({ ...args, runGit: failing }), /closure_delta_added_files_unmeasured.*exited 128.*fatal: bad object/);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("issue 3746: capFixBudgetFacts counts one added file for an added ADR record plus an added code file", async () => {
-  const { repoRoot, baseSha } = await makeBaseDiffRepo();
-  try {
-    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
-    await mkdir(path.join(repoRoot, "docs/decisions"), { recursive: true });
-    await writeFile(path.join(repoRoot, "docs/decisions/0999-record.md"), "# ADR\n", "utf8");
-    await writeFile(path.join(repoRoot, "src/added.mjs"), "export const added = 1;\n", "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "add an ADR and a file"]);
-    const headSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    assert.equal((await capFixBudgetFacts({ fromHead: baseSha, headSha, prBase: "main", repoRoot })).addedFiles, 1);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-// Issue 3464: the fix budget counts PR-own lines only; what a base merge brought into a PR-touched file is not a fix.
-test("capFixBudgetFacts excludes what a base merge brought into a PR-touched file", async () => {
-  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
-  try {
-    git(repoRoot, ["checkout", "-q", "-b", "mainline", baseSha]);
-    const changed = path.join(repoRoot, "src/changed.mjs");
-    const original = await readFile(changed, "utf8");
-    await writeFile(changed, `${Array.from({ length: 100 }, (_, i) => `export const main${i} = ${i};`).join("\n")}\n${original}`, "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "main advances in the same file"]);
-    const mainSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    git(repoRoot, ["update-ref", "refs/remotes/origin/main", mainSha]);
-    git(repoRoot, ["checkout", "-q", "--detach", headSha]);
-    git(repoRoot, ["merge", "--no-ff", "-q", "-m", "merge main", mainSha]);
-    await writeFile(changed, (await readFile(changed, "utf8")).replace("helper() + 1", "helper() + 2"), "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "small fix"]);
-    const head = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    const facts = await capFixBudgetFacts({ fromHead: headSha, headSha: head, prBase: "main", repoRoot });
-    assert.ok(facts.logicLoc <= 4, `the PR-own fix is one line, not the ${facts.logicLoc} logic LOC the merge brought`);
-    assert.equal(facts.addedFiles, 0);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("a scoped final pre_approval_gate round whose PR-own delta is unproven is refused, never measured as a zero fix budget", async () => {
+test("a scoped pre_approval_gate round whose PR-own delta is unproven is refused", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     await seedClosedRounds(repoRoot, 66, ["1".repeat(40), baseSha], "pre_approval_gate");
@@ -10888,7 +10879,7 @@ test("CLI builds a scoped final draft_gate context at count cap+1 (cap 2): PR-ow
   }
 });
 
-test("CLI refuses a scoped final draft_gate context with the policy reason when the fix adds a file, and refuses round cap+2", async () => {
+test("CLI builds the scoped draft_gate rounds cap+1 and cap+2 whatever the fix adds, and refuses round cap+3 with the focus-file recovery", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
@@ -10896,27 +10887,28 @@ test("CLI refuses a scoped final draft_gate context with the policy reason when 
     git(repoRoot, ["add", "-A"]);
     git(repoRoot, ["commit", "-q", "-m", "add a file"]);
     const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    const artifactOf = (pr) => path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `draft_gate-${newHead}.json`);
     await seedClosedRounds(repoRoot, 72, ["1".repeat(40), baseSha]);
-    const added = await runPreApprovalContext(repoRoot, 72, newHead, baseSha, "draft_gate");
-    assert.equal(added.exitCode, 1);
-    assert.match(added.out, /cap_fix_over_budget/);
-    // AC2 and AC9: the over-budget stop names the open act fingerprints and the operator focus clear, and keeps the smaller-fix exit.
-    const fingerprint = fingerprintFinding({ severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" });
-    assert.match(added.out, new RegExp(`Open act items: ${fingerprint}`));
-    assert.match(added.out, /the operator clears it with an operator focus item whose decision names the act items by fingerprint/);
-    assert.match(added.out, /shrink the fix to at most 60 PR-own logic LOC with no added file other than a docs\/decisions\/\*\.md record/);
-    assert.equal(existsSync(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-72", `draft_gate-${newHead}.json`)), false, "no artifact");
+    const first = await runPreApprovalContext(repoRoot, 72, newHead, baseSha, "draft_gate");
+    assert.notEqual(first.exitCode, 1, first.out);
+    assert.equal(JSON.parse(await readFile(artifactOf(72), "utf8")).scope.closureRound.fromHead, baseSha);
     await seedClosedRounds(repoRoot, 73, ["1".repeat(40), baseSha, headSha]);
-    const past = await runPreApprovalContext(repoRoot, 73, newHead, baseSha, "draft_gate");
+    const second = await runPreApprovalContext(repoRoot, 73, newHead, baseSha, "draft_gate");
+    assert.notEqual(second.exitCode, 1, second.out);
+    assert.equal(JSON.parse(await readFile(artifactOf(73), "utf8")).scope.closureRound.fromHead, headSha, "round cap+2 diffs from the previous round head");
+    await seedClosedRounds(repoRoot, 74, ["1".repeat(40), baseSha, "2".repeat(40), headSha]);
+    const past = await runPreApprovalContext(repoRoot, 74, newHead, baseSha, "draft_gate");
     assert.equal(past.exitCode, 1);
     assert.match(past.out, /round_cap_reached/);
     assert.match(past.out, /"recovery":"stop: report_blocked with blockedOn operator_decision \(round_cap_reached\)/);
+    assert.match(past.out, /Open act items: [0-9a-f]+/);
+    assert.equal(existsSync(artifactOf(74)), false, "no artifact");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("a draft_gate operator decision naming every act item by fingerprint runs round cap+2 as one scoped round, once per act-item set", async () => {
+test("a draft_gate direct focus file naming every act item by fingerprint allows round cap+3 as one scoped round, an issued plan alone clears nothing", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
@@ -10925,188 +10917,19 @@ test("a draft_gate operator decision naming every act item by fingerprint runs r
     git(repoRoot, ["commit", "-q", "-m", "fix the named item"]);
     const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
     const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
-    await seedClosedRounds(repoRoot, 74, ["1".repeat(40), baseSha, headSha]);
-    assert.equal((await runPreApprovalContext(repoRoot, 74, newHead, baseSha, "draft_gate")).exitCode, 1, "undecided stays with the operator");
-    const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-74");
-    await mkdir(planDir, { recursive: true });
-    const writePlan = async (workOrder) => writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
-    const focus = { items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] };
-    await writePlan({ gate: "pre_approval_gate", headSha, operatorFocus: focus });
-    assert.equal((await runPreApprovalContext(repoRoot, 74, newHead, baseSha, "draft_gate")).exitCode, 1, "a plan of another gate never clears");
-    await writePlan({ gate: "draft_gate", headSha, operatorFocus: focus });
-    const cleared = await runPreApprovalContext(repoRoot, 74, newHead, baseSha, "draft_gate");
-    assert.notEqual(cleared.exitCode, 1, cleared.out);
-    const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-74", `draft_gate-${newHead}.json`), "utf8"));
-    assert.equal(artifact.scope.closureRound.fromHead, headSha);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("a draft_gate operator decision naming every act item by fingerprint clears cap_fix_over_budget and builds the scoped round, an undecided or act-free round stays refused (AC2, AC9)", async () => {
-  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
-  try {
-    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
-    await writeFile(path.join(repoRoot, "src/added.mjs"), "export const added = 1;\n", "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "add a file"]);
-    const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
-    await seedClosedRounds(repoRoot, 75, ["1".repeat(40), baseSha]);
+    await seedClosedRounds(repoRoot, 75, ["1".repeat(40), baseSha, "2".repeat(40), headSha]);
     assert.equal((await runPreApprovalContext(repoRoot, 75, newHead, baseSha, "draft_gate")).exitCode, 1, "undecided stays with the operator");
     const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-75");
     await mkdir(planDir, { recursive: true });
-    const workOrder = { gate: "draft_gate", headSha: baseSha, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] } };
-    await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
-    const cleared = await runPreApprovalContext(repoRoot, 75, newHead, baseSha, "draft_gate");
-    assert.notEqual(cleared.exitCode, 1, cleared.out);
-    const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-75", `draft_gate-${newHead}.json`), "utf8"));
-    assert.equal(artifact.scope.closureRound.fromHead, baseSha);
-    // A latest round with no act items has nothing to decide: the smaller fix or a raised budget stay the only exits.
-    await seedClosedRounds(repoRoot, 76, ["1".repeat(40), baseSha]);
-    await writeFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-76", `draft_gate-${baseSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 76, gate: "draft_gate", headSha: baseSha, verdict: "clean", loggedAt: "2026-11-10T00:00:00.000Z", findings: [] }), "utf8");
-    const noActs = await runPreApprovalContext(repoRoot, 76, newHead, baseSha, "draft_gate");
-    assert.equal(noActs.exitCode, 1);
-    assert.match(noActs.out, /cap_fix_over_budget/);
-    assert.match(noActs.out, /shrink the fix to at most 60/);
-    assert.doesNotMatch(noActs.out, /Open act items/);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("issue 3746: an ADR-only fix after a clean round runs the scoped final round with no focus decision, an over-budget code fix stays refused", async () => {
-  const { repoRoot, baseSha } = await makeBaseDiffRepo();
-  try {
-    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
-    await mkdir(path.join(repoRoot, "docs/decisions"), { recursive: true });
-    await writeFile(path.join(repoRoot, "docs/decisions/0999-record.md"), "# ADR\n", "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "add an ADR"]);
-    const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    const capHead = "1".repeat(40);
-    const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
-    await seedClosedRounds(repoRoot, 78, [capHead, baseSha]);
-    const ledgerDir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-78");
-    await writeFile(path.join(ledgerDir, `draft_gate-${capHead}.json`), JSON.stringify({ repo: "owner/repo", pr: 78, gate: "draft_gate", headSha: capHead, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [act] }), "utf8");
-    await writeFile(path.join(ledgerDir, `draft_gate-${baseSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 78, gate: "draft_gate", headSha: baseSha, verdict: "clean", loggedAt: "2026-11-02T00:00:00.000Z", findings: [] }), "utf8");
-    const cleared = await runPreApprovalContext(repoRoot, 78, newHead, baseSha, "draft_gate");
-    assert.equal(cleared.exitCode, 0, cleared.out);
-    const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-78", `draft_gate-${newHead}.json`), "utf8"));
-    assert.equal(artifact.scope.closureRound.fromHead, baseSha);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-  // AC5: a decided over-budget code fix (70 logic LOC, no added file) after the clean round stays refused.
-  const big = await makeBaseDiffRepo();
-  try {
-    git(big.repoRoot, ["update-ref", "refs/remotes/origin/main", big.baseSha]);
-    await writeFile(path.join(big.repoRoot, "src/changed.mjs"), Array.from({ length: 70 }, (_, i) => `export const v${i} = ${i};\n`).join(""), "utf8");
-    git(big.repoRoot, ["add", "-A"]);
-    git(big.repoRoot, ["commit", "-q", "-m", "big fix"]);
-    const bigHead = git(big.repoRoot, ["rev-parse", "HEAD"]).trim();
-    const capHead = "1".repeat(40);
-    await seedClosedRounds(big.repoRoot, 79, [capHead, big.baseSha]);
-    const dir = path.join(big.repoRoot, "tmp", "gate-findings", "owner-repo", "pr-79");
-    const bigAct = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
-    await writeFile(path.join(dir, `draft_gate-${capHead}.json`), JSON.stringify({ repo: "owner/repo", pr: 79, gate: "draft_gate", headSha: capHead, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [bigAct] }), "utf8");
-    // The cap-round decision exists (the issue scenario): a decided over-budget code fix still refuses.
-    const bigPlanDir = path.join(big.repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-79");
-    await mkdir(bigPlanDir, { recursive: true });
-    const bigOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(bigAct), decision: "defer" }] } };
-    await writeFile(path.join(bigPlanDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder: bigOrder, workOrderDigest: workOrderDigest(bigOrder) }), "utf8");
-    await writeFile(path.join(dir, `draft_gate-${big.baseSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 79, gate: "draft_gate", headSha: big.baseSha, verdict: "clean", loggedAt: "2026-11-02T00:00:00.000Z", findings: [] }), "utf8");
-    const refused = await runPreApprovalContext(big.repoRoot, 79, bigHead, big.baseSha, "draft_gate");
-    assert.equal(refused.exitCode, 1, refused.out);
-    assert.match(refused.out, /cap_fix_over_budget/);
-    assert.ok(refused.out.includes(`Open act items: ${fingerprintFinding(bigAct)}`), refused.out);
-    assert.doesNotMatch(refused.out, /the operator clears it with an operator focus item/, "an unclearable fix offers only the shrink exits");
-    assert.match(refused.out, /shrink the fix to at most/);
-  } finally {
-    await rm(big.repoRoot, { recursive: true, force: true });
-  }
-  // A decided cap round, a clean round, then a within-budget added non-ADR file stays refused (the added-path guard).
-  const added = await makeBaseDiffRepo();
-  try {
-    git(added.repoRoot, ["update-ref", "refs/remotes/origin/main", added.baseSha]);
-    await writeFile(path.join(added.repoRoot, "src/new.mjs"), "export const added = 1;\n", "utf8");
-    git(added.repoRoot, ["add", "-A"]);
-    git(added.repoRoot, ["commit", "-q", "-m", "add a code file"]);
-    const addedHead = git(added.repoRoot, ["rev-parse", "HEAD"]).trim();
-    const capHead = "1".repeat(40);
-    await seedClosedRounds(added.repoRoot, 80, [capHead, added.baseSha]);
-    const dir = path.join(added.repoRoot, "tmp", "gate-findings", "owner-repo", "pr-80");
-    const addedAct = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
-    await writeFile(path.join(dir, `draft_gate-${capHead}.json`), JSON.stringify({ repo: "owner/repo", pr: 80, gate: "draft_gate", headSha: capHead, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [addedAct] }), "utf8");
-    await writeFile(path.join(dir, `draft_gate-${added.baseSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 80, gate: "draft_gate", headSha: added.baseSha, verdict: "clean", loggedAt: "2026-11-02T00:00:00.000Z", findings: [] }), "utf8");
-    const addedPlanDir = path.join(added.repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-80");
-    await mkdir(addedPlanDir, { recursive: true });
-    const addedOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(addedAct), decision: "defer" }] } };
-    await writeFile(path.join(addedPlanDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder: addedOrder, workOrderDigest: workOrderDigest(addedOrder) }), "utf8");
-    const refusedAdded = await runPreApprovalContext(added.repoRoot, 80, addedHead, added.baseSha, "draft_gate");
-    assert.equal(refusedAdded.exitCode, 1, refusedAdded.out);
-    assert.match(refusedAdded.out, /cap_fix_over_budget/);
-  } finally {
-    await rm(added.repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("issue 3682: at round cap+2 after a clean scoped round, an ADR-only fix runs the scoped round and a code file still refuses", async () => {
-  const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
-  for (const [pr, relPath, content, adrOnly] of [[81, "docs/decisions/0999-record.md", "# ADR\n", true], [82, "src/new.mjs", "export const added = 1;\n", false]]) {
-    const { repoRoot, baseSha } = await makeBaseDiffRepo();
-    try {
-      git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
-      await mkdir(path.dirname(path.join(repoRoot, relPath)), { recursive: true });
-      await writeFile(path.join(repoRoot, relPath), content, "utf8");
-      git(repoRoot, ["add", "-A"]);
-      git(repoRoot, ["commit", "-q", "-m", "add a file"]);
-      const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-      const capHead = "2".repeat(40);
-      // Round 1, cap round 2 (the decided act item), clean round 3; the new head is round 4 = cap+2.
-      await seedClosedRounds(repoRoot, pr, ["1".repeat(40), capHead, baseSha]);
-      const ledgerDir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", `pr-${pr}`);
-      const ledger = (headSha, verdict, loggedAt, findings) => JSON.stringify({ repo: "owner/repo", pr, gate: "draft_gate", headSha, verdict, loggedAt, findings });
-      await writeFile(path.join(ledgerDir, `draft_gate-${capHead}.json`), ledger(capHead, "findings_present", "2026-11-02T00:00:00.000Z", [act]), "utf8");
-      await writeFile(path.join(ledgerDir, `draft_gate-${baseSha}.json`), ledger(baseSha, "clean", "2026-11-03T00:00:00.000Z", []), "utf8");
-      if (!adrOnly) {
-        const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", `pr-${pr}`);
-        await mkdir(planDir, { recursive: true });
-        const workOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "defer" }] } };
-        await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
-      }
-      const result = await runPreApprovalContext(repoRoot, pr, newHead, baseSha, "draft_gate");
-      if (adrOnly) {
-        assert.equal(result.exitCode, 0, result.out);
-        const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `draft_gate-${newHead}.json`), "utf8"));
-        assert.equal(artifact.scope.closureRound.fromHead, baseSha);
-      } else {
-        assert.equal(result.exitCode, 1, result.out);
-        assert.match(result.out, /cap_fix_over_budget/);
-      }
-    } finally {
-      await rm(repoRoot, { recursive: true, force: true });
-    }
-  }
-});
-
-test("a draft_gate operator decision clears cap_fix_over_budget at round cap+2 as it clears round_cap_reached", async () => {
-  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
-  try {
-    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
-    await writeFile(path.join(repoRoot, "src/added.mjs"), "export const added = 1;\n", "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "add a file"]);
-    const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
-    await seedClosedRounds(repoRoot, 77, ["1".repeat(40), baseSha, headSha]);
-    assert.equal((await runPreApprovalContext(repoRoot, 77, newHead, baseSha, "draft_gate")).exitCode, 1, "undecided stays with the operator");
-    const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-77");
-    await mkdir(planDir, { recursive: true });
     const workOrder = { gate: "draft_gate", headSha, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] } };
     await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
-    const cleared = await runPreApprovalContext(repoRoot, 77, newHead, baseSha, "draft_gate");
+    assert.equal((await runPreApprovalContext(repoRoot, 75, newHead, baseSha, "draft_gate")).exitCode, 1, "an issued plan alone clears nothing");
+    const focusFile = path.join(repoRoot, "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(act), decision: "fix it" }] }), "utf8");
+    const cleared = await runPreApprovalContext(repoRoot, 75, newHead, baseSha, "draft_gate", ["--operator-focus-file", focusFile]);
     assert.notEqual(cleared.exitCode, 1, cleared.out);
+    const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-75", `draft_gate-${newHead}.json`), "utf8"));
+    assert.equal(artifact.scope.closureRound.fromHead, headSha);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -11198,36 +11021,6 @@ test("a merges-only range that merges no new base content counts as a round (#36
   }
 });
 
-test("capFixBudgetFacts reads a conflicted base merge as no fix budget, and a clean base merge keeps the fix measured (#3630 AC2)", async () => {
-  const conflicted = await conflictedBaseMergeRepo({ mainLines: 101 });
-  try {
-    const merged = await conflicted.mergeConflicted(conflicted.headSha, { ownLines: 100 });
-    assert.deepEqual(await capFixBudgetFacts({ fromHead: conflicted.headSha, headSha: merged, prBase: "main", repoRoot: conflicted.repoRoot }), { logicLoc: 0, addedFiles: 0 });
-  } finally {
-    await rm(conflicted.repoRoot, { recursive: true, force: true });
-  }
-  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
-  try {
-    git(repoRoot, ["checkout", "-q", "-b", "mainline", baseSha]);
-    await writeFile(path.join(repoRoot, "src/other.mjs"), "export const other = 1;\n", "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "main advances"]);
-    const mainSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    git(repoRoot, ["update-ref", "refs/remotes/origin/main", mainSha]);
-    git(repoRoot, ["checkout", "-q", "--detach", headSha]);
-    git(repoRoot, ["merge", "--no-ff", "-q", "-m", "merge main", mainSha]);
-    const changedPath = path.join(repoRoot, "src/changed.mjs");
-    await writeFile(changedPath, `${await readFile(changedPath, "utf8")}${Array.from({ length: 70 }, (_, i) => `export const own${i} = ${i};`).join("\n")}\n`, "utf8");
-    git(repoRoot, ["add", "-A"]);
-    git(repoRoot, ["commit", "-q", "-m", "70-line fix"]);
-    const head = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    const facts = await capFixBudgetFacts({ fromHead: headSha, headSha: head, prBase: "main", repoRoot });
-    assert.equal(facts.logicLoc, 70);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
 test("a draft_gate conflicted merge-only head after cap round 2 stays a full round, and a fix plus a conflicted merge is the scoped final round (#3630 AC3)", async () => {
   const { repoRoot, headSha, mergeConflicted, fix } = await conflictedBaseMergeRepo({ mainLines: 101 });
   try {
@@ -11266,7 +11059,7 @@ test("a malformed --operator-focus-file refuses on a draft_gate round and writes
   }
 });
 
-test("--operator-focus-file clears a round_cap_reached stop of a pre_approval_gate round past the scoped round", async () => {
+test("--operator-focus-file clears a round_cap_reached stop of a pre_approval_gate round past the ceiling", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
@@ -11274,7 +11067,7 @@ test("--operator-focus-file clears a round_cap_reached stop of a pre_approval_ga
     git(repoRoot, ["add", "-A"]);
     git(repoRoot, ["commit", "-q", "-m", "small fix"]);
     const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
-    await seedClosedRounds(repoRoot, 64, ["1".repeat(40), baseSha, headSha], "pre_approval_gate");
+    await seedClosedRounds(repoRoot, 64, ["1".repeat(40), baseSha, "2".repeat(40), headSha], "pre_approval_gate");
     const ledger = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-64", `pre_approval_gate-${headSha}.json`), "utf8"));
     const [fingerprint] = capRoundActList(ledger.findings, headSha).map((a) => a.fingerprint);
     const focusFile = path.join(repoRoot, "focus.json");

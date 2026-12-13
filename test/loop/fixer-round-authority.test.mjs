@@ -71,7 +71,8 @@ const args = (o = {}) => ({ gate: "draft_gate", headSha: HEAD, guardFile: "act.j
 const SOFT_CAP_ROUND = (cap, items) => `round_cap_reached (GATE-EXEC-SOFT-CAP): the cap round (cap ${cap}) composes blocked (${items}); the verdict is blocked and no fixer order follows it`;
 const SOFT_CAP_GATE = (gate, cap, items) => `round_cap_reached (GATE-EXEC-SOFT-CAP): the ${gate} cap round (cap ${cap}) composes blocked (${items}); the verdict is blocked and no fixer order follows it`;
 const SCOPED = (gate, cap, items) => `round_cap_reached (GATE-EXEC-SOFT-CAP): the ${gate} scoped ledger past the cap (cap ${cap}) composes blocked (${items}); the verdict is blocked and no fixer order follows it`;
-const BRAKES = (gate, cap, undecided) => `round_cap_reached (GATE-EXEC-CAP-BRAKES): act list act.json belongs to a ${gate} round past the cap (${cap}); every act item goes to the operator. Pass --operator-focus-file with an item holding a decision for each fingerprint: ${undecided}`;
+const BRAKES = (gate, cap, undecided) => `round_cap_reached (GATE-EXEC-CAP-BRAKES): act list act.json belongs to a ${gate} round past the cap (${cap}) whose items go to the operator (a security high, or any item past round ${cap + 2}). Pass --operator-focus-file with an item holding a decision for each fingerprint: ${undecided}`;
+const SECURITY_HIGH = withFp({ ...BASE, angle: "threat-model", severity: "high", summary: "forged approval", judgeFix: "verify the signer" });
 const undecidedOf = (...acts) => acts.map((f) => `${f.fingerprint} ${JSON.stringify(f.summary)}`).join("; ");
 
 // No guard
@@ -182,12 +183,9 @@ test("pre_approval_gate at the cap round reaches the fixer with a medium or ques
   }
 });
 
-test("pre_approval_gate at the cap round refuses a high act item without a judgeFix, with or without an operator focus decision", async () => {
-  for (const operatorFocusRaw of [null, decisions(HIGH_BARE.fingerprint)]) {
-    const error = await catches(decideFixerRoundAuthority(args({ ...PRE, guardParsed: [HIGH_BARE], operatorFocusRaw }), makeIo({ rounds: 2 })));
-    assert.ok(error instanceof WorkOrderRefusal);
-    assert.equal(error.refusal, "round_cap_reached");
-    assert.equal(error.message, SOFT_CAP_GATE("pre_approval_gate", 2, "[high] bare high (new_act)"));
+test("pre_approval_gate at the cap round reaches the fixer with a high act item, with or without a judgeFix, a security high included", async () => {
+  for (const item of [HIGH_BARE, HIGH_FIXED, SECURITY_HIGH]) {
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, guardParsed: [item] }), makeIo({ rounds: 2 })), { capRoundHead: HEAD }, item.summary);
   }
 });
 
@@ -201,8 +199,36 @@ test("pre_approval_gate at the cap round refuses a ledger-only high the judge de
   }
 });
 
-test("pre_approval_gate past the cap round sends every act item to the operator and names each undecided fingerprint", async () => {
-  const io = makeIo({ rounds: 3 });
+test("pre_approval_gate scoped rounds cap+1 and cap+2 reach the fixer with no focus file, except a security high, which needs a decision by fingerprint", async () => {
+  for (const rounds of [3, 4]) {
+    const io = makeIo({ rounds });
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, guardParsed: [MEDIUM, HIGH_BARE, QUESTION] }), io), { capRoundHead: HEAD }, `round ${rounds}`);
+    inOrder(io.ev, [`count ${HEAD} withBase`, `read ${lp(HEAD)}`]);
+    const error = await catches(decideFixerRoundAuthority(args({ ...PRE, guardParsed: [MEDIUM, SECURITY_HIGH] }), makeIo({ rounds })));
+    assert.equal(error.refusal, "round_cap_reached");
+    assert.equal(error.message, BRAKES("pre_approval_gate", 2, undecidedOf(SECURITY_HIGH)));
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, guardParsed: [MEDIUM, SECURITY_HIGH], operatorFocusRaw: decisions(SECURITY_HIGH.fingerprint) }), makeIo({ rounds })), { capRoundHead: HEAD });
+  }
+});
+
+test("a security high behind a non-security representative of its cluster needs a decision past the cap, as the representative alone would not", async () => {
+  // The act list keeps the first member of a cluster (holistic high); its threat-model sibling is read from the ledger at the same clusterId.
+  const representative = withFp({ ...BASE, angle: "holistic", severity: "high", summary: "shared defect", judgeFix: "fix it", clusterId: 3 });
+  const sibling = { ...BASE, angle: "threat-model", severity: "high", summary: "shared defect, security view", judgeFix: "fix it", clusterId: 3 };
+  const unrelated = { ...BASE, angle: "threat-model", severity: "high", summary: "other cluster", judgeFix: "fix it", clusterId: 4 };
+  for (const rounds of [3, 4]) {
+    const ledgers = { [lp(HEAD)]: [representative, sibling] };
+    const error = await catches(decideFixerRoundAuthority(args({ ...PRE, guardParsed: [representative] }), makeIo({ rounds, ledgers })));
+    assert.equal(error.refusal, "round_cap_reached");
+    assert.equal(error.message, BRAKES("pre_approval_gate", 2, undecidedOf(representative)));
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, guardParsed: [representative], operatorFocusRaw: decisions(representative.fingerprint) }), makeIo({ rounds, ledgers })), { capRoundHead: HEAD });
+    // A security high of another cluster leaves the representative with the fixer.
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, guardParsed: [representative] }), makeIo({ rounds, ledgers: { [lp(HEAD)]: [representative, unrelated] } })), { capRoundHead: HEAD });
+  }
+});
+
+test("pre_approval_gate past the ceiling sends every act item to the operator and names each undecided fingerprint", async () => {
+  const io = makeIo({ rounds: 5 });
   const error = await catches(decideFixerRoundAuthority(args({ ...PRE, guardParsed: [MEDIUM, HIGH_BARE] }), io));
   assert.equal(error.refusal, "round_cap_reached");
   assert.equal(error.message, BRAKES("pre_approval_gate", 2, undecidedOf(MEDIUM, HIGH_BARE)));
@@ -211,19 +237,19 @@ test("pre_approval_gate past the cap round sends every act item to the operator 
   inOrder(io.ev, [`count ${HEAD} withBase`, `read ${lp(HEAD)}`]);
 });
 
-test("pre_approval_gate past the cap round passes only when a decision names each act item by fingerprint", async () => {
-  const wrong = await catches(decideFixerRoundAuthority(args({ ...PRE, operatorFocusRaw: decisions("0".repeat(16)) }), makeIo({ rounds: 3 })));
+test("pre_approval_gate past the ceiling passes only when a decision names each act item by fingerprint", async () => {
+  const wrong = await catches(decideFixerRoundAuthority(args({ ...PRE, operatorFocusRaw: decisions("0".repeat(16)) }), makeIo({ rounds: 5 })));
   assert.equal(wrong.refusal, "round_cap_reached");
   assert.match(wrong.message, /GATE-EXEC-CAP-BRAKES/);
-  const noDecision = await catches(decideFixerRoundAuthority(args({ ...PRE, operatorFocusRaw: { items: [{ fingerprint: MEDIUM.fingerprint }] } }), makeIo({ rounds: 3 })));
+  const noDecision = await catches(decideFixerRoundAuthority(args({ ...PRE, operatorFocusRaw: { items: [{ fingerprint: MEDIUM.fingerprint }] } }), makeIo({ rounds: 5 })));
   assert.match(noDecision.message, /GATE-EXEC-CAP-BRAKES/);
-  const partial = await catches(decideFixerRoundAuthority(args({ ...PRE, guardParsed: [MEDIUM, QUESTION], operatorFocusRaw: decisions(MEDIUM.fingerprint) }), makeIo({ rounds: 3 })));
+  const partial = await catches(decideFixerRoundAuthority(args({ ...PRE, guardParsed: [MEDIUM, QUESTION], operatorFocusRaw: decisions(MEDIUM.fingerprint) }), makeIo({ rounds: 5 })));
   assert.equal(partial.message, BRAKES("pre_approval_gate", 2, undecidedOf(QUESTION)));
-  const roundOnly = await catches(decideFixerRoundAuthority(args({ ...PRE, operatorFocusRaw: { round: "note" } }), makeIo({ rounds: 3 })));
+  const roundOnly = await catches(decideFixerRoundAuthority(args({ ...PRE, operatorFocusRaw: { round: "note" } }), makeIo({ rounds: 5 })));
   assert.match(roundOnly.message, /GATE-EXEC-CAP-BRAKES/);
-  assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, guardParsed: [MEDIUM, QUESTION], operatorFocusRaw: decisions(MEDIUM.fingerprint, QUESTION.fingerprint) }), makeIo({ rounds: 3 })), { capRoundHead: HEAD });
+  assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, guardParsed: [MEDIUM, QUESTION], operatorFocusRaw: decisions(MEDIUM.fingerprint, QUESTION.fingerprint) }), makeIo({ rounds: 5 })), { capRoundHead: HEAD });
   // A defer or reject: decision is a decision too.
-  assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, operatorFocusRaw: { items: [{ fingerprint: MEDIUM.fingerprint, decision: "defer" }] } }), makeIo({ rounds: 3 })), { capRoundHead: HEAD });
+  assert.deepEqual(await decideFixerRoundAuthority(args({ ...PRE, operatorFocusRaw: { items: [{ fingerprint: MEDIUM.fingerprint, decision: "defer" }] } }), makeIo({ rounds: 5 })), { capRoundHead: HEAD });
 });
 
 test("pre_approval_gate past the cap round refuses a ledger-only blocker that no focus decision clears, and ignores a ledger act item", async () => {
@@ -243,14 +269,17 @@ test("pre_approval_gate at or past the cap with a lowered base-adjusted count fo
 
 const DRAFT_ROUND = (round, over = {}) => ({ round, resolve: () => ({ lowFixCapped: false, round, cap: 2 }), ...over });
 
-test("draft_gate past the cap round reads the scoped ledger in the first block and needs a decision per act item", async () => {
-  const io = makeIo({ rounds: 3, ...DRAFT_ROUND(3) });
+test("draft_gate scoped rounds reach the fixer with no focus file, and a round past the ceiling reads the scoped ledger in the first block and needs a decision per act item", async () => {
+  for (const round of [3, 4]) {
+    assert.deepEqual(await decideFixerRoundAuthority(args(), makeIo({ rounds: round, ...DRAFT_ROUND(round) })), { capRoundHead: HEAD }, `round ${round}`);
+  }
+  const io = makeIo({ rounds: 5, ...DRAFT_ROUND(5) });
   const error = await catches(decideFixerRoundAuthority(args(), io));
   assert.equal(error.message, BRAKES("draft_gate", 2, undecidedOf(MEDIUM)));
   inOrder(io.ev, [`count ${HEAD} withBase`, `read ${lp(HEAD)}`]);
-  const wrong = await catches(decideFixerRoundAuthority(args({ operatorFocusRaw: decisions("0".repeat(16)) }), makeIo({ rounds: 3, ...DRAFT_ROUND(3) })));
+  const wrong = await catches(decideFixerRoundAuthority(args({ operatorFocusRaw: decisions("0".repeat(16)) }), makeIo({ rounds: 5, ...DRAFT_ROUND(5) })));
   assert.equal(wrong.message, error.message, "a decision on another fingerprint keeps the cap refusal");
-  const decided = makeIo({ rounds: 3, ...DRAFT_ROUND(3) });
+  const decided = makeIo({ rounds: 5, ...DRAFT_ROUND(5) });
   assert.deepEqual(await decideFixerRoundAuthority(args({ operatorFocusRaw: decisions(MEDIUM.fingerprint) }), decided), { capRoundHead: HEAD });
 });
 
@@ -286,10 +315,8 @@ test("a cap-round act item of any severity text except an unjudged high without 
   }
 });
 
-test("draft_gate at the cap round refuses a high act item without a judgeFix and a failOpen finding the judge rejected", async () => {
-  const bare = await catches(decideFixerRoundAuthority(args({ guardParsed: [HIGH_BARE] }), makeIo({ rounds: 2, ...CAP_ROUND })));
-  assert.equal(bare.refusal, "round_cap_reached");
-  assert.equal(bare.message, SOFT_CAP_ROUND(2, "[high] bare high (new_act)"));
+test("draft_gate at the cap round sends a high act item without a judgeFix to the fixer, and refuses a failOpen finding the judge rejected", async () => {
+  assert.deepEqual(await decideFixerRoundAuthority(args({ guardParsed: [HIGH_BARE] }), makeIo({ rounds: 2, ...CAP_ROUND })), { capRoundHead: HEAD });
   const failOpen = { severity: "low", angle: "x", summary: "fail open", judgeDisposition: "reject", judgeReason: "n/a", failOpen: true };
   const open = await catches(decideFixerRoundAuthority(args(), makeIo({ rounds: 2, ...CAP_ROUND, ledgers: { [lp(HEAD)]: [{ ...MEDIUM }, failOpen] } })));
   assert.equal(open.message, SOFT_CAP_ROUND(2, "[low] fail open (severity_disagreement)"));
@@ -330,9 +357,8 @@ test("a missing cap-round ledger skips the check only for the round being posted
   assert.deepEqual(await decideFixerRoundAuthority(args({ guardParsed: [HIGH_FIXED] }), posted), { capRoundHead: HEAD });
   assert.ok(posted.ev.includes(`missing ${HEAD}`));
   assert.ok(!posted.ev.some((e) => e.startsWith("read")), "a missing ledger is never read");
-  // The unposted round's own high act item still blocks: only the missing ledger is skipped.
-  const bare = await catches(decideFixerRoundAuthority(args({ guardParsed: [HIGH_BARE] }), makeIo({ files: [], rounds: 2, ...CAP_ROUND })));
-  assert.equal(bare.message, SOFT_CAP_ROUND(2, "[high] bare high (new_act)"));
+  // The unposted round's own high act item reaches the fixer: a high without a judgeFix is no blocker.
+  assert.deepEqual(await decideFixerRoundAuthority(args({ guardParsed: [HIGH_BARE] }), makeIo({ files: [], rounds: 2, ...CAP_ROUND })), { capRoundHead: HEAD });
   for (const suffix of ["", " or a prior ledger is unreadable", " or the blocked-verdict probe failed", " under an explicit --tmp-root that differs from the main-anchored root, which the cap-round decision reads"]) {
     const error = await catches(decideFixerRoundAuthority(args(), makeIo({ files: [], rounds: 2, ...CAP_ROUND, missing: suffix })));
     assert.ok(error instanceof WorkOrderRefusal);
@@ -508,8 +534,8 @@ test("a head with a ledger skips the raw-count adjustment: its round is the reso
 
 // The past-cap round at an origin head under an accepted seam (no ADR 0197 rewrite)
 
-test("an origin head past the cap round under an accepted carry seam stays refused without a decision", async () => {
-  const io = makeIo({ files: [], carry: ORIGIN, rounds: 3, cap: 2, resolve: () => ({ lowFixCapped: false, round: 3, cap: 2 }) });
+test("an origin head past the ceiling under an accepted carry seam stays refused without a decision", async () => {
+  const io = makeIo({ files: [], carry: ORIGIN, rounds: 5, cap: 2, resolve: () => ({ lowFixCapped: false, round: 5, cap: 2 }) });
   const error = await catches(decideFixerRoundAuthority(args(), io));
   assert.equal(error.refusal, "round_cap_reached");
   assert.match(error.message, /GATE-EXEC-CAP-BRAKES/);

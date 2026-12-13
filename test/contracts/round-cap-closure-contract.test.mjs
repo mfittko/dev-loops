@@ -10,7 +10,7 @@ const read = (rel) => readFile(new URL(`../../${rel}`, import.meta.url), "utf8")
 test("GATE-EXEC-ROUND-CAP states the cap-round fix and defers the round after the cap to GATE-EXEC-CAP-BRAKES", async () => {
   const contract = await read("skills/docs/gate-review-sub-loop-contract.md");
   const rule = contract.split("<!-- rule: GATE-EXEC-ROUND-CAP -->")[1].split("\n")[1];
-  for (const text of ["composes `findings_present`", "Rounds 1 to N run, including the cap round N", "The round after the cap round is decided by `GATE-EXEC-CAP-BRAKES` (ADR 0324)", "A draft PR goes ready only on clean current-head `draft_gate` evidence (ADR 0324)", "CI, size, ADR tripwire and spec conditions stay fail-closed", "post-cap `blocked` draft verdict", "no marker, cap raise or supersede", "`scope.capRoundResidue`", "ADR 0208", "`GATE-EXEC-SOFT-CAP` states the cap-round blocker set (ADR 0251)", "an act list holding a `low` and a mixed list follow `GATE-EXEC-SOFT-CAP`, and an all-`nit` list follows `GATE-EXEC-LOW-ROUND-FLOOR`", "A judge's own `low` defer or reject at the draft cap round is cap-closed under this rule"]) {
+  for (const text of ["composes `findings_present`", "Rounds 1 to N run, including the cap round N", "The two rounds after the cap round are scoped rounds and a later round is refused, all decided by `GATE-EXEC-CAP-BRAKES` (ADR 3793)", "A draft PR goes ready only on clean current-head `draft_gate` evidence (ADR 0324)", "CI, size, ADR tripwire and spec conditions stay fail-closed", "post-cap `blocked` draft verdict", "no marker, cap raise or supersede", "`scope.capRoundResidue`", "ADR 0208", "`GATE-EXEC-SOFT-CAP` states the cap-round blocker set (ADR 0251)", "an act list holding a `low` and a mixed list follow `GATE-EXEC-SOFT-CAP`, and an all-`nit` list follows `GATE-EXEC-LOW-ROUND-FLOOR`", "A judge's own `low` defer or reject at the draft cap round is cap-closed under this rule"]) {
     assert.ok(rule.includes(text), text);
   }
   assert.doesNotMatch(rule, /\b(should|may|usually)\b/i);
@@ -25,9 +25,9 @@ test("GATE-EXEC-FIXER-CYCLE-BOUND names the draft_gate round cap and no closure 
   assert.ok(!/closure/i.test(line));
 });
 
-test("the judge brief names the round after cap round N on draft_gate and pre_approval_gate as the scoped final round", async () => {
+test("the judge brief names rounds N+1 and N+2 on draft_gate and pre_approval_gate as scoped rounds", async () => {
   const judge = await read("agents/templates/judge.md");
-  assert.match(judge, /A round after cap round N on `draft_gate` and on `pre_approval_gate` is the scoped final round \(work order `closureRound: true`, `GATE-EXEC-CAP-BRAKES`, ADR 0324\)/);
+  assert.match(judge, /Rounds N\+1 and N\+2 after cap round N on `draft_gate` and on `pre_approval_gate` are scoped rounds \(work order `closureRound: true`, `GATE-EXEC-CAP-BRAKES`, ADR 3793\)/);
   assert.doesNotMatch(judge, /superseded by ADR 0208/);
   assert.doesNotMatch(judge, /In a closure round/);
 });
@@ -38,7 +38,10 @@ test("the draft cap exit rule is deleted and GATE-EXEC-CAP-BRAKES names the draf
   const gateText = (await Promise.all(GATE_DOCS.map((name) => read(`skills/docs/${name}`)))).join("\n");
   assert.ok(!gateText.includes(["GATE-EXEC-ROUND-CAP", "EXIT"].join("-")), "the cap exit rule and every reference are gone");
   const brakes = contract.split("<!-- rule: GATE-EXEC-CAP-BRAKES -->")[1].split("\n")[1];
-  for (const text of ["(default 2, `0` disables the cap)", "(2) Growth:"]) assert.ok(brakes.includes(text), text);
+  for (const text of ["(N, default 2, `0` disables the ceiling)", "(2) Growth:"]) assert.ok(brakes.includes(text), text);
+  // ADR 3793: the ceiling, the security floor and the growth exit are stated, and the deleted machinery is named only as deleted.
+  for (const text of ["Rounds N+1 and N+2 are scoped rounds", "Security floor:", "raises the ceiling by one round", "raises the `- forecast:` line under `## Size forecast`"]) assert.ok(brakes.includes(text), text);
+  for (const gone of ["once-per-set rule above", "scoped: true", "fix budget: the logic LOC"]) assert.ok(!brakes.includes(gone), gone);
   // AC4: the rule carries no ADR 0324 sentence; GATE-EXEC-ROUND-CAP states the draft exit and the enforcementNote carries the growth-read detail.
   assert.ok(!brakes.includes("ADR 0324"), "GATE-EXEC-CAP-BRAKES carries no ADR 0324 sentence");
   assert.ok(contract.includes("A draft PR goes ready only on clean current-head `draft_gate` evidence (ADR 0324)."), "GATE-EXEC-ROUND-CAP states the draft exit");
