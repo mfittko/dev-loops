@@ -818,7 +818,7 @@ function ghBodyWriterRegex(subcmd) {
 const GH_BODY_WRITER_LITERAL = new RegExp(`\\bgh\\s+${GH_GLOBAL_REPO_FLAGS}pr\\s+edit(?=[\\s"'\`]|$)`, "i");
 
 /** Runners can interpret arguments or stdin as shell text. `env -S` also splits a quoted argument into a command. */
-const BODY_WRITE_RUNNER_RE = /(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?(?:(?:ba|z|da|k)?sh|eval|xargs|source)(?=$|[\s;&|()<>`])|(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?env\s+[^;&|\n]*?(?:-[A-Za-z]*S|--split-string)/;
+const BODY_WRITE_RUNNER_RE = /(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?(?:(?:ba|z|da|k|fi|t?c|a|mk|ya)?sh|eval|xargs|source)(?=$|[\s;&|()<>`])|(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?env\s+[^;&|\n]*?(?:-[A-Za-z]*S|--split-string)/;
 
 function hasBodyWriteRunner(view) {
   return BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, "")) ||
@@ -829,11 +829,14 @@ function hasBodyWriteRunner(view) {
 export function rawBodyWriteCommandView(command) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) return command;
+  const words = allWords(tok.segments);
   const view = stripQuotedLiterals(command, true, false, (body, start) => {
+    const owner = words.findLast(({ w }) => w.start <= start && start < w.end);
+    if (owner && TEXT_CONSUMER_RE.test(receiverOf(owner.words))) return false;
     const prefix = command.slice(0, start);
     if (/(?:^|\s)(?:--title|-t)(?:=|\s+)$/.test(prefix) &&
       tok.segments.some((s) => s.start <= start && start < s.end && segmentHead(s) === "dev-loops-run")) return false;
-    return !/\s/.test(body) || /^(?:--(?:body(?:-file)?|(?:raw-)?field|split-string)=|-[bFf]|-[A-Za-z]*S)/.test(body) ||
+    return !/\s/.test(body) || /^(?:--(?:body(?:-file)?|(?:raw-)?field|input|split-string)=|-[bFf]|-[A-Za-z]*S)/.test(body) ||
       (/^(?:body|query)=/.test(body) && tok.segments.some(({ words }) => words.some((w, i) =>
         w.start === start && /^(?:-[Ff]|--(?:raw-)?field)$/.test(words[i - 1]?.value) ||
         w.start < start && start < w.end && /^(?:-[Ff]|--(?:raw-)?field=)/.test(w.value)))) ||
@@ -854,8 +857,9 @@ export function rawBodyWriteSegments(command) {
 export function rawBodyWriteApiTargetsProtectedPath(command) {
   const { segments, incomplete, ticks } = tokenizeShellCommand(command);
   if (incomplete || ticks.length || segments.length !== 1 || segments[0].heredocs.length ||
-    segments[0].words.some((w) => w.op || w.subs.length)) return true;
-  const [exe, verb, ...args] = segments[0].words.map((word) => word.value);
+    segments[0].words.some((w) => w.subs.length || (w.op && !w.target))) return true;
+  // The tokenizer folds each file redirect and its target into one operator word.
+  const [exe, verb, ...args] = segments[0].words.filter((w) => !w.op).map((word) => word.value);
   if (exe?.split("/").at(-1)?.toLowerCase() !== "gh" || verb?.toLowerCase() !== "api") return true;
   const endpoint = ghApiEndpoint(args, true)?.replace(/\?[a-z\d_.~%=&-]*$/i, "");
   if (!endpoint || !/^(?:https?:\/\/[a-z\d.-]+\/)?\/?[a-z\d_.-]+(?:\/[a-z\d_.-]+)*\/?$/i.test(endpoint)) return true;
@@ -1030,11 +1034,18 @@ const EXEC_FLAG_RE = /^(?:-[a-z]*c[a-z]*|--command)$/i;
 const ENV_ASSIGNMENT_WORD_RE = /^[A-Za-z_]\w*=/;
 /** Programs that only read their text (`-c` counts or selects bytes, a here-string is stdin data, an operand is a file name). */
 const TEXT_CONSUMER_RE = /^(?:echo|printf|grep|rg|wc|cat|tee|head|tail|cut|sort|uniq|tr|od|jq|read)$/;
-/** Basename of the program that receives a segment's input and arguments: the first word after env assignments and `env`/`command`/`exec` launchers with their flags. ponytail: `env -u NAME sh` reads NAME as the head. */
+/** Basename of the program that receives a segment's input and arguments after assignments and launchers. */
 function receiverOf(words) {
   const w = words.filter((x) => !x.op && !ENV_ASSIGNMENT_WORD_RE.test(x.raw));
   let i = 0;
-  while (/^(?:env|command|exec)$/.test(w[i]?.value.split("/").pop() ?? "")) for (i++; w[i]?.value.startsWith("-"); i++);
+  while (/^(?:env|command|exec)$/.test(w[i]?.value.split("/").pop() ?? "")) {
+    const launcher = w[i++].value.split("/").pop();
+    while (w[i]?.value.startsWith("-")) {
+      const flag = w[i++].value;
+      if (flag === "--") break;
+      if (LAUNCHER_VALUE_FLAG_RE[launcher]?.test(flag) || (launcher === "exec" && flag === "-a")) i++;
+    }
+  }
   return w[i]?.value.split("/").pop() ?? "";
 }
 /** Index of the first payload word of a segment: every word after `eval` or a `-c`-containing short-flag cluster (origin/main's coarse rule) is executable text. Also every argument of `watch`/`trap`, and the value of `git -x`/`--exec`. A TEXT_CONSUMER_RE head has no payload (`-c` counts bytes, `eval` is an argument). */

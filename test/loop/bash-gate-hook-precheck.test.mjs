@@ -138,6 +138,13 @@ for (const command of [
   "echo gh pr edit 5 --body x | sh",
   "echo gh pr edit 5 --body x",
   "echo 'gh pr edit 5 --body x' | sh",
+  "echo 'gh pr edit 5 --body x' | fish",
+  "echo 'gh pr edit 5 --body x' | tcsh",
+  "echo 'gh pr edit 5 --body x' | env -u NAME 'sh'",
+  "echo 'gh pr edit 5 --body x' | /bin/csh",
+  "gh pr edit 5 '--body=example text'",
+  "gh api -X PUT repos/o/r/pulls/5/reviews/9 '--input=my file.json'",
+  "gh api -X PATCH repos/o/r/pulls/5 --input r.json > response.json",
   "echo x | xargs gh pr edit 5 --body-file b.md",
   "bash -c 'gh pr edit 5 --body x'",
   'eval "gh api repos/o/r/pulls/5 -f body=x"',
@@ -197,6 +204,19 @@ for (const command of [
   });
 }
 
+test("redirects cannot hide protected or unresolved API endpoints", async () => {
+  await withManagedRepo(async (root) => {
+    for (const command of [
+      "gh api -X PATCH $EP --input r.json > response.json",
+      "gh api -X PATCH > response.json repos/o/r/pulls/5 --input r.json",
+    ]) {
+      const { decision, reason } = bash(root, command);
+      assert.equal(decision, "deny", command);
+      assert.match(reason, /ADR-TRIPWIRE-STANDING-WAIVER/);
+    }
+  });
+});
+
 test("an unterminated heredoc containing a body write fails closed", async () => {
   await withManagedRepo(async (root) => {
     denyForEveryActor(root, "cat > tmp/x.mjs <<'EOF'\ngh pr edit 5 --body x", /OPS-NO-INLINE-INTERPRETER/);
@@ -218,6 +238,13 @@ test("non-body writes and reads remain allowed", async () => {
       "sed -i '' 's#a#gh pr edit 5 --body-file b.md#' tmp/x.md",
       "printf '%s' 'cd . && timeout 30 gh pr edit 5 --body x'",
       "gh api -X PUT repos/o/r/rulesets/1 --input r.json",
+      "printf '%s' 'xargs' 'gh pr edit 5 --body x'",
+      "env printf '%s' 'xargs' 'gh pr edit 5 --body x'",
+      "gh api -X PUT > response.json repos/o/r/rulesets/1 --input r.json",
+      "printf '%s' '--body=example gh pr edit 5 --body x'",
+      "echo 'gh pr edit 5 --body x' | cat",
+      "gh api -X PUT repos/o/r/rulesets/1 '--input=my file.json'",
+      "gh api -X PUT repos/o/r/rulesets/1 --input r.json > response.json",
       "pwd && gh api -X PUT repos/o/r/rulesets/1 --input r.json",
       "printf '{}' | gh api -X PUT repos/o/r/rulesets/1 --input -",
       "gh api repos/o/r/pulls/5 && gh api repos/o/r/rulesets/1 --input r.json",

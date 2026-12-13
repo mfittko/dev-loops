@@ -1162,6 +1162,11 @@ test("the PR body rule allows quoted literals and closed data heredocs", () => {
     "sed -i '' 's#a#gh pr edit 5 --body-file b.md#' tmp/x.md",
     "dev-loops-run cli/index.mjs pr create --title 'explain gh pr edit --body'",
     "gh api -X PUT repos/mfittko/dev-loops/rulesets/1 --input r.json",
+    "printf '%s' 'xargs' 'gh pr edit 5 --body x'",
+    "printf '%s' '--body=example gh pr edit 5 --body x'",
+    "echo 'gh pr edit 5 --body x' | cat",
+    "gh api -X PUT repos/mfittko/dev-loops/rulesets/1 '--input=my file.json'",
+    "gh api -X PUT repos/mfittko/dev-loops/rulesets/1 --input r.json > response.json",
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
   }
@@ -1172,6 +1177,10 @@ test("the PR body rule denies executable and unclassifiable shell text", () => {
     "gh pr edit 5 --body-file b.md",
     "echo x | xargs gh pr edit 5 --body-file b.md",
     "echo 'gh pr edit 5 --body x' | sh",
+    "echo 'gh pr edit 5 --body x' | fish",
+    "echo 'gh pr edit 5 --body x' | tcsh",
+    "echo 'gh pr edit 5 --body x' | env -u NAME 'sh'",
+    "gh pr edit 5 '--body=example text'",
     "bash -c 'gh pr edit 5 --body x'",
     'eval "gh api repos/mfittko/dev-loops/pulls/5 -f body=x"',
     'gh api --header="X-Note: some text" repos/mfittko/dev-loops/pulls/5 --input f.json',
