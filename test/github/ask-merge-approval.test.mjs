@@ -15,7 +15,8 @@ import {
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
+import { projectMergeApproval, evaluateMergePreconditions, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
+import { countUnresolvedHumanChangesRequested, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
 
 // Paths resolve from this file, so the test runs from any working directory.
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -731,6 +732,125 @@ test("the standing-authorization refusal names the approval question next to the
   assert.ok(text.includes("MERGE-ASK-APPROVAL"));
   assert.ok(text.includes(ASK_APPROVAL_RECOVERY));
   assert.match(text, /APPROVED review/);
+});
+
+test("the historical Codex policy draft and post-ready size gate diagnose missing signed approval before another prompt", async () => {
+  const f = fixture();
+  const env = { ...f.env, CLAUDECODE: undefined, GITHUB_ACTIONS: undefined, CODEX_THREAD_ID: "fixture-codex-session" };
+  const typed = `approve merge ${HEAD} patch-id ${PATCH}`;
+  const ready = (body, readerEnv = env) => verifyPolicyChangeApproval({
+    repo: REPO, pr: 7, headSha: HEAD, adrTripwire: { triggers: [{ type: "standing-authorizations-change" }] },
+  }, {
+    env: readerEnv,
+    runChild: async (_cmd, args) => ({
+      code: 0, stderr: "", stdout: JSON.stringify(
+        args.includes(`repos/${REPO}`) ? { owner: { login: "owner" } }
+          : [args.some((arg) => arg.includes("/comments")) && body ? [{ user: { login: "owner", type: "User" }, body }] : []],
+      ),
+    }),
+  });
+  const postReady = (body, readerEnv = env, head = HEAD, reviews = []) => buildPreMergeGateCheck({
+    repo: REPO, pr: 7, currentHeadSha: head,
+    draftGate: { visible: true, verdict: "clean" },
+    preApprovalGateMarker: { visible: true, contractComplete: true, verdict: "clean", headSha: head, sizeOutcome: "escalate", sizeTouchesT1: false },
+    comments: [{ login: "owner", body, type: "User", trusted: true }],
+    reviews,
+  }, 0, null, null, { patchId: PATCH, env: readerEnv });
+  const assertRecovery = (message) => {
+    assert.match(message, /protected approval interaction: unverified/);
+    assert.match(message, /independent owner authentication: unverified/);
+    assert.match(message, /trusted approval recording: unverified/);
+    assert.match(message, /actual gate reader verifies a signed record in an isolated test/);
+    assert.doesNotMatch(message, /APPROVED review|leave an|ask the operator the approval question again|removes|run the merge under Claude Code/i);
+  };
+  try {
+    const { id } = ask(f.env);
+    const draft = await ready(null);
+    assert.equal(draft.satisfied, false);
+    const draftReason = policyChangeApprovalRefusal({ pr: 7, headSha: HEAD, approval: draft });
+    assertRecovery(draftReason);
+    assert.match(draftReason, /reader can load its signing trust/);
+    assert.match(draftReason, /consuming reader verification: unverified/);
+    assert.match(draftReason, /No alternate session has been verified here/);
+    const afterReady = postReady(typed);
+    assert.equal(afterReady.ok, false);
+    assertRecovery(afterReady.failures.join(" "));
+    assert.match(afterReady.failures.join(" "), /has no hook marker/);
+    const unsigned = filter(env, [{ login: "owner", body: typed }]);
+    const project = (askApproval, sizeOutcome, gateEvidence, standingAuthorized = false) => {
+      const evidence = { sizeOutcome, touchesT1: false };
+      const verdict = evaluateMergePreconditions({
+        humanApprovedBy: "owner", mergeable: "MERGEABLE", ciGreen: { green: true }, title: "fixture",
+        currentHeadSha: HEAD, currentPatchId: PATCH, comments: askApproval.comments, reviews: [],
+        gateEvidence, ...evidence, standingAuthorized, unresolvedChangesRequestedCount: 0,
+      });
+      return projectMergeApproval({
+        verdict, askApproval, currentHeadSha: HEAD, currentPatchId: PATCH, evidence, unresolvedChangesRequestedCount: 0,
+      });
+    };
+    const escalated = project(unsigned, "escalate", afterReady);
+    assert.equal(escalated.approval.codexRecovery, [unsigned.codexRecovery, ...unsigned.refusals].join(" "));
+    assert.equal(escalated.approval.approvalPath, null);
+    assert.equal(escalated.approval.approveMergeLine, null);
+    assert.equal(escalated.failures.find(f => f.precondition === "gate_evidence").reason, "The size-budget merge gate requires fresh human approval.");
+    assert.doesNotMatch(JSON.stringify(escalated), /approve merge |--standing-authorization/);
+    const drain = project(unsigned, "pass", { ok: true });
+    const missing = drain.failures.find(f => f.precondition === "merge_approval");
+    assert.match(missing.reason, /standing authorization or fresh approval/);
+    assert.match(missing.recovery, /--standing-authorization/);
+    assert.match(drain.approval.codexRecovery, /^If no recorded standing authorization applies/);
+    const standing = project(unsigned, "pass", { ok: true }, true);
+    assert.equal(standing.approval.approvalPath, "standing_authorization");
+    assert.equal(standing.approval.codexRecovery, undefined);
+
+    const marked = buildApprovalComment({ id, headSha: HEAD, patchId: PATCH });
+    assert.equal((await ready(marked)).satisfied, true);
+    assert.equal(postReady(marked, env, OTHER_HEAD).ok, true, "existing signed same-patch approval still counts");
+    const signed = filter(env, [{ login: "owner", body: marked, type: "User" }]);
+    assert.match(signed.codexRecovery, /verified a matching signed record/);
+    assert.match(signed.codexRecovery, /trusted approval recording: unverified/);
+    const accepted = project(signed, "escalate", { ok: true });
+    assert.equal(accepted.approval.approvalPath, "comment_marker");
+    assert.equal(accepted.approval.approveMergeLine, null);
+    assert.equal(accepted.approval.codexRecovery, undefined);
+    const reviews = [{ login: "reviewer", state: "CHANGES_REQUESTED", type: "User", trusted: true }];
+    const blockedCheckpoint = postReady(marked, env, HEAD, reviews);
+    assert.equal(blockedCheckpoint.ok, false);
+    assert.deepEqual(blockedCheckpoint.failures, ["The size-budget merge gate requires resolution of the outstanding human change requests."]);
+    const unresolvedChangesRequestedCount = countUnresolvedHumanChangesRequested(reviews);
+    const digest = filter(env, [{ login: "owner", body: marked, type: "User" }]);
+    const finalVerdict = evaluateMergePreconditions({
+      humanApprovedBy: "owner", mergeable: "MERGEABLE", ciGreen: { green: true }, title: "fixture",
+      gateEvidence: { ok: true }, sizeOutcome: "escalate", touchesT1: false, unresolvedChangesRequestedCount,
+      currentHeadSha: HEAD, currentPatchId: PATCH, comments: digest.comments, reviews,
+    });
+    assert.equal(finalVerdict.approvalVia, "comment_marker");
+    assert.ok(finalVerdict.failures.some(({ precondition }) => precondition === "size_budget_human_approval"));
+    assert.ok(!finalVerdict.failures.some(({ precondition }) => precondition === "merge_approval"));
+    assert.deepEqual(blockedCheckpoint.failures, [signedSizeApprovalBlocker(unresolvedChangesRequestedCount)]);
+    for (const otherEnv of [{ ...env, CLAUDECODE: "1" }, { ...env, GITHUB_ACTIONS: "true" }, { ...env, CODEX_THREAD_ID: undefined }]) {
+      const approval = await ready(typed, otherEnv);
+      assert.equal(approval.satisfied, false);
+      assert.equal(approval.codexRecovery, undefined);
+      assert.match(policyChangeApprovalRefusal({ pr: 7, headSha: HEAD, approval }), /answer the approval question under Claude Code/);
+    }
+    fs.chmodSync(f.dir, 0o750);
+    for (const failure of [
+      policyChangeApprovalRefusal({ pr: 7, headSha: HEAD, approval: await ready(marked) }),
+      postReady(marked).failures.join(" "),
+    ]) {
+      assertRecovery(failure);
+      assert.match(failure, /reader cannot load its configured signing trust/);
+      assert.match(failure, /consuming reader verification: unavailable/);
+      assert.match(failure, /restore that reader's access to the existing signed trust configuration/);
+    }
+
+    const keyless = { ...NO_APPROVAL_KEY_ENV, CODEX_THREAD_ID: env.CODEX_THREAD_ID };
+    assert.equal((await ready(typed, keyless)).satisfied, true);
+    assert.equal(postReady(typed, keyless, OTHER_HEAD).ok, true, "keyless same-patch approval still counts");
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
 });
 
 // Cluster 7: the docs state the exact question template the parser accepts

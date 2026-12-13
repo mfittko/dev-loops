@@ -23,7 +23,7 @@
 import { isSanctionedCopilotReviewerLogin } from "../github/comment-trust.mjs";
 import { isCopilotLogin, classifyCopilotReviewBodyDisposition, COPILOT_DISPOSITION, SUBMITTED_REVIEW_STATES, extractReviewCommitSha } from "../github/copilot-helpers.mjs";
 import { findBlockingTitleMarkers } from "./pr-title-markers.mjs";
-import { resolveSizeBudgetHumanApprovalRequired } from "./size-budget-merge-gate.mjs";
+import { resolveSizeBudgetHumanApprovalRequired, signedSizeApprovalBlocker } from "./size-budget-merge-gate.mjs";
 import { deriveLoopCiStatusFromRollup } from "./copilot-ci-status.mjs";
 import { escapeRegExp } from "./normalize.mjs";
 
@@ -542,5 +542,68 @@ export function evaluateMergePreconditions({
     copilotConvergenceState: copilotConvergence.state,
     copilotDisposition: copilotConvergence.disposition,
     copilotBodyDisposition: bodyCleared ? copilotBodyDisposition : null,
+  };
+}
+
+function describeApproval({ verdict, headSha, patchId = null, sizeClass }) {
+  const viaPath = { standing_authorization: "standing_authorization", approved_review: "human_review", comment_marker: "comment_marker" };
+  const approvalPath = viaPath[verdict.approvalVia] ?? "comment_marker";
+  return {
+    mergeClass: verdict.mergeClass,
+    approvalPath,
+    approveMergeLine: approvalPath === "comment_marker" ? `approve merge ${headSha}${patchId ? ` patch-id ${patchId}` : ""}` : null,
+    sizeClass: sizeClass ?? null,
+  };
+}
+
+export function projectMergeApproval({
+  verdict, askApproval, currentHeadSha, currentPatchId, evidence, evidenceHeadMismatch,
+  stableRelease, unresolvedChangesRequestedCount, humanMergeOnly,
+}) {
+  // Unreadable evidence, or evidence for another head, has no size outcome for this head: sizeClass is unknown, and so is mergeClass unless a stable release forces escalated.
+  const approval = {
+    ...describeApproval({ verdict, headSha: currentHeadSha, patchId: currentPatchId, sizeClass: evidence.sizeOutcome }),
+    ...(askApproval.codexRecovery
+      ? { approveMergeLine: null, ...(verdict.approvalVia === null ? { approvalPath: null } : {}) }
+      : {}),
+    // A missing size outcome or a missing T1 fact also leaves the class unknown, and the approval path with it: nothing is confirmed as standing_authorization or drain.
+    ...(evidenceHeadMismatch || !evidence.sizeOutcome || typeof evidence.touchesT1 !== "boolean"
+      ? { sizeClass: null, ...(stableRelease === true ? {} : { mergeClass: null, approvalPath: null, approveMergeLine: null }) }
+      : {}),
+  };
+  const reportCodexRecovery = askApproval.codexRecovery && verdict.failures.some(({ precondition, reason }) =>
+    precondition === "merge_approval"
+    || (precondition === "size_budget_human_approval" && unresolvedChangesRequestedCount === 0)
+    || (precondition === "gate_evidence" && reason.includes(askApproval.codexRecovery)));
+  const codexApproval = reportCodexRecovery
+    ? consolidateSignedApprovalRecovery(verdict.failures, askApproval.codexRecovery, askApproval.refusals)
+    : null;
+  const eligibleDrain = approval.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly;
+  if (codexApproval) approval.codexRecovery = eligibleDrain
+    ? `If no recorded standing authorization applies, follow the fresh approval procedure. ${codexApproval.recovery}`
+    : codexApproval.recovery;
+  const preconditionFailures = codexApproval?.failures ?? verdict.failures;
+  const failures = preconditionFailures.map((f) => ({
+    ...f,
+    ...(askApproval.codexRecovery && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
+      ? { reason: f.precondition === "merge_approval" ? (eligibleDrain ? "The drain needs recorded standing authorization or fresh approval." : "The merge requires fresh approval.") : signedSizeApprovalBlocker(unresolvedChangesRequestedCount) }
+      : askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
+      ? { reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
+      : {}),
+    // approval.mergeClass is null when the class is unknown, so an unreadable or mismatched evidence gets no hint.
+    ...(f.precondition === "merge_approval" && eligibleDrain
+      ? { recovery: "Only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md): re-run merge-pr with --standing-authorization. Otherwise the operator gives a fresh per-merge approval (MERGE-ASK-APPROVAL)." }
+      : {}),
+  }));
+  return { approval, failures };
+}
+
+function consolidateSignedApprovalRecovery(failures, recovery, refusals) {
+  const details = [...new Set([recovery, ...refusals])];
+  return {
+    recovery: details.join(" "),
+    failures: failures.map((failure) => failure.precondition === "gate_evidence"
+      ? { ...failure, reason: details.reduce((reason, detail) => reason.replaceAll(` ${detail}`, ""), failure.reason) }
+      : failure),
   };
 }
