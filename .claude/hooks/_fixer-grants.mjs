@@ -10,7 +10,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import path from "node:path";
 
 import { findRetirementAfter } from "./_gate-round-retirement.mjs";
-import { DEV_LOOP_AGENT_TYPE, FIXER_AGENT_TYPE, WORKER_CONTEXT_ROLES, normalizeAgentType, parseRoleTemplatePullLine, parseRootContextPullLine, parseSanctionedPullLine } from "./_hook-decisions.mjs";
+import { DEV_LOOP_AGENT_TYPE, FIXER_AGENT_TYPE, WORKER_CONTEXT_ROLES, normalizeAgentType, parseRoleTemplatePullLine, parseRootContextPullLine, parseSanctionedPullLine, workerContextRole } from "./_hook-decisions.mjs";
 import { realpathNearestExisting } from "./_worktree-guard.mjs";
 import { EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath, workOrderDigest } from "./_work-order-digest.mjs";
 
@@ -119,14 +119,16 @@ function indexedBinding(mainRoot, executionIdentity, role) {
  */
 export function parseTemplatePullBinding(command, checkouts, agentType) {
   const pull = parseRoleTemplatePullLine(command);
-  if (!pull?.executionIdentity || normalizeAgentType(agentType) !== (pull.role === "coordinator" ? DEV_LOOP_AGENT_TYPE : pull.role)) return null;
+  if (!pull?.executionIdentity) return null;
+  const agentRole = WORKER_CONTEXT_ROLES.includes(pull.role) ? workerContextRole(agentType) : normalizeAgentType(agentType);
+  if (agentRole !== (pull.role === "coordinator" ? DEV_LOOP_AGENT_TYPE : pull.role)) return null;
   return indexedPullBinding(pull, checkouts, true);
 }
 
 /** Match either exact context pull form of the worker's own role. */
 export function parseWorkerContextPull(command, agentType) {
-  const role = normalizeAgentType(agentType);
-  if (!WORKER_CONTEXT_ROLES.includes(role)) return null;
+  const role = workerContextRole(agentType);
+  if (!role) return null;
   const context = parseRootContextPullLine(command) ?? parseSanctionedPullLine(command);
   return context && IDENTITY_ROLES[context.executionIdentity[0]] === role ? { root: null, ...context, role } : null;
 }

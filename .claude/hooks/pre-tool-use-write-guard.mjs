@@ -39,7 +39,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-import { decideFixerWriteGuard, decideWorkerWriteGuard, FIXER_AGENT_TYPE, WORKER_CONTEXT_ROLES, decideJudgeWriteGuard, judgeVerdictRoot, JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
+import { decideFixerWriteGuard, decideWorkerWriteGuard, FIXER_AGENT_TYPE, workerContextRole, decideJudgeWriteGuard, judgeVerdictRoot, JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { isMainCheckout, isUnderWorktreePath, parseMainWorktreePath, parseAllWorktreePaths, resolveContainingWorktreeRoot, realpathNearestExisting, resolveTrackedFromCheckIgnore, classifyRepoMutation } from "./_worktree-guard.mjs";
 
@@ -56,8 +56,8 @@ const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cw
 // digest and execution, pulled by this agent_id. No pull, a superseded or foreign receipt,
 // another agent's pull, another branch or
 // a path outside allowedPaths denies before the write; so does an unresolvable target.
-const editingRole = normalizeAgentType(input?.agent_type);
-if (editingRole === FIXER_AGENT_TYPE || WORKER_CONTEXT_ROLES.includes(editingRole)) {
+const editingRole = normalizeAgentType(input?.agent_type) === FIXER_AGENT_TYPE ? FIXER_AGENT_TYPE : workerContextRole(input?.agent_type);
+if (editingRole) {
   const fixerAbs = typeof filePath === "string" && filePath ? path.resolve(cwd, filePath) : null;
   // The target's repo first, so a cwd outside the repo cannot make an in-repo target look like scratch.
   const { checkouts, grants, dropped } = loadFixerContext([...(fixerAbs ? [nearestExistingDir(fixerAbs)] : []), cwd], input?.agent_id, editingRole);

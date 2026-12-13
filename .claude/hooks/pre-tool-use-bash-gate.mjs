@@ -67,7 +67,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { decideBashGate, FIXER_AGENT_TYPE, WORKER_CONTEXT_ROLES, isFixerPullAttempt, normalizeAgentType, parseRoleTemplatePullLine } from "./_hook-decisions.mjs";
+import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType, parseRoleTemplatePullLine, workerContextRole } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { indexedPullBinding, listCheckouts, parseFixerPullCommand, parseTemplatePullBinding, parseWorkerContextPull, recordFixerAgentBinding } from "./_fixer-grants.mjs";
 import {
@@ -103,7 +103,7 @@ const mainRoot = checkouts[0]?.root ?? null;
 const binding = fixerAttempt ? parseFixerPullCommand(command, mainRoot)
   : workerContext ? indexedPullBinding(workerContext, checkouts) : parseTemplatePullBinding(command, checkouts, agentType);
 if (binding) {
-  const receiptRoot = workerContext || WORKER_CONTEXT_ROLES.includes(normalizeAgentType(agentType)) ? mainRoot : binding.root ?? mainRoot;
+  const receiptRoot = workerContextRole(agentType) ? mainRoot : binding.root ?? mainRoot;
   recordFixerAgentBinding(receiptRoot, { agentId: input?.agent_id, ...binding });
 }
 
