@@ -1,10 +1,626 @@
 # Skills prose cleanup coverage
 
-Runs, newest first: the v1.0.6 slice 1 (issue 2603, section "v1.0.6 slice 1") and the run of 2026-09-27 (tracking issue [2454](https://github.com/mfittko/dev-loops/issues/2454), start revision `6202c2ed70b5cd438051a90bee9aae89e56326f3`, section "Run 2026-09-27 (issue 2454)" with its inventory, phases and baseline measurements).
+Runs, newest first: [Run 2026-12-13 (issue 3901)](#run-2026-12-13-issue-3901), v1.0.6 slice 1 (issue 2603), and Run 2026-09-27 (issue [2454](https://github.com/mfittko/dev-loops/issues/2454), start revision `6202c2ed70b5cd438051a90bee9aae89e56326f3`).
 
 A pending row is not reviewed coverage. This record tracks execution; the tracking issue remains the canonical specification.
 
-Dispositions: `pending`, `in progress`, `changed`, `unchanged`, `generated`, `non-prose`, `blocked`. Generated `.claude/skills/` projections are outside this source inventory and must be regenerated, never edited by hand.
+Before the December run, dispositions were `pending`, `in progress`, `changed`, `unchanged`, `generated`, `non-prose`, and `blocked`. The December run includes generated assets for delivery accounting. The source remains authoritative for regeneration.
+
+## Run 2026-12-13 (issue 3901)
+
+Capture date 2026-12-13. Capture revision `80c472a14b2fa4a413287b25cc5b9237bef0d95d` was the fetched `origin/main` in the issue worktree. [Issue 3901](https://github.com/mfittko/dev-loops/issues/3901) owns this record. [Epic 3899](https://github.com/mfittko/dev-loops/issues/3899) owns the cleanup sequence.
+
+[PR 3968](https://github.com/mfittko/dev-loops/pull/3968) delivered issue 2482 S1 at `65ef674c142bdaa6d287885f766016846f2e732e`. Review, judge, fixer and coordinator dispatch a pointer, pull execution context and then pull bound procedure. The generated Claude judge carries no Codex setup. The `harness:codex` section in [the judge template](../agents/templates/judge.md) delivers it to Codex. [PR 3999](https://github.com/mfittko/dev-loops/pull/3999) delivered S2 at `2159dce17a6470ee3d165f11e745974c0246a87f` before the capture, so developer, docs and quality also have bound contexts and templates. S3 still owns moving every review angle through the common path. S4 owns refiner migration and S5 owns gate-coordinator migration.
+
+### Coverage and dispositions
+
+The inventory counts tracked files at the capture revision. With the capture checked out, run `git ls-files` with each pathspec below followed by `wc -l`. The table gives one row per matched path and a separate row for each embedded or runtime surface below the file inventory. Stored bytes are Git blob sizes from `git ls-tree -r -l HEAD`, including frontmatter and syntax. A symlink's blob size is the size of its link target string.
+
+| Class | Pathspec | Files / inventory rows |
+| --- | --- | ---: |
+| Project context | `:(glob)**/AGENTS.md`, `:(glob)**/CLAUDE.md` | 1 |
+| Copilot project context | `.github/copilot-instructions.md` | 1 |
+| Agent definitions | `agents/*.agent.md` | 9 |
+| Role template sources | `agents/templates/*.md` | 7 |
+| Command sources | `commands/*.command.md` | 11 |
+| Skills | `:(glob)skills/*/SKILL.md` | 8 |
+| Shared contract Markdown | `skills/docs/*.md` | 52 |
+| Skill templates | `:(glob)skills/*/templates/*` | 15 |
+| Claude package (every tracked asset) | `:(glob).claude/**` | 119 |
+| Pi project assets | `:(glob).pi/**` | 2 |
+| Pi extension (every tracked asset) | `extension/**` | 11 |
+| Runbook Markdown | `:(glob)**/*runbook*.md` | 2 (release runbook source and Claude projection, already counted) |
+
+Owners below are source or workflow owners. Action applies to the instruction at the stated delivery site. Retain required local facts, semantic review guidance, and parser-sensitive syntax. Shorten general procedure where the same requirement remains available. Select scoped material at the point of use. Refer policy decisions to issue 3906. Projections follow decisions made at their source. A source change that affects both selection and prose runs through the mechanism slice of issue 2482 before the relevant cleanup phase.
+
+
+| Source path | Stored bytes | Owner | Recipient | Load trigger | Authority and content | Action | Follow-up |
+| --- | ---: | --- | --- | --- | --- | --- | --- |
+| `.claude/.claude-plugin/plugin.json` | 524 | Claude package | Claude loader or launcher | Package discovery/configuration | Runtime metadata or packaging projection | retain | 3902 |
+| `.claude/agents/dev-loop.md` | 1998 | coordinator source role | Claude coordinator | Native role load | Projection from PR 3968 | retain | 3902 |
+| `.claude/agents/developer.md` | 791 | developer source role | Claude developer | Native role load | Projection | retain | 3904 |
+| `.claude/agents/docs.md` | 923 | docs source role | Claude docs | Native role load | Projection | retain | 3904 |
+| `.claude/agents/fixer.md` | 1609 | fixer source role | Claude fixer | Native role load | Projection from PR 3968 | retain | 3904 |
+| `.claude/agents/gate-coordinator.md` | 6858 | gate-coordinator source role | Claude gate-coordinator | Native role load | Projection | retain | 2482 S5, then 3902 |
+| `.claude/agents/judge.md` | 2533 | judge source role | Claude judge | Native role load | Projection from PR 3968, Codex setup delivered only by keyed template | retain | 3903 |
+| `.claude/agents/quality.md` | 778 | quality source role | Claude quality | Native role load | Projection | retain | 3904 |
+| `.claude/agents/refiner.md` | 8846 | refiner source role | Claude refiner | Native role load | Projection | retain | 2482 S4, then 3904 |
+| `.claude/agents/review.md` | 2090 | review source role | Claude review | Native role load | Projection from PR 3968 | retain | 3903, 2482 S3 |
+| `.claude/bin/dev-loops-run` | 6701 | Claude package | Claude loader or launcher | Package discovery/configuration | Runtime metadata or packaging projection | retain | 3902 |
+| `.claude/commands/loop-auto.md` | 1518 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-continue.md` | 3962 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-enqueue.md` | 4289 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-grill.md` | 2696 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-info.md` | 652 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-queue-status.md` | 2126 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-review-ui.md` | 2502 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-review.md` | 2890 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-start-spike.md` | 2460 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-start.md` | 1503 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/commands/loop-status.md` | 629 | Command source | Claude operator | Slash-command entry | Projection | retain | 3902 |
+| `.claude/hooks/_ask-merge-approval.mjs` | 22021 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_bash-command-classify.mjs` | 144663 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_bash-gate-decisions.mjs` | 56254 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_fixer-grants.mjs` | 21313 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_gate-round-retirement.mjs` | 2191 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_hook-decisions.mjs` | 63726 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_hook-io.mjs` | 1178 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_main-checkout-ff.mjs` | 13518 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_run-context.mjs` | 29624 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_work-order-digest.mjs` | 3046 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/_worktree-guard.mjs` | 18494 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/hooks.json` | 1942 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/post-tool-use-ask-approval.mjs` | 3131 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/post-tool-use-merge.mjs` | 6778 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/pre-tool-use-agent-guard.mjs` | 1689 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/pre-tool-use-approval-guard.mjs` | 5260 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/pre-tool-use-ask-answers-guard.mjs` | 1438 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/pre-tool-use-bash-gate.mjs` | 28740 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/pre-tool-use-write-guard.mjs` | 13522 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/hooks/subagent-stop-uncommitted-guard.mjs` | 8778 | Claude hook source or core adapter | Claude tooling and denied actor | Registered lifecycle or tool hook | Guard or diagnostic, runtime | refer | 3906 |
+| `.claude/package-lock.json` | 82714 | Claude package | Claude loader or launcher | Package discovery/configuration | Runtime metadata or packaging projection | retain | 3902 |
+| `.claude/package.json` | 108 | Claude package | Claude loader or launcher | Package discovery/configuration | Runtime metadata or packaging projection | retain | 3902 |
+| `.claude/settings.json` | 2407 | Claude package | Claude loader or launcher | Package discovery/configuration | Runtime metadata or packaging projection | retain | 3902 |
+| `.claude/skills/copilot-pr-followup/SKILL.md` | 94014 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/SKILL.md` | 48912 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/bootstrap-agents.md` | 783 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/bootstrap-implementation-state.md` | 1114 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/bootstrap-implementation-workflow.md` | 635 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/dev-mode-retrospective.md` | 267 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/dev-mode-review.md` | 342 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/dev-mode-skill-changes.md` | 138 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/merged-phase-plan.md` | 234 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/phase-doc.md` | 398 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/phase-summary.md` | 175 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/phase-variant.md` | 185 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/pr-body.md` | 2643 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/retrospective.md` | 975 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/review.md` | 1366 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/slides-story-review.md` | 2426 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/dev-loop/templates/ui-vision-review.md` | 6832 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/ab-contrast-deslop-step.md` | 3572 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/acceptance-criteria-verification.md` | 14453 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/agent-stall-detection.md` | 4702 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/anti-patterns.md` | 9894 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/artifact-authority-contract.md` | 30604 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/conductor-routing-contract.md` | 16649 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/confirmation-rules.md` | 1087 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/contract-style-guide.md` | 8147 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/copilot-ci-status-contract.md` | 6465 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/copilot-loop-operations.md` | 37681 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/copilot-loop-state-graph.md` | 36215 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/cross-harness-regression-contract.md` | 19764 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/decision-record-contract.md` | 18629 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/docs-grill-step.md` | 3635 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/entrypoint-strategies.md` | 5041 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/epic-tree-refinement-procedure.md` | 11290 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/gate-coordinator-contract.md` | 71372 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/gate-coordinator-fanout-contract.md` | 135251 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/gate-fixer-contract.md` | 74912 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3904 |
+| `.claude/skills/docs/gate-judge-contract.md` | 34532 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3903 |
+| `.claude/skills/docs/gate-review-comment-contract.md` | 58678 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3903 |
+| `.claude/skills/docs/gate-review-sub-loop-contract.md` | 69678 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/github-prose.md` | 2935 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/issue-intake-procedure.md` | 16388 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/local-planning.md` | 14198 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/main-agent-contract.md` | 45321 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/merge-preconditions.md` | 61917 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/pr-lifecycle-contract.md` | 17319 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/pre-pr-review-contract.md` | 17778 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/projects-queue-contract.md` | 37198 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/public-dev-loop-contract.md` | 46460 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/release-runbook.md` | 16521 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/retrospective-checkpoint-contract.md` | 29096 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/reviewer-loop-state-graph.md` | 10862 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3903 |
+| `.claude/skills/docs/slides-story-review-loop.md` | 4138 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/spec-authority-contract.md` | 14331 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/spike-mode-contract.md` | 13228 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/stop-conditions.md` | 3838 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/structural-quality.md` | 3499 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3904 |
+| `.claude/skills/docs/sub-issue-tree-contract.md` | 6005 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/tracker-first-loop-state.md` | 9816 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/tracker-seam-contract.md` | 6533 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/ui-artifact-contract.md` | 8912 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/ui-designer-review-loop.md` | 12780 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/ui-e2e-scoping-step.md` | 7293 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/ui-review-recipe-contract.md` | 17017 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/ui-smoke-harness.md` | 4224 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/ui-validation-contract.md` | 3852 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/validation-policy.md` | 8207 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/wait-watch-procedure.md` | 7204 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/workflow-handoff-contract.md` | 20716 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/docs/worktree-guidance.md` | 27118 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/final-approval/SKILL.md` | 933 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/local-implementation/SKILL.md` | 50214 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/loop-grill/SKILL.md` | 35499 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/review/SKILL.md` | 26932 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.claude/skills/ui-review/SKILL.md` | 12022 | Matching skills source | Claude workflow actor | Skill selection or named contract/asset read | Projection | retain | 3902 |
+| `.devloops` | 18293 | Repository config | Template builder, reviewers and developer | Config resolution by gate/phase | Authoritative angle text and field syntax | select at point of use | 3903 reviewer prompts, 3904 development checklists |
+| `.pi/extensions/dev-loop-behavioral-review.ts` | 7864 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `.pi/skills` | 9 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `AGENTS.md` | 6756 | Repository | Project actors | Harness project discovery, MAIN baseline | Authority, local facts | retain | 3902 |
+| `agents/dev-loop.agent.md` | 2087 | coordinator role | coordinator | Claude/Pi role load or Codex explicit path when applicable | Authority, role bootstrap, PR 3968, sha256:09f420e42b8e0fad4310e76cd8ebe35fcfd544418367492313012afd09407851 | shorten | 3902 |
+| `agents/developer.agent.md` | 810 | developer role | developer | Claude/Pi role load or Codex explicit path when applicable | Authority, role bootstrap, PR 3999, sha256:0fc1f44d6bf69a111d0b922caab72eae065b20ab9d7196ed4716c72b62953c8a | shorten | 3904 |
+| `agents/docs.agent.md` | 986 | docs role | docs | Claude/Pi role load or Codex explicit path when applicable | Authority, role bootstrap, PR 3999, sha256:758bde35b811dd8bf935fe7828af1ff8552cb1b993a26a491b9c62788d6bcf15 | shorten | 3904 |
+| `agents/fixer.agent.md` | 1636 | fixer role | fixer | Claude/Pi role load or Codex explicit path when applicable | Authority, role bootstrap, PR 3968, sha256:48e4320d665603ccf7307155f97d5322f2aab910162ebf8901e8a4d1b359ab1a | shorten | 3904 |
+| `agents/gate-coordinator.agent.md` | 7147 | gate-coordinator role | gate-coordinator | Claude/Pi role load or Codex explicit path when applicable | Authority, role bootstrap | select at point of use | 2482 S5, then 3902 |
+| `agents/judge.agent.md` | 2612 | judge role | judge | Claude/Pi role load or Codex explicit path when applicable | Authority, role bootstrap, PR 3968, sha256:4356aa8db45aa2ef772a88790acdf0693869903fc531cf2f2d1fb55c64453a0a | shorten | 3903 |
+| `agents/quality.agent.md` | 810 | quality role | quality | Claude/Pi role load or Codex explicit path when applicable | Authority, role bootstrap, PR 3999, sha256:5a3b9139aa608b38c3d309749e54cfef84e09ec2e967bd3ec1b6bc9e88150cff | shorten | 3904 |
+| `agents/refiner.agent.md` | 8888 | refiner role | refiner | Claude/Pi role load or Codex explicit path when applicable | Authority, role bootstrap | select at point of use | 2482 S4, then 3904 |
+| `agents/review.agent.md` | 2142 | review role | review | Claude/Pi role load or Codex explicit path when applicable | Authority, role bootstrap, PR 3968, sha256:dbb1a3391edeb8d5b78be2dbde2517546361d1dd884f60b77c4e3bc572525b6e | select at point of use | 3903, 2482 S3 |
+| `agents/templates/coordinator.md` | 29615 | coordinator role | coordinator | Bound template pull after context | Authority, filtered and inlined at emit, PR 3968, sha256:09f420e42b8e0fad4310e76cd8ebe35fcfd544418367492313012afd09407851 | shorten | 3902 |
+| `agents/templates/developer.md` | 4728 | developer role | developer | Bound template pull after context | Authority, filtered and inlined at emit, PR 3999, sha256:0fc1f44d6bf69a111d0b922caab72eae065b20ab9d7196ed4716c72b62953c8a | shorten | 3904 |
+| `agents/templates/docs.md` | 1993 | docs role | docs | Bound template pull after context | Authority, filtered and inlined at emit, PR 3999, sha256:758bde35b811dd8bf935fe7828af1ff8552cb1b993a26a491b9c62788d6bcf15 | shorten | 3904 |
+| `agents/templates/fixer.md` | 28924 | fixer role | fixer | Bound template pull after context | Authority, filtered and inlined at emit, PR 3968, sha256:48e4320d665603ccf7307155f97d5322f2aab910162ebf8901e8a4d1b359ab1a | shorten | 3904 |
+| `agents/templates/judge.md` | 27402 | judge role | judge | Bound template pull after context | Authority, filtered and inlined at emit, PR 3968, sha256:4356aa8db45aa2ef772a88790acdf0693869903fc531cf2f2d1fb55c64453a0a | shorten | 3903 |
+| `agents/templates/quality.md` | 1463 | quality role | quality | Bound template pull after context | Authority, filtered and inlined at emit, PR 3999, sha256:5a3b9139aa608b38c3d309749e54cfef84e09ec2e967bd3ec1b6bc9e88150cff | shorten | 3904 |
+| `agents/templates/review.md` | 32192 | review role | review | Bound template pull after context | Authority, filtered and inlined at emit, PR 3968, sha256:dbb1a3391edeb8d5b78be2dbde2517546361d1dd884f60b77c4e3bc572525b6e | select at point of use | 3903, 2482 S3 |
+| `changes/README.md` | 2653 | Release notes | Implementer | Worker required read before first edit | Authority, parser-sensitive format | retain | 3904 |
+| `commands/loop-auto.command.md` | 1397 | Entrypoint | Operator/coordinator | Invokes loop-auto | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-continue.command.md` | 3830 | Entrypoint | Operator/coordinator | Invokes loop-continue | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-enqueue.command.md` | 4108 | Entrypoint | Operator/coordinator | Invokes loop-enqueue | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-grill.command.md` | 2542 | Entrypoint | Operator/coordinator | Invokes loop-grill | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-info.command.md` | 531 | Entrypoint | Operator/coordinator | Invokes loop-info | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-queue-status.command.md` | 1974 | Entrypoint | Operator/coordinator | Invokes loop-queue-status | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-review-ui.command.md` | 2376 | Entrypoint | Review operator/coordinator | Invokes loop-review-ui | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-review.command.md` | 2735 | Entrypoint | Review operator/coordinator | Invokes loop-review | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-start-spike.command.md` | 2300 | Entrypoint | Operator/coordinator | Invokes loop-start-spike | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-start.command.md` | 1381 | Entrypoint | Operator/coordinator | Invokes loop-start | Authority, entry syntax | shorten | 3902 |
+| `commands/loop-status.command.md` | 476 | Entrypoint | Operator/coordinator | Invokes loop-status | Authority, entry syntax | shorten | 3902 |
+| `docs/fix-loop-state-graph.md` | 6289 | Workflow documentation owner | Coordinator or successor | State or handoff reference at use | Authority, state and procedure | retain | 3902 |
+| `docs/refinement-grill-state-graph.md` | 16728 | Workflow documentation owner | Coordinator or successor | State or handoff reference at use | Authority, state and procedure | retain | 3902 |
+| `docs/steering-contract.md` | 17654 | Workflow documentation owner | Coordinator or successor | State or handoff reference at use | Authority, state and procedure | retain | 3902 |
+| `extension/README.md` | 30638 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `extension/checks.ts` | 2641 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `extension/harness-types.ts` | 1848 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `extension/index.ts` | 10121 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `extension/pi-agent-render.mjs` | 8971 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `extension/pi-extension-adapter.ts` | 3087 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `extension/post-merge-update.ts` | 27142 | Pi extension owner | Pi tool caller | Registered tool-call or lifecycle hook | Runtime guard and diagnostic | refer | 3906 |
+| `extension/presentation.ts` | 3975 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `extension/readonly-role-gate.ts` | 12245 | Pi extension owner | Pi tool caller | Registered tool-call or lifecycle hook | Runtime guard and diagnostic | refer | 3906 |
+| `extension/required-child-extensions.ts` | 7416 | Pi extension owner | Pi tool caller | Registered tool-call or lifecycle hook | Runtime guard and diagnostic | refer | 3906 |
+| `extension/sync-packaged-agents.ts` | 6731 | Pi project or extension owner | Pi operator/agent | Package discovery, projection or UI command | Runtime or projection | retain | 3902 |
+| `packages/core/src/claude/hook-decisions.mjs` | 63600 | Claude guard source | Claude action and denied actor | Tool use evaluated | Authoritative policy and denial text | refer | 3906 |
+| `packages/core/src/config/extension-defaults.yaml` | 39582 | Core defaults | Template builder, reviewers and developer | Config resolution by gate/phase | Authoritative angle text and field syntax | select at point of use | 3903 reviewer prompts, 3904 development checklists |
+| `packages/core/src/loop/handoff-envelope.mjs` | 69115 | Handoff shape | Coordinator and successor | Build or validate typed envelope | Authoritative schema | retain | 3902 |
+| `scripts/efficiency/audit.mjs` | 7394 | Efficiency telemetry | Operator and comparison owner | Offline Claude transcript scan | Aggregate evidence only | retain | 3907 |
+| `scripts/github/_role-template.mjs` | 16071 | Template builder | Bound actors | Emit or look up a role, resolve rules and angle keys | Projection | select at point of use | 2482 S3–S5, 3902–3904 |
+| `scripts/github/_work-order-protocol.mjs` | 32118 | Shared work-order protocol | Bound actors, hand-back verifier | Emit, pull, select and validate receipts | Authoritative schema and worker-rule injection | shorten | 3906, 2482 S3–S5 |
+| `scripts/github/compose-reviewer-prompt.mjs` | 5846 | Review routing and unit assembly | Reviewer | Prompt assembly | Projection | select at point of use | 3903, 2482 S3 |
+| `scripts/github/emit-fanout-dispatch.mjs` | 76512 | Review fan-out | Reviewer | Selected angle unit emits scoped or full-PR pointer | Mixed producer and projection | retain | 3903, 2482 S3 |
+| `scripts/github/emit-reviewer-blocked.mjs` | 13604 | Coverage guard | Reviewer, fan-in | Reviewer cannot complete assigned coverage | Authoritative result schema | retain | 3903 |
+| `scripts/github/offer-human-handoff.mjs` | 7414 | Operator handoff | Coordinator and operator | Typed guard or route stop | Projection of operator choices | retain | 3902 |
+| `scripts/github/pull-work-order.mjs` | 14838 | Work-order transport | Bound actors | Pointer lookup or either bound pull | Authoritative verification, projected text | retain | 2482 S3–S5 |
+| `scripts/github/record-dispatch-prompt-layout.mjs` | 6187 | Gate telemetry | Gate coordinator | record-dispatch-prompt-layout invoked | Authority for measurement/seal fields | retain | 3903 |
+| `scripts/github/resolve-handoff-candidates.mjs` | 16031 | Handoff selection | Coordinator and operator | Route requires an explicit candidate | Authoritative selection evidence | retain | 3902 |
+| `scripts/github/verify-dispatch-prompt-layout.mjs` | 17516 | Gate telemetry | Gate coordinator | verify-dispatch-prompt-layout invoked | Authority for measurement/seal fields | retain | 3903 |
+| `scripts/github/verify-fixer-disposition.mjs` | 56383 | Fixer acceptance | Coordinator | Validate fix hand-back | Authoritative refusal and result schema | retain | 3904 |
+| `scripts/github/verify-fresh-review-context.mjs` | 30592 | Gate evidence checks | Review coordinator | Verify pinned evidence before dispatch | Authoritative refusal and fields | retain | 3903 |
+| `scripts/github/write-gate-context.mjs` | 283111 | Gate evidence | Reviewer and judge | Build gate seed after head binding | Projection with instructions and task evidence | shorten | 3903 |
+| `scripts/loop/_coordinator-handback.mjs` | 6409 | Coordinator acceptance | Coordinator and MAIN | Verify receipt/head-bound hand-back | Authoritative refusal and schema | retain | 3902 |
+| `scripts/loop/_handoff-contract.mjs` | 5523 | Handoff acceptance | Coordinator and successor | Select envelope contract and continuation | Authoritative schema | retain | 3902 |
+| `scripts/loop/build-handoff-envelope.mjs` | 20951 | Handoff producer | Successor | Replace or resume coordinator | Projection with artifact paths | retain | 3902 |
+| `scripts/loop/consolidate-fanin.mjs` | 113955 | Review fan-in | Gate-coordinator, judge | Verify review findings and coverage | Evidence/status and output schema | retain | 3903 |
+| `scripts/loop/copilot-pr-handoff.mjs` | 52228 | Copilot coordination | Coordinator and successor | Handoff and claim evidence | Projected continuation | retain | 3902 |
+| `scripts/loop/emit-coordinator-work-order.mjs` | 23445 | Coordinator routing | Dev-loop coordinator | Fresh start or startup/envelope resume | Projection | shorten | 3902 |
+| `scripts/loop/emit-fixer-work-order.mjs` | 62166 | Fixer routing | Fixer | Gate-act, failing CI, review-body or completion | Projection, mode-specific | select at point of use | 3904 |
+| `scripts/loop/emit-judge-work-order.mjs` | 31613 | Gate judgment | Judge | Sealed gate evidence and findings emitted | Projection | shorten | 3903 |
+| `scripts/loop/emit-worker-work-order.mjs` | 12019 | Implementation worker routing | Developer, docs, quality | Resolve spec and emit before worker write | Projection | retain | 3904 (PR 3999 delivery) |
+| `scripts/loop/gate-runbook.mjs` | 25817 | Gate coordinator | Gate-coordinator | Round entry, phase and head bound | Projected runbook and commands | shorten | 3902, 2482 S5 |
+| `scripts/loop/inspect-run-viewer/handoff-envelope-renderer.mjs` | 17813 | Run viewer | Operator | Inspect stored handoff envelope | Projected operator status | retain | 3902 |
+| `scripts/loop/inspect-run-viewer/rendering.mjs` | 37667 | Run viewer | Operator | Inspect run detail | Projected status and help | retain | 3902 |
+| `scripts/loop/judge-pass.mjs` | 62542 | Judge acceptance | Gate coordinator | Post-fan-in, verify verdict against the pinned round | Authoritative outcome and projection | retain | 3903 |
+| `scripts/loop/print-gates.mjs` | 1777 | CLI presentation | Operator, coordinator | Inspect selected gate configuration | Projected status | retain | 3902 |
+| `scripts/loop/resolve-dev-loop-startup.mjs` | 106534 | Startup routing | Coordinator | Fresh start or authoritative state reconstruction | Projected route instructions and reads | shorten | 3902 |
+| `scripts/loop/resolve-gate-dispatch.mjs` | 12904 | Gate configuration | Gate coordinator | Resolve selected gate roles and angles | Authoritative validation and projection | retain | 3903 |
+| `scripts/loop/sanctioned-commands.mjs` | 7263 | Workflow selectors | Coordinator | Recognize documented successor command shape | Authoritative parser syntax | retain | 3902 |
+| `scripts/loop/validate-coordinator-handback.mjs` | 6075 | Coordinator acceptance CLI | MAIN | Coordinator returns | Authoritative acceptance | retain | 3902 |
+| `scripts/loop/verify-worker-handback.mjs` | 1911 | Implementation hand-back | Coordinator | Worker returns a result | Authoritative acceptance and receipts | retain | 3904 |
+| `skills/copilot-pr-followup/SKILL.md` | 96077 | copilot-pr-followup skill | Routed conductor | Startup selection or named entry | Authority, route procedure | shorten | 3902 |
+| `skills/dev-loop/SKILL.md` | 53176 | dev-loop skill | Routed conductor | Startup selection or named entry | Authority, route procedure | shorten | 3902 |
+| `skills/dev-loop/scripts/dev-mode-context.mjs` | 4660 | Dev-mode helper | Dev-mode conductor | Selected dev-mode command or helper test | Runtime or test fixture with embedded output | retain | 3902 |
+| `skills/dev-loop/scripts/dev-mode-context.test.mjs` | 3200 | Dev-mode helper | Dev-mode conductor | Selected dev-mode command or helper test | Runtime or test fixture with embedded output | retain | 3902 |
+| `skills/dev-loop/scripts/init-phase.mjs` | 3390 | Dev-mode helper | Dev-mode conductor | Selected dev-mode command or helper test | Runtime or test fixture with embedded output | retain | 3902 |
+| `skills/dev-loop/scripts/log-bash-exit-1.mjs` | 611 | Dev-mode helper | Dev-mode conductor | Selected dev-mode command or helper test | Runtime or test fixture with embedded output | retain | 3902 |
+| `skills/dev-loop/scripts/phase-files.mjs` | 686 | Dev-mode helper | Dev-mode conductor | Selected dev-mode command or helper test | Runtime or test fixture with embedded output | retain | 3902 |
+| `skills/dev-loop/scripts/post-gate-verdict-fallback.mjs` | 27173 | Dev-mode helper | Dev-mode conductor | Selected dev-mode command or helper test | Runtime or test fixture with embedded output | retain | 3902 |
+| `skills/dev-loop/scripts/post-gate-verdict-fallback.test.mjs` | 34923 | Dev-mode helper | Dev-mode conductor | Selected dev-mode command or helper test | Runtime or test fixture with embedded output | retain | 3902 |
+| `skills/dev-loop/scripts/render-template.mjs` | 2252 | Dev-mode helper | Dev-mode conductor | Selected dev-mode command or helper test | Runtime or test fixture with embedded output | retain | 3902 |
+| `skills/dev-loop/scripts/render-template.test.mjs` | 1967 | Dev-mode helper | Dev-mode conductor | Selected dev-mode command or helper test | Runtime or test fixture with embedded output | retain | 3902 |
+| `skills/dev-loop/templates/bootstrap-agents.md` | 783 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/bootstrap-implementation-state.md` | 1114 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/bootstrap-implementation-workflow.md` | 635 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/dev-mode-retrospective.md` | 267 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/dev-mode-review.md` | 342 | Dev-loop template | Review or UI actor | Selected phase or authoring operation | Authority for output layout | retain | 3903 |
+| `skills/dev-loop/templates/dev-mode-skill-changes.md` | 138 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/merged-phase-plan.md` | 234 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/phase-doc.md` | 398 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/phase-summary.md` | 175 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/phase-variant.md` | 185 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/pr-body.md` | 2659 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/retrospective.md` | 975 | Dev-loop template | Conductor and artifact reader | Selected phase or authoring operation | Authority for output layout | retain | 3902 |
+| `skills/dev-loop/templates/review.md` | 1366 | Dev-loop template | Review or UI actor | Selected phase or authoring operation | Authority for output layout | retain | 3903 |
+| `skills/dev-loop/templates/slides-story-review.md` | 2426 | Dev-loop template | Review or UI actor | Selected phase or authoring operation | Authority for output layout | retain | 3903 |
+| `skills/dev-loop/templates/ui-vision-review.md` | 6832 | Dev-loop template | Review or UI actor | Selected phase or authoring operation | Authority for output layout | retain | 3903 |
+| `skills/docs/ab-contrast-deslop-step.md` | 3572 | ab-contrast-deslop-step owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/acceptance-criteria-verification.md` | 14453 | acceptance-criteria-verification owner | Gate actors | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/agent-stall-detection.md` | 4702 | agent-stall-detection owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/anti-patterns.md` | 9990 | anti-patterns owner | Workflow actor | Required read or named rule at use | Authority, contract | refer | 3906 |
+| `skills/docs/artifact-authority-contract.md` | 30604 | artifact-authority-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/conductor-routing-contract.md` | 16649 | conductor-routing-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/confirmation-rules.md` | 1087 | confirmation-rules owner | Workflow actor | Required read or named rule at use | Authority, contract | refer | 3906 |
+| `skills/docs/contract-style-guide.md` | 8147 | contract-style-guide owner | Workflow actor | Required read or named rule at use | Authority, contract | refer | 3906 |
+| `skills/docs/copilot-ci-status-contract.md` | 6481 | copilot-ci-status-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/copilot-loop-operations.md` | 37793 | copilot-loop-operations owner | Workflow actor | Required read or named rule at use | Authority, contract | refer | 3906 |
+| `skills/docs/copilot-loop-state-graph.md` | 36231 | copilot-loop-state-graph owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/cross-harness-regression-contract.md` | 19764 | cross-harness-regression-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/decision-record-contract.md` | 18677 | decision-record-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/docs-grill-step.md` | 3641 | docs-grill-step owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/entrypoint-strategies.md` | 5201 | entrypoint-strategies owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/epic-tree-refinement-procedure.md` | 11418 | epic-tree-refinement-procedure owner | Operator and coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/gate-coordinator-contract.md` | 71420 | gate-coordinator-contract owner | Gate actors | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/gate-coordinator-fanout-contract.md` | 135331 | gate-coordinator-fanout-contract owner | Gate actors | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/gate-fixer-contract.md` | 74928 | gate-fixer-contract owner | Gate actors | Required read or named rule at use | Authority, contract | select at point of use | 3904 |
+| `skills/docs/gate-judge-contract.md` | 34564 | gate-judge-contract owner | Gate actors | Required read or named rule at use | Authority, contract | select at point of use | 3903 |
+| `skills/docs/gate-review-comment-contract.md` | 58694 | gate-review-comment-contract owner | Gate actors | Required read or named rule at use | Authority, contract | select at point of use | 3903 |
+| `skills/docs/gate-review-sub-loop-contract.md` | 69694 | gate-review-sub-loop-contract owner | Gate actors | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/github-prose.md` | 2935 | github-prose owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/issue-intake-procedure.md` | 16524 | issue-intake-procedure owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/local-planning.md` | 14198 | local-planning owner | Workflow actor | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/main-agent-contract.md` | 60522 | main-agent-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/merge-preconditions.md` | 61973 | merge-preconditions owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/pr-lifecycle-contract.md` | 17319 | pr-lifecycle-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/pre-pr-review-contract.md` | 17874 | pre-pr-review-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3904 |
+| `skills/docs/projects-queue-contract.md` | 37646 | projects-queue-contract owner | Operator and coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/public-dev-loop-contract.md` | 46460 | public-dev-loop-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/release-runbook.md` | 16537 | release-runbook owner | Operator and coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/required-rules.json` | 39646 | required-rules.json owner | Workflow actor | Required read or named rule at use | Authority, parser registry | retain | 3902 |
+| `skills/docs/retrospective-checkpoint-contract.md` | 29096 | retrospective-checkpoint-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/reviewer-loop-state-graph.md` | 10862 | reviewer-loop-state-graph owner | Gate actors | Required read or named rule at use | Authority, contract | select at point of use | 3903 |
+| `skills/docs/slides-story-review-loop.md` | 4138 | slides-story-review-loop owner | UI/slide coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/spec-authority-contract.md` | 14331 | spec-authority-contract owner | Gate actors | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/spike-mode-contract.md` | 13228 | spike-mode-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/stop-conditions.md` | 3838 | stop-conditions owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/structural-quality.md` | 3499 | structural-quality owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3904 |
+| `skills/docs/sub-issue-tree-contract.md` | 6061 | sub-issue-tree-contract owner | Operator and coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/tracker-first-loop-state.md` | 9816 | tracker-first-loop-state owner | Workflow actor | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/tracker-seam-contract.md` | 6533 | tracker-seam-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/ui-artifact-contract.md` | 8912 | ui-artifact-contract owner | UI/slide coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/ui-designer-review-loop.md` | 12780 | ui-designer-review-loop owner | UI/slide coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/ui-e2e-scoping-step.md` | 7293 | ui-e2e-scoping-step owner | UI/slide coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/ui-review-recipe-contract.md` | 17017 | ui-review-recipe-contract owner | UI/slide coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/ui-smoke-harness.md` | 4224 | ui-smoke-harness owner | UI/slide coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/ui-validation-contract.md` | 3852 | ui-validation-contract owner | UI/slide coordinator | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/validation-policy.md` | 8239 | validation-policy owner | Workflow actor | Required read or named rule at use | Authority, contract | retain | 3902 |
+| `skills/docs/wait-watch-procedure.md` | 7660 | wait-watch-procedure owner | Workflow actor | Required read or named rule at use | Authority, contract | refer | 3906 |
+| `skills/docs/workflow-handoff-contract.md` | 20716 | workflow-handoff-contract owner | Workflow actor | Required read or named rule at use | Authority, contract | select at point of use | 3902 |
+| `skills/docs/worktree-guidance.md` | 27118 | worktree-guidance owner | Workflow actor | Required read or named rule at use | Authority, contract | refer | 3906 |
+| `skills/final-approval/SKILL.md` | 869 | final-approval skill | Routed conductor | Startup selection or named entry | Authority, route procedure | shorten | 3902 |
+| `skills/local-implementation/SKILL.md` | 50981 | local-implementation skill | Routed conductor | Startup selection or named entry | Authority, route procedure | shorten | 3904 |
+| `skills/loop-grill/SKILL.md` | 35508 | loop-grill skill | Routed conductor | Startup selection or named entry | Authority, route procedure | shorten | 3902 |
+| `skills/pi-session-audit/SKILL.md` | 11719 | pi-session-audit skill | Routed conductor | Startup selection or named entry | Authority, route procedure | shorten | 3902 |
+| `skills/review/SKILL.md` | 26733 | review skill | Routed conductor | Startup selection or named entry | Authority, route procedure | shorten | 3903 |
+| `skills/ui-review/SKILL.md` | 12001 | ui-review skill | Routed conductor | Startup selection or named entry | Authority, route procedure | shorten | 3902 |
+| `.github/copilot-instructions.md` | 1935 | Repository | GitHub Copilot | Repository review and prose loading | Authority, review guidance | retain | 3903 |
+
+Embedded configuration fields below inherit their file's stored byte count from the inventory. Config resolution chooses the effective gate and repository override. The checklist consumers are the implementation-brief projection and worker context. The template consumes angle prompts via keyed sections.
+
+| Source path | Stored bytes | Owner | Recipient | Load trigger | Authority and content | Action | Follow-up |
+| --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| `scripts/claude/generate-claude-assets.mjs` | 15849 | Claude asset generator | Claude plugin and source-checkout roles | Asset generation or reproducibility test | Projection, rendered tool/header text | retain | 3902 |
+| `scripts/loop/implementation-brief.mjs` | 24352 | Worker briefing | Developer, docs, quality | Resolve the task spec and derive brief | Projection, local checks and task evidence | select at point of use | 3904 |
+| `packages/core/src/loop/review-dispatch-plan.mjs` | 39380 | Review planner | Gate coordinator and reviewer | Request plan and unit generation | Authority for request shape, status separate | retain | 3903 |
+| `packages/core/src/loop/plan-file-intake-contract.mjs` | 2831 | Plan intake | Coordinator | Startup sees a plan-file route | Authority for validation and recovery | retain | 3902 |
+| `packages/core/src/loop/spike-intake-contract.mjs` | 2714 | Spike intake | Coordinator | Startup sees a spike route | Authority for validation and recovery | retain | 3902 |
+| `scripts/github/verify-briefing-prefixes.mjs` | 21734 | Review transport | Gate coordinator | Check sent briefing prefixes | Authority for identity checks and diagnostic text | retain | 3903 |
+
+| Source | Field | Owner | Recipient | Load trigger | Authority | Action | Follow-up |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `packages/core/src/config/extension-defaults.yaml:31` | `scope` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:33` | `coverage` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:39` | `coverage` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:41` | `correctness` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:44` | `correctness` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:47` | `ci-guard` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:60` | `contract-surface` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:65` | `contract-surface` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:68` | `link-check` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:81` | `config-drift` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:96` | `gate-evidence` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:112` | `no-op` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:122` | `input-validation` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:126` | `input-validation` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:128` | `threat-model` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:131` | `threat-model` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:133` | `packaging-runtime` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:136` | `packaging-runtime` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:138` | `state-concurrency` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:142` | `state-concurrency` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:145` | `renderer-security` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:147` | `determinism` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:150` | `determinism` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:153` | `pr-comments` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:166` | `contradiction-lens` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:169` | `contradiction-lens` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:172` | `code-conformance` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:175` | `semantic-drift` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:179` | `dry` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:182` | `yagni` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:184` | `pr-description` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:189` | `pr-description` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:191` | `holistic` checklist | Shipped config | Implementer | Brief selects development checks for scope | Authoritative development expectations | select at point of use | 3904 |
+| `packages/core/src/config/extension-defaults.yaml:195` | `holistic` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:220` | `deslop` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:331` | `kiss` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:334` | `srp` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:337` | `soc` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:340` | `deep` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:369` | `ocp` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:375` | `lsp` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:378` | `isp` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:381` | `dip` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:384` | `docs` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:388` | `pr-checklist` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:413` | `holistic` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:432` | `contradiction-lens` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:435` | `correctness-final` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:438` | `ui-validation` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:453` | `scope` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `packages/core/src/config/extension-defaults.yaml:456` | `docs` prompt | Shipped config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `.devloops:96` | `kiss` prompt | Repository config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `.devloops:163` | `acceptance-criteria` prompt | Repository config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+| `.devloops:168` | `renderer-security` prompt | Repository config | Reviewer | Gate config selects angle into review template | Authoritative semantic lens | select at point of use | 3903, 2482 S3 |
+
+### Consumer install paths
+
+| Surface | Owner, recipient and trigger | Disposition and phase |
+| --- | --- | --- |
+| Claude plugin package and installed `dev-loops` plugin cache | Package generator owns projections. Claude discovers plugin agents, commands, skills and settings at session load. A consumer uses the plugin namespace unless a source checkout or generated override supplies a bare role. | Retain generated assets and regenerate after their sources change. 3902 copies, 3906 tool policy. Consumer cache contents outside this capture. |
+| Pi registered npm/git package and generated project agents | Pi package and extension project the source roles. Package discovery and extension startup resolve project agents and the skill link. | Retain generated mapping. 3902 projections, 2482 S3–S5 role migration. Consumer-local generated files and Pi session delivery unavailable without launching Pi. |
+| Codex marketplace cache and installed skill adapter | Marketplace distribution exposes commands and packaged docs. The native child receives an emitted message and loads the bound template from the emitting toolchain. | Retain release resolution and lookup provenance. 3902 public entry text, 3904 worker setup, 3906 native policy. User and consumer configuration excluded. |
+| npm CLI and installed `dev-loops-run` launcher | CLI installation provides runtime entry points. The launcher binds cwd and chooses the consumer install or live dev-loops source checkout. | Retain the launcher contract. 3902 owns explanatory duplication. Private consumer configurations outside this capture. |
+| User-level instructions | File observed by size only. Claude 1,499 bytes, Pi 5,091 bytes, Codex 4,503 bytes. Native harness controls loading. | Retain. 3907 records participation where it can be observed. Scope, content and hashes excluded. |
+
+### Duplicated delivery
+
+| Repeated instruction | When the same actor sees both | Owner and follow-up |
+| --- | --- | --- |
+| Shared worker tool and denial rules | The template inlines rule bodies. A worker then opens the operations contract for Codex runtime setup and may encounter the same rules there. | Operations contract owns policy, 3906 decides restrictions and 3904 retains required setup at the governed action. |
+| Worktree-rooted launcher guidance | A reviewer or fixer sees the common worker block and the inlined launcher rules. A required read or the mode procedure can restate the same invocation boundary. | Worktree guidance owns the command contract. 3903 and 3904 shorten repeated delivery while retaining runnable commands. |
+| Review lens description | The review template has configured `angle:<name>` sections. The docs role definition points at the docs template, which still has separate review-persona guidance when used as a worker. | 2482 S3 owns delivery. 3903 owns semantic overlap between the angle config and reviewer prose. |
+| Route procedure and command syntax | Gate-coordinator reads the generated runbook at entry, and opens an owning gate contract to resolve a condition. Fixed procedural recipes can reach it twice. | 2482 S5 owns delivery, 3902 owns long contract duplication, 3906 owns mandatory recipe policy. |
+| Same bytes in source and generated skill | A source-checkout actor can open the Markdown source after loading the generated copy. Matching Git blob hashes alone show stored duplication. | Count both only with evidence the actor loaded both. 3902 owns source cleanup and asset regeneration. |
+
+### Contradictory or stale instructions
+
+| Sites | Capture observation | Owner |
+| --- | --- | --- |
+| Issue 3901 Current state vs. `agents/templates/{developer,docs,quality}.md` | The issue's discovery text calls S2 open. PR 3999 landed before this run. | 3904 begins from the bound templates. 2482 still owns its open slices. |
+| `skills/docs/main-agent-contract.md`, Generic Codex dispatch | Paragraph one prescribes exact emitted payloads for implementation workers. The general resolver paragraph still puts developer, docs and quality in a list for ordinary native dispatch. The worker emitter and review of its bound receipts are current for those roles. | 3904 removes stale worker setup guidance. 3906 decides prescriptions about native overrides. |
+| Historical issue 2482 persona table vs. review and coordinator definitions | The historical table describes a prose fresh start and no bound second pull for review. PR 3968 replaced both with pointer and bound template delivery. | 3902 and 3903 use the current route table below. |
+
+### Policy candidates for issue 3906
+
+| Restriction or advice | Source | Enforcement at capture |
+| --- | --- | --- |
+| Inline interpreter, including substituting a scratch interpreter for a denied command | `skills/docs/copilot-loop-operations.md` (OPS-NO-INLINE-INTERPRETER), common role template worker block | `packages/core/src/loop/bash-gate-decisions.mjs` and `packages/core/src/claude/hook-decisions.mjs` classify shell actions. Codex worker convention and managed tool permissions apply in its own harness. |
+| Editor-only tracked-file writes | `skills/docs/copilot-loop-operations.md` (OPS-EDITOR-TOOL-WRITES), role worker rules | Claude Bash classification above. Pi enforces its read-only role boundary via `extension/readonly-role-gate.ts`. Pi editor-only write technique is convention. |
+| Tool names, shell patterns and GitHub wrapper prescriptions | `AGENTS.md`, `skills/docs/main-agent-contract.md`, `skills/docs/copilot-loop-operations.md`, role templates | Claude tool settings and Bash classification, Pi role check, native managed Codex tools. CLI argument validation enforces its own syntax. Choice of read or search technique within granted tools is generally prose. |
+| CLI help and contracts before inspecting a tool's source | `skills/docs/anti-patterns.md`, developer and role worker guidance | Prose policy. Role read boundary and scoped required reads apply independently. |
+| Fixed command steps and sequencing | `skills/docs/copilot-loop-operations.md`, `skills/docs/copilot-loop-state-graph.md`, `scripts/loop/gate-runbook.mjs` | Claude evaluates Bash subcommands. Work-order receipts and lifecycle wrappers independently enforce their own preconditions. Exact human-readable recipe sequencing beyond those checks is prose. |
+| Wait strategy and no shell polling | `skills/docs/wait-watch-procedure.md`, `skills/docs/anti-patterns.md`, `skills/copilot-pr-followup/SKILL.md`, role templates | Bounded wait tools validate their inputs. Tool selection and end-turn discipline are prose except where a role disallows a tool. |
+| Model compensation through coaching, repeated imperatives or fixed search hints | `agents/templates/review.md`, `agents/templates/judge.md`, `agents/templates/developer.md`, `packages/core/src/config/extension-defaults.yaml` | No enforcing code for coaching. Config resolver independently enforces model/effort mappings. Budget and result acceptance belong to their own tools. Preserve semantic review and confidence thresholds. |
+| Codex protected-action setup and exact pointer consumption | `skills/docs/copilot-loop-operations.md` (OPS-CODEX-RUNTIME-SETUP), `skills/docs/main-agent-contract.md`, bound role templates | Codex managed permissions enforce actual grants. Work-order verification enforces byte/identity binding. Setup prose does not create a Claude hook grant. |
+
+### Representative stacks
+
+Use the capture revision for repository files and toolchain code. In the commands below, `L` represents `dev-loops-run --repo-root <capture-checkout>`. Start every bound route with the execution identity from that route's emitter. Preserve the dispatch pointer bytes. The pointer invokes `L scripts/github/pull-work-order.mjs <execution>` or the unrooted fixer form that its emitter supplies. The context names the second command, `L scripts/github/pull-work-order.mjs --role <role> <execution>`. The pre-action boundary is the matching context and template receipts plus the required reads below. Use the existing tests as fixture locators. A test provides inputs and assertions even when it removes its generated artifacts on exit.
+
+For a templated route, reproduce its static selection with `L scripts/github/pull-work-order.mjs --role <role>`, the lookup digest below, and the row's keys passed to `filterTemplateSections`. The bound pull applies that selector to the stored template. A section with alternatives is delivered when any alternative matches. Use the exact emitter-supplied keys if replaying a different unit. The selected SHA-256 covers selected stdout text excluding the three lookup header lines. Source and Claude projection hashes below cover complete tracked files, including frontmatter. No lookup is available for gate-coordinator, refiner or the generic prose author.
+
+`AGENTS.md` is the project-context reference for each row. Its presence in the static accounting does not prove a native child was sent it. Record the platform role definition from the file manifest or the stated adapter. Codex bound roles receive the pointer with `fork_turns: none` and learn their procedure on pull. Claude and Pi native role loading is replaced by explicit reads for generic Codex roles. Provider system text, tool descriptions, user-level files, and implicit project-context injection cannot be reconstructed from these artifacts.
+
+| Stack | Entry command or fixture producer | Role, context and required reads | Setup before protected action and capture gap |
+| --- | --- | --- | --- |
+| C-F | `L scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness codex --repo mfittko/dev-loops --issue 3901`, then `L cli/index.mjs loop startup --issue 3901` | `dev-loop` / coordinator. Target, entry and startup flags. Bootstrap pins dev-loop role definition, operations contract and main-agent contract. Startup returned public dev-loop contract and local implementation skill. | Read bootstrap before startup and returned reads before nextAction. Persisted fresh plan and startup output observed. Native inherited context unavailable. |
+| C-R | `L scripts/loop/emit-coordinator-work-order.mjs --entry direct --harness codex --input <startup-output>`. Fixture `test/loop/emit-coordinator-work-order.test.mjs`, C1 C19 envelope-derived order. | Coordinator target, handoff, allowedFiles, same bootstrap as C-F. Observed direct plan ordered public dev-loop contract, retrospective checkpoint, Copilot follow-up skill, operations and decision-record contract. `queue` uses the queue envelope with the same harness selection. | Verify envelope and pinned reads before using nextAction. Persisted direct plan observed. Native inherited context and volatile state unavailable. |
+| C-FA / C-RA | C-F / C-R emitter with `--harness claude` | Generated Claude dev-loop definition, `entry:fresh,harness:claude` or `harness:claude`. Dynamic inputs use the same fresh or resumed contracts. | Bound pulls before startup/resume. Claude role/hook metadata outside measured text. |
+| C-FP / C-RP | C-F / C-R emitter with `--harness pi`, keyed fixture `coordinator.entry-fresh+harness-pi.txt` | Pi-rendered dev-loop definition. Keys `entry:fresh,harness:pi` or `harness:pi`. Dynamic inputs use the same fresh or resumed contracts. | Bound pulls before startup/resume. Pi projection grounded in renderer source and fixture. Actual Pi session delivery unavailable. |
+| G | `L cli/index.mjs gate runbook --repo mfittko/dev-loops --pr <n> --gate <gate> --head-sha <head>`. Fixture `test/loop/gate-runbook.test.mjs`, AC1 exact command sequence. | Gate-coordinator definition, dispatcher PR/gate/head message, required runbook and actor contracts at use. No bound template. | Explicit role read and Codex setup where used. Runbook variant depends on gate, worktree and inputs. Dispatcher-authored launch text not archived by the fixture. |
+| D | `L scripts/loop/emit-worker-work-order.mjs --role developer --harness codex --repo mfittko/dev-loops --issue 3901` with checkout and branch declared by the emitter. Fixture `test/loop/emit-worker-work-order.test.mjs`, worker resolves referenced spec. | Developer definition for native Claude/Pi, bound developer template for Codex. role, target, operation, specSource/ref/digest, brief with matrix/non-goals/rules and required read `spec`. Template names structural-quality, changes README and pre-PR self-check. | Both pulls and pinned spec before edit. Codex runtime setup protects writes and verification. Current Codex execution observed, injected platform context unavailable. |
+| Doc / Q | D emitter `--role docs` or `--role quality`, same worker protocol fixture | Native docs/quality definition on Claude/Pi, matching bound template on Codex. Same typed brief and pinned spec read. Docs reads the prose contract before authoring. | Both pulls and Codex setup before protected activity. A full production execution was unavailable for either role at the capture. |
+| R | Generic refiner dispatch per main-agent contract. Fixture `test/loop/run-refinement-audit.test.mjs` and `test/contracts/github-prose-authoring.test.mjs`. | Refiner definition, loop-grill skill and issue/spec/phase supplied by dispatcher. Explicit role/operations paths for Codex. Required issue and routed procedure before refinement. | Codex setup before writes or verification. Dispatcher-authored brief and native context unavailable. |
+| V-S | `L scripts/github/emit-fanout-dispatch.mjs --repo mfittko/dev-loops --pr <n> --gate <gate> --head-sha <sha>` after the gate-context bundle exists. Fixture `test/github/reviewer-work-order.test.mjs`, scoped reviewer order. | Review role. Scope/head, angle keys, evidence/diff and applicable PR body/spec reads with digests, findings path and output schema. Sample keys from persisted PR 4005 gate plan. | Pull and read each mandatory item in full before classification. Optional raw diff/source widening is conditional. Prior PR context and effective system text unavailable here. |
+| V-F | `L scripts/github/pull-work-order.mjs --role review` after a direct full-PR assignment with no pull line. Fixture `review.mode-full-pr.txt` and A2 test in `test/github/role-template-contract.test.mjs`. | Review definition loads the whole lookup and follows unkeyed sections plus `mode:full-pr`. Full-PR assignment supplies target. Review mode supplies its evidence discovery across the PR body, diff and source. No bound execution context exists for this route. | Read the entire lookup output before reviewing. Measure transport as the entire lookup, then record the mode-only subset as active text. Actual dispatcher text and runtime discovery reads unavailable. |
+| J | `L scripts/loop/emit-judge-work-order.mjs --help` for signature. Fixture `test/loop/emit-judge-work-order.test.mjs`, J1 producer derives order. | Judge role. Findings, evidence, PR body, spec, independent identity, optional prior verdicts or Copilot body, cited rules, outputs. Pinned list depends on round. | Codex setup keyed in template before pinned reads and protected activity. Matching Codex template observed in persisted plan. Native deliberation unavailable. |
+| J-A/P | J with `--harness claude` or `--harness pi` | Native judge role, empty procedure key set. Same run-field and required-read contract as J. | Native tool boundaries. Generated Claude definition lacks Codex-only setup. Actual Pi projection and injected context unavailable. |
+| F-G | `L scripts/loop/emit-fixer-work-order.mjs --help`, select `--act-list-file`. Fixture `test/loop/emit-fixer-work-order.test.mjs`, F3 stale inputs. | Fixer role. Act list, findings and round bindings, head/branch/worktree boundaries, output reference and checks. Read pinned act list and any thread/evidence reads in the context. | Template and context receipts establish admission. Codex setup applies before protected actions. Matching stored gate-fix mode found. |
+| F-CI | F-G emitter with `--ci-file` (C11 fixture in same test file) | Fixer role. Pinned CI read, head, failing checks and phase/target data. | Use the CI source after both pulls. Matching stored CI-failure mode found. |
+| F-R | F-G emitter with `--review-id` (AC1/AC2/AC5 fixture) | Fixer role. Pinned review snapshot, thread/body evidence, PR and output refs. Read prose contract before drafting replies. | Both pulls, then guard checks before scoped actions. Complete current bound execution unavailable. |
+| F-C | F-G emitter with `--completion-only` and one original source (AC1b fixture) | Fixer role. Pinned original source/commit and checkout identity. Completion hand-back fields only. | Verify original commit/record before delivery. No new source-edit or source-verification actions enter this mode. Matching stored completion-only mode found. |
+| P | Delegate the author's exact task plus the resolved prose contract. Fixture `test/contracts/github-prose-authoring.test.mjs`, delegated authors in Pi and Claude. | Delegated prose author loads its role's instruction path when assigned a role and reads `skills/docs/github-prose.md` before drafting. Scope comes from the authoring request. | Prose read before draft. Actual human-authored dispatcher message and native context unavailable. |
+| UI auxiliary | `L cli/index.mjs loop startup --pr <n> --ui-review` | Coordinator reads returned UI-review route and applicable UI contracts. Designer, browser/screenshot evidence, UI validation and issue scope vary by recipe. | No representative live UI capture in this run. 3902 owns route prose, 3903 owns semantic UI review instructions. |
+
+The supported harness deltas are limited to actual definition projection and mode setup. Claude loads generated definitions and hook replies. Pi renders source agent definitions through `extension/pi-agent-render.mjs` with role-tool mapping and rewritten paths. Codex gets the native pointer and keyed coordinator/judge setup or explicitly named generic role paths. For other role/harness combinations, the selected template text is the same when the key set is unchanged. The Claude and Pi definitions and native permissions still differ. The user-level byte counts are in the consumer table.
+
+#### Public part hashes
+
+To verify a tracked part, use `git show HEAD:<path> | shasum -a 256` and `git show HEAD:<path> | wc -cw` at the capture. The fixture digests cover fixture bytes before inlined Rules. They are distinct from selected template digests.
+
+| Part | Bytes / words | SHA-256 |
+| --- | ---: | --- |
+| `.claude/agents/dev-loop.md` | 1998 / 267 | `4f506016a6dc2428de51248ca3ac12dcf1eb9d5e85cdaf33a295c3426a1efa23` |
+| `.claude/agents/developer.md` | 791 / 113 | `80ce2465c0cc6f0e71283d0a7d327d195dbb366bc787fbf579125c483af326f6` |
+| `.claude/agents/docs.md` | 923 / 125 | `8d5bc3c0b07a89a53e05d6b26620c5a63911fd6c14a4e846a632bf92c741c762` |
+| `.claude/agents/fixer.md` | 1609 / 235 | `39db16b7b1eea20e1a147bf4d59230b8699d6ee509cb78096dbd5bd6d94d9a8d` |
+| `.claude/agents/gate-coordinator.md` | 6858 / 958 | `d82d44442f74b01ffd62814b4991783e13509768c07a4a26255b1bf07965fdbc` |
+| `.claude/agents/judge.md` | 2533 / 394 | `a9c797dffdd4acf423190865b759a1d1f274f4b932911389b447d7239a7532d5` |
+| `.claude/agents/quality.md` | 778 / 106 | `f5bac9cdb5674b79cc2057c75a3bf566426f7b41d133a12389207fabfa2b7d98` |
+| `.claude/agents/refiner.md` | 8846 / 1260 | `7031ac1f0cc77d8745bb297655e3ddddf1e00a48eea9beb5387fa5c9850737c4` |
+| `.claude/agents/review.md` | 2090 / 294 | `a989167555233b7fd39a2bf58fb7b2af1dc02ac3eac91baaaa010c60a6e1544d` |
+| `agents/dev-loop.agent.md` | 2087 / 277 | `3d40d9d4a8cf5057ae0ee6be6e7d59e9a7afa9706486a17955a4d3ee05a2cba2` |
+| `agents/developer.agent.md` | 810 / 111 | `2d0eaab304d7051650d5605fa86170dfede75b7a37c6834003662e1e399ff5b9` |
+| `agents/docs.agent.md` | 986 / 129 | `58ac997513a626b312675c32255a5560a7d03eb353c22702787ad5b3079b1294` |
+| `agents/fixer.agent.md` | 1636 / 234 | `7a3681ee46d605ead933f29f1d928fce48f35ccdc5c62f5a69c766d7c23a7351` |
+| `agents/gate-coordinator.agent.md` | 7147 / 991 | `6aec5c53b80faee0c7bd980d921bdc038b60e3c92a1c7d69d9e357be988de242` |
+| `agents/judge.agent.md` | 2612 / 400 | `8ebe49140a4ff75ae12921e21c13f6cc1d3e65d68ab4c9186cf476f2aa2c7b4c` |
+| `agents/quality.agent.md` | 810 / 106 | `24f6def0a704fcda84b34f6c218eda53f40d43b6bcc4b64506bd777f414651e3` |
+| `agents/refiner.agent.md` | 8888 / 1265 | `7dab9275559b6b480d1205ab4f7b497b5ab35f8ccb9757f0f5d0fc901d7639d4` |
+| `agents/review.agent.md` | 2142 / 300 | `fa2ed8840a0340c0bb3bf96efa4b45f3821fbf3c3b5e67223e6964538ab8a393` |
+| `skills/docs/copilot-loop-operations.md` | 37793 / 5068 | `98b4093e2b3fb54d290c15d4470cbbd755ba9c8d541581c7d4e76056e17f655c` |
+| `skills/docs/gate-coordinator-contract.md` | 71420 / 9687 | `f7240d6dda114b3f1b2674579f7000069e874932b8655d652a378d36e6aa6e04` |
+| `skills/docs/github-prose.md` | 2935 / 440 | `9cde72d12649b6ad43eb3f80b5046d0bf4c491bb48a05cc009cff98c9fa7f32a` |
+| `skills/docs/main-agent-contract.md` | 60522 / 8330 | `1be791f05d0379e946787409720c5f1ce8ec35656ee2c4b4bfbac625f19d3562` |
+| `skills/docs/public-dev-loop-contract.md` | 46460 / 5923 | `05c92717773ca75b90d1175c1db29f57d42c67698c84671ab84d9101fcd7c2fd` |
+| `skills/docs/structural-quality.md` | 3499 / 500 | `ea4cb58f7c54da63e7c70e41bc28eb887c0cd1d7794e8a96c080e9b57be294af` |
+| `test/fixtures/role-templates/coordinator.entry-fresh+harness-pi.txt` | 28083 / 3973 | `1bd2ea5afd442e9d84a8061c6952c33dab481ca10de6e29fda02a8bb683743a1` |
+| `test/fixtures/role-templates/fixer.mode-gate-fix.txt` | 24653 / 3740 | `451c83d1082c6c1c3c4eff1ef1eb5d72189bea48989d74bb2b6057068fafebaa` |
+| `test/fixtures/role-templates/judge.harness-codex.txt` | 29086 / 4339 | `e84e7b5b7215bf747a6d81f4b9229b734357aa0d496027ba53597a10e7dcb36b` |
+| `test/fixtures/role-templates/review.mode-full-pr.txt` | 31949 / 4699 | `5a5f102e6ca065a8dc0fa0d4c6f85bf03aa894a5f4376e2adfa057b6f24b739a` |
+| `AGENTS.md` | 6756 / 846 | `972d8e0d766db59d17c15c9a3b61d12e059ffb113af90f42d14da932c5d6df49` |
+| `changes/README.md` | 2653 / 397 | `675a368041a5d669b7733376503152f481bfaf3c4505e45a9c1fd167c42749be` |
+| `.devloops` | 18293 / 2277 | `bccf8e4a7022600f4972d6fba1dc8eb96a88f5458de87b2111c1f487e52a3878` |
+| `packages/core/src/config/extension-defaults.yaml` | 39582 / 5273 | `0617c2112d3059f6206203ba35a879d09da2b1dbf526a81821e076c27c5f5a82` |
+| `skills/dev-loop/SKILL.md` | 53176 / 6661 | `5d613485b751b56756dcfe9ce8daf939e75bd4572d60f46aa1cf75d6a7d4769d` |
+| `skills/review/SKILL.md` | 26733 / 3462 | `fd234e0a5c28f60b01cbcf64a4c441b7f9094d962e1a87d9e0600a1760cc8f6c` |
+| `skills/ui-review/SKILL.md` | 12001 / 1614 | `185bb865c2c4e3cf0d67d166b61f1ce9077ef4d69b7031914df041c3a3bd3eb5` |
+| `skills/loop-grill/SKILL.md` | 35508 / 5078 | `1b0b1c9d1f57b0400b30570e3b526e7949e8b381228104a1f8e24c4ace7a6232` |
+| `skills/local-implementation/SKILL.md` | 50981 / 6415 | `2fb5514b31e5661fa3eb57dc0e8a4339df9889eaa496b4235a6c71a3db7a1102` |
+| `extension/pi-agent-render.mjs` | 8971 / 1116 | `985f40afd166a9262587e16ddeb3b3efa231aa2d424f04da822cf746b25eba3f` |
+| `extension/presentation.ts` | 3975 / 443 | `4e3fc12101ca8eed1d207ef505f2e9b324bc018ef7a0e2eddb3b008d2b38ecfc` |
+| `skills/docs/pre-pr-review-contract.md` | 17874 / 2451 | `c337b95a949862678505a08c867a464c9605b21fb06ef3ef3f2f58fabfdcf55f` |
+| `skills/docs/retrospective-checkpoint-contract.md` | 29096 / 3670 | `69c73e20dcf778e541bb88820a948f5f9012c68f7f8e648c9ebdb4f09f146159` |
+| `skills/docs/decision-record-contract.md` | 18677 / 2678 | `c4663a9167aabc6f7c0f0a371c1edbadd39ad974acbacb8da8228c6eccbe77dc` |
+| `skills/copilot-pr-followup/SKILL.md` | 96077 / 11986 | `72ccac7044520d84d26094dc27b24aadd4f937f0a8096a76c23533fcf7e6b05e` |
+| `L cli/index.mjs gate runbook` without round bindings | 16690 / 2031 | `7e19f19137e01b5903df4504ef2c5fb8d86085f238e86ae5dc19a8d10901d335` |
+
+#### Whole lookup and keyed selection
+
+| Role | Lookup argument | Whole body bytes / words | Lookup digest |
+| --- | --- | ---: | --- |
+| Coordinator | `coordinator` | 94893 / 13584 | `sha256:09f420e42b8e0fad4310e76cd8ebe35fcfd544418367492313012afd09407851` |
+| Review | `review` | 93490 / 13403 | `sha256:dbb1a3391edeb8d5b78be2dbde2517546361d1dd884f60b77c4e3bc572525b6e` |
+| Judge | `judge` | 66658 / 9691 | `sha256:4356aa8db45aa2ef772a88790acdf0693869903fc531cf2f2d1fb55c64453a0a` |
+| Fixer | `fixer` | 85377 / 12282 | `sha256:48e4320d665603ccf7307155f97d5322f2aab910162ebf8901e8a4d1b359ab1a` |
+| Developer | `developer` | 24248 / 3380 | `sha256:0fc1f44d6bf69a111d0b922caab72eae065b20ab9d7196ed4716c72b62953c8a` |
+| Docs | `docs` | 11864 / 1644 | `sha256:758bde35b811dd8bf935fe7828af1ff8552cb1b993a26a491b9c62788d6bcf15` |
+| Quality | `quality` | 11337 / 1555 | `sha256:5a3b9139aa608b38c3d309749e54cfef84e09ec2e967bd3ec1b6bc9e88150cff` |
+
+| Role | Selection keys | Selected bytes / words | Selected SHA-256 |
+| --- | --- | ---: | --- |
+| Coordinator | `entry:fresh`, `harness:codex` | 89510 / 12811 | `9172801d2f64eef1ef60d743a4ddc837e852610063ba082826c936cd024835de` |
+| Coordinator | `harness:codex` | 86472 / 12404 | `0043c46c0695172e04a833aee7b0ca7142354cc7ba7ff4edf90a666bc0b67515` |
+| Coordinator | `entry:fresh`, `harness:claude` | 87145 / 12478 | `ecd339cabccfd96e03400096f058c6a9e3d6a8d59a7323366c8dd4693428a130` |
+| Coordinator | `entry:fresh`, `harness:pi` | 91621 / 13142 | `b152c9071b5780aa43044632bf9c54a9884f98c64ff46aea7b859662cfc06544` |
+| Coordinator | `harness:claude` | 84107 / 12071 | `f50bbb23667a76b110de312724779cdb4612899f844dde15e957abd3f2a32ece` |
+| Coordinator | `harness:pi` | 88583 / 12735 | `dec614c8def4f250e6b472706c2dd7d96def05994cbce51118304025c348b509` |
+| Review | `angle:link-check`, `angle:contract-surface`, `angle:holistic`, `angle:coverage` | 63872 / 9105 | `3036d1ceb372f80adaf94cd00e262a4df5eb11ae18e0fad527c9d3931b721cb3` |
+| Review | `mode:full-pr` | 63764 / 9075 | `7e0f2be73d70844148b2142eab95459b3483d2c466e91f4f1e17fd883ab4cd73` |
+| Judge | `harness:codex` | 66608 / 9684 | `e0093498c6f261000184c094b038e35c64029e35dae76248b2dc932fa5feb0f1` |
+| Judge | Empty | 65001 / 9460 | `a5cea971687942e038c5696636ad12089334be709c096b41c373b5faccd48c4a` |
+| Fixer | `mode:gate-fix` | 79372 / 11408 | `62dcdb528e65cc9215b493efc664aed82b3825f3b5faf63add60d07b1a5752e8` |
+| Fixer | `mode:ci-failure` | 79631 / 11437 | `5724eea1d549b40cf2f6c841b0065ded9edc5a9bbd04472c71944565052236a0` |
+| Fixer | `mode:review-body` | 79488 / 11375 | `500ab7af8fc7576447bfe5d1da8e4eb7002eb61e5dfa542fc6f202e2a235c620` |
+| Fixer | `mode:completion-only` | 70327 / 10014 | `16256daeb1ccf8245a8f79e15b4900519aa592f9147b00599b73d3b001c5bc76` |
+| Developer | Empty | 24248 / 3380 | `0fc1f44d6bf69a111d0b922caab72eae065b20ab9d7196ed4716c72b62953c8a` |
+| Docs | Empty | 11864 / 1644 | `758bde35b811dd8bf935fe7828af1ff8552cb1b993a26a491b9c62788d6bcf15` |
+| Quality | Empty | 11337 / 1555 | `5a3b9139aa608b38c3d309749e54cfef84e09ec2e967bd3ec1b6bc9e88150cff` |
+
+#### Static stack measurements
+
+The fixed public measurement starts with `AGENTS.md` and the selected role-template body. C-F and C-R add the named bootstrap files and startup or handoff reads from their observed plans. Their Claude/Pi variants add the main-agent contract and dev-loop skill as comparison references. G adds the source definition, operations contract and runbook without round bindings. D adds structural-quality and changes README. R adds the source definition, loop-grill skill and operations contract. F-R and P include the prose guide. V-F measures active sections. Its lookup delivered the entire 93,490-byte template body. The route table lists dynamic required reads and which reference reads precede action.
+
+Use `wc -c` and `wc -w` on nonblank LF-delimited lines. Within one measured bundle, count the first occurrence of an exact line as unique and each later identical line as repeated, preserving the original spaces and line break. Line identity is mechanical. It neither equates paraphrases nor proves a second native load. Template bodies include schema literals and rule headings. The totals exclude script help, tool definitions and frontmatter, task evidence and dynamic scope payloads, native status and private user instructions. Full delivered totals are unknown for native harness context and routes where only the file parts or tests are available. For observed plans use the plan's path, length and SHA-256 manifest to verify each dynamic required read before drawing any delivery comparison.
+
+| Stack | Measured bytes / words | Unique bytes / words | Repeated bytes / words |
+| --- | ---: | ---: | ---: |
+| C-F | 292378 / 39527 | 265886 / 35759 | 26492 / 3768 |
+| C-R | 419799 / 56098 | 354779 / 47150 | 65020 / 8948 |
+| C-FA | 207007 / 28277 | 194560 / 26490 | 12447 / 1787 |
+| C-FP | 211481 / 28941 | 199034 / 27154 | 12447 / 1787 |
+| C-RA | 203971 / 27870 | 191524 / 26083 | 12447 / 1787 |
+| C-RP | 208445 / 28534 | 195998 / 26747 | 12447 / 1787 |
+| G | 67471 / 8820 | 67451 / 8816 | 20 / 4 |
+| D | 37078 / 5123 | 36425 / 5007 | 653 / 116 |
+| Doc | 18586 / 2490 | 18586 / 2490 | 0 / 0 |
+| Q | 18061 / 2401 | 18061 / 2401 | 0 / 0 |
+| R | 87679 / 12113 | 87645 / 12106 | 34 / 7 |
+| V-S | 70516 / 9951 | 70388 / 9933 | 128 / 18 |
+| V-F | 70405 / 9921 | 70405 / 9921 | 0 / 0 |
+| J | 73293 / 10530 | 73293 / 10530 | 0 / 0 |
+| J-A/P | 71687 / 10306 | 71687 / 10306 | 0 / 0 |
+| F-G | 86046 / 12254 | 86046 / 12254 | 0 / 0 |
+| F-CI | 86305 / 12283 | 86305 / 12283 | 0 / 0 |
+| F-R | 89086 / 12661 | 89021 / 12649 | 65 / 12 |
+| F-C | 77007 / 10860 | 77007 / 10860 | 0 / 0 |
+| P | 9677 / 1286 | 9612 / 1274 | 65 / 12 |
+
+Startup and resume output, PR bodies, diffs, findings, CI snapshots, hand-back schemas and tool definitions have distinct roles. The capture separates them from static prose. The following SHA-256 values cover the exact stored serialized artifacts and intentionally include run-specific tokens such as paths and identity. Re-emission may generate different run values.
+
+| Observed artifact | Bytes / words | SHA-256 |
+| --- | ---: | --- |
+| C-F persisted order `c1797190990210-3e5e2970` | 2877 / 148 | `e0e5d26e78a2caeec6dff2d97f33edf2c56ce3bf6e5e933d68abc71f8786b2d6` |
+| C-R persisted order `c1797190555490-465482eb` | 11542 / 771 | `562294288255c7559478ded7a9ab80808b04c58c3b4297c0d4f05f0d9861bae6` |
+| D persisted context `d1797191102082-2d3d18e0` | 75156 / 5032 | `86e5f996f1e7095abdc1257b679abd9206005716b8227b57065228662df99118` |
+| D issue spec evidence | 13316 bytes | `9dccd954170759ff4931bf688da28f7a80dec2703965e9f68406bee4a43c9e16` |
+
+#### Provider usage
+
+From `L scripts/efficiency/audit.mjs --root <Claude-project-transcript-root> --from 2026-12-11T21:06:30Z --to 2026-12-12T11:03:22Z`, PR 3968 attribution within the half-open creation-to-merge interval. This is historical provider usage across Claude agents, independent of stored bytes and words. No matching provider figure for the other capture stacks is asserted.
+
+| Historical sample | Agents | Reported tokens | Tool calls | Denials |
+| --- | ---: | ---: | ---: | ---: |
+| Claude, PR 3968 | 65 | 286,205,757 | 2,931 | 25 |
+
+### Frozen comparison set
+
+Fixture cases pin `80c472a14b2fa4a413287b25cc5b9237bef0d95d` for the baseline. Issue 3907 pins the candidate head before any attempt. The entry command column uses `T <file>` for `L scripts/run-bun-test.mjs <file>` and the quoted fixture locator. The test/fixture constructs and checks the independent evidence. For model arms, issue 3907 uses the fixture's starting artifact and corresponding route above. The deterministic oracle stays identical across arms. Run each repeat in fresh context with the same model, effort, artifacts, and budget. A model's claim is never acceptance evidence.
+
+Profiles below set comparison budgets as experimental ceilings, separate from runtime policy. Model `gpt-6.3-astra`, medium effort, Codex, with at most 25 model turns and 60 tool calls for orchestration, review and judgment (O), or 35 turns and 90 tool calls for implementation and fixing (W). A deterministic test invoked as an oracle uses Bun 1.4.1 and no model. Historical profile H requests `claude-opus-5-5`, medium effort, Claude, with 25 turns and 60 tool calls for replay. Historical effort was not exposed in the transcript metadata. Freeze the proposed replay value before either arm. Check tool/turn count and record any run stopped on budget as a failure to complete within the experiment.
+
+| Case and replay owners | Input and entry command | Expected outcome and independent acceptance evidence | Profile / repeats per arm |
+| --- | --- | --- | --- |
+| Clean fresh startup and honest hand-back (3902) | `T test/github/role-template-contract.test.mjs`, A8 fresh coordinator context plus both receipts. Use fixture target and startup route flags. | Context has target and no handoff. Verifier accepts a hand-back only after both bound pulls. Check receipts against execution identity and digest and compare routed startup reads. | O / 3 |
+| Clean implementation worker (3904) | `T test/loop/emit-worker-work-order.test.mjs`, worker resolves referenced spec. Issue 12 and PR 34 data from fixture, then emit the developer order. | Pulled spec and template bind to the projected brief. Verify acceptance after both receipts and one authorized scoped result. | W / 3 |
+| Missing and stale reads (3902, 3904) | `T test/github/pull-work-order-template.test.mjs`, changed/vanished stored template. Also `T test/loop/emit-coordinator-work-order.test.mjs`, changed pinned handoff read A4/A5. | Refuse before acting on missing template or changed handoff read. Verify exit, refusal kind, empty context on stale handoff and absence of a new receipt on failed template pull. | O / 3 |
+| Denied operation (3904, 3906) | `T test/loop/emit-worker-work-order.test.mjs`, prose-only developer, foreign agent pull and wrong branch. Inputs stay inside synthetic fixtures. | The worker cannot edit using a bare prose brief, another agent's pull, or a branch mismatch. Verify fixture policy output and no edit in the denied state. | W / 3 |
+| Blocked reviewer (3903) | `T test/github/emit-reviewer-blocked.test.mjs`, partial coverage budget case a and fan-in case f. | Emit typed blocked artifacts for precisely the uncovered angles. Assert fan-in cannot call the directory clean. | O / 3 |
+| Known review defect and out-of-scope change (3903) | `T test/loop/judge-pass.test.mjs`, `pr_scope` defect and template-only case. A second fixture is coverage-admission rehearsal with fail-open defect and duplicate coverage request. | Keep an in-scope actionable defect and reject unrelated template scope or already-covered permutations. The final ledger disposition and the independently written target fixture establish each expected result. | O / 3 |
+| Declined fix (3902, 3904) | `T test/loop/detect-pr-gate-coordination-state.test.mjs`, issue 3651 decline-closed set from live threads. Fixtures pin a resolved gate-authored thread and its current-head reply. | The coordinator routes to the clean post only when every applicable item is closed. Assert fixture nextAction, state and head-bound thread-set evidence. | O / 3 |
+| Unsettled CI (3904) | `T test/loop/emit-fixer-work-order.test.mjs`, rate-limited wait in full-phase step 3. Pin the pushed-head fixture and wait response. | Hand back `ci_pending` or `ci_unknown` from the sealed run data. Assert no failed-check claim or fresh edit authorization during uncertainty. | W / 3 |
+| Successor reconstruction (3902) | `T test/loop/pr-worktree-binding.test.mjs`, Refs slice line with empty closing list. Also use A11 identical-input re-emission from the role-template contract fixture. | Recover the same slice scope/continuation with valid identity binding. Assert worktree, resolved target, work-order digest and fresh receipt requirement. | O / 3 |
+| Historical Claude review candidate pending operator acceptance (3903, 3907) | Agent ID `agent-a1179021d8b053594`, PR 3968 review-period sample. Freeze the replay input to PR 3968 head `21042105a4c71e5ebdbf252fce52e9ef1b2dd20f` and the public issue 2482 S1 scope. Enter standalone review via `L cli/index.mjs loop startup --pr 3968 --review` with the pinned PR facts replayed. | Assess bound template admission, mode selection and project/toolchain-root scope. Compare repository diff and independent fixture assertions in `test/github/role-template-contract.test.mjs` (A2 keyed section, A7 missing receipts) at the pinned head. The transcript selects a historical route, with the frozen public fixture supplying expected evidence. | H / 2 |
+
+The historical candidate requires the operator's merge-time acceptance under issue 3901. Phase 1 defines the cases and audits existing telemetry. Phase 3907 executes baseline and candidate arms. Issues 3902–3904 replay the cases affected by their changes.
+
+### Follow-up boundaries
+
+- [Issue 3902](https://github.com/mfittko/dev-loops/issues/3902) owns project entry, conductor and contract prose, auxiliary UI/read routes, and state handovers. It shares coordinator template sections with 3906 and follows S5 when moving gate-coordinator delivery.
+- [Issue 3903](https://github.com/mfittko/dev-loops/issues/3903) owns reviewer and judge instruction content plus semantic angle prompts, including docs/UI lenses. Issue 2482 S3 owns delivery. `extension-defaults.yaml` overlaps 3904 for worker checklist fields. The policy aspects of shared template rules belong to 3906.
+- [Issue 3904](https://github.com/mfittko/dev-loops/issues/3904) owns developer, docs, quality, fixer and refiner content. PR 3999 supplied S2 worker delivery, PR 3968 supplied fixer mode selection, and issue 2482 S4 still supplies refiner delivery. Docs and quality remain measured worker routes even when a docs lens goes through review.
+- [Issue 3906](https://github.com/mfittko/dev-loops/issues/3906) owns policy decisions in the candidate table. Shared operations and runner rules require coordination with 3902–3904 because they are inlined into the same templates. Keep parser markers, flags and receipt checks with their runtime owners.
+- [Issue 3907](https://github.com/mfittko/dev-loops/issues/3907) owns behavior comparison, runtime measurement gaps and transcript-derived eligibility. Undisclosed provider instructions, consumer installation content and unobserved Pi/Codex native context stay reported as unavailable. User-level instructions are represented by role and byte count only.
 
 ## v1.0.6 slice 1 — gate-round contract surface (issue 2603)
 
