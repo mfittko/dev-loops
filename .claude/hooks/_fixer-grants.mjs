@@ -295,7 +295,7 @@ function loadWorkerGrants(mainRoot, agentId, role) {
       const { workOrderRef, workOrderDigest: digest, executionIdentity } = receipt;
       const unit = /^(developer|docs|quality):([0-9a-f]{64})$/.exec(workOrderRef);
       if (receipt.role !== role || unit?.[1] !== role || !EXECUTION_IDENTITY_RE.test(executionIdentity)
-          || IDENTITY_ROLES[executionIdentity[0]] !== role || name !== `sha256:${sha256(workOrderRef)}.json`
+          || IDENTITY_ROLES[executionIdentity[0]] !== role || name !== `sha256:${sha256(`${workOrderRef}\n${executionIdentity}`)}.json`
           || !boundTo(mainRoot, receipt, agentId)) continue;
       const dir = path.join(mainRoot, "tmp", "worker-work-orders", `${role}-${unit[2]}`);
       // The latest emitted plan wins, including after a worker has already pulled.
