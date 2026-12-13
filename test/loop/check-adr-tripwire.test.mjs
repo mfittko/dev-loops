@@ -83,6 +83,23 @@ gates:
   }
 });
 
+test("moving a shadowed config between layers removes and adds its proportionality fields", () => {
+  const root = ".devloops.yaml";
+  const pi = ".pi/dev-loop/defaults.yaml";
+  const cap = "localImplementation: {lightMode: {maxFiles: 7}}";
+  for (const [from, to] of [[root, pi], [pi, root]]) {
+    const result = computeAdrTripwire({
+      nameStatusOutput: ns([["R100", from, to]]),
+      baseContents: { ".devloops": "{}", [from]: cap },
+      headContents: { ".devloops": "{}", [to]: cap },
+    });
+    assert.equal(result.outcome, "block");
+    assert.deepEqual(result.triggers, [from, to].map((path) => ({
+      type: "devloops-proportionality", path, fields: ["localImplementation.lightMode.maxFiles"],
+    })));
+  }
+});
+
 test("Pi defaults trigger proportionality across formats but ignore standing authorizations", () => {
   for (const ext of ["yaml", "yml", "json"]) {
     const file = `.pi/dev-loop/defaults.${ext}`;

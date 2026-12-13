@@ -326,8 +326,16 @@ export function computeAdrTripwire({
   // GATE-EXEC-PROPORTIONALITY fields differ between base and head — added,
   // modified, or removed (an absent side reads as "no fields set", `{}`, not
   // a parse failure; only genuinely unparsable YAML fails closed).
-  for (const file of files) {
-    if (!PROPORTIONALITY_PATHS.has(file.path) && !PROPORTIONALITY_PATHS.has(file.origPath)) continue;
+  const configChanges = files.flatMap((file) => {
+    const from = PROPORTIONALITY_PATHS.has(file.origPath);
+    const to = PROPORTIONALITY_PATHS.has(file.path);
+    // A move between layers can activate a shadowed cap even for an R100 rename.
+    if (from && to && DEVLOOPS_CONFIG_PATHS.includes(file.origPath) !== DEVLOOPS_CONFIG_PATHS.includes(file.path)) {
+      return [{ path: file.origPath }, { path: file.path }];
+    }
+    return from || to ? [file] : [];
+  });
+  for (const file of configChanges) {
     const baseRaw = (PROPORTIONALITY_PATHS.has(file.origPath) ? baseContents[file.origPath] : undefined) ?? baseContents[file.path] ?? null;
     const headRaw = PROPORTIONALITY_PATHS.has(file.path) ? (headContents[file.path] ?? null) : null;
     let baseParsed = {};
