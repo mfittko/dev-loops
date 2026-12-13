@@ -833,6 +833,9 @@ export function rawBodyWriteCommandView(command) {
   const view = stripQuotedLiterals(command, true, false, (body, start) => {
     const owner = words.findLast(({ w }) => w.start <= start && start < w.end);
     if (owner && TEXT_CONSUMER_RE.test(receiverOf(owner.words))) return false;
+    if (owner && receiverOf(owner.words) === "git" &&
+      /^(?:-m|--message)$/.test(owner.words[owner.k - 1]?.value) &&
+      owner.words.slice(0, owner.k).some((w) => w.value === "commit")) return false;
     const prefix = command.slice(0, start);
     if (/(?:^|\s)(?:--title|-t)(?:=|\s+)$/.test(prefix) &&
       tok.segments.some((s) => s.start <= start && start < s.end && segmentHead(s) === "dev-loops-run")) return false;
@@ -859,7 +862,9 @@ export function rawBodyWriteApiTargetsProtectedPath(command) {
   if (incomplete || ticks.length || segments.length !== 1 || segments[0].heredocs.length ||
     segments[0].words.some((w) => w.subs.length || (w.op && !w.target))) return true;
   // The tokenizer folds each file redirect and its target into one operator word.
-  const [exe, verb, ...args] = segments[0].words.filter((w) => !w.op).map((word) => word.value);
+  const operands = segments[0].words.filter((w) => !w.op);
+  const first = operands.findIndex((w) => !ENV_ASSIGNMENT_WORD_RE.test(w.raw));
+  const [exe, verb, ...args] = operands.slice(first).map((word) => word.value);
   if (exe?.split("/").at(-1)?.toLowerCase() !== "gh" || verb?.toLowerCase() !== "api") return true;
   const endpoint = ghApiEndpoint(args, true)?.replace(/\?[a-z\d_.~%=&-]*$/i, "");
   if (!endpoint || !/^(?:https?:\/\/[a-z\d.-]+\/)?\/?[a-z\d_.-]+(?:\/[a-z\d_.-]+)*\/?$/i.test(endpoint)) return true;
