@@ -11,6 +11,7 @@
  */
 
 import { statSync } from "node:fs";
+import { stripLeadingWrappers, tokenizeShellCommand } from "./_bash-command-classify.mjs";
 import { resolveRunId } from "./_run-context.mjs";
 import { isUnderWorktreePath } from "./_worktree-guard.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath } from "./_work-order-digest.mjs";
@@ -261,9 +262,8 @@ export function decideBashGate({
   if (typeof command !== "string") {
     return ALLOW;
   }
-  if (workerContextRole(agentType) && command.includes("pull-work-order.mjs")
-      && WORKER_PULL_ARGUMENT_RE.test(command)
-      && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command)) {
+  if (workerContextRole(agentType) && !parseSanctionedPullLine(command)
+      && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command) && isWorkerPullAttempt(command)) {
     return {
       decision: "deny",
       reason: "WORKER_PULL_LINE: Run the context and bound template pulls as printed, one command at a time.",
@@ -681,7 +681,29 @@ export function workerContextRole(agentType) {
   const role = normalizeAgentType(agentType);
   return isWorkerAgentType(agentType) && WORKER_CONTEXT_ROLES.includes(role) ? role : null;
 }
-const WORKER_PULL_ARGUMENT_RE = new RegExp(`\\b${IDENTITY_PATTERN}\\b|--role(?:=|\\s|$)`);
+const WORK_ORDER_PULL_SCRIPT = /(?:^|\/)pull-work-order\.mjs$/;
+const WORK_ORDER_PULL_RUNNER = /^(?:dev-loops-run|node|bun|pull-work-order\.mjs)$/;
+const WORKER_PULL_ARGUMENT_RE = /^--role(?:=|$)/;
+
+/** Normalize shell words only to recognize an attempt. Authorization still uses the original exact line. */
+function isWorkerPullAttempt(command) {
+  const matches = (segments) => segments.some(({ words }) => {
+    const args = words.map(({ value }) => value);
+    const unwrapped = stripLeadingWrappers(args.join(" ").replace(/^\(+/, ""));
+    const head = unwrapped.split(/\s+/, 1)[0];
+    const script = args.findIndex((value) => WORK_ORDER_PULL_SCRIPT.test(value));
+    if (script >= 0 && WORK_ORDER_PULL_RUNNER.test(head)
+        && args.slice(script + 1).some((value) => EXECUTION_IDENTITY_RE.test(value) || WORKER_PULL_ARGUMENT_RE.test(value))) return true;
+    if (head === "eval" && isWorkerPullAttempt(unwrapped.slice(head.length))) return true;
+    if (/^(?:ba|da|k|z)?sh$/.test(head)) {
+      const flag = args.findIndex((arg) => /^-[A-Za-z]*c[A-Za-z]*$|^--command$/.test(arg));
+      if (flag >= 0 && args[flag + 1] && isWorkerPullAttempt(args[flag + 1])) return true;
+    }
+    return words.some(({ subs }) => subs.some(({ segments: children }) => matches(children)));
+  });
+  const { segments, ticks } = tokenizeShellCommand(command);
+  return matches(segments) || ticks.some((tick) => isWorkerPullAttempt(tick.slice(1, -1)));
+}
 
 const isInsidePath = (p, root) => p === root || p.startsWith(`${root}/`);
 /** True when checkout-relative `rel` is under one of a grant's `allowedPaths` (segment prefix). */
