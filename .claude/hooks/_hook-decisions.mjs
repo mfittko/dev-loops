@@ -266,7 +266,7 @@ export function decideBashGate({
       && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command) && isWorkerPullAttempt(command)) {
     return {
       decision: "deny",
-      reason: "WORKER_PULL_LINE: Run the context and bound template pulls as printed, one command at a time.",
+      reason: withHookMarker("WORKER_PULL_LINE", "WORKER_PULL_LINE: Run the context and bound template pulls as printed, one command at a time."),
     };
   }
 
@@ -714,7 +714,7 @@ export function decideWorkerWriteGuard({ agentType, targetPath, symlinked = fals
   if (!workerContextRole(agentType)) return ALLOW;
   const deny = (why) => ({
     decision: "deny",
-    reason: `WORKER_NO_GRANT: ${why}. Run the exact dispatched context pull, then its first required read, the bound role-template pull. Both must be pulled by this agent for the target branch.`,
+    reason: withHookMarker("WORKER_NO_GRANT", `WORKER_NO_GRANT: ${why}. Run the exact dispatched context pull, then its first required read, the bound role-template pull. Both must be pulled by this agent for the target branch.`),
   });
   if (typeof targetPath !== "string" || !targetPath.startsWith("/") || symlinked || !checkouts.length) {
     return deny("the target must be an absolute path without symlinks and the checkout list must resolve");
