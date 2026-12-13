@@ -1,48 +1,108 @@
 import assert from "node:assert/strict";
-import { test } from "bun:test";
-
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { ANGLE_LINE_MAX, condenseAnglePrompt, resolveChecklistItems, resolveSelfCheckAngles } from "../../scripts/loop/_self-check-items.mjs";
+import { test } from "bun:test";
+import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
+import { filterTemplateSections, REVIEWER_WORK_ORDER_MAX_BYTES } from "../../scripts/github/_work-order-protocol.mjs";
+import { pinRoleTemplate } from "../../scripts/github/_role-template.mjs";
+import { resolveHeadAngles } from "../../scripts/github/write-gate-context.mjs";
+import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mjs";
+import { withTempDir } from "../_helpers.mjs";
 
-test("condenseAnglePrompt keeps the first sentence, caps it, and falls back for an empty prompt", () => {
-  assert.equal(condenseAnglePrompt("Check tests.  Then more\ntext.", "a"), "Check tests.");
-  assert.equal(condenseAnglePrompt("x".repeat(500), "a").length, ANGLE_LINE_MAX);
-  assert.equal(condenseAnglePrompt("", "coverage"), "Apply the coverage review angle while writing.");
-  assert.equal(condenseAnglePrompt(undefined, "coverage"), "Apply the coverage review angle while writing.");
+const seamDiff = {
+  nameStatusOutput: "M\tsrc/a.mjs",
+  diffOutput: "diff --git a/src/a.mjs b/src/a.mjs\n--- a/src/a.mjs\n+++ b/src/a.mjs\n@@ -1 +1 @@\n-const body = null;\n+const body = await fetch(url);\n",
+};
+
+test("worker selects the two live gate sets for the same diff, label and size floor", async () => {
+  await withTempDir(async (root) => {
+    const { config } = await loadDevLoopConfig({ repoRoot: root });
+    const planned = await resolveImplementationAngles(config, { plannedPaths: ["src/a.mjs"] }, root);
+    assert.ok(planned.conditional.some(({ angle, triggers }) => angle === "threat-model" && triggers.some((trigger) => trigger.startsWith("SECURITY_SENSITIVE_SEAM:"))));
+    for (const facts of [
+      { diff: seamDiff },
+      { diff: seamDiff, fullLabel: true },
+      { diff: seamDiff, checkFloors: true, sizeOutcome: { outcome: "escalate" } },
+    ]) {
+      const actual = await resolveImplementationAngles(config, facts, root);
+      assert.equal(Object.hasOwn(actual, "conditional"), false);
+      assert.ok(actual.draft_gate.includes("threat-model"));
+      assert.ok(actual.draft_gate.length > 8);
+      for (const gate of ["draft_gate", "pre_approval_gate"]) {
+        const { recommendedAngles } = await resolveHeadAngles(config, gate, { ...facts, seamInput: { gate } }, root);
+        assert.deepEqual(actual[gate], recommendedAngles);
+      }
+    }
+  });
 });
 
-test("condenseAnglePrompt does not end the sentence at e.g., i.e. or etc.", () => {
-  assert.equal(condenseAnglePrompt("Flag modules that mix concerns (e.g. I/O + logic). More.", "a"), "Flag modules that mix concerns (e.g. I/O + logic).");
-  assert.equal(condenseAnglePrompt("Use tools, i.e. the linter. More.", "a"), "Use tools, i.e. the linter.");
+test("implementation pulls keep full prompts within the budget and preserve all selected criteria", async () => {
+  const run = async (extra, root) => {
+    const body = "Later paragraph: " + "é".repeat(10_000) + extra;
+    await writeFile(path.join(root, ".devloops"), JSON.stringify({ version: 1, gates: { draft: { angles: [
+      { name: "coverage", prompt: "Coverage criteria.\n\n" + body, "developer-checklist": ["C1: Cover the empty case."] },
+      { name: "correctness", prompt: "Correctness criteria.\n\n" + body, "developer-checklist": ["K1: Check the result."] },
+      { name: "holistic", prompt: "Unselected reviewer text." },
+      { name: "custom angle", "developer-checklist": ["X1: Keep the custom checklist."] },
+    ] } } }));
+    const { config } = await loadDevLoopConfig({ repoRoot: root });
+    const pin = await pinRoleTemplate({
+      role: "developer", tmpRoot: path.join(root, "tmp"), config,
+      angleSelection: { draft_gate: ["coverage", "correctness", "custom angle"], pre_approval_gate: [] },
+    });
+    const stored = await readFile(pin.path, "utf8");
+    const text = filterTemplateSections(stored, pin.keys);
+    const angleBytes = Buffer.byteLength(text) - Buffer.byteLength(filterTemplateSections(stored));
+    return { digest: pin.digest, text, angleBytes, keys: pin.keys, config };
+  };
+  await withTempDir(async (left) => withTempDir(async (right) => {
+    const a = await run("", left);
+    const b = await run("", right);
+    assert.equal(a.digest, b.digest);
+    assert.equal(a.text, b.text);
+    assert.ok(a.angleBytes <= REVIEWER_WORK_ORDER_MAX_BYTES);
+    assert.ok(a.keys.includes("angle:correctness"), JSON.stringify(a.keys));
+    assert.ok(a.text.includes(resolveReviewerRole(a.config, "correctness").prompt.trim()));
+    assert.match(a.text, /Coverage criteria\.\s+- C1: Cover the empty case\./u);
+    assert.doesNotMatch(a.text, /Unselected reviewer text\./u);
+    assert.match(a.text, /X1: Keep the custom checklist\./u);
+    assert.match(a.text, /dev-loops-run scripts\/github\/pull-work-order\.mjs --role developer`/u);
+    assert.notEqual(a.digest, (await run("Prompt changed.", right)).digest);
+  }));
 });
 
-test("resolveSelfCheckAngles falls back to the shipped defaults, capped at 8 lines, for a root without config", async () => {
-  const angles = await resolveSelfCheckAngles("/nonexistent-issue-3395-root", ["a.mjs"]);
-  assert.ok(angles.length > 0 && angles.length <= 8);
-  assert.ok(angles.every((a) => a.id === `angle:${a.angle}` && a.constraint.length <= ANGLE_LINE_MAX));
+test("the criteria-only template refuses when the first paragraph alone exceeds the ceiling", async () => {
+  await withTempDir(async (root) => {
+    const config = { gates: { draft: { angles: [{ name: "coverage", prompt: "é".repeat(REVIEWER_WORK_ORDER_MAX_BYTES) }] } } };
+    await assert.rejects(pinRoleTemplate({
+      role: "developer", tmpRoot: path.join(root, "tmp"), config,
+      angleSelection: { draft_gate: ["coverage"], pre_approval_gate: [] },
+    }), { refusal: "role_template_angle_budget_exceeded" });
+  });
 });
 
-test("a prompt-less angle entry with a developer-checklist yields the fallback constraint, not the checklist text", async () => {
-  const config = { gates: { draft: { angles: [{ name: "x", persona: "review", "developer-checklist": ["X1: Check the thing"] }] } } };
-  const [angle] = await resolveSelfCheckAngles("/nonexistent-issue-3396-root", ["a.mjs"], { config });
-  assert.equal(angle.constraint, "Apply the x review angle while writing.");
+test("developer and fixer templates fit with this repository's configured angles", async () => {
+  await withTempDir(async (root) => {
+    const repoRoot = path.resolve(import.meta.dirname, "../..");
+    const { config } = await loadDevLoopConfig({ repoRoot });
+    const angleSelection = await resolveImplementationAngles(config, { diff: seamDiff, fullLabel: true }, repoRoot);
+    for (const [role, keys] of [["developer", []], ["fixer", ["mode:gate-fix"]]]) {
+      const pin = await pinRoleTemplate({ role, keys, tmpRoot: path.join(root, "tmp"), config, angleSelection });
+      const stored = await readFile(pin.path, "utf8");
+      const text = filterTemplateSections(stored, pin.keys);
+      const angleBytes = Buffer.byteLength(text) - Buffer.byteLength(filterTemplateSections(stored, keys));
+      assert.match(text, /### Angle: threat-model\b/);
+      assert.ok(angleBytes > 0 && angleBytes <= REVIEWER_WORK_ORDER_MAX_BYTES, `${role}: ${angleBytes} angle bytes`);
+    }
+  });
 });
 
-test("a duplicate developer-checklist id across angles yields no items", async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "issue-3395-dup-"));
-  try {
-    writeFileSync(path.join(dir, ".devloops"), JSON.stringify({ version: 1, gates: { draft: { angles: [{ name: "coverage", "developer-checklist": ["C1: reuse"] }, { name: "correctness", "developer-checklist": ["C1: clash"] }] } } }));
-    assert.deepEqual(await resolveChecklistItems(dir, ["a.mjs"]), []);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-test("resolveChecklistItems skips the checklist of an angle a consumer layer disables with enabled: false", async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "issue-3395-disabled-"));
-  try {
-    writeFileSync(path.join(dir, ".devloops"), JSON.stringify({ version: 1, gates: { draft: { angles: [{ name: "threat-model", enabled: false }] } } }));
-    assert.ok(!(await resolveChecklistItems(dir, ["a.mjs"])).some((i) => i.id === "T1"));
-    assert.ok((await resolveChecklistItems(dir, ["a.mjs"])).some((i) => i.id === "C1"));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+test("gate, judge and reviewer entry points do not consume implementation angle selections", async () => {
+  for (const file of [
+    "github/write-gate-context.mjs", "github/emit-fanout-dispatch.mjs", "github/compose-reviewer-prompt.mjs",
+    "loop/emit-judge-work-order.mjs", "loop/judge-pass.mjs", "loop/consolidate-fanin.mjs",
+  ]) {
+    const source = await readFile(new URL(`../../scripts/${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /angleSelection|resolveImplementationAngles/u, file);
+  }
 });

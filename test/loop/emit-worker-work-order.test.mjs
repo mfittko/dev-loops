@@ -3,8 +3,10 @@ import { spawnSync } from "node:child_process";
 import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { mock, test } from "bun:test";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 import { pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mjs";
+import { captureDiffFromBase, readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mjs";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
 import "../../scripts/loop/emit-worker-work-order.mjs";
 
@@ -57,6 +59,10 @@ test("worker emission resolves the referenced spec and pins the same projection 
       assert.match(bound.stdout, /structural-quality\.md/);
       assert.match(bound.stdout, /changes\/README\.md/);
       assert.match(bound.stdout, /<type>\(<scope>\)/);
+      assert.ok(order.angleSelection.draft_gate.length > 0);
+      assert.ok(order.angleSelection.pre_approval_gate.length > 0);
+      assert.match(bound.stdout, /### Angle: threat-model\b/);
+      assert.doesNotMatch(plain.stdout, /### Angle:/, "template prompts stay out of the execution context");
       assert.equal((await verify()).code, 0);
       const accepted = await verify("--fields", "ok");
       assert.equal(accepted.code, 0);
@@ -88,6 +94,36 @@ test("worker emission resolves the referenced spec and pins the same projection 
     assert.equal(plain.code, 0, plain.stderr || plain.stdout);
     const order = JSON.parse(plain.stdout.split("\n```json\n").at(-1).slice(0, -5));
     assert.equal(await readFile(order.requiredReads[0].path, "utf8"), spec + "\n");
+  });
+});
+
+test("PR worker uses the committed diff, base and gate:full label from the PR", async () => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd, { branch: "integration" });
+    runGitFixture(cwd, ["checkout", "-qb", "implementation"]);
+    await writeFile(path.join(cwd, "network.mjs"), "export const response = await fetch(url);\n");
+    runGitFixture(cwd, ["add", "network.mjs"]);
+    runGitFixture(cwd, ["commit", "-qm", "add network code"]);
+    const gh = await writeGhStub(cwd, [{
+      assertArgs: ["pr", "view", "34"],
+      stdout: JSON.stringify({ number: 34, body: spec, baseRefName: "integration", labels: [{ name: "gate:full" }] }),
+    }]);
+    const options = { cwd, env: gh.env };
+    const emitted = await runNode(emitter, ["--role", "developer", "--repo", "o/r", "--harness", "codex", "--pr", "34", "--paths", "ignored.md"], options);
+    assert.equal(emitted.code, 0, emitted.stderr);
+    const { executionIdentity } = JSON.parse(emitted.stdout);
+    const plain = await runNode(puller, [executionIdentity], options);
+    assert.equal(plain.code, 0, plain.stderr);
+    const order = JSON.parse(plain.stdout.split("\n```json\n").at(-1).slice(0, -5));
+    const { config } = await loadDevLoopConfig({ repoRoot: cwd });
+    const diff = captureDiffFromBase("integration", { repoRoot: cwd });
+    const sizeOutcome = await readSizeOutcome({ base: "integration", repoRoot: cwd });
+    for (const gate of ["draft_gate", "pre_approval_gate"]) {
+      const { recommendedAngles } = await resolveHeadAngles(config, gate, { diff, fullLabel: true, sizeOutcome, checkFloors: true, seamInput: { gate } }, cwd);
+      assert.deepEqual(order.angleSelection[gate], recommendedAngles);
+    }
+    assert.equal(Object.hasOwn(order.angleSelection, "conditional"), false);
+    assert.ok(order.angleSelection.draft_gate.includes("threat-model"));
   });
 });
 

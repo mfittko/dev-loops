@@ -11,11 +11,11 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveReviewerRole } from "@dev-loops/core/config";
+import { findAngleEntry, resolveReviewerRole } from "@dev-loops/core/config";
 import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mjs";
 import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mjs";
-import { SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
+import { REVIEWER_WORK_ORDER_MAX_BYTES, SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, filterTemplateSections, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
 
 const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 
@@ -164,16 +164,62 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
  * The keyed `angle:<name>` sections of every angle the resolved `config` gives a prompt (ADR 2482), sorted by name. Every
  * review context at one revision and config therefore pins one template, and a unit's keys select its own angles.
  */
-function reviewAngleSections(config) {
+function configuredAngleNames(config) {
   const names = Object.values(config?.gates ?? {}).flatMap((gate) => (Array.isArray(gate?.angles) ? gate.angles : [])).map((entry) => (typeof entry === "string" ? entry : entry?.name));
-  return [...new Set(names.filter((name) => typeof name === "string" && name !== ""))].sort().flatMap((angle) => {
+  return [...new Set(names.filter((name) => typeof name === "string" && name !== ""))].sort();
+}
+
+const angleSection = (key, heading, body) => `\n<!-- section: ${key} -->\n${heading}\n${body}\n<!-- /section -->\n`;
+
+function reviewAngleSections(config) {
+  return configuredAngleNames(config).flatMap((angle) => {
     const { persona, prompt } = resolveReviewerRole(config, angle);
-    return typeof prompt === "string" && prompt.trim().length > 0 ? [`\n<!-- section: angle:${angle} -->\n### Angle: ${angle} (persona: ${persona})\n${prompt}\n<!-- /section -->\n`] : [];
+    return typeof prompt === "string" && prompt.trim().length > 0 ? [angleSection(`angle:${angle}`, `### Angle: ${angle} (persona: ${persona})`, prompt)] : [];
   });
 }
 
-// A builder takes `{ config }`, the resolved dev-loops config; only the review template reads it.
-for (const role of ["judge", "fixer", "coordinator", ...WORKER_CONTEXT_ROLES]) registerRoleTemplate(role, () => buildSourceTemplate(role));
+function implementationAngleSections(config, role) {
+  // The gate can add threat-model to a head even when neither gate lists it.
+  const names = [...new Set([...configuredAngleNames(config), "threat-model"])].sort();
+  const sections = names.map((angle) => {
+    const { persona, prompt } = resolveReviewerRole(config, angle);
+    const entry = findAngleEntry(config, angle);
+    const heading = `### Angle: ${angle} (persona: ${persona})`;
+    const checklist = (entry?.["developer-checklist"] ?? []).map((line) => `- ${line}`).join("\n");
+    const criteria = [entry?.prompt?.trim().split(/\r?\n[\t ]*\r?\n/u, 1)[0], checklist].filter(Boolean).join("\n\n");
+    const full = prompt?.trim() || [entry?.prompt, checklist].filter(Boolean).join("\n\n") || "Apply the angle's reviewer criteria.";
+    const key = encodeURIComponent(angle);
+    return angleSection(`angle:${key}`, heading, full) + angleSection(`criteria:${key}`, heading, criteria || full);
+  });
+  sections.push(angleSection("angle-lookup", "### Full angle prompts", `Run \`dev-loops-run scripts/github/pull-work-order.mjs --role ${role}\` for the full text of the angles shown with criteria only.`));
+  return sections.join("");
+}
+
+function implementationAngleKeys(role, text, keys, selection) {
+  const names = [...new Set([...selection.draft_gate, ...selection.pre_approval_gate, ...(selection.conditional ?? []).map(({ angle }) => angle)])].sort();
+  const full = names.map((angle) => `angle:${encodeURIComponent(angle)}`);
+  // The prompt ceiling applies to angle sections. The separately required role procedure stays intact.
+  const procedureBytes = Buffer.byteLength(filterTemplateSections(text, keys));
+  const angleBytes = (selected) => Buffer.byteLength(filterTemplateSections(text, selected)) - procedureBytes;
+  const fits = (selected) => angleBytes(selected) <= REVIEWER_WORK_ORDER_MAX_BYTES;
+  if (fits([...keys, ...full])) return [...keys, ...full];
+  let selected = [...keys, ...names.map((angle) => `criteria:${encodeURIComponent(angle)}`), "angle-lookup"];
+  if (!fits(selected)) {
+    throw new WorkOrderRefusal("role_template_angle_budget_exceeded", `the ${role} template's criteria-only angles take ${angleBytes(selected)} bytes, over the ${REVIEWER_WORK_ORDER_MAX_BYTES}-byte angle ceiling`, false, "shorten the configured angle prompts' first paragraphs or developer-checklist lines, then re-emit the work order");
+  }
+  for (const [index, key] of full.entries()) {
+    const next = selected.with(keys.length + index, key);
+    if (!fits(next)) break;
+    selected = next;
+  }
+  return selected;
+}
+
+for (const role of ["judge", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
+for (const role of ["fixer", ...WORKER_CONTEXT_ROLES]) registerRoleTemplate(role, ({ config } = {}) => {
+  const built = buildSourceTemplate(role);
+  return built.ok ? { ...built, text: built.text + implementationAngleSections(config, role) } : built;
+});
 registerRoleTemplate("review", ({ config } = {}) => {
   const built = buildSourceTemplate("review");
   return built.ok ? { ...built, text: built.text + reviewAngleSections(config).join("") } : built;
@@ -222,14 +268,16 @@ export const assertPinnedKeys = (pin) => assertSectionMarkers(pin.role, readFile
  * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
  * pin for the context: `{ role, path, digest, toolchainRoot, keys?, root? }` (ADR 2482). `keys` name the keyed sections the
  * context selects; `toolchainRoot` is the emitting toolchain, which the template's worker rules resolve contracts against;
- * `rooted: false` makes the first-read line use the plain launcher. `config` is the resolved dev-loops config the builder reads
- * (the review template's angle sections). A refusal of the builder throws as a WorkOrderRefusal.
+ * `rooted: false` makes the first-read line use the plain launcher. The resolved `config` supplies the angle catalog.
+ * `angleSelection` pins the selected full-prompt or criteria keys for an implementation role.
+ * A refusal of the builder throws as a WorkOrderRefusal.
  */
-export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, config }) {
+export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, config, angleSelection }) {
   const build = roleTemplateBuilder(role);
   if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`, false, `operator: dispatch one of the roles with a template (${[...ROLE_TEMPLATES.keys()].join(", ")}), or register a template source for ${role}`);
   const built = build({ config });
   if (!built.ok) throw new WorkOrderRefusal(built.reason, built.error, false, built.recovery);
+  if (angleSelection) keys = implementationAngleKeys(role, built.text, keys ?? [], angleSelection);
   assertSectionMarkers(role, built.text, keys);
   const digest = materializationHash(built.text);
   tmpRoot = path.resolve(tmpRoot);
