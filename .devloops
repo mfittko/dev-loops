@@ -214,10 +214,14 @@ localImplementation:
 models:
   harnesses:
     codex:
+      conductor: { model: gpt-6.3-astra }
       tiers:
-        low: { model: gpt-6.1-sol }
-        high: { model: gpt-6-astra }
-        pre-pr-strong: { model: gpt-6-astra }
+        low: { model: gpt-6.2-sol }
+        high: { model: gpt-6.3-astra }
+        pre-pr-strong: { model: gpt-6.3-astra }
+      roles:
+        dev-loop: { model: gpt-6.3-astra }
+        gate-coordinator: { model: gpt-6.3-astra }
   tiers:
     low:
       claude: sonnet
@@ -227,7 +231,7 @@ models:
       pi: openai-codex/gpt-6.2-astra
     pre-pr-strong:
       claude: opus
-      pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1017
+      pi: openai-codex/gpt-6.2-astra
   roleTiers:
     pre-push-reviewer: pre-pr-strong
     judge: high
