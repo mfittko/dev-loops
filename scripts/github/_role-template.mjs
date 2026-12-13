@@ -196,7 +196,7 @@ function implementationAngleSections(config, role) {
     const key = encodeURIComponent(angle);
     sections.push(angleSection(`angle:${key}`, heading, full), angleSection(`criteria:${key}`, heading, criteria || full));
   }
-  sections.push(angleSection("angle-lookup", "### Full angle prompts", `Run \`dev-loops-run scripts/github/pull-work-order.mjs --role ${role}\` for the full text of the angles shown with criteria only.`));
+  sections.push(angleSection("angle-lookup", "### Full angle prompts", `Run \`dev-loops-run --repo-root "<checkout>" scripts/github/pull-work-order.mjs --role ${role}\` for the full text of the angles shown with criteria only. Replace <checkout> with ${role === "fixer" ? "the worktree matching mutationAuthority.branch" : "target.checkout"} from your execution context.`));
   return { ok: true, text: sections.join("") };
 }
 

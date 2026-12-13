@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
@@ -83,8 +84,12 @@ test("implementation pulls keep full prompts within the budget and preserve all 
     assert.match(a.text, /Coverage criteria\.\s+- C1: Cover the empty case\./u);
     assert.doesNotMatch(a.text, /Unselected reviewer text\./u);
     assert.match(a.text, /X1: Keep the custom checklist\./u);
-    assert.match(a.text, /dev-loops-run scripts\/github\/pull-work-order\.mjs --role developer`/u);
+    assert.match(a.text, /dev-loops-run --repo-root "<checkout>" scripts\/github\/pull-work-order\.mjs --role developer`/u);
     assert.notEqual(a.digest, (await run("Prompt changed.", right)).digest);
+    const lookup = execFileSync(path.resolve(import.meta.dirname, "../../.claude/bin/dev-loops-run"),
+      ["--repo-root", right, "scripts/github/pull-work-order.mjs", "--role", "developer"],
+      { cwd: left, encoding: "utf8", timeout: 10_000 });
+    assert.match(lookup, /Prompt changed\./u);
   }));
 });
 
