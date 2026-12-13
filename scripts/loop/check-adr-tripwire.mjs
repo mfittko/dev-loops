@@ -122,7 +122,7 @@ export const GATE_CONFIG_PATH = "packages/core/src/config/extension-defaults.yam
 export const DEVLOOPS_CONFIG_PATHS = Object.freeze([".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json"]);
 const touchesFamily = (f) => DEVLOOPS_CONFIG_PATHS.includes(f.path) || DEVLOOPS_CONFIG_PATHS.includes(f.origPath);
 const piDefaultsPaths = [".pi/dev-loop/defaults.yaml", ".pi/dev-loop/defaults.yml", ".pi/dev-loop/defaults.json"];
-const renamesPiDefaults = (file) => piDefaultsPaths.includes(file.origPath) && piDefaultsPaths.includes(file.path);
+const touchesPiDefaults = (file) => piDefaultsPaths.includes(file.origPath) || piDefaultsPaths.includes(file.path);
 const PROPORTIONALITY_PATHS = new Set([...DEVLOOPS_CONFIG_PATHS, ...piDefaultsPaths]);
 export const isConfigSource = (name) => name === GATE_CONFIG_PATH || PROPORTIONALITY_PATHS.has(name);
 // Back-compat alias for the single canonical (bare) filename — still the
@@ -335,8 +335,8 @@ export function computeAdrTripwire({
     }
     return from || to ? [file] : [];
   });
-  // A rename can change which variant selectConfigSource reads without changing any bytes.
-  if (files.some(renamesPiDefaults)) {
+  // Even an empty override can change which variant selectConfigSource reads.
+  if (files.some(touchesPiDefaults)) {
     const origPath = piDefaultsPaths.find((name) => baseContents[name] != null);
     const path = piDefaultsPaths.find((name) => headContents[name] != null);
     if (origPath && path && origPath !== path && !files.some((f) => f.origPath === origPath && f.path === path)) {
@@ -516,7 +516,7 @@ export async function evaluateAdrTripwire({
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
   const gitEnv = gitEnvNoDirOverrides(env);
-  const nameStatusOutput = runGit(["diff", "--name-status", `${base}...${head}`], { repoRoot, env: gitEnv });
+  const nameStatusOutput = runGit(["diff", "--find-renames", "--name-status", `${base}...${head}`], { repoRoot, env: gitEnv });
   const files = parseNameStatus(nameStatusOutput);
   // Read base contents at the merge base so they match the three-dot diff above.
   let baseRef = base;
@@ -535,7 +535,7 @@ export async function evaluateAdrTripwire({
     try { headContents[file.path] = runGit(["show", `${head}:${file.path}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
   }
   // Effective-file comparisons also need unchanged siblings.
-  for (const [matches, paths] of [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [renamesPiDefaults, piDefaultsPaths]]) {
+  for (const [matches, paths] of [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [touchesPiDefaults, piDefaultsPaths]]) {
     if (!files.some(matches)) continue;
     for (const name of paths) {
       if (baseContents[name] === undefined) {
