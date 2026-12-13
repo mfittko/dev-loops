@@ -39,7 +39,7 @@ export const OPERATOR_OWNED_LINES = Object.freeze([
     label: "an `adr-tripwire:allow` line",
     matches: (body) => WAIVER_LINE_RE.test(body),
     standingAuthorization: false,
-    refusal: refusal("an `adr-tripwire:allow` line", "That line is the ADR tripwire waiver. Only `dev-loops pr waive-adr-tripwire` writes it, in the PR body. No flag overrides this."),
+    refusal: refusal("an `adr-tripwire:allow` line", "That line is the ADR tripwire waiver. Only the operator writes it, by editing the PR body in the GitHub UI. Add a decision record instead. No flag overrides this."),
   }),
   Object.freeze({
     id: "copilot-body-disposition-operator",

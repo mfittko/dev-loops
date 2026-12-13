@@ -138,7 +138,7 @@ test("Step 1 states the zero-iteration grill_clean exit requires recorded proven
   const step1 = skill.split("## Step 1 — Load the target")[1]?.split("## Step 1b")[0] ?? "";
   assert.match(
     step1,
-    /zero-iteration `grill_clean` exit requires a shape-clean artifact, recorded provenance[\s\S]*?AND no `size_forecast_\*` or `contract_doc_not_in_matrix` spec-lint finding/i,
+    /zero-iteration `grill_clean` exit requires a shape-clean artifact, recorded provenance[\s\S]*?AND no `size_forecast_\*` spec-lint finding/i,
     "Step 1 must state recorded provenance is required, not shape-clean alone",
   );
 });
@@ -321,6 +321,6 @@ test("GRILL-SPEC-LINT: an undisposed adr_required_read finding blocks the zero-i
 test("GRILL-SPEC-LINT: a matrix-less issue is re-linted on the synthesized body before grill-clean", () => {
   const step2 = skill.split("## Step 2 — Detect gaps")[1]?.split("## Step 3")[0] ?? "";
   const step5 = skill.split("## Step 5 — Emit verdict")[1]?.split("## Idempotency")[0] ?? "";
-  assert.match(step2, /no valid `## AC \/ DoD matrix`[\s\S]*?skips the rule-owner check[\s\S]*?MUST run the lint again on the synthesized body/);
+  assert.match(step2, /no valid `## AC \/ DoD matrix`[\s\S]*?skips the matrix-dependent checks[\s\S]*?MUST run the lint again on the synthesized body/);
   assert.match(step5, /Before emitting `grill-clean`, run spec-lint on the synthesized Step 4 body/);
 });

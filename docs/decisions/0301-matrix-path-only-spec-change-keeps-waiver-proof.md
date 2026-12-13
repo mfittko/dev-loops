@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md), 2026-12-12 ([issue 3782](https://github.com/mfittko/dev-loops/issues/3782)).
+
 Accepted, 2026-11-21 ([issue 3349](https://github.com/mfittko/dev-loops/issues/3349)).
 
 Amends the standing-waiver digest rule in the [decision record contract](../../skills/docs/decision-record-contract.md) (`ADR-TRIPWIRE-STANDING-WAIVER`) and `GATE-EXEC-ROUND-CAP-WAIVER-PROOF`. No earlier record needs an edit.

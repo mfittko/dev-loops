@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md), 2026-12-12 ([issue 3782](https://github.com/mfittko/dev-loops/issues/3782)).
+
 Accepted — 2026-10-06 ([PR 2676](https://github.com/mfittko/dev-loops/pull/2676))
 
 ## Context

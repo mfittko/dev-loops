@@ -6,10 +6,9 @@ import { resolveSizeBudgetHumanApprovalRequired } from "@dev-loops/core/loop/siz
 import { parseCopilotBodyDispositionMarker } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { resolveApprovalState } from "../../scripts/release/verify-release-approval.mjs";
 import { computeAdrTripwire } from "../../scripts/loop/check-adr-tripwire.mjs";
-import { buildStandingWaiverLine } from "../../scripts/loop/adr-waiver-markers.mjs";
 
 const HEAD = "c".repeat(40);
-const LINE = buildStandingWaiverLine({ head: HEAD, issue: 7, grantedBy: "owner", expires: "2026-12-01", paths: ["skills/docs/x-contract.md"] });
+const LINE = `adr-tripwire:allow standing-authorization head=${HEAD} issue=7 granted-by=owner expires=2026-12-01 paths=skills/docs/x-contract.md`;
 
 test("the standing-authorization waiver line satisfies no other approval verifier", () => {
   const asComment = { user: { login: "owner", type: "User" }, body: LINE, author_association: "OWNER" };
@@ -27,11 +26,8 @@ test("the standing-authorization waiver line satisfies no other approval verifie
 
 test("none of the other approvals satisfies the tripwire: an approve merge comment or release approval in the body is no waiver", () => {
   const r = computeAdrTripwire({
-    nameStatusOutput: "M\tskills/docs/x-contract.md\n",
-    baseContents: { "skills/docs/x-contract.md": "# x\n" },
-    headContents: { "skills/docs/x-contract.md": "# x\n\nmore\n" },
+    nameStatusOutput: "M\tpackages/core/src/config/extension-defaults.yaml\n",
     prBody: `approve merge ${HEAD}\napprove release v1.0.0\n<!-- dev-loops:copilot-body-disposition review=1 head=${HEAD} operator -->\n`,
-    headSha: HEAD,
   });
   assert.equal(r.outcome, "block");
 });

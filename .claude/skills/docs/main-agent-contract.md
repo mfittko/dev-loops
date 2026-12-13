@@ -45,7 +45,6 @@ subagent routes them to the orchestrator:
 - Board status transitions, through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs`.
 - Issue creation, through `scripts/github/create-issue.mjs`.
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
-- ADR tripwire waiver, through `scripts/github/waive-adr-tripwire.mjs` (`dev-loops-run cli/index.mjs pr waive-adr-tripwire`).
 - PR close or reopen, through `scripts/github/close-pr.mjs` (reopen undoes a wrong close only).
 - Milestone create or edit, through `scripts/github/milestone.mjs` (main agent only).
 

@@ -36,9 +36,7 @@ import { forecastWlocs } from "../../scripts/loop/spec-lint.mjs";
 import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
-import { computeSpecDigest, requireSpecFromBody } from "@dev-loops/core/loop/spec-authority";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { PATH_ONLY_BODY, RECORDED_BODY, SPEC_CONTRACT, specBody } from "../fixtures/stale-spec-digest-bodies.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
 
@@ -343,7 +341,6 @@ test("detect-pr-gate-coordination-state allows post-draft flow for non-draft PRs
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     assert.deepEqual(JSON.parse(result.stdout), {
@@ -594,7 +591,6 @@ test("detect-pr-gate-coordination-state routes a ready PR with only unresolved g
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     const parsed = JSON.parse(result.stdout);
@@ -935,46 +931,6 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
   }
 }
 
-// A stale draft_gate specDigest: the recorded body is a prior revision of the single linked issue.
-const BEYOND_BODY = specBody([["The rule is stated and enforced.", `A test passes in \`${SPEC_CONTRACT}\`.`], ["Another criterion.", "Another proof."]]);
-const digestOf = (body) => computeSpecDigest(requireSpecFromBody(body));
-const SPEC_ADR_BLOCK = async () => ({
-  adrTripwire: { outcome: "block", satisfiedBy: null, triggers: [{ type: "contract-doc", path: SPEC_CONTRACT }], reasons: ["r"], remedies: [] },
-  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
-});
-const staleFixture = ({ current, recorded = digestOf(RECORDED_BODY), history = async () => [RECORDED_BODY], extra = {} }) => runEarlySurfaceFixture({
-  isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: current }], evaluateEarlySurface: SPEC_ADR_BLOCK,
-  runtimeExtra: { readRecordedSpecDigest: async () => recorded, fetchIssueBodyHistory: history, ...extra },
-});
-
-test("stale draft_gate spec: a changed criterion and an added row beyond the ADR 0301 tolerance routes run_draft_gate", async () => {
-  const result = await staleFixture({ current: BEYOND_BODY });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
-  assert.ok(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
-});
-
-test("stale draft_gate spec: the ledger is read at the PR head when the marker names no origin head", async () => {
-  let readHead;
-  await staleFixture({ current: BEYOND_BODY, extra: { readRecordedSpecDigest: async ({ headSha }) => { readHead = headSha; return digestOf(RECORDED_BODY); } } });
-  assert.equal(readHead, "abc1234567");
-});
-
-test("stale draft_gate spec: a recorded digest that no history revision has (no_prior_revision) routes run_draft_gate", async () => {
-  const result = await staleFixture({ current: PATH_ONLY_BODY, history: async () => [BEYOND_BODY] });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
-});
-
-test("stale draft_gate spec: a matrix-path-only edit keeps resolve_adr_tripwire", async () => {
-  const result = await staleFixture({ current: PATH_ONLY_BODY });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
-});
-
-test("stale draft_gate spec: an equal digest, a missing ledger digest or a failed history read keeps resolve_adr_tripwire", async () => {
-  assert.equal((await staleFixture({ current: BEYOND_BODY, recorded: digestOf(BEYOND_BODY) })).nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
-  assert.equal((await staleFixture({ current: BEYOND_BODY, recorded: null })).nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
-  assert.equal((await staleFixture({ current: BEYOND_BODY, history: async () => { throw new Error("graphql failed"); } })).nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
-});
-
 test("ADR-TRIPWIRE-EARLY-SURFACE: a draft PR with clean draft evidence and an ADR block stops with resolve_adr_tripwire", async () => {
   const result = await runEarlySurfaceFixture({
     isDraft: true,
@@ -1007,45 +963,6 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: the detector passes base ref, PR head SHA and 
   assert.equal(received.baseRefName, "main");
   assert.equal(received.head, "abc1234567");
   assert.match(received.prBody, /## Objective\n\nShip\./u);
-});
-
-const LINKED_ISSUE_BODY = "## Problem\n\nX.\n\n## AC / DoD matrix\n\n| Acceptance criterion | Required completion evidence |\n|---|---|\n| Update the rule | The text of `skills/docs/a-contract.md` is in the diff. |\n\n## Non-goals\n\n- none\n";
-const adrBlockWithList = async (args) => ({
-  adrTripwire: { outcome: "block", satisfiedBy: null, triggers: ["x"], reasons: ["r"], remedies: [], ...(typeof args.issueBody === "string" ? { unnamedContractDocs: ["skills/docs/b-contract.md"] } : {}) },
-  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
-});
-
-test("ADR-TRIPWIRE-EARLY-SURFACE: one linked issue passes its body to the evaluator and carries the list, nextAction unchanged", async () => {
-  let received;
-  const result = await runEarlySurfaceFixture({
-    isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: LINKED_ISSUE_BODY }],
-    evaluateEarlySurface: async (args) => { received = args; return adrBlockWithList(args); },
-  });
-  assert.equal(received.issueBody, LINKED_ISSUE_BODY);
-  assert.deepEqual(result.adrTripwire.unnamedContractDocs, ["skills/docs/b-contract.md"]);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
-  assert.equal(JSON.stringify(result).includes(JSON.stringify(LINKED_ISSUE_BODY)), false);
-  assert.equal(JSON.stringify(result).includes("linkedIssueBody"), false);
-});
-
-test("ADR-TRIPWIRE-EARLY-SURFACE: two linked issues pass no issueBody and carry no list", async () => {
-  let received;
-  const result = await runEarlySurfaceFixture({
-    isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: LINKED_ISSUE_BODY }, { number: 6, body: LINKED_ISSUE_BODY }],
-    evaluateEarlySurface: async (args) => { received = args; return adrBlockWithList(args); },
-  });
-  assert.equal("issueBody" in received && received.issueBody !== undefined, false);
-  assert.equal("unnamedContractDocs" in result.adrTripwire, false);
-});
-
-test("ADR-TRIPWIRE-EARLY-SURFACE: two linked issues with one failed body fetch pass no issueBody and carry no list", async () => {
-  let received;
-  const result = await runEarlySurfaceFixture({
-    isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: LINKED_ISSUE_BODY }, { number: 6, fail: true }],
-    evaluateEarlySurface: async (args) => { received = args; return adrBlockWithList(args); },
-  });
-  assert.equal("issueBody" in received && received.issueBody !== undefined, false);
-  assert.equal("unnamedContractDocs" in result.adrTripwire, false);
 });
 
 test("ADR-TRIPWIRE-EARLY-SURFACE: a non-draft PR never evaluates the early surface", async () => {
@@ -1099,7 +1016,6 @@ test("detect-pr-gate-coordination-state flags draft_gate_needed for non-draft PR
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     const parsed = JSON.parse(result.stdout);
@@ -1290,7 +1206,6 @@ test("detect-pr-gate-coordination-state flags draft_gate_needed for converged no
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     const parsed = JSON.parse(result.stdout);
@@ -1387,7 +1302,6 @@ test("detect-pr-gate-coordination-state flags draft_gate_needed when Copilot rou
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     const parsed = JSON.parse(result.stdout);
@@ -1461,7 +1375,6 @@ test("detect-pr-gate-coordination-state routes a post-cap clean head to pre_appr
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     const parsed = JSON.parse(result.stdout);
@@ -1540,7 +1453,6 @@ test("detect-pr-gate-coordination-state allows pre_approval_gate (not an impossi
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     const parsed = JSON.parse(result.stdout);
@@ -1969,7 +1881,6 @@ test("detect-pr-gate-coordination-state preserves non-conflict mergeStateStatus 
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "266"], { env });
-
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     const parsed = JSON.parse(result.stdout);
@@ -4468,19 +4379,6 @@ test("coordination on a recorded base-only carry returns no gate-run action", as
   assert.equal(result.currentHeadSha, headB);
   assert.notEqual(headA, headB);
   assert.ok(!GATE_RUN_ACTIONS.includes(result.nextAction), `unexpected gate run: ${result.nextAction}`);
-});
-
-test("stale draft_gate spec: a carried draft_gate marker reads the ledger at the carried-from head", async () => {
-  let readHead;
-  const { headA } = await runCarryFixture({
-    draft: true,
-    runtimeExtra: {
-      evaluateEarlySurface: SPEC_ADR_BLOCK,
-      fetchIssueBodyHistory: async () => [],
-      readRecordedSpecDigest: async ({ headSha }) => { readHead = headSha; return "sha256:recorded"; },
-    },
-  });
-  assert.equal(readHead, headA);
 });
 
 test("coordination after a non-base commit re-dispatches a gate run", async () => {

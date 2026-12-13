@@ -1321,7 +1321,6 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
   const markerClean = (m) => Boolean(
     m.visible && m.headSha && headSha && headSha.startsWith(m.headSha) && m.verdict === "clean" && m.contractComplete,
   );
-  const preApprovalCurrentHeadClean = markerClean(preApprovalGateMarker);
   // The verdict-clean flags below stay VERDICT-ONLY so a verdict/head mismatch
   // is reported distinctly from an unresolved-thread mismatch; the
   // unresolved-gate-authored-thread count is a SEPARATE field the callers
@@ -1353,7 +1352,6 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
     unresolvedGateThreadCount,
     unresolvedGateThreadBreakdown,
     currentHeadClean,
-    preApprovalCurrentHeadClean,
     cleanEvidenceExists,
     effectiveHeadClean: currentHeadClean || legacyHeadMatch,
   };

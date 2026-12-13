@@ -845,7 +845,7 @@ function unquoteFlagTokens(segment) {
  * ADR-TRIPWIRE-STANDING-WAIVER (CLI half): a raw `gh pr edit` that sets the body
  * (`--body`, `--body-file`, `-b`, `-F`), with or without `gh` global repo flags before the subcommand
  * (`gh -R o/n pr edit ...`). A body write is the path that carries an `adr-tripwire:allow` waiver
- * line, so it must flow through the launcher's `pr edit` / `pr waive-adr-tripwire`. Quoted values are
+ * line, so it must flow through the launcher's `pr edit`. Quoted values are
  * blanked first, so a flag-looking word inside a title does not match. A `gh pr edit`
  * literal inside `bash -c`/`sh -c`/`eval`/`xargs` is denied outright: the wrapper hides the real
  * flags from segment inspection, so the literal itself is the signal (fail closed). An explicit

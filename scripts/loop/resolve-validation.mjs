@@ -85,7 +85,7 @@ export async function defaultReadCi({ repo, pr }, { read = viewPr, timeoutMs = 1
 
 // The validation block as the default branch declares it (ADR 0137): the only
 // trusted source of the command, mode and paths. The base is `origin/HEAD`, as
-// `readStandingAuthorization` reads it, never the checkout's `workflow.baseBranch`
+// `readDefaultBranchConfig` reads it, never the checkout's `workflow.baseBranch`
 // (a PR could point that at its own branch). A default branch with no `.devloops`
 // family file is an absent block, so the `ci-only` default applies. Returns the
 // resolved block or a refusal reason.

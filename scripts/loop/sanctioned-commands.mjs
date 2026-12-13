@@ -99,7 +99,6 @@ export const SANCTIONED_COMMANDS = Object.freeze({
     "pr merge via scripts/github/merge-pr.mjs --human-approved-by <login> (raw gh pr merge forbidden; the Bash gate denies any subagent a command that runs merge-pr, `--check` included)",
     "board status transitions (move-queue-item / sync-item-status.mjs; current batch model)",
     "board-item removal via scripts/projects/remove-queue-item.mjs (undo of a wrong queue add only; raw deleteProjectV2Item forbidden)",
-    "ADR tripwire waiver via scripts/github/waive-adr-tripwire.mjs (the only writer of an adr-tripwire:allow line; edit-pr.mjs and create-pr.mjs refuse a hand-written one)",
     "issue creation via scripts/github/create-issue.mjs (the dev-loop child emits prio-routed findings; the orchestrator files/routes them; #2173 tracks the deterministic child-origin enforcement check)",
     "PR close or reopen via scripts/github/close-pr.mjs (guarded close comment; --reopen undoes a wrong close only, never a retrigger of CI or gate-evidence; raw gh pr close forbidden)",
     "milestone create or edit via scripts/github/milestone.mjs (main agent only; raw gh api milestone writes forbidden)",

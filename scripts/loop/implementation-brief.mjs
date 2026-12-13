@@ -12,7 +12,7 @@ import {
   ruleOwnerIndex,
 } from "../docs/validate-rule-ownership.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
-import { CONTRACT_DOC_RE, DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "./check-adr-tripwire.mjs";
+import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "./check-adr-tripwire.mjs";
 import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, loadKnownRuleIds } from "./spec-lint.mjs";
 
 const INVENTORY_CHAR_LIMIT = 2000;
@@ -197,7 +197,7 @@ async function readTextOrNull(file) {
 }
 
 const matchesAdrTripwire = (relPath) =>
-  CONTRACT_DOC_RE.test(relPath) || relPath === GATE_CONFIG_PATH || DEVLOOPS_CONFIG_PATH_SET.has(relPath);
+  relPath === GATE_CONFIG_PATH || DEVLOOPS_CONFIG_PATH_SET.has(relPath);
 
 const PATH_TOKEN_ESCAPE_RE = /[.*+?^${}()|[\]\\]/gu;
 

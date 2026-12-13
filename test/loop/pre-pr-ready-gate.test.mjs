@@ -703,12 +703,12 @@ test("prBodySpec: an issue-less PR (no closing issue reference) skips this check
   assert.equal(parsed.prBodySpec, null);
 });
 
-test("ADR tripwire: contract-doc touch without ADR or waiver blocks the raw gh pr ready path (#1867)", async () => {
+test("ADR tripwire: gate-config touch without ADR or waiver blocks the raw gh pr ready path (#1867)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-adr-block-"));
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
 
   const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir, {
-    headFiles: [{ path: "skills/docs/new-contract.md", content: "# New contract\n\nSome prose.\n" }],
+    headFiles: [{ path: "packages/core/src/config/extension-defaults.yaml", content: "version: 1\n" }],
   });
   const { env } = await writeGhStub(tmpDir, [
     { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
@@ -723,16 +723,35 @@ test("ADR tripwire: contract-doc touch without ADR or waiver blocks the raw gh p
   assert.equal(stderrParsed.ok, false);
   assert.match(stderrParsed.error, /ADR tripwire/i);
   assert.equal(stderrParsed.adrTripwire.outcome, "block");
-  assert.ok(stderrParsed.adrTripwire.triggers.some((tr) => tr.type === "contract-doc"));
+  assert.ok(stderrParsed.adrTripwire.triggers.some((tr) => tr.type === "gate-config"));
 });
 
-test("ADR tripwire: an added docs/decisions record satisfies a contract-doc touch on the raw path (#1867)", async () => {
+test("ADR tripwire: a contract-doc touch passes the raw gh pr ready path with no ADR or waiver (ADR 3782)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-adr-contract-"));
+  onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
+
+  const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir, {
+    headFiles: [{ path: "skills/docs/new-contract.md", content: "# New contract\n\nSome prose.\n" }],
+  });
+  const { env } = await writeGhStub(tmpDir, [
+    { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
+    { stdout: JSON.stringify([makeDraftGateComment(headSha.slice(0, 7))]) },
+    ...gateCloseStubs(),
+  ]);
+
+  const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
+
+  assert.equal(result.code, 0, `Expected exit 0, got ${result.code}. Stderr: ${result.stderr}`);
+  assert.equal(JSON.parse(result.stdout).adrTripwire.outcome, "pass");
+});
+
+test("ADR tripwire: an added docs/decisions record satisfies a gate-config touch on the raw path (#1867)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-adr-pass-"));
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
 
   const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir, {
     headFiles: [
-      { path: "skills/docs/new-contract.md", content: "# New contract\n\nSome prose.\n" },
+      { path: "packages/core/src/config/extension-defaults.yaml", content: "version: 1\n" },
       { path: "docs/decisions/0052-adr-tripwire-fail-closed.md", content: "# 0052. ADR tripwire\n\n## Status\n\nAccepted — 2026-08-30 (PR)\n\n## Context\n\nContext.\n\n## Decision\n\nDecision.\n\n## Consequences\n\nConsequences.\n" },
     ],
   });
@@ -796,7 +815,7 @@ test("size budget: non-empty config errors[] block the raw gh pr ready path fail
 // --- ADR-TRIPWIRE-STANDING-WAIVER: a standingAuthorizations change needs a fresh owner approval ---
 
 const ADR_RECORD = "# 0999. Standing authorization policy\n\n## Status\n\nAccepted — 2026-10-04 (PR)\n\n## Context\n\nContext.\n\n## Decision\n\nDecision.\n\n## Consequences\n\nConsequences.\n";
-const POLICY_DEVLOOPS = "version: 1\nstandingAuthorizations:\n  adrTripwireWaiver:\n    grantedBy: owner\n    grantedAt: '2026-10-01'\n    expires: '2026-12-01'\n    reason: contract doc edits named in the issue matrix\n";
+const POLICY_DEVLOOPS = "version: 1\nstandingAuthorizations: {}\n";
 
 // Answers the reviews + issue-comments reads of the policy-change approval check.
 function approvalReadsRunChild({ comments = [], reviews = [] } = {}) {

@@ -45,7 +45,6 @@ subagent routes them to the orchestrator:
 - Board status transitions, through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs`.
 - Issue creation, through `scripts/github/create-issue.mjs`.
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
-- ADR tripwire waiver, through `scripts/github/waive-adr-tripwire.mjs` (`node <dev-loops-package-root>/cli/index.mjs pr waive-adr-tripwire`).
 - PR close or reopen, through `scripts/github/close-pr.mjs` (reopen undoes a wrong close only).
 - Milestone create or edit, through `scripts/github/milestone.mjs` (main agent only).
 
@@ -320,7 +319,7 @@ because "the user said yes," not because it is running from a worktree.
 - Issue creation through `scripts/github/create-issue.mjs` (orchestrator-owned)
 - Merge through `scripts/github/merge-pr.mjs` (orchestrator-owned)
 - Board status transitions through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs` (orchestrator-owned)
-- Board-item removal through `scripts/projects/remove-queue-item.mjs` and the ADR tripwire waiver through `scripts/github/waive-adr-tripwire.mjs` (orchestrator-owned)
+- Board-item removal through `scripts/projects/remove-queue-item.mjs` (orchestrator-owned)
 - PR close or reopen through `scripts/github/close-pr.mjs` and milestone create or edit through `scripts/github/milestone.mjs` (orchestrator-owned)
 - Issue close through `scripts/github/edit-issue.mjs --state closed [--reason completed|not_planned]` (GitHub API, not file mutations)
 - PR reads through `scripts/github/view-pr.mjs` (read-only GitHub API)

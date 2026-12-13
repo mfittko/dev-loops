@@ -9,10 +9,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
 import { runCli } from "../../cli/index.mjs";
-import { pathsMissingFromMatrix } from "../../scripts/github/waive-adr-tripwire.mjs";
 import { readSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { forecastWlocs, indexDecisionRecords, lintContractDocsInMatrix, lintRuleOwnerDocsInMatrix, lintSimplestDesign, lintSizeForecast, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
+import { forecastWlocs, indexDecisionRecords, lintSimplestDesign, lintSizeForecast, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -433,7 +432,7 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   assert.match(await read("skills/loop-grill/SKILL.md"), /The synthesized body and every slice also carry a `## Simplest design` section/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing`[\s\S]{0,120}grill or a re-grill[\s\S]{0,400}needs one more grill before its zero-iteration exit/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing` is also not disposable[\s\S]{0,80}only by writing/);
-  assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_\*`, `simplest_design_missing` or `contract_doc_not_in_matrix` finding blocks `grill-clean`/);
+  assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_\*` or `simplest_design_missing` finding blocks `grill-clean`/);
   assert.match(await read("skills/docs/structural-quality.md"), /binds every role[\s\S]{0,200}proposes it to the operator and does not add it/);
   const templated = { "dev-loop": "coordinator", developer: "developer", docs: "docs", fixer: "fixer", judge: "judge", quality: "quality", review: "review" };
   for (const file of ["dev-loop", "developer", "docs", "fixer", "gate-coordinator", "judge", "quality", "refiner", "review"]) {
@@ -491,34 +490,6 @@ test("an unregistered rule-shaped id is still an unknown rule id", async () => {
   assert.deepEqual(result.findings.map((f) => [f.kind, f.id]), [["unknown_rule_id", "FOO-BAR-BAZ"]]);
 });
 
-const DOC = "skills/docs/foo-contract.md";
-const specWith = (row) => [
-  "## Size forecast",
-  "",
-  `- forecast: slice=1 wloc=90 files=a.mjs,${DOC}`,
-  "",
-  "## AC / DoD matrix",
-  "",
-  "| Acceptance criterion | Completion evidence |",
-  "| --- | --- |",
-  `| Row. | ${row} |`,
-  "",
-].join("\n");
-
-test("contract_doc_not_in_matrix: a forecast contract doc must be named in a matrix row", async () => {
-  const missing = lintContractDocsInMatrix(specWith("`a.mjs` changes."));
-  assert.deepEqual(missing.map((f) => `${f.kind}:${f.id}`), [`contract_doc_not_in_matrix:${DOC}`]);
-  assert.ok(missing[0].detail.reason.includes(DOC));
-  const root = await fixtureRepo();
-  const wired = (await lint({ body: specWith("`a.mjs` changes."), repoRoot: root })).findings.filter((f) => f.kind === "contract_doc_not_in_matrix");
-  assert.deepEqual(wired.map((f) => f.id), [DOC]);
-  assert.deepEqual(lintContractDocsInMatrix(specWith(`\`${DOC}\` changes.`)), []);
-  assert.deepEqual(lintContractDocsInMatrix("## Size forecast\n\n- forecast: slice=1 wloc=90 files=a.mjs\n"), []);
-  const noMatrix = `## Size forecast\n\n- forecast: slice=1 wloc=90 files=${DOC}\n`;
-  assert.deepEqual(lintContractDocsInMatrix(noMatrix), []);
-  assert.deepEqual(lintContractDocsInMatrix(`${noMatrix}\n## AC / DoD matrix\n\nnot a table\n`), []);
-});
-
 const forecastBody = (wloc) => `## Size forecast\n\n${forecastLine(1, wloc)}`;
 
 test("size band: no wloc, in or out of any former band, gives a finding, and the output carries no band", async () => {
@@ -547,34 +518,6 @@ test("size forecast: files= is optional, a line without it feeds forecastWlocs a
   const body = "## Size forecast\n\n- forecast: slice=A wloc=120\n- forecast: slice=B wloc=80 files=a.mjs";
   assert.deepEqual(forecastWlocs(body), [120, 80]);
   assert.deepEqual(lintSizeForecast(body), []);
-  assert.deepEqual(lintContractDocsInMatrix(`${body}\n`), []);
-});
-
-const ruleMatrix = (row) => `## AC / DoD matrix\n\n| Acceptance criterion | Completion evidence |\n| --- | --- |\n| Row. | ${row} |\n`;
-
-test("contract_doc_not_in_matrix: a cited rule ID owned by a contract doc needs the doc in a matrix row", async () => {
-  const root = await fixtureRepo();
-  const owner = "skills/docs/x-contract.md";
-  await writeFile(path.join(root, owner), "# X\n\n<!-- rule: XXX-YYY-ZZZ -->\nText.\n\n<!-- rule: XXX-A-ZZZ -->\nText.\n");
-  await writeFile(path.join(root, "skills", "docs", "y.md"), "# Y\n\n<!-- rule: YYY-OTHER-ONE -->\nText.\n");
-  const kinds = (body) => lintRuleOwnerDocsInMatrix(body, root);
-  const missing = await kinds(ruleMatrix("`XXX-YYY-ZZZ` holds."));
-  assert.deepEqual(missing.map((f) => f.id), [owner]);
-  assert.ok(missing[0].detail.reason.includes("XXX-YYY-ZZZ") && missing[0].detail.reason.includes(owner));
-  const fixed = ruleMatrix(`\`XXX-YYY-ZZZ\` holds in \`${owner}\`.`);
-  assert.deepEqual(await kinds(fixed), []);
-  assert.deepEqual(pathsMissingFromMatrix([owner], fixed), { matrixInvalid: false, missing: [] });
-  assert.deepEqual(await kinds(ruleMatrix("`YYY-OTHER-ONE` holds.")), []);
-  assert.deepEqual(await kinds("`XXX-YYY-ZZZ` holds."), []);
-  assert.deepEqual((await kinds(ruleMatrix("`XXX-A-ZZZ` holds."))).map((f) => f.id), [owner]);
-  assert.deepEqual((await kinds(ruleMatrix("`XXX-YYY-ZZZ-2` holds."))).map((f) => f.id), [owner]);
-  // Wiring: with the default forecast, lintSpec still reports the owner doc through the rule-cite lint.
-  const ruleOnly = (await lintSpec({ body: `${ruleMatrix("`XXX-YYY-ZZZ` holds.")}${FORECAST}`, repoRoot: root })).findings.filter((f) => f.kind === "contract_doc_not_in_matrix");
-  assert.deepEqual(ruleOnly.map((f) => f.id), [owner]);
-  // Dedup: the forecast finding and the rule-cite finding for one doc collapse to one.
-  const body =`${ruleMatrix("`XXX-YYY-ZZZ` holds.")}${FORECAST.replace("files=a.mjs", `files=${owner}`)}`;
-  const found = (await lintSpec({ body, repoRoot: root })).findings.filter((f) => f.kind === "contract_doc_not_in_matrix");
-  assert.deepEqual(found.map((f) => f.id), [owner]);
 });
 
 const recoverySpec = (...rows) => ["## AC / DoD matrix", "", "| Acceptance criterion | Completion evidence |", "| --- | --- |", ...rows.map((r) => `| ${r[0]} | ${r[1]} |`), ""].join("\n");
