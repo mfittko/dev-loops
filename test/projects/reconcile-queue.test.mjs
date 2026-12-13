@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { main, gatherLiveFacts } from "../../scripts/projects/reconcile-queue.mjs";
+import { boardRunChild, itemNodeResponse } from "./_fixtures.mjs";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";
 
@@ -91,6 +92,79 @@ describe("reconcile-queue main (#1069)", () => {
     const r2 = await run({ items, facts, moveCalls: second });
     assert.equal(r2.moved, 0);
     assert.equal(second.length, 0);
+  });
+
+  it("a card with no Status moves to the park column in both modes, a closed one to Done, and a second run moves nothing", async () => {
+    for (const skipTerminalColumn of [true, false]) {
+      const moveCalls = [];
+      const result = await main(
+        { repo: "o/r", project: "7" },
+        {
+          env: {},
+          skipTerminalColumn,
+          listItems: async () => ({ items: [
+            { itemId: "I_open", issueNumber: 1, prNumber: null, status: null },
+            { itemId: "I_closed", issueNumber: 2, prNumber: null, status: null },
+          ] }),
+          gatherFacts: async () => new Map([["I_open", UNTOUCHED], ["I_closed", CLOSED_ISSUE]]),
+          moveItem: async (args) => { moveCalls.push(args); return { ok: true }; },
+          readStatus: async () => null,
+        },
+      );
+      assert.deepEqual(moveCalls.map((c) => [c.item, c.toColumn]), [["I_open", "Backlog"], ["I_closed", "Done"]]);
+      assert.equal(result.moved, 2);
+      const again = await run({ items: [{ itemId: "I_open", issueNumber: 1, prNumber: null, status: "Backlog" }], facts: [["I_open", UNTOUCHED]], moveCalls: [] });
+      assert.equal(again.moved, 0);
+    }
+  });
+
+  for (const [status, atMove] of [["On hold"], [undefined], [null, null], [null, "In Progress"]]) {
+    it(`checks Status by name after 20 other fields before parking (${status} then ${atMove})`, async () => {
+      const itemId = "PVTI_1";
+      const nodes = Array(20).fill({ field: { name: "Other" } });
+      if (status) nodes.push({ field: { name: "Status" }, name: status });
+      const payload = itemNodeResponse({ id: itemId, fieldValues: { nodes }, content: { repository: { nameWithOwner: "o/r" } } });
+      if (status === undefined) payload.errors = [{ type: "NOT_FOUND", message: "Status unavailable" }];
+      const board = new Map();
+      const discover = boardRunChild({ board });
+      let lookup;
+      const result = await main({ repo: "o/r", project: "7" }, {
+        env: {},
+        listItems: async () => ({ items: [{ itemId, issueNumber: 1, prNumber: null, status: null }] }),
+        gatherFacts: async () => new Map([[itemId, UNTOUCHED]]),
+        runChild: async (cmd, args) => {
+          const query = args.find((arg) => arg.startsWith("query="));
+          if (!query.includes("... on ProjectV2Item {")) return discover(cmd, args);
+          if (lookup && atMove) payload.data.node.fieldValueByName = { name: atMove };
+          lookup = query;
+          return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
+        },
+      });
+      assert.match(lookup, /fieldValueByName\(name:\s*"Status"\)/);
+      assert.deepEqual([...board.values()], atMove === null ? ["Backlog"] : []);
+      assert.equal(result.moved, atMove === null ? 1 : 0);
+      if (atMove) {
+        assert.equal(result.unchanged, 1);
+        assert.deepEqual(result.reconciled, []);
+      }
+      if (status === undefined) assert.match(result.reconciled[0].error, /Status lookup failed/);
+      if (status) assert.equal(result.unchanged, 1);
+    });
+  }
+
+  it("a no-Status card whose re-read shows a Status is not moved; a failed re-read is a fact gap", async () => {
+    const items = [{ itemId: "I_open", issueNumber: 1, prNumber: null, status: null }];
+    const base = { env: {}, listItems: async () => ({ items }), gatherFacts: async () => new Map([["I_open", UNTOUCHED]]) };
+    const moveCalls = [];
+    const moveItem = async (a) => { moveCalls.push(a); return { ok: true }; };
+    const stale = await main({ repo: "o/r", project: "7" }, { ...base, moveItem, readStatus: async () => "In Progress" });
+    assert.equal(stale.moved, 0);
+    assert.equal(stale.unchanged, 1);
+    assert.equal(moveCalls.length, 0);
+    const failed = await main({ repo: "o/r", project: "7" }, { ...base, moveItem, readStatus: async () => { throw new Error("boom"); } });
+    assert.equal(failed.moved, 0);
+    assert.match(failed.reconciled[0].error, /status re-read failed: boom/);
+    assert.equal(moveCalls.length, 0);
   });
 
   it("Backlog/Next Up untouched: a Next Up item deriving null → no move", async () => {
@@ -307,7 +381,7 @@ describe("reconcile-queue main (#1069)", () => {
             id: hyphenId,
             isArchived: false,
             project: { id: "PVT_proj1" },
-            fieldValues: { nodes: [{ field: { id: "PVTSSF_status", name: "Status" }, name: "Backlog" }] },
+            fieldValueByName: { name: "Backlog" },
             content: { __typename: "Issue", number: 1196, repository: { nameWithOwner: "o/r" } },
           },
         },
@@ -483,6 +557,16 @@ describe("reconcile-queue main (#1069)", () => {
       const facts = (await gatherLiveFacts([prItem(2, "Backlog")], "o/r", { env: {}, runChild: noGh, cwd })).get("P_2");
       assert.equal(facts.liveClaim, undefined);
       assert.equal(facts.gap, undefined);
+    });
+
+    it("a no-Status card of this repo gets facts; a draft-issue card and another repo's card get none", async () => {
+      const card = (itemId, issueNumber, url) => ({ itemId, issueNumber, prNumber: null, status: null, contentState: "OPEN", url });
+      const facts = await gatherLiveFacts([
+        card("I_1", 1, "https://github.com/o/r/issues/1"),
+        card("D_1", null, null),
+        card("I_9", 9, "https://github.com/Other/Repo/issues/9"),
+      ], "o/r", { env: {}, runChild: async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { i1: batchTimeline([]) } } }), stderr: "" }) });
+      assert.deepEqual([...facts.keys()], ["I_1"]);
     });
 
     it("an In Progress PR item from another repository stays in In Progress", async () => {
