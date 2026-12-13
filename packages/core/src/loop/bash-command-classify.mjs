@@ -648,6 +648,23 @@ const GH_API_VALUE_LONG_FLAGS = new Set([
   "--method", "--field", "--raw-field", "--header", "--repo", "--jq", "--preview",
   "--template", "--hostname", "--input", "--cache", "--cache-ttl", "--unix-socket",
 ]);
+const GH_API_BOOLEAN_FLAGS = new Set(["--help", "-h", "--include", "-i", "--paginate", "--silent", "--slurp", "--verbose"]);
+
+function ghApiEndpoint(args, requireKnownFlags = false) {
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (token === "--") return args[i + 1] ?? null;
+    if (!token.startsWith("-") || token === "-") return token;
+    const flag = token.split("=", 1)[0];
+    if (flag === "-H" || GH_API_VALUE_FLAGS.has(flag.toLowerCase()) || GH_API_VALUE_LONG_FLAGS.has(flag.toLowerCase())) {
+      if (token === flag) i++;
+      continue;
+    }
+    if (/^-[HxXmFfrqpt]./.test(token) || GH_API_BOOLEAN_FLAGS.has(flag)) continue;
+    if (requireKnownFlags) return null;
+  }
+  return null;
+}
 
 function ghApiRegex() {
   return new RegExp(`^${SHELL_EXEC_PREFIX}gh\\s+api(?:\\s|$)`, "i");
@@ -670,37 +687,8 @@ export function extractGhApiEndpointSegments(command) {
     if (!re.test(segment)) continue;
     const remainder = segment.replace(re, "").replace(/(?:--help|-h)\s*$/i, "").trim();
     if (!remainder) continue;
-    const tokens = remainder.split(/\s+/);
-    let endpoint = null;
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i];
-      if (!token.startsWith("-")) {
-        endpoint = token;
-        break;
-      }
-      // `-h`/`--help` is a boolean help flag (consumes no value); mid-command it must not swallow
-      // the endpoint and silently bypass the write-path deny. `-H` is the case-sensitive header
-      // value flag and stays value-taking here even though `-h` is excluded from the folded set.
-      if (token === "-h" || token === "--help") continue;
-      const lower = token.toLowerCase();
-      if (token === "-H" || GH_API_VALUE_FLAGS.has(lower) || GH_API_VALUE_LONG_FLAGS.has(lower)) {
-        i += 1; // consume the flag's value token
-        // A value that opens with a quote may span whitespace (e.g. `-H "Accept: application/vnd.github+json"`)
-        // — keep consuming tokens until the matching closing quote so the quoted value is skipped whole
-        // and a later positional endpoint is not mis-read as the value's remainder.
-        if (i < tokens.length && (tokens[i][0] === '"' || tokens[i][0] === "'")) {
-          const quote = tokens[i][0];
-          while (i < tokens.length && !tokens[i].endsWith(quote)) i += 1;
-        }
-      }
-    }
-    // A quoted endpoint (`gh api "repos/..."`) carries its surrounding quotes through the tokenizer;
-    // strip them so the write-path/anchor regexes see the bare path.
-    if (endpoint && endpoint.length >= 2 && (endpoint[0] === '"' || endpoint[0] === "'")) {
-      const q = endpoint[0];
-      if (endpoint.endsWith(q)) endpoint = endpoint.slice(1, -1);
-    }
-    out.push({ segment, endpoint });
+    const words = tokenizeShellCommand(remainder).segments[0]?.words ?? [];
+    out.push({ segment, endpoint: ghApiEndpoint(words.map((w) => w.value)) });
   }
   return out;
 }
@@ -828,8 +816,69 @@ function ghBodyWriterRegex(subcmd) {
 /** A `gh pr edit` literal anywhere in a command string, quoted or not. */
 const GH_BODY_WRITER_LITERAL = new RegExp(`\\bgh\\s+${GH_GLOBAL_REPO_FLAGS}pr\\s+edit(?=[\\s"'\`]|$)`, "i");
 
-/** A shell wrapper that hides a command from per-segment inspection: `bash|sh|zsh|dash|ksh -c`, `eval`, `xargs`. */
-const SHELL_WRAPPER_RE = /(?:^|[\s;&|(])(?:(?:\S*\/)?(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\S*c|eval|xargs)(?=\s)/;
+/** Runners can interpret arguments or stdin as shell text. `env -S` also splits a quoted argument into a command. */
+const BODY_WRITE_RUNNER_RE = /(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?(?:(?:ba|z|da|k|fi|t?c|a|mk|ya)?sh|eval|xargs|source)(?=$|[\s;&|()<>`])|(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?env\s+[^;&|\n]*?(?:-[A-Za-z]*S|--split-string)/;
+
+function hasBodyWriteRunner(view) {
+  return BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, "")) ||
+    tokenizeShellCommand(view).segments.some(({ words }) => receiverOf(words) === ".");
+}
+
+/** Strip data for body matching while retaining quoted command words, flags and structured API fields. */
+export function rawBodyWriteCommandView(command) {
+  const tok = tokenizeShellCommand(command);
+  if (tok.incomplete) return command;
+  const words = allWords(tok.segments);
+  const view = stripQuotedLiterals(command, true, false, (body, start) => {
+    const owner = words.findLast(({ w }) => w.start <= start && start < w.end);
+    if (owner && TEXT_CONSUMER_RE.test(receiverOf(owner.words))) return false;
+    if (owner && receiverOf(owner.words) === "git" &&
+      /^(?:-m|--message)$/.test(owner.words[owner.k - 1]?.value) &&
+      owner.words.slice(0, owner.k).some((w) => w.value === "commit")) return false;
+    const prefix = command.slice(0, start);
+    if (/(?:^|\s)(?:--title|-t)(?:=|\s+)$/.test(prefix) &&
+      tok.segments.some((s) => s.start <= start && start < s.end && segmentHead(s) === "dev-loops-run")) return false;
+    return !/\s/.test(body) || /^(?:--(?:body(?:-file)?|(?:raw-)?field|input|split-string)=|-[bFf]|-[A-Za-z]*S)/.test(body) ||
+      (/^(?:body|query)=/.test(body) && tok.segments.some(({ words }) => words.some((w, i) =>
+        w.start === start && /^(?:-[Ff]|--(?:raw-)?field)$/.test(words[i - 1]?.value) ||
+        w.start < start && start < w.end && /^(?:-[Ff]|--(?:raw-)?field=)/.test(w.value)))) ||
+      /query=$/.test(prefix);
+  });
+  return hasBodyWriteRunner(view) ? command : view;
+}
+
+/** Keep shell payloads together, including data piped into a runner. */
+export function rawBodyWriteSegments(command) {
+  const { segments, incomplete, ticks } = tokenizeShellCommand(command);
+  if (incomplete || ticks.length || segments.length < 2 || hasBodyWriteRunner(rawBodyWriteCommandView(command)) ||
+    segments.some((s) => s.heredocs.length || s.words.some((w) => w.subs.length))) return [command];
+  return segments.map(({ words }) => command.slice(words[0].start, words.at(-1).end));
+}
+
+/** The hook can exempt a body-shaped API call only when the endpoint is provably a different literal path. */
+export function rawBodyWriteApiTargetsProtectedPath(command) {
+  const { segments, incomplete, ticks } = tokenizeShellCommand(command);
+  if (incomplete || ticks.length || segments.length !== 1) return true;
+  const { words, heredocs } = segments[0];
+  if (heredocs.length > 1 || heredocs.some((h) => !h.closed || !h.quoted) ||
+    words.some((w) => w.subs.length || (w.op && w.op !== "<<" && !w.target))) return true;
+  if (heredocs.length) {
+    const i = words.findIndex((w) => w.op === "<<");
+    // An attached fd isn't an operand, and a backslash-newline alone doesn't quote a delimiter.
+    if (words[i - 1]?.end === words[i].start && /^\d+$/.test(words[i - 1].value)) return true;
+    if (words[i + 1].raw.includes("\\\n")) return true;
+  }
+  // File redirects include their target, but a heredoc delimiter occupies the next word.
+  const operands = words.filter((w, i) => !w.op && words[i - 1]?.op !== "<<");
+  const first = operands.findIndex((w) => !ENV_ASSIGNMENT_WORD_RE.test(w.raw));
+  const [exe, verb, ...args] = operands.slice(first).map((word) => word.value);
+  if (exe?.split("/").at(-1)?.toLowerCase() !== "gh" || verb?.toLowerCase() !== "api") return true;
+  const endpoint = ghApiEndpoint(args, true)?.replace(/\?[a-z\d_.~%=&-]*$/i, "");
+  if (!endpoint || !/^(?:https?:\/\/[a-z\d.-]+\/)?\/?[a-z\d_.-]+(?:\/[a-z\d_.-]+)*\/?$/i.test(endpoint)) return true;
+  const apiPath = normalizeGhApiEndpoint(endpoint);
+  return /(?:^|\/)(?:pulls|issues)\/(?:\d+)(?:\/|$)|^graphql$/i.test(apiPath) ||
+    apiPath.split("/").some((part) => part === "." || part === "..");
+}
 
 /**
  * Shell-word unquoting for flag tokens: the shell strips the quotes, so `'--body'`, `"-F"` and
@@ -853,9 +902,12 @@ function unquoteFlagTokens(segment) {
  * @param {string} command @param {string|null} [managedSlug] @returns {boolean}
  */
 export function commandContainsRawPrBodyEdit(command, managedSlug = null) {
-  if (SHELL_WRAPPER_RE.test(command) && GH_BODY_WRITER_LITERAL.test(command)) return true;
+  const view = rawBodyWriteCommandView(command);
+  if (!GH_BODY_WRITER_LITERAL.test(view)) return false;
+  if (hasBodyWriteRunner(view)) return true;
   const res = [ghBodyWriterRegex("pr")];
-  return shellSegments(command).map(unquoteFlagTokens).some((segment) =>
+  const segments = shellSegments(command).map(unquoteFlagTokens);
+  return segments.some((segment) =>
     res.some((re) => {
       if (!re.test(segment)) return false;
       // An explicit --repo/-R that is provably another repo is out of scope (fail closed otherwise).
@@ -878,11 +930,14 @@ export function commandContainsRawPrBodyEdit(command, managedSlug = null) {
 export function commandContainsRawPrBodyApiWrite(command, managedSlug = null) {
   // A `gh api` literal inside `bash -c`/`eval`/`xargs` hides its flags from segment inspection: mirror the
   // CLI half and deny the literal when it names a pull/issue path with a body field or `--input`, or `updatePullRequest`.
-  if (SHELL_WRAPPER_RE.test(command) && /\bgh\s+api\b/.test(command)
+  const view = rawBodyWriteCommandView(command);
+  if (!/\bgh\s+api\b/.test(view)) return false;
+  const segments = extractGhApiEndpointSegments(command);
+  if (hasBodyWriteRunner(view)
     && (/updatePullRequest/.test(command) || (/(?:pulls|issues)\/(?:\d+|\{\})/.test(command) && /body=|--input/.test(command)))) return true;
   const owner = managedSlug ? `(?:${managedSlug.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}|\\{owner\\}/\\{repo\\})` : "[^/]+/[^/]+";
   const re = new RegExp(`^(?:repos/${owner}/)?(?:pulls|issues)/\\d+$`, "i");
-  return extractGhApiEndpointSegments(command).map((e) => ({ ...e, segment: unquoteFlagTokens(e.segment) })).some(({ segment, endpoint }) => {
+  return segments.map((e) => ({ ...e, segment: unquoteFlagTokens(e.segment) })).some(({ segment, endpoint }) => {
     if (endpoint && /^graphql$/i.test(endpoint)) return /updatePullRequest/.test(segment);
     if (!endpoint || !re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, ""))) return false;
     // `--input` supplies the whole payload, so it is a write without a method flag (gh then POSTs).
@@ -959,7 +1014,7 @@ function blankQuotedForFlags(command) {
  * `waitView` (the detached-wait operator view) also keeps a quoted span visible unless every segment around it passes `inertQuoteSegment`. The poll predicates use the default mode, as on origin/main.
  * @param {string} command @param {boolean} [precise] @param {boolean} [waitView] @returns {string}
  */
-function stripQuotedLiterals(command, precise = false, waitView = false) {
+function stripQuotedLiterals(command, precise = false, waitView = false, keepQuote = null) {
   const tok = tokenizeShellCommand(command);
   if (!precise && hasQuotePairingHazard(command)) return command;
   const text = precise ? blankDataHeredocs(command, tok) : command;
@@ -973,7 +1028,7 @@ function stripQuotedLiterals(command, precise = false, waitView = false) {
     const body = text.slice(start + 1, end - 1);
     const subst = /\$\(|`/.test(body);
     const kept = precise
-      ? (subst && kind === "double") || (waitView && all.some(({ w, seg }) => w.start <= start && end <= w.end && !inertQuoteSegment(tok, seg))) || payloads.some((w) => w.start <= start && end <= w.end)
+      ? keepQuote?.(body, start) || (subst && kind === "double") || (waitView && all.some(({ w, seg }) => w.start <= start && end <= w.end && !inertQuoteSegment(tok, seg))) || payloads.some((w) => w.start <= start && end <= w.end)
       : subst || // executable code in quotes: preserve (fail-closed)
         /(?:^|\s)(?:-[A-Za-z]*c[A-Za-z]*(?:\s+--)?|--command|eval)\s*$/.test(text.slice(0, start)); // -c/eval payload: real shell syntax
     out += text.slice(pos, start) + (kept ? text.slice(start, end) : " ");
@@ -991,11 +1046,18 @@ const EXEC_FLAG_RE = /^(?:-[a-z]*c[a-z]*|--command)$/i;
 const ENV_ASSIGNMENT_WORD_RE = /^[A-Za-z_]\w*=/;
 /** Programs that only read their text (`-c` counts or selects bytes, a here-string is stdin data, an operand is a file name). */
 const TEXT_CONSUMER_RE = /^(?:echo|printf|grep|rg|wc|cat|tee|head|tail|cut|sort|uniq|tr|od|jq|read)$/;
-/** Basename of the program that receives a segment's input and arguments: the first word after env assignments and `env`/`command`/`exec` launchers with their flags. ponytail: `env -u NAME sh` reads NAME as the head. */
+/** Basename of the program that receives a segment's input and arguments after assignments and launchers. */
 function receiverOf(words) {
   const w = words.filter((x) => !x.op && !ENV_ASSIGNMENT_WORD_RE.test(x.raw));
   let i = 0;
-  while (/^(?:env|command|exec)$/.test(w[i]?.value.split("/").pop() ?? "")) for (i++; w[i]?.value.startsWith("-"); i++);
+  while (/^(?:env|command|exec)$/.test(w[i]?.value.split("/").pop() ?? "")) {
+    const launcher = w[i++].value.split("/").pop();
+    while (w[i]?.value.startsWith("-")) {
+      const flag = w[i++].value;
+      if (flag === "--") break;
+      if (LAUNCHER_VALUE_FLAG_RE[launcher]?.test(flag) || (launcher === "exec" && flag === "-a")) i++;
+    }
+  }
   return w[i]?.value.split("/").pop() ?? "";
 }
 /** Index of the first payload word of a segment: every word after `eval` or a `-c`-containing short-flag cluster (origin/main's coarse rule) is executable text. Also every argument of `watch`/`trap`, and the value of `git -x`/`--exec`. A TEXT_CONSUMER_RE head has no payload (`-c` counts bytes, `eval` is an argument). */

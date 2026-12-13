@@ -118,6 +118,7 @@ const CONTEXT_KEYS = {
     "contracts", "citedRules", "outputSchemas", "outputRefs", "executionRules"], // pinned contract digests and per-round output run values
   fixer: [...COMMON_CONTEXT_KEYS,
     "phase", "source", "gate", "configSha256", // identifiers and the findings source
+    "angleSelection", // the resolved gate angle names
     "operatorFocus", "operatorFocusDigest", "authority", // findings and the spec digest
     "mutationAuthority", "contracts", "outputRefs", "planPath", "executionRules", // run values: the branch and paths, the pinned contracts and the plan and output paths
     "failedChecks", "failedChecksOmitted", "prBodyFingerprints"], // findings: the failed checks and the coordinator-owned PR-body items
@@ -125,7 +126,7 @@ const CONTEXT_KEYS = {
     "entry", "startup", "handoff", // the findings or mode key: the entry, its flags and the handoff envelope
     "allowedFiles", "ruleReferences"], // run values: the unit's file glob and the rule references of the entry
 };
-for (const role of WORKER_CONTEXT_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", "brief"];
+for (const role of WORKER_CONTEXT_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", "brief", "angleSelection"];
 
 // The line `## First required read` names (ADR 2482), as an argument list for the pull script.
 const firstReadLine = (context) => {
