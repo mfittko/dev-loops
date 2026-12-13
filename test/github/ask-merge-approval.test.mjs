@@ -15,7 +15,8 @@ import {
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
+import { evaluateMergePreconditions, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
+import { countUnresolvedHumanChangesRequested, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
 
 // Paths resolve from this file, so the test runs from any working directory.
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -748,11 +749,12 @@ test("the historical Codex policy draft and post-ready size gate diagnose missin
       ),
     }),
   });
-  const postReady = (body, readerEnv = env, head = HEAD) => buildPreMergeGateCheck({
+  const postReady = (body, readerEnv = env, head = HEAD, reviews = []) => buildPreMergeGateCheck({
     repo: REPO, pr: 7, currentHeadSha: head,
     draftGate: { visible: true, verdict: "clean" },
     preApprovalGateMarker: { visible: true, contractComplete: true, verdict: "clean", headSha: head, sizeOutcome: "escalate", sizeTouchesT1: false },
     comments: [{ login: "owner", body, type: "User", trusted: true }],
+    reviews,
   }, 0, null, null, { patchId: PATCH, env: readerEnv });
   const assertRecovery = (message) => {
     assert.match(message, /no protected approval interaction/);
@@ -777,6 +779,21 @@ test("the historical Codex policy draft and post-ready size gate diagnose missin
     assert.equal((await ready(marked)).satisfied, true);
     assert.equal(postReady(marked, env, OTHER_HEAD).ok, true, "existing signed same-patch approval still counts");
     assert.match(filter(env, [comment(id)]).codexRecovery, /verified a matching signed record/);
+    const reviews = [{ login: "reviewer", state: "CHANGES_REQUESTED", type: "User", trusted: true }];
+    const blockedCheckpoint = postReady(marked, env, HEAD, reviews);
+    assert.equal(blockedCheckpoint.ok, false);
+    assert.deepEqual(blockedCheckpoint.failures, ["The size-budget merge gate requires resolution of the outstanding human change requests."]);
+    const unresolvedChangesRequestedCount = countUnresolvedHumanChangesRequested(reviews);
+    const digest = filter(env, [{ login: "owner", body: marked, type: "User" }]);
+    const finalVerdict = evaluateMergePreconditions({
+      humanApprovedBy: "owner", mergeable: "MERGEABLE", ciGreen: { green: true }, title: "fixture",
+      gateEvidence: { ok: true }, sizeOutcome: "escalate", touchesT1: false, unresolvedChangesRequestedCount,
+      currentHeadSha: HEAD, currentPatchId: PATCH, comments: digest.comments, reviews,
+    });
+    assert.equal(finalVerdict.approvalVia, "comment_marker");
+    assert.ok(finalVerdict.failures.some(({ precondition }) => precondition === "size_budget_human_approval"));
+    assert.ok(!finalVerdict.failures.some(({ precondition }) => precondition === "merge_approval"));
+    assert.deepEqual(blockedCheckpoint.failures, [signedSizeApprovalBlocker(unresolvedChangesRequestedCount)]);
     for (const otherEnv of [{ ...env, CLAUDECODE: "1" }, { ...env, GITHUB_ACTIONS: "true" }, { ...env, CODEX_THREAD_ID: undefined }]) {
       const approval = await ready(typed, otherEnv);
       assert.equal(approval.satisfied, false);

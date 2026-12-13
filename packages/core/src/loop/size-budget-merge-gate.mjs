@@ -155,3 +155,9 @@ export function countUnresolvedHumanChangesRequested(reviews) {
   const states = [...latestHumanReviewStatesByLogin(reviews).values()];
   return states.filter((state) => state === "CHANGES_REQUESTED").length;
 }
+
+export function signedSizeApprovalBlocker(unresolvedChangesRequestedCount) {
+  return unresolvedChangesRequestedCount > 0
+    ? "The size-budget merge gate requires resolution of the outstanding human change requests."
+    : "The size-budget merge gate requires fresh human approval.";
+}
