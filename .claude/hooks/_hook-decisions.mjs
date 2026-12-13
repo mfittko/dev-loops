@@ -683,7 +683,6 @@ export function workerContextRole(agentType) {
 }
 const WORK_ORDER_PULL_SCRIPT = /(?:^|\/)pull-work-order\.mjs$/;
 const WORK_ORDER_PULL_RUNNER = /^(?:dev-loops-run|node|bun|pull-work-order\.mjs)$/;
-const WORKER_PULL_ARGUMENT_RE = /^--role(?:=|$)/;
 
 /** Normalize shell words only to recognize an attempt. Authorization still uses the original exact line. */
 function isWorkerPullAttempt(command) {
@@ -691,9 +690,7 @@ function isWorkerPullAttempt(command) {
     const args = words.map(({ value }) => value);
     const unwrapped = stripLeadingWrappers(args.join(" ").replace(/^\(+/, ""));
     const head = unwrapped.split(/\s+/, 1)[0];
-    const script = args.findIndex((value) => WORK_ORDER_PULL_SCRIPT.test(value));
-    if (script >= 0 && WORK_ORDER_PULL_RUNNER.test(head)
-        && args.slice(script + 1).some((value) => EXECUTION_IDENTITY_RE.test(value) || WORKER_PULL_ARGUMENT_RE.test(value))) return true;
+    if (WORK_ORDER_PULL_RUNNER.test(head) && args.some((value) => WORK_ORDER_PULL_SCRIPT.test(value))) return true;
     if (head === "eval" && isWorkerPullAttempt(unwrapped.slice(head.length))) return true;
     if (/^(?:ba|da|k|z)?sh$/.test(head)) {
       const flag = args.findIndex((arg) => /^-[A-Za-z]*c[A-Za-z]*$|^--command$/.test(arg));
