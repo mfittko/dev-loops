@@ -118,15 +118,15 @@ describe("reconcile-queue main (#1069)", () => {
     }
   });
 
-  for (const status of ["On hold", undefined, null]) {
-    it(`re-reads Status by name after 20 other fields before parking (${status})`, async () => {
+  for (const [status, atMove] of [["On hold"], [undefined], [null, null], [null, "In Progress"]]) {
+    it(`checks Status by name after 20 other fields before parking (${status} then ${atMove})`, async () => {
       const itemId = "PVTI_1";
       const nodes = Array(20).fill({ field: { name: "Other" } });
       if (status) nodes.push({ field: { name: "Status" }, name: status });
       const payload = itemNodeResponse({ id: itemId, fieldValues: { nodes }, content: { repository: { nameWithOwner: "o/r" } } });
       if (status === undefined) payload.errors = [{ type: "NOT_FOUND", message: "Status unavailable" }];
-      const discover = boardRunChild({ board: new Map() });
-      const moves = [];
+      const board = new Map();
+      const discover = boardRunChild({ board });
       let lookup;
       const result = await main({ repo: "o/r", project: "7" }, {
         env: {},
@@ -135,13 +135,18 @@ describe("reconcile-queue main (#1069)", () => {
         runChild: async (cmd, args) => {
           const query = args.find((arg) => arg.startsWith("query="));
           if (!query.includes("... on ProjectV2Item {")) return discover(cmd, args);
+          if (lookup && atMove) payload.data.node.fieldValueByName = { name: atMove };
           lookup = query;
           return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
         },
-        moveItem: async (args) => { moves.push(args.toColumn); },
       });
       assert.match(lookup, /fieldValueByName\(name:\s*"Status"\)/);
-      assert.deepEqual(moves, status === null ? ["Backlog"] : []);
+      assert.deepEqual([...board.values()], atMove === null ? ["Backlog"] : []);
+      assert.equal(result.moved, atMove === null ? 1 : 0);
+      if (atMove) {
+        assert.equal(result.unchanged, 1);
+        assert.deepEqual(result.reconciled, []);
+      }
       if (status === undefined) assert.match(result.reconciled[0].error, /Status lookup failed/);
       if (status) assert.equal(result.unchanged, 1);
     });

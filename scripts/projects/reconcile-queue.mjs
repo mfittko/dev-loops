@@ -251,10 +251,11 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
       // Move by the stable item node id (move-queue-item accepts a node id per
       // its `--item <number|node-id>` contract) so a multi-repo number collision
       // can never target the wrong item.
-      await move(
+      const result = await move(
         { repo: args.repo, project: args.project, projectTitle: args.projectTitle, item: m.itemId, toColumn: m.to },
-        { env, runChild, cwd },
+        { env, runChild, cwd, expectedColumn: m.from == null ? null : undefined },
       );
+      if (result?.item?.unchanged) { unchanged += 1; continue; }
       reconciled.push({ number: m.number, from: m.from, to: m.to, ok: true });
       moved += 1;
     } catch (err) {
