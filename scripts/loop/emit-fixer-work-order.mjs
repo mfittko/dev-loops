@@ -13,7 +13,7 @@ import { readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { loadDevLoopConfig, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
+import { GATE_FULL_LABEL, loadDevLoopConfig, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
@@ -42,6 +42,7 @@ import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { findHeadCiRun, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun } from "../github/rerun-failed-ci.mjs";
 import { readPrViewOnce } from "../github/_pr-view-memo.mjs";
+import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mjs";
 
 const USAGE = `Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>]
 Derives the fixer's work order from typed sources: the gate act list (judge-pass --out)
@@ -110,7 +111,7 @@ async function readSource(kind, filePath, capture, recovery) {
 }
 
 async function defaultFetchPr({ repo, pr }) {
-  const out = ghSync(["pr", "view", String(pr), "--repo", repo, "--json", "headRefName,headRefOid,baseRefName"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const out = ghSync(["pr", "view", String(pr), "--repo", repo, "--json", "headRefName,headRefOid,baseRefName,labels"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return JSON.parse(out);
 }
 
@@ -207,7 +208,7 @@ async function driftedRequiredRead(order, readBytes) {
  * bytes, the branch and the tree are authenticated first; any drift refuses before the first write. The emitter pushes nothing:
  * the complete order pins the authenticated candidate SHA (`candidateHead`) and its step 1 pushes exactly that commit.
  */
-async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, source, gate, prState, executionIdentity }) {
+async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, source, gate, prState, executionIdentity, config }) {
   const refuse = (reason) => { throw new Refusal(`--completion-only refused: ${reason}`); };
   if (!originalBytes) refuse("no fixer plan exists for this PR");
   const original = JSON.parse(originalBytes), prior = original.workOrder;
@@ -245,10 +246,11 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind === "act-list" ? `; pass the plan's pinned act-list copy ${pinned[0].path} as --act-list-file` : ""}`);
   assertBranchHeadClean(cwd, prState.headRefName, candidate);
   try { gitIn(cwd, "merge-base", "--is-ancestor", prior.headSha, candidate); } catch { refuse(`the local HEAD ${candidate} is not a descendant of the plan head ${prior.headSha}; run a full gate round`); }
-  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only"], rooted: false });
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only"], rooted: false, config });
   const workOrder = { ...prior, roleTemplate, operation: "complete", completesExecution: root, headSha, candidateHead: candidate, executionRules: { contract: fileURLToPath(new URL("agents/fixer.agent.md", PACKAGE_ROOT)), phase: prior.phase },mutationAuthority: { ...prior.mutationAuthority, allowedPaths: [] }, outputRefs: [path.join(dir, executionIdentity, "fixer-disposition.json")],
     requiredReads: prior.requiredReads.map((read) => ({ ...read, before: "push" })), suggestedReads: [], planPath, prBodyFingerprints: undefined,
     contracts: await Promise.all(FIXER_CONTRACTS.map(async (rel) => ({ path: rel, digest: sha256(await readFile(new URL(rel, PACKAGE_ROOT))) }))) };
+  delete workOrder.angleSelection;
   const invalid = completeAdmissionError(workOrder);
   if (invalid) refuse(invalid);
   assertContextReads("fixer", workOrder, resolveRepoRoot(cwd));
@@ -339,7 +341,7 @@ async function emitPlan({
     // Every drift check runs before the first write, including the preserve step (issue 2787 C14).
     const sourceKind = actListFile ? "act-list" : "threads";
     const completion = await emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, gate,
-      source: await readSource(sourceKind, abs(actListFile ?? threadsFile), capture), prState: await fetchPr({ repo, pr }), executionIdentity });
+      source: await readSource(sourceKind, abs(actListFile ?? threadsFile), capture), prState: await fetchPr({ repo, pr }), executionIdentity, config });
     return { ...completion, ...reclaimed, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
   }
   await capture.preserve(planPath, path.resolve(tmpRoot), resolveGateArtifactTmpRoot(cwd)).catch(asRefusal);
@@ -475,10 +477,17 @@ async function emitPlan({
   const prBodyItems = ((actListFile ? source.parsed : ciActParsed) ?? []).filter((item) => isDeltaBodyItem(item) && !operatorClosed.has(item.fingerprint))
     .map(({ fingerprint, summary, authorizedRemediation }) => ({ fingerprint, summary, ...(typeof authorizedRemediation === "string" && authorizedRemediation.trim() !== "" ? { authorizedRemediation } : {}) }));
   const repoRoot = resolveRepoRoot(cwd);
-  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: [`mode:${FIXER_MODES[source.read.kind]}`], rooted: false });
+  const angleDiff = await readImplementationAngleDiff(config, { repoRoot, head: headSha, baseRefName: prState.baseRefName });
+  const angleSelection = await resolveImplementationAngles(config, {
+    diff: { nameStatusOutput: "" }, ...angleDiff,
+    fullLabel: prState.labels?.some((label) => (label?.name ?? label) === GATE_FULL_LABEL),
+    seamInput: { repo, pr, headSha },
+  }, repoRoot);
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: [`mode:${FIXER_MODES[source.read.kind]}`], rooted: false, config, angleSelection });
   const workOrder = {
     role: "fixer",
     roleTemplate,
+    angleSelection,
     target: { repo, pr: Number(pr) },
     operation: "fix",
     headSha,
