@@ -100,7 +100,7 @@ For the initial Codex coordinator dispatch, MAIN uses
 and dispatches its `dispatchPayload` unchanged. The coordinator retains startup
 authority. Follow [Codex coordinator dispatch](main-agent-contract.md#codex-coordinator-dispatch).
 
-On a routed tracker issue with no open linked PR, `loop startup --issue <n>`
+On Codex, for a routed tracker issue with no open linked PR, `loop startup --issue <n>`
 reads the issue worktree. If its branch is ahead of `origin/<base>`, startup
 reports `laneCommits: { branch, head }` and directs the coordinator to pre-PR
 review of that head. This resumes committed work without a second implementation

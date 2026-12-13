@@ -2371,18 +2371,21 @@ async function initRepoWithOrigin(tempDir) {
   execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: tempDir, stdio: "ignore" });
 }
 
-test("--issue resumes a committed worker at pre-PR review without writing lane state", async () => {
+// The stalled Git probe consumes 10 seconds before the remaining real checkout comparisons.
+test("--issue resumes a committed worker at pre-PR review without writing lane state", { timeout: 90000 }, async () => {
   await withTempDir(async (tempDir) => {
     initGitFixture(tempDir, { branch: "main", remote: "git@github.com:mfittko/dev-loops.git" });
     const git = (args, cwd = tempDir) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
     const lane = resolveWorktreePath({ repoRoot: realpathSync(tempDir), kind: "issue", number: 3891 });
-    const startup = (cwd = tempDir, listing) => withTempDir(async (stubDir) => {
+    const codex = { CODEX_THREAD_ID: "worker", CLAUDECODE: undefined };
+    const startup = (cwd = tempDir, listing, harness = codex) => withTempDir(async (stubDir) => {
       if (listing) {
         const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
         await writeFile(path.join(stubDir, "git.listing"), listing);
         await writeFile(path.join(stubDir, "git"), `#!/bin/sh
 if [ "$*" = "worktree list --porcelain" ]; then exec cat "$0.listing"; fi
+if [ "$*" = "rev-parse --abbrev-ref origin/HEAD" ] && [ "$STALL_BASE" = 1 ]; then exec sleep 12; fi
 exec "${realGit}" "$@"
 `, { mode: 0o755 });
       }
@@ -2392,7 +2395,7 @@ exec "${realGit}" "$@"
         { assertArgs: ["issue", "view", "3891", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
         parentEntry(3891),
       ], { matchMode: "claims" });
-      const result = await runNode(["--issue", "3891"], { cwd, env: { ...stub.env, ...resolverTestEnv() } });
+      const result = await runNode(["--issue", "3891"], { cwd, env: { ...stub.env, ...resolverTestEnv(), ...harness } });
       assert.equal(result.code, 0, result.stderr);
       return JSON.parse(result.stdout);
     });
@@ -2402,15 +2405,29 @@ exec "${realGit}" "$@"
     git(["worktree", "add", "--quiet", "-b", "issue-3891", lane]);
     assert.deepEqual(await startup(), noWorktree, "zero ahead preserves startup output");
     const beforeCommit = git(["worktree", "list", "--porcelain"]);
+    const otherHarnesses = [
+      { CODEX_THREAD_ID: undefined, CLAUDECODE: undefined },
+      { CODEX_THREAD_ID: undefined, CLAUDECODE: "1" },
+      { ...codex, CLAUDECODE: "1" },
+    ];
+    const baseline = [];
+    for (const env of otherHarnesses) baseline.push(await startup(tempDir, undefined, env));
 
     git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "worker completed"], lane);
     const head = git(["rev-parse", "HEAD"], lane);
     const tmp = path.join(tempDir, "tmp");
     const before = readdirSync(tmp, { recursive: true }).sort();
     const resumed = await startup();
+    for (const [index, env] of otherHarnesses.entries()) {
+      assert.deepEqual(await startup(tempDir, undefined, env), baseline[index], JSON.stringify(env));
+    }
     assert.deepEqual(resumed.laneCommits, { branch: "issue-3891", head });
     assert.match(resumed.nextAction, new RegExp(`pre-PR review.*${head}`));
     assert.deepEqual(await startup(tempDir, beforeCommit), resumed, "live HEAD wins over the pre-commit listing");
+    const { warnings: stalled, ...unchanged } = await startup(tempDir, beforeCommit, { ...codex, STALL_BASE: "1" });
+    assert.deepEqual(unchanged, noWorktree);
+    assert.equal(stalled.length, 1);
+    assert.match(stalled[0], /laneCommits.*ETIMEDOUT/);
     await withTempDir(async (foreign) => {
       initGitFixture(foreign, { branch: "master", remote: "git@github.com:mfittko/dev-loops.git" });
       const previous = process.env.GIT_DIR;
@@ -2438,6 +2455,12 @@ exec "${realGit}" "$@"
     renameSync(lane, `${lane}-moved`);
     mkdirSync(lane);
     assert.deepEqual(await startup(), noWorktree, "a stale registration and replacement directory carry no committed progress");
+    await withTempDir(async (foreign) => {
+      git(["clone", "--quiet", tempDir, foreign]);
+      git(["worktree", "add", "--quiet", "-b", "issue-3891", lane, "origin/issue-3891"], foreign);
+      assert.equal(git(["rev-parse", "HEAD"], lane), head);
+      assert.deepEqual(await startup(), noWorktree, "the same branch in another clone is not this lane");
+    });
   });
 });
 

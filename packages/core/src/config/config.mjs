@@ -3600,12 +3600,12 @@ export function resolveWorkflowConfig(config, key) {
   throw new Error(`Unknown workflow config key: ${key}`);
 }
 
-/** Best-effort `git` probe: stdout trimmed on success, `null` on any failure
- * (missing repo, missing ref, git not on PATH, etc.) — never throws. */
-function tryGit(args, { cwd, env }) {
+/** Missing refs are expected. A caller-imposed deadline stops the entire search. */
+function tryGit(args, { cwd, env, timeout }) {
   try {
-    return execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch {
+    return execFileSync("git", args, { cwd, env, timeout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch (error) {
+    if (timeout && error.code === "ETIMEDOUT") throw error;
     return null;
   }
 }
@@ -3620,7 +3620,7 @@ const AUTO_DETECT_BASE_BRANCH_FALLBACK = "main";
  * probe `main`/`master` as a remote-tracking or local ref, else fall back to
  * the literal "main". Every probe is best-effort; a missing/unreadable repo
  * degrades to the literal fallback rather than throwing.
- * @param {{ cwd: string, env?: NodeJS.ProcessEnv }} options
+ * @param {{ cwd: string, env?: NodeJS.ProcessEnv, timeout?: number }} options
  * @returns {string}
  */
 function autoDetectDefaultBranch(options) {
@@ -3640,14 +3640,14 @@ function autoDetectDefaultBranch(options) {
  * `origin/`-prefixed) for worktree creation, PR targeting, and merge-base scope
  * `workflow.baseBranch` is the authoritative override; unset/malformed/
  * empty falls back to auto-detect (origin/HEAD, else main/master, else "main").
- * Never throws. Callers own the `origin/` prefix (worktree creation prepends it;
+ * Throws on an explicit probe timeout. Callers own the `origin/` prefix (worktree creation prepends it;
  * gh/PR base passes the bare name through).
  *
  * @param {DevLoopConfig|null|undefined} config
- * @param {{ cwd?: string, env?: NodeJS.ProcessEnv }} [options]
+ * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, timeout?: number }} [options]
  * @returns {string} bare branch name
  */
-export function resolveBaseBranch(config, { cwd = process.cwd(), env } = {}) {
+export function resolveBaseBranch(config, { cwd = process.cwd(), env, timeout } = {}) {
   const configured = config?.workflow?.baseBranch;
   if (typeof configured === "string" && configured.trim().length > 0) {
     // A prefix-only value (e.g. "origin/", "refs/heads/") normalizes to empty —
@@ -3655,7 +3655,7 @@ export function resolveBaseBranch(config, { cwd = process.cwd(), env } = {}) {
     const bare = normalizeToBareBranch(configured.trim());
     if (bare.length > 0) return bare;
   }
-  return autoDetectDefaultBranch({ cwd, env });
+  return autoDetectDefaultBranch({ cwd, env, timeout });
 }
 
 /**

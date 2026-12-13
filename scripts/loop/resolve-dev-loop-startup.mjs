@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -96,7 +96,7 @@ artifact (read-only: no tracker mutation, no issue/PR number).
 Required (exactly one):
   --issue <n>    Target an issue by number (auto-resolves all state;
                  without an open PR it needs a clean grill: a results comment, a valid AC / DoD matrix (or linked refinement doc), Non-goals, a "## Simplest design" section and a "simplicity-review:" line, else it stops and prints the grill command)
-                 A routed issue with committed work ahead of origin/<base> reports laneCommits and resumes at pre-PR review.
+                 On Codex, a routed issue with committed work ahead of origin/<base> reports laneCommits and resumes at pre-PR review.
   --pr <n>       Target a PR by number (auto-resolves all state)
   --input <path>  Path to a JSON file with canonical-state payload
   --plan-file <path>  Path to a phase-doc-format plan to start locally
@@ -1821,6 +1821,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
   return failure;
 }
 function withIssueLaneCommits(result, { issue, cwd, config, env }) {
+  if (resolveRuntimeHarness(env) !== "codex") return result;
   const gitEnv = gitEnvNoDirOverrides(env);
   const timeout = 10_000;
   try {
@@ -1831,10 +1832,12 @@ function withIssueLaneCommits(result, { issue, cwd, config, env }) {
     if (!lane?.branch || !lstatSync(path.join(lane.path, ".git"), { throwIfNoEntry: false })?.isFile()) return result;
     const gitOpts = { cwd: lane.path, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
     // The branch can advance after discovery. Compare and report the live checkout's HEAD.
-    const [root, head, branchRef] = execFileSync("git", ["rev-parse", "--show-toplevel", "HEAD", "--symbolic-full-name", "HEAD"], { ...gitOpts, timeout }).trim().split("\n");
+    const [root, common, head, branchRef] = execFileSync("git", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "HEAD", "--symbolic-full-name", "HEAD"], { ...gitOpts, timeout }).trim().split("\n");
     if (root !== lane.path || branchRef !== lane.branch) return result;
+    const mainCommon = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { ...gitOpts, cwd: main.path, timeout }).trim();
+    if (realpathSync(common) !== realpathSync(mainCommon)) return result;
     const branch = lane.branch.replace(/^refs\/heads\//u, "");
-    const base = resolveBaseBranch(config, { cwd: main.path, env: gitEnv });
+    const base = resolveBaseBranch(config, { cwd: main.path, env: gitEnv, timeout });
     const ahead = execFileSync("git", ["rev-list", "--count", `refs/remotes/origin/${base}..${head}`], { ...gitOpts, timeout }).trim();
     if (ahead === "0") return result;
     const nextAction = `Continue at the pre-PR review of head ${head} on ${branch} (PRE-PR-BEFORE-FIRST-PUSH).`;
