@@ -141,20 +141,21 @@ export async function ghJson(args, { env, ghCommand = "gh", runChild = defaultRu
  * Run a `gh api graphql` query and parse its response.
  *
  * @param {string} query - the GraphQL document.
- * @param {Record<string, string>} vars - `--field key=value` variables.
+ * @param {Record<string, string|number|boolean>} vars - GraphQL variables, passed through gh's typed `--field` by default.
  * @param {NodeJS.ProcessEnv} env
  * @param {typeof defaultRunChild} [runChild] - injectable child-exec seam.
  * @param {object} [opts]
  * @param {boolean} [opts.allowErrors] - when true, a GraphQL `errors` array
  *   in the response is returned instead of thrown. This includes a non-zero
  *   `gh` exit whose stdout is JSON with an `errors` array.
+ * @param {string[]} [opts.rawFields] - variable names that require literal strings via `--raw-field`.
  * @param {(ms: number) => Promise<void>} [opts.sleep] - injectable backoff sleep.
  *   A second secondary limit throws `RATE_LIMITED` with the `gh api graphql failed:` prefix.
  */
-export async function ghGraphql(query, vars, env, runChild = defaultRunChild, { allowErrors = false, sleep } = {}) {
+export async function ghGraphql(query, vars, env, runChild = defaultRunChild, { allowErrors = false, rawFields = [], sleep } = {}) {
   const fieldArgs = [];
   for (const [key, value] of Object.entries(vars)) {
-    fieldArgs.push("--field", `${key}=${value}`);
+    fieldArgs.push(rawFields.includes(key) ? "--raw-field" : "--field", `${key}=${value}`);
   }
   const result = await runWithBackoff(
     runChild,
