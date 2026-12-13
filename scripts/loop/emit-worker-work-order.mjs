@@ -149,12 +149,12 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const nativeOverrides = harness === "codex" ? resolveRoleDispatch(configResult, { role, harness }).nativeOverrides : {};
     const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot: executionTmpRoot });
     const dispatchPayload = { ...buildDispatchPayload({ role, harness, prompt: dispatchPrompt, cwd: checkout, executionIdentity, model }), ...nativeOverrides };
-    // Validate data-dependent output errors before superseding the current worker. Emit only after persistence succeeds.
+    // Validate the output result before superseding the current worker. Emit only after persistence succeeds.
     let output = "";
     const status = emitResult({ ok: true, ...identity, dispatchPrompt, dispatchPayload }, {
       fields: values.fields, jq: values.jq, silent: values.silent, stdout: { write: (text) => { output += text; } }, stderr,
     });
-    if (status === 2) return status;
+    if (status !== 0) return status;
     await mkdir(dir, { recursive: true });
     await mkdir(executionDir);
     await writeFile(specPath, spec);
@@ -164,7 +164,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     await writeFile(pending, `${JSON.stringify({ ...identity, workOrder })}\n`);
     await rename(pending, path.join(dir, "current.json"));
     if (output) stdout.write(output);
-    return status;
+    return 0;
   } catch (error) {
     if (!values?.silent) stdout.write(`${JSON.stringify({ ok: false, refusal: error.refusal ?? "worker_emission_failed", error: error.message, recovery: error.recovery ?? RECOVERY })}\n`);
     stderr.write(`${formatCliError(error)}\n`);

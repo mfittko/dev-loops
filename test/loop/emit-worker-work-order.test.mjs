@@ -170,7 +170,7 @@ test("Claude Edit refuses a prose-only developer, another agent's pull and anoth
   });
 });
 
-test("invalid output selectors cannot supersede a published worker context", async () => {
+test("nonzero output results cannot supersede a published worker context", async () => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd);
     await writeFile(path.join(cwd, "plan.md"), spec);
@@ -178,13 +178,25 @@ test("invalid output selectors cannot supersede a published worker context", asy
     const first = await runNode(emitter, args, { cwd });
     assert.equal(first.code, 0, first.stderr || first.stdout);
     const { executionIdentity } = JSON.parse(first.stdout);
-    for (const selector of [["--fields", "ok", "--silent"], ["--fields", "unknown"], ["--jq", "["]]) {
-      const failed = await runNode(emitter, [...args, ...selector], { cwd });
-      assert.equal(failed.code, 2, failed.stderr);
-      assert.match(failed.stderr, /BASE-JQ-OUTPUT-GUARANTEE/);
+    for (const [selectors, code] of [
+      [["--fields", "ok", "--silent"], 2],
+      [["--fields", "unknown"], 2],
+      [["--jq", "["], 2],
+      [["--silent", "--jq", ".ok == false"], 1],
+      [["--silent", "--jq", "select(.ok == false)"], 1],
+    ]) {
+      const failed = await runNode(emitter, [...args, ...selectors], { cwd });
+      assert.equal(failed.code, code, failed.stderr);
+      if (code === 2) assert.match(failed.stderr, /BASE-JQ-OUTPUT-GUARANTEE/);
+      else assert.equal(failed.stdout + failed.stderr, "");
       const existing = await runNode(puller, [executionIdentity], { cwd });
       assert.equal(existing.code, 0, existing.stderr || existing.stdout);
     }
+    const printed = await runNode(emitter, [...args, "--jq", ".ok == false"], { cwd });
+    assert.equal(printed.code, 0, printed.stderr);
+    assert.equal(printed.stdout.trim(), "false");
+    const superseded = await runNode(puller, [executionIdentity], { cwd });
+    assert.equal(JSON.parse(superseded.stdout).refusal, "dispatch_reference_mismatch");
   });
 });
 

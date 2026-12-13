@@ -34,10 +34,34 @@ test("implementation workers need their own pull pointer and a grant for the tar
 });
 
 test("worker template lookup accepts only the sanctioned role argument form", () => {
-  const command = "dev-loops-run scripts/github/pull-work-order.mjs --role";
-  assert.equal(decideBashGate({ agentType: "developer", command: `${command} developer` }).decision, "allow");
-  for (const suffix of ["=developer", "='developer'", " 'developer'"]) {
-    assert.match(decideBashGate({ agentType: "developer", command: command + suffix }).reason, /WORKER_PULL_LINE/);
+  const script = "scripts/github/pull-work-order.mjs";
+  const launcher = `dev-loops-run ${script}`;
+  const root = indexedRoot(mkdtempSync(path.join(tmpdir(), "worker-root-pull-")));
+  const rooted = `dev-loops-run --repo-root ${root} ${script}`;
+  for (const command of [
+    `${launcher} --role developer`, `${launcher} --role developer d1-0123abcd`, `${launcher} d1-0123abcd`,
+    `${rooted} --role developer`, `${rooted} --role judge ${ROOT_ID}`, `${rooted} ${ROOT_ID}`,
+    `rg -- '--role' ${script}`, `echo '${launcher} "--role" developer'`,
+  ]) {
+    assert.equal(decideBashGate({ agentType: "developer", command }).decision, "allow", command);
+  }
+  for (const command of [
+    ...["--role=developer", "--role='developer'", "--role 'developer'", '"--role" developer',
+      "'--role' developer", '"--role=developer"', "'--ro'le dev'elo'per",
+      String.raw`--r\ole developer`, String.raw`$'--r\x6fle' developer`].map((args) => `${launcher} ${args}`),
+    `dev-loops-run '${script}' "--role" developer`,
+    `dev-loops-run scripts/github/pull-'work-order'.mjs --role developer`,
+    `dev-loops-run --repo-root /absolute "${script}" '--role=developer'`,
+    `dev-loops-run "--repo-root" "${root}" ${script} --role developer`,
+    `dev-loops-run --repo-root="${root}" ${script} --role developer`,
+    `node ./${script} --role developer`,
+    `${launcher} "d1-0123abcd"`,
+    `echo $(${launcher} "--role" developer)`,
+    `echo \`${launcher} "--role" developer\``,
+    `bash -lc '${launcher} "--role" developer'`,
+    `eval '${launcher} "--role" developer'`,
+  ]) {
+    assert.match(decideBashGate({ agentType: "developer", command }).reason, /WORKER_PULL_LINE/, command);
   }
 });
 
