@@ -1,10 +1,9 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
-import { isInRoundRewrite, readClosedPriorRoundLogs, readGateContext } from "./write-gate-context.mjs";
+import { isBaseMergeRound, isInRoundRewrite, readClosedPriorRoundLogs, readGateContext } from "./write-gate-context.mjs";
 
 export const ROUND_CAUSES = Object.freeze(["first", "developer_findings", "system_rerun", "base_refresh", "body_only", "other_head_move"]);
 
@@ -84,11 +83,11 @@ export async function findSameHeadRerun({ repoRoot, repo, pr, gate, headSha, tmp
 
 /**
  * Reads the prior round the same way the round count does, probes git only for a head move, then derives the cause. Returns `{ roundCause, warnings }`.
- * Telemetry only, so it never refuses a write: a git or gate-context read error means no base-only merge, and a prior ledger with a sealed-ledger mismatch is excluded
+ * A git or gate-context read error leaves the round chargeable, and a prior ledger with a sealed-ledger mismatch is excluded
  * (never trusted) and named in `warnings`, as are an unreadable (truncated or invalid-verdict) prior ledger, an unreadable retirement record and an unreadable directory. The cap, retention and carry-forward readers stay fail-closed.
  * A completed live ledger of the same round keeps its stamped cause, because a later head's ledger must not re-derive it on a repeated write.
  */
-export async function resolveRoundCause(options, { repoRoot, baseOnlyMerge = isBaseOnlyMergeSince }) {
+export async function resolveRoundCause(options, { repoRoot, baseOnlyMerge = isBaseMergeRound }) {
   const { repo, pr, gate, headSha, tmpRoot, roundIdentity, prBodySha256 } = options;
   const warnings = [];
   const skipped = (message) => { if (!warnings.includes(message)) warnings.push(message); };

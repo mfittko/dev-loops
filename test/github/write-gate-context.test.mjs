@@ -54,6 +54,8 @@ import {
   resolvePriorDispositions,
   countCompletedRounds,
   countCapRounds,
+  effectiveRounds,
+  resolveDraftRoundCap,
   resolveClosureRound,
   resolveCapRound,
   isInRoundRewrite,
@@ -8822,31 +8824,25 @@ test("readClosedPriorRoundLogs orders retained same-head rounds with equal logge
   }
 });
 
-test("countCompletedRounds skips closed ledgers logged before DRAFT_ROUND_CAP_EFFECTIVE_AT, counts a missing or unparseable loggedAt", async () => {
-  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-round-landing-"));
+test("only base_refresh discounts a closed round, even with no base and unavailable prior commits", async () => {
+  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
-    const dir = path.join(tmpRoot, "gate-findings", "owner-repo", "pr-5");
-    const count = async () => countCompletedRounds({ repo: "owner/repo", pr: 5, gate: "draft_gate", headSha: "9".repeat(40), tmpRoot }, { repoRoot: tmpRoot });
-    const seed = async (loggedAts) => {
-      await rm(dir, { recursive: true, force: true });
-      await mkdir(dir, { recursive: true });
-      for (const [i, loggedAt] of loggedAts.entries()) {
-        const head = String(i + 1).repeat(40);
-        const log = { repo: "owner/repo", pr: 5, gate: "draft_gate", headSha: head, verdict: "clean", ...(loggedAt === undefined ? {} : { loggedAt }) };
-        await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify(log), "utf8");
-      }
-    };
-    const pre = "2026-10-26T08:51:12Z";
-    await seed([pre, pre, pre, pre]);
-    assert.equal(await count(), 1, "four pre-cap ledgers do not count, the posted round does");
-    await seed(["2026-10-26T08:51:13Z", "2026-10-27T00:00:00.000Z", "2026-10-28T00:00:00.000Z"]);
-    assert.equal(await count(), 4, "three ledgers at or after the landing plus the posted round");
-    await seed([undefined, "not a date", "", 2026, null, "2026", "1", "2026-10-01"]);
-    assert.equal(await count(), 9, "a missing, empty, non-string, null, non-ISO or lenient-parse loggedAt counts");
-    await seed(["2026-02-30T00:00:00.000Z", "2026-10-25T24:00:00.000Z", "2026-10-25T00:00:00.0000Z", "2026-13-01T00:00:00Z", "2026-10-25T25:00:00Z"]);
-    assert.equal(await count(), 6, "an impossible date, month 13, hour 24/25 or four fraction digits is noncanonical and counts");
+    const options = { repo: "owner/repo", pr: 5, gate: "draft_gate", headSha };
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-5");
+    await mkdir(dir, { recursive: true });
+    const logs = [
+      { headSha: "1".repeat(40), loggedAt: "2026-10-24T00:00:00Z" },
+      { headSha: "2".repeat(40), roundCause: "base_refresh", loggedAt: "2026-11-01T00:00:00Z" },
+      { headSha: baseSha, roundCause: "developer_findings", loggedAt: "2026-11-02T00:00:00Z" },
+    ];
+    for (const log of logs) {
+      await writeFile(path.join(dir, `draft_gate-${log.headSha}.json`), JSON.stringify({ ...options, ...log, verdict: "clean" }));
+    }
+    assert.deepEqual(effectiveRounds(logs), [logs[0], logs[2]]);
+    assert.equal(await countCapRounds(options, { repoRoot }), 3);
+    assert.equal((await resolveDraftRoundCap(options, { repoRoot })).round, 3);
   } finally {
-    await rm(tmpRoot, { recursive: true, force: true });
+    await rm(repoRoot, { recursive: true, force: true });
   }
 });
 

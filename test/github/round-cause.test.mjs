@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { ROUND_CAUSES, deriveRoundCause, resolveRoundCause } from "../../scripts/github/_round-cause.mjs";
 import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { withTempDir } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -56,6 +56,32 @@ test("T6b a same-head rerun record wins over the no-prior and head-move rules, n
   assert.equal(deriveRoundCause({ prior: prior({ findings: [{ judgeDisposition: "act" }] }), headSha: B, sameHeadRerun: "body_only" }), "body_only");
   assert.equal(deriveRoundCause({ prior: prior({ prBodySha256: D1 }), headSha: A, prBodySha256: D2, sameHeadRerun: "system_rerun" }), "body_only");
   assert.equal(deriveRoundCause({ prior: prior({ prBodySha256: D1 }), headSha: A, prBodySha256: D1, sameHeadRerun: "body_only" }), "system_rerun");
+});
+
+test("a conflicted base merge stamps base_refresh (#3793)", async () => {
+  await withTempDir(async (dir) => {
+    initGitFixture(dir, { branch: "main" });
+    const git = (...args) => runGitFixture(dir, args);
+    const commit = async (value) => {
+      await writeFile(path.join(dir, "shared"), value);
+      git("add", "shared");
+      git("commit", "-qm", value);
+      return git("rev-parse", "HEAD");
+    };
+    git("switch", "-c", "topic");
+    const priorHead = await commit("topic");
+    git("switch", "main");
+    git("update-ref", "refs/remotes/origin/main", await commit("base"));
+    git("switch", "topic");
+    assert.throws(() => git("merge", "main"));
+    const headSha = await commit("resolved");
+    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const args = { ...ID, verdict: "clean", findings: "[]", tmpRoot: dir, contextTmpRoot: dir };
+    await writeGateFindingsLog({ ...args, headSha: priorHead }, { repoRoot: dir });
+    await writeBaseCtx(dir, headSha);
+    const result = await resolveRoundCause({ ...args, headSha }, { repoRoot: dir });
+    assert.equal(result.roundCause, "base_refresh");
+  });
 });
 
 test("T7 a throwing base probe is called once, never throws and is not base_refresh", async () => {

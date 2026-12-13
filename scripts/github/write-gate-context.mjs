@@ -1910,30 +1910,24 @@ export async function readClosedPriorRoundLogs(options, { repoRoot, onUnreadable
   return rounds.map((round) => (withPaths ? { log: round.log, ledgerPath: round.ledgerPath } : round.log));
 }
 
-/** Merge time of the round cap (PR 2932); a closed prior ledger never counts only when its `loggedAt` is a toISOString-form UTC timestamp earlier than it; every other closed ledger counts (ADR 0189). */
-export const DRAFT_ROUND_CAP_EFFECTIVE_AT = "2026-10-26T08:51:13Z";
-
-/**
- * Completed-round count for the round cap: the closed prior rounds logged at or after
- * DRAFT_ROUND_CAP_EFFECTIVE_AT (a closed ledger is skipped only when its `loggedAt` is a UTC timestamp in toISOString form earlier than the cutoff; every other value counts), plus an unreadable ledger at an
- * in-range head (counted regardless of date, since it has no readable `loggedAt`), plus the round being posted. Foreign, mismatched and unclosed ledgers never count.
- */
-export async function countCompletedRounds(options, { repoRoot, includeLiveCurrentHead = false }) {
+/** Closed rounds plus the current round. Unreadable ledgers count conservatively. */
+async function completedRoundState(options, { repoRoot, includeLiveCurrentHead = false }) {
   let unreadable = 0;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead, onUnreadable: () => { unreadable += 1; } });
-  const cutoff = Date.parse(DRAFT_ROUND_CAP_EFFECTIVE_AT);
-  // Only a strict toISOString-form UTC timestamp earlier than the cutoff is skipped; any other value counts (fails toward the cap).
-  // The calendar round trip rejects values Date.parse normalizes (2026-02-30, T24:00:00); at most 3 fraction digits.
-  const preCap = (loggedAt) => typeof loggedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(loggedAt) && Number.isFinite(Date.parse(loggedAt)) && new Date(loggedAt).toISOString().slice(0, 19) === loggedAt.slice(0, 19) && Date.parse(loggedAt) < cutoff;
   // GATE-EXEC-BODY-ONLY-RERUN: a ledger written at the same head right after a body-only superseded round is that round's rerun, no cap round; the superseded round itself counts.
   const isBodyOnlyRerunLog = (log, i) => i > 0 && String(closed[i - 1].headSha).trim().toLowerCase() === String(log.headSha).trim().toLowerCase() && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null;
-  return closed.filter((log, i) => !preCap(log.loggedAt) && !isBodyOnlyRerunLog(log, i)).length + unreadable + 1;
+  const count = effectiveRounds(closed.filter((log, i) => !isBodyOnlyRerunLog(log, i))).length + unreadable + 1;
+  return { count, fromHead: closed.at(-1)?.headSha?.trim().toLowerCase() };
+}
+
+export async function countCompletedRounds(options, context) {
+  return (await completedRoundState(options, context)).count;
 }
 
 /**
  * Round-cap state of the round being posted (GATE-EXEC-ROUND-CAP). This resolves the draft_gate cap only, so any
  * other gate is never past it; the pre_approval_gate cap lives in countCapRounds and decideCapRound (GATE-EXEC-CAP-BRAKES). One resolver for the judge pass, the ledger writer and the fixer emitter.
- * The round is a {@link countCapRounds} count, so a base-merge-forced round never counts. The PR base is `prBase`, else the base the head's gate-context artifact (under `contextTmpRoot`) recorded; with neither it refuses when a merge commit lies between two round heads or the merge probe fails (an unknown head, a shallow clone, a timeout); `prBase: null` keeps the raw count.
+ * The round is a {@link countCapRounds} count, so a base-merge-forced round never counts. The PR base is `prBase`, else the base the head's gate-context artifact (under `contextTmpRoot`) recorded; with neither it refuses when a merge commit lies between the latest round and this head or the merge probe fails (an unknown head, a shallow clone, a timeout); `prBase: null` keeps the raw count.
  * @returns {Promise<{ pastCap: boolean, round: number, cap: number, lowFixCapped: boolean }>}
  */
 export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurrentHead = false, prBase, contextTmpRoot }) {
@@ -1947,19 +1941,22 @@ export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurre
     const recorded = (await readGateContext({ ...options, tmpRoot: root }, { repoRoot }).catch(() => null))?.baseFreshness?.base;
     if (typeof recorded === "string") { base = recorded; break; }
   }
-  // With no base, a base-merge-forced round cannot be ruled out whenever a merge commit lies between two consecutive round heads: refuse instead of counting it.
+  // Closed rounds already carry their cause. Only the current head needs git.
+  let round;
   if (base === undefined) {
-    const heads = [...(await readClosedPriorRoundLogs(options, { repoRoot })).map((l) => String(l.headSha).trim().toLowerCase()), String(options.headSha).trim().toLowerCase()];
+    const { count, fromHead: from } = await completedRoundState(options, { repoRoot, includeLiveCurrentHead });
+    round = count;
+    const head = String(options.headSha).trim().toLowerCase();
     const unresolved = (why) => new Error(`round_cap_base_unresolved: no gate-context artifact under --context-tmp-root, the ledger tmp root or the checkout tmp records the PR base, so a base-merge-forced round cannot be told from a real one${why}; pass --context-tmp-root (the tmp root that holds this head's gate-context artifact) (GATE-EXEC-ROUND-CAP).`);
-    for (let i = 1; i < heads.length; i += 1) {
-      if (heads[i - 1] === heads[i]) continue;
+    if (from && from !== head) {
       // Only exit 0 with empty stdout rules a merge out; a nonzero exit, a spawn error or a timeout (an unknown head, a shallow clone) is unresolved.
-      const merges = await runGitCommand(["rev-list", "--merges", "--max-count=1", `${heads[i - 1]}..${heads[i]}`], { repoRoot, timeout: 30_000 }).catch((error) => ({ code: null, stderr: String(error?.message ?? error) }));
-      if (merges.code !== 0) throw unresolved(` (the merge probe ${heads[i - 1]}..${heads[i]} failed: ${String(merges.stderr ?? "").trim() || `exit ${merges.code}`}; fetch the missing commit)`);
+      const merges = await runGitCommand(["rev-list", "--merges", "--max-count=1", `${from}..${head}`], { repoRoot, timeout: 30_000 }).catch((error) => ({ code: null, stderr: String(error?.message ?? error) }));
+      if (merges.code !== 0) throw unresolved(` (the merge probe ${from}..${head} failed: ${String(merges.stderr ?? "").trim() || `exit ${merges.code}`}; fetch the missing commit)`);
       if (merges.stdout.trim().length > 0) throw unresolved("");
     }
+  } else {
+    round = await countCapRounds(options, { repoRoot, prBase: base, includeLiveCurrentHead });
   }
-  const round = await countCapRounds(options, { repoRoot, prBase: base, includeLiveCurrentHead });
   const pastCap = isPastRoundCap(round, cap);
   // The draft gate floors a low at reject from round 2 on (ADR 0339); only pre_approval_gate defers it.
   return { pastCap, round, cap, lowFixCapped: false };
@@ -2011,17 +2008,12 @@ export async function isBaseMergeRound({ fromHead, head, mainRef, repoRoot }) {
   return nonMerges.code === 0 && nonMerges.stdout.trim() === "0";
 }
 
-/**
- * Round count for the cap (GATE-EXEC-CAP-BRAKES): {@link countCompletedRounds}, except that on both gates a round forced by a base merge
- * (its head follows the previous round head by merges only) never counts. Needs `prBase`; without it the raw count stands.
- */
+/** Both gates discount a current base merge when the PR base is available. */
 export async function countCapRounds(options, { repoRoot, prBase, includeLiveCurrentHead = false }) {
-  const raw = await countCompletedRounds(options, { repoRoot, includeLiveCurrentHead });
-  if (!prBase) return raw;
-  const heads = [...(await readClosedPriorRoundLogs(options, { repoRoot })).map((l) => String(l.headSha).trim().toLowerCase()), String(options.headSha).trim().toLowerCase()];
-  let forced = 0;
-  for (let i = 1; i < heads.length; i += 1) if (await isBaseMergeRound({ fromHead: heads[i - 1], head: heads[i], mainRef: `origin/${prBase}`, repoRoot })) forced += 1;
-  return raw - forced;
+  const { count, fromHead } = await completedRoundState(options, { repoRoot, includeLiveCurrentHead });
+  if (!prBase) return count;
+  const head = String(options.headSha).trim().toLowerCase();
+  return await isBaseMergeRound({ fromHead, head, mainRef: `origin/${prBase}`, repoRoot }) ? count - 1 : count;
 }
 
 /** The delta's start tree: `fromHead` merged with the current base, so what a base merge brought is in neither the fix budget nor the closure diff. A conflicted merge-tree, or a failed one (exit 128 or older git), keeps `fromHead`, so the diff then holds base hunks (an over-count). */
@@ -2045,12 +2037,9 @@ async function isCleanBaseMerge(options, { repoRoot, prBase, fromHead }) {
     && await isBaseOnlyMergeSince({ fromHead, head: options.headSha, mainRef: `origin/${prBase}`, repoRoot });
 }
 
-/** The closed round logs that count as rounds: a round forced by a base merge (see {@link countCapRounds}) is dropped. Without `prBase` every log stays. */
-export async function effectiveRounds(closed, { prBase, repoRoot }) {
-  if (!prBase) return closed;
-  const heads = closed.map((l) => String(l.headSha).trim().toLowerCase());
-  const keep = await Promise.all(closed.map(async (_, i) => i === 0 || !(await isBaseMergeRound({ fromHead: heads[i - 1], head: heads[i], mainRef: `origin/${prBase}`, repoRoot }))));
-  return closed.filter((_, i) => keep[i]);
+/** Old and unstamped ledgers keep their recorded history. */
+export function effectiveRounds(closed) {
+  return closed.filter((log) => log.roundCause !== "base_refresh");
 }
 
 /** Whether the direct operator focus file (`options.operatorFocusFile`) holds an operator focus decision for each act fingerprint `last` of the latest closed round. An issued fixer plan decides nothing. */

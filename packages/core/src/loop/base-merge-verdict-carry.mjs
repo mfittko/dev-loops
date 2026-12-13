@@ -39,7 +39,7 @@ const GATE_TOOLING_RE = new RegExp(
     "|skills/docs/(?:acceptance-criteria-verification|structural-quality|validation-policy|spec-authority-contract|copilot-loop-operations|contract-style-guide)\\.md" +
     "|skills/(?:copilot-pr-followup|review|dev-loop|local-implementation)/SKILL\\.md)$" +
     `|^scripts/(?:[^/]+/)*${OUTCOME_NAME}$` +
-    "|^scripts/github/build-adjacent-bundle\\.mjs$" +
+    "|^scripts/github/(?:build-adjacent-bundle|_round-cause)\\.mjs$" +
     `|^packages/core/src/loop/${OUTCOME_NAME}$` +
     "|^packages/core/src/(?:loop/spec-authority|analysis/(?:diff-analyzer|change-classifier))\\.mjs$" +
     "|^packages/core/src/config/[^/]+$" +
