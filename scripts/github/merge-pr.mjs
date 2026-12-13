@@ -18,6 +18,7 @@ import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { syncMainCheckout, MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
 import {
   evaluateMergePreconditions,
+  consolidateSignedApprovalRecovery,
   evaluateCopilotConvergence,
   resolveCiGreenFromRollup,
   isValidGithubLogin,
@@ -1072,22 +1073,20 @@ export async function mergePr(options, runtime = {}) {
     precondition === "merge_approval"
     || (precondition === "size_budget_human_approval" && unresolvedChangesRequestedCount === 0)
     || (precondition === "gate_evidence" && reason.includes(askApproval.codexRecovery)));
-  if (reportCodexRecovery) approval.codexRecovery = askApproval.codexRecovery;
+  const codexApproval = reportCodexRecovery
+    ? consolidateSignedApprovalRecovery(verdict.failures, askApproval.codexRecovery, askApproval.refusals)
+    : null;
+  if (codexApproval) approval.codexRecovery = codexApproval.recovery;
+  const preconditionFailures = codexApproval?.failures ?? verdict.failures;
   const failures = (lightweightRemedy
-    ? verdict.failures.map((f) => (f.precondition === "copilot_convergence"
+    ? preconditionFailures.map((f) => (f.precondition === "copilot_convergence"
       ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
       : f))
-    : verdict.failures
+    : preconditionFailures
   ).map((f) => ({
     ...f,
-    ...(reportCodexRecovery && f.precondition === "gate_evidence"
-      ? { reason: f.reason.replace(` ${askApproval.codexRecovery}`, "") }
-      : {}),
     ...(askApproval.codexRecovery && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
-      ? { reason: [
-          f.precondition === "merge_approval" ? "The merge requires fresh approval." : signedSizeApprovalBlocker(unresolvedChangesRequestedCount),
-          ...(f.precondition === "merge_approval" || unresolvedChangesRequestedCount === 0 ? askApproval.refusals : []),
-        ].join(" ") }
+      ? { reason: f.precondition === "merge_approval" ? "The merge requires fresh approval." : signedSizeApprovalBlocker(unresolvedChangesRequestedCount) }
       : askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
       ? { reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
       : {}),
@@ -1099,7 +1098,7 @@ export async function mergePr(options, runtime = {}) {
   // Escalated with no head-pinned approval: name the class, the exact approval line and the size class.
   const refusalClassFields = verdict.mergeClass === MERGE_CLASS.ESCALATED
     ? approval
-    : { mergeClass: approval.mergeClass, ...(reportCodexRecovery ? { codexRecovery: askApproval.codexRecovery } : {}) };
+    : { mergeClass: approval.mergeClass, ...(codexApproval ? { codexRecovery: codexApproval.recovery } : {}) };
   // --check collects this failure with the rest; a real run raises it after the verdict so an escalated refusal names the approval.
   if (fetchReason !== null && !options.check) refuseBaseNotIntegrated(fetchReason, refusalClassFields);
   const deferralClosingReason = await resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson });

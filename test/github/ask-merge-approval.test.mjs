@@ -15,7 +15,7 @@ import {
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { evaluateMergePreconditions, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
+import { consolidateSignedApprovalRecovery, evaluateMergePreconditions, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { countUnresolvedHumanChangesRequested, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
 
 // Paths resolve from this file, so the test runs from any working directory.
@@ -774,6 +774,18 @@ test("the historical Codex policy draft and post-ready size gate diagnose missin
     assert.equal(afterReady.ok, false);
     assertRecovery(afterReady.failures.join(" "));
     assert.match(afterReady.failures.join(" "), /has no hook marker/);
+    const unsigned = filter(env, [{ login: "owner", body: typed }]);
+    const preconditions = [
+      { precondition: "gate_evidence", reason: afterReady.failures.join("; ") },
+      { precondition: "size_budget_human_approval", reason: "Size approval missing." },
+      { precondition: "merge_approval", reason: "Merge approval missing." },
+    ];
+    const consolidated = consolidateSignedApprovalRecovery(preconditions, unsigned.codexRecovery, [...unsigned.refusals, ...unsigned.refusals]);
+    assert.equal(consolidated.recovery, [unsigned.codexRecovery, ...unsigned.refusals].join(" "));
+    assert.deepEqual(consolidated.failures, [
+      { precondition: "gate_evidence", reason: "The size-budget merge gate requires fresh human approval." },
+      ...preconditions.slice(1),
+    ]);
 
     const marked = buildApprovalComment({ id, headSha: HEAD, patchId: PATCH });
     assert.equal((await ready(marked)).satisfied, true);

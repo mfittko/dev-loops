@@ -544,3 +544,13 @@ export function evaluateMergePreconditions({
     copilotBodyDisposition: bodyCleared ? copilotBodyDisposition : null,
   };
 }
+
+export function consolidateSignedApprovalRecovery(failures, recovery, refusals) {
+  const details = [...new Set([recovery, ...refusals])];
+  return {
+    recovery: details.join(" "),
+    failures: failures.map((failure) => failure.precondition === "gate_evidence"
+      ? { ...failure, reason: details.reduce((reason, detail) => reason.replaceAll(` ${detail}`, ""), failure.reason) }
+      : failure),
+  };
+}
