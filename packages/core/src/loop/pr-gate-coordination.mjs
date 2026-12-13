@@ -1458,13 +1458,19 @@ function evaluatePrGateCoordinationCore(input = {}) {
         PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
         ...draftReviewForbidden,
       ]);
+      const verifyPreApproval = input.hasPriorPreApprovalCodeActThreads === true && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(currentHeadSha);
       return result({
         lifecycleState: lifecycleState || STATE.PR_DRAFT,
         loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
         gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
         nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
-        ...remedyOrOperator(input, (r, n) => sameHeadCloseRemedy(r, n, "draft_gate", currentHeadSha)),
-        reason: "The PR is still draft and this round's draft_gate verdict is clean, but"
+        ...remedyOrOperator(input, (r, n) => verifyPreApproval ? {
+          command: `dev-loops-run --repo-root <checkout> cli/index.mjs gate verify-pre-approval-acts --repo ${r} --pr ${n} --head-sha ${currentHeadSha}`,
+          summary: "Plan the scoped pre-approval act verification at this draft head, then follow Verify prior pre-approval acts on a draft PR in skills/docs/gate-fixer-contract.md.",
+        } : sameHeadCloseRemedy(r, n, "draft_gate", currentHeadSha)),
+        reason: verifyPreApproval
+          ? "The PR is still draft with a clean current-head draft verdict and open code-act feedback from an earlier pre-approval round. Verify those findings at this head before marking ready."
+          : "The PR is still draft and this round's draft_gate verdict is clean, but"
           + " a gate-authored review thread is still unresolved (ADR 0088) — reply/resolve it rather than re-running the draft gate. An open defect thread is resolved by the close that the same-head clean gate verdict repost runs once the judge has deferred it, disposed it act with an evidence-only remedy (ADR 0144), or disposed it act with a pr_body remedy after the PR-body edit is applied (the live PR body digest differs from the one recorded at the verdict head); a judge-disposed act thread with a code remedy that the current round does not raise again after the fix pass is closed by the close of the next clean gate verdict post at a newer head; a judge-rejected medium, low or nit defect thread is reject-closed by the same-head repost close (ADR 0144), and a judge-rejected high needs an operator decision. A question thread's remedy depends on the judge's disposition: judge-disposed reject — the same-head repost close reject-closes a question the judge rejected, answered or not; judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by that same close; any other judge-disposed act question — stays open until a judge rerun at the current head changes its disposition; ambiguous/unrecorded disposition — needs an operator decision, no automated path. When the repost closes no thread (a judge-rejected high, an unjudged or ambiguous thread, or a repeated dispositionFailures entry), report blocked for an operator decision.",
       });
     }

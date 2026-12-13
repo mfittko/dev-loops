@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -7,6 +7,8 @@ import { test } from "bun:test";
 import { closeGateFindings } from "../../scripts/github/close-gate-findings.mjs";
 import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { runIdFreeEnv } from "../_helpers.mjs";
 
@@ -143,6 +145,9 @@ function buildSharedMockForThreads(threadStates) {
     if (args[0] === "pr" && args[1] === "checks") {
       return { code: 0, stdout: `${JSON.stringify([{ name: "test", state: "success", bucket: "pass" }])}\n`, stderr: "" };
     }
+    if (args[0] === "pr" && args[1] === "view" && args.at(-1) === "headRefOid,isDraft,state,body") {
+      return { code: 0, stdout: JSON.stringify({ headRefOid: HEAD_SHA, isDraft: true, state: "OPEN", body: "no linked issue here" }), stderr: "" };
+    }
     if (args[0] === "pr" && args[1] === "ready") {
       return { code: 0, stdout: "", stderr: "" };
     }
@@ -179,6 +184,52 @@ function passingAdrTripwire() {
 function passingCommentDiscipline() {
   return { ok: true, outcome: "pass", findings: [], reasons: [] };
 }
+
+test("ready refuses a partial draft verification and succeeds after both prior pre-approval acts close", async () => {
+  const checklist = { severity: "medium", angle: "pr-checklist", summary: "criterion lacks evidence" };
+  const priorHead = "b".repeat(40);
+  const threads = [DEFECT_FINDING, checklist].map((finding, i) => ({
+    threadId: `THREAD_VERIFICATION_${i}`, isResolved: false,
+    comments: [{
+      databaseId: DEFECT_COMMENT_ID + i, author: LOGIN,
+      body: buildFindingMarker({ fp: fingerprintFinding(finding), severity: finding.severity, angle: finding.angle, round: 1 })
+        + `\n**${finding.severity}** (\`${finding.angle}\`): ${finding.summary}`,
+    }],
+  }));
+  const mock = buildSharedMockForThreads(threads);
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "agreement-draft-verification-"));
+  try {
+    const dir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
+    await mkdir(dir, { recursive: true });
+    await writeSealed(path.join(dir, `pre_approval_gate-${priorHead}.json`), JSON.stringify({
+      repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: priorHead, verdict: "findings_present",
+      findings: [DEFECT_FINDING, checklist].map((finding) => ({ ...finding, judgeDisposition: "act" })),
+    }));
+    const runtime = { env: runIdFreeEnv(), ghCommand: "gh", repoRoot, runChild: mock.runChild,
+      evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline };
+    const target = { repo: REPO, pr: PR };
+    const ledgerPath = path.join(dir, "review.json");
+    const verification = { ...target, headSha: HEAD_SHA, verifyPreApproval: true, ledgerPath };
+    for (const angles of [["security"], ["pr-checklist"]]) {
+      await writeSealed(ledgerPath, JSON.stringify({
+        ...target, gate: "review", headSha: HEAD_SHA, verdict: "clean", findings: [], executionMode: "fanout_fanin",
+        roundIdentity: { completed: true, roundId: angles[0] },
+        prBodySha256: prBodySha256("no linked issue here"),
+        provenance: { distinctReviewers: 1, perAngle: [{ angle: angles[0], dispatchId: "reviewer" }] },
+      }));
+      const result = await closeGateFindings(verification, runtime);
+      assert.equal(result.fixedActClosed, 1, JSON.stringify(result));
+      if (angles[0] === "security") {
+        await assert.rejects(() => readyForReview(target, runtime), /1 unresolved gate-authored review thread/);
+      }
+    }
+    assert.equal((await closeGateFindings(verification, runtime)).fixedActClosed, 0);
+    assert.equal(mock.calls.filter(({ args }) => args.some((arg) => arg.endsWith("/replies"))).length, 2);
+    assert.equal((await readyForReview(target, runtime)).action, "marked_ready");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
 
 async function withLedgerFile(fn, { findings = [REJECTED_FINDING] } = {}) {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "agreement-ledger-"));

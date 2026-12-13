@@ -44,7 +44,7 @@ import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
-import { collectFingerprints, isDeferredGateThread, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, parseFindingMarker, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mjs";
+import { collectFingerprints, isDeferredGateThread, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, fixedActThreadMembers, isStaleJudgeActFingerprint, parseFindingMarker, priorPreApprovalCodeAct, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mjs";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mjs";
@@ -1106,6 +1106,22 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
   }
 }
 
+async function hasPriorPreApprovalCodeActThreads({ threadsPayload, repo, pr, currentHeadSha, runtime }) {
+  const login = await loginOf(runtime);
+  const repoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
+  const lookup = { repo, pr, repoRoot, tmpRoot: resolveGateArtifactTmpRoot(repoRoot), headSha: currentHeadSha };
+  for (const thread of threadsPayload) {
+    const root = thread?.comments?.nodes?.[0];
+    if (thread?.isResolved || root?.author?.login !== login) continue;
+    const marker = parseFindingMarker(root.body);
+    if (!marker || marker.severity === "question" || marker.disposition === "deferred") continue;
+    for (const member of fixedActThreadMembers(root.body, marker)) {
+      if (await priorPreApprovalCodeAct({ ...lookup, ...member })) return true;
+    }
+  }
+  return false;
+}
+
 /** One live thread read: the generic and the gate-authored unresolved counts. */
 export async function fetchLiveThreadCounts(options, runtime = {}) {
   const threadsPayload = await fetchGithubReviewThreadsPayload(options, runtime);
@@ -1364,6 +1380,11 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     resolvedGateThreads: threadsPayload.some((node) => node?.isResolved && parseFindingMarker(node?.comments?.nodes?.[0]?.body))
       ? resolvedGateThreadsOf(threadsPayload, await loginOf(runtime).catch(() => null))
       : [],
+    hasPriorPreApprovalCodeActThreads: isDraft && unresolvedGateThreadCount > 0
+      && gateEvidence.draftGateMarker?.visible && gateEvidence.draftGateMarker.verdict === "clean"
+      && gateEvidence.draftGateMarker.contractComplete === true
+      && Boolean(gateEvidence.draftGateMarker.headSha) && currentHeadSha.startsWith(gateEvidence.draftGateMarker.headSha)
+      && await hasPriorPreApprovalCodeActThreads({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, runtime }),
     staleGateRoundThreadsOnly: unresolvedGateThreadCount > 0 && snapshot.unresolvedThreadCount === unresolvedGateThreadCount
       && await onlyStaleGateRoundThreadsOpen({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, preApprovalGate: gateEvidence.preApprovalGate, runtime }),
     interpretation,
@@ -1681,6 +1702,7 @@ export function buildGateCoordinationEvaluatorInput({
     unresolvedGateThreadCount: context.unresolvedGateThreadCount ?? null,
     unresolvedUndeferredGateThreadCount: context.unresolvedUndeferredGateThreadCount ?? null,
     staleGateRoundThreadsOnly: context.staleGateRoundThreadsOnly === true,
+    hasPriorPreApprovalCodeActThreads: context.hasPriorPreApprovalCodeActThreads === true,
     sameHeadCleanConverged: context.interpretation.sameHeadCleanConverged,
     copilotConvergenceOk: context.copilotBodyConvergence?.ok === true,
     // Current-head Copilot review evidence, fed alongside sameHeadCleanConverged so

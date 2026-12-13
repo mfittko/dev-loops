@@ -222,6 +222,19 @@ export function collectFingerprints(text, set) {
   }
 }
 
+export function fixedActThreadMembers(body, marker) {
+  const members = new Map([[marker.fp, { fp: marker.fp, angle: marker.angle, severity: marker.severity }]]);
+  for (const match of body.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) {
+    const [, fp, severity, angle] = match;
+    const previous = members.get(fp);
+    if (!previous) members.set(fp, { fp, angle, severity: normalizeSeverity(severity) });
+    else if (previous.angle !== angle) members.set(fp, { fp, angle: null });
+  }
+  const fingerprints = new Set(members.keys());
+  collectFingerprints(body, fingerprints);
+  return [...fingerprints].map((fp) => members.get(fp) ?? { fp, angle: null });
+}
+
 /** A gate thread is deferred only when its body carries a finding marker and every marker fingerprint on it is in deferredFps. */
 export function isDeferredGateThread(body, deferredFps) {
   const marker = parseFindingMarker(body);
@@ -918,11 +931,11 @@ export function isLocatableFinding(finding, commentableSet) {
  * `errorFactory` lets a CLI attach its own `usage` payload to every validation
  * failure without this module knowing about any one CLI's usage text.
  */
-export async function readGateFindingsLedger(ledgerPath, { errorFactory = (message) => new Error(message) } = {}) {
+export async function readGateFindingsLedger(ledgerPath, { errorFactory = (message) => new Error(message), requireSeal = false } = {}) {
   const fail = (message) => errorFactory(message);
   let raw;
   try {
-    raw = await readSealed(ledgerPath);
+    raw = await readSealed(ledgerPath, { requireSeal });
   } catch (err) {
     if (err?.code === OUT_OF_BAND_WRITE) throw err;
     throw fail(`Cannot read gate findings ledger "${ledgerPath}": ${err instanceof Error ? err.message : String(err)}`);
@@ -1033,6 +1046,7 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
     repo: repoSlug, pr, gate, headSha: fullHeadSha, verdict, findings: normalizedFindings, provenance,
     overallVerdict: overallVerdictRaw !== undefined ? overallVerdictRaw : null,
     executionMode: parsed.executionMode,
+    ...(requireSeal ? { roundIdentity: parsed.roundIdentity } : {}),
     verifiedItems: verifiedItems === undefined ? [] : verifiedItems.map((item) => item.trim()),
     prBodySha256: BODY_DIGEST_RE.test(parsed.prBodySha256) ? parsed.prBodySha256 : null,
     // Unvalidated: the tick poster compares its digest to the PR body's, so a malformed stamp never matches.
@@ -1741,13 +1755,16 @@ async function countLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, re
 
 // Every judge-disposition match found across every local ledger file, before
 // findJudgeDispositionForFingerprint below picks a winner among them.
-async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp }) {
+async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp, angle }) {
   const matches = [];
   for (const filename of filenames) {
+    if (angle !== undefined && !isFindingsLogName(gate, filename)) continue;
     let parsed;
     try {
-      parsed = JSON.parse(await readFile(path.join(dir, filename), "utf8"));
-    } catch {
+      const file = path.join(dir, filename);
+      parsed = JSON.parse(await (angle === undefined ? readFile(file, "utf8") : readSealed(file)));
+    } catch (error) {
+      if (angle !== undefined && error?.code === OUT_OF_BAND_WRITE) throw error;
       continue;
     }
     if (!parsed || typeof parsed !== "object") continue;
@@ -1770,6 +1787,7 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
     const findings = Array.isArray(parsed.findings) ? parsed.findings : [];
     for (const finding of findings) {
       if (!finding || typeof finding !== "object") continue;
+      if (angle !== undefined && finding.angle !== angle) continue;
       if (typeof finding.judgeDisposition !== "string" || finding.judgeDisposition.trim().length === 0) continue;
       let fpMatches;
       try {
@@ -1842,10 +1860,11 @@ const verdictHeadOf = (candidates) => {
  * an absent directory (ENOENT, the fresh-worktree/no-prior-round case) is
  * genuinely "no local history".
  */
-export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp }) {
-  let dir, filenames;
+export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp, angle }) {
+  let matches;
   try {
-    ({ dir, filenames } = await listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot }));
+    const { dir, filenames } = await listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot });
+    matches = await collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp, angle });
   } catch {
     // A non-ENOENT readdir failure (permissions, I/O error, the path being
     // a file, ...) means this lookup genuinely does not know whether a
@@ -1857,7 +1876,6 @@ export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headS
     // tier-3 render.
     return { ambiguous: true };
   }
-  const matches = await collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp });
   if (matches.length === 0) return null;
   const same = (a, b) => a.disposition === b.disposition && (a.remedyKind ?? null) === (b.remedyKind ?? null);
   const allAgree = matches.every((m) => same(m, matches[0]));
@@ -1883,6 +1901,13 @@ export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headS
 export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp }) {
   const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp });
   return Boolean(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase());
+}
+
+export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, ...lookup }) {
+  if (!angle || severity === "question") return null;
+  const prior = await findJudgeDispositionForFingerprint({ ...lookup, gate: "pre_approval_gate", headSha, fp, angle });
+  const priorHead = normalizeFullHeadSha(prior?.headSha);
+  return prior?.disposition === "act" && !prior.remedyKind && priorHead !== headSha ? priorHead : null;
 }
 
 // Tier 3 (last-resort) of the reject-close judge-disposition lookup: parses

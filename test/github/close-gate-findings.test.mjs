@@ -14,6 +14,7 @@ import {
 import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { buildGateArtifactPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
@@ -2465,6 +2466,73 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
 }
 
 const closesWith = (closed) => ({ closes: closed === 1, assert: (result) => { assert.equal(result.fixedActClosed, closed); assert.equal(result.unresolvedGateThreadCount, 1 - closed); } });
+
+test("draft verification plans both member angles and closes only after fresh coverage", async () => {
+  const checklist = { ...FIXED_ACT_FINDING, angle: "pr-checklist", summary: "unchecked criteria" };
+  const markers = [FIXED_ACT_FINDING, checklist].map((finding) => ({ ...finding, fp: fingerprintFinding(finding) }));
+  const headSha = "b".repeat(40);
+  const olderHead = "a".repeat(40);
+  const root = threadNode({ id: "THREAD_D", commentId: 6004, body: markers.map(({ fp, angle }) => wfnBody(fp, 1, "act", angle)).join("\n") });
+  const separate = threadNode({ id: "THREAD_E", commentId: 6005, body: wfnBody(markers[0].fp, 1, "act", markers[0].angle) });
+  const unrelated = threadNode({ id: "THREAD_F", commentId: 6006, body: root.comments.nodes[0].body, author: "another-maintainer" });
+  const stateEntry = (head = headSha) => ({
+    assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,isDraft,state,body"],
+    stdout: JSON.stringify({ headRefOid: head, isDraft: true, state: "OPEN", body: "Reviewed PR" }),
+  });
+  const expectedReasons = {
+    "missing-angle": "angle_not_reviewed", recurrence: "finding_recurred", "head-moved": "head_changed",
+    "wrong-gate": "prior_act_unverified", "same-head": "prior_act_unverified", "missing-act": "prior_act_unverified",
+    carried: "angle_not_reviewed",
+  };
+  for (const mode of ["plan", "close", "resolved", ...Object.keys(expectedReasons)]) {
+    const listing = [root, separate].map((node) => ({ ...node, isResolved: mode === "resolved" }));
+    listing.push(unrelated);
+    const perAngle = markers.slice(0, mode === "missing-angle" ? 1 : 2).map(({ angle }) => ({
+      angle, reviewer: angle,
+      ...(mode === "carried" && angle === "pr-checklist" ? { carriedFromHead: olderHead, carriedVerdict: "clean" } : {}),
+    }));
+    const evidence = makeLedger({
+      gate: "review", headSha, verdict: mode === "recurrence" ? "findings_present" : "clean", executionMode: "fanout_fanin",
+      roundIdentity: { completed: true, roundId: "verification-round" },
+      prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle, distinctReviewers: perAngle.length },
+      findings: mode === "recurrence" ? [checklist] : [],
+    });
+    const closeSeparate = ["close", "missing-angle", "recurrence", "carried"].includes(mode);
+    await withLedgerFile(evidence, (ledgerPath) => withGhStub([
+      stateEntry(), userEntry(), threadsEntry(listing), threadsEntry(listing),
+      ...(mode === "close" ? [
+        stateEntry(),
+        { ...postReplyEntry(6004), assertStdinIncludes: [headSha, olderHead, "pr-checklist", markers[1].fp] },
+        stateEntry(), resolveThreadEntry("THREAD_D"),
+      ] : []),
+      ...(closeSeparate ? [stateEntry(), postReplyEntry(6005), stateEntry(), resolveThreadEntry("THREAD_E")] : []),
+      ...(mode === "head-moved" ? [stateEntry("c".repeat(40)), stateEntry("c".repeat(40))] : []),
+    ], async ({ env, ghCommand, runChild, repoRoot }) => {
+      const tmpRoot = path.join(repoRoot, "tmp");
+      const dir = path.join(tmpRoot, "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
+      await mkdir(dir, { recursive: true });
+      const priorGate = mode === "wrong-gate" ? "draft_gate" : "pre_approval_gate";
+      const actHead = mode === "same-head" ? headSha : olderHead;
+      if (mode !== "missing-act") await writeSealed(path.join(dir, `${priorGate}-${actHead}.json`), JSON.stringify(makeLedger({
+        gate: priorGate, headSha: actHead, findings: markers.map((finding) => ({ ...finding, judgeDisposition: "act" })),
+      })));
+      await writeSealed(ledgerPath, JSON.stringify(evidence));
+      const args = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", headSha, "--tmp-root", tmpRoot];
+      if (mode !== "plan") args.push("--ledger", ledgerPath);
+      const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.fixedActClosed, mode === "close" ? 2 : closeSeparate ? 1 : 0, mode);
+      assert.equal(result.unresolvedGateThreadCount, mode === "resolved" ? 0 : 2 - result.fixedActClosed, mode);
+      assert.ok(result.unverified.every(({ threadId }) => threadId !== "THREAD_F"), mode);
+      if (mode === "plan") assert.deepEqual(result.angles, ["perf", "pr-checklist"]);
+      if (expectedReasons[mode]) {
+        const entry = result.unverified.find((item) => item.reason === expectedReasons[mode]);
+        assert.ok(entry?.recovery, mode);
+        assert.equal(entry.threadId, "THREAD_D");
+        assert.ok(entry.angle && entry.fingerprint);
+      }
+    }));
+  }
+});
 
 test("a prior-ledger code act at an ancestor head that the current ledger does not raise again is replied to and resolved", async () => {
   await fixedActCase({}, closesWith(1));
