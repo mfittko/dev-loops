@@ -207,6 +207,7 @@ test("a malformed --converged-json, one without bodyOnly: true and a fixer commi
     for (const shape of ["null", { fixerCommit: FIX, actList: findings }, { fixerCommit: FIX, actList: findings, bodyOnly: false }, { fixerCommit: FIX, actList: findings, bodyOnly: "true" }]) {
       const out = await post(tempDir, { findings, converged: shape });
       assert.match(out.error ?? "", /must be a JSON object \{ fixerCommit, actList, bodyOnly: true \}/, JSON.stringify(shape));
+      assert.match(out.error, /remedyKind pr_body.*excluding review-thread and operator-focus items/);
       assert.deepEqual(out.puts, []);
     }
     const stale = await post(tempDir, { findings, converged: { fixerCommit: FIX, actList: findings, bodyOnly: true }, runChildOptions: { currentHead: "d".repeat(40) } });

@@ -706,6 +706,7 @@ test("an act-list source and a threads source emit a full-phase order with no de
 
 const BODY_REMEDY = "Delete the line `Status: pending` from the PR body.";
 const BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body claims pending status", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: BODY_REMEDY });
+const COLLIDING_FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: BODY_ITEM.summary, judgeDisposition: "act" });
 const FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: "Document the rollout prerequisite", judgeDisposition: "act" });
 const EMPTY_REMEDY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the test plan", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: "  " });
 const OTHER_BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the scope", judgeDisposition: "act", remedyKind: "pr_body" });
@@ -762,6 +763,15 @@ test("a mixed act list assigns explicit PR-body items to the coordinator and lea
     assert.equal(bodyOnly.ok, false, JSON.stringify(bodyOnly));
     assert.equal(bodyOnly.refusal, "delta_body_only_act_set");
     assert.match(bodyOnly.error, /edit-pr\.mjs.*--converged-json/);
+
+    await writeFile(files.actList, JSON.stringify([BODY_ITEM, COLLIDING_FILELESS_ITEM]));
+    const conflicting = run(files.actList);
+    assert.equal(conflicting.ok, false, JSON.stringify(conflicting));
+    assert.equal(conflicting.refusal, "mixed_act_fingerprint_ownership");
+    assert.ok(conflicting.error.includes(BODY_ITEM.fingerprint));
+    assert.match(conflicting.recovery, /distinct summaries.*judge-pass.*--act-list-file/);
+    assert.equal(conflicting.workOrderRef, undefined);
+    assert.equal(conflicting.prBodyItems, undefined);
   });
 });
 
@@ -2396,6 +2406,19 @@ test("a --ci-file order with a mixed --act-list-file names the PR-body fingerpri
     assert.deepEqual(unit.prBodyItems, [{ fingerprint: BODY_ITEM.fingerprint, summary: BODY_ITEM.summary, authorizedRemediation: BODY_REMEDY }]);
     assert.deepEqual(unit.workOrder.prBodyFingerprints, [BODY_ITEM.fingerprint]);
     assert.match(await templateOf(unit.workOrder), /coordinator-owned and excluded from the task/);
+  });
+});
+
+test("a --ci-file order refuses mixed PR-body and fixer ownership of the same act fingerprint", async () => {
+  await withFixture(async (fx) => {
+    const conflicting = [COLLIDING_FILELESS_ITEM, BODY_ITEM];
+    await writeFile(fx.files.actList, JSON.stringify(conflicting));
+    await writeCurrentLog(path.join(fx.root, "tmp"), fx.head, conflicting);
+    await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), {
+      refusal: "mixed_act_fingerprint_ownership",
+      message: new RegExp(BODY_ITEM.fingerprint),
+      recovery: /distinct summaries.*judge-pass.*--act-list-file/,
+    });
   });
 });
 

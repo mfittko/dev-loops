@@ -59,6 +59,7 @@ The fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order
 the PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always ["."]). A PR head other than --head-sha refuses.
 An --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).
 An --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict). The coordinator owns the PR-body items of a mixed act list.
+A fingerprint shared by an open PR-body item and an open fixer item refuses with mixed_act_fingerprint_ownership, including when --act-list-file accompanies --ci-file.
 It writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/
 (default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints
 { ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, prBodyItems? }; prBodyItems ([{ fingerprint, summary, authorizedRemediation? }]) is present only when the act list mixes PR-body and code items.
@@ -474,8 +475,15 @@ async function emitPlan({
   // PR-body items of a mixed act list (the plain list, or the list that rides a ci-failure source, after any operator focus extension) belong to the coordinator.
   // An item the operator closed with a defer or reject: decision is not applied (GATE-EXEC-OPERATOR-FOCUS).
   const operatorClosed = closedFingerprints(operatorFocusRaw);
-  const prBodyItems = ((actListFile ? source.parsed : ciActParsed) ?? []).filter((item) => isDeltaBodyItem(item) && !operatorClosed.has(item.fingerprint))
+  const openActItems = ((actListFile ? source.parsed : ciActParsed) ?? []).filter((item) => !operatorClosed.has(item.fingerprint));
+  const prBodyItems = openActItems.filter(isDeltaBodyItem)
     .map(({ fingerprint, summary, authorizedRemediation }) => ({ fingerprint, summary, ...(typeof authorizedRemediation === "string" && authorizedRemediation.trim() !== "" ? { authorizedRemediation } : {}) }));
+  const prBodyFingerprints = prBodyItems.map((item) => item.fingerprint);
+  const coordinatorOwned = new Set(prBodyFingerprints);
+  const conflicting = openActItems.find((item) => coordinatorOwned.has(item.fingerprint) && !isDeltaBodyItem(item));
+  if (conflicting) {
+    throw new Refusal(`Act fingerprint ${conflicting.fingerprint} names both a PR-body item and a fixer item. The fixer exclusion would skip both.`, "mixed_act_fingerprint_ownership", "Give the conflicting findings distinct summaries in the round input. Rerun judge-pass, refresh the round's findings ledger, then re-emit with the regenerated --act-list-file.");
+  }
   const repoRoot = resolveRepoRoot(cwd);
   const angleDiff = await readImplementationAngleDiff(config, { repoRoot, head: headSha, baseRefName: prState.baseRefName });
   const angleSelection = await resolveImplementationAngles(config, {
@@ -504,7 +512,7 @@ async function emitPlan({
     suggestedReads: [],
     outputRefs: [outputRef],
     planPath,
-    ...(prBodyItems.length > 0 ? { prBodyFingerprints: prBodyItems.map((item) => item.fingerprint) } : {}),
+    ...(prBodyFingerprints.length > 0 ? { prBodyFingerprints } : {}),
     executionRules: { contract: fileURLToPath(new URL("agents/fixer.agent.md", PACKAGE_ROOT)), phase },
   };
   assertContextReads("fixer", workOrder, repoRoot);
