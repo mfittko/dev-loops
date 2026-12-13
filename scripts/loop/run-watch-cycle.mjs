@@ -4,10 +4,11 @@ import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { isUnpaced, takeGhSlot } from "@dev-loops/core/github/gh-throttle";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { watchCopilotReview } from "../github/probe-copilot-review.mjs";
 import { watchCiStatus } from "../github/probe-ci-status.mjs";
+import { parseDecisionWatch, watchSignedDecision } from "../github/_signed-decision-handoff.mjs";
 import { runHandoff } from "./copilot-pr-handoff.mjs";
 import { STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
@@ -33,6 +34,9 @@ Run one deterministic Copilot wait-cycle boundary.
 Required:
   --repo <owner/name>       Repository slug (e.g. owner/repo)
   --pr <number>             Pull request number
+Optional:
+  --approval-watch <value>  Observe one Codex signed decision using the gate's approvalHandoff.watch value
+                            Prints { ok, repo, pr, approval: { status, ... } } as JSON.
 Output (stdout, JSON):
   { "ok": true, "handoffAction": "watch"|"fix"|"stop", "state": "...",
     "allowedTransitions": [...], "nextAction": "...", "snapshot": {...},
@@ -276,6 +280,7 @@ export function parseWatchCycleCliArgs(argv) {
       pr: { type: "string" },
       concise: { type: "boolean" },
       summary: { type: "boolean" },
+      "approval-watch": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -306,6 +311,14 @@ export function parseWatchCycleCliArgs(argv) {
     }
     if (token.name === "concise" || token.name === "summary") {
       options.concise = true;
+      continue;
+    }
+    if (token.name === "approval-watch") {
+      try {
+        options.approvalWatch = parseDecisionWatch(requireTokenValue(token, parseError));
+      } catch (error) {
+        throw parseError(error.message);
+      }
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
@@ -529,6 +542,26 @@ export async function runWatchCycle(
     { repo: options.repo, pr: options.pr, head, waitKind, env, cwd: leaseCwd },
     { recordWatchClaimImpl, nowMs, staleAfterMs: exclusivityStaleAfterMs },
   );
+  if (options.approvalWatch) {
+    if (resolveRuntimeHarness(env) !== "codex") throw new Error("The signed approval handoff watch is for Codex sessions.");
+    const { repo, pr, approvalWatch } = options;
+    if (!repoSlugEquals(repo, approvalWatch.repo) || pr !== approvalWatch.pr) {
+      throw new Error(`The approval handoff belongs to ${approvalWatch.repo}#${approvalWatch.pr}. Use that PR or re-run the preflight for ${repo}#${pr}.`);
+    }
+    const blocked = (gate) => {
+      const recovery = "Use the existing lane owner or re-run startup to reconcile ownership before watching.";
+      return attachWatcherExclusivityBlock({
+        ok: false, repo, pr, recovery,
+        approval: { status: "blocked", reason: gate.detail ?? gate.reason, recovery },
+      }, gate);
+    };
+    const ownership = await ensureOwnershipImpl({ repo, pr, env, cwd: leaseCwd });
+    if (!ownership.ok) return blocked({ reason: ownership.error, detail: ownership.message, target: `${repo}#${pr}`, waitKind: "approval" });
+    const gate = await gateExclusivity("approval", approvalWatch.headSha);
+    if (!gate.ok) return blocked(gate);
+    const approval = await watchSignedDecision(approvalWatch, { env, ghCommand, runChild });
+    return { ok: approval.status !== "blocked", repo, pr, approval };
+  }
   // Counts the actual gh/network calls this cycle issues through the shared
   // runChild seam — buildWatchCycleExecutionRecord's toolCalls must report
   // the real count, never a hardcoded telemetry zero.
@@ -811,7 +844,7 @@ export async function runCli(
     watchCopilotReviewImpl,
     detectSessionActivity: true,
   });
-  if (options.concise && options.jq === undefined && !options.silent) {
+  if (options.concise && !options.approvalWatch && options.jq === undefined && !options.silent) {
     stdout.write(`${formatWatchCycleConcise(result)}\n`);
     return result.ok === false ? 1 : 0;
   }

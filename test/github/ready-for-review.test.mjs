@@ -443,7 +443,7 @@ test("marking ready on a repo with no board configured makes no board call and r
 });
 
 // Drive readyForReview directly with the gh stub (via injected env/ghCommand).
-function preReadyGhStub(tempDir, { closingIssueNodes = [], readyResult = { stdout: "" } } = {}) {
+function preReadyGhStub(tempDir, { closingIssueNodes = [], readyResult = { stdout: "" }, headSha = "abc123def456", baseSha } = {}) {
   return writeGhStub(tempDir, [
     {
       stdout: JSON.stringify({
@@ -452,7 +452,8 @@ function preReadyGhStub(tempDir, { closingIssueNodes = [], readyResult = { stdou
             pullRequest: {
               id: "PR_abc123",
               isDraft: true,
-              headRefOid: "abc123def456",
+              headRefOid: headSha,
+              baseRefOid: baseSha,
               baseRefName: "main",
               state: "OPEN",
               mergeStateStatus: "CLEAN",
@@ -468,7 +469,7 @@ function preReadyGhStub(tempDir, { closingIssueNodes = [], readyResult = { stdou
     {
       stdout: JSON.stringify([
         {
-          body: "Gate review: draft_gate\nReviewed head SHA: abc123def456\nVerdict: clean\nFindings summary: no issues found\nNext action: mark ready for review",
+          body: `Gate review: draft_gate\nReviewed head SHA: ${headSha}\nVerdict: clean\nFindings summary: no issues found\nNext action: mark ready for review`,
           id: 101,
           html_url: "https://github.com/owner/repo/pull/17#issuecomment-101",
           created_at: "2026-06-05T00:00:00Z",
@@ -937,6 +938,36 @@ async function readyWithPolicyChange(comments) {
 
 test("a standingAuthorizations change cannot be marked ready without a fresh owner approval at the current head", async () => {
   await assert.rejects(() => readyWithPolicyChange([]), /standingAuthorizations.*fresh human approval/s);
+});
+
+test("the Codex policy-ready refusal carries a handoff for ready and leaves the draft unchanged", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-handoff-"));
+  try {
+    const headSha = "a".repeat(40);
+    const baseSha = "b".repeat(40);
+    const { env, ghLogPath } = await preReadyGhStub(tempDir, { headSha, baseSha });
+    await assert.rejects(
+      () => readyForReview({ repo: "owner/repo", pr: 17 }, {
+        env, repoRoot: tempDir, runChild: env[GH_RUNNER],
+        evaluatePrSizeBudget: () => ({ ...passingSizeBudget(), outcome: "escalate" }),
+        evaluateAdrTripwire: policyChangeTripwire,
+        verifyPolicyChangeApproval: async () => ({
+          satisfied: false, approvedBy: "owner", codexRecovery: "The ready reader requires independently verified evidence.",
+        }),
+      }),
+      ({ approvalHandoff }) => {
+        assert.match(approvalHandoff.text, /https:\/\/github\.com\/owner\/repo\/pull\/17/);
+        assert.match(approvalHandoff.text, /Operation: Mark ready for review/);
+        assert.match(approvalHandoff.text, /Size outcome: escalate/);
+        assert.doesNotMatch(approvalHandoff.text, /Approve merge|Patch ID/);
+        assert.equal(approvalHandoff.watch, `owner/repo,17,ready,${headSha},${baseSha},owner`);
+        return true;
+      },
+    );
+    assert.ok(!(await readGhCalls(ghLogPath)).some(([area, op]) => area === "pr" && op === "ready"));
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 test("a standingAuthorizations change is marked ready with an approve merge <headSha> comment from the repo owner", async () => {

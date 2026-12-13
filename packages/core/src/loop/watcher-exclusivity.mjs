@@ -35,7 +35,7 @@ import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "./timeout-policy.mjs";
 import { deepFreeze, isNonEmptyString } from "./normalize.mjs";
 
 /** Wait kinds this primitive recognizes. */
-export const WATCH_KINDS = Object.freeze(["copilot_review", "ci", "workflow_run"]);
+export const WATCH_KINDS = Object.freeze(["copilot_review", "ci", "workflow_run", "approval"]);
 
 /**
  * Coordinator operation kinds that are always prohibited under watcher
@@ -156,7 +156,7 @@ function sameNormalized(a, b) {
  * own competing watch/probe loop.
  *
  * @param {object} options
- * @param {{target:string, head:string, waitKind:"copilot_review"|"ci"|"workflow_run"}} options.boundary
+ * @param {{target:string, head:string, waitKind:"copilot_review"|"ci"|"workflow_run"|"approval"}} options.boundary
  * @param {{owner: object|null, transition?: object|null}} options.evidence
  * @param {number} options.now non-negative integer ms epoch.
  * @param {number} options.staleAfterMs positive integer.

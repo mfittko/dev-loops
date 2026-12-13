@@ -1,7 +1,9 @@
-import { test, mock } from "bun:test";
+import { test, mock, spyOn } from "bun:test";
 import assert from "node:assert/strict";
+import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
+import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild } from "../../scripts/_cli-primitives.mjs";
 import { captureStream } from "../_helpers.mjs";
@@ -874,6 +876,39 @@ test("an escalated merge refusal gives no --standing-authorization hint (#3775)"
   const failure = threw.mergePrFailure.failures.find((f) => f.precondition === "merge_approval");
   assert.ok(failure);
   assert.ok(!failure.recovery || !/standing-authorization/.test(failure.recovery));
+});
+
+test("a post-ready refusal binds the watch to the requested PR fields and current patch", async () => {
+  const baseSha = "b".repeat(40);
+  const { runtime, calls } = makeRuntime({ evidence: ESCALATED_EVIDENCE, prView: { state: "OPEN", isDraft: false, baseRefOid: baseSha } });
+  const read = runtime.ghJson;
+  runtime.ghJson = async (args) => {
+    const view = await read(args);
+    if (args[0] !== "pr" || args[1] !== "view") return view;
+    const fields = args[args.indexOf("--json") + 1].split(",");
+    return Object.fromEntries(Object.entries(view).filter(([field]) => fields.includes(field)));
+  };
+  runtime.computePatchId = () => PATCH_ID;
+  const options = baseOptions({ standingAuthorization: false });
+  const noApproval = { comments: [], refusals: [] };
+  const approvalReader = spyOn(askMergeApproval, "filterAskApprovalComments")
+    .mockReturnValue(noApproval);
+  try {
+    const legacy = await mergePr(options, runtime).catch((e) => e);
+    assert.ok(legacy.mergePrFailure.failures.some((f) => f.precondition === "merge_approval"));
+    assert.equal(legacy.mergePrFailure.approvalHandoff, undefined);
+
+    approvalReader.mockReturnValue({ ...noApproval, codexRecovery: "The signed approval reader is unavailable." });
+    const signed = await mergePr(options, runtime).catch((e) => e);
+    assert.ok(signed.mergePrFailure.failures.some((f) => f.precondition === "merge_approval"));
+    assert.deepEqual(parseDecisionWatch(signed.mergePrFailure.approvalHandoff.watch), {
+      repo: options.repo, pr: options.pr, operation: "merge", owner: options.humanApprovedBy,
+      headSha: HEAD, baseSha, patchId: PATCH_ID,
+    });
+    assert.equal(mergeCalls(calls).length, 0);
+  } finally {
+    approvalReader.mockRestore();
+  }
 });
 
 test("the usage line lists --standing-authorization (#3775)", async () => {
