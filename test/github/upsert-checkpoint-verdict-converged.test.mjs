@@ -43,9 +43,9 @@ after(async () => {
   if (repoRoot) await rm(repoRoot, { recursive: true, force: true });
 });
 
-// A PR-body finding names no file; a code finding (finding) names one and is never a PR-body item.
-const bodyFinding = (severity, n = 1) => ({ severity, angle: "correctness", summary: `${severity} finding ${n}`, judgeDisposition: "act", judgeRationale: "test rationale" });
-const finding = (severity, n = 1) => ({ ...bodyFinding(severity, n), file: `f${n}.mjs`, line: n });
+const filelessFinding = (severity, n = 1) => ({ severity, angle: "correctness", summary: `${severity} finding ${n}`, judgeDisposition: "act", judgeRationale: "test rationale" });
+const bodyFinding = (severity, n = 1) => ({ ...filelessFinding(severity, n), remedyKind: "pr_body" });
+const finding = (severity, n = 1) => ({ ...filelessFinding(severity, n), file: `f${n}.mjs`, line: n });
 
 const existingBody = () => [
   "### Gate review: `draft_gate`",
@@ -409,10 +409,11 @@ test("body-only: each failed narrow check refuses with its typed reason and post
   await withTempDir(async (tempDir) => {
     const bodyItems = [bodyFinding("medium", 1)];
     const cases = [
-      ["body_item_locatable", { findings: [{ ...bodyFinding("low", 1), file: "src/a.mjs", line: 3 }] }],
+      ["body_item_locatable", { findings: [{ ...filelessFinding("low", 1), file: "src/a.mjs", line: 3 }] }],
       // A code item that names a file but no line is no PR-body item either.
-      ["body_item_locatable", { findings: [{ ...bodyFinding("medium", 1), file: "src/a.mjs", summary: "missing NaN guard" }] }],
-      ["body_item_locatable", { findings: [{ ...bodyFinding("medium", 1), files: ["src/a.mjs"] }] }],
+      ["body_item_locatable", { findings: [{ ...filelessFinding("medium", 1), file: "src/a.mjs", summary: "missing NaN guard" }] }],
+      ["body_item_locatable", { findings: [{ ...filelessFinding("medium", 1), files: ["src/a.mjs"] }] }],
+      ["body_item_locatable", { findings: [filelessFinding("medium")] }],
       ["body_unchanged", { findings: bodyItems, reviewedBody: EDITED_BODY }],
       ["own_commit_in_range", { findings: bodyItems, fixer: FIX, runChildOptions: { ownShas: `${"c".repeat(40)}\n` } }],
       // A non-descendant fixer commit keeps its typed reason as the leading token.

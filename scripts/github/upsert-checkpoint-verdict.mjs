@@ -373,8 +373,9 @@ Optional:
   --converged-json <path>                   draft_gate body-only post
                                             { fixerCommit, actList, bodyOnly: true }.
                                             A round whose open act items are
-                                            all PR-body items (no file named, or
-                                            remedyKind pr_body)
+                                            all PR-body items (remedyKind pr_body,
+                                            excluding review-thread and
+                                            operator-focus items)
                                             clears with no commit (ADR 0271); it
                                             refuses body_item_locatable,
                                             body_unchanged, own_commit_in_range,

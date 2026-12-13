@@ -8,7 +8,7 @@
 import { guardCommentBodyNoIssuePrIds } from "../github/comment-id-guard.mjs";
 import { sanitizeCopilotSummonTokens } from "../github/copilot-helpers.mjs";
 import { isNonEmptyString } from "./normalize.mjs";
-import { normalizeSeverity, resolveFindingFile, baseAngleName, pastCapBlockers } from "./gate-fanin.mjs";
+import { normalizeSeverity, baseAngleName, pastCapBlockers } from "./gate-fanin.mjs";
 import { sha256Hex } from "./review-dispatch-plan.mjs";
 
 /** Disposition values a handoff entry may carry. "tackled" and "partially_fixed"
@@ -445,8 +445,8 @@ export function operatorFocusActItems(operatorFocus) {
   return summary ? [{ ref: OPERATOR_FOCUS_REF, angle: OPERATOR_FOCUS_REF, summary, judgeDisposition: "act" }] : [];
 }
 
-/** A PR-body item names no file or carries `remedyKind: "pr_body"` (never a review-thread or operator-focus item); a thread item is exempt (its ref is the thread id). */
-export const isDeltaBodyItem = (entry) => entry?.angle !== "review-thread" && entry?.angle !== OPERATOR_FOCUS_REF && (entry?.remedyKind === "pr_body" || !resolveFindingFile(entry));
+/** Only explicit PR-body remedies belong to the coordinator. Review-thread and operator-focus items stay with the fixer. */
+export const isDeltaBodyItem = (entry) => entry?.remedyKind === "pr_body" && entry.angle !== "review-thread" && entry.angle !== OPERATOR_FOCUS_REF;
 
 const FULL_SHA_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 export const convergedActItemKey = (item) => `${normalizeSeverity(item?.severity)}|${String(item?.summary).trim()}`;
@@ -458,7 +458,7 @@ export function isSecurityAngle(angle) { return /(^|-)security(-|$)/.test(baseAn
 
 /**
  * Body-only round (ADR 0271 as amended by ADR 0332, GATE-EXEC-NO-DEAD-END): a draft_gate round at any round, below the cap or at it, whose open act items are all PR-body items clears with no commit.
- * Hard checks cover narrow facts only: every item is a PR-body item (no file, or remedyKind pr_body), the live PR body digest differs from the
+ * Hard checks cover narrow facts only: every item qualifies as a PR-body item, the live PR body digest differs from the
  * reviewed `pr-body` read, the reviewed head..fixerCommit range holds no PR-own commit, and no item blocks (high, fail-open, security, missing or unknown severity).
  * Whether the edit resolves an item stays with pre_approval_gate. `fixerCommit` may equal the reviewed head.
  * Throws a typed refusal (`body_item_locatable`, `body_unchanged`, `own_commit_in_range`, `body_read_unrecorded`, `blocked_item`); returns the converged marker.
@@ -476,10 +476,10 @@ export function composeBodyOnlyConvergedDraftGate({ gate, headSha, round, cap, r
   if (capBlockers.length > 0) throw new Error(`blocked_item: the round holds ${capBlockers.length} blocker(s) (${capBlockers.map((b) => b.item).join("; ")}); they need a fix commit or an operator decision, not a body-only exit`);
   const blocked = items.find(isBlockedActItem);
   if (blocked) throw new Error(`blocked_item: act item ${JSON.stringify(blocked.summary)} is not medium, low or nit, is fail-open or is from a security angle; it needs a fix commit or an operator decision, not a body-only exit (GATE-EXEC-NO-DEAD-END)`);
-  const locatable = items.find((item) => !isDeltaBodyItem(item));
-  if (locatable) throw new Error(locatable.angle === "review-thread"
-    ? `body_item_locatable: act item ${JSON.stringify(locatable.summary)} is a review-thread item; a thread is never a PR-body item, so it needs a fix commit and the next draft_gate round, not a body-only exit`
-    : `body_item_locatable: act item ${JSON.stringify(locatable.summary)} names a file and is not remedyKind pr_body; it needs a fix commit and the next draft_gate round, not a body-only exit`);
+  const fixerItem = items.find((item) => !isDeltaBodyItem(item));
+  if (fixerItem) throw new Error(fixerItem.angle === "review-thread"
+    ? `body_item_locatable: act item ${JSON.stringify(fixerItem.summary)} is a review-thread item; a thread is never a PR-body item, so it needs a fix commit and the next draft_gate round, not a body-only exit`
+    : `body_item_locatable: act item ${JSON.stringify(fixerItem.summary)} needs a fix commit and the next draft_gate round. A body-only exit requires remedyKind pr_body and excludes operator-focus items.`);
   if (!reviewedBodySha) {
     throw new Error(`body_read_unrecorded: no round context records a pr-body read at ${headSha}, so a body edit cannot be shown, and write-gate-context.mjs refuses a rerun at that head; fix the items with a commit and push it; the next draft_gate round runs at the new head`);
   }

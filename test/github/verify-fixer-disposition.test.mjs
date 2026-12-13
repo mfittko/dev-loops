@@ -1456,7 +1456,7 @@ test("a PR-body act item with a siteQuery in a mixed act list needs no site cove
     const fixerPlan = await deliver(repoRoot, [
       { threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["s"], sites: [{ site: "s", status: "fixed" }] },
     ], { actList: [
-      { ref: "body-1", severity: "medium", summary: "b", judgeDisposition: "act", siteQuery: "git grep -n y" },
+      { ref: "body-1", severity: "medium", summary: "b", judgeDisposition: "act", remedyKind: "pr_body", siteQuery: "git grep -n y" },
       { fingerprint: "fp1", severity: "high", summary: "s", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n x" },
     ] });
     const { deps } = runtime([

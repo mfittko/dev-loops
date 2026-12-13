@@ -6,7 +6,7 @@ import { composeBodyOnlyConvergedDraftGate, isDeltaBodyItem } from "../src/loop/
 const A = "a".repeat(40);
 
 describe("composeBodyOnlyConvergedDraftGate", () => {
-  const bodyItem = (severity, n, extra = {}) => ({ severity, angle: "pr-description", summary: `${severity} body finding ${n}`, judgeDisposition: "act", judgeFix: "edit the body", ...extra });
+  const bodyItem = (severity, n, extra = {}) => ({ severity, angle: "pr-description", summary: `${severity} body finding ${n}`, judgeDisposition: "act", judgeFix: "edit the body", remedyKind: "pr_body", ...extra });
   const bodyOnly = (roundActItems, extra = {}) => composeBodyOnlyConvergedDraftGate({
     gate: "draft_gate", headSha: A, round: 3, cap: 3, roundActItems, roundFindings: roundActItems,
     converged: { fixerCommit: A, actList: roundActItems }, reviewedBodySha: "old", liveBodySha: "new", ownCommits: 0, ...extra,
@@ -18,7 +18,7 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
   });
 
   test("a pr_body item that names a file composes; the same item without remedyKind is body_item_locatable", () => {
-    const withFile = { files: ["docs/x.md"] };
+    const withFile = { files: ["docs/x.md"], remedyKind: undefined };
     assert.equal(bodyOnly([bodyItem("medium", 1, { ...withFile, remedyKind: "pr_body" })]).fixerCommit, A);
     assert.throws(() => bodyOnly([bodyItem("medium", 1, withFile)]), /body_item_locatable/);
     assert.throws(() => bodyOnly([bodyItem("medium", 1, { ...withFile, angle: "review-thread", remedyKind: "pr_body" })]), /body_item_locatable/);
@@ -88,7 +88,7 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
     const items = [bodyItem("medium", 1)];
     const refusals = [
       () => bodyOnly([bodyItem("medium", 1, { angle: "review-thread" })]),
-      () => bodyOnly([bodyItem("medium", 1, { files: ["docs/x.md"] })]),
+      () => bodyOnly([bodyItem("medium", 1, { files: ["docs/x.md"], remedyKind: undefined })]),
       () => bodyOnly(items, { reviewedBodySha: null }),
       () => bodyOnly(items, { round: 4, cap: 4, reviewedBodySha: null }),
       () => bodyOnly(items, { ownCommits: 1 }),
@@ -99,14 +99,14 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
 
 describe("isDeltaBodyItem", () => {
   const code = { ref: "code-1", angle: "correctness", summary: "x", file: "src/f.mjs", line: 1, judgeDisposition: "act" };
-  test("a fileless item and a pr_body item are body items; a file item is not", () => {
-    assert.equal(isDeltaBodyItem({ ref: "b", angle: "spec", summary: "x", judgeDisposition: "act" }), true);
+  test("the remedy kind, independent of file presence, determines whether an item is a body item", () => {
+    assert.equal(isDeltaBodyItem({ ref: "b", angle: "spec", summary: "x", judgeDisposition: "act" }), false);
     assert.equal(isDeltaBodyItem({ ...code, remedyKind: "pr_body" }), true);
     assert.equal(isDeltaBodyItem(code), false);
   });
 
   test("a thread or operator-focus item is never a body item", () => {
-    assert.equal(isDeltaBodyItem({ ref: "T1", angle: "review-thread", summary: "x", judgeDisposition: "act" }), false);
-    assert.equal(isDeltaBodyItem({ ref: "operator-focus", angle: "operator-focus", summary: "x", judgeDisposition: "act" }), false);
+    assert.equal(isDeltaBodyItem({ ref: "T1", angle: "review-thread", summary: "x", judgeDisposition: "act", remedyKind: "pr_body" }), false);
+    assert.equal(isDeltaBodyItem({ ref: "operator-focus", angle: "operator-focus", summary: "x", judgeDisposition: "act", remedyKind: "pr_body" }), false);
   });
 });

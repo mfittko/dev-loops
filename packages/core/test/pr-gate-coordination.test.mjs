@@ -5115,6 +5115,7 @@ for (const [ciStatus, nextAction] of [["pending", PR_CHECKPOINT_ACTION.WAIT_FOR_
       assert.match(result.recovery, /node <dev-loops-package-root>\/scripts\/loop\/emit-fixer-work-order\.mjs --repo owner\/repo --pr 3414 --head-sha abc123456789 --phase full --harness <claude\|pi\|codex> --ci-file <that file>/);
       assert.ok(result.agentRemedy.summary.includes("--repo owner/repo --pr 3414 --head-sha abc123456789"));
       assert.match(result.agentRemedy.summary, /--gate <the round's gate>/);
+      assert.match(result.agentRemedy.summary, /apply each `prBodyItems` entry the emitter prints with scripts\/github\/edit-pr\.mjs \(GATE-EXEC-THREAD-DISPOSITION\)/);
       assert.doesNotMatch(result.agentRemedy.summary, /--gate draft_gate/);
     }
   });

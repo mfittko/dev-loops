@@ -706,8 +706,9 @@ test("an act-list source and a threads source emit a full-phase order with no de
 
 const BODY_REMEDY = "Delete the line `Status: pending` from the PR body.";
 const BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body claims pending status", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: BODY_REMEDY });
-const FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the rollout note", judgeDisposition: "act" });
-const EMPTY_REMEDY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the test plan", judgeDisposition: "act", authorizedRemediation: "  " });
+const FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: "Document the rollout prerequisite", judgeDisposition: "act" });
+const EMPTY_REMEDY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the test plan", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: "  " });
+const OTHER_BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the scope", judgeDisposition: "act", remedyKind: "pr_body" });
 
 test("the fixer template names the targeted test form for every harness and the context holds no validation sentence", async () => {
   await withFixture(async ({ emit }) => {
@@ -724,7 +725,7 @@ test("the fixer template names the targeted test form for every harness and the 
   });
 });
 
-test("a mixed act list names the PR-body fingerprints as coordinator-owned and prints prBodyItems", async () => {
+test("a mixed act list assigns explicit PR-body items to the coordinator and leaves the other items with the fixer", async () => {
   await withFixture(async ({ root, wt, head, files }) => {
     await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, FILELESS_ITEM, EMPTY_REMEDY_ITEM]));
     const bin = path.join(root, "tmp", "bin");
@@ -737,30 +738,38 @@ test("a mixed act list names the PR-body fingerprints as coordinator-owned and p
     assert.equal(out.ok, true, JSON.stringify(out));
     assert.deepEqual(out.prBodyItems, [
       { fingerprint: BODY_ITEM.fingerprint, summary: BODY_ITEM.summary, authorizedRemediation: BODY_REMEDY },
-      { fingerprint: FILELESS_ITEM.fingerprint, summary: FILELESS_ITEM.summary },
       { fingerprint: EMPTY_REMEDY_ITEM.fingerprint, summary: EMPTY_REMEDY_ITEM.summary },
     ]);
     const plan = JSON.parse(await readFile(out.planPath, "utf8"));
     assert.equal(plan.workOrder.prBodyItems, undefined, "the work order carries no prBodyItems field");
     const { prBodyFingerprints } = plan.workOrder;
     assert.deepEqual(prBodyFingerprints, out.prBodyItems.map((item) => item.fingerprint));
-    assert.ok(!prBodyFingerprints.includes(ACT_REF));
+    const pinnedRead = plan.workOrder.requiredReads.find((read) => read.kind === "act-list");
+    const pinnedItems = JSON.parse(await readFile(pinnedRead.path, "utf8"));
+    assert.deepEqual(pinnedItems.map((item) => item.fingerprint), [...ACT, BODY_ITEM, FILELESS_ITEM, EMPTY_REMEDY_ITEM].map((item) => item.fingerprint));
+    assert.deepEqual(pinnedItems.filter((item) => !prBodyFingerprints.includes(item.fingerprint)).map((item) => item.fingerprint), [...ACT, FILELESS_ITEM].map((item) => item.fingerprint));
     assert.match(await templateOf(plan.workOrder), /those PR-body act items are coordinator-owned and excluded from the task: do not fix them, do not decline them and do not act on an operator focus decision/);
     assert.ok((await readFile(plan.promptPath, "utf8")).includes(BODY_ITEM.fingerprint), "the context lists the fingerprints");
-    // No PR-body item: no field.
-    await writeFile(files.actList, JSON.stringify(ACT));
+    // A fileless-only code list still gets a fixer order.
+    await writeFile(files.actList, JSON.stringify([FILELESS_ITEM]));
     const plain = run(files.actList);
     assert.equal(plain.ok, true, JSON.stringify(plain));
     assert.equal("prBodyItems" in plain, false);
     assert.equal(JSON.parse(await readFile(plain.planPath, "utf8")).workOrder.prBodyFingerprints, undefined);
+    // An explicitly body-only list still refuses and names its recovery.
+    await writeFile(files.actList, JSON.stringify([BODY_ITEM, EMPTY_REMEDY_ITEM]));
+    const bodyOnly = run(files.actList);
+    assert.equal(bodyOnly.ok, false, JSON.stringify(bodyOnly));
+    assert.equal(bodyOnly.refusal, "delta_body_only_act_set");
+    assert.match(bodyOnly.error, /edit-pr\.mjs.*--converged-json/);
   });
 });
 
 test("a PR-body act item the operator closed with defer or reject: is left out of prBodyItems and the coordinator-owned sentence", async () => {
   await withFixture(async ({ root, files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, FILELESS_ITEM, EMPTY_REMEDY_ITEM]));
+    await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, OTHER_BODY_ITEM, EMPTY_REMEDY_ITEM]));
     const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: BODY_ITEM.fingerprint, decision: "defer" }, { fingerprint: FILELESS_ITEM.fingerprint, decision: "reject: out of scope" }] }));
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: BODY_ITEM.fingerprint, decision: "defer" }, { fingerprint: OTHER_BODY_ITEM.fingerprint, decision: "reject: out of scope" }] }));
     const unit = await emit({ operatorFocusFile: focusFile });
     assert.deepEqual(unit.prBodyItems, [{ fingerprint: EMPTY_REMEDY_ITEM.fingerprint, summary: EMPTY_REMEDY_ITEM.summary }]);
     assert.deepEqual(unit.workOrder.prBodyFingerprints, [EMPTY_REMEDY_ITEM.fingerprint]);
@@ -2380,7 +2389,7 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
 
 test("a --ci-file order with a mixed --act-list-file names the PR-body fingerprints as coordinator-owned and returns prBodyItems", async () => {
   await withFixture(async (fx) => {
-    const mixed = [...ACT, BODY_ITEM];
+    const mixed = [FILELESS_ITEM, BODY_ITEM];
     await writeFile(fx.files.actList, JSON.stringify(mixed));
     await writeCurrentLog(path.join(fx.root, "tmp"), fx.head, mixed);
     const unit = await emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" });

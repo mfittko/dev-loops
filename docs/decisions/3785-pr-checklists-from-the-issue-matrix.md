@@ -8,6 +8,8 @@ Amends [ADR 0059](./0059-matrix-on-issue-checklist-on-pr-refinement-floor.md) fo
 
 Amended by [ADR 4014](./4014-checklist-tick-writers.md) for who can tick checklist rows.
 
+The body-items decision amends [ADR 3850](./3850-coordinator-owns-pr-body-act-items.md) and the classification used by the body-only exits of [ADR 0271](./0271-body-only-cap-round-exit.md) and [ADR 0332](./0332-body-only-exit-at-any-draft-round.md).
+
 ## Context
 
 ADR 0059 defines the PR checklists as a projection of the issue matrix (`derivePrChecklistsFromIssueMatrix`), but no writer applied it. Lanes hand-wrote the Acceptance criteria and Definition of done sections, and `pr create` only validated them. The pre-PR scan of ADR 0159 then required the hand-written sections to equal the matrix evidence column verbatim, and it had no slice input. The result was one finding per round on most tracker-backed PRs, 14 to 58 skip entries on a slice PR of a multi-slice issue, a closing PR that omitted a whole-issue row, and merge-condition rows that no reviewer could verify inside a gate round.
@@ -21,6 +23,7 @@ Source: [issue 3785](https://github.com/mfittko/dev-loops/issues/3785).
 3. A row moves to the outcome prose whole when either cell is an outcome. `isGateOutcomeItem` also matches the two phrases of the former `merge_condition_row` lint, "operator's size approval" and "gate evidence at the final head". `lintMergeConditionRows` and the `merge_condition_row` finding are deleted.
 4. The pre-PR scan compares only the In scope and Non-goals sections with the issue, because a rendered section equals the matrix by construction. It still reports the `issue-body/issue-matrix` hit for an invalid matrix.
 5. The grill puts a condition that gate coordination enforces, such as a designer review record, or a condition evidenced only by a PR comment, on the Merge conditions line and never in a row.
+6. Only items with `remedyKind: "pr_body"` qualify for the PR-body route. Review-thread and operator-focus items stay with the fixer. A finding without a file still reaches the fixer unless it qualifies for the PR-body route, which keeps fileless code findings out of the body-only converged verdict. On the CI failure route, the coordinator applies the printed `prBodyItems` entries through `edit-pr.mjs`, as on the draft gate route. When an operator focus decision other than `defer` or `reject:` binds the fingerprint of a PR-body item, the coordinator applies that decision in place of its `authorizedRemediation`.
 
 ## Rejected alternatives
 
