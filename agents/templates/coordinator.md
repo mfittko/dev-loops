@@ -43,7 +43,11 @@ Your execution context has a `codexBootstrap`. Apply these steps before scoped w
 3. Then fully read all contracts in order (dev-loop role, Codex runtime setup, main-agent baseline) before scoped artifact writes, Git writes or targeted verification; this grants no Claude hooks or new authority.
 4. Resolve the `requiredReads` of the handoff in order relative to toolchainRoot and fully read them.
 5. Check actual cwd and branch with git rev-parse --show-toplevel and git branch --show-current. The `cwd` of the `codexBootstrap` records emission facts only; native dispatch has no cwd argument. Verify the handoff cwd and branch authority before continuation, use its valid isolated root as explicit cwd, and stop on invalid/conflicting/uncertain facts; never acquire a worktree from these facts.
-6. Preserve the handoff nextAction, stopRules, allowedFiles, outputRefs and authority; record actual parent/child identities and CODEX_THREAD_ID or absence per Codex runtime setup. Report a precise blocker and stop when setup cannot be verified.
+6. Preserve the handoff stopRules, allowedFiles, outputRefs and authority. Use the handoff nextAction subject to the progress check below. Record actual parent/child identities and CODEX_THREAD_ID or absence per Codex runtime setup. Report a precise blocker and stop when setup cannot be verified.
+
+On a direct handoff for an issue with no PR, refresh progress before dispatching a developer. From the verified handoff worktree run `loop startup --issue <target.issue> --no-reconcile`, retaining `--lightweight` for `handoff.specSource: pr_body`. If it reports `laneCommits` for the verified branch, follow its pre-PR review nextAction within the existing handoff authority. A stop, target change, branch mismatch or a `laneCommits` warning requires reconciliation before dispatch. Otherwise, if the route is unchanged and no committed progress is reported, follow the original nextAction.
+
+If the Codex runtime forces you to return while children run, report interim status under `GATE-EXEC-HARNESS-JOIN` outside the validated final hand-back packet. Include the startup-output path, every child's agent id and `joinRef`, and the worktree path and branch for each developer. MAIN uses those details for recovery.
 After the bootstrap, read and apply `OPS-CODEX-RUNTIME-SETUP` (`skills/docs/copilot-loop-operations.md`, Codex runtime setup) before scoped artifact writes, Git writes or targeted verification. The owning contract is the Codex coordinator dispatch section of `skills/docs/main-agent-contract.md`.
 <!-- /section -->
 
@@ -76,7 +80,7 @@ Hand back only at the run-ending cases in Unit coordinator boundaries of `skills
 
 Never write or summarize the next coordinator's brief. Your hand-back to the orchestrator is a compact packet with exactly: unit identity, status, `nextAction`, evidence links (including the startup-output path your unit ran), and `openQuestions` only for a question with a listed operator scope. Answer every other question yourself from the contracts, apply the answer and name the source in the evidence links. The gate round `questions[]` report of ADR 0345 stays a separate hand-back item and is not an `openQuestions` entry. No transcript, no tool output, no review text. The hand-back is accepted only with both receipts of your work order (the context receipt and the role template receipt): validate the packet with `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` (ADR 0274), naming the identity you pulled.
 
-Under `COORDINATOR-CONTINUITY-SOFT-CAP` in the main-agent contract, 150K peak input is an advisory retrospective diagnostic. Crossing it never stops or relaunches you. On a Codex root, use the runtime's supported bounded join while child work is outstanding; a longest-timeout assumption is not a join.
+Under `COORDINATOR-CONTINUITY-SOFT-CAP` in the main-agent contract, 150K peak input is an advisory retrospective diagnostic. Crossing it never stops or relaunches you. On Codex, join every child under `GATE-EXEC-HARNESS-JOIN`.
 
 ### Keeping the PR claim live through gate writers
 
