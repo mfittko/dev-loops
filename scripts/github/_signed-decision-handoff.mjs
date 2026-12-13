@@ -3,7 +3,6 @@ import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-appr
 import { ghJson } from "@dev-loops/core/github/gh";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isValidGithubLogin, projectSubmittedReviewFacts, toReviewFact, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
-import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mjs";
@@ -52,23 +51,26 @@ export function parseDecisionWatch(value) {
   return { repo, pr, operation, headSha, baseSha, owner, patchId };
 }
 
-async function readFreshDecision({ repo, pr, operation, headSha, patchId, owner }, read, env) {
+async function readFreshDecision({ repo, pr, operation, headSha, patchId, owner }, read, env, {
+  filterComments = filterAskApprovalComments, verifyApproval = verifyFreshHumanApproval,
+}) {
   const list = async (suffix) => flattenPaginatedSlurp(await read(
     ["api", "--paginate", "--slurp", `repos/${repo}/${suffix}?per_page=100`],
   ));
   const apiReviews = await list(`pulls/${pr}/reviews`);
   const reviews = operation === "merge" ? projectSubmittedReviewFacts(apiReviews) : apiReviews.map(toReviewFact);
   const allComments = await list(`issues/${pr}/comments`);
-  const filtered = filterAskApprovalComments({ comments: allComments, repo, pr, currentHeadSha: headSha, currentPatchId: patchId, env });
+  const filtered = filterComments({ comments: allComments, repo, pr, currentHeadSha: headSha, currentPatchId: patchId, env });
   if (!filtered.codexRecovery) throw new Error("The consuming reader no longer reports signed enforcement in Codex.");
   const comments = filtered.comments.map((comment) => ({ login: comment?.user?.login, type: comment?.user?.type, body: comment?.body }));
-  const decision = verifyFreshHumanApproval({ approvedBy: owner, currentHeadSha: headSha, currentPatchId: patchId, reviews, comments });
+  const decision = verifyApproval({ approvedBy: owner, currentHeadSha: headSha, currentPatchId: patchId, reviews, comments });
   return { satisfied: decision.satisfied, reason: filtered.refusals.join(" "), recovery: filtered.codexRecovery };
 }
 
 export async function watchSignedDecision(target, {
   env = process.env, ghCommand = "gh", runChild, readImpl = ghJson, readDecision = readFreshDecision,
-  now = () => performance.now(), delayImpl = delay, timeoutMs = 45_000, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+  now = () => performance.now(), delayImpl = delay, timeoutMs = 45_000, pollIntervalMs = 10_000,
+  filterComments, verifyApproval,
 } = {}) {
   const { repo, pr, headSha, baseSha, owner, operation } = target;
   const watchStartedAtMs = now();
@@ -95,7 +97,10 @@ export async function watchSignedDecision(target, {
   const checkTarget = async () => {
     const facts = await read(["pr", "view", String(pr), "--repo", repo, "--json", "state,headRefOid,baseRefOid,isDraft"]);
     if (facts?.state === "MERGED") return { status: "completed", state: "MERGED" };
-    if (facts?.state === "CLOSED") return { status: "blocked", reason: "The PR is closed." };
+    if (facts?.state === "CLOSED") return {
+      status: "blocked", reason: "The PR is closed.",
+      recovery: "Stop waiting for this request. Re-run startup if the PR reopens.",
+    };
     const liveHead = normalizeFullHeadSha(facts?.headRefOid);
     const liveBase = normalizeFullHeadSha(facts?.baseRefOid);
     if (facts?.state !== "OPEN" || typeof facts.isDraft !== "boolean" || !liveHead || !liveBase) {
@@ -112,7 +117,7 @@ export async function watchSignedDecision(target, {
     try {
       const state = await checkTarget();
       if (state) return state;
-      latest = await readDecision(target, read, env);
+      latest = await readDecision(target, read, env, { filterComments, verifyApproval });
       assertTime();
       if (latest?.satisfied) return await checkTarget() ?? { status: "observed" };
     } catch (error) {

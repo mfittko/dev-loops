@@ -75,12 +75,51 @@ describe("signed decision handoff", () => {
     assert.deepEqual(await watchSignedDecision(target, moved), { status: "stale", headSha, baseSha: newBase });
   });
 
+  it("polls again with default timings and only passes accepted comments to the verifier", async () => {
+    let time = 0;
+    const user = { login: target.owner, type: "User" };
+    const ordinary = { user, body: "Looks good" };
+    const accepted = { user, body: "Simulated accepted evidence" };
+    const checks = [];
+    const refs = [];
+    const result = await watchSignedDecision(target, {
+      now: () => time,
+      delayImpl: async (ms) => { time += ms; },
+      readImpl: async (args) => {
+        if (args[0] === "pr") {
+          refs.push(time);
+          return facts;
+        }
+        if (args.at(-1) === "repos/example/project/pulls/1/reviews?per_page=100") {
+          return [[{ user, state: "COMMENTED", commit_id: headSha, submitted_at: "2026-01-01T00:00:00Z" }]];
+        }
+        assert.equal(args.at(-1), "repos/example/project/issues/1/comments?per_page=100");
+        return time ? [[ordinary], [accepted]] : [[ordinary]];
+      },
+      filterComments: ({ comments, currentHeadSha, currentPatchId }) => {
+        assert.equal(currentHeadSha, headSha);
+        assert.equal(currentPatchId, patchId);
+        assert.deepEqual(comments, time ? [ordinary, accepted] : [ordinary]);
+        return { comments: comments.filter((item) => item === accepted), refusals: [], codexRecovery: "Retry" };
+      },
+      verifyApproval: ({ approvedBy, reviews, comments }) => {
+        assert.equal(approvedBy, target.owner);
+        assert.equal(reviews.length, 1);
+        checks.push(comments);
+        return { satisfied: comments.length > 0 };
+      },
+    });
+    assert.deepEqual(result, { status: "observed" });
+    assert.deepEqual(checks, [[], [{ ...user, body: accepted.body }]]);
+    assert.deepEqual(refs, [0, 10_000, 10_000]);
+  });
+
   it("detects an external merge and refreshes the independent second lane after a base move", async () => {
-    const first = fixture([{ ...facts, state: "MERGED" }]);
+    const first = fixture([facts, { ...facts, state: "MERGED" }], [{ satisfied: false }], 45_000);
     const second = fixture([{ ...facts, baseRefOid: newBase }], [true]);
-    assert.deepEqual(await watchSignedDecision(target, first), { status: "completed", state: "MERGED" });
+    assert.deepEqual(await watchSignedDecision(target, { ...first, timeoutMs: undefined, pollIntervalMs: undefined }), { status: "completed", state: "MERGED" });
     assert.deepEqual(await watchSignedDecision({ ...target, pr: 2 }, second), { status: "stale", headSha, baseSha: newBase });
-    assert.deepEqual(first.reads, []);
+    assert.deepEqual(first.reads, [1]);
     assert.deepEqual(second.reads, []);
   });
 
@@ -91,7 +130,10 @@ describe("signed decision handoff", () => {
   });
 
   it("stops a closed target and bounds an unanswered wait", async () => {
-    assert.deepEqual(await watchSignedDecision(target, fixture([{ ...facts, state: "CLOSED" }])), { status: "blocked", reason: "The PR is closed." });
+    const closed = await watchSignedDecision(target, fixture([{ ...facts, state: "CLOSED" }]));
+    assert.equal(closed.status, "blocked");
+    assert.equal(closed.reason, "The PR is closed.");
+    assert.match(closed.recovery, /stop waiting.*startup if the PR reopens/i);
     const pending = fixture([facts, facts], [{ satisfied: false }, { satisfied: false, reason: "Signing trust unavailable." }]);
     const result = await watchSignedDecision(target, pending);
     assert.equal(result.status, "timeout");
