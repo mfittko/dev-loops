@@ -18,12 +18,13 @@ import { shellQuote } from "../_cli-primitives.mjs";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath, workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
+import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 
 export { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, canonicalizeWorkOrder, executionIndexPath, workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
 
 export const materializationHash = sha256Hex;
 
-// The one source of the worker rule block (issue 3098): the fixer, judge, reviewer and coordinator work orders and the implementation brief render it verbatim.
+// The one source of the generic worker rules; templates use a checkout-independent root.
 const workerRules = (proseContract, packageRoot = "the dev-loops package root") => `## Worker rules
 
 - Before drafting or revising GitHub prose, including findings or replies someone else will post, read and apply the GitHub prose contract at \`${proseContract}\`.
@@ -95,7 +96,7 @@ export async function publishExecution({ tmpRoot, identity, rooted = true }) {
 }
 
 // The one dispatch-adapter table (ADR 2482): each role names the agent a harness launches; a role without an entry has no agent definition.
-const DISPATCH_AGENTS = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop" };
+const DISPATCH_AGENTS = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop", ...Object.fromEntries(WORKER_CONTEXT_ROLES.map((role) => [role, role])) };
 const IDENTITY_PREFIX_OF = Object.fromEntries(Object.entries(IDENTITY_ROLES).map(([prefix, role]) => [role, prefix]));
 export const DISPATCH_HARNESSES = ["claude", "pi", "codex"];
 
@@ -122,7 +123,7 @@ export function assertDispatchAdapter(role, harness) {
 export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null }) {
   const agent = assertDispatchAdapter(role, harness);
   if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} work order`, prompt, ...(model ? { model } : {}) };
-  if (harness === "pi") return { agent, task: prompt };
+  if (harness === "pi") return { agent, task: prompt, ...(model ? { model } : {}) };
   const prefix = IDENTITY_PREFIX_OF[role];
   if (typeof executionIdentity !== "string" || !new RegExp(`^${prefix}\\d+-[0-9a-f]{8}$`).test(executionIdentity)) {
     throw new WorkOrderRefusal("invalid_execution_identity", `Codex ${role} execution identity must match ${prefix}<digits>-<8 lowercase hex>`, false, "operator: re-run the emitter for this unit and dispatch the execution identity it prints");
@@ -329,6 +330,9 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
   // A verified hand-back also names the target of its work order, so the caller can tie the packet to it. A unit that no longer resolves was superseded by a later emission (A11): its hand-back is refused.
   const unit = await WORK_ORDER_ROLES.get(role).locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots });
   if (!unit) throw new WorkOrderRefusal("dispatch_reference_mismatch", `execution ${execution} names ${workOrderRef}, which a later emission superseded or whose unit is gone; its hand-back is not accepted`, true, REEMIT_RECOVERY);
+  if (workOrderDigest(unit.workOrder) !== digest || check.receipt.templateDigest !== unit.workOrder?.roleTemplate?.digest) {
+    return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${execution} and pull both receipts for the new pointer` };
+  }
   return unit.workOrder?.target ? { ...check, target: unit.workOrder.target } : check;
 }
 

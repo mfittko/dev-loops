@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { buildFreshCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
+import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import {
@@ -80,6 +81,21 @@ const emitters = {
     return { ...out, workOrder: JSON.parse(readFileSync(out.planPath, "utf8")).workOrder };
   },
 };
+for (const role of WORKER_CONTEXT_ROLES) {
+  emitters[role] = async (root, variant = 0) => {
+    initGitFixture(root, { branch: "issue-1" });
+    const planFile = path.join(root, `plan-${variant}.md`);
+    await writeFile(planFile, `# Plan ${variant}\n`);
+    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-worker-work-order.mjs"), [
+      "--role", role, "--repo", "o/r", "--harness", "claude", "--plan-file", planFile,
+    ], root);
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const out = JSON.parse(emitted.stdout);
+    const context = run(PULL, [out.executionIdentity], root);
+    assert.equal(context.status, 0, context.stderr || context.stdout);
+    return { ...out, workOrder: JSON.parse(context.stdout.split("\n```json\n").at(-1).slice(0, -5)) };
+  };
+}
 
 // The top-level keys a role's context may hold (A4, ADR 2482 Simplest design item 4). Each key maps to a field of item 4 or to an
 // item 2 run value; a procedure string that is the same for every execution of the role belongs in the role template, not here.
@@ -109,6 +125,7 @@ const CONTEXT_KEYS = {
     "entry", "startup", "handoff", // the findings or mode key: the entry, its flags and the handoff envelope
     "allowedFiles", "ruleReferences"], // run values: the unit's file glob and the rule references of the entry
 };
+for (const role of WORKER_CONTEXT_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", "brief"];
 
 // The line `## First required read` names (ADR 2482), as an argument list for the pull script.
 const firstReadLine = (context) => {
@@ -355,7 +372,7 @@ test("a template holds no run value; a changed source or rule text changes its d
 const KEYED_SELECTIONS = { review: ["mode:full-pr"], judge: ["harness:codex"], fixer: ["mode:gate-fix"], coordinator: ["entry:fresh", "harness:pi"] };
 const beforeRules = (text) => text.split("\n## Rules\n")[0];
 test("the keyed-section selection of each role template prints bytes identical to its committed fixture (A2)", () => {
-  assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).sort());
+  assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).filter((role) => !WORKER_CONTEXT_ROLES.includes(role)).sort());
   const dir = path.join(REPO_ROOT, "test/fixtures/role-templates");
   for (const [role, keys] of Object.entries(KEYED_SELECTIONS)) {
     const built = roleTemplateBuilder(role)().text;
@@ -378,7 +395,7 @@ test("one adapter table serves claude, pi and codex for every role with an agent
   for (const [prefix, role] of Object.entries(IDENTITY_ROLES)) {
     for (const harness of DISPATCH_HARNESSES) {
       const executionIdentity = `${prefix}123-abcdef12`;
-      if (!["review", "judge", "fixer", "coordinator"].includes(role)) {
+      if (!Object.hasOwn(emitters, role)) {
         assert.throws(() => buildDispatchPayload({ role, harness, prompt: pointer, executionIdentity }), { refusal: "unsupported_adapter" }, `${role} ${harness}`);
         continue;
       }

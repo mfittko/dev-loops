@@ -4,13 +4,30 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
+import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideWorkerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
 import { withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
 
 const TARGET = "mfittko/dev-loops";
+
+test("implementation workers need their own pull pointer and a grant for the target branch", () => {
+  const checkouts = [{ root: "/repo", branch: "main" }, { root: "/repo/work", branch: "topic" }];
+  for (const [agentType, prefix] of [["developer", "d"], ["docs", "w"], ["quality", "q"]]) {
+    const params = { agentType, checkouts, targetPath: "/repo/work/source.mjs" };
+    const dispatch = { callerAgentType: "dev-loop", targetAgentType: agentType };
+    assert.equal(decideAgentDispatch({ ...dispatch, prompt: "Read this prose brief" }).decision, "deny");
+    const prompt = buildDispatchPointer({ workOrderRef: `${agentType}:ref`, executionIdentity: `${prefix}1-0123abcd` });
+    assert.equal(decideAgentDispatch({ ...dispatch, prompt }).decision, "allow");
+    assert.match(decideWorkerWriteGuard(params).reason, /WORKER_NO_GRANT/);
+    assert.equal(decideWorkerWriteGuard({ ...params, grants: [{ branch: "other" }] }).decision, "deny");
+    assert.equal(decideWorkerWriteGuard({ ...params, grants: [{ branch: "topic" }] }).decision, "allow");
+    assert.equal(decideWorkerWriteGuard({ ...params, symlinked: true, grants: [{ branch: "topic" }] }).decision, "deny");
+    assert.equal(decideWorkerWriteGuard({ ...params, targetPath: "/repo/tmp/worker-work-orders/x", grants: [{ branch: "main" }] }).decision, "deny");
+    assert.equal(decideWorkerWriteGuard({ ...params, targetPath: "/outside/report" }).decision, "allow");
+  }
+});
 
 // The judge's root form of the pull line: allowed only for a safe root that holds the execution index entry.
 const ROOT_ID = "j1-0123abcd";
@@ -1991,7 +2008,7 @@ test("decideAgentDispatch allows main-session prose review and judge dispatches 
       }
     }
   }
-  for (const target of ["gate-coordinator", "developer", "Explore"]) {
+  for (const target of ["gate-coordinator", "Explore"]) {
     assert.equal(dispatch(null, target, REVIEW_POINTER).decision, "allow", target);
   }
 });
@@ -2060,7 +2077,7 @@ test("decideAgentDispatch denies every other target from the gate coordinator", 
 });
 
 test("decideAgentDispatch does not block other dispatches", () => {
-  for (const target of ["developer", "docs", "quality", "general-purpose", "gate-coordinator"]) {
+  for (const target of ["general-purpose", "gate-coordinator"]) {
     assert.equal(dispatch("dev-loop", target).decision, "allow", target);
   }
   for (const target of ["review", "judge"]) {

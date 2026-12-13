@@ -20,6 +20,7 @@ import { fixerPlanPath } from "../loop/emit-fixer-work-order.mjs"; // also regis
 import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mjs";
 import "../loop/emit-judge-work-order.mjs"; // registers the judge role adapter
 import "../loop/emit-coordinator-work-order.mjs"; // registers the coordinator role adapter
+import "../loop/emit-worker-work-order.mjs"; // registers the three implementation worker adapters
 
 const USAGE = `Usage: pull-work-order.mjs <executionIdentity> [--tmp-root <path>]
        pull-work-order.mjs --role <role> <executionIdentity> [--tmp-root <path>]
