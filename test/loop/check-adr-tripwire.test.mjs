@@ -677,6 +677,30 @@ test("runCli: block outcome exits 1 and reports ok:false", async () => {
 // just the pure computeAdrTripwire unit tests above.
 // ---------------------------------------------------------------------------
 
+test("evaluateAdrTripwire checks the active Pi cap when a rename crosses an unchanged sibling", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "adr-pi-"));
+  const git = (command) => execSync(command, { cwd: repoRoot, timeout: 10000 });
+  const defaults = ".pi/dev-loop/defaults";
+  try {
+    git("git init -q -b main && git config user.email t@t && git config user.name t");
+    await mkdir(path.join(repoRoot, path.dirname(defaults)), { recursive: true });
+    await writeFile(path.join(repoRoot, defaults + ".yaml"), '{"localImplementation":{"lightMode":{"maxFiles":3}}}');
+    await writeFile(path.join(repoRoot, defaults + ".yml"), "localImplementation: {lightMode: {maxFiles: 7}}");
+    git("git add . && git commit -qm base");
+    for (const [from, to, changed] of [["yaml", "json", true], ["json", "yaml", true], ["yaml", "json", false]]) {
+      if (!changed) {
+        await writeFile(path.join(repoRoot, defaults + ".yml"), "localImplementation: {lightMode: {maxFiles: 3}}");
+        git("git commit -qam equal");
+      }
+      git(`git mv ${defaults}.${from} ${defaults}.${to} && git commit -qm rename`);
+      const result = await evaluateAdrTripwire({ base: "HEAD^", repoRoot });
+      assert.deepEqual(result.triggers.map((t) => t.fields), changed ? [["localImplementation.lightMode.maxFiles"]] : []);
+    }
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("evaluateAdrTripwire reads both gate prose and Pi caps from git", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "adr-config-"));
   const defaults = ".pi/dev-loop/defaults.yaml";

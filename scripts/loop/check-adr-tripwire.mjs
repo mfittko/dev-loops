@@ -121,9 +121,9 @@ export const GATE_CONFIG_PATH = "packages/core/src/config/extension-defaults.yam
 // authoring `.devloops.yaml` instead.
 export const DEVLOOPS_CONFIG_PATHS = Object.freeze([".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json"]);
 const touchesFamily = (f) => DEVLOOPS_CONFIG_PATHS.includes(f.path) || DEVLOOPS_CONFIG_PATHS.includes(f.origPath);
-const PROPORTIONALITY_PATHS = new Set([
-  ...DEVLOOPS_CONFIG_PATHS, ".pi/dev-loop/defaults.yaml", ".pi/dev-loop/defaults.yml", ".pi/dev-loop/defaults.json",
-]);
+const piDefaultsPaths = [".pi/dev-loop/defaults.yaml", ".pi/dev-loop/defaults.yml", ".pi/dev-loop/defaults.json"];
+const renamesPiDefaults = (file) => piDefaultsPaths.includes(file.origPath) && piDefaultsPaths.includes(file.path);
+const PROPORTIONALITY_PATHS = new Set([...DEVLOOPS_CONFIG_PATHS, ...piDefaultsPaths]);
 export const isConfigSource = (name) => name === GATE_CONFIG_PATH || PROPORTIONALITY_PATHS.has(name);
 // Back-compat alias for the single canonical (bare) filename — still the
 // path recorded on a matched trigger/scan entry.
@@ -335,6 +335,14 @@ export function computeAdrTripwire({
     }
     return from || to ? [file] : [];
   });
+  // A rename can change which variant selectConfigSource reads without changing any bytes.
+  if (files.some(renamesPiDefaults)) {
+    const origPath = piDefaultsPaths.find((name) => baseContents[name] != null);
+    const path = piDefaultsPaths.find((name) => headContents[name] != null);
+    if (origPath && path && origPath !== path && !files.some((f) => f.origPath === origPath && f.path === path)) {
+      configChanges.push({ origPath, path });
+    }
+  }
   for (const file of configChanges) {
     const baseRaw = (PROPORTIONALITY_PATHS.has(file.origPath) ? baseContents[file.origPath] : undefined) ?? baseContents[file.path] ?? null;
     const headRaw = PROPORTIONALITY_PATHS.has(file.path) ? (headContents[file.path] ?? null) : null;
@@ -526,9 +534,10 @@ export async function evaluateAdrTripwire({
     }
     try { headContents[file.path] = runGit(["show", `${head}:${file.path}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
   }
-  if (files.some(touchesFamily)) {
-    // The standingAuthorizations effective-file comparison needs the whole family, changed or not.
-    for (const name of DEVLOOPS_CONFIG_PATHS) {
+  // Effective-file comparisons also need unchanged siblings.
+  for (const [matches, paths] of [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [renamesPiDefaults, piDefaultsPaths]]) {
+    if (!files.some(matches)) continue;
+    for (const name of paths) {
       if (baseContents[name] === undefined) {
         try { baseContents[name] = runGit(["show", `${baseRef}:${name}`], { repoRoot, env: gitEnv }); } catch { /* absent at base */ }
       }
