@@ -393,7 +393,7 @@ function anyFreshHumanApproval({ repo, pr, currentHeadSha, currentPatchId = null
   // "approve merge <head>" comment or APPROVED review never satisfies the gate.
   const reviews = allReviews.filter((e) => e?.trusted === true);
   // The record check of MERGE-ASK-APPROVAL runs here too, so this gate and the merge wrapper read one approval rule.
-  const { comments, refusals } = filterAskApprovalComments({ comments: allComments.filter((e) => e?.trusted === true), repo, pr: Number(pr), currentHeadSha, currentPatchId, env });
+  const { comments, refusals, codexRecovery } = filterAskApprovalComments({ comments: allComments.filter((e) => e?.trusted === true), repo, pr: Number(pr), currentHeadSha, currentPatchId, env });
   const candidateLogins = new Set();
   for (const entry of reviews) {
     if (typeof entry?.login === "string" && entry.login.length > 0) candidateLogins.add(entry.login);
@@ -404,7 +404,7 @@ function anyFreshHumanApproval({ repo, pr, currentHeadSha, currentPatchId = null
   for (const login of candidateLogins) {
     if (verifyFreshHumanApproval({ approvedBy: login, currentHeadSha, currentPatchId, reviews, comments }).satisfied) return { satisfied: true, refusals: [] };
   }
-  return { satisfied: false, refusals };
+  return { satisfied: false, refusals, codexRecovery };
 }
 
 /**
@@ -493,7 +493,9 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
       failures.push(
         evidence.reviewsReadFailed === true
           ? "size-budget merge gate cannot verify human approval/unresolved CHANGES_REQUESTED state for this escalated/T1 PR: PR reviews could not be read (fail closed)"
-          : `size-budget requires a human APPROVED review OR a head-pinned "approve merge <headSha>" operator comment (or an "approve merge <sha> patch-id <patch-id>" comment matching the current diff), with zero unresolved CHANGES_REQUESTED, for this escalated/T1 PR; under Claude Code the operator answers the approval question (MERGE-ASK-APPROVAL)${humanApproval.refusals.length > 0 ? `. ${humanApproval.refusals.join(" ")}` : ""}`,
+          : humanApproval.codexRecovery
+            ? ["The size-budget merge gate requires fresh human approval and zero unresolved CHANGES_REQUESTED.", humanApproval.codexRecovery, ...humanApproval.refusals].join(" ")
+            : `size-budget requires a human APPROVED review OR a head-pinned "approve merge <headSha>" operator comment (or an "approve merge <sha> patch-id <patch-id>" comment matching the current diff), with zero unresolved CHANGES_REQUESTED, for this escalated/T1 PR; under Claude Code the operator answers the approval question (MERGE-ASK-APPROVAL)${humanApproval.refusals.length > 0 ? `. ${humanApproval.refusals.join(" ")}` : ""}`,
       );
     }
   }

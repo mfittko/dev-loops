@@ -1059,6 +1059,9 @@ export async function mergePr(options, runtime = {}) {
   // Unreadable evidence, or evidence for another head, has no size outcome for this head: sizeClass is unknown, and so is mergeClass unless a stable release forces escalated.
   const approval = {
     ...describeApproval({ verdict, headSha: currentHeadSha, patchId: currentPatchId, sizeClass: evidence.sizeOutcome }),
+    ...(askApproval.codexRecovery && verdict.approvalVia === null
+      ? { approvalPath: null, approveMergeLine: null, codexRecovery: askApproval.codexRecovery }
+      : {}),
     // A missing size outcome or a missing T1 fact also leaves the class unknown, and the approval path with it: nothing is confirmed as standing_authorization or drain.
     ...(evidenceHeadMismatch || !evidence.sizeOutcome || typeof evidence.touchesT1 !== "boolean"
       ? { sizeClass: null, ...(options.stableRelease === true ? {} : { mergeClass: null, approvalPath: null, approveMergeLine: null }) }
@@ -1071,11 +1074,17 @@ export async function mergePr(options, runtime = {}) {
     : verdict.failures
   ).map((f) => ({
     ...f,
-    ...(askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
+    ...(askApproval.codexRecovery && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
+      ? { reason: [
+          f.precondition === "merge_approval" ? "The merge requires fresh approval." : "The size-budget merge gate requires fresh human approval and zero unresolved CHANGES_REQUESTED.",
+          askApproval.codexRecovery,
+          ...askApproval.refusals,
+        ].join(" ") }
+      : askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
       ? { reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
       : {}),
     // approval.mergeClass is null when the class is unknown, so an unreadable or mismatched evidence gets no hint.
-    ...(f.precondition === "merge_approval" && approval.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly
+    ...(f.precondition === "merge_approval" && approval.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly && !askApproval.codexRecovery
       ? { recovery: "Only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md): re-run merge-pr with --standing-authorization. Otherwise the operator gives a fresh per-merge approval (MERGE-ASK-APPROVAL)." }
       : {}),
   }));
@@ -1189,6 +1198,9 @@ export async function mergePr(options, runtime = {}) {
     let refreshedPatchId = null;
     try { refreshedPatchId = computePatchId({ base: `origin/${baseRefName}`, head: currentHeadSha, repoRoot }); } catch { /* fail closed below */ }
     if (refreshedPatchId !== currentPatchId) {
+      if (askApproval.codexRecovery) {
+        refuseBaseNotIntegrated(`The base moved and the patch ID changed after verification. ${askApproval.codexRecovery}`, { mergeClass: verdict.mergeClass });
+      }
       refuseBaseNotIntegrated(`the patch-id of origin/${baseRefName}...${currentHeadSha} changed after the approval was matched (the base moved); MERGE-ASK-APPROVAL recovery: ask the approval question again with the new head and patch-id that merge-pr --check prints, then re-run (a typed approve merge line works only on a machine without the hook key)`, { mergeClass: verdict.mergeClass });
     }
   }

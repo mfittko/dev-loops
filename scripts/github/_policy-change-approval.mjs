@@ -15,7 +15,7 @@ export const policyChangeApprovalRequired = (adrTripwire) =>
   Array.isArray(adrTripwire?.triggers) && adrTripwire.triggers.some((t) => t.type === STANDING_AUTHORIZATIONS_TRIGGER);
 
 /**
- * @returns {Promise<{ required: boolean, satisfied: boolean, approvedBy?: string, via?: string|null, reason?: string|null }>}
+ * @returns {Promise<{ required: boolean, satisfied: boolean, approvedBy?: string, via?: string|null, reason?: string|null, codexRecovery?: string }>}
  */
 export async function verifyPolicyChangeApproval({ repo, pr, headSha, adrTripwire }, { env, ghCommand = "gh", runChild } = {}) {
   if (!policyChangeApprovalRequired(adrTripwire)) return { required: false, satisfied: true };
@@ -27,10 +27,20 @@ export async function verifyPolicyChangeApproval({ repo, pr, headSha, adrTripwir
   // One approval rule for every reader: a hook-marked or (with the hook key) any approve-merge comment counts only with its harness record (MERGE-ASK-APPROVAL).
   const askApproval = filterAskApprovalComments({ comments, repo, pr: Number(pr), currentHeadSha: headSha, env });
   const result = verifyFreshHumanApproval({ approvedBy, currentHeadSha: headSha, reviews, comments: askApproval.comments });
+  if (!result.satisfied && askApproval.codexRecovery) {
+    return { required: true, approvedBy, ...result, reason: askApproval.refusals.join(" ") || null, codexRecovery: askApproval.codexRecovery };
+  }
   return { required: true, approvedBy, ...result, ...(result.satisfied || askApproval.refusals.length === 0 ? {} : { reason: [result.reason, ...askApproval.refusals].filter(Boolean).join(" ") }) };
 }
 
 export function policyChangeApprovalRefusal({ pr, headSha, approval }) {
+  if (approval.codexRecovery) {
+    return [
+      `PR #${pr} changes the .devloops standingAuthorizations block and needs fresh approval from the repo owner (${approval.approvedBy}) at head ${headSha} before ready.`,
+      approval.codexRecovery,
+      approval.reason,
+    ].filter(Boolean).join(" ");
+  }
   return (
     `PR #${pr} changes the .devloops standingAuthorizations block and cannot become ready without a fresh human approval at the current head ${headSha.slice(0, 7)}: ` +
     `${approval.reason ?? "no approval found"}. The repo owner (${approval.approvedBy}) must leave an APPROVED review, or answer the approval question under Claude Code (MERGE-ASK-APPROVAL: ${ASK_APPROVAL_RECOVERY}), or, on a machine without the hook key, leave an \`approve merge ${headSha}\` comment.`

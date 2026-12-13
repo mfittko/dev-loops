@@ -285,7 +285,7 @@ function verifyRecord(id, { repo, pr }, env, key) {
  * current patch-id are dropped. A reader without the key (Pi, the CI gate-evidence runner) has no
  * record to check: every comment passes through, a marked one like a plain line.
  * Each refusal names its recovery.
- * @returns {{ comments: object[], refusals: string[] }}
+ * @returns {{ comments: object[], refusals: string[], codexRecovery?: string }}
  */
 export function filterAskApprovalComments({ comments, repo, pr, currentHeadSha: rawHead, currentPatchId: rawPatchId = null, env = process.env }) {
   // Trim and lower-case the current facts, like verifyFreshHumanApproval does; records and comment lines hold lower-case hex.
@@ -301,7 +301,10 @@ export function filterAskApprovalComments({ comments, repo, pr, currentHeadSha: 
   if (keyed) {
     try { key = loadApprovalHmacKey(approvalDir(env), { create: false }); } catch (error) { keyError = error; }
   }
-  const refuse = (reason, recovery) => refusals.push(`MERGE-ASK-APPROVAL: ${reason} ${recovery ?? ASK_AGAIN}`);
+  const diagnoseCodex = keyed && env.GITHUB_ACTIONS !== "true" && env.CLAUDECODE !== "1"
+    && typeof env.CODEX_THREAD_ID === "string" && env.CODEX_THREAD_ID.trim() !== "";
+  let verifiedRecord = false;
+  const refuse = (reason, recovery) => refusals.push(diagnoseCodex ? reason : `MERGE-ASK-APPROVAL: ${reason} ${recovery ?? ASK_AGAIN}`);
   for (const comment of comments) {
     const marked = parseMarkedComment(comment?.body);
     if (!marked) {
@@ -326,9 +329,21 @@ export function filterAskApprovalComments({ comments, repo, pr, currentHeadSha: 
       refuse(`ask-approval comment ${marked.id.slice(0, 12)} names another head or patch-id than its record.`);
     } else if (record.headSha !== currentHeadSha && (record.patchId == null || record.patchId !== currentPatchId)) {
       refuse(`ask-approval record ${marked.id.slice(0, 12)} is for head ${record.headSha} and patch-id ${record.patchId}, not the current head ${currentHeadSha}.`);
-    } else kept.push(comment);
+    } else {
+      kept.push(comment);
+      verifiedRecord = true;
+    }
   }
-  return { comments: kept, refusals };
+  return { comments: kept, refusals, ...(diagnoseCodex ? { codexRecovery: codexApprovalRecovery(keyError, verifiedRecord) } : {}) };
+}
+
+function codexApprovalRecovery(keyError, verifiedRecord) {
+  const reader = keyError
+    ? "The consuming reader cannot load its configured signing trust. Have the operator restore that reader's access to the existing signed trust configuration."
+    : verifiedRecord
+      ? "The consuming reader verified a matching signed record. Recorder availability for fresh consent is unverified."
+      : "The consuming reader can load its signing trust. Verification of a matching signed record is unconfirmed.";
+  return `MERGE-ASK-APPROVAL: This Codex session has no protected approval interaction, no independent authentication of the owner's answer, and no trusted approval recorder. ${reader} Alternate session capability is unverified. Before requesting fresh consent, have the operator verify protected interaction, independent owner authentication, and recording in the proposed session, then confirm that the actual gate reader verifies a signed record in an isolated test. Rerun the affected gates after obtaining fresh consent through that verified route.`;
 }
 
 export const ASK_APPROVAL_RECOVERY = RECOVERY;

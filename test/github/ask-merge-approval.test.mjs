@@ -733,6 +733,74 @@ test("the standing-authorization refusal names the approval question next to the
   assert.match(text, /APPROVED review/);
 });
 
+test("the historical Codex policy draft and post-ready size gate diagnose missing signed approval before another prompt", async () => {
+  const f = fixture();
+  const env = { ...f.env, CLAUDECODE: undefined, GITHUB_ACTIONS: undefined, CODEX_THREAD_ID: "fixture-codex-session" };
+  const typed = `approve merge ${HEAD} patch-id ${PATCH}`;
+  const ready = (body, readerEnv = env) => verifyPolicyChangeApproval({
+    repo: REPO, pr: 7, headSha: HEAD, adrTripwire: { triggers: [{ type: "standing-authorizations-change" }] },
+  }, {
+    env: readerEnv,
+    runChild: async (_cmd, args) => ({
+      code: 0, stderr: "", stdout: JSON.stringify(
+        args.includes(`repos/${REPO}`) ? { owner: { login: "owner" } }
+          : [args.some((arg) => arg.includes("/comments")) && body ? [{ user: { login: "owner", type: "User" }, body }] : []],
+      ),
+    }),
+  });
+  const postReady = (body, readerEnv = env, head = HEAD) => buildPreMergeGateCheck({
+    repo: REPO, pr: 7, currentHeadSha: head,
+    draftGate: { visible: true, verdict: "clean" },
+    preApprovalGateMarker: { visible: true, contractComplete: true, verdict: "clean", headSha: head, sizeOutcome: "escalate", sizeTouchesT1: false },
+    comments: [{ login: "owner", body, type: "User", trusted: true }],
+  }, 0, null, null, { patchId: PATCH, env: readerEnv });
+  const assertRecovery = (message) => {
+    assert.match(message, /no protected approval interaction/);
+    assert.match(message, /no independent authentication/);
+    assert.match(message, /no trusted approval recorder/);
+    assert.match(message, /actual gate reader verifies a signed record in an isolated test/);
+    assert.doesNotMatch(message, /APPROVED review|leave an|ask the operator the approval question again|removes|run the merge under Claude Code/i);
+  };
+  try {
+    const { id } = ask(f.env);
+    const draft = await ready(null);
+    assert.equal(draft.satisfied, false);
+    const draftReason = policyChangeApprovalRefusal({ pr: 7, headSha: HEAD, approval: draft });
+    assertRecovery(draftReason);
+    assert.match(draftReason, /reader can load its signing trust/);
+    const afterReady = postReady(typed);
+    assert.equal(afterReady.ok, false);
+    assertRecovery(afterReady.failures.join(" "));
+    assert.match(afterReady.failures.join(" "), /has no hook marker/);
+
+    const marked = buildApprovalComment({ id, headSha: HEAD, patchId: PATCH });
+    assert.equal((await ready(marked)).satisfied, true);
+    assert.equal(postReady(marked, env, OTHER_HEAD).ok, true, "existing signed same-patch approval still counts");
+    assert.match(filter(env, [comment(id)]).codexRecovery, /verified a matching signed record/);
+    for (const otherEnv of [{ ...env, CLAUDECODE: "1" }, { ...env, GITHUB_ACTIONS: "true" }, { ...env, CODEX_THREAD_ID: undefined }]) {
+      const approval = await ready(typed, otherEnv);
+      assert.equal(approval.satisfied, false);
+      assert.equal(approval.codexRecovery, undefined);
+      assert.match(policyChangeApprovalRefusal({ pr: 7, headSha: HEAD, approval }), /answer the approval question under Claude Code/);
+    }
+    fs.chmodSync(f.dir, 0o750);
+    for (const failure of [
+      policyChangeApprovalRefusal({ pr: 7, headSha: HEAD, approval: await ready(marked) }),
+      postReady(marked).failures.join(" "),
+    ]) {
+      assertRecovery(failure);
+      assert.match(failure, /reader cannot load its configured signing trust/);
+      assert.match(failure, /restore that reader's access to the existing signed trust configuration/);
+    }
+
+    const keyless = { ...NO_APPROVAL_KEY_ENV, CODEX_THREAD_ID: env.CODEX_THREAD_ID };
+    assert.equal((await ready(typed, keyless)).satisfied, true);
+    assert.equal(postReady(typed, keyless, OTHER_HEAD).ok, true, "keyless same-patch approval still counts");
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 // Cluster 7: the docs state the exact question template the parser accepts
 test("the contracts cite MERGE-ASK-APPROVAL and the question template buildApprovalQuestion produces", () => {
   const template = buildApprovalQuestion({ repo: "<owner/name>", pr: "<n>", headSha: "<40-hex>", patchId: "<40-hex>" });
