@@ -4,7 +4,9 @@
 // Done) and moves ONLY the items whose derived column differs from their current
 // Status. A card in In Progress whose linked open PR has no live, non-stale claim
 // in the runner-coordination store moves to Next Up; reconcile never moves a card
-// into In Progress. Other cards are left untouched. A per-item fact gap is
+// into In Progress. An open card with no Status moves to the park column
+// (queue.nonSuccessStatus, default Backlog); a closed or merged card with no
+// Status moves to Done. Other cards are left untouched. A per-item fact gap is
 // reported as { number, ok: false, error }. Idempotent: a second run over a
 // converged board performs no moves.
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
@@ -17,8 +19,10 @@ import { main as moveQueueItem } from "./move-queue-item.mjs";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mjs";
-import { planReconcile, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
-import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
+import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
+import { classifyQueueExitCode, validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus } from "@dev-loops/core/projects/projects-access";
+import { resolveProjectSelector, parseItemRef } from "./_resolve-project.mjs";
+import { runChild as _runChild } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <number|id|board-uri>]
        (dev-loops project reconcile … is a back-compat alias)
@@ -29,7 +33,10 @@ ONLY the items whose derived column differs from their current Status. A card in
 In Progress moves to Next Up when its linked open PR (the item itself for a PR
 item, the linked open PR for an issue item) has no live, non-stale claim in the
 runner-coordination store. Reconcile never moves a card into In Progress. Cards
-with no linked open PR and cards outside In Progress stay where they are.
+with no linked open PR and cards outside In Progress stay where they are, except
+a card with no Status: an open card moves to the park column (queue.nonSuccessStatus,
+default Backlog) and a closed or merged card moves to Done. Reconcile re-reads that
+card's Status right before the move and skips it when a Status is now set.
 Idempotent: a second run over a converged board performs no moves. Best-effort:
 a per-item failure or fact gap (no item state, an issue missing from the linked-PR
 result, an unreadable claim record) is reported in reconciled with ok: false and
@@ -117,11 +124,18 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
   const eligible = items.filter((item) => {
     const number = item.prNumber != null ? item.prNumber : item.issueNumber;
     if (number == null || item.itemId == null) return false;
-    // Done is terminal for reconcile; planReconcile treats a missing fact as
-    // unchanged. At loop startup (doneColumn set) Done items are skipped. An
+    // Done is terminal for reconcile; planReconcile leaves a card that has a
+    // Status unchanged on a missing fact, and a card with no Status still moves to
+    // the park column. At loop startup (doneColumn set) Done items are skipped. An
     // explicit `dev-loops queue reconcile` run passes no doneColumn, so Done
     // items ARE gathered, but nothing moves out of Done.
     if (doneColumn != null && item.status === doneColumn) return false;
+    // A no-Status card parks only when its url names this repo: the move path
+    // refuses any other card, so it would report a permanent re-read error.
+    if (item.status == null) {
+      const itemRepo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//iu.exec(item.url ?? "")?.[1];
+      if (!itemRepo || itemRepo.toLowerCase() !== String(repo).toLowerCase()) return false;
+    }
     return true;
   });
 
@@ -164,7 +178,16 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
   })));
 }
 
-async function main(args, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, skipTerminalColumn = false } = {}) {
+// Current Status of one card by node id, never from the lagging board listing.
+async function defaultReadStatus(args, itemId, { env, runChild }) {
+  const child = runChild ?? _runChild;
+  const repo = validateProjectsRepo(args.repo);
+  const project = await resolveBoardProject({ owner: repo.split("/")[0], selector: resolveProjectSelector(args), env, runChild: child });
+  const match = await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef: parseItemRef(itemId), env, runChild: child });
+  return extractStatus(match);
+}
+
+async function main(args, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false } = {}) {
   // Resolve the board from .devloops when --project is absent. Idempotent (only
   // mutates when args.project === undefined), so callers that reach main()
   // directly (e.g. the loop-startup self-heal) still resolve the board.
@@ -190,7 +213,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
     { env, runChild, doneColumn, inProgressColumn: skipTerminalColumn ? null : columnNames[LOGICAL_COLUMN.IN_PROGRESS], cwd },
   );
 
-  const { moves, unchanged: plannedUnchanged, gaps } = planReconcile(items, factsByItemId, columnNames);
+  const { moves, unchanged: plannedUnchanged, gaps } = planReconcile(items, factsByItemId, columnNames, nonSuccessBoardColumn(cwd));
 
   const move = moveItem ?? ((a, o) => moveQueueItem(a, o));
   const reconciled = gaps.map((g) => ({ ...g, ok: false }));
@@ -211,14 +234,28 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
       }
       if (live) { unchanged += 1; continue; }
     }
+    // The board listing lags: re-read a no-Status card by node id right before its
+    // move and leave it when a Status is now set (a claim or promotion just ran).
+    // A failed re-read is a fact gap, not a failed move.
+    if (m.from == null) {
+      let current;
+      try {
+        current = await (readStatus ?? defaultReadStatus)(args, m.itemId, { env, runChild });
+      } catch (err) {
+        reconciled.push({ number: m.number, ok: false, error: `status re-read failed: ${err?.message ?? err}` });
+        continue;
+      }
+      if (current != null) { unchanged += 1; continue; }
+    }
     try {
       // Move by the stable item node id (move-queue-item accepts a node id per
       // its `--item <number|node-id>` contract) so a multi-repo number collision
       // can never target the wrong item.
-      await move(
+      const result = await move(
         { repo: args.repo, project: args.project, projectTitle: args.projectTitle, item: m.itemId, toColumn: m.to },
-        { env, runChild, cwd },
+        { env, runChild, cwd, expectedColumn: m.from == null ? null : undefined },
       );
+      if (result?.item?.unchanged) { unchanged += 1; continue; }
       reconciled.push({ number: m.number, from: m.from, to: m.to, ok: true });
       moved += 1;
     } catch (err) {
