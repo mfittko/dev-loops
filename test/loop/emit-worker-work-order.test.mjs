@@ -139,6 +139,8 @@ test("Claude Edit refuses a prose-only developer, another agent's pull and anoth
     assert.equal(claudeHook("bash", checkout, { command: contextLine }, "agent-a"), "allow");
     assert.equal((await runNode(puller, [executionIdentity], { cwd: checkout })).code, 0);
     assert.equal(edit("agent-a"), "allow");
+    assert.equal(claudeHook("bash", checkout, { command: templateLine }, "foreign", "otherplugin:developer"), "allow");
+    assert.equal(edit("agent-a"), "allow", "a third-party role cannot replace the bound agent's marker");
     assert.equal(edit("agent-b"), "deny");
     assert.equal(edit("agent-a", root), "deny");
     const replacement = await runNode(emitter, args, { cwd: checkout });

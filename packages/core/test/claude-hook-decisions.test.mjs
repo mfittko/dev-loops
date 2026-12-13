@@ -26,6 +26,10 @@ test("implementation workers need their own pull pointer and a grant for the tar
     assert.equal(decideWorkerWriteGuard({ ...params, symlinked: true, grants: [{ branch: "topic" }] }).decision, "deny");
     assert.equal(decideWorkerWriteGuard({ ...params, targetPath: "/repo/tmp/worker-work-orders/x", grants: [{ branch: "main" }] }).decision, "deny");
     assert.equal(decideWorkerWriteGuard({ ...params, targetPath: "/outside/report" }).decision, "allow");
+    const external = `otherplugin:${agentType}`;
+    assert.equal(decideAgentDispatch({ ...dispatch, targetAgentType: external, prompt: "External role procedure" }).decision, "allow");
+    assert.equal(decideWorkerWriteGuard({ ...params, agentType: external }).decision, "allow");
+    assert.equal(decideWorkerWriteGuard({ ...params, agentType: `dev-loops:${agentType}` }).decision, "deny");
   }
 });
 
@@ -1723,7 +1727,7 @@ test("decideBashGate lets the judge run only the sanctioned work-order pull, fai
   }
   assert.equal(decideBashGate({ command: "bun test", agentType: "review" }).decision, "allow");
   assert.equal(decideBashGate({ command: "dev-loops-run scripts/github/pull-work-order.mjs r1-abcdef12-u0 > /dev/null", agentType: "review" }).decision, "allow");
-  assert.equal(decideBashGate({ command: "dev-loops-run scripts/github/pull-work-order.mjs f1-abcdef12; echo x", agentType: "developer" }).decision, "allow");
+  assert.equal(decideBashGate({ command: "dev-loops-run scripts/github/pull-work-order.mjs f1-abcdef12; echo x", agentType: "general-purpose" }).decision, "allow");
 });
 
 test("decideBashGate lets the judge run read-only search commands and refuses writers (issue 3092)", () => {

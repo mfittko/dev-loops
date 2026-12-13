@@ -54,16 +54,17 @@ emitter call, no round id. Immediately before the Phase 2 fan-out the gate coord
 as its direct child and never routes the round through a further nested driver.
 
 Dispatch guidance. A reviewer or judge dispatch is exactly the emitted `dispatchPrompt`. Its pulled
-work order carries the spec pointer, and its agent definition cites the rules it needs. A worker dispatch (developer, docs, quality) names the
-linked issue and states "The issue body is the spec; read it." A fixer dispatch is exactly the `dispatchPayload` that `scripts/loop/emit-fixer-work-order.mjs` prints (its pull line), never a prose brief. On the lightweight `pr_body` path
-the PR body is the spec, and the dispatch names the PR instead. The dispatch never restates issue-specific spec.
+work order carries the spec pointer, and its agent definition cites the rules it needs. The developer, docs and quality worker dispatch uses
+`scripts/loop/emit-worker-work-order.mjs` to resolve the issue, the PR body on the `pr_body` path or the plan file. Dispatch its exact `dispatchPayload`
+and accept the hand-back only after `scripts/loop/verify-worker-handback.mjs` verifies both of its pull receipts.
+Relay the fixer's `dispatchPayload` unchanged from `scripts/loop/emit-fixer-work-order.mjs`. Its pull line carries the execution identity. The dispatch never restates issue-specific spec.
 It cites rules by rule ID, never by copied text, and it cites each rule only to the roles that
 need it:
 
 - agents that dispatch children, such as the gate coordinator: `GATE-EXEC-HARNESS-JOIN`;
-- editing workers (developer, docs): `WORKTREE-NONINTERACTIVE-FILE-OPS` and
+- editing workers (developer, docs, quality): `WORKTREE-NONINTERACTIVE-FILE-OPS` and
   `OPS-NO-INLINE-INTERPRETER` (a fixer gets both through its agent definition; a reviewer and judge get only `WORKTREE-NONINTERACTIVE-FILE-OPS` that way);
-- a developer or fixer dispatch (the roles that edit repository files): `OPS-EDITOR-TOOL-WRITES`, through the agent definition;
+- editing workers and fixers: `OPS-EDITOR-TOOL-WRITES`, through the role template;
 - script runners (any role that runs repo scripts; a reviewer, judge or fixer gets it through its agent definition):
   `WORKTREE-SCRIPT-LAUNCHER-CWD`.
 

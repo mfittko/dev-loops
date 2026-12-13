@@ -260,7 +260,7 @@ export function decideBashGate({
   if (typeof command !== "string") {
     return ALLOW;
   }
-  if (WORKER_CONTEXT_ROLES.includes(normalizeAgentType(agentType)) && command.includes("pull-work-order.mjs")
+  if (workerContextRole(agentType) && command.includes("pull-work-order.mjs")
       && WORKER_PULL_ARGUMENT_RE.test(command)
       && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command)) {
     return {
@@ -675,8 +675,12 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
 /** The editing fixer agent: its repo mutations need a current pulled work order (ADR 0106, 0107). */
 export const FIXER_AGENT_TYPE = "fixer";
 export const WORKER_CONTEXT_ROLES = Object.freeze(["developer", "docs", "quality"]);
-const WORKER_PULL_PREFIXES = Object.entries(IDENTITY_ROLES).filter(([, role]) => WORKER_CONTEXT_ROLES.includes(role)).map(([prefix]) => prefix).join("");
-const WORKER_PULL_ARGUMENT_RE = new RegExp(`\\b[${WORKER_PULL_PREFIXES}]\\d+-[0-9a-f]{8}\\b|--role\\s+(?:${WORKER_CONTEXT_ROLES.join("|")})\\b`);
+/** A dev-loops implementation worker by bare name or the plugin's own namespace. */
+export function workerContextRole(agentType) {
+  const role = normalizeAgentType(agentType);
+  return isWorkerAgentType(agentType) && WORKER_CONTEXT_ROLES.includes(role) ? role : null;
+}
+const WORKER_PULL_ARGUMENT_RE = new RegExp(`\\b${IDENTITY_PATTERN}\\b|--role\\s+(?:${Object.values(IDENTITY_ROLES).join("|")})\\b`);
 
 const isInsidePath = (p, root) => p === root || p.startsWith(`${root}/`);
 /** True when checkout-relative `rel` is under one of a grant's `allowedPaths` (segment prefix). */
@@ -684,7 +688,7 @@ const inAllowedPaths = (rel, allowedPaths) => Array.isArray(allowedPaths) && all
 
 /** A worker's pulled context grants its branch; fixer path and output grants are handled separately. */
 export function decideWorkerWriteGuard({ agentType, targetPath, symlinked = false, checkouts = [], grants = [] }) {
-  if (!WORKER_CONTEXT_ROLES.includes(normalizeAgentType(agentType))) return ALLOW;
+  if (!workerContextRole(agentType)) return ALLOW;
   const deny = (why) => ({
     decision: "deny",
     reason: `WORKER_NO_GRANT: ${why}. Run the exact dispatched context pull, then its first required read, the bound role-template pull. Both must be pulled by this agent for the target branch.`,
@@ -852,9 +856,10 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
         dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
     };
   }
-  const pointerRole = caller !== GATE_COORDINATOR_AGENT_TYPE && WORKER_CONTEXT_ROLES.includes(target) ? target
-    : !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator"
-      : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null;
+  const workerRole = caller === GATE_COORDINATOR_AGENT_TYPE ? null : workerContextRole(targetAgentType);
+  const pointerRole = workerRole ?? (
+    !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator"
+      : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null);
   if (pointerRole && !isDispatchPointer(prompt, pointerRole)) {
     const emitter = pointerRole === "coordinator"
       ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
