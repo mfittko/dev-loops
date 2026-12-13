@@ -11,15 +11,14 @@
  *
  * Trigger classes (any one trips the check):
  *  1. gate-config: the shared gate defaults
- *     `packages/core/src/config/extension-defaults.yaml`.
+ *     `packages/core/src/config/extension-defaults.yaml` except angle prose and comments.
  *  2. rule-modality reversal: the same `<!-- rule: ID -->` marker whose
  *     RFC-2119 modality family (MUST/SHALL vs SHOULD vs MAY) changed between
  *     the base and head content of a changed `skills/docs/*.md` file. A
  *     changed rule-bearing file whose base+head content cannot BOTH be read
  *     fails closed (unresolvable-rule-scan) rather than silently passing.
- *  3. devloops-proportionality: a changed repo-root devloops config source
- *     (`.devloops` or its `.yaml`/`.yml`/`.json` variant — the same family
- *     loadDevLoopConfig itself probes, see DEVLOOPS_CONFIG_PATHS) whose
+ *  3. devloops-proportionality: a changed devloops config source
+ *     (the `.devloops` family or `.pi/dev-loop/defaults.*`) whose
  *     GATE-EXEC-PROPORTIONALITY fields (`localImplementation.lightMode.`
  *     `maxFiles`/`maxLines`/`riskPaths`, `gates.fanout.sizeTiers`,
  *     `gates.size.tiers.t3`, `gates.draft.tiers`, `gates.preApproval.tiers`)
@@ -50,7 +49,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
@@ -63,9 +62,10 @@ const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-b
 Fail-closed ADR tripwire for decision-shaped PRs (issue #1867): a diff
 touching one of four decision-shaped surfaces must also add or update a
 docs/decisions/NNNN-*.md record. The surfaces are
-the shared gate config extension-defaults.yaml, a rule-modality
+extension-defaults.yaml (except angle prompt, developer-checklist and comments;
+invalid YAML trips the check), a rule-modality
 (MUST/SHOULD/MAY) reversal on an existing <!-- rule: ID -->, a changed
-devloops config source (.devloops or its .yaml/.yml/.json variant) whose
+devloops config source (.devloops family or .pi/dev-loop/defaults.{yaml,yml,json}) whose
 GATE-EXEC-PROPORTIONALITY field differs (localImplementation.lightMode.maxFiles/
 maxLines/riskPaths, gates.fanout.sizeTiers), and a changed
 standingAuthorizations block. Instead of the record, the PR body may carry the
@@ -120,7 +120,11 @@ export const GATE_CONFIG_PATH = "packages/core/src/config/extension-defaults.yam
 // the bare name would let a repo bypass the ADR requirement by simply
 // authoring `.devloops.yaml` instead.
 export const DEVLOOPS_CONFIG_PATHS = Object.freeze([".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json"]);
-const DEVLOOPS_CONFIG_PATHS_SET = new Set(DEVLOOPS_CONFIG_PATHS);
+const touchesFamily = (f) => DEVLOOPS_CONFIG_PATHS.includes(f.path) || DEVLOOPS_CONFIG_PATHS.includes(f.origPath);
+const piDefaultsPaths = [".pi/dev-loop/defaults.yaml", ".pi/dev-loop/defaults.yml", ".pi/dev-loop/defaults.json"];
+const touchesPiDefaults = (file) => piDefaultsPaths.includes(file.origPath) || piDefaultsPaths.includes(file.path);
+const PROPORTIONALITY_PATHS = new Set([...DEVLOOPS_CONFIG_PATHS, ...piDefaultsPaths]);
+export const isConfigSource = (name) => name === GATE_CONFIG_PATH || PROPORTIONALITY_PATHS.has(name);
 // Back-compat alias for the single canonical (bare) filename — still the
 // path recorded on a matched trigger/scan entry.
 export const DEVLOOPS_CONFIG_PATH = DEVLOOPS_CONFIG_PATHS[0];
@@ -271,6 +275,23 @@ export function unquoteGitPath(p) {
 // Pure computation
 // ---------------------------------------------------------------------------
 
+function gateDecisions(raw) {
+  const config = parseYaml(raw);
+  if (!config?.gates || typeof config.gates !== "object" || Array.isArray(config.gates)) return config;
+  // Copy the path so YAML aliases outside gates retain every key.
+  const gates = { ...config.gates };
+  for (const [key, gate] of Object.entries(gates)) {
+    if (!Array.isArray(gate?.angles)) continue;
+    const angles = gate.angles.map((angle) => {
+      if (!angle || typeof angle !== "object" || Array.isArray(angle)) return angle;
+      const { prompt, "developer-checklist": checklist, ...decision } = angle;
+      return decision;
+    });
+    gates[key] = { ...gate, angles };
+  }
+  return { ...config, gates };
+}
+
 /**
  * Compute the ADR-tripwire outcome for one diff. Pure — no git, no fs — so
  * fixtures can drive every branch directly.
@@ -292,18 +313,39 @@ export function computeAdrTripwire({
 
   for (const file of files) {
     if (file.path === GATE_CONFIG_PATH || file.origPath === GATE_CONFIG_PATH) {
-      triggers.push({ type: "gate-config", path: file.origPath === GATE_CONFIG_PATH ? file.origPath : file.path });
+      const base = baseContents[GATE_CONFIG_PATH];
+      const head = headContents[GATE_CONFIG_PATH];
+      try {
+        if (base != null && head != null && isDeepStrictEqual(gateDecisions(base), gateDecisions(head))) continue;
+      } catch { /* Invalid YAML needs the same decision record as a decision change. */ }
+      triggers.push({ type: "gate-config", path: GATE_CONFIG_PATH });
     }
   }
 
-  // devloops-proportionality scan: a changed repo-root .devloops whose
+  // devloops-proportionality scan: a changed config source whose
   // GATE-EXEC-PROPORTIONALITY fields differ between base and head — added,
   // modified, or removed (an absent side reads as "no fields set", `{}`, not
   // a parse failure; only genuinely unparsable YAML fails closed).
-  for (const file of files) {
-    if (!DEVLOOPS_CONFIG_PATHS_SET.has(file.path) && !(file.origPath && DEVLOOPS_CONFIG_PATHS_SET.has(file.origPath))) continue;
-    const baseRaw = (file.origPath && DEVLOOPS_CONFIG_PATHS_SET.has(file.origPath) ? baseContents[file.origPath] : undefined) ?? baseContents[file.path] ?? null;
-    const headRaw = DEVLOOPS_CONFIG_PATHS_SET.has(file.path) ? (headContents[file.path] ?? null) : null;
+  const configChanges = files.flatMap((file) => {
+    const from = PROPORTIONALITY_PATHS.has(file.origPath);
+    const to = PROPORTIONALITY_PATHS.has(file.path);
+    // A move between layers can activate a shadowed cap even for an R100 rename.
+    if (from && to && DEVLOOPS_CONFIG_PATHS.includes(file.origPath) !== DEVLOOPS_CONFIG_PATHS.includes(file.path)) {
+      return [{ path: file.origPath }, { path: file.path }];
+    }
+    return from || to ? [file] : [];
+  });
+  // Even an empty override can change which variant selectConfigSource reads.
+  if (files.some(touchesPiDefaults)) {
+    const origPath = piDefaultsPaths.find((name) => baseContents[name] != null);
+    const path = piDefaultsPaths.find((name) => headContents[name] != null);
+    if (origPath && path && origPath !== path && !files.some((f) => f.origPath === origPath && f.path === path)) {
+      configChanges.push({ origPath, path });
+    }
+  }
+  for (const file of configChanges) {
+    const baseRaw = (PROPORTIONALITY_PATHS.has(file.origPath) ? baseContents[file.origPath] : undefined) ?? baseContents[file.path] ?? null;
+    const headRaw = PROPORTIONALITY_PATHS.has(file.path) ? (headContents[file.path] ?? null) : null;
     let baseParsed = {};
     let headParsed = {};
     let unresolvable = false;
@@ -327,7 +369,6 @@ export function computeAdrTripwire({
     }
   }
 
-  const touchesFamily = (f) => DEVLOOPS_CONFIG_PATHS_SET.has(f.path) || (f.origPath && DEVLOOPS_CONFIG_PATHS_SET.has(f.origPath));
   const changedFamilyFile = files.find(touchesFamily);
   if (changedFamilyFile) {
     // standingAuthorizations: the reader takes the effective first-existing
@@ -462,7 +503,7 @@ function runGit(args, { repoRoot, env }) {
  * Evaluate the tripwire against a locally-resolvable base...head diff. Never
  * runs `git fetch` — the caller's flow is responsible for the refs being
  * present locally. Reads `git show` content for every changed skills/docs
- * markdown file (rule-modality reversals) and a changed repo-root `.devloops`
+ * markdown file (rule-modality reversals) and a changed config source
  * (proportionality field changes, GATE-EXEC-PROPORTIONALITY) at both refs.
  */
 export async function evaluateAdrTripwire({
@@ -475,7 +516,7 @@ export async function evaluateAdrTripwire({
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
   const gitEnv = gitEnvNoDirOverrides(env);
-  const nameStatusOutput = runGit(["diff", "--name-status", `${base}...${head}`], { repoRoot, env: gitEnv });
+  const nameStatusOutput = runGit(["diff", "--find-renames", "--name-status", `${base}...${head}`], { repoRoot, env: gitEnv });
   const files = parseNameStatus(nameStatusOutput);
   // Read base contents at the merge base so they match the three-dot diff above.
   let baseRef = base;
@@ -484,7 +525,7 @@ export async function evaluateAdrTripwire({
   const headContents = {};
   for (const file of files) {
     const isScannedSurface = isSkillsDocsMarkdown(file.path) || (file.origPath && isSkillsDocsMarkdown(file.origPath))
-      || DEVLOOPS_CONFIG_PATHS_SET.has(file.path) || (file.origPath && DEVLOOPS_CONFIG_PATHS_SET.has(file.origPath));
+      || isConfigSource(file.path) || isConfigSource(file.origPath);
     if (!isScannedSurface) continue;
     if (file.origPath) {
       try { baseContents[file.origPath] = runGit(["show", `${baseRef}:${file.origPath}`], { repoRoot, env: gitEnv }); } catch { /* absent at base */ }
@@ -493,9 +534,10 @@ export async function evaluateAdrTripwire({
     }
     try { headContents[file.path] = runGit(["show", `${head}:${file.path}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
   }
-  if (files.some((f) => DEVLOOPS_CONFIG_PATHS_SET.has(f.path) || (f.origPath && DEVLOOPS_CONFIG_PATHS_SET.has(f.origPath)))) {
-    // The standingAuthorizations effective-file comparison needs the whole family, changed or not.
-    for (const name of DEVLOOPS_CONFIG_PATHS) {
+  // Effective-file comparisons also need unchanged siblings.
+  for (const [matches, paths] of [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [touchesPiDefaults, piDefaultsPaths]]) {
+    if (!files.some(matches)) continue;
+    for (const name of paths) {
       if (baseContents[name] === undefined) {
         try { baseContents[name] = runGit(["show", `${baseRef}:${name}`], { repoRoot, env: gitEnv }); } catch { /* absent at base */ }
       }

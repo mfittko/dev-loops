@@ -66,14 +66,17 @@ test("Codex runtime setup has one owner and reaches generic roles before scoped 
 
 test("Codex MAIN supervises native joins and reports blockers without claiming upstream wake repair", async () => {
   const main = await readRepo("skills/docs/main-agent-contract.md");
-  const codex = main.slice(main.indexOf("## Codex active joins"), main.indexOf("## Codex fixer dispatch"));
+  const codex = main.slice(main.indexOf("## Codex active joins"), main.indexOf("## Unit coordinator boundaries")).replace(/\s+/g, " ");
   for (const required of [
     /MAIN remains active/,
     /bounded `collaboration.wait_agent` joins/,
     /immediately read and consolidate/,
     /five minutes without meaningful progress/,
-    /native structured status and messages/,
-    /bounded sanctioned wait.*unknown progress/,
+    /native structured status and messages before redispatch/,
+    /A bounded sanctioned CI wait with a known deadline is expected progress.*unknown progress/s,
+    /Never redispatch a live worker/,
+    /A completed worker.s result triggers the next authorized step/,
+    /Report a known blocker immediately.*without waiting for the five-minute diagnostic/s,
     /artifact\/head.*last completed step.*exact reason.*preserved work.*owner.*next action/s,
     /Pi-only.*detect-agent-stall.*not.*Codex liveness/s,
     /does not fix.*Codex.*wake/,

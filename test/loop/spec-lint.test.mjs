@@ -612,6 +612,17 @@ test("forecastWlocs returns the wloc of every forecast line under Size forecast,
 const adrBody = (files, ...rows) => `${recoverySpec(...rows)}\n## Simplest design\n\nMinimal.\n\n## Size forecast\n\n- forecast: slice=1 wloc=200 files=${files}\n`;
 const adrRequired = async (decisions, body, cited = "") => (await lintSpec({ body: `${body}${cited}`, repoRoot: await fixtureRepo({ decisions }) })).findings.filter((f) => f.kind === "adr_required_read");
 
+test("adr_required_read: ignore config sources but keep code paths and matrix rules", async () => {
+  const configs = [".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json",
+    ".pi/dev-loop/defaults.yaml", ".pi/dev-loop/defaults.yml", ".pi/dev-loop/defaults.json",
+    "packages/core/src/config/extension-defaults.yaml"];
+  const code = "scripts/loop/check-adr-tripwire.mjs";
+  const decisions = { "0001-config.md": ["Accepted — 2026-01-01", [...configs, code, "KNOWN-RULE-ID"].join(" ")] };
+  assert.deepEqual(await adrRequired(decisions, adrBody(".devloops", ["row", "evidence"])), []);
+  const found = await adrRequired(decisions, adrBody([...configs, code].join(","), ["KNOWN-RULE-ID", "evidence"]));
+  assert.deepEqual(found[0].detail.names, [code, "KNOWN-RULE-ID"]);
+});
+
 test("adr_required_read: a path match, a rule-ID match, one finding for two names and none for a non-matching record", async () => {
   const body = adrBody("src/hit.mjs,src/other.mjs", ["Row `KNOWN-RULE-ID`", "evidence"]);
   const found = await adrRequired({

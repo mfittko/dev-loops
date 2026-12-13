@@ -58,6 +58,63 @@ function ns(entries) {
 // Path matchers
 // ---------------------------------------------------------------------------
 
+test("gate-config ignores only angle prose and comments, and fails closed on invalid YAML", () => {
+  const base = `workflow: {labelAllowlist: [bug]}
+gates:
+  size: {deletionDiscount: 0.5}
+  draft:
+    angles:
+      - {name: coverage, prompt: check, developer-checklist: [C1]}`;
+  const check = (head, before = base) => computeAdrTripwire({
+    nameStatusOutput: ns([["M", GATE_CONFIG]]),
+    baseContents: { [GATE_CONFIG]: before },
+    headContents: { [GATE_CONFIG]: head },
+  });
+  for (const head of [base.replace("[C1]", "[C1, C2]"), base.replace(": check", ": inspect"), base + "\n# comment"]) {
+    assert.equal(check(head).ok, true);
+  }
+  const alias = "gates: {draft: &gate {angles: [{prompt: check}]}}\nother: *gate";
+  assert.equal(check(alias.replace("check", "inspect"), alias).ok, false);
+  assert.equal(check("gates: {draft: {angles: [scope]}}", "gates: {draft: {angles: [review]}}").ok, false);
+  for (const result of [check(base.replace("bug", "feature")), check(base + "\n      - name: scope"),
+    check(base.replace("0.5", "0.7")), check(base + "\nprompt: outside"), check("["), check(base, "[")]) {
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.triggers, [{ type: "gate-config", path: GATE_CONFIG }]);
+  }
+});
+
+test("moving a shadowed config between layers removes and adds its proportionality fields", () => {
+  const root = ".devloops.yaml";
+  const pi = ".pi/dev-loop/defaults.yaml";
+  const cap = "localImplementation: {lightMode: {maxFiles: 7}}";
+  for (const [from, to] of [[root, pi], [pi, root]]) {
+    const result = computeAdrTripwire({
+      nameStatusOutput: ns([["R100", from, to]]),
+      baseContents: { ".devloops": "{}", [from]: cap },
+      headContents: { ".devloops": "{}", [to]: cap },
+    });
+    assert.equal(result.outcome, "block");
+    assert.deepEqual(result.triggers, [from, to].map((path) => ({
+      type: "devloops-proportionality", path, fields: ["localImplementation.lightMode.maxFiles"],
+    })));
+  }
+});
+
+test("Pi defaults trigger proportionality across formats but ignore standing authorizations", () => {
+  for (const ext of ["yaml", "yml", "json"]) {
+    const file = `.pi/dev-loop/defaults.${ext}`;
+    const check = (head) => computeAdrTripwire({
+      nameStatusOutput: ns([["M", file]]),
+      baseContents: { [file]: "{}" },
+      headContents: { [file]: JSON.stringify(head) },
+    });
+    const result = check({ localImplementation: { lightMode: { maxFiles: 5 } } });
+    assert.equal(result.ok, false);
+    assert.equal(result.triggers[0].type, "devloops-proportionality");
+    assert.equal(check({ standingAuthorizations: { other: true } }).ok, true);
+  }
+});
+
 test("ADR_PATH_RE matches numbered decision records", () => {
   assert.equal(ADR_PATH_RE.test("docs/decisions/0052-adr-tripwire-fail-closed.md"), true);
   assert.equal(ADR_PATH_RE.test("docs/decisions/0000-template.md"), true);
@@ -592,6 +649,7 @@ test("parseCheckAdrTripwireCliArgs: requires --base, accepts --head/--pr-body-fi
 
 test("runCli: block outcome exits 1 and reports ok:false", async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "adr-cli-block-"));
+  const priorExitCode = process.exitCode;
   try {
     const fixture = path.join(tmp, "repo");
     await mkdir(path.join(fixture, "packages/core/src/config"), { recursive: true });
@@ -602,14 +660,13 @@ test("runCli: block outcome exits 1 and reports ok:false", async () => {
     const stdout = new Writable({ write(c, _e, cb) { chunks.push(c); cb(); } });
     const stderr = new Writable({ write(c, _e, cb) { chunks.push(c); cb(); } });
     await runCli(["--base", "base", "--head", "HEAD"], { stdout, stderr, repoRoot: fixture });
-    const exitCode = process.exitCode;
-    process.exitCode = undefined;
-    assert.equal(exitCode, 1);
+    assert.equal(process.exitCode, 1);
     const payload = JSON.parse(Buffer.concat(chunks).toString());
     assert.equal(payload.ok, false);
     assert.equal(payload.outcome, "block");
     assert.equal(payload.error, "adr_tripwire_block");
   } finally {
+    process.exitCode = priorExitCode ?? 0;
     await rm(tmp, { recursive: true, force: true });
   }
 });
@@ -619,6 +676,60 @@ test("runCli: block outcome exits 1 and reports ok:false", async () => {
 // git-side wrapper actually captures .devloops content at both refs, not
 // just the pure computeAdrTripwire unit tests above.
 // ---------------------------------------------------------------------------
+
+test("evaluateAdrTripwire checks the active Pi cap across sibling selection changes", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "adr-pi-"));
+  const git = (command) => execSync(command, { cwd: repoRoot, timeout: 10000 });
+  const defaults = ".pi/dev-loop/defaults";
+  try {
+    git("git init -q -b main && git config user.email t@t && git config user.name t");
+    await mkdir(path.join(repoRoot, path.dirname(defaults)), { recursive: true });
+    await writeFile(path.join(repoRoot, defaults + ".yaml"), '{"localImplementation":{"lightMode":{"maxFiles":3}}}');
+    await writeFile(path.join(repoRoot, defaults + ".yml"), "localImplementation: {lightMode: {maxFiles: 7}}");
+    git("git add . && git commit -qm base");
+    for (const [from, to, changed] of [["yaml", "json", true], ["json", "yaml", true], ["yaml", "json", false]]) {
+      if (!changed) {
+        git("git config diff.renames false");
+        await writeFile(path.join(repoRoot, defaults + ".yml"), "localImplementation: {lightMode: {maxFiles: 3}}");
+        git("git commit -qam equal");
+      }
+      git(`git mv ${defaults}.${from} ${defaults}.${to} && git commit -qm rename`);
+      const result = await evaluateAdrTripwire({ base: "HEAD^", repoRoot });
+      assert.deepEqual(result.triggers.map((t) => t.fields), changed ? [["localImplementation.lightMode.maxFiles"]] : []);
+    }
+    await writeFile(path.join(repoRoot, defaults + ".yaml"), "{}");
+    git("git add . && git commit -qm shadow");
+    git(`git rm -q ${defaults}.yaml && git commit -qm restore`);
+    for (const head of ["HEAD^", "HEAD"]) {
+      const result = await evaluateAdrTripwire({ base: head + "^", head, repoRoot });
+      assert.deepEqual(result.triggers.map((t) => t.fields), [["localImplementation.lightMode.maxFiles"]], head);
+    }
+    await writeFile(path.join(repoRoot, defaults + ".txt"), BASE_DEVLOOPS);
+    git("git add . && git commit -qm unsupported");
+    assert.deepEqual((await evaluateAdrTripwire({ base: "HEAD^", repoRoot })).triggers, []);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("evaluateAdrTripwire reads both gate prose and Pi caps from git", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "adr-config-"));
+  const defaults = ".pi/dev-loop/defaults.yaml";
+  try {
+    execSync("git init -q -b main && git config user.email t@t && git config user.name t", { cwd: repoRoot });
+    for (const file of [GATE_CONFIG, defaults]) await mkdir(path.dirname(path.join(repoRoot, file)), { recursive: true });
+    await writeFile(path.join(repoRoot, GATE_CONFIG), "gates: {}");
+    await writeFile(path.join(repoRoot, defaults), BASE_DEVLOOPS);
+    execSync("git add . && git commit -qm base && git branch base", { cwd: repoRoot });
+    await writeFile(path.join(repoRoot, GATE_CONFIG), "gates: {} # comment");
+    await writeFile(path.join(repoRoot, defaults), HEAD_DEVLOOPS_LOOSENED);
+    execSync("git add . && git commit -qm head", { cwd: repoRoot });
+    const result = await evaluateAdrTripwire({ base: "base", repoRoot });
+    assert.deepEqual(result.triggers.map((t) => t.type), ["devloops-proportionality"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
 
 test("evaluateAdrTripwire (#1984): a real .devloops cap change blocks without an ADR/waiver", async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "adr-devloops-"));
