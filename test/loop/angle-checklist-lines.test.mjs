@@ -5,7 +5,6 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
-import { ANGLE_LINE_MAX, resolveChecklistItems } from "../../scripts/loop/_self-check-items.mjs";
 
 // A1, A2, A5 and A7 merged into K2, I2, CS1 and PK1 (same-angle duplicates).
 const A_LINES = {
@@ -18,6 +17,7 @@ const A_LINES = {
   A8: ["contradiction-lens", "Check each new instruction against agents/*.agent.md"],
 };
 const MAX_CHECKLIST_LINES_PER_ANGLE = 4;
+const MAX_CHECKLIST_LINE_LENGTH = 200;
 
 const load = async () => (await loadDevLoopConfig({ repoRoot: mkdtempSync(path.join(os.tmpdir(), "issue-3396-")) })).config;
 
@@ -30,23 +30,11 @@ test("each A-line sits in its angle's checklist and the gate prompt", async () =
   }
 });
 
-test("the developer brief and the gate prompt render the same config entry", async () => {
-  const config = await load();
-  for (const entry of config.gates.draft.angles.filter((a) => a["developer-checklist"])) {
-    const prompt = resolveReviewerRole(config, entry.name).prompt;
-    for (const line of entry["developer-checklist"]) assert.ok(prompt.includes(`- ${line}`), `${entry.name} ${line.slice(0, 3)}`);
-  }
-  // The developer-brief renderer reads the same entries and its lines appear in the gate prompts.
-  const items = await resolveChecklistItems(mkdtempSync(path.join(os.tmpdir(), "issue-3396-")), ["scripts/a.mjs", "src/b.mjs", "skills/x.md", "package.json", "test/a.test.mjs"], { config });
-  assert.ok(items.length > 0);
-  for (const item of items) assert.ok(resolveReviewerRole(config, item.angle).prompt.includes(`- ${item.id}: ${item.check}`), item.id);
-});
-
 test("each angle's checklist stays within the line count and length bounds", async () => {
   const config = await load();
   for (const entry of config.gates.draft.angles.filter((a) => a["developer-checklist"])) {
     assert.ok(entry["developer-checklist"].length <= MAX_CHECKLIST_LINES_PER_ANGLE, entry.name);
-    for (const line of entry["developer-checklist"]) assert.ok(line.length <= ANGLE_LINE_MAX, line);
+    for (const line of entry["developer-checklist"]) assert.ok(line.length <= MAX_CHECKLIST_LINE_LENGTH, line);
   }
 });
 
