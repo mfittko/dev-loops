@@ -927,7 +927,7 @@ function applyDraftGateEvidenceGuard(result, { prDraft = false } = {}) {
  */
 export const ADR_TRIPWIRE_REMEDIES = Object.freeze([
   "add a docs/decisions/NNNN-*.md decision record",
-  "add an `adr-tripwire:allow <reason>` line to the PR body",
+  "the operator adds an `adr-tripwire:allow <reason>` line in the GitHub UI",
 ]);
 
 /** Typed `adrTripwire` field from an `evaluateAdrTripwire` result (null = evaluation failed). */
@@ -1177,9 +1177,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // A base-merge carried verdict (ADR 0186) proves the review, not the new head's CI.
   const draftGateCarried = draftGate.currentHeadClean && trimmedOrNull(input.draftGateMarker?.carriedFrom) !== null;
   const draftGateAlreadySatisfied = !prDraft && (draftGate?.cleanEvidenceExists ?? false);
-  // A draft PR goes ready only on clean current-head draft_gate evidence whose recorded spec is still current.
-  const draftGateSpecStale = draftGate.currentHeadClean && input.draftGateSpecStale === true;
-  const draftReady = draftGate.currentHeadClean && !draftGateSpecStale;
+  // A draft PR goes ready only on clean current-head draft_gate evidence.
+  const draftReady = draftGate.currentHeadClean;
 
   const allowedNextActions = [];
   const forbiddenActions = [];
@@ -1593,9 +1592,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       nextAction: draftReady ? PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW : PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
       reason: draftReady
         ? "The PR is still draft, and current-head clean `draft_gate` evidence exists, so `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review` is now legal."
-        : (draftGateSpecStale
-          ? "The PR is still draft, and the clean `draft_gate` verdict records a spec digest that is stale beyond the ADR 0301 tolerance, so a fresh `draft_gate` round runs at this head."
-          : draftGateRequireCi
+        : (draftGateRequireCi
           ? "The PR is still draft, current-head CI is green, and `draft_gate` is now the legal gate boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."
           : "The PR is still draft, and this repo does not require CI before `draft_gate`, so the draft gate is the next legal boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."),
     });

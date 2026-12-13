@@ -225,13 +225,7 @@ test("fetchDraftGateEvidence reads a recorded base-only carry as current-head cl
   const read = (headSha) => fetchDraftGateEvidence({ repo: REPO, pr: 7, headSha }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild, repoRoot: s.dir });
   const carriedRead = await read(cur);
   assert.equal(carriedRead.currentHeadClean, true);
-  assert.equal(carriedRead.preApprovalCurrentHeadClean, true);
   assert.equal(carriedRead.preApprovalGateMarker.carriedFrom, origin);
-
-  // Without a pre_approval_gate carried-heads entry for the current head, that gate is not current-head clean.
-  record.current = renderCarriedHeadsBody(written.filter((e) => e.gate !== "pre_approval_gate"));
-  assert.equal((await read(cur)).preApprovalCurrentHeadClean, false);
-  record.current = renderCarriedHeadsBody(written);
 
   // The gh binary is missing: the REST fallback supplies baseRefName, same as the detector.
   baseRefReply.current = () => { throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); };

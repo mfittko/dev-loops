@@ -328,7 +328,7 @@ flowchart TD
   GD --> F{"findOperatorOwnedLineRefusal"}
   F -- "approve merge line" --> X["Refuse, no override"]
   F -- "approve release vN" --> X
-  F -- "adr-tripwire:allow line" --> X2["Refuse, only waive-adr-tripwire writes it"]
+  F -- "adr-tripwire:allow line" --> X2["Refuse, only the operator writes it in the GitHub UI"]
   F -- "operator disposition marker" --> SA{"--standing-authorization?"}
   SA -- yes --> ID
   SA -- no --> X

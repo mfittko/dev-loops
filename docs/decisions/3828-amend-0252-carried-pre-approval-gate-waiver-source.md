@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md), 2026-12-12 ([issue 3782](https://github.com/mfittko/dev-loops/issues/3782)).
+
 Accepted, 2026-12-05 ([PR 3829](https://github.com/mfittko/dev-loops/pull/3829)).
 
 Amends [ADR 0252](./0252-waiver-reads-the-converged-source-ledger.md) for decision 1, for the carried `pre_approval_gate` source only. Every other decision of that record stays in force, and the record changes only inside its `Status` section.
