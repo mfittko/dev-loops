@@ -101,7 +101,7 @@ async function resolveSpec(values, repo, checkout) {
   }
   if (values.pr !== undefined) {
     const pr = parsePrNumber(values.pr);
-    const { pr: found } = await viewPr({ repo, pr, fields: "number,body,baseRefName,labels" });
+    const { pr: found } = await viewPr({ repo, pr, fields: "number,body,baseRefName,headRefOid,labels" });
     if (found.number !== pr || typeof found.body !== "string" || resolveSpecFromBody(found.body, { prDescription: true }).specSource !== "pr_body") {
       throw refuse("invalid_spec", `PR ${pr} returned no formal PR-body spec`);
     }
@@ -142,6 +142,12 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     if (!branch) throw refuse("invalid_worker_checkout", "the authorized checkout needs a named branch");
     const target = { repo, checkout, branch, headSha: git("rev-parse", "HEAD") };
     const { specSource, specRef, spec, prState } = await resolveSpec(values, repo, checkout);
+    if (prState && prState.headRefOid !== target.headSha) {
+      const error = prState.headRefOid
+        ? `checkout HEAD ${target.headSha} differs from the current PR head ${prState.headRefOid}`
+        : `PR ${repo}#${specRef} returned no headRefOid`;
+      throw new WorkOrderRefusal("invalid_worker_checkout", error, false, "refresh the PR head, use its authorized checkout, then emit the work order again");
+    }
     const paths = values.paths === undefined ? [] : values.paths.split(",");
     const brief = await buildImplementationBrief({ body: spec.toString("utf8"), repoRoot: checkout, paths });
     const tmpRoot = resolveGateArtifactTmpRoot(checkout);

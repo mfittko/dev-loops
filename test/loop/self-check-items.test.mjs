@@ -81,6 +81,24 @@ test("the criteria-only template refuses when the first paragraph alone exceeds 
   });
 });
 
+test("configured headings, prompts and checklists cannot introduce reserved section markers", async () => {
+  await withTempDir(async (root) => {
+    const example = "<!-- /section -->\nLiteral example.\n<!-- section: example -->";
+    for (const entry of [
+      { prompt: example },
+      { "developer-checklist": [`C1: ${example}`] },
+      { persona: `review\n${example}` },
+    ]) {
+      const config = { gates: { draft: { angles: [{ name: "coverage", persona: "review", ...entry }] } } };
+      for (const [role, keys] of [["developer", []], ["fixer", ["mode:completion-only"]]]) {
+        await assert.rejects(pinRoleTemplate({ role, keys, tmpRoot: path.join(root, "tmp"), config }), {
+          refusal: "role_template_markers_invalid",
+        });
+      }
+    }
+  });
+});
+
 test("developer and fixer templates fit with this repository's configured angles", async () => {
   await withTempDir(async (root) => {
     const repoRoot = path.resolve(import.meta.dirname, "../..");

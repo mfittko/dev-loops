@@ -181,18 +181,23 @@ function reviewAngleSections(config) {
 function implementationAngleSections(config, role) {
   // The gate can add threat-model to a head even when neither gate lists it.
   const names = [...new Set([...configuredAngleNames(config), "threat-model"])].sort();
-  const sections = names.map((angle) => {
+  const marker = new RegExp(`${SECTION_OPEN}|${SECTION_CLOSE}`);
+  const sections = [];
+  for (const angle of names) {
     const { persona, prompt } = resolveReviewerRole(config, angle);
     const entry = findAngleEntry(config, angle);
     const heading = `### Angle: ${angle} (persona: ${persona})`;
     const checklist = (entry?.["developer-checklist"] ?? []).map((line) => `- ${line}`).join("\n");
     const criteria = [entry?.prompt?.trim().split(/\r?\n[\t ]*\r?\n/u, 1)[0], checklist].filter(Boolean).join("\n\n");
     const full = prompt?.trim() || [entry?.prompt, checklist].filter(Boolean).join("\n\n") || "Apply the angle's reviewer criteria.";
+    if (marker.test(`${heading}\n${full}\n${criteria}\n`)) {
+      return refuse("role_template_markers_invalid", `configured angle ${JSON.stringify(angle)} uses a reserved role template section marker`, "remove or escape the section marker in the angle configuration, then re-emit the work order or retry the template lookup");
+    }
     const key = encodeURIComponent(angle);
-    return angleSection(`angle:${key}`, heading, full) + angleSection(`criteria:${key}`, heading, criteria || full);
-  });
+    sections.push(angleSection(`angle:${key}`, heading, full), angleSection(`criteria:${key}`, heading, criteria || full));
+  }
   sections.push(angleSection("angle-lookup", "### Full angle prompts", `Run \`dev-loops-run scripts/github/pull-work-order.mjs --role ${role}\` for the full text of the angles shown with criteria only.`));
-  return sections.join("");
+  return { ok: true, text: sections.join("") };
 }
 
 function implementationAngleKeys(role, text, keys, selection) {
@@ -218,7 +223,9 @@ function implementationAngleKeys(role, text, keys, selection) {
 for (const role of ["judge", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
 for (const role of ["fixer", ...WORKER_CONTEXT_ROLES]) registerRoleTemplate(role, ({ config } = {}) => {
   const built = buildSourceTemplate(role);
-  return built.ok ? { ...built, text: built.text + implementationAngleSections(config, role) } : built;
+  if (!built.ok) return built;
+  const angles = implementationAngleSections(config, role);
+  return angles.ok ? { ok: true, text: built.text + angles.text } : angles;
 });
 registerRoleTemplate("review", ({ config } = {}) => {
   const built = buildSourceTemplate("review");

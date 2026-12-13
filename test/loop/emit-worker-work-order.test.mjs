@@ -21,7 +21,7 @@ test("worker emission resolves the referenced spec and pins the same projection 
     await writeFile(path.join(cwd, "plan.md"), spec);
     const gh = await writeGhStub(cwd, [
       { assertArgs: ["issue", "view", "12"], stdout: JSON.stringify({ number: 12, body: spec }) },
-      { assertArgs: ["pr", "view", "34"], stdout: JSON.stringify({ number: 34, body: spec, closingIssuesReferences: [] }) },
+      { assertArgs: ["pr", "view", "34"], stdout: JSON.stringify({ number: 34, body: spec, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [] }) },
     ], { matchMode: "claims" });
     const cases = [
       ["developer", "--issue", "12", "issue"],
@@ -104,12 +104,24 @@ test("PR worker uses the committed diff, base and gate:full label from the PR", 
     await writeFile(path.join(cwd, "network.mjs"), "export const response = await fetch(url);\n");
     runGitFixture(cwd, ["add", "network.mjs"]);
     runGitFixture(cwd, ["commit", "-qm", "add network code"]);
-    const gh = await writeGhStub(cwd, [{
-      assertArgs: ["pr", "view", "34"],
-      stdout: JSON.stringify({ number: 34, body: spec, baseRefName: "integration", labels: [{ name: "gate:full" }] }),
-    }]);
+    const checkoutHead = runGitFixture(cwd, ["rev-parse", "HEAD"]);
+    const pr = { number: 34, body: spec, baseRefName: "integration", labels: [{ name: "gate:full" }] };
+    const gh = await writeGhStub(cwd, [runGitFixture(cwd, ["rev-parse", "integration"]), undefined, checkoutHead].map((headRefOid) => ({
+      assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels"],
+      stdout: JSON.stringify({ ...pr, headRefOid }),
+    })));
     const options = { cwd, env: gh.env };
-    const emitted = await runNode(emitter, ["--role", "developer", "--repo", "o/r", "--harness", "codex", "--pr", "34", "--paths", "ignored.md"], options);
+    const args = ["--role", "developer", "--repo", "o/r", "--harness", "codex", "--pr", "34", "--paths", "ignored.md"];
+    for (const reason of [/current PR head/u, /no headRefOid/u]) {
+      const refused = await runNode(emitter, args, options);
+      assert.equal(refused.code, 1, refused.stderr);
+      const refusal = JSON.parse(refused.stdout);
+      assert.equal(refusal.refusal, "invalid_worker_checkout");
+      assert.match(refusal.error, reason);
+      assert.match(refusal.recovery, /PR head/u);
+      await assert.rejects(readFile(path.join(cwd, "tmp", "work-order-executions")), { code: "ENOENT" });
+    }
+    const emitted = await runNode(emitter, args, options);
     assert.equal(emitted.code, 0, emitted.stderr);
     const { executionIdentity } = JSON.parse(emitted.stdout);
     const plain = await runNode(puller, [executionIdentity], options);
