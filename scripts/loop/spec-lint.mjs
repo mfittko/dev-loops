@@ -25,6 +25,7 @@ import {
 } from "../docs/validate-rule-ownership.mjs";
 import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../docs/validate-decision-records.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { isConfigSource } from "./check-adr-tripwire.mjs";
 import { fetchIssueBody } from "./detect-issue-refinement-artifact.mjs";
 
 const USAGE = `Usage: dev-loops loop spec-lint (--body-file <path> | --issue <number>) [--repo-root <path>]
@@ -49,7 +50,7 @@ a list item that starts with the word "forecast" or contains "wloc=" and does no
 size_forecast_malformed, not disposable; non-list lines are never claimed),
 simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast" section and no "## Simplest design" section),
 state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
-adr_required_read (an accepted record, uncited by the body, whose text names a forecast files= path (matched as a repo-relative literal string) or a registered rule ID cited in a valid AC / DoD matrix row (matched as a registered ID); a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).
+adr_required_read (an accepted record, uncited by the body, whose text names a non-config-source forecast files= path (matched as a repo-relative literal string) or a registered rule ID cited in a valid AC / DoD matrix row (matched as a registered ID); a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).
 ADR citation forms: "ADR NNNN", "ADR-<digits>" and docs/decisions/NNNN-*.md links.
 
 ${JQ_OUTPUT_USAGE}
@@ -238,7 +239,7 @@ function latestAccepted(id, records, seen = new Set()) {
   return amenders.length === 0 ? [id] : amenders.flatMap((amender) => latestAccepted(amender, records, seen));
 }
 
-/** One finding per accepted record that a naming record resolves to; a record names a forecast path or a registered, matrix-cited rule ID as a literal string. The grill reads it and cites or disposes it. */
+/** One finding per accepted record that a naming record resolves to; a record names a forecast path outside the config sources or a registered, matrix-cited rule ID as a literal string. The grill reads it and cites or disposes it. */
 export function lintAdrRequiredReads(body, records, knownRuleIds = new Set()) {
   const forecast = extractSection(stripFencedCode(body), "Size forecast") ?? "";
   const matrix = detectAcDodMatrix(body);
@@ -247,7 +248,7 @@ export function lintAdrRequiredReads(body, records, knownRuleIds = new Set()) {
   const ruleNames = (ruleText.match(RULE_ID_CITATION_RE) ?? []).flatMap((token) => knownRuleIds.has(token) ? [token] : (token.match(RULE_ID_SHAPE_RE) ?? []).filter((id) => knownRuleIds.has(id)));
   const pathNames = forecast.split(/\r?\n/).flatMap((line) => FORECAST_LINE_RE.exec(line)?.[3]?.split(",") ?? []).filter(Boolean);
   const matchers = new Map([
-    ...pathNames.map((name) => [name, (text) => text.includes(name)]),
+    ...pathNames.filter((name) => !isConfigSource(name)).map((name) => [name, (text) => text.includes(name)]),
     ...ruleNames.map((name) => [name, (text) => new RegExp(`(?<![A-Z0-9-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Z0-9-])`).test(text)]),
   ]);
   const names = new Set(matchers.keys());
