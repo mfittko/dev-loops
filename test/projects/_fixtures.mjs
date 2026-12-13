@@ -84,7 +84,10 @@ export function boardRunChild({ board, log = [], failOn = null, repo = "owner/re
   const project = { ...existingProject(), number: 7 };
   const ok = (data) => ({ code: 0, stdout: JSON.stringify({ data }), stderr: "" });
   return async (_command, args) => {
-    const vars = Object.fromEntries(args.flatMap((arg, i) => (args[i - 1] === "--field" && !arg.startsWith("query=") ? [arg.split(/=(.*)/s).slice(0, 2)] : [])));
+    const vars = Object.fromEntries(args.flatMap((arg, i) => {
+      if (!["--field", "--raw-field"].includes(args[i - 1]) || arg.startsWith("query=")) return [];
+      return [arg.split(/=(.*)/s).slice(0, 2)];
+    }));
     const query = args.find((arg) => arg.startsWith("query=")) ?? "";
     const kind = ["addProjectV2ItemById", "updateProjectV2ItemFieldValue", "projectItems(", "items(first:100", "projectsV2(", "fields(first", "{ id }", "issueOrPullRequest"].find((k) => query.includes(k));
     const number = Number(vars.number ?? String(vars.contentId ?? vars.itemId ?? "").replace(/^\D+_/, ""));
