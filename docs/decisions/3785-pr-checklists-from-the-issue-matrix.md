@@ -19,6 +19,7 @@ Source: [issue 3785](https://github.com/mfittko/dev-loops/issues/3785).
 3. A row moves to the outcome prose whole when either cell is an outcome. `isGateOutcomeItem` also matches the two phrases of the former `merge_condition_row` lint, "operator's size approval" and "gate evidence at the final head". `lintMergeConditionRows` and the `merge_condition_row` finding are deleted.
 4. The pre-PR scan compares only the In scope and Non-goals sections with the issue, because a rendered section equals the matrix by construction. It still reports the `issue-body/issue-matrix` hit for an invalid matrix.
 5. The grill puts a condition that gate coordination enforces, such as a designer review record, or a condition evidenced only by a PR comment, on the Merge conditions line and never in a row.
+6. `edit-pr` refuses new Acceptance criteria and Definition of done ticks. `applyTick` authorizes writes made by the `pre_approval_gate` verdict poster and the manual tick command through a runtime-only argument. The verdict poster keeps the write order of [ADR 0230](./0230-poster-ticks-after-refusal-checks.md). Reviewers and judges prescribe the missing work for an unsatisfied checked row, and gate steps leave existing ticks in place.
 
 ## Rejected alternatives
 
@@ -27,6 +28,8 @@ Source: [issue 3785](https://github.com/mfittko/dev-loops/issues/3785).
 - A separate render CLI. It would give the PR body two producers.
 - An explicit outcome marker column. It is new matrix grammar, and the phrase list stays the upgrade path.
 - Keeping the lint. It runs only at grill time, so an operator amendment after the grill escaped it.
+- Documenting the one tick rule without enforcing it. Other body writers could still tick rows.
+- Removing the manual tick command. Lightweight PRs and inline review rounds need it.
 
 ## Consequences
 

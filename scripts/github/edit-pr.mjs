@@ -359,16 +359,17 @@ function buildEditArgs(options, body) {
 // Labels of `[x]` rows in currentBody that nextBody no longer carries as `[x]`:
 // unticked, deleted, reworded or moved between scopes rows, across every checkbox in the body. Counts
 // per label, so one lost occurrence of a duplicated label is reported.
-export function untickedRows(currentBody, nextBody) {
+export function untickedRows(currentBody, nextBody, { acDodOnly = false } = {}) {
   // Fence-aware and scope-keyed (CHECKLIST-SCOPE-ONE-MODEL): the key is the row's AC/DoD/other scope plus its label, from the
   // same checklistLineScopes the tick path uses. A rename inside one scope keeps the row; a heading edit that moves a
   // checked row into or out of a scope loses it. Rows inside fenced code have no scope and do not count.
   const checked = (body) => {
     const scopes = checklistLineScopes(body);
     return body.split(/\r?\n/u).flatMap((line, i) => {
-      const m = scopes[i] === undefined ? null : CHECKBOX_ROW_RE.exec(line);
+      const scope = scopes[i];
+      const m = scope === undefined || (acDodOnly && scope === null) ? null : CHECKBOX_ROW_RE.exec(line);
       const label = m?.[5].trim();
-      return m && m[4] !== " " && label ? [{ key: `${scopes[i]}\u0000${label}`, label }] : [];
+      return m && m[4] !== " " && label ? [{ key: `${scope}\u0000${label}`, label }] : [];
     });
   };
   const remaining = new Map();
@@ -382,7 +383,7 @@ export function untickedRows(currentBody, nextBody) {
 
 export async function editPr(
   options,
-  { env = process.env, ghCommand = "gh", run = runChild, fetchPrContext = defaultFetchPrContext, currentBody } = {},
+  { env = process.env, ghCommand = "gh", run = runChild, fetchPrContext = defaultFetchPrContext, currentBody, allowTick = false } = {},
 ) {
   assertGithubWriteStubbedInTestMode(run, "pr edit/close", { env });
   // ADR-TRIPWIRE-STANDING-WAIVER: a body edit may not add, change or remove an
@@ -425,6 +426,12 @@ export async function editPr(
     // ADR 0293: the spike marker guard applies to every PR body write.
     assertSpikeMarkerUnchanged({ baseline, body: guardBody, subject: `PR #${options.pr}` });
     assertBodyWriteAllowed({ baseline, body: guardBody, subject: `PR #${options.pr}`, viewCommand: "gh pr view", allowUntick: options.allowUntick });
+    if (allowTick !== true) {
+      const ticked = untickedRows(guardBody, baseline, { acDodOnly: true });
+      if (ticked.length > 0) {
+        throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to add ${ticked.length} checked row(s) to Acceptance criteria or Definition of done on PR #${options.pr}: ${ticked.map((label) => JSON.stringify(label)).join("; ")}. Leave the boxes unchecked for the pre_approval verdict poster, or run tick-verified-checkboxes.mjs on a manual tick path.`);
+      }
+    }
     if (!options.allowCrossIssue && detectClosingKeyword(guardBody)) {
       const ctx = await readPrContext();
       if (ctx === null) {

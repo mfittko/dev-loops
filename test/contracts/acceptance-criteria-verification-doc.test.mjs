@@ -12,6 +12,8 @@ test("acceptance owner describes the automatic ledger tick and keeps a parseable
   for (const literal of ["verifiedItems", "upsert-checkpoint-verdict.mjs", "--findings-ledger", "draft_gate"]) {
     assert.ok(step5.includes(`\`${literal}\``), `step 5 missing automatic-tick handoff: ${literal}`);
   }
+  assert.match(step5, /No reviewer finding, judge remedy or gate step asks to untick/);
+  assert.match(step5, /the remedy is to do the missing work/);
   const command = [...doc.matchAll(/`([^`]+)`/g)].map((match) => match[1])
     .find((text) => text.startsWith("node scripts/github/tick-verified-checkboxes.mjs "));
   assert.ok(command, "missing combined verification handoff");

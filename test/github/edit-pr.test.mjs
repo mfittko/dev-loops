@@ -504,6 +504,30 @@ test("editPr (#2898): refuses a body that unticks checked rows, naming them; --a
   assert.equal(parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--body", "x", "--allow-untick"]).allowUntick, true);
 });
 
+test("editPr refuses new AC and DoD ticks and names the authorized recovery", async () => {
+  const live = "## AC\n- [x] Tests pass\n- [ ] Tests pass\n### Definition of done\n- [ ] Docs updated";
+  const { run, calls } = stubGh();
+  await assert.rejects(
+    () => editPr(editOpts({ body: live.replaceAll("[ ]", "[x]"), allowTick: true }), { run, currentBody: live }),
+    /CHECKLIST-SCOPE-ONE-MODEL.*2 checked row.*"Tests pass".*"Docs updated".*pre_approval verdict poster.*tick-verified-checkboxes\.mjs/s,
+  );
+  assert.equal(calls.length, 0);
+  assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--body", "x", "--allow-tick"]), /--allow-tick/);
+});
+
+test("editPr allows new ticks outside AC and DoD and matches checked labels within each scope", async () => {
+  const live = "## AC\n- [x] Tests pass\n- [ ] Docs updated\n```md\n- [ ] Example\n```\n## Notes\n- [x] Docs updated\n- [ ] Publish";
+  const { run, calls } = stubGh();
+  await assert.rejects(
+    () => editPr(editOpts({ body: live.replace("- [ ] Docs updated", "- [x] Docs updated") }), { run, currentBody: live }),
+    /refusing to add 1 checked row.*"Docs updated"/s,
+  );
+  assert.equal(calls.length, 0);
+  const next = live.replace("## AC", "## Acceptance criteria").replace("[ ] Publish", "[x] Publish").replace("[ ] Example", "[x] Example");
+  await editPr(editOpts({ body: next }), { run, currentBody: live });
+  assert.equal(calls.length, 1);
+});
+
 const SYNC_ISSUE = [
   "## AC / DoD matrix", "",
   "| Slice | Acceptance criterion | Completion evidence |",
