@@ -58,6 +58,46 @@ function ns(entries) {
 // Path matchers
 // ---------------------------------------------------------------------------
 
+test("gate-config ignores only angle prose and comments, and fails closed on invalid YAML", () => {
+  const base = `workflow: {labelAllowlist: [bug]}
+gates:
+  size: {deletionDiscount: 0.5}
+  draft:
+    angles:
+      - {name: coverage, prompt: check, developer-checklist: [C1]}`;
+  const check = (head, before = base) => computeAdrTripwire({
+    nameStatusOutput: ns([["M", GATE_CONFIG]]),
+    baseContents: { [GATE_CONFIG]: before },
+    headContents: { [GATE_CONFIG]: head },
+  });
+  for (const head of [base.replace("[C1]", "[C1, C2]"), base.replace(": check", ": inspect"), base + "\n# comment"]) {
+    assert.equal(check(head).ok, true);
+  }
+  const alias = "gates: {draft: &gate {angles: [{prompt: check}]}}\nother: *gate";
+  assert.equal(check(alias.replace("check", "inspect"), alias).ok, false);
+  assert.equal(check("gates: {draft: {angles: [scope]}}", "gates: {draft: {angles: [review]}}").ok, false);
+  for (const result of [check(base.replace("bug", "feature")), check(base + "\n      - name: scope"),
+    check(base.replace("0.5", "0.7")), check(base + "\nprompt: outside"), check("["), check(base, "[")]) {
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.triggers, [{ type: "gate-config", path: GATE_CONFIG }]);
+  }
+});
+
+test("Pi defaults trigger proportionality across formats but ignore standing authorizations", () => {
+  for (const ext of ["yaml", "yml", "json"]) {
+    const file = `.pi/dev-loop/defaults.${ext}`;
+    const check = (head) => computeAdrTripwire({
+      nameStatusOutput: ns([["M", file]]),
+      baseContents: { [file]: "{}" },
+      headContents: { [file]: JSON.stringify(head) },
+    });
+    const result = check({ localImplementation: { lightMode: { maxFiles: 5 } } });
+    assert.equal(result.ok, false);
+    assert.equal(result.triggers[0].type, "devloops-proportionality");
+    assert.equal(check({ standingAuthorizations: { other: true } }).ok, true);
+  }
+});
+
 test("ADR_PATH_RE matches numbered decision records", () => {
   assert.equal(ADR_PATH_RE.test("docs/decisions/0052-adr-tripwire-fail-closed.md"), true);
   assert.equal(ADR_PATH_RE.test("docs/decisions/0000-template.md"), true);
@@ -619,6 +659,25 @@ test("runCli: block outcome exits 1 and reports ok:false", async () => {
 // git-side wrapper actually captures .devloops content at both refs, not
 // just the pure computeAdrTripwire unit tests above.
 // ---------------------------------------------------------------------------
+
+test("evaluateAdrTripwire reads both gate prose and Pi caps from git", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "adr-config-"));
+  const defaults = ".pi/dev-loop/defaults.yaml";
+  try {
+    execSync("git init -q -b main && git config user.email t@t && git config user.name t", { cwd: repoRoot });
+    for (const file of [GATE_CONFIG, defaults]) await mkdir(path.dirname(path.join(repoRoot, file)), { recursive: true });
+    await writeFile(path.join(repoRoot, GATE_CONFIG), "gates: {}");
+    await writeFile(path.join(repoRoot, defaults), BASE_DEVLOOPS);
+    execSync("git add . && git commit -qm base && git branch base", { cwd: repoRoot });
+    await writeFile(path.join(repoRoot, GATE_CONFIG), "gates: {} # comment");
+    await writeFile(path.join(repoRoot, defaults), HEAD_DEVLOOPS_LOOSENED);
+    execSync("git add . && git commit -qm head", { cwd: repoRoot });
+    const result = await evaluateAdrTripwire({ base: "base", repoRoot });
+    assert.deepEqual(result.triggers.map((t) => t.type), ["devloops-proportionality"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
 
 test("evaluateAdrTripwire (#1984): a real .devloops cap change blocks without an ADR/waiver", async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "adr-devloops-"));
