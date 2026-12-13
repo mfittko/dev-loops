@@ -4,6 +4,7 @@
  * the round_cap_reached brakes and the low_floor refusal. Every fact comes through the injected `io` readers; the module reads no git, GitHub or file.
  */
 import { BLOCKED_BY_OPERATOR_STEPS, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
+import { decideCapRound } from "@dev-loops/core/loop/review-round-cap";
 import { WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
 import { closureFromHeadOf } from "../github/write-gate-context.mjs";
 import { Refusal } from "./_fixer-admission.mjs";
@@ -41,7 +42,7 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
     if (blockedBy?.length > 0 && !blockedBy.includes("findings")) {
       throw new WorkOrderRefusal("blocked_without_findings", `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Operator step: ${blockedBy.map((cause) => BLOCKED_BY_OPERATOR_STEPS[cause]).join("; ")}`);
     }
-    // The act list of a round past the cap (the scoped final round's findings) reaches the fixer only when an operator focus decision names each item by fingerprint.
+    // The act list of a round past the cap reaches the fixer; an item of the security floor, or any item of a round past the ceiling, needs an operator focus decision by fingerprint.
     const preCap = io.maxReviewRounds();
     // The PR base (a gh read) is read only when the raw count reaches the cap, where base-only merges can lower it.
     let preRounds = preCap > 0 ? await io.countCapRounds({ head: guardHead }) : 0;
@@ -61,9 +62,14 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
       // The scoped ledger's findings that are no act item (a judge-rejected high) have no focus decision to clear them: the poster composes blocked from them.
       const blockers = pastCapBlockers(ledgerFindings.filter((f) => f.judgeDisposition !== "act"), { round: preCap, cap: preCap });
       if (blockers.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the ${gate} scoped ledger past the cap (cap ${preCap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
+      // Rounds cap+1 and cap+2 reach the fixer with no focus file, except an act item of the security floor; the act list of a round past cap+2 needs a decision for each item.
       const decided = new Set((operatorFocusRaw?.items ?? []).filter((item) => item.decision !== undefined).map((item) => item.fingerprint));
-      const undecided = guardParsed.filter((f) => !decided.has(f.fingerprint)).map((f) => `${f.fingerprint} ${JSON.stringify(f.summary)}`);
-      if (undecided.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-CAP-BRAKES): act list ${guardFile} belongs to a ${gate} round past the cap (${preCap}); every act item goes to the operator. Pass --operator-focus-file with an item holding a decision for each fingerprint: ${undecided.join("; ")}`);
+      // The act list keeps one finding per cluster, so a security high behind a non-security representative is read from the ledger's act members of the same cluster.
+      const isFloorItem = (f) => pastCapBlockers([f], { round: preRounds, cap: preCap }).length > 0;
+      const needsDecision = (f) => decideCapRound({ round: preRounds, cap: preCap }).reason === "round_cap_reached" || isFloorItem(f)
+        || (Number.isInteger(f.clusterId) && ledgerFindings.some((l) => l.clusterId === f.clusterId && l.judgeDisposition === "act" && isFloorItem(l)));
+      const undecided = guardParsed.filter((f) => needsDecision(f) && !decided.has(f.fingerprint)).map((f) => `${f.fingerprint} ${JSON.stringify(f.summary)}`);
+      if (undecided.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-CAP-BRAKES): act list ${guardFile} belongs to a ${gate} round past the cap (${preCap}) whose items go to the operator (a security high, or any item past round ${preCap + 2}). Pass --operator-focus-file with an item holding a decision for each fingerprint: ${undecided.join("; ")}`);
     }
   }
   if (guardFile && (gate === "draft_gate" || lowNitOnly)) {
@@ -101,7 +107,7 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
         }
       } catch { /* an unreadable cap-round head or base fails closed: the cap refusal above stands */ }
     }
-    // At the cap round the current-head round can still compose blocked (a high act item without a judgeFix, a closed finding naming a human decision): no fixer order follows a blocked verdict. An unreadable ledger fails closed.
+    // At the cap round the current-head round can still compose blocked (a failOpen or high closed finding naming a human decision): no fixer order follows a blocked verdict. An unreadable ledger fails closed.
     if (cap > 0 && round === cap) {
       // A head with no ledger of its own reads the origin head's ledger (the act list's round) when the carry seam accepts that head.
       let ledgerFile = io.ledgerPath(capRoundHead);

@@ -6,6 +6,8 @@ Accepted, 2026-11-05 ([issue 3105](https://github.com/mfittko/dev-loops/issues/3
 
 Amends the medium `defer` and medium `reject` cap-round blocker clauses of [ADR 0191](./0191-past-cap-judge-disposition-of-a-medium-is-final.md), [ADR 0208](./0208-draft-cap-round-fixed-goes-ready.md), [ADR 0224](./0224-cap-round-proof-for-adr-waiver-and-docs-tests-chain-extension.md) and the draft-gate low deferral of [ADR 0188](./0188-low-nit-never-block.md) (as amended by [ADR 0196](./0196-pre-approval-gate-low-nit-never-block.md)). Every other decision of those records stays in force, and the records stay unedited.
 
+Amended by [ADR 3793](./3793-one-round-ceiling-replaces-the-cap-clear-machinery.md): the "high without `judgeFix`" blocker lapses, and past the cap round only a `high` from a security angle blocks.
+
 ## Context
 
 `pastCapBlockers` composes a `blocked` verdict for almost any act item past the cap: a resurfaced medium, a low, an act item without a `judgeFix`, a medium `defer` without a follow-up issue. The PR then waits for a human on findings the fixer and the pre-push delta review can settle. The cap is meant as a backstop for non-convergence, not as a stop on every residual finding.

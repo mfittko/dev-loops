@@ -40,25 +40,36 @@ describe("draft_gate round cap", () => {
       assert.deepEqual(pastCapBlockers([act("medium", { failOpen: true }), act("low", { ...fix, failOpen: true })], at(4)), []);
     });
 
-    test("a high act item without judgeFix blocks; at the cap round a high with judgeFix goes to the fixer, after it a high blocks", () => {
-      assert.deepEqual(reasons([act("high")]), ["round_cap_reached/new_act"]);
-      assert.deepEqual(blockerReasons([act("high")], at(4)), ["new_act"]);
-      assert.deepEqual(blockerReasons([act("high", { judgeFix: "  " })], at(4)), ["new_act"]);
-      assert.deepEqual(blockerReasons([act("high", { judgeFix: true })], at(4)), ["new_act"]);
-      assert.deepEqual(blockerReasons([act("high", { ...fix, resurfaces: "abcd" })], at(5)), ["resurfaced"]);
-      assert.deepEqual(pastCapBlockers([act("high", fix)], at(4)), []);
-      assert.deepEqual(blockerReasons([act("high", fix)], at(5)), ["new_act"]);
-      assert.deepEqual(blockerReasons([act("high", fix)], { round: 4, cap: 0 }), ["new_act"]);
+    test("a high act item goes to the fixer at and past the cap round unless it comes from a security angle past it (no judgeFix branch)", () => {
+      assert.deepEqual(reasons([act("high")]), []);
+      for (const round of [4, 5, 6]) {
+        assert.deepEqual(pastCapBlockers([act("high"), act("high", { judgeFix: "  " }), act("high", { angle: "holistic" }), act("high", { ...fix, angle: "correctness" })], at(round)), [], String(round));
+      }
+      assert.deepEqual(blockerReasons([act("high", { angle: "threat-model" })], at(4)), []);
+      assert.deepEqual(blockerReasons([act("high", { angle: "threat-model" })], at(5)), ["new_act"]);
+      assert.deepEqual(blockerReasons([act("high", { ...fix, angle: "security", resurfaces: "abcd" })], at(5)), ["resurfaced"]);
+      assert.deepEqual(blockerReasons([act("high", { angle: "api-security-delta-at-abc1234" })], at(6)), ["new_act"]);
+      assert.deepEqual(blockerReasons([act("high", { angle: "threat-model" })], { round: 5, cap: 0 }), []);
     });
 
-    test("a question-severity act item never blocks, below the cap, at it and after it; the scoped round still blocks it", () => {
-      for (const round of [3, 4, 5]) assert.deepEqual(pastCapBlockers([act("question", fix), act("question")], at(round)), [], String(round));
-      assert.deepEqual(blockerReasons([act("question")], { ...at(5), scoped: true }), ["new_act"]);
+    for (const angle of ["threat-model", "Threat-Model", "Threat-Model-delta-at-abcdef123456", "renderer-security", "Renderer-Security", "Renderer-Security-delta-at-abcdef123456"]) {
+      test(`the security floor accepts ${angle}`, () => {
+        assert.deepEqual(blockerReasons([act("high", { angle })], at(5)), ["new_act"]);
+      });
+    }
+    for (const angle of ["holistic", "correctness", "notsecurity", "securityish"]) {
+      test(`the security floor excludes ${angle}`, () => {
+        assert.deepEqual(blockerReasons([act("high", { angle })], at(5)), []);
+      });
+    }
+
+    test("a question-severity act item never blocks, below the cap, at it and after it", () => {
+      for (const round of [3, 4, 5, 6]) assert.deepEqual(pastCapBlockers([act("question", fix), act("question")], at(round)), [], String(round));
     });
 
-    test("mediums, lows and nits after the cap round do not block but a high does", () => {
-      assert.deepEqual(pastCapBlockers([act("medium"), act("low", fix), act("nit"), act("medium", { resurfaces: "abcd" })], at(5)), []);
-      assert.deepEqual(blockerReasons([act("medium"), act("low"), act("high")], at(5)), ["new_act"]);
+    test("mediums, lows, nits and non-security highs after the cap round do not block but a security high does", () => {
+      assert.deepEqual(pastCapBlockers([act("medium"), act("low", fix), act("nit"), act("medium", { resurfaces: "abcd" }), act("high", { angle: "holistic" })], at(5)), []);
+      assert.deepEqual(blockerReasons([act("medium"), act("low"), act("high", { angle: "threat-model" })], at(5)), ["new_act"]);
     });
 
     test("a medium defer without a follow-up, a medium reject without a reason and a defer to the PR itself do not block", () => {

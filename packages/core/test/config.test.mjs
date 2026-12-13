@@ -3402,10 +3402,10 @@ describe("role resolution", () => {
       assert.equal(resolveGateConfig({ version: 1, gates: { preApproval: { maxReviewRounds: 0 } } }, "preApproval").maxReviewRounds, 0);
     });
 
-    test("resolveCapFixMaxLines resolves gates.capFixMaxLines: default 60, override, and the loader accepts both keys", async () => {
-      const { resolveCapFixMaxLines, loadDevLoopConfig } = await import("../src/config/config.mjs");
-      assert.equal(resolveCapFixMaxLines({ version: 1 }), 60);
-      assert.equal(resolveCapFixMaxLines({ version: 1, gates: { capFixMaxLines: 30 } }), 30);
+    test("gates.capFixMaxLines still loads and has no effect (the cap fix budget is deleted)", async () => {
+      const config = await import("../src/config/config.mjs");
+      assert.equal(config.resolveCapFixMaxLines, undefined);
+      const { loadDevLoopConfig } = config;
       const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-capfix-"));
       try {
         await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  capFixMaxLines: 30\n  preApproval:\n    maxReviewRounds: 3\n");
