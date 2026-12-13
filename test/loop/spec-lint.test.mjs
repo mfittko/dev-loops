@@ -435,8 +435,7 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing` is also not disposable[\s\S]{0,80}only by writing/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_\*`, `simplest_design_missing` or `contract_doc_not_in_matrix` finding blocks `grill-clean`/);
   assert.match(await read("skills/docs/structural-quality.md"), /binds every role[\s\S]{0,200}proposes it to the operator and does not add it/);
-  // The dev-loop, fixer, judge and review procedure lives in their role templates (ADR 2482).
-  const templated = { "dev-loop": "coordinator", fixer: "fixer", judge: "judge", review: "review" };
+  const templated = { "dev-loop": "coordinator", developer: "developer", docs: "docs", fixer: "fixer", judge: "judge", quality: "quality", review: "review" };
   for (const file of ["dev-loop", "developer", "docs", "fixer", "gate-coordinator", "judge", "quality", "refiner", "review"]) {
     const text = await read(templated[file] ? `agents/templates/${templated[file]}.md` : `agents/${file}.agent.md`);
     const cite = text.indexOf("DESIGN-SIMPLEST-FIRST");

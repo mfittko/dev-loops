@@ -13,7 +13,7 @@ function hardLimits(text) {
   return match[1];
 }
 
-for (const file of ["agents/templates/fixer.md", "agents/developer.agent.md"]) {
+for (const file of ["agents/templates/fixer.md", "agents/templates/developer.md"]) {
   test(`${file} has a Hard limits section with the worker limits`, async () => {
     const section = hardLimits(await read(file));
     assert.match(section, /Edit or Write tools/);

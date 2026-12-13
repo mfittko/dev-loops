@@ -230,7 +230,7 @@ test("an unknown role exits 1 with a usage error that lists the registered roles
   for (const argv of [["--role", "nobody"], ["--role", "nobody", IDENTITY]]) {
     const result = await runMain(argv, { cwd: process.cwd() });
     assert.equal(result.status, 1, argv.join(" "));
-    assert.match(result.stderr, /unknown --role "nobody"; the registered roles are coordinator, fixer, judge, review\n/);
+    assert.match(result.stderr, /unknown --role "nobody"; the registered roles are coordinator, developer, docs, fixer, judge, quality, review\n/);
     assert.match(result.stderr, /Usage: pull-work-order\.mjs/);
   }
 });

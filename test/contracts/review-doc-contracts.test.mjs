@@ -145,8 +145,8 @@ test("review agent does not hardcode reviewer identity or stale plan path", asyn
 });
 
 test("docs agent supports docs-correctness review posture without becoming a public workflow entrypoint", async () => {
-  const content = await readRepo("agents/docs.agent.md");
-  const frontmatter = parseFrontmatter(content);
+  const frontmatter = parseFrontmatter(await readRepo("agents/docs.agent.md"));
+  const content = await readRepo("agents/templates/docs.md");
 
   assert.equal(frontmatter.name, "docs");
   assert.equal(frontmatter["user-invocable"], false);

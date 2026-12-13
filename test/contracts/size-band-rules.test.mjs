@@ -28,13 +28,14 @@ test("the grill skill, the refiner and the developer cite the size rules, in sou
   const cites = {
     "skills/loop-grill/SKILL.md": ["PLAN-SIZE-BAND"],
     "agents/refiner.agent.md": ["PLAN-SIZE-BAND"],
-    "agents/developer.agent.md": ["PRE-PR-SIZE-CHECK", "LOCAL-DEV-SIZE-STOP"],
+    "agents/templates/developer.md": ["PRE-PR-SIZE-CHECK", "LOCAL-DEV-SIZE-STOP"],
   };
   for (const [file, ids] of Object.entries(cites)) {
     const claude = file.startsWith("agents/") ? `.claude/agents/${path.basename(file).replace(".agent", "")}` : `.claude/${file}`;
     for (const id of ids) {
       assert.match(read(file), new RegExp(id), `${id} in ${file}`);
-      assert.match(read(claude), new RegExp(id), `${id} in ${claude}`);
+      if (file.startsWith("agents/templates/")) assert.match(read(claude), /bound role-template pull/);
+      else assert.match(read(claude), new RegExp(id), `${id} in ${claude}`);
     }
   }
 });
