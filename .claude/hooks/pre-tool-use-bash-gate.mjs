@@ -77,6 +77,7 @@ import {
   normalizeGitHubRepoSlug,
   rawBodyWriteApiTargetsProtectedPath,
   rawBodyWriteCommandView,
+  rawBodyWriteSegments,
   shellWriteTargets,
   tokenizeShellCommand,
   UNRESOLVABLE_WORD_RE,
@@ -260,7 +261,8 @@ const managedRepoSlug = inManagedContext ? repoSlug : null;
 const isMerge = typeof command === "string" && commandContainsGhPrMerge(command);
 // Keep comment matching on the original text. Body matching may discard data and exempt literal API endpoints.
 const writeKind = inManagedContext && typeof command === "string"
-  ? segmentWriteKind(command) === "comment" ? "comment" : segmentWriteKind(rawBodyWriteCommandView(command), command)
+  ? segmentWriteKind(command) === "comment" ? "comment"
+    : rawBodyWriteSegments(command).some((part) => segmentWriteKind(rawBodyWriteCommandView(part), part)) ? "body" : null
   : null;
 
 let gatePassed = false;

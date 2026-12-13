@@ -818,16 +818,36 @@ function ghBodyWriterRegex(subcmd) {
 const GH_BODY_WRITER_LITERAL = new RegExp(`\\bgh\\s+${GH_GLOBAL_REPO_FLAGS}pr\\s+edit(?=[\\s"'\`]|$)`, "i");
 
 /** Runners can interpret arguments or stdin as shell text. `env -S` also splits a quoted argument into a command. */
-const BODY_WRITE_RUNNER_RE = /(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?(?:(?:ba|z|da|k)?sh|eval|xargs|source|\.)(?=$|[\s;&|()<>`])|(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?env\s+[^;&|\n]*?(?:-[A-Za-z]*S|--split-string)/;
+const BODY_WRITE_RUNNER_RE = /(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?(?:(?:ba|z|da|k)?sh|eval|xargs|source)(?=$|[\s;&|()<>`])|(?:^|[\s;&|(<>`])(?:[^\s;&|()<>]*\/)?env\s+[^;&|\n]*?(?:-[A-Za-z]*S|--split-string)/;
+
+function hasBodyWriteRunner(view) {
+  return BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, "")) ||
+    tokenizeShellCommand(view).segments.some(({ words }) => receiverOf(words) === ".");
+}
 
 /** Strip data for body matching while retaining quoted command words, flags and structured API fields. */
 export function rawBodyWriteCommandView(command) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) return command;
-  const view = stripQuotedLiterals(command, true, false, (body, start) =>
-    !/\s/.test(body) || /^(?:--(?:body(?:-file)?|(?:raw-)?field|split-string)=|(?:body|query)=|-[bFf]|-[A-Za-z]*S)/.test(body) ||
-    /query=$/.test(command.slice(0, start)));
-  return BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, "")) ? command : view;
+  const view = stripQuotedLiterals(command, true, false, (body, start) => {
+    const prefix = command.slice(0, start);
+    if (/(?:^|\s)(?:--title|-t)(?:=|\s+)$/.test(prefix) &&
+      tok.segments.some((s) => s.start <= start && start < s.end && segmentHead(s) === "dev-loops-run")) return false;
+    return !/\s/.test(body) || /^(?:--(?:body(?:-file)?|(?:raw-)?field|split-string)=|-[bFf]|-[A-Za-z]*S)/.test(body) ||
+      (/^(?:body|query)=/.test(body) && tok.segments.some(({ words }) => words.some((w, i) =>
+        w.start === start && /^(?:-[Ff]|--(?:raw-)?field)$/.test(words[i - 1]?.value) ||
+        w.start < start && start < w.end && /^(?:-[Ff]|--(?:raw-)?field=)/.test(w.value)))) ||
+      /query=$/.test(prefix);
+  });
+  return hasBodyWriteRunner(view) ? command : view;
+}
+
+/** Keep shell payloads together, including data piped into a runner. */
+export function rawBodyWriteSegments(command) {
+  const { segments, incomplete, ticks } = tokenizeShellCommand(command);
+  if (incomplete || ticks.length || segments.length < 2 || hasBodyWriteRunner(rawBodyWriteCommandView(command)) ||
+    segments.some((s) => s.heredocs.length || s.words.some((w) => w.subs.length))) return [command];
+  return segments.map(({ words }) => command.slice(words[0].start, words.at(-1).end));
 }
 
 /** The hook can exempt a body-shaped API call only when the endpoint is provably a different literal path. */
@@ -837,7 +857,7 @@ export function rawBodyWriteApiTargetsProtectedPath(command) {
     segments[0].words.some((w) => w.op || w.subs.length)) return true;
   const [exe, verb, ...args] = segments[0].words.map((word) => word.value);
   if (exe?.split("/").at(-1)?.toLowerCase() !== "gh" || verb?.toLowerCase() !== "api") return true;
-  const endpoint = ghApiEndpoint(args, true);
+  const endpoint = ghApiEndpoint(args, true)?.replace(/\?[a-z\d_.~%=&-]*$/i, "");
   if (!endpoint || !/^(?:https?:\/\/[a-z\d.-]+\/)?\/?[a-z\d_.-]+(?:\/[a-z\d_.-]+)*\/?$/i.test(endpoint)) return true;
   const apiPath = normalizeGhApiEndpoint(endpoint);
   return /(?:^|\/)(?:pulls|issues)\/(?:\d+)(?:\/|$)|^graphql$/i.test(apiPath) ||
@@ -868,7 +888,7 @@ function unquoteFlagTokens(segment) {
 export function commandContainsRawPrBodyEdit(command, managedSlug = null) {
   const view = rawBodyWriteCommandView(command);
   if (!GH_BODY_WRITER_LITERAL.test(view)) return false;
-  if (BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, ""))) return true;
+  if (hasBodyWriteRunner(view)) return true;
   const res = [ghBodyWriterRegex("pr")];
   const segments = shellSegments(command).map(unquoteFlagTokens);
   return segments.some((segment) =>
@@ -897,7 +917,7 @@ export function commandContainsRawPrBodyApiWrite(command, managedSlug = null) {
   const view = rawBodyWriteCommandView(command);
   if (!/\bgh\s+api\b/.test(view)) return false;
   const segments = extractGhApiEndpointSegments(command);
-  if (BODY_WRITE_RUNNER_RE.test(view.replace(/['"]/g, ""))
+  if (hasBodyWriteRunner(view)
     && (/updatePullRequest/.test(command) || (/(?:pulls|issues)\/(?:\d+|\{\})/.test(command) && /body=|--input/.test(command)))) return true;
   const owner = managedSlug ? `(?:${managedSlug.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}|\\{owner\\}/\\{repo\\})` : "[^/]+/[^/]+";
   const re = new RegExp(`^(?:repos/${owner}/)?(?:pulls|issues)/\\d+$`, "i");
