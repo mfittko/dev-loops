@@ -29,6 +29,7 @@ import {
   projectSubmittedReviewFacts,
 } from "@dev-loops/core/loop/merge-approval";
 import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
+import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";
 import { summarizeCopilotReviews, resolveDraftGateRoundResetMs } from "@dev-loops/core/github/copilot-helpers";
 import { isCopilotReviewObservableViaGraphql } from "./request-copilot-review.mjs";
 import { getLastCopilotReview, getLastCopilotReviewHeadSha, fetchDeltaChangedFiles, resolveCarriedConvergence } from "../loop/_copilot-convergence-carry.mjs";
@@ -831,7 +832,7 @@ export async function mergePr(options, runtime = {}) {
   assertGithubWriteStubbedInTestMode(runChild, "pr merge", { env });
 
   const readPrView = () => ghJson(
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefName,body,url,statusCheckRollup,closingIssuesReferences"],
+    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefOid,baseRefName,isDraft,state,body,url,statusCheckRollup,closingIssuesReferences"],
     { env, ghCommand, runChild },
   );
   const headOf = (view) => {
@@ -1053,6 +1054,13 @@ export async function mergePr(options, runtime = {}) {
     verdict, askApproval, currentHeadSha, currentPatchId, evidence, evidenceHeadMismatch,
     stableRelease: options.stableRelease, unresolvedChangesRequestedCount, humanMergeOnly,
   });
+  if (approval.codexRecovery && approval.sizeClass && prView?.state === "OPEN" && prView.isDraft === false && fetchReason === null) {
+    approval.approvalHandoff = buildDecisionHandoff({
+      repo: options.repo, pr: options.pr, operation: "merge", headSha: currentHeadSha, baseSha: prView.baseRefOid,
+      patchId: currentPatchId, owner: options.humanApprovedBy, title: prView.title, sizeClass: approval.sizeClass,
+      mergeClass: approval.mergeClass, recovery: approval.codexRecovery,
+    });
+  }
   const failures = lightweightRemedy
     ? preconditionFailures.map((f) => (f.precondition === "copilot_convergence"
       ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
@@ -1061,7 +1069,8 @@ export async function mergePr(options, runtime = {}) {
   // Escalated with no head-pinned approval: name the class, the exact approval line and the size class.
   const refusalClassFields = verdict.mergeClass === MERGE_CLASS.ESCALATED
     ? approval
-    : { mergeClass: approval.mergeClass, ...(approval.codexRecovery ? { codexRecovery: approval.codexRecovery } : {}) };
+    : { mergeClass: approval.mergeClass, ...(approval.codexRecovery ? { codexRecovery: approval.codexRecovery } : {}),
+      ...(approval.approvalHandoff ? { approvalHandoff: approval.approvalHandoff } : {}) };
   // --check collects this failure with the rest; a real run raises it after the verdict so an escalated refusal names the approval.
   if (fetchReason !== null && !options.check) refuseBaseNotIntegrated(fetchReason, refusalClassFields);
   const deferralClosingReason = await resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson });

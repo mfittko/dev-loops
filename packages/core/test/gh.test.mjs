@@ -447,6 +447,24 @@ describe("secondary rate limit backoff", () => {
     assert.equal(log.runs(), 2);
   });
 
+  test("a bounded read skips a retry that would outlast the remaining budget", async () => {
+    const { log, env, opts } = harness([limited, ok]);
+    await assert.rejects(() => ghJson(["api", "x"], {
+      ...opts, env, remainingMs: () => SECONDARY_RATE_LIMIT_BACKOFF_MS - 1,
+    }), { code: "GH_TIMEOUT" });
+    assert.deepEqual(log.sleeps, []);
+    assert.equal(log.runs(), 1);
+  });
+
+  test("a bounded read checks the shared budget again after retry backoff", async () => {
+    const { log, env } = harness([limited, ok]);
+    let remaining = SECONDARY_RATE_LIMIT_BACKOFF_MS + 1_000;
+    await assert.rejects(() => ghJson(["api", "x"], {
+      env, remainingMs: () => remaining, sleep: async () => { remaining = 0; },
+    }), { code: "GH_TIMEOUT" });
+    assert.equal(log.runs(), 1);
+  });
+
   test("a second secondary rate limit throws RATE_LIMITED with a null resetAt that isRateLimitError matches", async () => {
     const { log, env, opts } = harness([limited, limited]);
     await assert.rejects(() => ghJson(["api", "x"], { ...opts, env }), (error) => {

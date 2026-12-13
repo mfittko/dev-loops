@@ -52,11 +52,11 @@ export function ghCommandFailed(err) {
  * returns the limited result with `rateLimited: true`, so the caller throws
  * RATE_LIMITED with its own message prefix.
  */
-async function runWithBackoff(runChild, command, args, env, { sleep, timeoutMs }) {
+async function runWithBackoff(runChild, command, args, env, { sleep, timeoutMs, remainingMs }) {
   if (runChild === defaultRunChild) {
     // The default runChild owns the one retry; map its RATE_LIMITED to the caller's own prefix.
     try {
-      return await runChild(command, args, env, undefined, { sleep, timeoutMs });
+      return await runChild(command, args, env, undefined, { sleep, timeoutMs, remainingMs });
     } catch (error) {
       if (error?.code !== "RATE_LIMITED") throw error;
       return { code: 1, stdout: "", stderr: error.message.replace(/^gh command failed: /, ""), rateLimited: true };
@@ -118,9 +118,10 @@ export async function withSecondaryLimitBackoff(attempt, { sleep = realSleep } =
  *   with the same prefix, and a kill at `timeoutMs`, which carries `code: "GH_TIMEOUT"`.
  * @param {(ms: number) => Promise<void>} [opts.sleep] - injectable backoff sleep.
  * @param {number} [opts.timeoutMs] - the default runner kills the child at this bound and ghJson throws `code: "GH_TIMEOUT"`; an injected runner ignores it.
+ * @param {() => number} [opts.remainingMs] - optional shared deadline across pacing, retries and child execution.
  */
-export async function ghJson(args, { env, ghCommand = "gh", runChild = defaultRunChild, label, sleep, timeoutMs } = {}) {
-  const result = await runWithBackoff(runChild, ghCommand, args, env, { sleep, timeoutMs });
+export async function ghJson(args, { env, ghCommand = "gh", runChild = defaultRunChild, label, sleep, timeoutMs, remainingMs } = {}) {
+  const result = await runWithBackoff(runChild, ghCommand, args, env, { sleep, timeoutMs, remainingMs });
   // Only the spawn timer's own kill sets `timedOut`; any other signal death keeps its stderr in the GH_API_ERROR below.
   if (result.timedOut) throw Object.assign(new Error(`${label ? `${label} failed` : "gh command failed"}: timed out after ${timeoutMs}ms`), { code: "GH_TIMEOUT" });
   if (result.code !== 0) {

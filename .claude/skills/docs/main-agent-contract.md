@@ -94,6 +94,8 @@ Before asking for owner consent for a policy draft or a post-ready approval requ
 
 The operator can verify an alternate in an isolated session using disposable identities and approval data. Confirm the protected interaction and independent owner authentication, use the actual recorder, and verify its resulting signed evidence through the actual reader for the operation. For a reader that cannot load its signing trust, have the operator restore its access to the existing trust configuration and repeat the isolated check. A harness name, a checked-in hook, or successful recording without reader verification leaves the alternate unverified. Only after all four capabilities are confirmed in the proposed environment does the orchestrator ask for fresh consent against current PR facts and rerun the gates. The diagnostic grants no approval.
 
+For a signed owner decision blocked in Codex, follow the [handoff and bounded observation procedure](./wait-watch-procedure.md#signed-owner-decision-from-codex).
+
 ## Lanes and status replies
 
 <!-- rule: MAIN-AGENT-LANE-LIMIT -->
