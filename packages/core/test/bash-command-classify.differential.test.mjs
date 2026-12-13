@@ -263,7 +263,12 @@ const SLICE1_FAIL_CLOSED_FLIPS = new Map();
   const R_UNCLOSED = "unterminated $( substitution: incomplete, so commandContainsInlineInterpreter fails closed";
   const R_COMMENT = "apostrophe in a # comment: the regex paired it across lines and blanked the loop; the tokenizer skips the comment";
   const R_ESCAPE = 'escaped \\" inside a double-quoted word: the regex paired the quotes wrongly and blanked the loop; the tokenizer keeps the loop visible';
+  const R_BODY_RUNNER = "a shell runner keeps the command-wide body-write fallback even when a direct API or PR call is also present";
   flip("commandContainsRawPrBodyEdit", "trailing # comment with an apostrophe is a quote-pairing hazard: the stripper blanks nothing, so the flag-looking text in the quoted title stays visible", "gh pr edit 5 --title 'a --body b' # it's");
+  const shellPipeline = "cat <<'EOF' | sh\ndon't\nEOF\n";
+  flip("commandContainsRawPrBodyEdit", R_BODY_RUNNER, shellPipeline + "gh pr edit 5 --title 'a --body b'");
+  flip("commandContainsRawPrBodyEdit", R_BODY_RUNNER, shellPipeline + "gh pr edit 5 --add-label 'x'");
+  flip("commandContainsRawPrBodyApiWrite", R_BODY_RUNNER, shellPipeline + "gh api repos/mfittko/dev-loops/pulls/5/comments -f body=x");
   flip("commandContainsInlineInterpreter", R_UNCLOSED, 'echo "$(gh pr view 5');
   flip("commandContainsInlineInterpreter", "gh is no heredoc text host: its quoted cat heredoc body stays visible (host exemption is git commit only)", EOF_PAREN_ROW);
   flip("commandContainsInlineInterpreter", "chained command: only a single segment makes a heredoc body data, so the backticked mention stays visible", CHAINED_HEREDOC_ROWS[0]);
@@ -284,15 +289,17 @@ const SLICE1_FAIL_CLOSED_FLIPS = new Map();
   }
 }
 /**
- * Slice 2 intended removals (issue 2442): rows the frozen copy denies and the head allows, each with a reason. Key: `<predicate>: <JSON command>`.
- * Only the interpreter and wait predicates may appear: the PR-body predicates keep every decision.
+ * Rows the frozen copy denies and the head allows, each with a reason. Key: `<predicate>: <JSON command>`.
+ * Body-write predicates may also allow body-write text in closed data heredocs.
  */
 const INTENDED_REMOVALS = new Map();
-const REMOVAL_PREDICATES = ["commandContainsInlineInterpreter", "commandContainsDetachedWaitTool", "commandIsSleepPollLoop", "commandIsFileMarkerPollLoop"];
+const BODY_WRITE_PREDICATES = ["commandContainsRawPrBodyEdit", "commandContainsRawPrBodyApiWrite"];
+const REMOVAL_PREDICATES = ["commandContainsInlineInterpreter", "commandContainsDetachedWaitTool", "commandIsSleepPollLoop", "commandIsFileMarkerPollLoop", ...BODY_WRITE_PREDICATES];
 const R_QUOTE_WRAP = "the form sits in a quoted --notes/-m/echo argument: quoted text is inert data (item 9)";
 const R_HEREDOC_WRAP = "the form is the body of a cat/tee heredoc (quoted delimiter) written to a temp path: the body is data (item 8)";
 const R_HAZARD_DATA = "the loop sits in quotes next to a quote-pairing hazard (comment apostrophe, escaped quote, heredoc quote): the tokenizer pairs the quotes correctly, so the loop is data";
-const PINNED_REMOVAL_COUNTS = { [R_QUOTE_WRAP]: 3, [R_HEREDOC_WRAP]: 30 }; // rows removed per reason; re-pinned: the poll predicates use origin/main's stripper, so the hazard-data reason removes no row (R_HAZARD_DATA stays as the guard that such rows are denied)
+const R_BODY_WRITE_DATA = "the PR or issue body-write text is a closed data heredoc";
+const PINNED_REMOVAL_COUNTS = { [R_QUOTE_WRAP]: 3, [R_HEREDOC_WRAP]: 39, [R_BODY_WRITE_DATA]: 54 };
 
 function buildCorpus() {
   const corpus = new Set([...RESIDUE_SHAPES,...SALVAGED_DENY_ROWS, ...HAZARD_ROWS, ...QUOTED_HASH_ROWS, EOF_PAREN_ROW, ...ARITH_SHIFT_ROWS, ...CHAINED_HEREDOC_ROWS]);
@@ -325,8 +332,8 @@ const PREDICATES = [
 
 // INTENDED_REMOVALS: every (predicate, row) the frozen copy denies and the head allows, from rows that are data by construction.
 {
-  const removeIf = (row, reason) => {
-    for (const [name, mainFn, headFn] of PREDICATES) if (REMOVAL_PREDICATES.includes(name) && mainFn(row) && !headFn(row)) INTENDED_REMOVALS.set(rowKey(name, row), reason);
+  const removeIf = (row, reason, predicates = REMOVAL_PREDICATES) => {
+    for (const [name, mainFn, headFn] of PREDICATES) if (predicates.includes(name) && mainFn(row) && !headFn(row)) INTENDED_REMOVALS.set(rowKey(name, row), reason);
   };
   const inner = [...INLINE_FORMS, ...WAIT_FORMS, ...HAZARD_SHAPES.map(([shape]) => shape(HAZARD_LOOP))];
   for (const row of inner) {
@@ -334,6 +341,7 @@ const PREDICATES = [
     for (const wrap of HEREDOC_BODY_WRAPPERS) removeIf(wrap(row), R_HEREDOC_WRAP);
   }
   for (const [shape, , , flag] of HAZARD_SHAPES) if (flag === DATA) for (const row of hazardRowsOf(shape)) removeIf(row, R_HAZARD_DATA);
+  for (const row of PR_BODY_FORMS) for (const wrap of HEREDOC_BODY_WRAPPERS) removeIf(wrap(row), R_BODY_WRITE_DATA, BODY_WRITE_PREDICATES);
 }
 
 // One SLICE1_FAIL_CLOSED_FLIPS entry per (predicate, row) a hazard shape actually flips, carrying the shape's reason.

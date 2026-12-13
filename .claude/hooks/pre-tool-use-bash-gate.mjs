@@ -28,9 +28,9 @@
  *     `SUBAGENT_EXTERNAL_WRITE` stop; role null gets the `create-issue.mjs` marker.
  *   - in a managed repo the whole command is denied when its tokens (any segment, any order; comma brace groups and
  *     `${VAR:-x}` forms split; a sequence group `{x..y}` stays outside the token model) hold `gh`, `pr`, `edit|create` and a body flag, or `gh`, `api` and a body
- *     field or `--input`, or `gh`, `api`, `graphql` and `updatePullRequest`, `updateIssue` or `body`
- *     (`segmentWriteKind`); fails closed. Accepted false positive: a command
- *     that holds those tokens as data (a title or note that says gh) is denied too.
+ *     field or `--input` on a pull, issue, GraphQL or unresolved endpoint, or `gh`, `api`, `graphql` and
+ *     `updatePullRequest`, `updateIssue` or `body` (`segmentWriteKind`). Reads through shell wrappers and
+ *     fails closed on incomplete input. Quoted and heredoc data are blanked for body matching.
  *   - raw `gh pr edit` body writes (`--body`/`--body-file`/`-b`/`-F`; `gh pr create` is covered by the token rule above only) and `gh api` body writes to
  *     `pulls/<n>` or `issues/<n>` (a `body` field via `-f`/`-F`/`--field`/`--raw-field`, an
  *     `--input` payload, or a `gh api graphql` `updatePullRequest`) — blocked actor-independently
@@ -38,7 +38,7 @@
  *     `gh pr` and `gh api` body writes, because they refuse a hand-written `adr-tripwire:allow` line.
  *     A process wrapper in front of the write cannot hide it: in a managed repo the whole-command token
  *     rule above also denies `gh`, `api` and a body field (`-f`/`-F`/`--field`/`--raw-field` `body=`) or
- *     `--input`, in any order and behind any wrapper (the same accepted false positive applies).
+ *     `--input` on a protected endpoint, in any order and behind any wrapper.
  *     The raw `gh issue edit <n> --body`/`--body-file` command line form is NOT covered by this deny;
  *     `RAW-GH-WRAPPER-ONLY` denies it.
  *   - `timeout N <sanctioned command>` — blocked outright: the wrapper hides the `dev-loops-run`
@@ -75,6 +75,9 @@ import {
   extractPrNumberFromGhPrReadyAnywhere,
   extractPrNumberFromGhPrMergeAnywhere,
   normalizeGitHubRepoSlug,
+  rawBodyWriteApiTargetsProtectedPath,
+  rawBodyWriteCommandView,
+  rawBodyWriteSegments,
   shellWriteTargets,
   tokenizeShellCommand,
   UNRESOLVABLE_WORD_RE,
@@ -153,7 +156,7 @@ function braceExpansions(value) {
   }
 }
 
-function segmentWriteKind(command) {
+function segmentWriteKind(command, bodyCommand = null) {
   let overCap = false;
   // Normalize the raw text once: delete quotes and backslash, turn substitution and shell punctuation into spaces
   // (braces and commas stay for the brace rules below), so `$(gh pr "edit" ...)` and `ed"it"` need no parser.
@@ -187,10 +190,12 @@ function segmentWriteKind(command) {
   if (overCap) return "body";
   if (!has((t) => /^(?:-[a-z]*s)?gh$/.test(t.split("/").pop()))) return null;
   const bodyFlag = () => has((t) => t.startsWith("--body") || /^-[^-]*[bf]/.test(t));
-  const isBody = (has((t) => t === "pr") && has((t) => t === "edit" || t === "create") && bodyFlag()) ||
-    (has((t) => t === "api") && (has((t) => t.startsWith("--input")) ||
+  const isPrBody = has((t) => t === "pr") && has((t) => t === "edit" || t === "create") && bodyFlag();
+  const isApiBody = has((t) => t === "api") && (has((t) => t.startsWith("--input")) ||
       (has((t) => /^(?:-f|--(?:raw-)?field)$/.test(t)) && has((t) => t === "body")) || has((t) => /^-fbody$/.test(t)) ||
-      (has((t) => t === "graphql") && has((t) => /update(?:pullrequest|issue)/.test(t) || t === "body"))));
+      (has((t) => t === "graphql") && has((t) => /update(?:pullrequest|issue)/.test(t) || t === "body")));
+  if (bodyCommand !== null) return isPrBody || (isApiBody && rawBodyWriteApiTargetsProtectedPath(bodyCommand)) ? "body" : null;
+  const isBody = isPrBody || isApiBody;
   const issueOrPr = has((t) => t === "issue" || t === "pr");
   // `comment` opens an editor on `-e`/`--editor` (or edits on `--edit-last`), so GH_EDITOR can supply the body: these count as body flags.
   const editorFlag = () => has((t) => t.startsWith("--edit") || /^-[^-]*e/.test(t));
@@ -254,7 +259,11 @@ const inManagedContext =
 const managedRepoSlug = inManagedContext ? repoSlug : null;
 
 const isMerge = typeof command === "string" && commandContainsGhPrMerge(command);
-const writeKind = inManagedContext && typeof command === "string" ? segmentWriteKind(command) : null;
+// Keep comment matching on the original text. Body matching may discard data and exempt literal API endpoints.
+const writeKind = inManagedContext && typeof command === "string"
+  ? segmentWriteKind(command) === "comment" ? "comment"
+    : rawBodyWriteSegments(command).some((part) => segmentWriteKind(rawBodyWriteCommandView(part), part)) ? "body" : null
+  : null;
 
 let gatePassed = false;
 let gateError = null;
@@ -363,11 +372,10 @@ if (writeKind === "comment") {
 }
 if (writeKind === "body") {
   emitDeny(withHookMarker("ADR-TRIPWIRE-STANDING-WAIVER",
-    "ADR-TRIPWIRE-STANDING-WAIVER: this command holds the gh, pr, edit or create and body-flag tokens, or the gh, api and body-field (or --input) tokens, or the gh, api, graphql and updatePullRequest, updateIssue or body tokens, or a brace expansion too large to read, so it is blocked as a raw PR or issue body write. " +
+    "ADR-TRIPWIRE-STANDING-WAIVER: this command holds raw PR body-write tokens, body-write tokens for a pull, issue, GraphQL or unresolved API endpoint, or a brace expansion too large to read. " +
     "To read a body, use `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json body`. " +
     "Write a PR body through the launcher: `dev-loops-run cli/index.mjs pr create` or `dev-loops-run cli/index.mjs pr edit` (it refuses a hand-written adr-tripwire:allow line). " +
     "Edit an issue body through `dev-loops-run cli/index.mjs issue edit`. " +
-    "If the launcher command itself was denied because its title or body text holds the word gh, rephrase the title or move the text into the body file. " +
     "If a data word with many comma brace groups (a JSON or jq argument) tripped the size limit, write the data to a file and let a launcher command read it.",
   ));
 }
