@@ -8,6 +8,8 @@ Amends [ADR 0106](./0106-workers-pull-deterministic-work-orders.md): the fixer r
 
 Amended by [2482](./2482-every-persona-pulls-one-work-order.md): the fixer's Edit/Write grant also binds to the template pull when the order pins a template.
 
+Amended by [3961](./3961-stale-fixer-pull-keeps-its-output-ref.md): a stale pull keeps its derived `outputRef` as its only write grant, and the deny names each drop reason.
+
 ## Context
 
 ADR 0106 moved the gate reviewer onto compact dispatch and left the fixer for a later slice. The fixer still received a prose brief. Its disposition handoff reached `verify-fixer-disposition.mjs` through caller-supplied `--dispositions` or `--dispositions-file` inputs. Nothing tied a fixer's edits, commits or pushes to the task it was given. Nothing tied the handoff to a delivered work order either.
