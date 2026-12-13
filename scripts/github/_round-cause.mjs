@@ -3,7 +3,7 @@ import path from "node:path";
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
-import { isBaseMergeRound, isInRoundRewrite, readClosedPriorRoundLogs, readGateContext } from "./write-gate-context.mjs";
+import { isBaseMergeRound, isInRoundRewrite, readClosedPriorRoundLogs, readRoundBase } from "./write-gate-context.mjs";
 
 export const ROUND_CAUSES = Object.freeze(["first", "developer_findings", "system_rerun", "base_refresh", "body_only", "other_head_move"]);
 
@@ -11,16 +11,16 @@ const DIGEST_RE = /^[0-9a-f]{64}$/;
 
 /**
  * Pure cause rules, first match wins. `baseOnly` is read only for a head move.
- * `sameHeadRerun` ("system_rerun" or "body_only") is a retirement or blocked-ledger record at this head; it applies before the no-prior and head-move rules only, so a prior round at the same head keeps the digest rule.
+ * A retirement or blocked attempt never replaces a closed round as the base-merge anchor.
  */
 export function deriveRoundCause({ prior, headSha, prBodySha256, baseOnly, sameHeadRerun }) {
   if (prior && String(prior.headSha).toLowerCase() === String(headSha).toLowerCase()) {
     const a = prior.prBodySha256;
     return DIGEST_RE.test(a ?? "") && DIGEST_RE.test(prBodySha256 ?? "") && a !== prBodySha256 ? "body_only" : "system_rerun";
   }
+  if (prior && baseOnly) return "base_refresh";
   if (sameHeadRerun) return sameHeadRerun;
   if (!prior) return "first";
-  if (baseOnly) return "base_refresh";
   return Array.isArray(prior.findings) && prior.findings.some((f) => f?.judgeDisposition === "act") ? "developer_findings" : "other_head_move";
 }
 
@@ -106,11 +106,10 @@ export async function resolveRoundCause(options, { repoRoot, baseOnlyMerge = isB
     ? await findSameHeadRerun({ repoRoot, repo, pr, gate, headSha, tmpRoot: root, extraRoots: options.contextTmpRoot ? [options.contextTmpRoot] : [], incoming: roundIdentity, sinceMs: Date.parse(prior?.loggedAt) || 0, blockedSinceMs: 0, warn: skipped })
     : undefined;
   let baseOnly = false;
-  if (!sameHeadRerun && prior && String(prior.headSha).toLowerCase() !== head) {
+  if (prior && String(prior.headSha).toLowerCase() !== head) {
     try {
-      const context = await readGateContext({ repo, pr, gate, headSha, tmpRoot: options.contextTmpRoot }, { repoRoot });
-      const base = context?.baseFreshness?.base;
-      if (typeof base === "string" && base) baseOnly = (await baseOnlyMerge({ fromHead: prior.headSha, head: headSha, mainRef: `origin/${base}`, repoRoot })) === true;
+      const base = await readRoundBase(options, { repoRoot, contextTmpRoot: options.contextTmpRoot });
+      if (base) baseOnly = (await baseOnlyMerge({ fromHead: prior.headSha, head: headSha, mainRef: `origin/${base}`, repoRoot })) === true;
     } catch {
       baseOnly = false;
     }

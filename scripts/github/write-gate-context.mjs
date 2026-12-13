@@ -1924,6 +1924,14 @@ export async function countCompletedRounds(options, context) {
   return (await completedRoundState(options, context)).count;
 }
 
+/** The cap and the persisted cause must select the same context across checkouts. */
+export async function readRoundBase(options, { repoRoot, contextTmpRoot }) {
+  for (const root of new Set([contextTmpRoot, options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot), undefined])) {
+    const recorded = (await readGateContext({ ...options, tmpRoot: root }, { repoRoot }).catch(() => null))?.baseFreshness?.base;
+    if (typeof recorded === "string" && recorded) return recorded;
+  }
+}
+
 /**
  * Round-cap state of the round being posted (GATE-EXEC-ROUND-CAP). This resolves the draft_gate cap only, so any
  * other gate is never past it; the pre_approval_gate cap lives in countCapRounds and decideCapRound (GATE-EXEC-CAP-BRAKES). One resolver for the judge pass, the ledger writer and the fixer emitter.
@@ -1935,12 +1943,7 @@ export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurre
   if (options.gate !== "draft_gate") return { pastCap: false, round: 0, cap: 0, lowFixCapped: options.gate === "pre_approval_gate" };
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const cap = resolveGateConfig(config, "draft").maxReviewRounds;
-  // The context artifact may sit under the explicit root, the ledger tmp root (main-anchored) or the checkout's own tmp; the first one that records a base wins, so the round never depends on the caller's checkout.
-  let base = prBase;
-  for (const root of prBase !== undefined ? [] : [...new Set([contextTmpRoot, options.tmpRoot, undefined])]) {
-    const recorded = (await readGateContext({ ...options, tmpRoot: root }, { repoRoot }).catch(() => null))?.baseFreshness?.base;
-    if (typeof recorded === "string") { base = recorded; break; }
-  }
+  const base = prBase === undefined ? await readRoundBase(options, { repoRoot, contextTmpRoot }) : prBase;
   // Closed rounds already carry their cause. Only the current head needs git.
   let round;
   if (base === undefined) {
