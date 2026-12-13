@@ -42,6 +42,10 @@ test("worker template lookup accepts only the sanctioned role argument form", ()
     `${launcher} --role developer`, `${launcher} --role developer d1-0123abcd`, `${launcher} d1-0123abcd`,
     `${rooted} --role developer`, `${rooted} --role judge ${ROOT_ID}`, `${rooted} ${ROOT_ID}`,
     `rg -- '--role' ${script}`, `echo '${launcher} "--role" developer'`,
+    `node --check ${script}`, `node -c ${script}`, `node other.mjs ${script}`,
+    `dev-loops-run --repo-root "${root}" scripts/other.mjs ${script}`,
+    `bun run other.mjs ${script}`,
+    `node --require ./setup.mjs other.mjs ${script}`,
   ]) {
     assert.equal(decideBashGate({ agentType: "developer", command }).decision, "allow", command);
   }
@@ -57,6 +61,12 @@ test("worker template lookup accepts only the sanctioned role argument form", ()
     `node ./${script} --role developer`,
     `${launcher} "d1-0123abcd"`,
     `${launcher} "$id"`,
+    `env node --no-warnings ${script} "$id"`,
+    `node $flags ${script} "$id"`,
+    `node --require ./setup.mjs ${script} "$id"`,
+    `bun run ${script} "$id"`,
+    `dev-loops-run 2>/dev/null ${script} "$id"`,
+    `dev-loops-run --repo-root "/root with spaces" ${script} "$id"`,
     `echo $(${launcher} "--role" developer)`,
     `echo \`${launcher} "--role" developer\``,
     `bash -lc '${launcher} "--role" developer'`,
