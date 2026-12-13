@@ -135,6 +135,7 @@ const HOOK_BUNDLE = [
     source: "packages/core/src/claude/hook-decisions.mjs",
     target: ".claude/hooks/_hook-decisions.mjs",
     rewrites: [
+      ['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"'],
       ['"../loop/run-context.mjs"', '"./_run-context.mjs"'],
       ['"../loop/bash-gate-decisions.mjs"', '"./_bash-gate-decisions.mjs"'],
       ['"../loop/worktree-guard.mjs"', '"./_worktree-guard.mjs"'],

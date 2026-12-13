@@ -11,6 +11,7 @@
  */
 
 import { statSync } from "node:fs";
+import { stripLeadingWrappers, tokenizeShellCommand } from "./_bash-command-classify.mjs";
 import { resolveRunId } from "./_run-context.mjs";
 import { isUnderWorktreePath } from "./_worktree-guard.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath } from "./_work-order-digest.mjs";
@@ -64,6 +65,12 @@ const SAFE_ROOT_RE = new RegExp(`^${SAFE_ROOT_PATTERN}$`);
 const hasDotDot = (root) => root.includes("..");
 const SANCTIONED_ROOT_PULL_RE = new RegExp(`^dev-loops-run --repo-root (${SAFE_ROOT_PATTERN}) scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
 
+/** Of the exact root context pull line with a safe root, its root and execution identity. */
+export function parseRootContextPullLine(command) {
+  const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
+  return match && !hasDotDot(match[1]) ? { root: match[1], executionIdentity: match[2] } : null;
+}
+
 // The two template forms of ADR 2482, each plain or with the root prefix: the bound pull `--role <role> <executionIdentity>`
 // and the lookup `--role <role>`. The role must be a registered role, and a bound pull's role must be the role of the identity prefix.
 const TEMPLATE_PULL_RE = new RegExp(`^dev-loops-run (?:--repo-root (${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs --role (${Object.values(IDENTITY_ROLES).join("|")})(?: (${IDENTITY_PATTERN}))?$`);
@@ -102,8 +109,8 @@ function isDirectory(path) {
  * The plain lines are not matched here.
  */
 export function isRootPullLineWithIndexEntry(command) {
-  const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
-  if (match) return !hasDotDot(match[1]) && isFile(executionIndexPath(`${match[1]}/tmp`, match[2]));
+  const context = parseRootContextPullLine(command);
+  if (context) return isFile(executionIndexPath(`${context.root}/tmp`, context.executionIdentity));
   const template = parseRoleTemplatePullLine(command);
   if (template?.root == null) return false;
   return template.executionIdentity === null
@@ -254,6 +261,13 @@ export function decideBashGate({
   }
   if (typeof command !== "string") {
     return ALLOW;
+  }
+  if (workerContextRole(agentType) && !parseSanctionedPullLine(command)
+      && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command) && isWorkerPullAttempt(command)) {
+    return {
+      decision: "deny",
+      reason: withHookMarker("WORKER_PULL_LINE", "WORKER_PULL_LINE: Run the context and bound template pulls as printed, one command at a time."),
+    };
   }
 
   // The harness-neutral deny rules (COORDINATOR-VERIFY-BOUNDARY, the actor-independent guard
@@ -661,10 +675,82 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
 
 /** The editing fixer agent: its repo mutations need a current pulled work order (ADR 0106, 0107). */
 export const FIXER_AGENT_TYPE = "fixer";
+export const WORKER_CONTEXT_ROLES = Object.freeze(["developer", "docs", "quality"]);
+/** A dev-loops implementation worker by bare name or the plugin's own namespace. */
+export function workerContextRole(agentType) {
+  const role = normalizeAgentType(agentType);
+  return isWorkerAgentType(agentType) && WORKER_CONTEXT_ROLES.includes(role) ? role : null;
+}
+const WORK_ORDER_PULL_SCRIPT = /(?:^|\/)pull-work-order\.mjs$/;
+
+function runsPullScript(head, args) {
+  if (head === "pull-work-order.mjs") return true;
+  if (!["dev-loops-run", "node", "bun"].includes(head)) return false;
+  // An expansion before the script can supply options or disappear entirely.
+  const possiblePull = () => args.some((value) => WORK_ORDER_PULL_SCRIPT.test(value));
+  if (head === "dev-loops-run") {
+    const index = args[0] === "--repo-root" ? 2 : args[0]?.startsWith("--repo-root=") ? 1 : 0;
+    if (args.slice(0, index + 1).some((arg) => arg.includes("$"))) return possiblePull();
+    return WORK_ORDER_PULL_SCRIPT.test(args[index]);
+  }
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.includes("$")) return possiblePull();
+    if (head === "node" && (arg === "--check" || arg === "-c")) return false;
+    if (head === "bun" && arg === "run") continue;
+    const option = /^(?:--require|-r|--import|--loader|--experimental-loader|--env-file|--conditions|--cwd|--preload)(?:=(.*))?$/s.exec(arg);
+    if (option) {
+      if (WORK_ORDER_PULL_SCRIPT.test(option[1] ?? args[++i])) return true;
+      continue;
+    }
+    if (!arg.startsWith("-")) return WORK_ORDER_PULL_SCRIPT.test(arg);
+    // Unknown options may consume the next word. Keep potential pulls guarded.
+    if (!/^(?:--|--no-warnings|--enable-source-maps|--trace-warnings)$/.test(arg)) {
+      return possiblePull();
+    }
+  }
+  return false;
+}
+
+/** Normalize shell words only to recognize an attempt. Authorization still uses the original exact line. */
+function isWorkerPullAttempt(command) {
+  const matches = (segments) => segments.some(({ words }) => {
+    const argv = words.filter(({ op }) => !op).map(({ value }) => value);
+    // Keep each shell word in one slot while stripping wrappers, including quoted paths.
+    const masked = argv.map((arg) => arg.replace(/\s/g, "_") || "_").join(" ");
+    const [head, ...rest] = stripLeadingWrappers(masked.replace(/^\(+/, "")).split(/\s+/);
+    const args = argv.slice(argv.length - rest.length);
+    if (runsPullScript(head, args)) return true;
+    if (head === "eval" && isWorkerPullAttempt(args.join(" "))) return true;
+    if (/^(?:ba|da|k|z)?sh$/.test(head)) {
+      const flag = args.findIndex((arg) => /^-[A-Za-z]*c[A-Za-z]*$|^--command$/.test(arg));
+      if (flag >= 0 && args[flag + 1] && isWorkerPullAttempt(args[flag + 1])) return true;
+    }
+    return words.some(({ subs }) => subs.some(({ segments: children }) => matches(children)));
+  });
+  const { segments, ticks } = tokenizeShellCommand(command);
+  return matches(segments) || ticks.some((tick) => isWorkerPullAttempt(tick.slice(1, -1)));
+}
 
 const isInsidePath = (p, root) => p === root || p.startsWith(`${root}/`);
 /** True when checkout-relative `rel` is under one of a grant's `allowedPaths` (segment prefix). */
 const inAllowedPaths = (rel, allowedPaths) => Array.isArray(allowedPaths) && allowedPaths.some((p) => p === "." || rel === p || rel.startsWith(`${p}/`));
+
+/** A worker's pulled context grants its branch; fixer path and output grants are handled separately. */
+export function decideWorkerWriteGuard({ agentType, targetPath, symlinked = false, checkouts = [], grants = [] }) {
+  if (!workerContextRole(agentType)) return ALLOW;
+  const deny = (why) => ({
+    decision: "deny",
+    reason: withHookMarker("WORKER_NO_GRANT", `WORKER_NO_GRANT: ${why}. Run the exact dispatched context pull, then its first required read, the bound role-template pull. Both must be pulled by this agent for the target branch.`),
+  });
+  if (typeof targetPath !== "string" || !targetPath.startsWith("/") || symlinked || !checkouts.length) {
+    return deny("the target must be an absolute path without symlinks and the checkout list must resolve");
+  }
+  const checkout = checkouts.filter((entry) => isInsidePath(targetPath, entry.root)).sort((a, b) => b.root.length - a.root.length)[0];
+  if (!checkout) return ALLOW;
+  if (checkout === checkouts[0] && isInsidePath(targetPath, `${checkout.root}/tmp`)) return deny("the main checkout's tmp/ holds protected workflow evidence");
+  return grants.some(({ branch }) => branch === checkout.branch) ? ALLOW : deny(`no current work-order pull grants branch ${JSON.stringify(checkout.branch)}`);
+}
 
 /**
  * Decide whether a PreToolUse Write/Edit by the `fixer` agent must be denied (ADR 0107,
@@ -820,13 +906,16 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
         dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
     };
   }
-  // The coordinator (main session -> `dev-loop`) and the fixer (`dev-loop` -> `fixer`) join the pointer-dispatch set (ADR 2482):
-  // each is dispatched only as its role's pointer, and the denial names the emitter to run. Other callers keep their path.
-  const pointerRole = !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator" : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null;
+  const workerRole = caller === GATE_COORDINATOR_AGENT_TYPE ? null : workerContextRole(targetAgentType);
+  const pointerRole = workerRole ?? (
+    !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator"
+      : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null);
   if (pointerRole && !isDispatchPointer(prompt, pointerRole)) {
     const emitter = pointerRole === "coordinator"
       ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
-      : "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`";
+      : pointerRole === FIXER_AGENT_TYPE
+        ? "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`"
+        : `\`dev-loops-run scripts/loop/emit-worker-work-order.mjs --role ${pointerRole} --harness claude --repo <owner/name> (--issue <n> | --pr <n> | --plan-file <path>)\``;
     return {
       decision: "deny",
       reason: withHookMarker("GATE_DISPATCH_NOT_VERBATIM",

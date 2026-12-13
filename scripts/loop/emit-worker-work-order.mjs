@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { loadDevLoopConfigStrict, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config";
+import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
+import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
+import { resolveSpecFromBody } from "@dev-loops/core/loop/spec-authority";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { parseIssueNumber, parsePrNumber } from "../_cli-primitives.mjs";
+import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
+import { assertDispatchAdapter, buildDispatchPayload, buildDispatchPointer, materializationHash, registerWorkOrderRole, renderTemplatePullRead, verifyExecutionReceipts, workOrderDigest, WorkOrderRefusal, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
+import { viewIssue } from "../github/view-issue.mjs";
+import { viewPr } from "../github/view-pr.mjs";
+import { emitResult, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import "./emit-coordinator-work-order.mjs";
+import { buildImplementationBrief } from "./implementation-brief.mjs";
+
+const USAGE = `Usage: emit-worker-work-order.mjs --role <developer|docs|quality> --harness <claude|pi|codex> --repo <owner/name>
+  (--issue <n> | --pr <n> | --lightweight-context <coordinator execution> | --plan-file <path>) [--paths <p,...>]
+
+Emit a worker context and its exact dispatch payload from the referenced spec.
+Run from the authorized branch checkout. A PR reference requires a formal PR-body spec.
+Before PR creation, --lightweight-context reads the draft body from the pulled issue-less coordinator.
+Exit 0 publishes the pointer; exit 1 prints a refusal and its recovery.
+Invalid output selectors exit 2 without superseding a worker context.
+
+${JQ_OUTPUT_USAGE}`;
+const RECOVERY = "rerun the emitter with the target branch checkout and exactly one canonical spec reference; dispatch its new pointer";
+const refuse = (reason, error) => new WorkOrderRefusal(reason, error, false, RECOVERY);
+const unitPath = (tmpRoot, ref) => path.join(tmpRoot, "worker-work-orders", ref.replace(":", "-"));
+const render = (order, execution) => `# Worker execution context
+
+${renderTemplatePullRead(order.roleTemplate, execution)}\`\`\`json
+${JSON.stringify(order, null, 2)}
+\`\`\`
+`;
+
+async function locateWorker({ ref, execution, cwd, pull }) {
+  if (!/^(?:developer|docs|quality):[0-9a-f]{64}$/.test(ref)) return null;
+  const dir = unitPath(resolveGateArtifactTmpRoot(cwd), ref);
+  // The latest atomically published plan wins. Older executions of this unit cannot pull or hand back.
+  const plan = await readFile(path.join(dir, "current.json"), "utf8").then(JSON.parse).catch((error) => {
+    if (error?.code === "ENOENT") return null;
+    throw refuse("local_materialization_integrity_failure", `worker plan under ${dir} is unreadable: ${error.message}`);
+  });
+  if (!plan || plan.executionIdentity !== execution) return null;
+  const { workOrder } = plan;
+  const executionDir = path.join(dir, execution);
+  if (!workOrder?.requiredReads?.length) throw refuse("local_materialization_integrity_failure", `worker plan under ${dir} is missing its pinned spec`);
+  if (pull) {
+    const { path: file, bytes, sha256 } = workOrder.requiredReads[0];
+    let spec;
+    try {
+      const canonical = path.join(await realpath(executionDir), "spec.md");
+      if (file !== canonical) throw new Error("spec path does not match the execution");
+      spec = await readFile(canonical);
+    } catch (error) {
+      throw refuse("local_materialization_integrity_failure", `worker spec under ${executionDir} is unreadable: ${error.message}`);
+    }
+    if (materializationHash(spec) !== workOrder.specDigest || sha256 !== workOrder.specDigest.slice(7) || spec.length !== bytes) {
+      throw refuse("local_materialization_integrity_failure", `worker spec ${file} no longer matches the emitted bytes`);
+    }
+  }
+  return {
+    ...plan, materializationPath: path.join(executionDir, "context.md"),
+    materializationHash: materializationHash(render(workOrder, execution)), subject: workOrder.target,
+  };
+}
+
+for (const role of WORKER_CONTEXT_ROLES) {
+  registerWorkOrderRole(role, {
+    locate: locateWorker,
+    validate: (order) => order.operation === "implement" && order.roleTemplate?.role === role
+      ? null : "worker context must authorize implementation and pin its role template",
+  });
+}
+
+async function resolveSpec(values, repo, checkout) {
+  if (values.issue !== undefined) {
+    const issue = parseIssueNumber(values.issue);
+    const { issue: found } = await viewIssue({ repo, issue, fields: "number,body" });
+    if (found.number !== issue || typeof found.body !== "string") throw refuse("invalid_spec", `issue ${issue} returned no matching body`);
+    return { specSource: "issue", specRef: issue, spec: Buffer.from(found.body) };
+  }
+  const execution = values["lightweight-context"];
+  if (execution !== undefined) {
+    const context = await verifyExecutionReceipts({
+      role: "coordinator", execution, cwd: checkout, receiptTmpRoot: resolveGateArtifactTmpRoot(checkout),
+      tmpRoots: resolveLedgerCheckouts(checkout).map((root) => path.join(root, "tmp")),
+    });
+    if (!context.ok || context.target?.repo !== repo || !context.lightweightText) {
+      throw refuse("invalid_spec", "expected a pulled issue-less lightweight coordinator for this repository");
+    }
+    return { specSource: "pr_body", specRef: execution, spec: Buffer.from(context.lightweightText) };
+  }
+  if (values.pr !== undefined) {
+    const pr = parsePrNumber(values.pr);
+    const { pr: found } = await viewPr({ repo, pr, fields: "number,body" });
+    if (found.number !== pr || typeof found.body !== "string" || resolveSpecFromBody(found.body, { prDescription: true }).specSource !== "pr_body") {
+      throw refuse("invalid_spec", `PR ${pr} returned no formal PR-body spec`);
+    }
+    return { specSource: "pr_body", specRef: pr, spec: Buffer.from(found.body) };
+  }
+  const plan = await realpath(path.resolve(checkout, values["plan-file"]));
+  if (!plan.startsWith(await realpath(checkout) + path.sep) || !(await stat(plan)).isFile()) {
+    throw refuse("invalid_spec", "the plan must be a regular file inside the authorized checkout");
+  }
+  return { specSource: "plan_file", specRef: plan, spec: await readFile(plan) };
+}
+
+export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr } = {}) {
+  let values;
+  try {
+    ({ values } = parseArgs({ args: argv, options: {
+      role: { type: "string" }, harness: { type: "string" }, repo: { type: "string" },
+      issue: { type: "string" }, pr: { type: "string" }, "lightweight-context": { type: "string" }, "plan-file": { type: "string" }, paths: { type: "string" },
+      help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
+    } }));
+    if (values.help) {
+      stdout.write(`${USAGE}\n`);
+      return 0;
+    }
+    const outputError = preflightFieldsSpec(values.fields, { jq: values.jq, silent: values.silent, stderr })
+      ?? preflightJqFilter(values.jq, { stderr });
+    if (outputError !== undefined) return outputError;
+    const { role, harness } = values;
+    if (!WORKER_CONTEXT_ROLES.includes(role) || [values.issue, values.pr, values["lightweight-context"], values["plan-file"]].filter((v) => v !== undefined).length !== 1) {
+      throw refuse("invalid_worker_request", "choose a worker role and one of --issue, --pr, --lightweight-context or --plan-file");
+    }
+    assertDispatchAdapter(role, harness);
+    const { owner, name } = parseRepoSlug(values.repo);
+    const repo = `${owner}/${name}`;
+    const checkout = resolveRepoRoot(cwd);
+    const git = (...args) => execFileSync("git", args, { cwd: checkout, env: gitEnvNoDirOverrides(), encoding: "utf8", timeout: 10_000 }).trim();
+    const branch = git("branch", "--show-current");
+    if (!branch) throw refuse("invalid_worker_checkout", "the authorized checkout needs a named branch");
+    const target = { repo, checkout, branch, headSha: git("rev-parse", "HEAD") };
+    const { specSource, specRef, spec } = await resolveSpec(values, repo, checkout);
+    const paths = values.paths === undefined ? [] : values.paths.split(",");
+    const brief = await buildImplementationBrief({ body: spec.toString("utf8"), repoRoot: checkout, paths });
+    const tmpRoot = resolveGateArtifactTmpRoot(checkout);
+    // The executing toolchain is the worktree, including when main still has the previous puller.
+    const executionTmpRoot = path.join(checkout, "tmp");
+    const unit = materializationHash(JSON.stringify([repo, branch, specSource, specRef])).slice(7);
+    const workOrderRef = `${role}:${unit}`;
+    const prefix = Object.keys(IDENTITY_ROLES).find((key) => IDENTITY_ROLES[key] === role);
+    const executionIdentity = `${prefix}${Date.now()}-${randomBytes(4).toString("hex")}`;
+    const dir = unitPath(tmpRoot, workOrderRef);
+    const executionDir = path.join(dir, executionIdentity);
+    const specPath = path.join(executionDir, "spec.md");
+    const specDigest = materializationHash(spec);
+    const requiredReads = [{ kind: "spec", path: specPath, sha256: specDigest.slice(7), bytes: spec.length, before: "edit" }];
+    assertContextReads(role, { requiredReads }, checkout);
+    const configResult = await loadDevLoopConfigStrict({ repoRoot: checkout });
+    const { config } = configResult;
+    const roleTemplate = await pinRoleTemplate({ role, tmpRoot: executionTmpRoot, config });
+    const workOrder = { role, operation: "implement", target, specSource, specRef, specDigest, brief, roleTemplate, requiredReads };
+    const identity = { workOrderRef, workOrderDigest: workOrderDigest(workOrder), executionIdentity };
+    const model = harness === "codex" ? null : resolveRoleModel(config, { role, harness });
+    const nativeOverrides = harness === "codex" ? resolveRoleDispatch(configResult, { role, harness }).nativeOverrides : {};
+    const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot: executionTmpRoot });
+    const dispatchPayload = { ...buildDispatchPayload({ role, harness, prompt: dispatchPrompt, cwd: checkout, executionIdentity, model }), ...nativeOverrides };
+    // Validate the output result before superseding the current worker. Emit only after persistence succeeds.
+    let output = "";
+    const status = emitResult({ ok: true, ...identity, dispatchPrompt, dispatchPayload }, {
+      fields: values.fields, jq: values.jq, silent: values.silent, stdout: { write: (text) => { output += text; } }, stderr,
+    });
+    if (status !== 0) return status;
+    await mkdir(dir, { recursive: true });
+    await mkdir(executionDir);
+    await writeFile(specPath, spec);
+    await writeFile(path.join(executionDir, "context.md"), render(workOrder, executionIdentity));
+    await writeExecutionIndex(executionTmpRoot, identity);
+    const pending = path.join(executionDir, "current.json");
+    await writeFile(pending, `${JSON.stringify({ ...identity, workOrder })}\n`);
+    await rename(pending, path.join(dir, "current.json"));
+    if (output) stdout.write(output);
+    return 0;
+  } catch (error) {
+    if (!values?.silent) stdout.write(`${JSON.stringify({ ok: false, refusal: error.refusal ?? "worker_emission_failed", error: error.message, recovery: error.recovery ?? RECOVERY })}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
+    return 1;
+  }
+}
+
+if (isDirectCliRun(import.meta.url)) process.exitCode = await runCli();

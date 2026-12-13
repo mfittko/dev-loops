@@ -209,7 +209,7 @@ test("write-guard hook lets the judge write only its verdict files under a check
       assert.equal(decide(tool_input), "deny", JSON.stringify(tool_input));
     }
     assert.equal(decide({ notebook_path: path.join(root, "x.ipynb") }, "judge", "NotebookEdit"), "deny");
-    assert.equal(decide({ file_path: "package.json" }, "developer"), "allow", "other agents keep their writes");
+    assert.equal(decide({ file_path: "package.json" }, "refiner"), "allow", "the judge boundary leaves unrelated agents alone");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -526,14 +526,15 @@ test("write-guard hook denies a dev-loop coordinator tracked-file write under st
   assert.match(json.hookSpecificOutput.permissionDecisionReason, /Coordinator→worker delegation boundary/);
 });
 
-test("write-guard hook allows a worker subagent tracked-file write under strict coordinator enforcement", () => {
+test("write-guard hook requires a worker grant independently of strict coordinator enforcement", () => {
   const { code, json } = runHook(
     "pre-tool-use-write-guard.mjs",
     { tool_name: "Write", tool_input: { file_path: path.join(repoRoot, "package.json") }, cwd: repoRoot, agent_type: "developer" },
     { DEVLOOPS_COORDINATOR_READONLY: "1" },
   );
   assert.equal(code, 0);
-  assert.equal(json, null, "worker subagent (developer) must not be denied by the coordinator boundary");
+  assert.equal(json.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(json.hookSpecificOutput.permissionDecisionReason, /WORKER_NO_GRANT/);
 });
 
 test("write-guard hook allows a dev-loop coordinator writing a gitignored tmp/ path under strict coordinator enforcement", () => {
@@ -558,14 +559,15 @@ test("write-guard hook denies a namespaced dev-loops:dev-loop coordinator tracke
   assert.match(json.hookSpecificOutput.permissionDecisionReason, /Coordinator→worker delegation boundary/);
 });
 
-test("write-guard hook allows a namespaced dev-loops:developer worker tracked-file write under strict coordinator enforcement (#2082 pre-PR review)", () => {
+test("write-guard hook requires the same grant for a namespaced dev-loops:developer worker (#2082)", () => {
   const { code, json } = runHook(
     "pre-tool-use-write-guard.mjs",
     { tool_name: "Write", tool_input: { file_path: path.join(repoRoot, "package.json") }, cwd: repoRoot, agent_type: "dev-loops:developer" },
     { DEVLOOPS_COORDINATOR_READONLY: "1" },
   );
   assert.equal(code, 0);
-  assert.equal(json, null, "namespaced worker subagent must not be denied by the coordinator boundary");
+  assert.equal(json.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(json.hookSpecificOutput.permissionDecisionReason, /WORKER_NO_GRANT/);
 });
 
 test("write-guard hook allows a dev-loop coordinator tracked-file write when DEVLOOPS_COORDINATOR_READONLY is unset (fail-open)", () => {
@@ -1113,13 +1115,13 @@ test("write-guard hook classifies a target by its containing repository: a track
     const tracked = path.join(wt, "README.md");
     assert.equal(decisionOf(main, tracked, "dev-loop", coordinator), "deny");
     assert.equal(decisionOf(main, tracked, "dev-loops:dev-loop", coordinator), "deny");
-    assert.equal(decisionOf(main, tracked, "developer", coordinator), "allow", "workers keep write access in a linked worktree");
+    assert.equal(decisionOf(main, tracked, "developer", coordinator), "deny", "a linked worktree still requires a worker grant");
     assert.equal(decisionOf(main, path.join(wt, "tmp", "scratch", "n.txt"), "dev-loop", coordinator), "allow", "gitignored worktree file");
     fs.mkdirSync(path.join(base, "plain"));
     assert.equal(decisionOf(main, path.join(base, "plain", "f.txt"), "dev-loop", coordinator), "allow", "outside every repository");
     assert.equal(decisionOf(main, tracked, undefined, { DEVLOOPS_MAIN_AGENT_READONLY: "1", DEVLOOPS_ALLOW_MAIN: "1" }), "deny", "main agent");
     const mainBoundary = { DEVLOOPS_MAIN_AGENT_READONLY: "1" };
-    assert.equal(decisionOf(main, tracked, "developer", mainBoundary), "allow", "worker under the main-agent boundary");
+    assert.equal(decisionOf(main, tracked, "developer", mainBoundary), "deny", "the main-agent boundary grants no worker authority");
     assert.equal(decisionOf(main, path.join(main, "README.md"), "developer", mainBoundary), "deny", "developer denied on a main-checkout target under DEVLOOPS_MAIN_AGENT_READONLY=1");
     const other = path.join(base, "other");
     fs.mkdirSync(other);
@@ -1127,7 +1129,7 @@ test("write-guard hook classifies a target by its containing repository: a track
     assert.equal(init.status, 0, `git init: ${init.stderr}`);
     assert.equal(decisionOf(main, path.join(main, "README.md"), "developer", { ...mainBoundary, GIT_COMMON_DIR: path.join(other, ".git"), GIT_INDEX_FILE: path.join(other, ".git", "index") }), "deny", "a foreign inherited GIT_COMMON_DIR/GIT_INDEX_FILE does not steer the worktree classification");
     assert.equal(decisionOf(main, tracked, "otherplugin:docs", mainBoundary), "deny", "a foreign-namespace docs agent is not a worker");
-    assert.equal(decisionOf(main, tracked, "dev-loops:quality", { ...coordinator, ...mainBoundary }), "allow", "worker with both boundaries");
+    assert.equal(decisionOf(main, tracked, "dev-loops:quality", { ...coordinator, ...mainBoundary }), "deny", "quality also needs its own grant");
     assert.equal(decisionOf(main, tracked, "general-purpose", mainBoundary), "deny", "generic subagent");
     // Git internals: rev-parse --show-toplevel fails there, and the guard must fail closed.
     for (const hook of [path.join(main, ".git", "hooks", "pre-commit"), path.join(main, ".git", "worktrees", "issue-1", "hooks", "pre-commit")]) {

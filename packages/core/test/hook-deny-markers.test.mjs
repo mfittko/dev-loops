@@ -10,7 +10,7 @@ import { test } from "bun:test";
 import { POLICY_HOOK_COMPLIANT_FORMS, TERMINAL_STOP_REASONS, decideBashGateDeny, decideMergePrOwnerDeny, decideUnresolveOwnerDeny, withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import {
   decideAgentDispatch, decideBashGate, decideCoordinatorWriteGuard, decideFixerWriteGuard, decideJudgeWriteGuard,
-  decideSubagentStopGuard, decideWorktreeCheckoutGuard, decideWriteGuard,
+  decideSubagentStopGuard, decideWorkerWriteGuard, decideWorktreeCheckoutGuard, decideWriteGuard,
 } from "../src/claude/hook-decisions.mjs";
 import { ASK_APPROVAL_RECOVERY, buildApprovalQuestion } from "../src/github/ask-merge-approval.mjs";
 import { decidePiToolCall } from "../../../extension/readonly-role-gate.ts";
@@ -24,6 +24,7 @@ const POLICY_KEYS = [
   "ADR-TRIPWIRE-STANDING-WAIVER", "WORKTREE-NO-STASH", "RAW-GH-WRAPPER-ONLY", "OPS-DRAFT-FIRST-PR", "OPERATOR-OWNED-LINE",
   "COORDINATOR-VERIFY-BOUNDARY", "OPS-EDITOR-TOOL-WRITES", "COORDINATOR_DELEGATION_BOUNDARY", "GATE_COORDINATOR_REQUIRED", "JUDGE_READ_BOUNDARY",
   "FIXER_PULL_LINE", "JUDGE_WRITE_BOUNDARY", "WORKTREE-WRONG-CHECKOUT-GUARD", "FIXER_NO_GRANT",
+  "WORKER_PULL_LINE", "WORKER_NO_GRANT",
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH", "GATE_COORDINATOR_DISPATCH_SCOPE", "GATE_DISPATCH_NOT_VERBATIM",
   "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT", "MERGE_PR_OWNER", "REVIEW_READ_BOUNDARY",
 ];
@@ -86,6 +87,8 @@ const FIXTURES = {
   JUDGE_WRITE_BOUNDARY: () => decideJudgeWriteGuard({ agentType: "judge", targetPath: "/x", gateJudgeRoots: [] }).reason,
   "WORKTREE-WRONG-CHECKOUT-GUARD": () => decideWorktreeCheckoutGuard({ filePath: "f", activeWorktreeRoot: "/w", isMainCheckoutTracked: true }).reason,
   FIXER_NO_GRANT: () => decideFixerWriteGuard({ agentType: "fixer", targetPath: "/r/x", checkouts: fixerCheckouts, grants: [] }).reason,
+  WORKER_PULL_LINE: () => bash("dev-loops-run scripts/github/pull-work-order.mjs --role=developer", { agentType: "developer" }),
+  WORKER_NO_GRANT: () => decideWorkerWriteGuard({ agentType: "developer", targetPath: "/r/x", checkouts: fixerCheckouts, grants: [] }).reason,
   AGENT_OVERRIDE_NAMESPACED_DISPATCH: () => decideAgentDispatch({ targetAgentType: "dev-loops:fixer", agentOverrides: "fixer" }).reason,
   GATE_COORDINATOR_DISPATCH_SCOPE: () => decideAgentDispatch({ callerAgentType: "gate-coordinator", targetAgentType: "fixer" }).reason,
   GATE_DISPATCH_NOT_VERBATIM: () => decideAgentDispatch({ callerAgentType: "gate-coordinator", targetAgentType: "review", prompt: "hi" }).reason,
@@ -136,7 +139,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
   assert.equal(sites([
     "packages/core/src/loop/bash-gate-decisions.mjs", "packages/core/src/claude/hook-decisions.mjs",
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
-  ]), 30);
+  ]), 32);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
   assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 23);
 });

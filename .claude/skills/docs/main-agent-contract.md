@@ -109,7 +109,8 @@ The operator can verify an alternate in an isolated session using disposable ide
 
 ## Generic Codex dispatch
 
-Generic `collaboration.spawn_agent` does not automatically load repository role definitions. For ordinary Codex developer, refiner (including artifact-only refiners) and docs dispatches, provide verified absolute paths to the applicable role definition and [Codex runtime setup](./copilot-loop-operations.md#codex-runtime-setup) in the task. Verify both files exist in the selected source/install before dispatch; require the child to read them before scoped artifact writes, any Git write or targeted verification. Preserve the mandatory initial startup/envelope and exact pull-first protocols; this is read delivery, not new role or mutation authority. The reviewer, judge, fixer and coordinator (fresh and resumed entries alike) take no generic prose path: each dispatches its exact emitted payload and learns its setup from its role template after the canonical pull; never append generic setup to those payloads (ADR 2482).
+Generic `collaboration.spawn_agent` does not automatically load repository role definitions. For ordinary Codex refiner dispatches, including artifact-only refiners, provide verified absolute paths to the role definition and [Codex runtime setup](./copilot-loop-operations.md#codex-runtime-setup) and require those reads before scoped artifact writes, Git writes or targeted verification. The developer, docs, quality, reviewer, judge, fixer and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
+Preserve the mandatory initial startup/envelope and exact pull-first protocols.
 
 For ordinary role dispatch (developer, docs, quality, refiner, gate-coordinator and
 pre-push-reviewer), run `dev-loops-run cli/index.mjs gate resolve-role --role <name> --harness codex`

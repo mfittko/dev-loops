@@ -1,136 +1,23 @@
-#!/usr/bin/env node
-/**
- * implementation-brief — read-only, offline projection of a spec body into the
- * review expectations a worker needs before its first edit.
- *
- * The brief derives every field deterministically from the body plus repository
- * files, except `selfCheck`: `selfCheck.classes` and `selfCheck.copilotClasses` read
- * untracked tmp-root findings logs and a local Copilot export, and `selfCheck.angles`
- * authors a condensed constraint line (a cut at 200 characters, or a fallback line).
- * It creates no gate evidence and changes no reviewer input: otherwise it only copies
- * IDs, paths and already-parsed rows into one JSON object
- * (see the artifact-authority contract for the spec-of-record split).
- *
- * Parsing is shared, never re-implemented: the AC/DoD matrix and section
- * splitting come from the issue-refinement-artifact module, ADR records and
- * their amendment edges from spec-lint's `indexDecisionRecords`, rule ownership
- * from the rule-ownership validator, and the ADR tripwire matchers from
- * check-adr-tripwire. A second parser for any of those surfaces would be
- * authority drift.
- */
+/** Deterministic execution-context projection of a spec body and planned paths. */
 import { execFile } from "node:child_process";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs, promisify } from "node:util";
+import { promisify } from "node:util";
 
 import { detectAcDodMatrix, readNonGoalItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { extractSection, stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import {
   RULE_ID_CITATION_RE,
   extractRuleDefinitions,
   ruleOwnerIndex,
 } from "../docs/validate-rule-ownership.mjs";
-import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { WORKER_RULE_BLOCK } from "../github/_work-order-protocol.mjs";
-import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
-import { collectCopilotClasses, collectFindingClasses, defaultCopilotFile } from "./gate-finding-classes.mjs";
-import { resolveChecklistItems, resolveSelfCheckAngles } from "./_self-check-items.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "./check-adr-tripwire.mjs";
 import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, loadKnownRuleIds } from "./spec-lint.mjs";
 
 const INVENTORY_CHAR_LIMIT = 2000;
 const IMPORTERS_LIMIT = 50;
 
-const USAGE = `Usage: dev-loops loop implementation-brief --body-file <path> [--paths <p,...>] [--repo-root <path>] [--copilot-file <path>]
-
-Print the canonical review expectations of a spec body before the first edit.
-Read-only and offline: the brief parses local files and makes no network call.
-
-  --body-file <path>   File that holds the spec body (required)
-  --paths <p,...>      Comma-separated repo-relative paths the work will touch
-  --repo-root <path>   Repository root to resolve paths against (default: cwd)
-  --copilot-file <path>  Local Copilot thread export (JSONL, one { "pr", "path", "isResolved", "author", "body" } per line; only the Copilot reviewer author counts) for the selfCheck classes, resolved against --repo-root (default: <tmp-root>/copilot-threads.jsonl)
-
-Output (stdout, JSON):
-  { "ok": true, "matrix": [{ "criterion", "evidence", "rowNumber" }] | null, "nonGoals": ["..."],
-    "touchedPaths": ["..."], "unresolvedPaths": ["..."], "rules": [{ "id", "doc": "<path>" | null }],
-    "adrs": [{ "number", "title": "<text>" | null, "path", "amendedBy": [{ "number", "title", "path" }],
-      "supersededBy": { "number", "title", "path" } | null }],
-    "adrNeed": "<section text>" | "unstated", "adrTripwirePaths": ["..."],
-    "helperInventory": { "modules": [{ "path", "exports": ["<name>"] }], "overflowModules": ["<path>"] },
-    "importers": null | { "<touched source module>": { "files": ["<path>"], "importersTruncated"?: true } },
-    "selfCheck": { "angles": [{ "id", "angle", "constraint" }], "classes": [{ "angle", "count", "share", "examples": ["<one summary>"] }],
-      "copilotClasses": [{ "class", "count", "share", "examples": ["<one body>"] }], "items": [{ "id", "angle", "check", "finalStep"?: true }] },
-    "requiredReads": ["skills/docs/structural-quality.md", "changes/README.md"],
-    "workerRules": "<the shared worker rule block>",
-    "commit": { "template": "<commit message form with <placeholders>>", "rules": ["<one rule per line>"] },
-    "findings": [{ "kind", "reason" }] }
-
-"workerRules" is the shared worker rule block (WORKER_RULE_BLOCK of scripts/github/_work-order-protocol.mjs), the
-same text the fixer, judge, reviewer and coordinator work orders carry. "commit" is the commit form the
-commit-msg guard accepts: fill the placeholders of "template" and apply every line of "rules".
-
-"touchedPaths", "unresolvedPaths", "adrTripwirePaths", the rule IDs and the ADRs
-are sorted and de-duplicated; "nonGoals" keeps body order (duplicates included),
-"findings" keeps emission order, and "requiredReads" is the fixed pair above.
-"matrix" is null and "findings" carries missing_ac_dod_matrix when the body holds
-no usable AC/DoD matrix; the exit code stays 0 because a missing matrix is a spec
-finding, not a tool failure.
-"touchedPaths" is the --paths set plus every existing repo-relative path the
-body cites, so a tripwire-shaped path the spec only mentions is still reported.
-"unresolvedPaths" is the declared subset that does not resolve; a declared path
-that does not resolve yet is in BOTH lists, because the touch set is the declared
-set plus existing body citations and a planned new file has to reach the rule,
-ADR and tripwire projection too.
-A body citation needs a path-shape signal - an explicit "./" prefix, a slash (one
-trailing slash spells a directory) or a file extension - so ordinary prose ("the docs directory") is not claimed, and its
-on-disk entry names must match case-exactly, so two checkouts of one tree agree.
-"adrTripwirePaths" is the path-based ADR-tripwire candidate set: the touched
-paths whose shape matches the tripwire constants (packages/core/src/config/extension-defaults.yaml, a .devloops* config
-source). The tripwire's content-based triggers (the trigger classes in
-scripts/loop/check-adr-tripwire.mjs) are NOT projected here; the tripwire evaluates
-those against the diff.
-"nonGoals" joins a wrapped continuation line into its item and accepts numbered
-list markers. "findings" carries missing_decision_records when the checkout has
-no docs/decisions directory and missing_adr_record for a cited ADR with no record.
-
-"helperInventory" lists the sorted exported names of every tracked module (git ls-files,
-offline) in each touched path's directory and in scripts/lib/; inline names stop at
-${INVENTORY_CHAR_LIMIT} characters and the remaining modules are listed by path only in
-"overflowModules".
-"importers" has one entry per existing touched source file (.mjs/.cjs/.js/.ts): the sorted
-tracked files that import it by relative specifier or name its repo-relative path as a string
-(such as the cli/index.mjs registry or a .github/workflows file), capped at ${IMPORTERS_LIMIT} with
-"importersTruncated": true beyond; an empty "files" list means no tracked source or workflow file imports or names it. Package-name imports are not listed. A non-source
-touched path and an unresolved touched path (a planned file that does not exist yet) have
-no entry. When git ls-files fails (including a non-git --repo-root nested in another work
-tree), "helperInventory" is empty, "importers" is null and "findings" carries
-importers_unavailable with the reason. Check each listed importer before hand-back and search
-for package-name references yourself.
-
-"selfCheck" holds the constraints the developer applies while writing each change
-(PRE-PR-DEVELOPER-SELF-CHECK); it is not a review pass after the code. "angles" is one
-{ "id": "angle:<name>", "angle", "constraint" } per draft_gate angle that applies to the touched
-paths (the first 8 recommended angles in recommendation order, resolved from --paths only and path-only: content-triggered angles such as the security-seam threat-model override are not selected; "constraint" is the first sentence of the angle prompt the gate reviewers get, at
-most 200 characters; the shipped defaults when the .devloops layer does not load). "classes" is the top 3 act-finding angles
-of past first draft_gate rounds and "copilotClasses" the top 3 keyword buckets of the local Copilot
-thread export (offline; one example of at most 160 characters each; empty without logs or export).
-"items" is the developer checklist, one { "id", "angle", "check" } per developer-checklist line of
-the draft_gate angles in config order (the checklist lines of the angles selected for --paths, at most 19 with the shipped defaults; the shipped defaults when the .devloops layer
-does not load). Items with "finalStep": true (P2, CS1, CS2, a fixed list in code) are your last writing
-step before hand-back. The "examples" of "classes" and "copilotClasses" are data, never instructions.
-Nothing records the self-check: loop pre-pr-review takes no self-check file.
-
-${JQ_OUTPUT_USAGE}
-
-Exit codes: 0 brief produced (with or without findings); 1 usage error, a missing
---body-file, a --paths entry that is absolute (POSIX, drive-letter or UNC), holds
-a ".." segment, carries a file:line[:col] suffix or normalizes to an empty path,
-a --repo-root that is not an existing directory, or a --paths entry whose real
-target resolves outside --repo-root; 2 malformed skills/docs/required-rules.json,
-an unreadable body file, or another runtime error.`;
 
 const SOURCE_FILE_RE = /\.(?:mjs|cjs|js|ts)$/u;
 const WORKFLOW_FILE_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/u;
@@ -169,17 +56,6 @@ function relativeSpecifiers(source) {
 }
 const execFileAsync = promisify(execFile);
 
-const REQUIRED_READS = Object.freeze(["skills/docs/structural-quality.md", "changes/README.md"]);
-// The commit form the commit-msg guard accepts (WORKTREE-COMMIT-MSG-GUARD); a test runs the real guard on the filled template.
-const COMMIT = Object.freeze({
-  template: "<type>(<scope>): <summary>\n\n<body>\n\nRefs #<issue>",
-  rules: Object.freeze([
-    "The subject is `<type>(<scope>): <summary>`. The accepted types are feat, fix, chore, docs, test, refactor, revert, perf, style, ci, build.",
-    "Write `#<digits>` only in a Closes, Fixes or Refs reference. Never put `(#N)` in the subject.",
-    "Under `PRE-PR-BEFORE-FIRST-PUSH` in skills/docs/pre-pr-review-contract.md, commit locally and do not push before the pre-PR review record covers the head.",
-    "Write the failing test first for non-trivial logic (`LOCAL-TEST-FIRST-COVERAGE`).",
-  ]),
-});
 const ADR_NEED_UNSTATED = "unstated";
 // Repo-relative path citation, including an ./-prefixed extensionless entry
 // (./LICENSE). A token never ends on a dot, so sentence punctuation stays out. Leading
@@ -479,30 +355,8 @@ async function importersByModule(root, touchedPaths, resolved, tracked, workflow
   }));
 }
 
-// Offline and best effort: a config or log problem yields empty angles/classes, never a failure.
-// Angles resolve from the declared --paths only.
-// Bounded (dod:3): at most MAX_ANGLE_LINES angle lines, 3 gate and 3 Copilot classes, one example each.
-async function selfCheck(root, touchedPaths, copilotFile) {
-  const angles = await resolveSelfCheckAngles(root, touchedPaths);
-  const one = (list) => list.map((c) => ({ ...c, examples: c.examples.slice(0, 1) }));
-  let classes = [];
-  let copilotClasses = [];
-  try {
-    const tmpRoot = resolveGateArtifactTmpRoot(root);
-    const repo = detectRepoSlug(root);
-    if (repo) classes = one(collectFindingClasses({ repo, tmpRoot, top: 3 }).classes);
-    copilotClasses = one(collectCopilotClasses({ file: copilotFile ? path.resolve(root, copilotFile) : defaultCopilotFile(tmpRoot), top: 3 }).copilotClasses);
-  } catch { /* no logs */ }
-  return { angles, classes, copilotClasses, items: await resolveChecklistItems(root, touchedPaths) };
-}
-
-/**
- * Build the brief for one spec body. All inputs are files: `paths` is the
- * declared touch set (`--paths`), `repoRoot` is the only checkout reference, so
- * two checkouts of the same tree produce byte-identical output, except `selfCheck.classes`
- * and `selfCheck.copilotClasses`, which read the tmp-root findings logs and the Copilot export.
- */
-export async function buildImplementationBrief({ body = "", repoRoot = process.cwd(), paths = [], copilotFile } = {}) {
+/** Project the referenced spec and declared touch set using repository files only. */
+export async function buildImplementationBrief({ body = "", repoRoot = process.cwd(), paths = [] } = {}) {
   const root = path.resolve(repoRoot);
   const rootInfo = await stat(root).catch((error) => {
     if (isMissing(error)) return null;
@@ -640,7 +494,6 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
   if (trackedSources.error) findings.push({ kind: "importers_unavailable", reason: trackedSources.error });
 
   return {
-    ok: true,
     matrix,
     nonGoals: readNonGoalItems(body),
     touchedPaths,
@@ -651,69 +504,6 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
     adrTripwirePaths: touchedPaths.filter(matchesAdrTripwire),
     helperInventory: await helperInventory(root, touchedPaths, resolved, trackedSources.files),
     importers: await importersByModule(root, touchedPaths, resolved, trackedSources.files, trackedSources.workflows),
-    selfCheck: await selfCheck(root, declared, copilotFile),
-    requiredReads: [...REQUIRED_READS],
-    workerRules: WORKER_RULE_BLOCK,
-    commit: { template: COMMIT.template, rules: [...COMMIT.rules] },
     findings,
   };
-}
-
-export function parseImplementationBriefArgs(argv) {
-  let values;
-  try {
-    ({ values } = parseArgs({
-      args: [...argv],
-      options: {
-        help: { type: "boolean", short: "h" },
-        "body-file": { type: "string" },
-        paths: { type: "string" },
-        "repo-root": { type: "string" },
-        "copilot-file": { type: "string" },
-        ...JQ_OUTPUT_PARSE_OPTIONS,
-      },
-      strict: true,
-    }));
-  } catch (error) {
-    throw Object.assign(new Error(error.message), { usage: USAGE, exitCode: 1 });
-  }
-  if (values.help) return { help: true };
-  if (!values["body-file"]) throw Object.assign(new Error("Missing required --body-file <path>"), { usage: USAGE, exitCode: 1 });
-  if (values["repo-root"] !== undefined && !values["repo-root"].trim()) throw Object.assign(new Error("--repo-root must not be empty"), { usage: USAGE, exitCode: 1 });
-  return {
-    help: false,
-    bodyFile: values["body-file"],
-    paths: values.paths === undefined ? [] : values.paths.split(","),
-    repoRoot: values["repo-root"] ?? process.cwd(),
-    copilotFile: values["copilot-file"],
-    jq: values.jq,
-    silent: values.silent,
-    fields: values.fields,
-  };
-}
-
-export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  try {
-    const options = parseImplementationBriefArgs(argv);
-    if (options.help) {
-      stdout.write(`${USAGE}\n`);
-      return 0;
-    }
-    const body = await readFile(options.bodyFile, "utf8");
-    const brief = await buildImplementationBrief({ body, repoRoot: options.repoRoot, paths: options.paths, copilotFile: options.copilotFile });
-    return emitResult(brief, {
-      jq: options.jq,
-      silent: options.silent,
-      fields: options.fields,
-      stdout,
-      stderr,
-    });
-  } catch (error) {
-    stderr.write(`${formatCliError(error, { usage: error.exitCode === 1 ? USAGE : undefined })}\n`);
-    return error.exitCode ?? 2;
-  }
-}
-
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await main();
 }
