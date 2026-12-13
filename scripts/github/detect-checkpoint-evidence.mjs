@@ -44,7 +44,7 @@ import { resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-reso
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { verifyFreshHumanApproval, projectSubmittedReviewFacts } from "@dev-loops/core/loop/merge-approval";
 import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
-import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalRequired } from "@dev-loops/core/loop/size-budget-merge-gate";
+import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalRequired, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { computePatchIdWhenIntegrated } from "./_patch-id.mjs";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -393,7 +393,7 @@ function anyFreshHumanApproval({ repo, pr, currentHeadSha, currentPatchId = null
   // "approve merge <head>" comment or APPROVED review never satisfies the gate.
   const reviews = allReviews.filter((e) => e?.trusted === true);
   // The record check of MERGE-ASK-APPROVAL runs here too, so this gate and the merge wrapper read one approval rule.
-  const { comments, refusals } = filterAskApprovalComments({ comments: allComments.filter((e) => e?.trusted === true), repo, pr: Number(pr), currentHeadSha, currentPatchId, env });
+  const { comments, refusals, codexRecovery } = filterAskApprovalComments({ comments: allComments.filter((e) => e?.trusted === true), repo, pr: Number(pr), currentHeadSha, currentPatchId, env });
   const candidateLogins = new Set();
   for (const entry of reviews) {
     if (typeof entry?.login === "string" && entry.login.length > 0) candidateLogins.add(entry.login);
@@ -402,9 +402,9 @@ function anyFreshHumanApproval({ repo, pr, currentHeadSha, currentPatchId = null
     if (typeof entry?.login === "string" && entry.login.length > 0) candidateLogins.add(entry.login);
   }
   for (const login of candidateLogins) {
-    if (verifyFreshHumanApproval({ approvedBy: login, currentHeadSha, currentPatchId, reviews, comments }).satisfied) return { satisfied: true, refusals: [] };
+    if (verifyFreshHumanApproval({ approvedBy: login, currentHeadSha, currentPatchId, reviews, comments }).satisfied) return { satisfied: true, refusals: [], codexRecovery };
   }
-  return { satisfied: false, refusals };
+  return { satisfied: false, refusals, codexRecovery };
 }
 
 /**
@@ -493,7 +493,12 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
       failures.push(
         evidence.reviewsReadFailed === true
           ? "size-budget merge gate cannot verify human approval/unresolved CHANGES_REQUESTED state for this escalated/T1 PR: PR reviews could not be read (fail closed)"
-          : `size-budget requires a human APPROVED review OR a head-pinned "approve merge <headSha>" operator comment (or an "approve merge <sha> patch-id <patch-id>" comment matching the current diff), with zero unresolved CHANGES_REQUESTED, for this escalated/T1 PR; under Claude Code the operator answers the approval question (MERGE-ASK-APPROVAL)${humanApproval.refusals.length > 0 ? `. ${humanApproval.refusals.join(" ")}` : ""}`,
+          : humanApproval.codexRecovery
+            ? [
+                signedSizeApprovalBlocker(unresolvedChangesRequestedCount),
+                ...(unresolvedChangesRequestedCount === 0 ? [humanApproval.codexRecovery, ...humanApproval.refusals] : []),
+              ].join(" ")
+            : `size-budget requires a human APPROVED review OR a head-pinned "approve merge <headSha>" operator comment (or an "approve merge <sha> patch-id <patch-id>" comment matching the current diff), with zero unresolved CHANGES_REQUESTED, for this escalated/T1 PR; under Claude Code the operator answers the approval question (MERGE-ASK-APPROVAL)${humanApproval.refusals.length > 0 ? `. ${humanApproval.refusals.join(" ")}` : ""}`,
       );
     }
   }

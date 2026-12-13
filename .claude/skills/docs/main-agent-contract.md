@@ -84,6 +84,12 @@ Merge approval by question (`MERGE-ASK-APPROVAL`, owned by [merge preconditions]
 <!-- rule: MAIN-AGENT-ASK-NOT-BLOCK-LANES -->
 `MAIN-AGENT-ASK-NOT-BLOCK-LANES`: The question tool blocks the orchestrator's turn, so a pending question never halts running lanes (operator, 2026-11-20). While lanes run and the operator may be away, the orchestrator parks the pending decision in its reply text and on the PR or issue, leaves only that PR at its stop point, and keeps dispatching the other lanes. The orchestrator opens a blocking question only when every running lane waits on the answer, or when the operator is active in the session, meaning the operator wrote in the last few turns (operator, 2026-11-21). When the operator is active, the orchestrator asks through the question tool at once and does not park the pending decision. Parent: `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`.
 
+### Signed owner approval from Codex
+
+Before asking for owner consent for a policy draft or a post-ready approval requirement, read the gate's approval diagnostic. Under signed enforcement, stop before the question when the current session lacks protected interaction, independent authentication of the owner's answer, or a trusted recorder, or when the consuming reader is unavailable. Native Codex currently lacks that protected approval path. A generic question, an authenticated GitHub credential, and a signed record already accepted by a reader each prove different facts. A reader that loads its signing trust has yet to demonstrate that it can verify a record from the proposed recorder.
+
+The operator can verify an alternate in an isolated session using disposable identities and approval data. Confirm the protected interaction and independent owner authentication, use the actual recorder, and verify its resulting signed evidence through the actual reader for the operation. For a reader that cannot load its signing trust, have the operator restore its access to the existing trust configuration and repeat the isolated check. A harness name, a checked-in hook, or successful recording without reader verification leaves the alternate unverified. Only after all four capabilities are confirmed in the proposed environment does the orchestrator ask for fresh consent against current PR facts and rerun the gates. The diagnostic grants no approval.
+
 ## Lanes and status replies
 
 <!-- rule: MAIN-AGENT-LANE-LIMIT -->
