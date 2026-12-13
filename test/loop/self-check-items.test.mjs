@@ -19,6 +19,23 @@ test("worker selects the two live gate sets for the same diff, label and size fl
     const { config } = await loadDevLoopConfig({ repoRoot: root });
     const planned = await resolveImplementationAngles(config, { plannedPaths: ["src/a.mjs"] }, root);
     assert.ok(planned.conditional.some(({ angle, triggers }) => angle === "threat-model" && triggers.some((trigger) => trigger.startsWith("SECURITY_SENSITIVE_SEAM:"))));
+    const plannedPaths = ["test/a.test.mjs", "package.json"];
+    const forecast = await resolveImplementationAngles(config, { plannedPaths }, root);
+    const diff = {
+      nameStatusOutput: "M\ttest/a.test.mjs\nM\tpackage.json",
+      diffOutput: "diff --git a/test/a.test.mjs b/test/a.test.mjs\n--- a/test/a.test.mjs\n+++ b/test/a.test.mjs\n@@ -0,0 +1 @@\n+assert.ok(result);\n",
+    };
+    const added = new Set();
+    for (const gate of ["draft_gate", "pre_approval_gate"]) {
+      const { recommendedAngles } = await resolveHeadAngles(config, gate, { diff, seamInput: { gate } }, root);
+      for (const angle of recommendedAngles) {
+        if (forecast[gate].includes(angle)) continue;
+        added.add(angle);
+        const entry = forecast.conditional.find((item) => item.angle === angle);
+        assert.ok(entry?.triggers.some((trigger) => trigger.startsWith("LOGIC_CHANGE:")), angle);
+      }
+    }
+    assert.ok(added.has("state-concurrency") && added.has("input-validation"));
     for (const facts of [
       { diff: seamDiff },
       { diff: seamDiff, fullLabel: true },

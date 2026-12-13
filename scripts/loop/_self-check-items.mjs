@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { resolveBaseBranch, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
+import { CATEGORY_ANGLE_MAP, resolveBaseBranch, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
 import { WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
 import { captureDiffFromBase, readSizeOutcome, resolveHeadAngles } from "../github/write-gate-context.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
@@ -47,10 +47,13 @@ export async function resolveImplementationAngles(config, { diff, plannedPaths =
     if (!selected.has(angle)) conditional.set(angle, [...new Set([...(conditional.get(angle) ?? []), category])]);
   };
   // These categories require hunk content. File-kind and prose triggers are already in the path-only resolver input.
-  add("threat-model", "SECURITY_SENSITIVE_SEAM");
   for (const gate of ["draft", "preApproval"]) {
     const { pool } = resolveGateAngleContract(config, gate);
-    if (pool?.includes("dry")) add("dry", "COMMENT_ONLY");
+    for (const category of Object.keys(CONTENT_TRIGGERS)) {
+      for (const angle of CATEGORY_ANGLE_MAP[category]) {
+        if (pool?.includes(angle)) add(angle, category);
+      }
+    }
     for (const [angle, { categories }] of Object.entries(resolveGateConfig(config, gate).angleCategoryBindings)) {
       if (!pool?.includes(angle)) continue;
       for (const category of categories) {

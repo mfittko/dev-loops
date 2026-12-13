@@ -43,7 +43,8 @@ with its canonical reference), dispatch_identity_mismatch,
 stale_dispatch, unknown_role, invalid_work_order, semantic_identity_mismatch,
 local_materialization_integrity_failure, role_template_missing (the role has no template source yet),
 role_template_not_pinned (the context pins no template). The lookup form also relays the template builder's
-refusals contract_missing, rule_unresolved and contract_drift. The lookup form takes no --tmp-root (exit 2).
+refusals contract_missing, rule_unresolved, contract_drift and role_template_markers_invalid.
+The lookup form takes no --tmp-root (exit 2).
 Exit codes: 0 pulled, 1 refused (an unknown --role is a usage error with exit 1 that lists the registered roles), 2 usage/IO error.`;
 
 // Gate reviewer adapter. ref = review:<owner/repo>#<pr>:<gate>:<headSha>:<scope>;
