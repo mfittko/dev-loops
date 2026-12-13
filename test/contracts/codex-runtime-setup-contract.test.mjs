@@ -7,6 +7,7 @@ test("Codex coordinator learns verified role and runtime setup after the unchang
   const main = await readRepo("skills/docs/main-agent-contract.md");
   const coordinator = main.slice(main.indexOf("## Codex coordinator dispatch"), main.indexOf("## Codex active joins"));
   for (const text of [/codexBootstrap/, /task_name/, /fork_turns/, /unchanged/, /shasum/, /sha256/, /requiredReads/, /actual.*cwd/, /stop/, /no cwd/]) assert.match(coordinator, text);
+  assert.match(coordinator, /handoff `nextAction` subject to the direct-handoff progress check.*confirms `laneCommits` for the verified branch.*pre-PR review `nextAction` within the pinned authority/s);
   assert.match(await readRepo("agents/templates/coordinator.md"), /codexBootstrap/);
 });
 
@@ -78,6 +79,29 @@ test("Codex MAIN supervises native joins and reports blockers without claiming u
     /does not fix.*Codex.*wake/,
     /a9b0815167c27ab13719dd12d13b63e02b70d221/,
     /installed binary/,
+    /while a coordinator remains active, MAIN waits for its next report.*runtime forces the coordinator to return with workers still in flight.*interim status and joins each listed child with bounded `collaboration.wait_agent`/is,
+    /verify the coordinator's return and each named worker by agent id with\s+`collaboration.list_agents`/i,
+    /`--entry direct --input <startup-output path>`.*payload unchanged, without waiting for an operator message/s,
+    /runtime refuses the join.*immediate blocker.*agent id, worktree path and branch, and dispatches no coordinator or worker/s,
   ]) assert.match(codex, required);
   assert.match(await readRepo(setupPath), /main-agent-contract\.md#codex-active-joins/);
+});
+
+test("the initial Codex coordinator dispatch uses the fresh emitter on all public instruction surfaces", async () => {
+  for (const file of ["skills/docs/main-agent-contract.md", "skills/docs/public-dev-loop-contract.md", "skills/dev-loop/SKILL.md"]) {
+    const body = await readRepo(file);
+    assert.match(body, /emit-coordinator-work-order\.mjs --entry fresh --harness codex`.*dispatch(?:es)? its `dispatchPayload` unchanged/s, file);
+    assert.doesNotMatch(body, /gate resolve-role --conductor --harness codex/, file);
+  }
+});
+
+test("Codex coordinators join every child and report forced hand-backs as interim", async () => {
+  const contract = await readRepo("skills/docs/gate-coordinator-fanout-contract.md");
+  const join = contract.split("<!-- rule: GATE-EXEC-HARNESS-JOIN -->")[1].split("<!-- rule:")[0];
+  assert.match(join, /^- Codex: .*joins each child with bounded `collaboration.wait_agent` calls and never ends its turn while a child runs\..*runtime forces.*interim.*agent id and `joinRef`/m);
+  const template = await readRepo("agents/templates/coordinator.md");
+  assert.match(template, /On Codex, join every child under `GATE-EXEC-HARNESS-JOIN`/);
+  assert.match(template, /forces you to return while children run.*interim status.*outside the validated final hand-back packet.*startup-output path.*agent id and `joinRef`.*worktree path and branch/);
+  assert.match(await readRepo("skills/docs/main-agent-contract.md"), /- Codex: When native status shows a coordinator was forced to return.*#codex-active-joins/);
+  assert.doesNotMatch(template, /On a Codex root/);
 });

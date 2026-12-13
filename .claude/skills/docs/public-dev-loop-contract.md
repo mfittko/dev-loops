@@ -95,10 +95,17 @@ When the routed next step requires confirmation for a mutation, the status/start
 
 ## Authoritative startup/resume bundle contract
 
-An initial Codex conductor caller resolves configuration with the read-only
-`gate resolve-role --conductor --harness codex` selector before native spawn;
-the spawned actor retains startup authority. Follow the native field omission
-and no-fallback rules in [Codex coordinator dispatch](main-agent-contract.md#codex-coordinator-dispatch).
+For the initial Codex coordinator dispatch, MAIN uses
+`scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness codex`
+and dispatches its `dispatchPayload` unchanged. The coordinator retains startup
+authority. Follow [Codex coordinator dispatch](main-agent-contract.md#codex-coordinator-dispatch).
+
+On Codex, for a routed tracker issue with no open linked PR, `loop startup --issue <n>`
+reads the issue worktree. If its branch is ahead of `origin/<base>`, startup
+reports `laneCommits: { branch, head }` and directs the coordinator to pre-PR
+review of that head. This resumes committed work without a second implementation
+worker. The result is derived on every run. A Git read failure adds a warning
+and leaves the normal route intact.
 
 Fresh-session `continue`, `inspect`, and status-style paths should compose one bounded authoritative startup/resume bundle from the existing routing/status contract fields.
 
