@@ -2703,9 +2703,9 @@ export const DIFF_ISOLATION_FLAGS = [
   "-c", "core.abbrev=12",
   "-c", "core.autocrlf=false",
 ];
-export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false }) {
+export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false, head = "HEAD" }) {
   const pathspec = paths.length > 0 ? ["--", ...paths] : []; // closure round (ADR 0197): only the PR-own files
-  const range = twoDot ? [base, "HEAD"] : [`${base}...HEAD`]; // a merged-base tree is no commit, so it diffs two-dot
+  const range = twoDot ? [base, head] : [`${base}...${head}`]; // a merged-base tree is no commit, so it diffs two-dot
   const isolation = paths.length > 0 ? ["--literal-pathspecs", ...DIFF_ISOLATION_FLAGS] : DIFF_ISOLATION_FLAGS;
   const runGit = (args) => execFileSync("git", [...isolation, ...args], {
     cwd: repoRoot,
@@ -3707,9 +3707,9 @@ export async function readFullLabel({ repo, pr }, { run = runChild } = {}) {
 }
 
 /** The size-budget outcome of the base diff; it fails closed to null, which checkFloors treats as ambiguous. */
-export async function readSizeOutcome({ base, repoRoot }, { evaluateSize = evaluatePrSizeBudget } = {}) {
+export async function readSizeOutcome({ base, repoRoot, head = "HEAD" }, { evaluateSize = evaluatePrSizeBudget } = {}) {
   try {
-    return await evaluateSize({ base, head: "HEAD", repoRoot });
+    return await evaluateSize({ base, head, repoRoot });
   } catch {
     return null;
   }

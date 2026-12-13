@@ -1,0 +1,1 @@
+- Developer, docs, quality and fixer briefs include the review angles and criteria selected by the gates (#2482)

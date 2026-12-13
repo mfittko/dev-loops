@@ -1,49 +1,70 @@
-// The constraint lines and checklist items the implementation brief emits (PRE-PR-DEVELOPER-SELF-CHECK).
-import { findAngleEntry, loadDevLoopConfig, resolveGateAngles, resolveGateAnglesDynamic } from "@dev-loops/core/config";
+import { spawnSync } from "node:child_process";
+import { CATEGORY_ANGLE_MAP, resolveBaseBranch, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
+import { WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
+import { captureDiffFromBase, readSizeOutcome, resolveHeadAngles } from "../github/write-gate-context.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 
-export const ANGLE_ID_PREFIX = "angle:";
-export const MAX_ANGLE_LINES = 8;
-export const ANGLE_LINE_MAX = 200;
+const CONTENT_TRIGGERS = {
+  COMMENT_ONLY: "all changed lines are non-logic changes in a hunk-classified diff",
+  LOGIC_CHANGE: "a hunk contains a logic change",
+  SECURITY_SENSITIVE_SEAM: "a changed code line touches a security-sensitive browser, process, network or filesystem seam",
+};
 
-// The developer's last writing step before hand-back, not a separate review pass.
-export const FINAL_STEP_CHECKLIST_IDS = Object.freeze(["P2", "CS1", "CS2"]);
-
-// The angle names the draft_gate selects for `paths`. Path-only (no diffOutput): content-triggered angles, such as the security-seam threat-model override, are not selected, unlike the gate.
-async function selectedAngleNames(config, paths) {
-  const diff = { nameStatusOutput: paths.map((p) => `M\t${p}`).join("\n") };
-  return (await resolveGateAnglesDynamic(config, "draft", { diff })).recommendedAngles ?? resolveGateAngles(config, "draft") ?? [];
+/** Snapshot the same committed scope and size input as the gate, at the order's pinned head. */
+export async function readImplementationAngleDiff(config, { repoRoot, baseRefName, head }) {
+  const env = gitEnvNoDirOverrides();
+  const branch = baseRefName ?? resolveBaseBranch(config, { cwd: repoRoot, env, timeout: 10_000 });
+  for (const prefix of ["refs/remotes/origin/", "refs/heads/"]) {
+    const probe = spawnSync("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${prefix}${branch}^{commit}`], {
+      cwd: repoRoot, env, encoding: "utf8", timeout: 10_000,
+    });
+    if (probe.error) throw probe.error;
+    if (probe.status === 1) continue;
+    if (probe.status !== 0) throw new Error(`cannot resolve review angle base ${branch}: ${probe.stderr.trim()}`);
+    const base = probe.stdout.trim();
+    let diff;
+    try { diff = captureDiffFromBase(base, { repoRoot, head }); }
+    catch (error) {
+      throw new WorkOrderRefusal("implementation_diff_unavailable", error.message, false, "fetch the base and head into the authorized checkout, then emit the work order again");
+    }
+    return diff.nameStatusOutput.trim() ? { diff, sizeOutcome: await readSizeOutcome({ base, repoRoot, head }), checkFloors: true } : {};
+  }
+  if (baseRefName) throw new WorkOrderRefusal("implementation_diff_unavailable", `cannot resolve review angle base ${branch}`, false, "fetch the PR base into the authorized checkout, then emit the work order again");
+  return {};
 }
 
-/** The `developer-checklist` lines of the draft_gate angles selected for `paths`, in config order, as { id, angle, check, finalStep? }; at most 19 with the shipped defaults. Falls back to the shipped defaults when the .devloops layer does not load. A duplicate id across selected angles is a config error: empty. */
-export async function resolveChecklistItems(root, paths, { config: loaded } = {}) {
-  try {
-    const config = loaded ?? (await loadDevLoopConfig({ repoRoot: root })).config;
-    const selected = new Set(await selectedAngleNames(config, paths));
-    const items = (config.gates?.draft?.angles ?? []).filter((entry) => selected.has(entry.name)).flatMap((entry) => (entry["developer-checklist"] ?? []).map((line) => {
-      const split = line.indexOf(": ");
-      const id = line.slice(0, split);
-      return { id, angle: entry.name, check: line.slice(split + 2), ...(FINAL_STEP_CHECKLIST_IDS.includes(id) ? { finalStep: true } : {}) };
-    }));
-    const dup = items.find((item, i) => items.findIndex((other) => other.id === item.id) !== i);
-    if (dup) throw new Error(`duplicate developer-checklist id ${dup.id} (angle ${dup.angle})`);
-    return items;
-  } catch { return []; }
-}
+/** The gate's two angle sets, with content-dependent criteria called out when scope is forecast. */
+export async function resolveImplementationAngles(config, { diff, plannedPaths = [], seamInput, ...facts }, repoRoot) {
+  const angleDiff = diff ?? { nameStatusOutput: plannedPaths.map((file) => `M\t${file}`).join("\n") };
+  const [draft, preApproval] = await Promise.all(["draft_gate", "pre_approval_gate"].map(async (gate) =>
+    (await resolveHeadAngles(config, gate, { ...facts, diff: angleDiff, seamInput: { ...seamInput, gate } }, repoRoot)).recommendedAngles ?? []));
+  const selection = { draft_gate: draft, pre_approval_gate: preApproval };
+  if (diff) return selection;
 
-/** One sentence of an angle prompt, capped: deterministic condensation of the prompt the gate reviewers get. */
-export function condenseAnglePrompt(prompt, angle) {
-  const text = typeof prompt === "string" ? prompt.replace(/\s+/gu, " ").trim() : "";
-  if (!text) return `Apply the ${angle} review angle while writing.`;
-  const end = [...text.matchAll(/[.!?](?=\s|$)/gu)].find((m) => !/(?:^|[\s(])(?:e\.g|i\.e|etc)$/iu.test(text.slice(0, m.index)));
-  const first = end ? text.slice(0, end.index + 1) : text;
-  return first.length > ANGLE_LINE_MAX ? `${first.slice(0, ANGLE_LINE_MAX - 3)}...` : first;
-}
-
-/** The draft_gate angles for `paths`, each with its condensed constraint line; falls back to the shipped defaults when the .devloops layer does not load. */
-export async function resolveSelfCheckAngles(root, paths, { config: loaded } = {}) {
-  try {
-    const config = loaded ?? (await loadDevLoopConfig({ repoRoot: root })).config;
-    const names = await selectedAngleNames(config, paths);
-    return names.slice(0, MAX_ANGLE_LINES).map((angle) => ({ id: `${ANGLE_ID_PREFIX}${angle}`, angle, constraint: condenseAnglePrompt(findAngleEntry(config, angle)?.prompt, angle) })); // the raw entry prompt: the rendered one ends in the checklist block
-  } catch { return []; }
+  const selected = new Set([...draft, ...preApproval]);
+  const conditional = new Map();
+  const add = (angle, category) => {
+    if (!selected.has(angle)) conditional.set(angle, [...new Set([...(conditional.get(angle) ?? []), category])]);
+  };
+  // These categories require hunk content. File-kind and prose triggers are already in the path-only resolver input.
+  for (const gate of ["draft", "preApproval"]) {
+    const { pool } = resolveGateAngleContract(config, gate);
+    for (const category of Object.keys(CONTENT_TRIGGERS)) {
+      for (const angle of CATEGORY_ANGLE_MAP[category]) {
+        if (pool?.includes(angle)) add(angle, category);
+      }
+    }
+    for (const [angle, { categories }] of Object.entries(resolveGateConfig(config, gate).angleCategoryBindings)) {
+      if (!pool?.includes(angle)) continue;
+      for (const category of categories) {
+        if (Object.hasOwn(CONTENT_TRIGGERS, category)) add(angle, category);
+      }
+    }
+  }
+  return {
+    ...selection,
+    conditional: [...conditional.keys()].sort().map((angle) => ({
+      angle, triggers: conditional.get(angle).map((category) => `${category}: ${CONTENT_TRIGGERS[category]}`),
+    })),
+  };
 }
