@@ -12,9 +12,9 @@ A fix can return a PR to draft with prior pre-approval threads still open. A cle
 
 ## Decision
 
-After a clean current-head draft verdict, gate coordination routes to `gate verify-pre-approval-acts` when it finds open prior pre-approval code-act feedback. The command plans the affected angles. The coordinator uses the existing review fan-out and fan-in to gather fresh evidence on those angles and passes the sealed review ledger back to the command.
+After a clean current-head draft verdict, gate coordination routes to `gate verify-pre-approval-acts` when it finds open prior pre-approval code-act feedback. The command seals a plan for the affected threads and angles. The coordinator builds the review context from that plan with suppression inputs excluded. The command accepts the sealed review ledger for the active plan's current emission and checks fresh coverage against its dispatch units.
 
-The fixed-act close needs matching prior pre-approval code-act evidence at another head for each member and settled, fresh review coverage at the draft head with no recurrence. The close rechecks the live draft head and reviewed PR body before writing. Unverified members stay open with their reason and recovery. The normal ready requirements and the subsequent pre-approval gate still apply.
+The fixed-act close needs matching prior pre-approval code-act evidence at another head for each fingerprint and angle pair and settled, fresh review coverage at the draft head with no recurrence. The close rechecks the emission, live draft head and reviewed PR body before writing. Unverified members stay open with their reason and recovery. The normal ready requirements and the subsequent pre-approval gate still apply.
 
 ## Consequences
 

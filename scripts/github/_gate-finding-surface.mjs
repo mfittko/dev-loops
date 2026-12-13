@@ -223,16 +223,16 @@ export function collectFingerprints(text, set) {
 }
 
 export function fixedActThreadMembers(body, marker) {
-  const members = new Map([[marker.fp, { fp: marker.fp, angle: marker.angle, severity: marker.severity }]]);
+  const members = new Map([[`${marker.fp}:${marker.angle}`, { fp: marker.fp, angle: marker.angle, severity: marker.severity }]]);
   for (const match of body.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) {
     const [, fp, severity, angle] = match;
-    const previous = members.get(fp);
-    if (!previous) members.set(fp, { fp, angle, severity: normalizeSeverity(severity) });
-    else if (previous.angle !== angle) members.set(fp, { fp, angle: null });
+    const key = `${fp}:${angle}`;
+    if (!members.has(key)) members.set(key, { fp, angle, severity: normalizeSeverity(severity) });
   }
-  const fingerprints = new Set(members.keys());
-  collectFingerprints(body, fingerprints);
-  return [...fingerprints].map((fp) => members.get(fp) ?? { fp, angle: null });
+  const mentioned = new Set();
+  collectFingerprints(body, mentioned);
+  for (const { fp } of members.values()) mentioned.delete(fp);
+  return [...members.values(), ...[...mentioned].map((fp) => ({ fp, angle: null }))];
 }
 
 /** A gate thread is deferred only when its body carries a finding marker and every marker fingerprint on it is in deferredFps. */

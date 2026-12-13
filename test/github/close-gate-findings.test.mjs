@@ -13,8 +13,8 @@ import {
 } from "../../scripts/github/close-gate-findings.mjs";
 import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
-import { buildGateArtifactPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
@@ -2468,12 +2468,13 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
 const closesWith = (closed) => ({ closes: closed === 1, assert: (result) => { assert.equal(result.fixedActClosed, closed); assert.equal(result.unresolvedGateThreadCount, 1 - closed); } });
 
 test("draft verification plans both member angles and closes only after fresh coverage", async () => {
-  const checklist = { ...FIXED_ACT_FINDING, angle: "pr-checklist", summary: "unchecked criteria" };
+  const checklist = { ...FIXED_ACT_FINDING, angle: "pr-checklist" };
   const markers = [FIXED_ACT_FINDING, checklist].map((finding) => ({ ...finding, fp: fingerprintFinding(finding) }));
   const headSha = "b".repeat(40);
   const olderHead = "a".repeat(40);
   const root = threadNode({ id: "THREAD_D", commentId: 6004, body: markers.map(({ fp, angle }) => wfnBody(fp, 1, "act", angle)).join("\n") });
-  const separate = threadNode({ id: "THREAD_E", commentId: 6005, body: wfnBody(markers[0].fp, 1, "act", markers[0].angle) });
+  const second = { ...FIXED_ACT_FINDING, summary: "missing cache metadata" };
+  const separate = threadNode({ id: "THREAD_E", commentId: 6005, body: wfnBody(fingerprintFinding(second), 1, "act", second.angle) });
   const unrelated = threadNode({ id: "THREAD_F", commentId: 6006, body: root.comments.nodes[0].body, author: "another-maintainer" });
   const stateEntry = (head = headSha) => ({
     assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,isDraft,state,body"],
@@ -2484,22 +2485,24 @@ test("draft verification plans both member angles and closes only after fresh co
     "wrong-gate": "prior_act_unverified", "same-head": "prior_act_unverified", "missing-act": "prior_act_unverified",
     carried: "angle_not_reviewed",
   };
-  for (const mode of ["plan", "close", "resolved", ...Object.keys(expectedReasons)]) {
+  const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions"];
+  for (const mode of ["plan", "close", "resolved", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
     const listing = [root, separate].map((node) => ({ ...node, isResolved: mode === "resolved" }));
     listing.push(unrelated);
-    const perAngle = markers.slice(0, mode === "missing-angle" ? 1 : 2).map(({ angle }) => ({
-      angle, reviewer: angle,
+    const freshAngles = markers.slice(0, mode === "missing-angle" ? 1 : 2).map(({ angle }) => ({
+      angle, dispatchId: angle,
       ...(mode === "carried" && angle === "pr-checklist" ? { carriedFromHead: olderHead, carriedVerdict: "clean" } : {}),
     }));
     const evidence = makeLedger({
       gate: "review", headSha, verdict: mode === "recurrence" ? "findings_present" : "clean", executionMode: "fanout_fanin",
       roundIdentity: { completed: true, roundId: "verification-round" },
-      prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle, distinctReviewers: perAngle.length },
+      prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle: freshAngles, distinctReviewers: freshAngles.length },
       findings: mode === "recurrence" ? [checklist] : [],
     });
     const closeSeparate = ["close", "missing-angle", "recurrence", "carried"].includes(mode);
     await withLedgerFile(evidence, (ledgerPath) => withGhStub([
-      stateEntry(), userEntry(), threadsEntry(listing), threadsEntry(listing),
+      stateEntry(), userEntry(), threadsEntry([root, separate, unrelated]), threadsEntry([root, separate, unrelated]),
+      ...(mode === "plan" ? [] : [stateEntry(), userEntry(), threadsEntry(listing), threadsEntry(listing)]),
       ...(mode === "close" ? [
         stateEntry(),
         { ...postReplyEntry(6004), assertStdinIncludes: [headSha, olderHead, "pr-checklist", markers[1].fp] },
@@ -2514,16 +2517,38 @@ test("draft verification plans both member angles and closes only after fresh co
       const priorGate = mode === "wrong-gate" ? "draft_gate" : "pre_approval_gate";
       const actHead = mode === "same-head" ? headSha : olderHead;
       if (mode !== "missing-act") await writeSealed(path.join(dir, `${priorGate}-${actHead}.json`), JSON.stringify(makeLedger({
-        gate: priorGate, headSha: actHead, findings: markers.map((finding) => ({ ...finding, judgeDisposition: "act" })),
+        gate: priorGate, headSha: actHead, findings: [...markers, second].map((finding) => ({ ...finding, judgeDisposition: "act" })),
       })));
       await writeSealed(ledgerPath, JSON.stringify(evidence));
       const args = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", headSha, "--tmp-root", tmpRoot];
-      if (mode !== "plan") args.push("--ledger", ledgerPath);
-      const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), { env, ghCommand, runChild, repoRoot });
+      const runtime = { env, ghCommand, runChild, repoRoot };
+      const planResult = await closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime);
+      if (mode === "plan") {
+        assert.deepEqual(planResult.angles, ["perf", "pr-checklist"]);
+        return;
+      }
+      const scope = { repo: REPO, pr: PR, headSha };
+      const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(scope));
+      const receipt = JSON.parse(await readSealed(receiptPath));
+      await writeFile(path.resolve(repoRoot, buildGateEmitPlanPath({ ...scope, gate: "review" })), JSON.stringify({
+        ...scope, gate: "review", roundId: mode === "older-emission" ? "newer-round" : evidence.roundIdentity.roundId,
+        ...(mode === "standalone-review" ? {} : { preApprovalVerificationId: receipt.id }),
+        units: freshAngles.map(({ angle, dispatchId }) => ({
+          angles: [angle], executionIdentity: dispatchId, workOrder: { requiredReads: [
+            { kind: "pr-body", sha256: evidence.prBodySha256 },
+            ...(["known-findings", "prior-dispositions"].includes(mode) ? [{ kind: mode }] : []),
+          ] },
+        })),
+      }));
+      args.push("--ledger", ledgerPath);
+      if (rejectedEvidence.includes(mode)) {
+        await assert.rejects(() => closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime), /verification round/);
+        return;
+      }
+      const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime);
       assert.equal(result.fixedActClosed, mode === "close" ? 2 : closeSeparate ? 1 : 0, mode);
       assert.equal(result.unresolvedGateThreadCount, mode === "resolved" ? 0 : 2 - result.fixedActClosed, mode);
       assert.ok(result.unverified.every(({ threadId }) => threadId !== "THREAD_F"), mode);
-      if (mode === "plan") assert.deepEqual(result.angles, ["perf", "pr-checklist"]);
       if (expectedReasons[mode]) {
         const entry = result.unverified.find((item) => item.reason === expectedReasons[mode]);
         assert.ok(entry?.recovery, mode);

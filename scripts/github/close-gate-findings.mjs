@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
+import { randomUUID } from "node:crypto";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
@@ -35,17 +36,18 @@ import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError } from "@dev
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { prBodySha256, readGateContext, readReviewedBodySha256 } from "./write-gate-context.mjs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
-import { buildGateArtifactPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
+import { readSealed, writeSealed } from "./_gate-artifact-seal.mjs";
 
 const USAGE = `Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>]
        close-gate-findings.mjs --verify-pre-approval --repo <owner/name> --pr <number> --head-sha <full sha> [--ledger <review findings-log path>] [--tmp-root <dir>]
 
-Draft verification lists the angles of outstanding prior pre-approval acts when
---ledger is omitted. With a sealed, settled review ledger for the same draft
-head and PR body, it attempts the fixed-act close and reports unverified members
+Draft verification records a plan and lists the angles of outstanding prior
+pre-approval acts when --ledger is omitted. With the sealed, settled review
+ledger from that plan's current emission, it attempts the fixed-act close and reports unverified members
 with their thread IDs, fingerprints, angles, reasons and recovery. No checkpoint
 verdict is posted. --tmp-root locates the original pre-approval findings logs.
 
@@ -708,7 +710,34 @@ const VERIFICATION_RECOVERY = {
   finding_recurred: "Address the recurring finding, obtain clean draft evidence at the updated head and rerun verification.",
   head_changed: "Rerun gate coordination and verification at the new head or PR body.",
   close_failed: "Check the disposition failure and rerun the close with current evidence.",
+  thread_changed: "Plan a new verification round for the current review threads.",
 };
+
+async function readVerificationEvidence(target, ledger, repoRoot) {
+  const error = "Run a fresh verification round with write-gate-context --verify-pre-approval and supply its current review ledger.";
+  const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(target));
+  const dispatchPath = path.resolve(repoRoot, buildGateEmitPlanPath({ ...target, gate: "review" }));
+  const [receipt, dispatch] = await Promise.all([readSealed(receiptPath, { requireSeal: true }), readFile(dispatchPath, "utf8")])
+    .then((texts) => texts.map((text) => JSON.parse(text)))
+    .catch((cause) => { throw new Error(error, { cause }); });
+  const matches = (artifact) => artifact?.repo === target.repo && artifact.pr === target.pr && artifact.headSha === target.headSha;
+  if (!matches(receipt) || !matches(dispatch) || dispatch.gate !== "review" || !receipt.id
+      || dispatch.preApprovalVerificationId !== receipt.id || dispatch.roundId !== ledger.roundIdentity.roundId
+      || receipt.prBodySha256 !== ledger.prBodySha256 || !Array.isArray(receipt.threads) || !Array.isArray(dispatch.units)) {
+    throw new Error(error);
+  }
+  const fresh = new Set();
+  for (const unit of dispatch.units) {
+    const reads = unit?.workOrder?.requiredReads;
+    if (!Array.isArray(unit?.angles) || !Array.isArray(reads) || reads.some((read) => ["known-findings", "prior-dispositions"].includes(read?.kind))
+        || !reads.some((read) => read?.kind === "pr-body" && read.sha256 === ledger.prBodySha256)) throw new Error(error);
+    for (const angle of unit.angles) {
+      if (ledger.provenance.perAngle.some((entry) => entry?.angle === angle && entry.carriedFromHead === undefined
+          && entry.dispatchId === unit.executionIdentity && typeof unit.executionIdentity === "string")) fresh.add(angle);
+    }
+  }
+  return { receipt, fresh };
+}
 
 async function verifyPreApprovalActs(options, gh, repoRoot) {
   const { repo, pr, headSha, ledgerPath } = options;
@@ -720,24 +749,25 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
       || provenanceConsistencyError(ledger.provenance))) {
     throw new Error("Supply a settled fan-out review ledger for this repo, PR and head. Rerun the scoped review if the head moved.");
   }
+  const target = { repo, pr, headSha };
+  const evidence = ledger ? await readVerificationEvidence(target, ledger, repoRoot) : null;
   const assertCurrent = async () => {
     const live = await runGhJson(["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,body"], gh);
     if (live?.isDraft !== true || live.state !== "OPEN" || normalizeFullHeadSha(live.headRefOid) !== headSha
-        || (ledger && (typeof live.body !== "string" || prBodySha256(live.body) !== ledger.prBodySha256))) {
+        || typeof live.body !== "string" || (ledger && prBodySha256(live.body) !== ledger.prBodySha256)) {
       throw Object.assign(new Error(VERIFICATION_RECOVERY.head_changed), { code: "head_changed" });
     }
+    return prBodySha256(live.body);
   };
-  await assertCurrent();
+  const prBodyDigest = await assertCurrent();
   const login = await resolveAuthenticatedLogin(gh);
   const { threads: listing, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
   const resolved = new Set(snapshot.threads.filter((thread) => thread.isResolved).map((thread) => thread.id));
   const threads = listing.filter((thread) => !resolved.has(thread.threadId));
   const tmpRoot = options.tmpRoot ?? resolveGateArtifactTmpRoot(repoRoot);
   const lookup = { repo, pr, headSha, tmpRoot, repoRoot };
-  const fresh = new Set(ledger?.provenance.perAngle
-    .filter((entry) => entry?.carriedFromHead === undefined && (entry?.reviewer || entry?.dispatchId))
-    .map((entry) => entry.angle));
   const angles = new Set();
+  const plannedThreads = [];
   const unverified = [];
   const selectors = new Map();
   const record = (threadId, { fp, angle }, reason) => {
@@ -752,12 +782,15 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
       const priorHead = await priorPreApprovalCodeAct({ ...lookup, ...member });
       members.push({ ...member, priorHead });
     }
-    let verified = ledger !== null;
+    const plannedThread = { id: thread.threadId, members };
+    const planned = evidence?.receipt.threads.some((entry) => JSON.stringify(entry) === JSON.stringify(plannedThread));
+    let verified = Boolean(evidence);
     for (const member of members) {
       let reason;
       if (!member.priorHead) reason = "prior_act_unverified";
       else if (ledger?.findings.some((finding) => findingFingerprintMatches(finding, member.fp))) reason = "finding_recurred";
-      else if (ledger && !fresh.has(member.angle)) reason = "angle_not_reviewed";
+      else if (evidence && !planned) reason = "thread_changed";
+      else if (evidence && !evidence.fresh.has(member.angle)) reason = "angle_not_reviewed";
       if (reason) {
         verified = false;
         record(thread.threadId, member, reason);
@@ -765,17 +798,29 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
     }
     if (members.every(({ priorHead }) => priorHead)) {
       for (const { angle } of members) angles.add(angle);
+      plannedThreads.push(plannedThread);
     }
     if (verified) selectors.set(thread.threadId, members);
   }
+  if (!evidence) {
+    const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(target));
+    await mkdir(path.dirname(receiptPath), { recursive: true });
+    await writeSealed(receiptPath, JSON.stringify({
+      ...target, id: randomUUID(), prBodySha256: prBodyDigest, angles: [...angles].sort(), threads: plannedThreads,
+    }));
+  }
+  const assertCurrentEvidence = async () => {
+    await assertCurrent();
+    await readVerificationEvidence(target, ledger, repoRoot);
+  };
   const close = async (target, runtime) => {
     try {
-      await assertCurrent();
+      await assertCurrentEvidence();
       assertReplyTargetFromSnapshot(snapshot, target);
       if (!snapshot.comments.some((comment) => comment.threadId === target.threadId
           && comment.author.login === login && comment.body === target.body)) {
         await replyAndMaybeResolve({ ...target, resolve: false }, runtime);
-        await assertCurrent();
+        await assertCurrentEvidence();
       }
       if (!(await resolveThread(target.threadId, runtime))?.isResolved) {
         throw new Error(`Review thread did not resolve successfully: ${target.threadId}`);

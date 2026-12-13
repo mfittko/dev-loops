@@ -121,6 +121,22 @@ test("emit-fanout-dispatch.mjs --help exits 0", () => {
   assert.match(result.stdout, /emit-fanout-dispatch/);
 });
 
+test("verification emission stamps the plan and cannot resume another verification", async () => {
+  await withTmpDir(async (cwd) => {
+    const gate = "review";
+    const args = ["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA];
+    const contextDir = await seedBundle(cwd, { gate, artifactExtra: { preApprovalVerificationId: "first-plan" } });
+    const fresh = runEmitCli(args, { cwd });
+    assert.equal(fresh.status, 0, fresh.stderr);
+    const emitPlanPath = path.join(contextDir, `${gate}-${HEAD_SHA}.emit-plan.json`);
+    assert.equal(JSON.parse(await readFile(emitPlanPath, "utf8")).preApprovalVerificationId, "first-plan");
+    await seedBundle(cwd, { gate, artifactExtra: { preApprovalVerificationId: "second-plan" } });
+    const resumed = runEmitCli([...args, "--pending"], { cwd });
+    assert.equal(resumed.status, 1, resumed.stderr);
+    assert.match(JSON.parse(resumed.stdout).error, /different verification round/);
+  });
+});
+
 test("re-gate emit refuses without a carry-forward plan artifact, proceeds once the resolver recorded one (issue #2251 AC2)", async () => {
   await withTmpDir(async (repoRoot) => {
     const contextDir = await seedBundle(repoRoot);

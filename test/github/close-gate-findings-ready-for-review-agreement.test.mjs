@@ -7,7 +7,8 @@ import { test } from "bun:test";
 import { closeGateFindings } from "../../scripts/github/close-gate-findings.mjs";
 import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { runIdFreeEnv } from "../_helpers.mjs";
@@ -209,8 +210,16 @@ test("ready refuses a partial draft verification and succeeds after both prior p
       evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline };
     const target = { repo: REPO, pr: PR };
     const ledgerPath = path.join(dir, "review.json");
-    const verification = { ...target, headSha: HEAD_SHA, verifyPreApproval: true, ledgerPath };
+    const scope = { ...target, headSha: HEAD_SHA };
+    const planOptions = { ...scope, verifyPreApproval: true };
+    const verification = { ...planOptions, ledgerPath };
     for (const angles of [["security"], ["pr-checklist"]]) {
+      await closeGateFindings(planOptions, runtime);
+      const receipt = JSON.parse(await readSealed(path.join(repoRoot, buildPreApprovalVerificationPath(scope))));
+      await writeFile(path.join(repoRoot, buildGateEmitPlanPath({ ...scope, gate: "review" })), JSON.stringify({
+        ...scope, gate: "review", roundId: angles[0], preApprovalVerificationId: receipt.id,
+        units: [{ angles, executionIdentity: "reviewer", workOrder: { requiredReads: [{ kind: "pr-body", sha256: receipt.prBodySha256 }] } }],
+      }));
       await writeSealed(ledgerPath, JSON.stringify({
         ...target, gate: "review", headSha: HEAD_SHA, verdict: "clean", findings: [], executionMode: "fanout_fanin",
         roundIdentity: { completed: true, roundId: angles[0] },
