@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { mock, test } from "bun:test";
 import { initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
@@ -44,17 +44,23 @@ test("worker emission resolves the referenced spec and pins the same projection 
       assert.deepEqual(order.brief, await buildImplementationBrief({ body: spec, repoRoot: cwd, paths: ["plan.md"] }));
       for (const key of ["selfCheck", "workerRules", "commit", "requiredReads"]) assert.equal(Object.hasOwn(order.brief, key), false, key);
 
-      const verify = () => runNode(verifier, ["--role", role, emitted.executionIdentity], options);
+      const verify = (...selectors) => runNode(verifier, ["--role", role, emitted.executionIdentity, ...selectors], options);
       const contextReceipt = pullReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef);
       const templateReceipt = templateReceiptPath(path.join(cwd, "tmp"), emitted.workOrderRef);
       const contextText = await readFile(contextReceipt, "utf8");
       assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_missing");
+      const missing = await verify("--jq", ".reason");
+      assert.equal(missing.code, 1);
+      assert.equal(missing.stdout.trim(), "template_receipt_missing");
       const bound = await runNode(puller, ["--role", role, emitted.executionIdentity], options);
       assert.equal(bound.code, 0, bound.stderr || bound.stdout);
       assert.match(bound.stdout, /structural-quality\.md/);
       assert.match(bound.stdout, /changes\/README\.md/);
       assert.match(bound.stdout, /<type>\(<scope>\)/);
       assert.equal((await verify()).code, 0);
+      const accepted = await verify("--fields", "ok");
+      assert.equal(accepted.code, 0);
+      assert.equal(accepted.stdout.trim(), "true");
       const template = JSON.parse(await readFile(templateReceipt, "utf8"));
       await writeFile(templateReceipt, JSON.stringify({ ...template, templateDigest: "mismatch" }));
       assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_mismatch");
@@ -126,7 +132,7 @@ test("Claude Edit refuses a prose-only developer, another agent's pull and anoth
 
     const emission = await runNode(emitter, args, { cwd: checkout });
     assert.equal(emission.code, 0, emission.stderr || emission.stdout);
-    const { dispatchPrompt, executionIdentity } = JSON.parse(emission.stdout);
+    const { dispatchPrompt, executionIdentity, workOrderRef } = JSON.parse(emission.stdout);
     const contextLine = dispatchPrompt.match(/`([^`]+)`/)[1];
     assert.ok(contextLine.startsWith(`dev-loops-run --repo-root ${checkout} `), "the pointer selects the worktree's puller");
     assert.equal(claudeHook("bash", checkout, { command: `${contextLine}; :` }, "agent-a"), "deny");
@@ -143,9 +149,42 @@ test("Claude Edit refuses a prose-only developer, another agent's pull and anoth
     assert.equal(edit("agent-a"), "allow", "a third-party role cannot replace the bound agent's marker");
     assert.equal(edit("agent-b"), "deny");
     assert.equal(edit("agent-a", root), "deny");
+    const unitPath = path.join("tmp", "worker-work-orders", workOrderRef.replace(":", "-"));
+    const retained = JSON.parse(await readFile(path.join(root, unitPath, "current.json"), "utf8"));
+    const linked = path.join(checkout, unitPath, executionIdentity);
+    await mkdir(linked, { recursive: true });
+    const originalSpec = retained.workOrder.requiredReads[0].path;
+    const linkedSpec = path.join(linked, "spec.md");
+    retained.workOrder.requiredReads[0].path = linkedSpec;
+    await writeFile(path.join(linked, "context.md"), context.stdout.replace(originalSpec, linkedSpec));
+    await writeFile(linkedSpec, await readFile(originalSpec));
+    await writeFile(path.join(checkout, unitPath, "current.json"), JSON.stringify(retained));
+
     const replacement = await runNode(emitter, args, { cwd: checkout });
     assert.equal(replacement.code, 0, replacement.stderr || replacement.stdout);
     assert.equal(edit("agent-a"), "deny", "same-head replacement revokes earlier bindings");
+    const stalePull = await runNode(puller, [executionIdentity], { cwd: checkout });
+    assert.equal(JSON.parse(stalePull.stdout).refusal, "dispatch_reference_mismatch");
+    const staleHandback = await runNode(verifier, ["--role", "developer", executionIdentity], { cwd: checkout });
+    assert.equal(JSON.parse(staleHandback.stdout).reason, "dispatch_reference_mismatch");
+  });
+});
+
+test("invalid output selectors cannot supersede a published worker context", async () => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd);
+    await writeFile(path.join(cwd, "plan.md"), spec);
+    const args = ["--role", "developer", "--repo", "o/r", "--harness", "codex", "--plan-file", "plan.md"];
+    const first = await runNode(emitter, args, { cwd });
+    assert.equal(first.code, 0, first.stderr || first.stdout);
+    const { executionIdentity } = JSON.parse(first.stdout);
+    for (const selector of [["--fields", "ok", "--silent"], ["--fields", "unknown"], ["--jq", "["]]) {
+      const failed = await runNode(emitter, [...args, ...selector], { cwd });
+      assert.equal(failed.code, 2, failed.stderr);
+      assert.match(failed.stderr, /BASE-JQ-OUTPUT-GUARANTEE/);
+      const existing = await runNode(puller, [executionIdentity], { cwd });
+      assert.equal(existing.code, 0, existing.stderr || existing.stdout);
+    }
   });
 });
 

@@ -680,7 +680,7 @@ export function workerContextRole(agentType) {
   const role = normalizeAgentType(agentType);
   return isWorkerAgentType(agentType) && WORKER_CONTEXT_ROLES.includes(role) ? role : null;
 }
-const WORKER_PULL_ARGUMENT_RE = new RegExp(`\\b${IDENTITY_PATTERN}\\b|--role\\s+(?:${Object.values(IDENTITY_ROLES).join("|")})\\b`);
+const WORKER_PULL_ARGUMENT_RE = new RegExp(`\\b${IDENTITY_PATTERN}\\b|--role(?:=|\\s|$)`);
 
 const isInsidePath = (p, root) => p === root || p.startsWith(`${root}/`);
 /** True when checkout-relative `rel` is under one of a grant's `allowedPaths` (segment prefix). */

@@ -12,10 +12,10 @@ import { resolveSpecFromBody } from "@dev-loops/core/loop/spec-authority";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseIssueNumber, parsePrNumber } from "../_cli-primitives.mjs";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
-import { assertDispatchAdapter, buildDispatchPayload, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest, WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
+import { assertDispatchAdapter, buildDispatchPayload, buildDispatchPointer, materializationHash, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest, WorkOrderRefusal, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
 import { viewIssue } from "../github/view-issue.mjs";
 import { viewPr } from "../github/view-pr.mjs";
-import { emitResult, JQ_OUTPUT_PARSE_OPTIONS } from "../lib/jq-output.mjs";
+import { emitResult, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildImplementationBrief } from "./implementation-brief.mjs";
 
@@ -24,7 +24,10 @@ const USAGE = `Usage: emit-worker-work-order.mjs --role <developer|docs|quality>
 
 Emit a worker context and its exact dispatch payload from the referenced spec.
 Run from the authorized branch checkout. A PR reference requires a formal PR-body spec.
-Exit 0 publishes the pointer; exit 1 prints a refusal and its recovery.`;
+Exit 0 publishes the pointer; exit 1 prints a refusal and its recovery.
+Invalid output selectors exit 2 without superseding a worker context.
+
+${JQ_OUTPUT_USAGE}`;
 const RECOVERY = "rerun the emitter with the target branch checkout and exactly one canonical spec reference; dispatch its new pointer";
 const refuse = (reason, error) => new WorkOrderRefusal(reason, error, false, RECOVERY);
 const unitPath = (tmpRoot, ref) => path.join(tmpRoot, "worker-work-orders", ref.replace(":", "-"));
@@ -35,40 +38,36 @@ ${JSON.stringify(order, null, 2)}
 \`\`\`
 `;
 
-async function locateWorker({ ref, execution, tmpRoots, pull }) {
+async function locateWorker({ ref, execution, cwd, pull }) {
   if (!/^(?:developer|docs|quality):[0-9a-f]{64}$/.test(ref)) return null;
-  for (const root of tmpRoots) {
-    const dir = unitPath(root, ref);
-    // The latest atomically published plan wins. Older executions of this unit cannot pull or hand back.
-    const plan = await readFile(path.join(dir, "current.json"), "utf8").then(JSON.parse).catch((error) => {
-      if (error?.code === "ENOENT") return null;
-      throw refuse("local_materialization_integrity_failure", `worker plan under ${dir} is unreadable: ${error.message}`);
-    });
-    if (!plan) continue;
-    if (plan.executionIdentity !== execution) continue;
-    const { workOrder } = plan;
-    const executionDir = path.join(dir, execution);
-    if (!workOrder?.requiredReads?.length) throw refuse("local_materialization_integrity_failure", `worker plan under ${dir} is missing its pinned spec`);
-    if (pull) {
-      const { path: file, bytes, sha256 } = workOrder.requiredReads[0];
-      let spec;
-      try {
-        const canonical = path.join(await realpath(executionDir), "spec.md");
-        if (file !== canonical) throw new Error("spec path does not match the execution");
-        spec = await readFile(canonical);
-      } catch (error) {
-        throw refuse("local_materialization_integrity_failure", `worker spec under ${executionDir} is unreadable: ${error.message}`);
-      }
-      if (materializationHash(spec) !== workOrder.specDigest || sha256 !== workOrder.specDigest.slice(7) || spec.length !== bytes) {
-        throw refuse("local_materialization_integrity_failure", `worker spec ${file} no longer matches the emitted bytes`);
-      }
+  const dir = unitPath(resolveGateArtifactTmpRoot(cwd), ref);
+  // The latest atomically published plan wins. Older executions of this unit cannot pull or hand back.
+  const plan = await readFile(path.join(dir, "current.json"), "utf8").then(JSON.parse).catch((error) => {
+    if (error?.code === "ENOENT") return null;
+    throw refuse("local_materialization_integrity_failure", `worker plan under ${dir} is unreadable: ${error.message}`);
+  });
+  if (!plan || plan.executionIdentity !== execution) return null;
+  const { workOrder } = plan;
+  const executionDir = path.join(dir, execution);
+  if (!workOrder?.requiredReads?.length) throw refuse("local_materialization_integrity_failure", `worker plan under ${dir} is missing its pinned spec`);
+  if (pull) {
+    const { path: file, bytes, sha256 } = workOrder.requiredReads[0];
+    let spec;
+    try {
+      const canonical = path.join(await realpath(executionDir), "spec.md");
+      if (file !== canonical) throw new Error("spec path does not match the execution");
+      spec = await readFile(canonical);
+    } catch (error) {
+      throw refuse("local_materialization_integrity_failure", `worker spec under ${executionDir} is unreadable: ${error.message}`);
     }
-    return {
-      ...plan, materializationPath: path.join(executionDir, "context.md"),
-      materializationHash: materializationHash(render(workOrder, execution)), subject: workOrder.target,
-    };
+    if (materializationHash(spec) !== workOrder.specDigest || sha256 !== workOrder.specDigest.slice(7) || spec.length !== bytes) {
+      throw refuse("local_materialization_integrity_failure", `worker spec ${file} no longer matches the emitted bytes`);
+    }
   }
-  return null;
+  return {
+    ...plan, materializationPath: path.join(executionDir, "context.md"),
+    materializationHash: materializationHash(render(workOrder, execution)), subject: workOrder.target,
+  };
 }
 
 for (const role of WORKER_CONTEXT_ROLES) {
@@ -110,6 +109,9 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       stdout.write(`${USAGE}\n`);
       return 0;
     }
+    const outputError = preflightFieldsSpec(values.fields, { jq: values.jq, silent: values.silent, stderr })
+      ?? preflightJqFilter(values.jq, { stderr });
+    if (outputError !== undefined) return outputError;
     const { role, harness } = values;
     if (!WORKER_CONTEXT_ROLES.includes(role) || [values.issue, values.pr, values["plan-file"]].filter((v) => v !== undefined).length !== 1) {
       throw refuse("invalid_worker_request", "choose a worker role and one of --issue, --pr or --plan-file");
@@ -145,16 +147,24 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const identity = { workOrderRef, workOrderDigest: workOrderDigest(workOrder), executionIdentity };
     const model = harness === "codex" ? null : resolveRoleModel(config, { role, harness });
     const nativeOverrides = harness === "codex" ? resolveRoleDispatch(configResult, { role, harness }).nativeOverrides : {};
+    const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot: executionTmpRoot });
+    const dispatchPayload = { ...buildDispatchPayload({ role, harness, prompt: dispatchPrompt, cwd: checkout, executionIdentity, model }), ...nativeOverrides };
+    // Validate data-dependent output errors before superseding the current worker. Emit only after persistence succeeds.
+    let output = "";
+    const status = emitResult({ ok: true, ...identity, dispatchPrompt, dispatchPayload }, {
+      fields: values.fields, jq: values.jq, silent: values.silent, stdout: { write: (text) => { output += text; } }, stderr,
+    });
+    if (status === 2) return status;
     await mkdir(dir, { recursive: true });
     await mkdir(executionDir);
     await writeFile(specPath, spec);
     await writeFile(path.join(executionDir, "context.md"), render(workOrder, executionIdentity));
-    const dispatchPrompt = await publishExecution({ tmpRoot: executionTmpRoot, identity });
-    const dispatchPayload = { ...buildDispatchPayload({ role, harness, prompt: dispatchPrompt, cwd: checkout, executionIdentity, model }), ...nativeOverrides };
+    await writeExecutionIndex(executionTmpRoot, identity);
     const pending = path.join(executionDir, "current.json");
     await writeFile(pending, `${JSON.stringify({ ...identity, workOrder })}\n`);
     await rename(pending, path.join(dir, "current.json"));
-    return emitResult({ ok: true, ...identity, dispatchPrompt, dispatchPayload }, { fields: values.fields, jq: values.jq, silent: values.silent, stdout, stderr });
+    if (output) stdout.write(output);
+    return status;
   } catch (error) {
     if (!values?.silent) stdout.write(`${JSON.stringify({ ok: false, refusal: error.refusal ?? "worker_emission_failed", error: error.message, recovery: error.recovery ?? RECOVERY })}\n`);
     stderr.write(`${formatCliError(error)}\n`);

@@ -33,6 +33,14 @@ test("implementation workers need their own pull pointer and a grant for the tar
   }
 });
 
+test("worker template lookup accepts only the sanctioned role argument form", () => {
+  const command = "dev-loops-run scripts/github/pull-work-order.mjs --role";
+  assert.equal(decideBashGate({ agentType: "developer", command: `${command} developer` }).decision, "allow");
+  for (const suffix of ["=developer", "='developer'", " 'developer'"]) {
+    assert.match(decideBashGate({ agentType: "developer", command: command + suffix }).reason, /WORKER_PULL_LINE/);
+  }
+});
+
 // The judge's root form of the pull line: allowed only for a safe root that holds the execution index entry.
 const ROOT_ID = "j1-0123abcd";
 const rootPull = (root, id = ROOT_ID) => `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${id}`;

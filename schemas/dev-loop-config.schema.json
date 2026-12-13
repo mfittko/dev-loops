@@ -401,7 +401,7 @@
                         }
                       },
                       "developer-checklist": {
-                        "description": "Developer self-check lines for this angle, each `<ID>: <text>`. The developer brief renders them as selfCheck items from `gates.draft.angles`. `resolveReviewerRole` also renders the lines into the draft_gate angle prompt (PRE-PR-DEVELOPER-SELF-CHECK).",
+                        "description": "Developer checklist lines for this angle, each `<ID>: <text>`. `resolveReviewerRole` renders the lines into the draft_gate angle prompt.",
                         "minItems": 1,
                         "type": "array",
                         "items": {
@@ -663,7 +663,7 @@
                         }
                       },
                       "developer-checklist": {
-                        "description": "Developer self-check lines for this angle, each `<ID>: <text>`. The developer brief renders them as selfCheck items from `gates.draft.angles`. `resolveReviewerRole` also renders the lines into the draft_gate angle prompt (PRE-PR-DEVELOPER-SELF-CHECK).",
+                        "description": "Developer checklist lines for this angle, each `<ID>: <text>`. `resolveReviewerRole` renders the lines into the draft_gate angle prompt.",
                         "minItems": 1,
                         "type": "array",
                         "items": {
@@ -925,7 +925,7 @@
                         }
                       },
                       "developer-checklist": {
-                        "description": "Developer self-check lines for this angle, each `<ID>: <text>`. The developer brief renders them as selfCheck items from `gates.draft.angles`. `resolveReviewerRole` also renders the lines into the draft_gate angle prompt (PRE-PR-DEVELOPER-SELF-CHECK).",
+                        "description": "Developer checklist lines for this angle, each `<ID>: <text>`. `resolveReviewerRole` renders the lines into the draft_gate angle prompt.",
                         "minItems": 1,
                         "type": "array",
                         "items": {
