@@ -82,7 +82,11 @@ contracts and its own judgement and records the source. A coordinator applies th
 Merge approval by question (`MERGE-ASK-APPROVAL`, owned by [merge preconditions](./merge-preconditions.md), ADR 0315). Under Claude Code, the orchestrator obtains the per-merge approval of an escalated or stable-release merge by asking one question: `Approve merge of <owner/name> PR #<n> at head <40-hex> with patch-id <40-hex>?` The orchestrator fills in the current head SHA and patch-id (it leaves out ` with patch-id <40-hex>` when the merge check prints none), offers the options exactly `Yes` (description exactly `Approve this merge`) and `No` (description exactly `Do not merge`) with no other field such as a preview, and sets single select. Only the answer exactly `Yes` counts. A yes answer is the approval. The PostToolUse hook records it and posts the `approve merge` line. The orchestrator and every subagent never post that line and never read or write the record directory. After a head change, the orchestrator asks the question again only when the patch-id also changed, or when the approved question or the current `merge-pr.mjs --check` output carries no patch-id. On a machine that holds the hook key, `merge-pr.mjs` refuses a hand-typed line, so the question (or an APPROVED review on the current head) is the only path. A reader without the key (Pi, the CI gate-evidence runner) treats a hook-marked comment as a plain line. Under Pi, without the key, the operator keeps posting the comment line by hand. A Pi session on a machine that also holds the key is refused; its recovery is an APPROVED review on the current head, or running the merge under Claude Code.
 
 <!-- rule: MAIN-AGENT-ASK-NOT-BLOCK-LANES -->
-`MAIN-AGENT-ASK-NOT-BLOCK-LANES`: The question tool blocks the orchestrator's turn, so a pending question never halts running lanes (operator, 2026-11-20). While lanes run and the operator may be away, the orchestrator parks the pending decision in its reply text and on the PR or issue, leaves only that PR at its stop point, and keeps dispatching the other lanes. The orchestrator opens a blocking question only when every running lane waits on the answer, or when the operator is active in the session, meaning the operator wrote in the last few turns (operator, 2026-11-21). When the operator is active, the orchestrator asks through the question tool at once and does not park the pending decision. Parent: `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`.
+`MAIN-AGENT-ASK-NOT-BLOCK-LANES`: The orchestrator uses the available question tool's interaction mode for decisions under `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`.
+
+- With an asynchronous tool, ask immediately, even when the operator is away. Send the ask before the next wait. The question names the PR or issue, current head if applicable, last successful step, blocker, preserved work, recommended choice and the effect of each answer. A status reply alone does not ask the question. Only the dependent action waits. Continue authorized refreshes, handoffs, checks and other lanes within the lane cap without waiting for an operator prompt.
+- With a blocking tool, ask immediately when the operator is active (they wrote in the last few turns) or every running lane needs the answer. Otherwise, record the pending decision in the reply and on the PR or issue, continue independent lanes within the cap and ask as soon as every running lane needs the answer.
+- While the answer is pending, do not repeat the question on each wait or poll. Consume the answer once when it arrives and ignore duplicate delivery. Verify that the answer still applies against authoritative state. For example, a changed head invalidates head-bound approval unless the operation's existing approval rule preserves it. If current facts require a fresh decision, ask about those facts. A valid yes resumes the authorized action, no follows the declined path and no answer grants no authority. The existing approval and denial rules still apply.
 
 ### Signed owner approval from Codex
 
@@ -221,11 +225,16 @@ and dispatches its payload unchanged, without waiting for an operator message.
 When the runtime refuses the join, MAIN reports an immediate blocker with the
 worker's agent id, worktree path and branch, and dispatches no coordinator or worker.
 
-After five minutes without meaningful progress, flag needs-attention and diagnose native structured status and messages
-before redispatch. Distinguish a bounded sanctioned wait from unknown progress; silence or an outstanding
-child alone proves neither progress nor a stall. Pi-only `detect-agent-stall` files are not evidence of
-Codex liveness. Report an immediate blocker with artifact/head, last completed step, exact reason,
-preserved work, owner and next action; keep committed work available for the next authorized actor.
+Report a known blocker immediately with artifact/head, last completed step, exact reason,
+preserved work, owner and next action. Ask any required operator question under
+`MAIN-AGENT-ASK-NOT-BLOCK-LANES` without waiting for the five-minute diagnostic. Keep committed work
+available for the next authorized actor.
+
+A bounded sanctioned CI wait with a known deadline is expected progress. Silence or an outstanding
+child alone leaves unknown progress. After five minutes without meaningful progress, flag needs-attention
+and diagnose native structured status and messages before redispatch. Never redispatch a live worker.
+A completed worker's result triggers the next authorized step. Pi-only `detect-agent-stall` files are not
+evidence of Codex liveness.
 
 Active joining mitigates an upstream idle-parent wake limitation and costs wait time and tokens;
 it does not fix the Codex parent wake mechanism. Public source at commit
