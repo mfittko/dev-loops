@@ -5,8 +5,8 @@ Canonical owner for the ADR (Architecture Decision Record) practice: when an acc
 RFC-worthy decisions reach the parent session / human operator through refiner escalation notes, the grill rationale comment or the review template's RFC-escalation sanity check.
 
 A fail-closed tripwire (issue [#1867](https://github.com/mfittko/dev-loops/issues/1867)) enforces part of this practice. `scripts/loop/check-adr-tripwire.mjs` runs at both ready-gate paths: `ready-for-review.mjs` and the raw `gh pr ready` guard `pre-pr-ready-gate.mjs`. It blocks any PR whose diff touches a decision-shaped surface. An edit of a `skills/docs/*-contract.md` file is no trigger (ADR 3782). The four trigger classes are:
-- the shared gate config `packages/core/src/config/extension-defaults.yaml`;
-- a change to a `GATE-EXEC-PROPORTIONALITY` field of a `.devloops` config source (`devloops-proportionality`);
+- a change to the parsed `packages/core/src/config/extension-defaults.yaml` after excluding `prompt` and `developer-checklist` from entries in `gates.<gate>.angles`. Comments do not count. Invalid YAML on either side triggers the check. Fix the YAML or add a decision record;
+- a change to a `GATE-EXEC-PROPORTIONALITY` field in the `.devloops` family or `.pi/dev-loop/defaults.yaml`, `.yml` or `.json` (`devloops-proportionality`);
 - a change to the `standingAuthorizations` block in `.devloops`;
 - a rule-modality (MUST/SHALL vs SHOULD vs MAY family) reversal on an existing `<!-- rule: <ID> -->`, including a keyword stripped from a rule that keeps its marker, or a rule removed outright from a still-present rule-bearing doc.
 
