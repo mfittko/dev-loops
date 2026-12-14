@@ -8,6 +8,8 @@ Supersedes in part [0220](0220-coordinator-report-points-replace-per-phase-handb
 
 Superseded in part by [0325](0325-coordinator-continues-at-routine-boundaries.md): the hand-back at every gate-round end and fix-pass end. The coordinator continues at a routine boundary, and the routine-boundary cap replaces the context bound.
 
+Amended by [4033](4033-coordinator-runs-base-refresh.md): a hand-back at `resolve_merge_conflicts` needs a failed `resolverResult` and a `recovery` (`base_refresh_not_run`).
+
 ## Context
 
 ADR 0220 let a unit coordinator continue past a report point. A long run then carried gate and fix-pass context into later rounds and grew without a bound.
