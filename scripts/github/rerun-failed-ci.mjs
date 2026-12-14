@@ -74,12 +74,15 @@ export async function findHeadCiRun(options, runtime = {}) {
   const newest = new Map();
   for (const run of runs) { const key = run.workflowDatabaseId ?? run.workflowName; if (!newest.has(key)) newest.set(key, run); }
   const open = [...newest.values()].filter((run) => !isGreen(run));
-  // An unsettled run is returned first so the bounded wait runs before the ambiguity count.
+  // An unsettled run is returned first so the bounded wait runs before the ambiguity count; it carries the not-green
+  // runs so rerunFailedCi can count them when the wait ends with the run still unsettled.
   const unsettled = open.find((run) => run.status !== "completed");
-  if (unsettled) return unsettled;
-  if (open.length > 1) throw refuse(`ambiguous_run: ${open.length} workflows are not green at head ${headSha}: ${open.map((run) => `run ${run.databaseId} (${run.workflowName})`).join(", ")}; pick one with --run-id`, rerunCommand(options, "<run id>"));
+  if (unsettled) return { ...unsettled, notGreen: open };
+  if (open.length > 1) throw ambiguousRun(options, open);
   return open[0] ?? runs[0];
 }
+
+const ambiguousRun = (options, open) => refuse(`ambiguous_run: ${open.length} workflows are not green at head ${options.headSha}: ${open.map((run) => `run ${run.databaseId} (${run.workflowName})`).join(", ")}; pick one with --run-id`, rerunCommand(options, "<run id>"));
 
 /** The run's failed jobs, the verify aggregator excepted. */
 export async function failedCauseJobs({ repo, runId }, runtime = {}) {
@@ -169,6 +172,7 @@ export async function rerunFailedCi(options, runtime = {}) {
   const { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = runtime;
   const run = await waitForHeadCiRun(options, runtime);
   if (!run) throw refuse(`no_run: no CI run found for head ${options.headSha}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options));
+  if (run.status !== "completed" && run.notGreen?.length > 1) throw ambiguousRun(options, run.notGreen);
   if (run.status !== "completed") throw refuse(`run_in_progress: CI run ${run.databaseId} is still ${run.status} after waiting up to ${(runtime.waitBudgetMs ?? WAIT_BUDGET_MS) / 1000}s; run wait-pr-checks.mjs once, then emit again`, waitRecovery(options));
   if (isGreen(run)) throw refuse(`run_succeeded: CI run ${run.databaseId} completed green with no failed job; run wait-pr-checks.mjs for a fresh read and do not emit a ci-failure fixer order`, waitRecovery(options));
   if (!isRerunnableAttempt(run.attempt)) throw refuse(`attempt_cap: CI run ${run.databaseId} is at attempt ${run.attempt} of ${DEFAULT_MAX_ATTEMPTS}; emit the ci-failure fixer order instead`, fixerRecovery(options));

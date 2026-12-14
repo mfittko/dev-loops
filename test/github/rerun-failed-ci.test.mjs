@@ -225,6 +225,20 @@ test("an in-progress run beside a failed workflow is waited for before ambiguous
   assert.equal(calls.length, 2);
 });
 
+test("a failed run beside a workflow that stays in progress through the wait refuses ambiguous_run with a --run-id recovery, without a rerun call", async () => {
+  const stuck = runs(wf(99, 1, "ci", { status: "in_progress", conclusion: null }), wf(98, 2, "other-ci"));
+  const { call, calls } = await run([stuck, stuck], NAMED);
+  await assert.rejects(call(), (error) => /^ambiguous_run.*run 99 \(ci\).*run 98 \(other-ci\)/.test(error.message)
+    && error.recovery === `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha} --run-id <run id> --job 'test (shard 2)' --reason 'flake: no defect'`);
+  assert.equal(calls.length, 2);
+});
+
+test("a single in-progress run after the wait keeps run_in_progress", async () => {
+  const stuck = runs(wf(99, 1, "ci", { status: "in_progress", conclusion: null }), wf(98, 2, "other-ci", { conclusion: "success" }));
+  const { call } = await run([stuck, stuck]);
+  await assert.rejects(call(), (error) => /^run_in_progress/.test(error.message));
+});
+
 test("a skipped newest run counts as green, so the older failed run of that workflow is not a candidate", async () => {
   const { call } = await run([runs(wf(60, 1, "ci", { conclusion: "skipped" }), wf(61, 1, "ci"))]);
   await assert.rejects(call(), (error) => /^run_succeeded/.test(error.message));
