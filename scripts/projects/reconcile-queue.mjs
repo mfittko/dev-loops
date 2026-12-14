@@ -20,7 +20,7 @@ import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mjs";
 import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode, validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus } from "@dev-loops/core/projects/projects-access";
-import { boardSelector, readDevloopsSettings, resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
+import { applyDevloopsBoard, readDevloopsSettings, resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
 import { runChild as _runChild } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <number|id|board-uri>]
@@ -189,7 +189,8 @@ async function defaultReadStatus(args, itemId, { env, runChild }) {
 async function main(args, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false } = {}) {
   validateProjectsRepo(args.repo);
   if (args.project === undefined) {
-    const { tracker, error, trackerError } = readDevloopsSettings(cwd);
+    const config = readDevloopsSettings(cwd);
+    const { tracker, error, trackerError } = config;
     const configError = error ?? trackerError;
     if (configError && args.projectTitle === undefined) {
       throw Object.assign(new Error(`config read/parse error: ${configError}`), { code: "INVALID_PROJECT" });
@@ -197,9 +198,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
     if (tracker?.board === undefined && args.projectTitle === undefined) {
       return { ok: true, moved: 0, unchanged: 0, reconciled: [] };
     }
-    const selector = boardSelector(tracker?.board);
-    if (selector?.project) args.project = String(selector.project);
-    else if (selector?.title) args.projectTitle = selector.title;
+    applyDevloopsBoard(args, cwd, config);
   }
 
   const list = await (listItems ?? ((a, o) => listQueueItems(a, o)))(

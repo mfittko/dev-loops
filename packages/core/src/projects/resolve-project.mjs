@@ -189,9 +189,9 @@ function findProject(projects, { projectRef, projectTitle }, owner) {
 
 // Apply .devloops board settings when --project was not passed. Precedence:
 // explicit --project flag > tracker.board.number/tracker.board.title. Mutates args.
-function applyDevloopsBoard(args, cwd) {
+function applyDevloopsBoard(args, cwd, config) {
   if (args.project === undefined) {
-    const settings = resolveSettings(cwd);
+    const settings = boardSelector((config ?? readDevloopsSettings(cwd)).tracker?.board);
     if (settings?.project) args.project = String(settings.project);
     else if (settings?.title) args.projectTitle = settings.title;
   }
