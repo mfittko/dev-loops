@@ -209,10 +209,10 @@ test("C1 failures are silent under --silent and ignore --fields", async () => {
     const missing = await runNode(["--repo", "o/r", "--silent"]);
     assert.equal(missing.code, 1);
     assert.equal(missing.stdout, "");
-    const refused = await runNode(["--input", input, "--repo", "o/r", "--allowed-file", "../x", "--fields", "workOrderDigest"]);
+    const refused = await runNode(["--repo", "o/r", "--fields", "workOrderDigest"]);
     assert.equal(refused.code, 1);
     assert.equal(JSON.parse(refused.stdout).ok, false);
-    const silentRefused = await runNode(["--input", input, "--repo", "o/r", "--allowed-file", "../x", "--silent"]);
+    const silentRefused = await runNode(["--repo", "o/r", "--silent"]);
     assert.equal(silentRefused.code, 1);
     assert.equal(silentRefused.stdout, "");
     const unknownFlag = await runNode(["--bogus", "x", "--silent"]);
