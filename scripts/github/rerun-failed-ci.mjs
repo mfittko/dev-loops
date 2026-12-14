@@ -54,7 +54,7 @@ async function ghJson(args, { env = process.env, ghCommand = "gh", runChild = de
 }
 
 const RUN_FIELDS = "databaseId,status,conclusion,attempt,headSha,workflowName,workflowDatabaseId";
-const isGreen = (run) => run.status === "completed" && run.conclusion === "success";
+export const isGreen = (run) => run.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion);
 
 /**
  * The run to act on at the head ({ databaseId, status, conclusion, attempt }), or undefined when the head has none.
@@ -64,7 +64,8 @@ const isGreen = (run) => run.status === "completed" && run.conclusion === "succe
 export async function findHeadCiRun(options, runtime = {}) {
   const { repo, headSha, runId } = options;
   if (runId) {
-    const run = await ghJson(["run", "view", String(runId), "--repo", repo, "--json", RUN_FIELDS], runtime, `CI run ${runId}`);
+    const run = await ghJson(["run", "view", String(runId), "--repo", repo, "--json", RUN_FIELDS], runtime, `CI run ${runId}`)
+      .catch((error) => { throw /HTTP 404/.test(error.message) ? refuse(`no_run: CI run ${runId} does not exist in ${repo}; drop --run-id to look the run up from the head`, rerunCommand(options)) : error; });
     if (run?.headSha !== headSha) throw refuse(`no_run: CI run ${runId} belongs to head ${run?.headSha}, not ${headSha}; drop --run-id to look the run up from the head`, rerunCommand(options));
     return run;
   }
@@ -73,6 +74,9 @@ export async function findHeadCiRun(options, runtime = {}) {
   const newest = new Map();
   for (const run of runs) { const key = run.workflowDatabaseId ?? run.workflowName; if (!newest.has(key)) newest.set(key, run); }
   const open = [...newest.values()].filter((run) => !isGreen(run));
+  // An unsettled run is returned first so the bounded wait runs before the ambiguity count.
+  const unsettled = open.find((run) => run.status !== "completed");
+  if (unsettled) return unsettled;
   if (open.length > 1) throw refuse(`ambiguous_run: ${open.length} workflows are not green at head ${headSha}: ${open.map((run) => `run ${run.databaseId} (${run.workflowName})`).join(", ")}; pick one with --run-id`, rerunCommand(options, "<run id>"));
   return open[0] ?? runs[0];
 }
@@ -166,7 +170,7 @@ export async function rerunFailedCi(options, runtime = {}) {
   const run = await waitForHeadCiRun(options, runtime);
   if (!run) throw refuse(`no_run: no CI run found for head ${options.headSha}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options));
   if (run.status !== "completed") throw refuse(`run_in_progress: CI run ${run.databaseId} is still ${run.status} after waiting up to ${(runtime.waitBudgetMs ?? WAIT_BUDGET_MS) / 1000}s; run wait-pr-checks.mjs once, then emit again`, waitRecovery(options));
-  if (run.conclusion === "success") throw refuse(`run_succeeded: CI run ${run.databaseId} completed green with no failed job; run wait-pr-checks.mjs for a fresh read and do not emit a ci-failure fixer order`, waitRecovery(options));
+  if (isGreen(run)) throw refuse(`run_succeeded: CI run ${run.databaseId} completed green with no failed job; run wait-pr-checks.mjs for a fresh read and do not emit a ci-failure fixer order`, waitRecovery(options));
   if (!isRerunnableAttempt(run.attempt)) throw refuse(`attempt_cap: CI run ${run.databaseId} is at attempt ${run.attempt} of ${DEFAULT_MAX_ATTEMPTS}; emit the ci-failure fixer order instead`, fixerRecovery(options));
   if (options.jobs?.length) {
     const failed = new Set((await failedCauseJobs({ repo: options.repo, runId: run.databaseId }, runtime)).map((job) => job.name));

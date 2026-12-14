@@ -207,9 +207,26 @@ test("--run-id of a run at another head refuses no_run with the command without 
   assert.equal(calls.length, 1);
 });
 
-test("--run-id of a run that does not exist fails closed with the gh error", async () => {
-  const { call } = await run([{ assertArgs: ["view", "404"], exitCode: 1, stderr: "could not find any workflow run" }], { runId: "404" });
-  await assert.rejects(call(), /Failed to read CI run 404: could not find any workflow run/);
+test("--run-id of a run that does not exist refuses no_run naming the id, with the command without --run-id, and makes no rerun call", async () => {
+  const { call, calls } = await run([{ assertArgs: ["view", "404404"], exitCode: 1, stderr: "HTTP 404: Not Found" }], { runId: "404404" });
+  await assert.rejects(call(), (error) => /^no_run: CI run 404404 does not exist/.test(error.message) && error.recovery === `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha}`);
+  assert.equal(calls.length, 1);
+});
+
+test("--run-id read that fails for another reason keeps the Failed to read error", async () => {
+  const { call } = await run([{ assertArgs: ["view", "99"], exitCode: 1, stderr: "HTTP 502: Bad Gateway" }], { runId: "99" });
+  await assert.rejects(call(), /Failed to read CI run 99: HTTP 502/);
+});
+
+test("an in-progress run beside a failed workflow is waited for before ambiguous_run is counted", async () => {
+  const { call, calls } = await run([runs(wf(99, 1, "ci", { status: "in_progress", conclusion: null }), wf(98, 2, "other-ci")), runs(wf(99, 1, "ci"), wf(98, 2, "other-ci"))]);
+  await assert.rejects(call(), (error) => /^ambiguous_run/.test(error.message));
+  assert.equal(calls.length, 2);
+});
+
+test("a skipped newest run counts as green, so the older failed run of that workflow is not a candidate", async () => {
+  const { call } = await run([runs(wf(60, 1, "ci", { conclusion: "skipped" }), wf(61, 1, "ci"))]);
+  await assert.rejects(call(), (error) => /^run_succeeded/.test(error.message));
 });
 
 test("--run-id must be a positive integer", () => {
