@@ -11173,7 +11173,7 @@ test("issue 3275: CLI in a nested linked worktree refuses --tmp-root <main>/tmp 
     const { exitCode, err, calls } = await captureTmpRootRun(worktree, headSha, ["--tmp-root", path.join(mainRoot, "tmp")]);
     assert.equal(exitCode, 1);
     const json = JSON.parse(err.trim().split("\n").at(-1));
-    assert.ok(err.includes(path.join(mainRoot, "tmp")), "names the given root");
+    assert.ok(json.error.includes(`--tmp-root "${path.join(mainRoot, "tmp")}" resolves to`), "names the given root");
     assert.ok(err.includes(path.join(worktree, "tmp")), "names the expected root");
     assert.match(json.recovery, /rerun without `--tmp-root`/);
     assert.match(json.recovery, /drop the same `--tmp-root`\/`--context-tmp-root` from the round's later gate CLIs/);
