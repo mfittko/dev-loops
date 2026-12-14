@@ -13,7 +13,6 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { applyDevloopsBoard } from "./_resolve-project.mjs";
 import { main as listQueueItems } from "./list-queue-items.mjs";
 import { main as moveQueueItem } from "./move-queue-item.mjs";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
@@ -21,7 +20,7 @@ import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mjs";
 import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode, validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus } from "@dev-loops/core/projects/projects-access";
-import { resolveProjectSelector, parseItemRef } from "./_resolve-project.mjs";
+import { boardSelector, readDevloopsSettings, resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
 import { runChild as _runChild } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <number|id|board-uri>]
@@ -47,7 +46,7 @@ Options:
   --project <number|id|board-uri>
                           Project number (integer), node ID, or board URI. When
                           omitted, resolved from .devloops tracker.board number /
-                          title.
+                          title. With no board configured, returns an empty result.
   --help, -h              Show this help.
 
 Output (stdout):
@@ -188,10 +187,19 @@ async function defaultReadStatus(args, itemId, { env, runChild }) {
 }
 
 async function main(args, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false } = {}) {
-  // Resolve the board from .devloops when --project is absent. Idempotent (only
-  // mutates when args.project === undefined), so callers that reach main()
-  // directly (e.g. the loop-startup self-heal) still resolve the board.
-  applyDevloopsBoard(args, cwd);
+  validateProjectsRepo(args.repo);
+  if (args.project === undefined) {
+    const { tracker, error } = readDevloopsSettings(cwd);
+    if (error && args.projectTitle === undefined) {
+      throw Object.assign(new Error(`config read/parse error: ${error}`), { code: "INVALID_PROJECT" });
+    }
+    if (tracker?.board === undefined && args.projectTitle === undefined) {
+      return { ok: true, moved: 0, unchanged: 0, reconciled: [] };
+    }
+    const selector = boardSelector(tracker?.board);
+    if (selector?.project) args.project = String(selector.project);
+    else if (selector?.title) args.projectTitle = selector.title;
+  }
 
   const list = await (listItems ?? ((a, o) => listQueueItems(a, o)))(
     { repo: args.repo, project: args.project, projectTitle: args.projectTitle },
