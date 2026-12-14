@@ -938,8 +938,8 @@ export function extractSpecFromBody(body) {
   const matrix = detectAcDodMatrix(body);
   if (matrix.found && matrix.valid && matrix.rows.length > 0) {
     return {
-      acceptanceCriteria: matrix.rows.map((row) => row.criterion),
-      definitionOfDone: matrix.rows.map((row) => row.evidence),
+      acceptanceCriteria: matrix.rows.map((row) => row.criterion).filter(Boolean),
+      definitionOfDone: matrix.rows.map((row) => row.evidence).filter(Boolean),
       nonGoals,
     };
   }
