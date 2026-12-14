@@ -153,7 +153,7 @@ Each gate chain exits when one of these conditions is met:
 | Condition | Result |
 |---|---|
 | Posted review verdict is `clean` (an empty judge act list on a fully judged round, or no finding at a blocking severity and an empty act list on a round with an unjudged finding, per ADR 0089) | Gate passes; proceed to next boundary |
-| `pre_approval_gate` checkpoint `blocked` composed from a deterministic AC/DoD blocker over a completed review ledger (the comment records a **Review verdict** and **Gate blockers**) | Resolve each remaining blocker per [acceptance-criteria-verification.md step 5](acceptance-criteria-verification.md), which says when the writer ticks automatically and when the operator ticks with the CLI; then rerun the gate (the writer's next action is "rerun gate") |
+| `pre_approval_gate` checkpoint `blocked` composed from a deterministic AC/DoD blocker over a completed review ledger (the comment records a **Review verdict** and **Gate blockers**) | Resolve each remaining blocker per [acceptance-criteria-verification.md step 5](acceptance-criteria-verification.md), which limits ticks to the automatic gate path; then rerun the gate (the writer's next action is "rerun gate") |
 | `blocked` verdict from the review/fan-in itself (gate could not complete) | Stop; escalate to operator |
 | A stop condition of `GATE-EXEC-FIXER-CYCLE-BOUND` fires | Stop; escalate to operator |
 

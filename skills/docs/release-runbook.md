@@ -209,8 +209,8 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
 - Missing CHANGELOG section: the extraction step exits non-zero and no Release is
   created. The workflow checks out the tagged commit, so editing `CHANGELOG.md`
   alone is not enough — land the `## <version>` section through a release PR
-  (a branch, the pre-PR review, both gates, a squash merge), then move the tag
-  to the new squash commit and re-push:
+  (a branch, the pre-PR review, both gates, a squash merge), then hand off to the operator
+  for the forced tag replacement. Only the operator runs these commands.
 
   ```bash
   git tag -f -a v<version> -m v<version> <sha>

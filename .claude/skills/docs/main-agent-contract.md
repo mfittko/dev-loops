@@ -21,9 +21,7 @@ lists the raw commands that are forbidden. Read the index for the current list. 
 not copy it.
 
 The `SANCTIONED_COMMANDS` index marks the orchestrator-owned operations. A spawned `dev-loop`
-subagent routes them to the orchestrator:
-
-- Merge, through `scripts/github/merge-pr.mjs`.
+subagent routes them to the orchestrator. The orchestrator hands off merge execution to the operator and follows `WORKTREE-NONINTERACTIVE-FILE-OPS` for native inspection of the PR merge helper.
 - Board status transitions, through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs`.
 - Issue creation, through `scripts/github/create-issue.mjs`.
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
@@ -31,7 +29,7 @@ subagent routes them to the orchestrator:
 - Milestone create or edit, through `scripts/github/milestone.mjs` (main agent only).
 
 <!-- rule: MAIN-AGENT-ORCHESTRATOR-PUSH -->
-`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent runs two `git push` forms and no others. The first is `git -C <worktree> push --force-with-lease origin <lane-branch>` after a rebase reconciliation (step 9 of the copilot-pr-followup skill). It targets a lane branch, never the default branch, and uses `--force-with-lease` only. The second is the release tag push of step 2 of the [release runbook](release-runbook.md) and the tag re-cut forms under its "Failure modes". Every other main agent `git push` stays forbidden. Neither form needs a default-branch guard bypass. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved base; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push. The gate cannot tell a branch name from a tag name, so the `--force-with-lease` limit on a lane branch stays a contract rule.
+`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent pushes release tags only without force, following step 2 and the failure modes of the [release runbook](release-runbook.md). If a reconciliation rewrites a lane branch, the operator alone runs the lease-protected push to that branch. Routine lane pushes stay with the coordinator or fixer as assigned. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved base; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push.
 
 Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
@@ -55,6 +53,8 @@ priority and Yes/No options. Use the ask tool or a direct question if that tool 
 The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runbook.md) have standing authorization.
 
 ## Questions to the operator
+
+When the operator relays a gate decision or round note, only the orchestrator writes the focus file under `GATE-EXEC-OPERATOR-FOCUS`. Validate it through that rule's existing check before dispatch and pass the same path to the coordinator. All receiving roles consume it read-only. [Gate coordinator rules](gate-coordinator-contract.md)
 
 <!-- rule: MAIN-AGENT-OPERATOR-QUESTION-SCOPE -->
 `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`: Parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`. The orchestrator asks the
