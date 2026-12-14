@@ -25,6 +25,23 @@ test("refiner help excludes implementation-only --paths and the parser rejects i
   assert.equal(JSON.parse(result.stdout).refusal, "invalid_worker_request");
 });
 
+test.each(["issue", "pr"])("refiner preserves the trust refusal for a %s without origin/HEAD", async (kind) => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd, { branch: "main" });
+    const gh = await writeGhStub(cwd, [{
+      assertArgs: [kind, "view", "12"],
+      stdout: JSON.stringify({ number: 12, title: "Refine", body: spec, comments: [], headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]) }),
+    }]);
+    const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "codex", `--${kind}`, "12"], { cwd, env: gh.env });
+    assert.equal(result.code, 3, result.stderr || result.stdout);
+    assert.equal(result.stdout, "");
+    const refusal = JSON.parse(result.stderr);
+    assert.equal(refusal.ok, false);
+    assert.equal(refusal.state, "default_branch_unresolved");
+    assert.match(refusal.error, /git remote set-head origin --auto/);
+  });
+});
+
 test("refiner pulls the issue snapshot and review criteria before synthesis", async () => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd, { branch: "main" });

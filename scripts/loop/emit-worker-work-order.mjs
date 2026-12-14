@@ -6,7 +6,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { GATE_FULL_LABEL, loadDevLoopConfigStrict, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config";
 import { isTrustedGraphqlComment } from "@dev-loops/core/github/comment-trust";
-import { loadCommentTrustConfig } from "../github/_comment-trust-config.mjs";
+import { CommentTrustConfigError, loadCommentTrustConfig, writeCommentTrustRefusal } from "../github/_comment-trust-config.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { resolveSpecFromBody } from "@dev-loops/core/loop/spec-authority";
@@ -227,6 +227,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     if (output) stdout.write(output);
     return 0;
   } catch (error) {
+    if (error instanceof CommentTrustConfigError) return writeCommentTrustRefusal(error, stderr);
     if (!values?.silent) stdout.write(`${JSON.stringify({ ok: false, refusal: error.refusal ?? "worker_emission_failed", error: error.message, recovery: error.recovery ?? RECOVERY })}\n`);
     stderr.write(`${formatCliError(error)}\n`);
     return 1;
