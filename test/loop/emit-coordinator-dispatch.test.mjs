@@ -230,6 +230,11 @@ test("coordinator pulls deliver only the current entry and harness with the hand
         assert.match(template.stdout, /Hand back only at the run-ending cases in \[Unit coordinator boundaries\]/);
         assert.match(template.stdout, /startup-output path your unit ran.*openQuestions/);
         if (entry === "fresh") assert.match(template.stdout, /loop build-envelope --input .*Validate the envelope before loading any route pack/);
+        if (harness === "codex") {
+          assert.match(template.stdout, /4\. If the order has a handoff, resolve its `requiredReads`/);
+          assert.match(template.stdout, /5\. Check actual cwd and branch.*If the order has a handoff, verify the handoff cwd and branch authority.*isolated root.*stop/);
+          assert.match(template.stdout, /6\. Record actual parent\/child identities and CODEX_THREAD_ID.*If the order has a handoff, preserve.*nextAction subject to the progress check/);
+        }
       }
     }
   });

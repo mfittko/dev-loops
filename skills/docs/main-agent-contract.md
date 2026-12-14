@@ -170,19 +170,22 @@ fixed repository-relative `path`, verified `absolutePath`, authoritative lowerca
 Qualify `shasum` with `command -v shasum`, verify every contract against its `digest` with `shasum -a 256`, then
 fully read all three before scoped artifact writes, Git writes or targeted verification.
 Stop on missing/unreadable files, unsupported/malformed metadata, a hash mismatch or uncertainty;
-never substitute consumer-cwd role/setup files. Then resolve and read `handoff.requiredReads`
+never substitute consumer-cwd role/setup files. If the order has a handoff, resolve and read `handoff.requiredReads`
 in order from `toolchainRoot`; these relative reads do not have individual byte hashes.
 
 Check actual shell cwd, repository and branch independently. The recorded cwd describes
-emission only, not an instruction to move the shell. Verify `handoff.cwd` and branch authority,
+emission only. Bootstrap facts never authorize creating or acquiring a worktree.
+For every entry, record genuine native runtime provenance per [Codex runtime setup](copilot-loop-operations.md#codex-runtime-setup),
+without claiming Claude roles/hooks, and follow [Codex active joins](#codex-active-joins).
+
+For a fresh order, run startup as directed by Fresh entry in the coordinator role template.
+If the order has a handoff, verify `handoff.cwd` and branch authority,
 then use its valid isolated root explicitly as cwd for continuation. Invalid or conflicting
-handoff cwd remains a stop; bootstrap facts never authorize creating/acquiring a worktree.
-Preserve `stopRules`, `allowedFiles`, `outputRefs` and handoff authority. Follow the
+handoff cwd remains a stop.
+Only with a supplied handoff, preserve its `stopRules`, `allowedFiles`, `outputRefs` and authority and follow the
 handoff `nextAction` subject to the direct-handoff progress check in the coordinator role template.
 When the check confirms `laneCommits` for the verified branch, follow the refreshed
-pre-PR review `nextAction` within the pinned authority. Record genuine native
-runtime provenance per [Codex runtime setup](copilot-loop-operations.md#codex-runtime-setup),
-without claiming Claude roles/hooks, and follow [Codex active joins](#codex-active-joins).
+pre-PR review `nextAction` within the pinned authority.
 
 This additive data is authenticated by the existing materialization hash; each contract's
 `digest` participates in the shared canonical digest while absolute paths stay local-only.
