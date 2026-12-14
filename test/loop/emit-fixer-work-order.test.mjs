@@ -2362,8 +2362,12 @@ test("issue 3251: a smoke-only red head whose failed jobs carry GitHub timeout a
     assert.equal(ghCalls(loneVerifyOther), 2);
     // A re-run already started (attempt 2 in progress): emit nothing until CI settles.
     const inProgress = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "in_progress", attempt: 2 }]) }]);
-    await assert.rejects(emitCi(fx, { runChild: inProgress.runChild }, smokeOnly), (error) => /attempt 2 is in_progress, not completed.*rerun-failed-ci\.mjs/.test(error.message) && error.recovery === recovery);
+    const plainRecovery = `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${REPO} --pr ${PR} --head-sha ${fx.head}`;
+    await assert.rejects(emitCi(fx, { runChild: inProgress.runChild }, smokeOnly), (error) => /attempt 2 is in_progress, not completed.*rerun-failed-ci\.mjs/.test(error.message) && !/--run-id/.test(error.message) && error.recovery === plainRecovery);
     assert.equal(ghCalls(inProgress), 1);
+    // A run of another workflow is in progress while the CI run is red: the same plain recovery, so the script waits across workflows.
+    const otherInProgress = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 9, status: "in_progress", attempt: 1, workflowDatabaseId: 2, workflowName: "Gate evidence" }, { databaseId: 7, status: "completed", conclusion: "failure", attempt: 1, workflowDatabaseId: 1, workflowName: "CI" }]) }]);
+    await assert.rejects(emitCi(fx, { runChild: otherInProgress.runChild }, smokeOnly), (error) => /CI run 9 attempt 1 is in_progress/.test(error.message) && !/--run-id/.test(error.message) && error.recovery === plainRecovery);
     // The re-run completed green: the red ci file is stale, so no fixer order.
     const green = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", conclusion: "success", attempt: 2 }]) }]);
     await assert.rejects(emitCi(fx, { runChild: green.runChild }, smokeOnly), (error) => /completed green.*stale/.test(error.message) && error.recovery === `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`);

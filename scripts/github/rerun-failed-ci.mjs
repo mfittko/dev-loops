@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue,runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { requireTokenValue, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -103,7 +103,7 @@ const waitRecovery = ({ repo, pr }) => `dev-loops-run scripts/github/wait-pr-che
 const fixerRecovery = ({ repo, pr, headSha }) => `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo ${repo} --pr ${pr} --head-sha ${headSha} --phase full --ci-file <wait-pr-checks JSON path>`;
 const refuse = (message, recovery) => Object.assign(new Error(message), { recovery });
 /** This script's own command line for the caller's options; runId names the run to act on. */
-const rerunCommand = ({ repo, pr, headSha, jobs = [], reason }, runId) => `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}${runId ? ` --run-id ${runId}` : ""}${jobs.map((job) => ` --job ${JSON.stringify(job)}`).join("")}${reason ? ` --reason ${JSON.stringify(reason)}` : ""}`;
+const rerunCommand = ({ repo, pr, headSha, jobs = [], reason }, runId) => `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}${runId ? ` --run-id ${runId}` : ""}${jobs.map((job) => ` --job ${shellQuote(job)}`).join("")}${reason ? ` --reason ${shellQuote(reason)}` : ""}`;
 
 const USAGE = `Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--run-id <id>] [--job <failed job name> ... --reason <text>]
 Sanctioned re-run of the failed jobs of a PR head's completed CI run

@@ -187,7 +187,7 @@ test("an older failed run of a workflow whose newest run is green is not a candi
 test("two not-green newest runs refuse ambiguous_run naming each run, with a --run-id recovery that keeps --job and --reason", async () => {
   const { call, calls } = await run([runs(wf(99, 1, "ci"), wf(98, 2, "other-ci"))], NAMED);
   await assert.rejects(call(), (error) => /^ambiguous_run.*run 99 \(ci\).*run 98 \(other-ci\)/.test(error.message)
-    && error.recovery === `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha} --run-id <run id> --job "test (shard 2)" --reason "flake: no defect"`);
+    && error.recovery === `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha} --run-id <run id> --job 'test (shard 2)' --reason 'flake: no defect'`);
   assert.equal(calls.length, 1);
 });
 
