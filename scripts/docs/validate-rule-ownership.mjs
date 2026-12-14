@@ -293,11 +293,8 @@ const KNOWN_INTENTIONAL_DUPLICATE_SENTENCES = new Set([
   "The loop requires all of the following inputs before it may run:",
   "If any required part of this bundle is missing, incomplete, or ambiguous, the loop fails closed instead of guessing.",
   "- required acceptance criteria are missing",
-  // agents/developer.agent.md and agents/fixer.agent.md state the same Hard limits verbatim
-  // (issue 3654): both workers share one hard-limit wording, so the lines repeat by design.
-  "Do not use , shell redirection into repository files or any other script that rewrites files.",
-  "- Never run the merge script.",
-  "Never write or request an line.",
+  // The developer and fixer templates share this hard limit verbatim.
+  "Never pass or , run the merge script, or write or request an line.",
 ]);
 
 const USAGE = `Usage: validate-rule-ownership.mjs [--help]

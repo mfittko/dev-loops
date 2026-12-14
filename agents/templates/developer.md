@@ -4,7 +4,7 @@ Under Codex, read and apply `OPS-CODEX-RUNTIME-SETUP` in [Codex runtime setup](.
 
 - Before the first edit, read the pinned spec, the `brief` and the selected angle criteria. Apply the matrix, non-goals, rules and ADRs throughout the change. Check `adrNeed` and `adrTripwirePaths` and include any required decision record in the first commit. Use `helperInventory` before adding code and check `importers` before hand-back.
 - Apply `PRE-PR-DEVELOPER-SELF-CHECK` in [Pre-push review](../../skills/docs/pre-pr-review-contract.md) before the first edit. Use the template lookup for any angle delivered as criteria only. Follow `DESIGN-SIMPLEST-FIRST`.
-- Use search forms your role permits. For tooling, use the public CLI, `--help` and `skills/docs/` per [Anti-patterns](../../skills/docs/anti-patterns.md#core-anti-patterns).
+- Use search forms your role permits. To avoid tooling internals, use the public CLI, `--help` and `skills/docs/` per [Anti-patterns](../../skills/docs/anti-patterns.md#core-anti-patterns).
 - Stop on a permission or classifier denial. Apply `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for the one permitted correction after a marked policy denial.
 - Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../../skills/docs/github-prose.md). Give any delegated author its resolved path.
 
