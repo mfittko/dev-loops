@@ -292,7 +292,7 @@ forms. An interactive prompt hangs an agent shell. The `command` prefix skips
 the alias, and `-f` skips the prompt. A dispatch to an editing worker cites
 this rule by ID.
 
-Agents must keep hook paths and the PR merge helper out of shell commands, including searches and staging. Inspect them only through permitted native read tools. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial.
+All agents must keep hook paths out of shell commands, including searches and staging. Subagents must also keep the PR merge helper out of shell commands, including preflight and shell reads. Inspect these files only through permitted native read tools. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial.
 
 Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. The operator runs a scoped script that compares the complete changed-file set, including staged, unstaged and untracked paths, with the intended paths. The script stops on any mismatch before staging or committing and commits only the verified scope.
 

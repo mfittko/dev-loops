@@ -143,7 +143,7 @@ contract classes as pure read/observe, and the envelope builder names them in on
 read-only route means adding it there too. That keeps the field from contradicting a route's own
 stop rules. Because it derives only from target and strategy, it stays inside the byte-stable prefix.
 
-A coordinator brief ends at `await_final_human_approval` with the merge-ready evidence. The orchestrator hands off authorized merges to the operator. The operator runs the sanctioned preflight and merge under [Merge Preconditions](merge-preconditions.md#sanctioned-merge-wrapper-issue-1939). In keyless mode, on `approvalPath: comment_marker` the operator posts the exact `approveMergeLine` only when `--check` supplies one. Under signed Codex enforcement, `approveMergeLine` is always `null`, even for a verified marker. Follow `codexRecovery` before seeking fresh consent.
+A coordinator brief ends at `await_final_human_approval` with the merge-ready evidence. The orchestrator runs the sanctioned preflight and authorized merges, including eligible drains with recorded standing authorization, under [Merge Preconditions](merge-preconditions.md#sanctioned-merge-wrapper-issue-1939). In keyless mode, on `approvalPath: comment_marker` the operator posts the exact `approveMergeLine` only when `--check` supplies one. Under signed Codex enforcement, `approveMergeLine` is always `null`, even for a verified marker. Follow `codexRecovery` before seeking fresh consent.
 
 ## Acceptance templates
 

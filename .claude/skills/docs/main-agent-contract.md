@@ -21,7 +21,9 @@ lists the raw commands that are forbidden. Read the index for the current list. 
 not copy it.
 
 The `SANCTIONED_COMMANDS` index marks the orchestrator-owned operations. A spawned `dev-loop`
-subagent routes them to the orchestrator. The orchestrator hands off merge execution to the operator and follows `WORKTREE-NONINTERACTIVE-FILE-OPS` for native inspection of the PR merge helper.
+subagent routes them to the orchestrator.
+
+- The orchestrator runs the sanctioned preflight and authorized merges through `scripts/github/merge-pr.mjs` under [Merge Preconditions](./merge-preconditions.md#sanctioned-merge-wrapper-issue-1939), including eligible drains with recorded standing authorization.
 - Board status transitions, through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs`.
 - Issue creation, through `scripts/github/create-issue.mjs`.
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
