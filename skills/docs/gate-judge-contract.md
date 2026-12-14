@@ -267,7 +267,7 @@ the repo's registered rules (`skills/docs/required-rules.json`). A clustered act
 (`fingerprint` plus its text fields); the fixer runs each sibling `siteQuery` and covers its sites in the item's record,
 and the act list carries the entries. The fixer fixes every site the
 query returns, or records a skip reason for each skipped site (`returnedSites[]` and `sites[]`).
-Site coverage is keyed by act-item fingerprint in `siteCoverage[]`, which the full handoff carries, so a threadless act item is covered too. A query that returns no site records a
+The full fixer disposition requires `siteCoverage[]` keyed by act-item fingerprint, including threadless items. CI failure orders report only `{ headSha }` after running the same queries and fixing the sites. The following coverage fields apply only to the fixer disposition. A query that returns no site records a
 non-empty `noSitesReason` in place of `returnedSites[]`. A doc_lag item needs a fixed or skipped
 site for every `statedSurfaces[]` entry. A matcher item needs one
 `input_form` site per listed accepted and rejected form. `verify-fixer-disposition.mjs` fails a record that leaves a returned site neither fixed nor skipped with a

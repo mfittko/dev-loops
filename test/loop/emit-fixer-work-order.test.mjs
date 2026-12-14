@@ -1964,6 +1964,7 @@ test("a full-phase work order carries no siteCoverage skeleton", async () => {
   await withFixture(async ({ emit }) => {
     const { workOrder, promptPath } = await emit({});
     assert.equal(workOrder.siteCoverage, undefined);
+    assert.match(await templateOf(workOrder), /The full fixer disposition requires `siteCoverage\[\]`/);
     assert.doesNotMatch(await readFile(promptPath, "utf8"), /siteCoverage/);
   });
 });
@@ -2395,10 +2396,10 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     // A full order carries no site coverage skeleton (ADR 0311).
     assert.equal(unit.workOrder.siteCoverage, undefined);
     const text = await templateOf(unit.workOrder);
-    const [procedure] = text.split("\n## Rules\n");
-    assert.match(procedure, /Run the `siteQuery` at the head and fix every site it returns/);
-    assert.match(procedure, /The CI artifact contains only `\{ headSha \}`/);
-    assert.doesNotMatch(procedure, /`siteCoverage\[\]/, "CI must not use a site-coverage artifact");
+    assert.match(text, /CI failure orders report only `\{ headSha \}`/);
+    assert.match(text, /Run the `siteQuery` at the head and fix every site it returns/);
+    assert.match(text, /The CI artifact contains only `\{ headSha \}`/);
+    assert.doesNotMatch(text, /the full handoff carries|Record site coverage per act item/, "CI must not use a site-coverage artifact");
     assert.match(text, /When your execution context has an `act-list` read, also fix every act item in it/);
     // The act items and the no-defect re-run never share an order: the push starts a new CI run.
     assert.match(text, /When files changed, deliver your fixing commit below even if you found no CI defect\. Run no `rerun-failed-ci\.mjs` call on this path/);
@@ -2631,6 +2632,8 @@ test("AC1b: --completion-only after a crash before the push emits at the plan he
     const template = await templateOf(unit.workOrder);
     assert.match(template, /Step 1 of the delivery steps: stop and report when the local HEAD is not `candidateHead`/);
     assert.ok(template.includes("`git push origin HEAD`"));
+    assert.match(template, /Only the completion order may authorize pushing `candidateHead` to the verified branch when the remote trails it/);
+    assert.match(template, /When the remote head already equals `candidateHead`, push nothing/);
   });
 });
 

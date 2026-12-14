@@ -190,7 +190,7 @@ delivered ID before checkpoint or reply/resolution mutation, while retaining req
 and ignoring unrelated live threads. The emitted task precedes generic guidance and immutable JSON
 identity evidence: preserve the branch/worktree/source-hash bootstrap, authorize only the exact own
 output and evidenced delivery/reply/resolution verification, and perform no source edit/test, stage,
-commit or push. Existing empty-selector Write/Edit guards allow the exact output only. Codex managed
+or commit. Only the completion order authorizes pushing the authenticated `candidateHead` when local HEAD matches it and the verified remote branch trails it. Existing empty-selector Write/Edit guards allow the exact output only. Codex managed
 permissions and supported Claude/Pi hooks retain their actual limits; this is not universal Bash
 enforcement. Ordinary emission remains `operation: fix`.
 
