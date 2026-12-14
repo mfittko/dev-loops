@@ -179,6 +179,9 @@ function resolveHeadRound(cwd = process.cwd()) {
     return null; // not a git repo / git unavailable
   }
 }
+/** True when the resolved path is the directory or inside it (the reviewer locality guard). */
+export const isWithinDirectory = (resolved, dir) => resolved === dir || resolved.startsWith(dir + path.sep);
+
 // The live-sentinel filename prefix, owned here by the sentinel producer and
 // imported by every consumer that globs sentinels (verify-briefing-prefixes,
 // retire-gate-round, write-gate-context's rebuild warning) so the vocabulary
@@ -353,9 +356,7 @@ async function main(argv = process.argv.slice(2)) {
     // tmp/gate-context bundle was written. An absolute or ..-escaping path could
     // stat the real bundle in ANOTHER (stale/isolated) worktree and pass — so a
     // path resolving outside cwd fails closed, defeating that bypass.
-    const withinCwd =
-      resolvedContextPath === cwd || resolvedContextPath.startsWith(cwd + path.sep);
-    if (!withinCwd) {
+    if (!isWithinDirectory(resolvedContextPath, cwd)) {
       return finish({
         ok: true,
         fresh: false,
