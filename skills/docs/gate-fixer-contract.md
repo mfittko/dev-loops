@@ -9,8 +9,8 @@ If the judge act list is non-empty (a round with an unjudged finding and no act 
 - The coordinator emits the fixer work order with `scripts/loop/emit-fixer-work-order.mjs
   --repo <owner/name> --pr <n> --head-sha <headRefOid> --phase full
   --act-list-file <judge-pass --out> --gate <gate> --harness <claude|pi|codex>
-  [--operator-focus-file <path>]` (write that file only when the operator supplied a round note or
-  a per-item decision, `GATE-EXEC-OPERATOR-FOCUS`) and dispatches the
+  [--operator-focus-file <path>]` (use the read-only file supplied by the orchestrator under
+  `GATE-EXEC-OPERATOR-FOCUS`) and dispatches the
   printed `dispatchPayload` unchanged, on initial, resumed and replacement dispatches alike
   (ADR 0106, 0107). On Claude Code the coordinator then joins the fixer with `node <dev-loops-package-root>/cli/index.mjs gate wait-for-units --artifact <hand-back path> --after <emitted planPath> [--timeout <seconds>]`, passing the work order's `joinRef` (`COORDINATOR-SINGLE-CHILD-JOIN`). The act-list fix pass is the `full` phase: the fixer commits, pushes, waits for CI and writes a one-line handoff, and the next gate round at the pushed head judges the fix (ADR 0337). After the join the coordinator reads the handoff `declined` array (`{ id, reason }` per declined item) and runs `reply-resolve-review-thread.mjs --disposition rejected` once per declined gate thread, as `GATE-EXEC-THREAD-DISPOSITION` states. A changed act list, head or phase requires a new emission. After a crash between the fix commit and the push, `--completion-only` re-enters the incomplete full plan for delivery.
   For Codex, call `collaboration.spawn_agent` with that payload unchanged: only the execution-derived `task_name`, canonical pointer `message` and `fork_turns: "none"`. A rebuild is not actor resume; each replacement needs a fresh child. After pulling, the child follows the fixer role template (`agents/templates/fixer.md`, its Procedure section) for truthful runtime provenance and managed permissions.

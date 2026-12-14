@@ -87,9 +87,9 @@ Before merge, ALL of the following MUST hold:
 
 ## Sanctioned merge wrapper (issue #1939)
 
-The canonical agent-executed merge path is the sanctioned wrapper `scripts/github/merge-pr.mjs`
+The operator runs the sanctioned merge wrapper `scripts/github/merge-pr.mjs`
 (`node scripts/github/merge-pr.mjs --repo <owner/name> --pr <n> --human-approved-by <login>`,
-squash by default, `--method` configurable). It runs the full precondition list
+squash by default, `--method` configurable). The operator also runs its `--check` mode and relays the result when the orchestrator needs approval facts. The wrapper runs the full precondition list
 above fail-closed and refuses with a non-zero, machine-readable reason naming the
 failing precondition. Only when every precondition holds does it merge and return
 `{ ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, ... }` under the standard
