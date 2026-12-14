@@ -112,15 +112,19 @@ export function parseApprovalQuestion(text) {
   return text === buildApprovalQuestion(facts) ? facts : null;
 }
 
+// A question that mentions a merge and a PR reference in any wording; it only triggers feedback, never a record.
+const namesMergeApproval = (text) => typeof text === "string" && /\bmerg(?:e|es|ed|ing)\b/iu.test(text) && /\bPR\b|\bpull request\b|#\d+/iu.test(text);
+
 /**
  * What a payload with an approval question and no yes approval means: "declined" (the answer is exactly No),
  * "unknown_shape" (`tool_response.answers` is not a plain object or holds no string answer for the question,
- * so asking again cannot help) or "other" (any other string answer or option set). Null without an approval question.
+ * so asking again cannot help) or "other" (any other string answer or option set). "near_miss" when no question parses
+ * as the template but one names a merge for a PR (the answer is never read). Null otherwise.
  */
 export function classifyApprovalOutcome(payload) {
   const questions = payload?.tool_input?.questions;
   const q = Array.isArray(questions) ? questions.find((x) => parseApprovalQuestion(x?.question) !== null) : undefined;
-  if (!q) return null;
+  if (!q) return Array.isArray(questions) && questions.some((x) => namesMergeApproval(x?.question)) ? "near_miss" : null;
   const answers = payload?.tool_response?.answers;
   const answer = answers !== null && typeof answers === "object" && !Array.isArray(answers) ? answers[q.question] : undefined;
   if (typeof answer !== "string") return "unknown_shape";

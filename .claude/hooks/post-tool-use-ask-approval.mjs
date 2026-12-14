@@ -42,6 +42,8 @@ if (hasHookCommitQuestion(input)) {
     tell("MERGE-ASK-APPROVAL: the operator declined the approval. No approval recorded and the merge stays blocked. Do not ask the approval question again; report the decline and wait for the operator.");
   } else if (outcome === "unknown_shape") {
     tell(`MERGE-ASK-APPROVAL: no approval recorded. The AskUserQuestion payload has an unknown shape (tool_response.answers is not an object with a string answer for the approval question), so asking again cannot help. ${ASK_APPROVAL_NO_DIALOG_RECOVERY}`);
+  } else if (outcome === "near_miss") {
+    tell(`MERGE-ASK-APPROVAL: no approval recorded. The question names a merge approval for a PR but does not equal the approval template, so the hook did not read the answer. If the operator declined, report the decline and do not ask again. ${ASK_APPROVAL_RECOVERY}`);
   } else if (outcome === "other") {
     tell(`MERGE-ASK-APPROVAL: no approval recorded. The answer was not exactly "Yes" to an approval question whose options are exactly Yes and No (single select). ${ASK_APPROVAL_RECOVERY}`);
   }
