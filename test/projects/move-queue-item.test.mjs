@@ -21,13 +21,13 @@ import {
 // Ownership reads and the claim edit are answered by argv so they never shift the
 // positional graphql responses. Default: Copilot-assigned, so no claim runs.
 // `calls` records every gh argv in order.
-function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [] } = {}) {
+function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [], rawAssignees = null } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     calls.push(args);
     if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) {
       if (assignees instanceof Error) return { code: 1, stdout: "", stderr: assignees.message };
-      return { code: 0, stdout: JSON.stringify({ assignees }), stderr: "" };
+      return { code: 0, stdout: rawAssignees ?? JSON.stringify({ assignees }), stderr: "" };
     }
     if (args[0] === "api" && args[1] === "user") {
       return viewer === null ? { code: 1, stdout: "", stderr: "no auth" } : { code: 0, stdout: JSON.stringify({ login: viewer }), stderr: "" };
@@ -1259,6 +1259,28 @@ describe("move-queue-item", () => {
           /Unable to resolve the current GitHub viewer login/u,
         );
         assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+      });
+    });
+
+    it("refuses with no write when the assignee payload is malformed", async () => {
+      await withCwd(async (cwd) => {
+        for (const opts of [{ rawAssignees: "{}" }, { assignees: [{}, { login: "" }, null] }]) {
+          const calls = [];
+          await assert.rejects(
+            () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { ...opts, calls }) }),
+            (err) => err instanceof Error && err.code === undefined && /fail closed/u.test(err.message),
+          );
+          assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+        }
+      });
+    });
+
+    it("treats an assignee whose login differs from the viewer only in case as the viewer", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses(), { assignees: [{ login: "Me" }], viewer: "me", calls }) });
+        assert.equal(result.item.newColumn, "Next Up");
+        assert.equal(calls.some(isEdit), false);
       });
     });
 

@@ -650,7 +650,10 @@ export async function fetchAssignees(target, repo, { env, runChild }) {
     throw new Error(`gh ${viewArgs.join(" ")} ${target.number} failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
   }
   const payload = JSON.parse(result.stdout);
-  return Array.isArray(payload?.assignees) ? payload.assignees : [];
+  if (!Array.isArray(payload?.assignees)) {
+    throw new Error(`gh ${viewArgs.join(" ")} ${target.number} returned no assignees array; cannot verify ownership — fail closed.`);
+  }
+  return payload.assignees;
 }
 
 export async function resolveViewerLogin({ env, runChild }) {
@@ -680,6 +683,9 @@ export async function resolveViewerLogin({ env, runChild }) {
  */
 export async function assertIssuePromotable({ issueNumber, repo, env, runChild }) {
   const assignees = await fetchAssignees({ kind: "issue", number: issueNumber }, repo, { env, runChild });
+  if (assignees.length > 0 && !assignees.some((a) => typeof a?.login === "string" && a.login.length > 0)) {
+    throw new Error(`QUEUE-NEXT-UP-OWNERSHIP: issue #${issueNumber} has assignees without a login; cannot verify ownership — fail closed.`);
+  }
   const viewerLogin = ownershipNeedsViewerLogin(assignees) ? await resolveViewerLogin({ env, runChild }) : null;
   const ownership = classifyOwnership(assignees, viewerLogin);
   if (ownership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {

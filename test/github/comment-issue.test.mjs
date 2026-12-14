@@ -344,6 +344,8 @@ test("runCli: run from a checkout subdirectory, the grill-clean card still moves
     const run = async (cmd, args, env) => {
       const query = args.find((arg) => arg.startsWith("query=")) ?? "";
       if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees: [] }), stderr: "" };
+      if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
       if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr: false, labels: ["prio:1"] }), stderr: "" };
       if (query.includes("lastEditedAt")) {
         return { code: 0, stdout: JSON.stringify({ body: GRILL_CLEAN_BODY, lastEditedAt: null, comments: { nodes: [{ body: GRILL_CLEAN_RESULTS, createdAt: "2026-12-01T00:00:00Z" }] } }), stderr: "" };
