@@ -174,7 +174,7 @@ export const RAW_GH_WRAPPERS = Object.freeze([
  */
 export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "OPS-NO-INLINE-INTERPRETER": "rerun the command without the inline interpreter; parse with --jq/--silent and write files with the editor tools",
-  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>",
+  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, or for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`",
   "OPS-NO-TIMEOUT-WRAPPER": "run the command bare, without the `timeout N` prefix",
   "OPERATOR-DECISION-RECORDER": "the main agent runs `dev-loops-run cli/index.mjs decision record ...`; a subagent returns the decision in its hand-back",
   "SUBISSUE-NO-ADHOC-BYPASS": "use the sanctioned manage-sub-issues wrapper",
@@ -496,7 +496,8 @@ function decideBashGateDenyUnmarked(facts) {
         "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/" +
         "probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit " +
         "--timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; " +
-        "gh run watch) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` " +
+        "gh run watch; for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until " +
+        "--timeout <seconds> -- <probe command>) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` " +
         "backgrounding of a probe/wait script are barred for the coordinator and every subagent (a " +
         "backgrounded wait orphans under Claude Code, which has no async wake to join it).",
     };
