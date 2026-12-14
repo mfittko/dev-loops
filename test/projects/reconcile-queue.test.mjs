@@ -1,6 +1,6 @@
 import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { main, gatherLiveFacts, runCli } from "../../scripts/projects/reconcile-queue.mjs";
@@ -93,18 +93,28 @@ describe("reconcile-queue without a board", () => {
   });
 
   it.each([
-    ["malformed settings", "tracker: ["],
-    ["unreadable settings", null],
-    ["invalid board selector", "tracker:\n  board:\n    number: 0\n"],
-  ])("rejects %s when there is no explicit target", async (_name, settings) => {
+    ["malformed YAML", "tracker: [", /config read\/parse error/],
+    ["scalar settings", "broken", /settings must be an object/],
+    ["sequence settings", "[]", /settings must be an object/],
+    ["scalar tracker", "tracker: broken", /tracker must be an object/],
+    ["sequence tracker", "tracker: []", /tracker must be an object/],
+    ["unreadable settings", mkdirSync, /config read\/parse error/],
+    ["dangling settings symlink", (file) => symlinkSync("missing-settings", file), /config read\/parse error.*ENOENT/],
+    ["invalid board selector", "tracker:\n  board:\n    number: 0\n", /--project is required/],
+  ])("rejects %s when there is no explicit target", async (_name, settings, message) => {
     const cwd = tmp();
     const file = path.join(cwd, ".devloops");
-    if (settings === null) mkdirSync(file);
+    if (typeof settings === "function") settings(file);
     else writeFileSync(file, settings);
-    const result = await captureCli(repoArgs, { cwd, env: {} });
+    const calls = [];
+    const runChild = async (...args) => { calls.push(args); throw new Error("unexpected gh call"); };
+    const result = await captureCli(repoArgs, { cwd, env: {}, runChild });
     assert.equal(result.exitCode, 1);
     assert.equal(result.stdout, "");
-    assert.equal(JSON.parse(result.stderr).code, "INVALID_PROJECT");
+    const error = JSON.parse(result.stderr);
+    assert.equal(error.code, "INVALID_PROJECT");
+    assert.match(error.error, message);
+    assert.deepEqual(calls, []);
   });
 });
 
