@@ -113,7 +113,7 @@ test("Pi reviewer reads and searches but cannot run tests or builds", async () =
   }
 });
 
-test("Pi reviewer grep, find and ls calls are allowed whatever their pattern", async () => {
+test("Pi reviewer grep, find and ls calls are allowed even when the command field names merge-pr", async () => {
   for (const toolName of ["grep", "find", "ls"]) {
     assert.deepEqual(await callAs("review", "merge-pr", toolName), { block: false }, toolName);
   }
@@ -149,7 +149,8 @@ test("every Pi reviewer denial ends with exactly one REVIEW_READ_BOUNDARY marker
   for (const cmd of ["jq . a; git diff", "jq . a && git diff", "grep x a | sh", "cat a || cat b", "cat a & cat b",
     "cat a; cat b # note", "cd /w && jq . a; git diff", "bun test", "bun run build", "npm test",
     "dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json; jq . a", "rm -rf /",
-    "", "grep 'foo src", "'bun' test"]) {
+    "", "grep 'foo src", "'bun' test", "node scripts/github/merge-pr.mjs --check",
+    "rg merge-pr scripts; node scripts/github/merge-pr.mjs --check"]) {
     assertReviewMarker(await callAs("review", cmd), REVIEW_MARKER, cmd);
   }
 });

@@ -101,7 +101,7 @@ Grouped dispatch (multiple angles in one invocation): when your Unit context nam
 ## Tool strategy (harness-agnostic)
 
 The `tools:` frontmatter of the agent declares the neutral `search` tool with `read`, `bash`, `edit` and `write`; each harness maps `search` to its native search tools.
-- Search: use the native search tool on both harnesses. Use `bash` only to read the diff.
+- Search: use the native search tool on both harnesses. Use `bash` for the diff, `git -C`, `jq`, the sentinel command and the sanctioned scripts.
 - Execute (run-code) verification: delegated to CI. You do not run code.
 
 ## Review Focus
