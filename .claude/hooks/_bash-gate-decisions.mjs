@@ -193,7 +193,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "FIXER_PULL_LINE": "run the dispatched pull line again, alone",
   "JUDGE_WRITE_BOUNDARY": "write only a verdict file at the pulled outputRef",
   "WORKTREE-WRONG-CHECKOUT-GUARD": "edit the worktree copy",
-  "FIXER_NO_GRANT": "run the exact dispatched pull line alone, then the template pull line, then write",
+  "FIXER_NO_GRANT": "run the exact dispatched pull line alone, then the template pull line if its printed work order names one, then write",
   "WORKER_PULL_LINE": "run the printed pull line alone",
   "WORKER_NO_GRANT": "run the dispatched context pull for the target branch, then its bound template pull before writing",
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH": "dispatch the bare agent type",
@@ -202,7 +202,6 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
   MERGE_PR_OWNER: "read merge-pr.mjs with the Read tool; only the main session runs it",
-  REVIEW_READ_BOUNDARY: "the command stays denied; take the next read from the work order's pinned evidence with the native read tool; if no authorized read remains, return a typed blocked result that quotes the denial verbatim",
 });
 
 /**
@@ -228,12 +227,16 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
 /**
  * Append the one marker line for `denyId` to a deny reason: `policy-hook: <id>; compliant form: <text>`
  * or `stop: <class>; <id>; <reason>`, from whichever map holds the id. The only code that builds either line.
+ * Lookup order: `POLICY_HOOK_COMPLIANT_FORMS` (read by Claude Code hooks), then `harnessForms` (a harness-owned
+ * map that no Claude Code hook reads, such as `PI_POLICY_HOOK_COMPLIANT_FORMS` in `extension/readonly-role-gate.ts`),
+ * then `TERMINAL_STOP_REASONS`. Claude Code callers pass no `harnessForms`.
  */
-export function withHookMarker(denyId, reason, form = null) {
+export function withHookMarker(denyId, reason, form = null, harnessForms = null) {
   if (denyId == null) return reason;
   if (Object.hasOwn(POLICY_HOOK_COMPLIANT_FORMS, denyId)) return `${reason}\npolicy-hook: ${denyId}; compliant form: ${form ?? POLICY_HOOK_COMPLIANT_FORMS[denyId]}`;
+  if (harnessForms && Object.hasOwn(harnessForms, denyId)) return `${reason}\npolicy-hook: ${denyId}; compliant form: ${form ?? harnessForms[denyId]}`;
   if (Object.hasOwn(TERMINAL_STOP_REASONS, denyId)) return `${reason}\nstop: ${TERMINAL_STOP_REASONS[denyId].class}; ${denyId}; ${TERMINAL_STOP_REASONS[denyId].reason}`;
-  throw new Error(`withHookMarker: unregistered deny id ${denyId}`);
+  throw new Error(`withHookMarker: unregistered deny id ${denyId}; register it in POLICY_HOOK_COMPLIANT_FORMS or TERMINAL_STOP_REASONS (packages/core/src/loop/bash-gate-decisions.mjs) or in the harness map passed as harnessForms`);
 }
 
 /**

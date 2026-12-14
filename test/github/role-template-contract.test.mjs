@@ -10,11 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { buildFreshCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
-import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import {
-  DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, TEMPLATE_WORKER_RULES, executionIndexPath, verifyExecutionReceipts, writeExecutionIndex, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest,
+  DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, EMITTED_WORKER_ROLES, TEMPLATE_WORKER_RULES, executionIndexPath, verifyExecutionReceipts, writeExecutionIndex, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest,
 } from "../../scripts/github/_work-order-protocol.mjs";
 import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
 import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mjs";
@@ -81,7 +80,7 @@ const emitters = {
     return { ...out, workOrder: JSON.parse(readFileSync(out.planPath, "utf8")).workOrder };
   },
 };
-for (const role of WORKER_CONTEXT_ROLES) {
+for (const role of EMITTED_WORKER_ROLES) {
   emitters[role] = async (root, variant = 0) => {
     initGitFixture(root, { branch: "issue-1" });
     const planFile = path.join(root, `plan-${variant}.md`);
@@ -126,7 +125,7 @@ const CONTEXT_KEYS = {
     "entry", "startup", "handoff", // the findings or mode key: the entry, its flags and the handoff envelope
     "allowedFiles", "ruleReferences"], // run values: the unit's file glob and the rule references of the entry
 };
-for (const role of WORKER_CONTEXT_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", "brief", "angleSelection"];
+for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", role === "refiner" ? "findings" : "brief", "angleSelection"];
 
 // The line `## First required read` names (ADR 2482), as an argument list for the pull script.
 const firstReadLine = (context) => {
@@ -266,7 +265,7 @@ test("the same inputs rebuild the same pin and the same stored file; a keyed pin
     assert.deepEqual(await readdir(path.join(root, "tmp", "role-templates")), [path.basename(first.path)]);
     const keyed = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:completion-only"], rooted: false });
     assert.deepEqual({ path: keyed.path, digest: keyed.digest }, { path: first.path, digest: first.digest });
-    await assert.rejects(pinRoleTemplate({ role: "refiner", tmpRoot: path.join(root, "tmp") }), { refusal: "role_template_missing" });
+    await assert.rejects(pinRoleTemplate({ role: "gate-coordinator", tmpRoot: path.join(root, "tmp") }), { refusal: "role_template_missing" });
   });
 });
 
@@ -373,7 +372,7 @@ test("a template holds no run value; a changed source or rule text changes its d
 const KEYED_SELECTIONS = { review: ["mode:full-pr"], judge: ["harness:codex"], fixer: ["mode:gate-fix"], coordinator: ["entry:fresh", "harness:pi"] };
 const beforeRules = (text) => text.split("\n## Rules\n")[0];
 test("the keyed-section selection of each role template prints bytes identical to its committed fixture (A2)", () => {
-  assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).filter((role) => !WORKER_CONTEXT_ROLES.includes(role)).sort());
+  assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).filter((role) => !EMITTED_WORKER_ROLES.includes(role)).sort());
   const dir = path.join(REPO_ROOT, "test/fixtures/role-templates");
   for (const [role, keys] of Object.entries(KEYED_SELECTIONS)) {
     const built = roleTemplateBuilder(role)().text;
@@ -388,6 +387,7 @@ test("the keyed-section selection of each role template prints bytes identical t
   assert.match(ruleBody("coordinator", "END-TURN-AND-AWAIT-WAKE"), /^`END-TURN-AND-AWAIT-WAKE` — \*\*Ending a turn/, "the turn-end rule starts with its own sentence");
   assert.match(ruleBody("coordinator", "RECOVERY-COMMAND-REQUIRED"), /^`RECOVERY-COMMAND-REQUIRED` \| Parent/, "the recovery rule is its own table row");
   assert.match(ruleBody("coordinator", "REVIEW-GATE-JUDGE-PHASE"), /\S/, "the rule above a heading has a body");
+  assert.match(roleTemplateBuilder("coordinator")().text, /Exception: when a posted-verdict retirement refusal names `operator`[^\n]*`unticked_checkboxes`, `ci` or both/, "the coordinator runs the same-head retirement for an unticked_checkboxes or ci blocker");
   assert.match(ruleBody("judge", "REFINE-STATE-RECOVERY-ROWS"), /^`REFINE-STATE-RECOVERY-ROWS`: a spec/, "the refiner rule is its own bullet");
 });
 
@@ -667,7 +667,7 @@ test("a fresh start that mixes identities, or misuses --lightweight-text, refuse
     }
     assert.throws(() => assertContextReads("judge", { requiredReads: [{ path: "x.md", before: "nope" }] }, REPO_ROOT), (err) => typeof err.recovery === "string", "invalid_context_reads carries a recovery");
     assert.throws(() => buildDispatchPayload({ role: "coordinator", harness: "codex", prompt: "p", executionIdentity: "bad" }), (err) => err.refusal === "invalid_execution_identity" && typeof err.recovery === "string");
-    await assert.rejects(pinRoleTemplate({ role: "refiner", tmpRoot: path.join(root, "tmp") }), (err) => err.refusal === "role_template_missing" && typeof err.recovery === "string");
+    await assert.rejects(pinRoleTemplate({ role: "gate-coordinator", tmpRoot: path.join(root, "tmp") }), (err) => err.refusal === "role_template_missing" && typeof err.recovery === "string");
     assert.equal(existsSync(path.join(root, "tmp", "coordinator-work-orders")), false, "a refusal writes no unit");
     const queue = refusalOf(run(EMIT_COORDINATOR, ["--input", "x.json", "--spike", "a.md"], root));
     assert.equal(typeof queue.recovery, "string", "a fresh-only start value on a resumed entry refuses with a recovery");

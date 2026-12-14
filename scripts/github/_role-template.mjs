@@ -13,9 +13,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { findAngleEntry, resolveReviewerRole } from "@dev-loops/core/config";
 import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
+import { extractSection } from "@dev-loops/core/loop/markdown-sections";
 import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mjs";
 import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mjs";
-import { REVIEWER_WORK_ORDER_MAX_BYTES, SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, filterTemplateSections, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
+import { SPEC_LINT_FINDING_KINDS } from "../loop/spec-lint.mjs";
+import { EMITTED_WORKER_ROLES, REVIEWER_WORK_ORDER_MAX_BYTES, SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, filterTemplateSections, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
 
 const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 
@@ -148,16 +150,24 @@ Include your execution identity in the hand-back so the coordinator can verify b
 export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
   // The source sits two directories above the docs directory (<package>/agents/templates), so a missing source refuses as `contract_missing`.
   const source = `../../agents/templates/${role}.md`;
+  const grill = "../loop-grill/SKILL.md";
+  const grillHeading = "Step 2 — Detect gaps";
+  const refiner = role === "refiner";
   const defs = ruleDefinitionsUnder(path.resolve(docsDir, "../.."));
   const render = (dir) => {
     const procedure = readFileSync(path.join(docsDir, source), "utf8").trimEnd();
     const body = WORKER_CONTEXT_ROLES.includes(role) ? `${procedure}\n\n${IMPLEMENTATION_PROCEDURE}` : procedure;
     // The rules the procedure names, with their full text. The unresolved-ID scan (`dir` is "docs") covers the source only: a rule text may mention an ID that no marker defines.
-    const rules = dir === "docs" ? [] : ruleIdsIn(body).filter((id) => defs.has(id)).map((id) => defs.get(id));
+    const rules = dir === "docs" ? [] : ruleIdsIn(body).filter((id) => defs.has(id))
+      .map((id) => defs.get(id)).filter((def) => !refiner || def.file !== "templates/refiner.md");
     const inlined = rules.length === 0 ? "" : `\n\n## Rules\n\n${rules.map((def) => `### ${def.id}\n\n${def.body.trim()}`).join("\n\n")}`;
-    return `# ${role} role template\n\n${TEMPLATE_WORKER_RULES}\n\n${body}${inlined}\n`;
+    const gapClasses = refiner && dir !== "docs"
+      ? extractSection(readFileSync(path.join(docsDir, grill), "utf8"), grillHeading).split(/\r?\n/).filter((line) => line.startsWith("|")).join("\n")
+      : "";
+    const refinement = refiner && dir !== "docs" ? `\n\n## Grill gap classes\n\n${gapClasses}\n\n## Spec-lint findings\n\n${SPEC_LINT_FINDING_KINDS}` : "";
+    return `# ${role} role template\n\n${TEMPLATE_WORKER_RULES}\n\n${body}${refinement}${inlined}\n`;
   };
-  return buildRoleTemplate({ docsDir, docs: [source], pins: [], render, markedIds: new Set(defs.keys()), subject: `${role} template`, artifact: "template", source: `agents/templates/${role}.md`, rerun: "then pull the role template again." });
+  return buildRoleTemplate({ docsDir, docs: refiner ? [source, grill] : [source], pins: refiner ? [[`## ${grillHeading}`], ["| Gap kind | Detection signal |"]] : [], render, markedIds: new Set(defs.keys()), subject: `${role} template`, artifact: "template", source: `agents/templates/${role}.md`, rerun: "then pull the role template again." });
 }
 
 /**
@@ -221,7 +231,7 @@ function implementationAngleKeys(role, text, keys, selection) {
 }
 
 for (const role of ["judge", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
-for (const role of ["fixer", ...WORKER_CONTEXT_ROLES]) registerRoleTemplate(role, ({ config } = {}) => {
+for (const role of ["fixer", ...EMITTED_WORKER_ROLES]) registerRoleTemplate(role, ({ config } = {}) => {
   const built = buildSourceTemplate(role);
   if (!built.ok) return built;
   const angles = implementationAngleSections(config, role);
@@ -234,7 +244,7 @@ registerRoleTemplate("review", ({ config } = {}) => {
 
 /** The named steps of each role: the values a required read's `before` takes (ADR 2482, item 6). */
 export const ROLE_STEPS = Object.freeze({
-  review: ["review"], judge: ["judgment"], fixer: ["edit", "push"], coordinator: ["coordinate"],
+  review: ["review"], judge: ["judgment"], fixer: ["edit", "push"], coordinator: ["coordinate"], refiner: ["synthesis"],
   ...Object.fromEntries(WORKER_CONTEXT_ROLES.map((role) => [role, ["edit"]])),
 });
 

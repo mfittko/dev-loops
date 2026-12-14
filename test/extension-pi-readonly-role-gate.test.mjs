@@ -6,11 +6,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { READONLY_SUBAGENT_ROLES, decideBashGate } from "@dev-loops/core/claude/hook-decisions";
-import { POLICY_HOOK_COMPLIANT_FORMS } from "@dev-loops/core/loop/bash-gate-decisions";
+import { POLICY_HOOK_COMPLIANT_FORMS, TERMINAL_STOP_REASONS, withHookMarker } from "@dev-loops/core/loop/bash-gate-decisions";
 import { NATIVE_PI_PARENT_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import extension from "../extension/index.ts";
 import { mapAgentToolsForPi, renderPiAgent } from "../extension/sync-packaged-agents.ts";
-import { BASH_RESTRICTED_ROLES, DEV_LOOPS_ROLES } from "../extension/readonly-role-gate.ts";
+import { BASH_RESTRICTED_ROLES, DEV_LOOPS_ROLES, PI_POLICY_HOOK_COMPLIANT_FORMS } from "../extension/readonly-role-gate.ts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const PULL = "dev-loops-run scripts/github/pull-work-order.mjs j1-0123abcd";
@@ -119,7 +119,23 @@ test("Pi reviewer grep, find and ls calls are allowed whatever their pattern", a
   }
 });
 
-const REVIEW_MARKER = `policy-hook: REVIEW_READ_BOUNDARY; compliant form: ${POLICY_HOOK_COMPLIANT_FORMS.REVIEW_READ_BOUNDARY}`;
+const REVIEW_FORM = "the command stays denied; take the next read from the work order's pinned evidence with the native read tool; if no authorized read remains, return a typed blocked result that quotes the denial verbatim";
+const REVIEW_MARKER = `policy-hook: REVIEW_READ_BOUNDARY; compliant form: ${REVIEW_FORM}`;
+
+test("the Pi map is frozen, holds the reviewer form verbatim and shares no key with the core maps", () => {
+  assert.ok(Object.isFrozen(PI_POLICY_HOOK_COMPLIANT_FORMS));
+  assert.equal(PI_POLICY_HOOK_COMPLIANT_FORMS.REVIEW_READ_BOUNDARY, REVIEW_FORM);
+  for (const key of Object.keys(PI_POLICY_HOOK_COMPLIANT_FORMS)) {
+    assert.ok(!Object.hasOwn(POLICY_HOOK_COMPLIANT_FORMS, key), key);
+    assert.ok(!Object.hasOwn(TERMINAL_STOP_REASONS, key), key);
+  }
+});
+
+test("a Pi call with an id in no map throws", () => {
+  assert.throws(() => withHookMarker("NOT_REGISTERED", "r", null, PI_POLICY_HOOK_COMPLIANT_FORMS), /unregistered deny id/);
+  assert.throws(() => withHookMarker("REVIEW_READ_BOUNDARY", "r"), /unregistered deny id/);
+});
+
 const markerLines = (reason) => reason.split("\n").filter((l) => /^(?:policy-hook|stop):/.test(l));
 
 function assertReviewMarker(decision, expected, command) {
@@ -139,7 +155,7 @@ test("every Pi reviewer denial ends with exactly one REVIEW_READ_BOUNDARY marker
 });
 
 test("the REVIEW_READ_BOUNDARY compliant form keeps the command denied and tells the reviewer to stop retrying", () => {
-  const form = POLICY_HOOK_COMPLIANT_FORMS.REVIEW_READ_BOUNDARY;
+  const form = PI_POLICY_HOOK_COMPLIANT_FORMS.REVIEW_READ_BOUNDARY;
   assert.match(form, /command stays denied/);
   assert.match(form, /typed blocked result/);
   assert.doesNotMatch(form, /re-?run|split|one per bash call|each read/i);

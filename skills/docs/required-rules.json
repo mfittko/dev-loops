@@ -910,6 +910,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "PURPOSE-GUIDANCE-FIRST",
+      "enforcement": "doc"
+    },
+    {
       "id": "PURPOSE-OPERATOR-ANSWERS-ONLY",
       "enforcement": "doc"
     },

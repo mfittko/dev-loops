@@ -12,6 +12,8 @@ Canonical owner for structural quality standards across all workflow families.
 <!-- rule: DESIGN-SIMPLEST-FIRST -->
 `DESIGN-SIMPLEST-FIRST`: before any code, the planner MUST state the simplest design that meets every AC row, name the heavier alternatives it rejects and why, and compare the slice cost with the cost of the problem it fixes. Every input, flag, branch and abstraction MUST trace to an AC row. The issue body and each slice carry this as a `## Simplest design` section. A speculative input, flag, branch or abstraction with no AC row is removed before the first push. The rule binds every role, including the grill, the reviewers, the judge and the fixer. A role that wants an addition with no AC row proposes it to the operator and does not add it.
 
+A diff that adds a hard guardrail, refusal or required hand-back MUST answer the three questions of `PURPOSE-GUIDANCE-FIRST` in the [contract style guide](contract-style-guide.md); when the third answer is yes, that is a finding.
+
 ## Deep review standards
 
 Apply these standards and the self-check rules below during implementation, not just at review time:

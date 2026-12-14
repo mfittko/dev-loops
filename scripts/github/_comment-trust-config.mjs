@@ -35,6 +35,11 @@ export function loadCommentTrustConfig(options = {}) {
   return parsed.data;
 }
 
+export function writeCommentTrustRefusal(error, stderr) {
+  stderr.write(`${JSON.stringify({ ok: false, error: error.message, state: error.state })}\n`);
+  return TRUST_CONFIG_REFUSED_EXIT;
+}
+
 /**
  * For an entry script's direct-run block. A refused load prints one `{ ok: false, error, state }` JSON line on stderr and exits
  * 3 (`TRUST_CONFIG_REFUSED_EXIT`), before any trust read. Exit 1 and 2 stay each entry script's own documented codes; callers key on `state`.
@@ -48,7 +53,6 @@ export function loadCommentTrustConfigOrExit(options, helpRequested = () => fals
   try {
     return loadCommentTrustConfig(options);
   } catch (error) {
-    process.stderr.write(`${JSON.stringify({ ok: false, error: error.message, state: error.state })}\n`);
-    process.exit(TRUST_CONFIG_REFUSED_EXIT);
+    process.exit(writeCommentTrustRefusal(error, process.stderr));
   }
 }

@@ -94,7 +94,7 @@ test("parseFixerPullCommand marks only the plain bound template line and ignores
   });
 });
 
-test("a grant requires the template binding and receipt, and an order that pins no template grants nothing (S1 strict acceptance)", async () => {
+test("templateRequirementMet needs the template binding and receipt, and refuses an order with no pin, a null pin or a malformed pin", async () => {
   await withRepo(async (root) => {
     const receipt = { ...ENTRY, role: "fixer" };
     const templateFile = path.join(root, "template.md");
@@ -103,7 +103,7 @@ test("a grant requires the template binding and receipt, and an order that pins 
     const receiptName = "receipt.json";
     const writeTemplateReceipt = (over = {}) => writeFile(path.join(root, "tmp", "work-order-receipts", "templates", receiptName), JSON.stringify({ ...ENTRY, role: "fixer", templateDigest: pin.digest, ...over }));
     await mkdir(path.join(root, "tmp", "work-order-receipts", "templates"), { recursive: true });
-    assert.equal(templateRequirementMet(root, receipt, {}, "agent-a", receiptName), false, "no pin grants nothing: acceptance refuses a context that pins no template");
+    assert.equal(templateRequirementMet(root, receipt, {}, "agent-a", receiptName), false, "no pin fails templateRequirementMet; loadFixerGrants skips the check for a pin-less order");
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: null }, "agent-a", receiptName), false, "a null pin is no pin");
     for (const malformed of [{ role: "fixer" }, { ...pin, digest: undefined }, { ...pin, role: "review" }, { ...pin, path: "template.md" }, "pin", 7]) {
       assert.equal(templateRequirementMet(root, receipt, { roleTemplate: malformed }, "agent-a", receiptName), false, `a malformed pin ${JSON.stringify(malformed)} is rejected`);
@@ -163,5 +163,43 @@ test("loadFixerGrants grants a pinned order only after the same agent's template
     assert.deepEqual(loadFixerGrants(root, "agent-b", [root]), []);
     await writeFile(templateFile, "changed template\n");
     assert.deepEqual(loadFixerGrants(root, "agent-a", [root]), [], "a changed stored template denies the grant despite the earlier receipt");
+  });
+});
+
+test("loadFixerGrants grants a pin-less order (older emitter) on the bound context pull alone, keeps the branch binding, and grants a null pin nothing (issue 3978)", async () => {
+  await withRepo(async (root) => {
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, env: env(), encoding: "utf8" }).trim();
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    const headSha = git("rev-parse", "HEAD");
+    const planDir = path.join(root, "tmp", "gate-fixer", "plan");
+    const planPath = path.join(planDir, "fixer-emit-plan.json");
+    const receiptsDir = path.join(root, "tmp", "work-order-receipts");
+    await mkdir(path.join(planDir, "work-orders"), { recursive: true });
+    await mkdir(receiptsDir, { recursive: true });
+    // Write a context receipt for `order`, the shape of a 1.1.0 emission when `order` has no `roleTemplate` key.
+    const pull = async (order) => {
+      const entry = { ...ENTRY, workOrderDigest: workOrderDigest(order) };
+      const text = `# order\n\`\`\`json\n${JSON.stringify(order)}\n\`\`\`\n`;
+      await writeFile(planPath, JSON.stringify({ ...entry, workOrder: order }));
+      await writeFile(path.join(planDir, "work-orders", `${ID}.md`), text);
+      await writeFile(path.join(receiptsDir, "receipt.json"), JSON.stringify({ ...entry, role: "fixer", materializationHash: `sha256:${createHash("sha256").update(text).digest("hex")}`, subject: { planPath } }));
+      recordFixerAgentBinding(root, { agentId: "agent-a", ...entry });
+    };
+    const order = { role: "fixer", headSha, requiredReads: [], source: "act-list", gate: "draft_gate", mutationAuthority: { branch: "main", allowedPaths: ["."] } };
+    await pull(order);
+    const dropped = [];
+    const grants = loadFixerGrants(root, "agent-a", [root], dropped);
+    assert.deepEqual(grants.map(({ branch, allowedPaths }) => ({ branch, allowedPaths })), [{ branch: "main", allowedPaths: ["."] }]);
+    assert.deepEqual(dropped, []);
+    const other = path.join(path.dirname(root), "other");
+    const checkouts = [{ root, branch: "main" }, { root: other, branch: "other" }];
+    const decide = (targetPath) => decideFixerWriteGuard({ agentType: "fixer", targetPath, checkouts, grants });
+    assert.equal(decide(path.join(root, "src", "a.mjs")).decision, "allow", "a file under allowedPaths on the authority branch");
+    assert.match(decide(path.join(other, "src", "a.mjs")).reason, /FIXER_MUTATION_BOUNDARY/, "a checkout of another branch");
+    assert.match(decide(path.join(root, "tmp", "x.json")).reason, /FIXER_MUTATION_BOUNDARY/, "the main checkout's tmp/ beyond the outputRef");
+    await pull({ ...order, roleTemplate: null });
+    const nullDropped = [];
+    assert.deepEqual(loadFixerGrants(root, "agent-a", [root], nullDropped), [], "a null pin grants nothing");
+    assert.deepEqual(nullDropped, [{ executionIdentity: ID, reason: "template_pull_missing" }]);
   });
 });

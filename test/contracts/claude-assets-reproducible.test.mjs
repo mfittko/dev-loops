@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { collectGeneratedAssets, checkAssets, writeAssets } from "../../scripts/claude/generate-claude-assets.mjs";
 import { rewriteCliInvocation, stripPiOnlyBlocks, transformSkill } from "../../packages/core/src/claude/asset-generation.mjs";
 import { decideBashGate } from "../../packages/core/src/claude/hook-decisions.mjs";
+import { PI_POLICY_HOOK_COMPLIANT_FORMS } from "../../extension/readonly-role-gate.ts";
 
 // #772: the committed .claude tree must be byte-reproducible from the canonical sources.
 // If a source agent/skill changes, the generator must be re-run and the result committed.
@@ -28,6 +29,14 @@ function assertPiOnlyProjection(source, generated) {
     assert.equal(generated.includes(block.trim()), false, "Pi-only block content must be omitted");
   }
 }
+
+test("no generated hook asset holds a key of the Pi-only compliant forms", () => {
+  const hookAssets = collectGeneratedAssets({ repoRoot }).filter((a) => a.target.startsWith(".claude/hooks/"));
+  assert.ok(hookAssets.length > 0);
+  for (const key of Object.keys(PI_POLICY_HOOK_COMPLIANT_FORMS)) {
+    for (const asset of hookAssets) assert.ok(!asset.content.includes(key), `${asset.target} holds ${key}`);
+  }
+});
 
 test("shared docs + dev-loop templates are bundled so generated skill links resolve (#816)", () => {
   // The generated skills reference `../docs/<contract>.md` and `../dev-loop/templates/<t>.md`;
