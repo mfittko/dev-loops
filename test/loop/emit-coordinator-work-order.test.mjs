@@ -201,6 +201,11 @@ test("C19 the removed --allowed-file flag exits 1 as an unknown option", async (
     const silent = await runNode(["--input", input, "--repo", "o/r", "--allowed-file", "src/a.mjs", "--silent"]);
     assert.equal(silent.code, 1);
     assert.equal(silent.stdout, "");
+    const loud = await runNode(["--input", input, "--repo", "o/r", "--allowed-file", "src/a.mjs"]);
+    assert.equal(loud.code, 1);
+    const error = JSON.parse(loud.stdout);
+    assert.equal(error.ok, false);
+    assert.match(error.error, /Unknown option '--allowed-file'/);
   });
 });
 
