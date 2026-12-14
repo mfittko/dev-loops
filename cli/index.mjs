@@ -334,6 +334,7 @@ export const SUBCOMMAND_ROUTES = {
     "spec-lint":            "scripts/loop/spec-lint.mjs",
     "hook-commit-proposal": "scripts/loop/hook-commit-proposal.mjs",
     "validation-record":    "scripts/loop/validation-record.mjs",
+    "wait-until":           "scripts/loop/wait-until.mjs",
   },
   pr: {
     create:             "scripts/github/create-pr.mjs",
@@ -465,6 +466,7 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "spec-lint": "Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions",
     "hook-commit-proposal": "Print the read-only hook diff proposal and the exact ask question for a lane (HOOK-COMMIT-ASK-APPROVAL)",
     "validation-record": "Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)",
+    "wait-until": "Wait in the foreground, bounded by --timeout, until a local probe command exits 0 (no GitHub state; PR, CI and Copilot waits keep their capped probes)",
   },
   pr: {
     create: "Create PR (always draft, self-assigned by default)",

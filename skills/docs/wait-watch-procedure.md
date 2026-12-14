@@ -88,6 +88,15 @@ Wait only through the deterministic tools in `COPILOT-FOLLOWUP-WAIT-TOOLS`.
 Helper-owned polling is expected; do not create shell sleep/poll loops, detached
 watchers, or transcript-tailing automation.
 
+For a local, non-GitHub condition (a file, a local process, a row in a local
+database), wait with `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`.
+It runs the probe argv without a shell every 2 seconds until the probe exits 0
+(`outcome: "met"`) or the timeout ends (`outcome: "timeout"`, exit 2). One call
+waits at most about 170 seconds; on `outcome: "pending"` run the returned
+`reissue` command unchanged. Guidance, not a refusal: PR, CI and Copilot waits
+keep their capped probes (`probe-copilot-review.mjs`, `wait-pr-checks.mjs`,
+`loop watch-ci`), and `loop wait-until` is not their substitute.
+
 <!-- pi-only -->
 Under Pi, a bounded child exits on external wait when `cycleDisposition` is
 `pending` and `terminal` is `false`; the main session re-dispatches the same target

@@ -1746,48 +1746,6 @@ export function tokenizeShellCommand(command) {
 /** A loop keyword as a whole word that no hyphen touches (`git for-each-ref` is not a loop). */
 const LOOP_KEYWORD_RE = /(?<![\w-])(?:while|until|for)(?![\w-])/i;
 
-/**
- * Whether COMMAND is (or contains) a sleep-poll loop over `gh`/`loop-state` — a `while`/`until`/
- * `for` loop whose body contains both a `sleep` and a `gh` or `loop-state` call. Checked on the
- * WHOLE command (not per-segment): the loop body is `;`-delimited, so a per-segment split would
- * separate the loop head from its `sleep`/`gh` body calls and miss the pattern. `gh` must be a
- * standalone token (not `grep gh-notes`), and `loop-state` must sit at a command-head position
- * (not a substring inside `grep loop-state x`). Quoted literals are blanked first (see
- * `stripQuotedLiterals`) so a quoted body/example that merely contains the tokens is not flagged.
- * @param {string} command @returns {boolean}
- */
-export function commandIsSleepPollLoop(command) {
-  const whole = stripQuotedLiterals(command.trim());
-  return (
-    LOOP_KEYWORD_RE.test(whole) &&
-    /\bsleep\b/.test(whole) &&
-    /\bgh(?=\s|$)|(?:^|[;&|(])\s*loop-state(?=\s|$)/.test(whole)
-  );
-}
-
-/**
- * Whether COMMAND is (or contains) a bare FILE-MARKER poll loop: a `while`/`until`/`for` loop that
- * repeatedly tests for a file's existence/type/permission (`[ -f … ]`, `[[ -e … ]]`, `test -f …`,
- * `[ -r … ]`, `[ -L … ]`) and sleeps, with NO gated wait-tool. This is the orphan pattern under
- * Claude Code — a `<tasks>/<id>.done` sentinel Claude Code never writes (completion arrives via
- * async notification), so the loop never exits and, once backgrounded, orphans with no async wake to
- * reap it. Distinct from `commandIsSleepPollLoop`, which keys on a `gh`/`loop-state` CALL: this keys
- * on any bash FILE-test operator (existence, type, or permission — `efsdrwxugkOGLNShb`; string/numeric
- * tests like `-z`/`-n`/`-t` are deliberately excluded, as those never test a marker FILE), catching a
- * marker poll that calls no gh/loop-state at all. Verb-independent (while/until/for). Quoted literals
- * are blanked first (see `stripQuotedLiterals`) so a quoted example or `--body` payload that merely
- * contains the tokens is NOT flagged.
- * @param {string} command @returns {boolean}
- */
-export function commandIsFileMarkerPollLoop(command) {
-  const whole = stripQuotedLiterals(command.trim());
-  return (
-    LOOP_KEYWORD_RE.test(whole) &&
-    /\bsleep\b/.test(whole) &&
-    /(?:\[\[?|\btest\b)\s+(?:!\s+)?-[a-hkprsuwxGLNOS]\b/.test(whole)
-  );
-}
-
 const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 
 /**
@@ -1925,9 +1883,8 @@ const WAIT_PROBE_FAMILY_RE = new RegExp(
  *
  *   (1) `nohup`/`disown`/`tmux new-session`/`screen -dm` anywhere in a command segment — denied
  *       UNCONDITIONALLY, with NO wait/probe-family requirement.
- *   (2) A `while`/`until`/`for` sleep-poll loop over `gh`/`loop-state` (`commandIsSleepPollLoop`), a bare
- *       file-marker poll (`commandIsFileMarkerPollLoop`), or any loop that sleeps (`commandIsSleepLoop`) —
- *       denied UNCONDITIONALLY — it IS the backgrounding signal.
+ *   (2) Any loop that sleeps (`commandIsSleepLoop`), whatever its condition — denied UNCONDITIONALLY — it IS
+ *       the backgrounding signal. A data heredoc body never counts.
  *   (3) OPTION-C, prevention-only scope: a bare `&` background (`commandHasBareBackgroundOperator`,
  *       including a `timeout …`/`env …`/`sh -c` wrapper of it) that ALSO references the wait/probe
  *       FAMILY anywhere in the command string (`WAIT_PROBE_FAMILY_RE`) — a coarse substring/family
@@ -1967,8 +1924,8 @@ export function commandContainsDetachedWaitTool(command) {
     return true;
   }
 
-  // (2) Unconditional sleep-poll-loop ban — a gh/loop-state poll, a bare file-marker poll, OR any loop that sleeps (commandIsSleepLoop).
-  if (commandIsSleepPollLoop(whole) || commandIsFileMarkerPollLoop(whole) || commandIsSleepLoop(whole)) {
+  // (2) Unconditional sleep-loop ban — any loop that sleeps (commandIsSleepLoop).
+  if (commandIsSleepLoop(whole)) {
     return true;
   }
 
