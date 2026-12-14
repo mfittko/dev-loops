@@ -40,7 +40,8 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
       return null;
     }))?.[gate]?.blockedBy;
     if (blockedBy?.length > 0 && !blockedBy.includes("findings")) {
-      throw new WorkOrderRefusal("blocked_without_findings", `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Operator step: ${blockedBy.map((cause) => BLOCKED_BY_OPERATOR_STEPS[cause]).join("; ")}`);
+      const steps = blockedBy.map((cause) => BLOCKED_BY_OPERATOR_STEPS[cause]).join("; ");
+      throw new WorkOrderRefusal("blocked_without_findings", `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Next step: ${steps}`, false, steps);
     }
     // The act list of a round past the cap reaches the fixer; an item of the security floor, or any item of a round past the ceiling, needs an operator focus decision by fingerprint.
     const preCap = io.maxReviewRounds();

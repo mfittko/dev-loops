@@ -87,17 +87,19 @@ test("a call with no act-list file, or a gate other than draft_gate and pre_appr
 
 // blocked_without_findings (GATE-COMMENT-BLOCKED-BY)
 
-test("a posted verdict blocked with no findings cause refuses blocked_without_findings and names the operator step of each cause", async () => {
+test("a posted verdict blocked with no findings cause refuses blocked_without_findings and names the next step of each cause and sets recovery to them", async () => {
   const cases = [
-    ["pre_approval_gate", ["unticked_checkboxes", "ci"], "tick the verified PR-body checkboxes; wait for CI"],
-    ["draft_gate", ["size_budget", "ci"], "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait for CI"],
+    ["pre_approval_gate", ["unticked_checkboxes", "ci"], "rerun the pre_approval_gate at the current head so the acceptance-criteria and pr-checklist reviewers assess each unticked row; wait_for_ci while CI is pending, or take the ci_red fixer route while CI fails"],
+    ["draft_gate", ["size_budget", "ci"], "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route while CI fails"],
   ];
   for (const [gate, blockedBy, steps] of cases) {
     const io = makeIo({ markers: { [gate]: { blockedBy } } });
     const error = await catches(decideFixerRoundAuthority(args({ gate }), io));
     assert.ok(error instanceof WorkOrderRefusal);
     assert.equal(error.refusal, "blocked_without_findings");
-    assert.equal(error.message, `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Operator step: ${steps}`);
+    assert.equal(error.message, `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Next step: ${steps}`);
+    assert.equal(error.recovery, steps);
+    assert.doesNotMatch(error.message, /\btick\b/i);
     assert.ok(!io.ev.some((e) => e.startsWith("count")), "the refusal comes before any round count");
   }
 });

@@ -11491,9 +11491,9 @@ test("#2389 regression: a clean ledger plus an unchecked PR-body DoD item posts 
     assert.match(body, /\*\*Gate blockers:\*\* 1 unchecked PR-body Definition of done\n/);
     assert.match(body, /\*\*Remaining gate blocker items \(1\)\*\*\n\n- unchecked PR-body Definition of done: `post-merge smoke run recorded`/);
     assert.doesNotMatch(body, /<details>/);
-    // GATE-COMMENT-BLOCKED-BY: only unticked boxes block, so the next action is the operator step, not a fix round.
+    // GATE-COMMENT-BLOCKED-BY: only unticked boxes block, so the next action is a gate rerun, not a fix round.
     assert.match(body, /\*\*Blocked by:\*\* unticked_checkboxes\n/);
-    assert.match(body, /\*\*Next action:\*\* operator step: tick the verified PR-body checkboxes/);
+    assert.match(body, /\*\*Next action:\*\* rerun the pre_approval_gate at the current head/);
     assert.equal(result.reviewVerdict, "clean");
     assert.deepEqual(result.gateBlockers, [{ kind: "unchecked PR-body Definition of done", item: "post-merge smoke run recorded" }]);
     // Posted before any fixer mutation: no PR-body edit ran in this call.
@@ -13559,13 +13559,25 @@ test("renderGateReviewCommentBody renders the Blocked by line only on a blocked 
   assert.equal(parseGateReviewCommentBody(withCauses).verdict, "blocked");
 });
 
-test("deriveEffectiveNextAction names the operator step when no blockedBy cause is findings", () => {
-  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["unticked_checkboxes"]), "operator step: tick the verified PR-body checkboxes");
-  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "operator step: approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait for CI");
+test("deriveEffectiveNextAction names a pre_approval_gate rerun and no tick for unticked_checkboxes alone", () => {
+  const action = deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["unticked_checkboxes"]);
+  assert.match(action, /^rerun the pre_approval_gate at the current head so the acceptance-criteria and pr-checklist reviewers assess each unticked row$/);
+  assert.doesNotMatch(action, /tick the|operator step/);
+});
+
+test("deriveEffectiveNextAction names wait_for_ci for pending CI when ci alone blocks", () => {
+  assert.match(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["ci"]), /wait_for_ci while CI is pending/);
+});
+
+test("deriveEffectiveNextAction names the ci_red fixer route for failing CI when ci alone blocks", () => {
+  assert.match(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["ci"]), /take the ci_red fixer route while CI fails/);
+});
+
+test("deriveEffectiveNextAction joins the steps of several causes and keeps the fix round for a findings cause", () => {
+  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route while CI fails");
   assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["findings", "ci"]), "rerun gate");
   assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, []), "stay draft and fix");
-  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "operator step: approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block");
-  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["ci"]), "operator step: wait for CI");
+  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block");
 });
 
 // AC9/AC10: composeBlockedBy keeps `findings` in a mixed block, or the emitter refuses a legitimate fix round with blocked_without_findings.
