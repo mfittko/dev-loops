@@ -1,3 +1,3 @@
 ### Added
 
-- `loop wait-until --timeout <seconds> -- <command>` waits in the foreground for a local condition, and the wait-tool denial names it. The Bash gate classifies the probe command after `--` like any other command, so a merge, inline interpreter or push bypass passed as the probe stays denied (#3258)
+- `loop wait-until --timeout <seconds> -- <command>` waits in the foreground for a local condition; the Bash gate classifies its probe like any other command (#3258)
