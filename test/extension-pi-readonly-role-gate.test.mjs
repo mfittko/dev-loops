@@ -37,7 +37,7 @@ async function callWith(prompt, command, toolName = "bash", env = {}, sessionId)
       getSystemPrompt: prompt === undefined ? undefined : () => prompt,
       ...(sessionId === undefined ? {} : { sessionManager: { getSessionId: () => sessionId } }),
     };
-    return await toolCallHandler()({ toolName, input: { command } }, ctx);
+    return await toolCallHandler()({ toolName, input: typeof command === "object" ? command : { command } }, ctx);
   } finally {
     for (const [name, prior] of priors) {
       if (prior === undefined) delete process.env[name];
@@ -113,9 +113,14 @@ test("Pi reviewer reads and searches but cannot run tests or builds", async () =
   }
 });
 
-test("Pi reviewer grep, find and ls calls are allowed even when the command field names merge-pr", async () => {
-  for (const toolName of ["grep", "find", "ls"]) {
-    assert.deepEqual(await callAs("review", "merge-pr", toolName), { block: false }, toolName);
+test("Pi reviewer grep, find and ls calls with a merge-pr pattern or path are allowed", async () => {
+  const inputs = {
+    grep: { pattern: "merge-pr", path: "scripts" },
+    find: { pattern: "merge-pr", path: "scripts" },
+    ls: { path: "scripts/github/merge-pr.mjs" },
+  };
+  for (const [toolName, input] of Object.entries(inputs)) {
+    assert.deepEqual(await callAs("review", input, toolName), { block: false }, toolName);
   }
 });
 
