@@ -2286,7 +2286,8 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(text, /"lint \\"x\\""/);
     const template = await templateOf(workOrder);
     assert.match(template, /git ls-remote origin/);
-    assert.match(template, /wait-pr-checks\.mjs[^`]* --timeout 540`/);
+    assert.match(template, /wait-pr-checks\.mjs[^`]* --baseline-sha <confirmed SHA> --timeout 540`/);
+    assert.match(template, /Keep the confirmed SHA on every retry\. On `changed`, hand back `ci_pending` without a success artifact/);
     assert.doesNotMatch(template, /--timeout 900/);
     assert.match(template, /If it prints `outcome: "pending"` \(exit 2\), run its `reissue` command unchanged in the foreground/);
     assert.match(template, /never read raw `gh pr checks` or run `gh run watch`/);
