@@ -377,27 +377,27 @@ test("simplest design: a Size forecast body without the section gives simplest_d
 test("only cli/index.mjs wires the spec-lint lint surface; other files may reuse its pure helpers", () => {
   const files = execFileSync("git", ["ls-files", "scripts", "packages", "cli"], { cwd: repoRoot, encoding: "utf8" })
     .split("\n").filter((f) => /\.mjs$/u.test(f) && !f.includes("node_modules") && !/\.test\.mjs$/u.test(f) && f !== "cli/index.mjs" && f !== "scripts/loop/spec-lint.mjs");
-  // The guard forbids a SECOND LINT ENTRY POINT (authority drift), not helper reuse:
-  // `lintSpec` and the `loop spec-lint` argv are the lint surface, while e.g.
-  // scripts/loop/implementation-brief.mjs imports only pure parsers (citedAdrNumbers,
-  // indexDecisionRecords, loadKnownRuleIds), which is not an entry point.
+  // The CLI owns the standalone lint surface. The refiner emitter snapshots the
+  // same findings by calling lintSpec with the already fetched spec bytes.
   // Match the entry symbol, a quoted spec-lint argv/module-path token (runCli / execFile /
   // spawn / import), and a `[dev-loops] loop spec-lint` shell invocation (including the
   // `cli/index.mjs loop spec-lint` forms) — a prose mention of the subcommand is not
   // wiring. If spec-lint's entry export is ever renamed, update the `lintSpec` token here
   // together with the export.
   const consumer = /lintSpec\b|["'`](?:[^"'`\s]*\/)?spec-lint(?:\.mjs)?["'`]|\b(?:dev-loops\s+)?loop\s+spec-lint\b|cli\/index\.mjs\s+loop\s+spec-lint\b/u;
-  // The declared pure-helper consumers (the implementation brief and the cap-brakes growth read): they may import only these parsers, never the
-  // entry points `lintSpec` or `main`, and its comments may name the subcommand.
-  const HELPER_CONSUMERS = new Set(["scripts/loop/implementation-brief.mjs", "scripts/loop/detect-pr-gate-coordination-state.mjs"]);
-  const PURE_HELPERS = new Set(["citedAdrNumbers", "forecastWlocs", "indexDecisionRecords", "inForceAmenders", "loadKnownRuleIds"]);
-  const IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*"\.\/spec-lint\.mjs";/u;
+  const IMPORTS = new Map([
+    ["scripts/loop/implementation-brief.mjs", ["citedAdrNumbers", "indexDecisionRecords", "inForceAmenders", "loadKnownRuleIds"]],
+    ["scripts/loop/detect-pr-gate-coordination-state.mjs", ["forecastWlocs"]],
+    ["scripts/github/_role-template.mjs", ["SPEC_LINT_FINDING_KINDS"]],
+    ["scripts/loop/emit-worker-work-order.mjs", ["lintSpec", "forecastPaths"]],
+  ]);
+  const IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*"(?:\.\/|\.\.\/loop\/)spec-lint\.mjs";/u;
   const wired = (f, source) => {
-    if (!HELPER_CONSUMERS.has(f)) return consumer.test(source);
+    if (!IMPORTS.has(f)) return consumer.test(source);
     const imported = (IMPORT_RE.exec(source)?.[1] ?? "").split(",").map((n) => n.trim()).filter(Boolean);
-    if (imported.some((n) => !PURE_HELPERS.has(n))) return true;
+    if (imported.some((n) => !IMPORTS.get(f).includes(n))) return true;
     const code = source.replace(/^\s*\/\*[\s\S]*?\*\//gmu, "").replace(/^\s*\/\/.*$/gmu, "").replace(IMPORT_RE, "");
-    return consumer.test(code);
+    return consumer.test(f === "scripts/loop/emit-worker-work-order.mjs" ? code.replace(/\blintSpec\(/gu, "(") : code);
   };
   const offenders = files.filter((f) => wired(f, readFileSync(path.join(repoRoot, f), "utf8")));
   assert.deepEqual(offenders, []);
@@ -425,16 +425,16 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   const read = (rel) => readFile(path.join(repoRoot, rel), "utf8");
   assert.match(await read("skills/docs/structural-quality.md"), /<!-- rule: DESIGN-SIMPLEST-FIRST -->\n`DESIGN-SIMPLEST-FIRST`: before any code[\s\S]{0,400}rejects[\s\S]{0,200}cost/);
   assert.ok(JSON.parse(await read("skills/docs/required-rules.json")).requiredRules.some((r) => r.id === "DESIGN-SIMPLEST-FIRST"));
-  for (const file of ["skills/loop-grill/SKILL.md", "agents/refiner.agent.md"]) {
+  for (const file of ["skills/loop-grill/SKILL.md", "agents/templates/refiner.md"]) {
     assert.match(await read(file), /`## Simplest design` section[\s\S]{0,300}minimal approach[\s\S]{0,100}rejected[\s\S]{0,200}cost comparison/, file);
   }
-  assert.match(await read("agents/refiner.agent.md"), /`## Simplest design` section per issue and per slice/);
+  assert.match(await read("agents/templates/refiner.md"), /`## Simplest design` section per issue and per slice/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /The synthesized body and every slice also carry a `## Simplest design` section/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing`[\s\S]{0,120}grill or a re-grill[\s\S]{0,400}needs one more grill before its zero-iteration exit/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing` is also not disposable[\s\S]{0,80}only by writing/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_\*` or `simplest_design_missing` finding blocks `grill-clean`/);
   assert.match(await read("skills/docs/structural-quality.md"), /binds every role[\s\S]{0,200}proposes it to the operator and does not add it/);
-  const templated = { "dev-loop": "coordinator", developer: "developer", docs: "docs", fixer: "fixer", judge: "judge", quality: "quality", review: "review" };
+  const templated = { "dev-loop": "coordinator", developer: "developer", docs: "docs", fixer: "fixer", judge: "judge", quality: "quality", refiner: "refiner", review: "review" };
   for (const file of ["dev-loop", "developer", "docs", "fixer", "gate-coordinator", "judge", "quality", "refiner", "review"]) {
     const text = await read(templated[file] ? `agents/templates/${templated[file]}.md` : `agents/${file}.agent.md`);
     const cite = text.indexOf("DESIGN-SIMPLEST-FIRST");

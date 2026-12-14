@@ -100,12 +100,16 @@ For a signed owner decision blocked in Codex, follow the [handoff and bounded ob
 <!-- rule: MAIN-AGENT-OPERATOR-ROUND-SCRIPT -->
 `MAIN-AGENT-OPERATOR-ROUND-SCRIPT`: The orchestrator hands each operator commit round over as one prepared bash script under `tmp/` (operator, 2026-12-08). The operator runs it with one `bash <path>` command, or `! bash <path>` under Claude Code. The script stops at the first failed step and never pushes. It refuses to stage when `git status --porcelain` differs from the expected changed-file list, and it prints the differing paths. After that refusal, the orchestrator corrects the file list or the lane output and hands over a new script.
 
+## Refiner dispatch
+
+For issue, PR-body and local-plan synthesis, including artifact-only refiners, run `dev-loops-run --repo-root <checkout> scripts/loop/emit-worker-work-order.mjs --role refiner --harness <claude|pi|codex> --repo <owner/name> (--issue <n> | --pr <n> | --plan-file <path>)` and dispatch its exact `dispatchPayload`. The refiner pulls the context and its bound template, then reads the pinned inputs before synthesis. Verify both pulls at hand-back with `dev-loops-run --repo-root <checkout> scripts/loop/verify-worker-handback.mjs --role refiner <executionIdentity>`. The dispatcher retains writeback authority.
+
 ## Generic Codex dispatch
 
-Generic `collaboration.spawn_agent` does not automatically load repository role definitions. For ordinary Codex refiner dispatches, including artifact-only refiners, provide verified absolute paths to the role definition and [Codex runtime setup](./copilot-loop-operations.md#codex-runtime-setup) and require those reads before scoped artifact writes, Git writes or targeted verification. The developer, docs, quality, reviewer, judge, fixer and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
+Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
 Preserve the mandatory initial startup/envelope and exact pull-first protocols.
 
-For ordinary role dispatch (developer, docs, quality, refiner, gate-coordinator and
+For dispatches without a work-order emitter (gate-coordinator and
 pre-push-reviewer), run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness codex`
 from the target repository. Only exit 0 permits dispatch; exit 1 (config refusal)
 and exit 2 (argument or runtime error) stop it. Pass the returned `nativeOverrides`
@@ -396,7 +400,7 @@ retune `models.roleTiers` / `models.roles`) in `.devloops`.
 `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness claude`, which prints
 `{ok, role, harness: "claude", model, configErrors}`, and passes `model` as the Agent `model` parameter
 **only when non-null**. Only exit 0 permits dispatch; exit 1 or 2 stops the dispatch and reports the `configErrors`. The main session does this for the initial `dev-loops:dev-loop` dispatch (`gate resolve-role --role dev-loop --harness claude`). The main session dispatches the `dev-loop` coordinator only as the printed `dispatchPayload` of `scripts/loop/emit-coordinator-work-order.mjs`, unchanged (ADR 2482): a fresh entry runs `--entry fresh --harness claude --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]`, and a resumed entry runs `--entry queue or direct --input <startup-output path>`. A `dev-loop` dispatch with a prose brief is denied with the emitter command to run. The fixer and coordinator (`dev-loop`) emitters add it to the printed
-`dispatchPayload`; every other Claude dispatch (`developer`, `docs`, `quality`, `refiner`,
+`dispatchPayload`. The worker emitter also passes the resolved role model in its printed `dispatchPayload` for `developer`, `docs`, `quality` and `refiner`. Every other Claude dispatch (
 `gate-coordinator`, `review`, `judge`, the pre-push reviewer) passes it from the dispatching
 agent: the `dev-loop` agent for its own sub-delegates, the `gate-coordinator` for its review and
 judge dispatches. A review dispatch uses its angles' resolved model

@@ -16,8 +16,8 @@ const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)))
 
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 
-test("Codex ordinary and pre-push callers forward native overrides without fallback", () => {
-  for (const rel of ["skills/docs/main-agent-contract.md", "skills/local-implementation/SKILL.md", "skills/docs/pre-pr-review-contract.md"]) {
+test("Codex callers without an emitter and pre-push callers forward native overrides without fallback", () => {
+  for (const rel of ["skills/docs/main-agent-contract.md", "skills/docs/pre-pr-review-contract.md"]) {
     const content = read(rel);
     assert.match(content, /gate resolve-role --role (?:<name>|pre-push-reviewer) --harness codex/);
     assert.match(content, /nativeOverrides/);
@@ -25,6 +25,12 @@ test("Codex ordinary and pre-push callers forward native overrides without fallb
     assert.match(content, /(?:without fallback|never retry)/);
   }
   assert.doesNotMatch(read("skills/docs/main-agent-contract.md"), /Codex roles, tiers and\s+angle overrides remain unsupported/);
+});
+
+test("local implementation dispatches emitted worker and fixer payloads unchanged on Codex", () => {
+  const content = read("skills/local-implementation/SKILL.md");
+  assert.match(content, /emit-worker-work-order\.mjs --role <role> --harness <claude\|pi\|codex>[^\n]*Dispatch its exact `dispatchPayload`/);
+  assert.match(content, /emit-fixer-work-order\.mjs[^\n]*--harness <claude\|pi\|codex>[^\n]*dispatch the printed `dispatchPayload` unchanged/);
 });
 
 // The five reviewer-facing surfaces the AC/DoD matrix names.

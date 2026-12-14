@@ -82,6 +82,8 @@ Screenshots and Playwright navigation descriptors are visual resources: they let
 
 ## Step 2 — Detect gaps
 
+When delegating synthesis, emit the refiner work order from the active issue, PR body or plan file using [Refiner dispatch](../docs/main-agent-contract.md#refiner-dispatch). Dispatch only the emitted payload. The pinned reads and lint findings are the inputs for synthesis. The caller still owns interactive questions, source writeback and the grill verdict.
+
 Scan the loaded content and identify each gap. The minimum required gap detectors are:
 
 | Gap kind | Detection signal |
@@ -106,7 +108,7 @@ Additional gaps discovered through semantic reading of the spec are also recorde
 ### Recovery rows for new state or refusals
 
 <!-- rule-ref: REFINE-STATE-RECOVERY-ROWS -->
-`REFINE-STATE-RECOVERY-ROWS`, owned by the refiner agent, `agents/refiner.agent.md`: detect a spec that adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) without acceptance rows for recovery after a crash, after a rebuild at the same head and after replacement by a later step. Detect a spec that adds a fail-closed refusal without a named `recovery`. Record each omission as a gap before synthesis. With `--auto`, draft the missing rows into the `## AC / DoD matrix`.
+`REFINE-STATE-RECOVERY-ROWS`, owned by the refiner template, `agents/templates/refiner.md`: detect a spec that adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) without acceptance rows for recovery after a crash, after a rebuild at the same head and after replacement by a later step. Detect a spec that adds a fail-closed refusal without a named `recovery`. Record each omission as a gap before synthesis. With `--auto`, draft the missing rows into the `## AC / DoD matrix`.
 
 ### Self-gate path
 

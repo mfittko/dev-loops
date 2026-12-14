@@ -2140,9 +2140,9 @@ test("decideAgentDispatch does not block other dispatches", () => {
 });
 
 // One pointer-dispatch rule for every role (ADR 2482, A9): the dispatcher of each role allows its own pointer, plain or `--repo-root`, and denies the rest.
-const POINTER_ID = { review: "r1790000000000-abcdef12-u3", judge: IDENTITIES.judge, fixer: IDENTITIES.fixer, "dev-loop": "c1790000000000-abcdef12" };
-const POINTER_DISPATCHERS = { review: "gate-coordinator", judge: "gate-coordinator", fixer: "dev-loop", "dev-loop": null };
-const PREFIX_OF = { review: "r", judge: "j", fixer: "f", "dev-loop": "c" };
+const POINTER_ID = { review: "r1790000000000-abcdef12-u3", judge: IDENTITIES.judge, fixer: IDENTITIES.fixer, refiner: "s1790000000000-abcdef12", "dev-loop": "c1790000000000-abcdef12" };
+const POINTER_DISPATCHERS = { review: "gate-coordinator", judge: "gate-coordinator", fixer: "dev-loop", refiner: null, "dev-loop": null };
+const PREFIX_OF = { review: "r", judge: "j", fixer: "f", refiner: "s", "dev-loop": "c" };
 const pointerOf = (target, root = "") => `Run \`dev-loops-run ${root}scripts/github/pull-work-order.mjs ${POINTER_ID[target]}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
 
 for (const target of Object.keys(POINTER_ID)) {
@@ -2160,6 +2160,18 @@ for (const target of Object.keys(POINTER_ID)) {
     }
   });
 }
+
+test("refiner dispatch requires the emitted pointer from both the main session and a delegating role", () => {
+  for (const caller of [null, "dev-loop"]) {
+    for (const target of ["refiner", "dev-loops:refiner"]) {
+      const { decision, reason } = dispatch(caller, target, "Refine the issue.");
+      assert.equal(decision, "deny");
+      assert.match(reason, /emit-worker-work-order\.mjs --role refiner/);
+      assert.equal(dispatch(caller, target, pointerOf("refiner")).decision, "allow");
+    }
+  }
+  assert.equal(dispatch(null, "another-plugin:refiner").decision, "allow");
+});
 
 test("decideAgentDispatch denies a main-session fresh dev-loop dispatch that is not the pointer and names the emitter command", () => {
   for (const caller of [null, undefined, ""]) {
