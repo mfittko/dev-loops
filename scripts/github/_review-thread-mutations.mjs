@@ -110,7 +110,9 @@ export async function captureParsedReviewThreads(
   { env = process.env, ghCommand = "gh", runChild } = {},
 ) {
   const payload = await fetchGithubReviewThreadsPayload({ repo, pr }, { env, ghCommand, runChild });
-  return parseReviewThreads(payload);
+  const parsed = parseReviewThreads(payload);
+  parsed.rootReviews = new Map(payload.map((thread) => [thread.id, thread.comments?.nodes?.[0]?.pullRequestReview]));
+  return parsed;
 }
 export function assertReplyTargetFromSnapshot(parsed, { repo, pr, commentId, threadId }) {
   const targetCommentId = String(commentId);

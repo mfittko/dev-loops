@@ -222,6 +222,25 @@ export function collectFingerprints(text, set) {
   }
 }
 
+export function fixedActThreadMembers(body, marker) {
+  const members = new Map([[`${marker.fp}:${marker.angle}`, { fp: marker.fp, angle: marker.angle, severity: marker.severity }]]);
+  const validOffsets = new Set();
+  for (const match of body.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) {
+    const [, fp, severity, angle, round] = match;
+    if (!Number.isSafeInteger(Number(round)) || Number(round) < 1) continue;
+    validOffsets.add(match.index);
+    const key = `${fp}:${angle}`;
+    if (!members.has(key)) members.set(key, { fp, angle, severity: normalizeSeverity(severity) });
+  }
+  const malformed = [];
+  for (const match of body.matchAll(/^<!--\s*dev-loops:finding\b(?:[ \t]+([0-9a-f]{1,16})\b)?/gm)) {
+    if (validOffsets.has(match.index)) continue;
+    const angle = /^\s+severity=[a-z0-9._-]+\s+angle=([a-z0-9._-]+)\b/.exec(body.slice(match.index + match[0].length))?.[1] ?? null;
+    malformed.push({ fp: match[1] ?? null, angle, malformed: true });
+  }
+  return [...members.values(), ...malformed];
+}
+
 /** A gate thread is deferred only when its body carries a finding marker and every marker fingerprint on it is in deferredFps. */
 export function isDeferredGateThread(body, deferredFps) {
   const marker = parseFindingMarker(body);
@@ -918,11 +937,11 @@ export function isLocatableFinding(finding, commentableSet) {
  * `errorFactory` lets a CLI attach its own `usage` payload to every validation
  * failure without this module knowing about any one CLI's usage text.
  */
-export async function readGateFindingsLedger(ledgerPath, { errorFactory = (message) => new Error(message) } = {}) {
+export async function readGateFindingsLedger(ledgerPath, { errorFactory = (message) => new Error(message), requireSeal = false } = {}) {
   const fail = (message) => errorFactory(message);
   let raw;
   try {
-    raw = await readSealed(ledgerPath);
+    raw = await readSealed(ledgerPath, { requireSeal });
   } catch (err) {
     if (err?.code === OUT_OF_BAND_WRITE) throw err;
     throw fail(`Cannot read gate findings ledger "${ledgerPath}": ${err instanceof Error ? err.message : String(err)}`);
@@ -1031,8 +1050,10 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
   }
   return {
     repo: repoSlug, pr, gate, headSha: fullHeadSha, verdict, findings: normalizedFindings, provenance,
+    ...(typeof parsed.loggedAt === "string" ? { loggedAt: parsed.loggedAt } : {}),
     overallVerdict: overallVerdictRaw !== undefined ? overallVerdictRaw : null,
     executionMode: parsed.executionMode,
+    ...(requireSeal ? { roundIdentity: parsed.roundIdentity } : {}),
     verifiedItems: verifiedItems === undefined ? [] : verifiedItems.map((item) => item.trim()),
     prBodySha256: BODY_DIGEST_RE.test(parsed.prBodySha256) ? parsed.prBodySha256 : null,
     // Unvalidated: the tick poster compares its digest to the PR body's, so a malformed stamp never matches.
@@ -1741,13 +1762,16 @@ async function countLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, re
 
 // Every judge-disposition match found across every local ledger file, before
 // findJudgeDispositionForFingerprint below picks a winner among them.
-async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp }) {
+async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp, angle }) {
   const matches = [];
   for (const filename of filenames) {
+    if (angle !== undefined && !isFindingsLogName(gate, filename)) continue;
     let parsed;
     try {
-      parsed = JSON.parse(await readFile(path.join(dir, filename), "utf8"));
-    } catch {
+      const file = path.join(dir, filename);
+      parsed = angle === undefined ? JSON.parse(await readFile(file, "utf8")) : await readGateFindingsLedger(file);
+    } catch (error) {
+      if (angle !== undefined) throw error;
       continue;
     }
     if (!parsed || typeof parsed !== "object") continue;
@@ -1758,6 +1782,9 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
     // content — cross-check the ledger's OWN recorded repo/pr/gate before
     // trusting any finding inside it.
     if (parsed.repo !== repo || String(parsed.pr) !== String(pr) || parsed.gate !== gate) continue;
+    if (angle !== undefined && parsed.headSha !== filename.slice(gate.length + 1).split(".")[0].toLowerCase()) {
+      throw new Error(`Invalid findings log ${filename}`);
+    }
     // Same carry-forward eligibility gate write-gate-context.mjs applies before
     // trusting a prior ledger's dispositions (buildCarryForwardPlan,
     // resolve-angle-carry-forward.mjs): only `clean` or `findings_present` is a
@@ -1770,6 +1797,7 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
     const findings = Array.isArray(parsed.findings) ? parsed.findings : [];
     for (const finding of findings) {
       if (!finding || typeof finding !== "object") continue;
+      if (angle !== undefined && finding.angle !== angle) continue;
       if (typeof finding.judgeDisposition !== "string" || finding.judgeDisposition.trim().length === 0) continue;
       let fpMatches;
       try {
@@ -1778,11 +1806,15 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
         continue; // A malformed finding (no summary) can never fingerprint-match.
       }
       if (!fpMatches) continue;
+      if (angle !== undefined && finding.remedyKind !== undefined && !["evidence_only", "pr_body"].includes(finding.remedyKind)) {
+        throw new Error(`Invalid remedyKind in ${filename}`);
+      }
       const reason = typeof finding.judgeReason === "string" && finding.judgeReason.trim().length > 0 ? finding.judgeReason.trim() : null;
       const rationale = typeof finding.judgeRationale === "string" && finding.judgeRationale.trim().length > 0
         ? finding.judgeRationale.trim()
         : null;
       matches.push({
+        ...(angle !== undefined ? { finding } : {}),
         disposition: finding.judgeDisposition.trim(),
         rationale,
         reason,
@@ -1803,6 +1835,7 @@ const verdictHeadOf = (candidates) => {
   const heads = new Set(candidates.map((m) => m.verdictHeadSha));
   const digests = new Set(candidates.map((m) => m.bodySha256));
   return {
+    ...(candidates[0].finding ? { findings: candidates.map((m) => m.finding) } : {}),
     ...(heads.size === 1 && [...heads][0] ? { headSha: [...heads][0] } : {}),
     ...(digests.size === 1 && [...digests][0] ? { bodySha256: [...digests][0] } : {}),
   };
@@ -1829,7 +1862,8 @@ const verdictHeadOf = (candidates) => {
  * snapshot of whatever disposition the FIRST posting of this finding
  * rendered, which can be stale relative to the very disagreement tier 2 just
  * detected, and letting it win on tier 2's ambiguity would defeat the
- * fail-closed intent (ADR 0088). A corrupt/unreadable local ledger file, one
+ * fail-closed intent (ADR 0088). For an angle-bound lookup, an unreadable or
+ * malformed log makes the history ambiguous. Otherwise a corrupt/unreadable local ledger file, one
  * whose own recorded repo/pr/gate does not match the inputs, or one whose
  * own `verdict` is not `clean`/`findings_present` (the same carry-forward
  * eligibility gate write-gate-context.mjs applies, buildCarryForwardPlan in
@@ -1842,10 +1876,11 @@ const verdictHeadOf = (candidates) => {
  * an absent directory (ENOENT, the fresh-worktree/no-prior-round case) is
  * genuinely "no local history".
  */
-export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp }) {
-  let dir, filenames;
+export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp, angle }) {
+  let matches;
   try {
-    ({ dir, filenames } = await listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot }));
+    const { dir, filenames } = await listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot });
+    matches = await collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp, angle });
   } catch {
     // A non-ENOENT readdir failure (permissions, I/O error, the path being
     // a file, ...) means this lookup genuinely does not know whether a
@@ -1857,7 +1892,6 @@ export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headS
     // tier-3 render.
     return { ambiguous: true };
   }
-  const matches = await collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp });
   if (matches.length === 0) return null;
   const same = (a, b) => a.disposition === b.disposition && (a.remedyKind ?? null) === (b.remedyKind ?? null);
   const allAgree = matches.every((m) => same(m, matches[0]));
@@ -1883,6 +1917,18 @@ export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headS
 export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp }) {
   const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp });
   return Boolean(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase());
+}
+
+export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, malformed, review, round, ...lookup }) {
+  if (!angle || severity === "question" || malformed) return null;
+  const headers = review?.body?.match(new RegExp(REVIEW_HEADER_RE.source, "gm"));
+  if (!review?.id || headers?.length !== 1 || ![headers[0], `### Gate review: \`pre_approval_gate\`\n${headers[0]}`]
+    .some((prefix) => review.body.startsWith(prefix))) return null;
+  const prior = await findJudgeDispositionForFingerprint({ ...lookup, gate: "pre_approval_gate", headSha, fp, angle });
+  const priorHead = normalizeFullHeadSha(prior?.headSha);
+  return prior?.disposition === "act" && !prior.remedyKind && priorHead && priorHead !== headSha
+    && headers[0] === buildReviewHeaderMarker({ gate: "pre_approval_gate", headSha: priorHead, round })
+    ? { headSha: priorHead, findings: prior.findings } : null;
 }
 
 // Tier 3 (last-resort) of the reject-close judge-disposition lookup: parses

@@ -54,11 +54,11 @@ At least one edit:
                                 refused before the write; a \`pr-<N>\` slice id renders every row
                                 (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or
                                 fix the \`[slice: <id>]\` line with \`edit-pr\`).
-  --allow-untick                Allow a body that unticks or removes a checked
-                                \`[x]\` checkbox row (a flip to \`[ ]\`, a delete,
-                                a reworded label, or a heading edit that moves
-                                the row out of or into its AC/DoD scope; refused
-                                by default, naming the rows).
+  --allow-untick                Allow only the loss of an existing tick when you
+                                uncheck, delete or rename a row, or a heading edit
+                                moves the row out of or into its AC/DoD scope.
+                                Leave new or replacement AC/DoD rows unchecked
+                                for verification.
   --allow-cross-issue           Waive the branch-derived closing-reference
                                 mismatch guard for a deliberate cross-issue
                                 reference. By default a new body whose closing
@@ -293,7 +293,10 @@ export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, a
   if (waiverRefusal) throw new Error(waiverRefusal);
   const unticked = untickedRows(baseline, body);
   if (unticked.length > 0 && !allowUntick) {
-    throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to untick or remove ${unticked.length} checked row(s) on ${subject} (unticked, deleted, reworded, or moved into or out of its AC/DoD scope): ${unticked.map((l) => JSON.stringify(l)).join("; ")}. Edit from the current body, or pass --allow-untick for a deliberate change.`);
+    const recovery = viewCommand === "gh pr view"
+      ? "Edit from the current body. Pass --allow-untick only to remove the old tick. Leave new or replacement AC/DoD rows unchecked for verification."
+      : "Edit from the current body, or pass --allow-untick for a deliberate change.";
+    throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to untick or remove ${unticked.length} checked row(s) on ${subject} (unticked, deleted, reworded, or moved into or out of its AC/DoD scope): ${unticked.map((l) => JSON.stringify(l)).join("; ")}. ${recovery}`);
   }
 }
 
@@ -359,16 +362,17 @@ function buildEditArgs(options, body) {
 // Labels of `[x]` rows in currentBody that nextBody no longer carries as `[x]`:
 // unticked, deleted, reworded or moved between scopes rows, across every checkbox in the body. Counts
 // per label, so one lost occurrence of a duplicated label is reported.
-export function untickedRows(currentBody, nextBody) {
+export function untickedRows(currentBody, nextBody, { acDodOnly = false } = {}) {
   // Fence-aware and scope-keyed (CHECKLIST-SCOPE-ONE-MODEL): the key is the row's AC/DoD/other scope plus its label, from the
   // same checklistLineScopes the tick path uses. A rename inside one scope keeps the row; a heading edit that moves a
   // checked row into or out of a scope loses it. Rows inside fenced code have no scope and do not count.
   const checked = (body) => {
     const scopes = checklistLineScopes(body);
     return body.split(/\r?\n/u).flatMap((line, i) => {
-      const m = scopes[i] === undefined ? null : CHECKBOX_ROW_RE.exec(line);
+      const scope = scopes[i];
+      const m = scope === undefined || (acDodOnly && scope === null) ? null : CHECKBOX_ROW_RE.exec(line);
       const label = m?.[5].trim();
-      return m && m[4] !== " " && label ? [{ key: `${scopes[i]}\u0000${label}`, label }] : [];
+      return m && m[4] !== " " && label ? [{ key: `${scope}\u0000${label}`, label }] : [];
     });
   };
   const remaining = new Map();
@@ -382,7 +386,7 @@ export function untickedRows(currentBody, nextBody) {
 
 export async function editPr(
   options,
-  { env = process.env, ghCommand = "gh", run = runChild, fetchPrContext = defaultFetchPrContext, currentBody } = {},
+  { env = process.env, ghCommand = "gh", run = runChild, fetchPrContext = defaultFetchPrContext, currentBody, allowTick = false } = {},
 ) {
   assertGithubWriteStubbedInTestMode(run, "pr edit/close", { env });
   // ADR-TRIPWIRE-STANDING-WAIVER: a body edit may not add, change or remove an
@@ -425,6 +429,12 @@ export async function editPr(
     // ADR 0293: the spike marker guard applies to every PR body write.
     assertSpikeMarkerUnchanged({ baseline, body: guardBody, subject: `PR #${options.pr}` });
     assertBodyWriteAllowed({ baseline, body: guardBody, subject: `PR #${options.pr}`, viewCommand: "gh pr view", allowUntick: options.allowUntick });
+    if (allowTick !== true) {
+      const ticked = untickedRows(guardBody, baseline, { acDodOnly: true });
+      if (ticked.length > 0) {
+        throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to add ${ticked.length} checked row(s) to Acceptance criteria or Definition of done on PR #${options.pr}: ${ticked.map((label) => JSON.stringify(label)).join("; ")}. Leave the boxes unchecked for the pre_approval verdict poster, or run tick-verified-checkboxes.mjs on a manual tick path.`);
+      }
+    }
     if (!options.allowCrossIssue && detectClosingKeyword(guardBody)) {
       const ctx = await readPrContext();
       if (ctx === null) {

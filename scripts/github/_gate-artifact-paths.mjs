@@ -50,6 +50,10 @@ export function buildGateContextPath({ repo, pr, gate, headSha, tmpRoot = "tmp" 
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".json" });
 }
 
+export function buildPreApprovalVerificationPath({ repo, pr, headSha }) {
+  return buildGateArtifactPath({ repo, pr, gate: "review", headSha, suffix: ".pre-approval-verification.json" });
+}
+
 // Keyed per-angle findings directory, emit plan and fan-in ledger of one gate
 // round. Defined here so the findings writer can resolve them without
 // importing write-gate-context.mjs (which would close an import cycle);

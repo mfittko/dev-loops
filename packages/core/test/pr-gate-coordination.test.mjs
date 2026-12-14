@@ -5049,6 +5049,38 @@ test("the raw copilotRequestNotObservable flag never bypasses an observable Copi
   }
 });
 
+test("a clean draft with prior pre-approval acts routes to scoped verification before ready", () => {
+  const headSha = "a".repeat(40);
+  const input = {
+    repo: "owner/repo",
+    pr: 10,
+    currentHeadSha: headSha,
+    prDraft: true,
+    lifecycleState: STATE.PR_DRAFT,
+    ciStatus: "success",
+    draftGate: gate({ visible: true, headSha, verdict: "clean" }),
+    draftGateMarker: gate({ visible: true, headSha, verdict: "clean", contractComplete: true }),
+  };
+  for (const unresolvedGateThreadCount of [2, 1]) {
+    const result = evaluatePrGateCoordination({
+      ...input,
+      unresolvedThreadCount: unresolvedGateThreadCount,
+      unresolvedGateThreadCount,
+      hasPriorPreApprovalCodeActThreads: true,
+    });
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+    assert.equal(result.blockedOn, undefined);
+    assert.match(result.agentRemedy.command, /gate verify-pre-approval-acts/);
+    assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+    assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+  }
+  const closed = evaluatePrGateCoordination({ ...input, unresolvedThreadCount: 0, unresolvedGateThreadCount: 0 });
+  assert.equal(closed.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
+  const ready = evaluatePrGateCoordination({ ...unavailableInput, ...input, prDraft: false,
+    lifecycleState: STATE.COPILOT_UNAVAILABLE, unresolvedThreadCount: 0, unresolvedGateThreadCount: 0 });
+  assert.equal(ready.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+});
+
 test("#3373: the reply_resolve_review_threads reason names the routed clean-post close for a judge-act pr_body thread, on the clean-marker branch", () => {
   const base = {
     pr: 10,
@@ -5115,6 +5147,7 @@ for (const [ciStatus, nextAction] of [["pending", PR_CHECKPOINT_ACTION.WAIT_FOR_
       assert.match(result.recovery, /node <dev-loops-package-root>\/scripts\/loop\/emit-fixer-work-order\.mjs --repo owner\/repo --pr 3414 --head-sha abc123456789 --phase full --harness <claude\|pi\|codex> --ci-file <that file>/);
       assert.ok(result.agentRemedy.summary.includes("--repo owner/repo --pr 3414 --head-sha abc123456789"));
       assert.match(result.agentRemedy.summary, /--gate <the round's gate>/);
+      assert.match(result.agentRemedy.summary, /apply each `prBodyItems` entry the emitter prints with scripts\/github\/edit-pr\.mjs \(GATE-EXEC-THREAD-DISPOSITION\)/);
       assert.doesNotMatch(result.agentRemedy.summary, /--gate draft_gate/);
     }
   });

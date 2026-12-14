@@ -138,13 +138,19 @@ test("both pi ladders carry the checkout walk-up as candidate #1 with the shared
   }
 });
 
-test("both pi ladders apply the main-worktree trust rule to candidate #1 (#3920)", () => {
+test("Pi candidate #1 requires a qualifying main checkout and a matching real .git path for a linked worktree", () => {
   for (const rel of LADDER_SOURCE_FILES) {
     const raw = fs.readFileSync(path.join(repoRoot, rel), "utf8");
-    assert.ok(raw.includes("rev-parse --path-format=absolute --git-common-dir"), `${rel} must probe the git common dir`);
-    assert.match(raw, /main worktree/, `${rel} must state the main-worktree rule`);
-    assert.doesNotMatch(raw, /unconditionally/i, `${rel} must not say a checkout is used unconditionally`);
+    const candidate = raw.match(/^1\. .*Live source checkout.*$/m)?.[0];
+    assert.ok(candidate, `${rel} must state candidate #1`);
+    assert.match(candidate, /rev-parse --path-format=absolute --git-common-dir/, rel);
+    assert.match(candidate, /linked worktree only if the parent of the common directory has the same checkout shape and the real path of its `\.git` equals the common directory/, rel);
+    assert.match(candidate, /A bare repository, even under a checkout-shaped parent, falls through/, rel);
   }
+  const mirror = ".claude/skills/dev-loop/SKILL.md";
+  const generated = collectGeneratedAssets({ repoRoot }).find((asset) => asset.target === mirror);
+  assert.equal(fs.readFileSync(path.join(repoRoot, mirror), "utf8"), generated.content);
+  assert.doesNotMatch(generated.content, /Pi user-agent npm root|checkout-shaped parent/);
 });
 
 test("the `.claude/bin/dev-loops-run` launcher shares the checkout-wins-no-version-comparison rule (#2145)", () => {

@@ -2,34 +2,16 @@
 
 Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](./github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
 
-How dev-loop work is structured depends on the harness.
+The main agent delegates repo mutations to the async dev-loop coordinator and runs no gate, fixer or reviewer step. The coordinator owns Git and PR lifecycle operations within its lane and posts gate verdicts under the operating session's identity. It delegates tracked-file edits and targeted verification to authorized workers. It may write gitignored or non-repo artifacts such as scratch files, PR and comment bodies, dispatch inputs and gate ledgers. A tracked worktree file under `tmp/` is still tracked.
 
-**Under the Claude Code harness, the main session dispatches the `dev-loops:dev-loop` coordinator
-(`dev-loop` inside the dev-loops repo itself), and the coordinator is one agent that acts as a delegating
-COORDINATOR.** The main session runs no gate, fixer or reviewer step. Under Claude Code the `Agent|Task` PreToolUse hook denies a main-session `review` or `judge` dispatch whose prompt pulls a gate work order (`GATE_COORDINATOR_REQUIRED`, ADR 3876). A standalone review goes through the `dev-loop` coordinator with `loop startup --pr <n> --review`, and its interactive submit choice stays with the main session. The coordinator runs git and PR lifecycle operations, runs the
-`dev-loops` CLI (including state-changing `gate` / `pr` / `loop` subcommands), and posts gate
-verdicts under the operating session's identity. The main session is the main agent. It dispatches the coordinator. The opt-in `DEVLOOPS_MAIN_AGENT_READONLY` hook covers it (`agent_type: null`). As COORDINATOR, the dev-loop agent is read-only for
-TRACKED repo files (source, tests, docs) and MUST delegate every tracked-file implementation edit
-and targeted verification run to a fresh WORKER subagent (`developer`/`fixer`/`quality`/`docs`).
-The coordinator MAY still write EPHEMERAL gitignored/non-repo artifacts directly: `tmp/`, the
-scratchpad, and sanctioned ledger paths (the PR body markdown, comment bodies, dispatch prompts,
-gate evidence/ledgers under `tmp/gate-findings/`; tracked files of a loop worktree under `tmp/` stay denied). The `PreToolUse` Write/Edit guard hook enforces
-this boundary: opt-in via `DEVLOOPS_COORDINATOR_READONLY=1` (default fail-open), fail-closed once
-enforced, it denies a tracked-file Write/Edit whose `agent_type` is `dev-loop` or `gate-coordinator`; a worker
-subagent's `agent_type` is unaffected. It is a targeted denylist, not an airtight sandbox:
-Bash-driven tracked mutations (`git commit`, `git push`, branch creation) stay convention-enforced (a shell file write is denied by `OPS-EDITOR-TOOL-WRITES`), and
-the top-level/inline agent (`agent_type: null`) falls under the opt-in `DEVLOOPS_MAIN_AGENT_READONLY` hook described at the end of this section. On Pi, see
-"Guarded surface and deliberate ceilings" below for what it does and does not cover. **The coordinator also
-delegates code-verification/build runs** (#2082): it MUST NOT run `bun run verify`/`bun test`/
-`vitest`/`npm test`/`npm run test`, and the analogous `build` script across `bun`/`npm`/`yarn`/
-`pnpm`, inline — delegate targeted checks to a fresh worker subagent, which reports back a compact
-pass/fail plus any failing-test names; request a local full-repository run only through `dev-loops-run cli/index.mjs gate resolve-validation` on a clean commit, or, when checking a pushed commit, prefer CI's structured
-conclusion (`scripts/github/probe-ci-status.mjs` / `scripts/github/detect-checkpoint-evidence.mjs`) over a local run. Enforced by the
-same opt-in `PreToolUse` Bash gate hook and the same `DEVLOOPS_COORDINATOR_READONLY=1` flag; a
-worker subagent's targeted verify/build run is unaffected; a local full-repository run is owned only by `dev-loops-run cli/index.mjs gate resolve-validation` per [Validation Policy](validation-policy.md). The draft-gate `gh pr ready`
-guard still applies (harness-agnostic). A separate, stricter main-agent read-only boundary can
-also be re-imposed via the same hook — opt-in with `DEVLOOPS_MAIN_AGENT_READONLY=1` (default
-fail-open) — for repos that want it.
+On Claude Code, the main session dispatches the `dev-loops:dev-loop` coordinator (`dev-loop` inside this repository) under [MAIN-CLAUDE-DISPATCH-MODEL](#model-tier-at-dispatch-pi-and-claude). A standalone review starts with `loop startup --pr <n> --review` and the interactive submit choice stays with the main session. ADR 3876 makes the Agent/Task guard refuse a main-session `review` or `judge` dispatch that pulls a gate work order (`GATE_COORDINATOR_REQUIRED`). The coordinator write and verification guards are opt-in under `DEVLOOPS_COORDINATOR_READONLY=1` and fail closed once active. The main-session write guard uses `DEVLOOPS_MAIN_AGENT_READONLY=1`. The delegation boundary also covers tool forms outside these guards. Prefer structured CI evidence after push. Local full-repository verification goes through the producers in [Validation Policy](validation-policy.md).
+
+## Dispatching corrections and checks
+
+- Record scope and remedies on the authoritative issue, PR body or plan before emitting a worker order. Verify referenced issues exist and quote the spec's actor and requirement wherever it applies. Cite the owning rule and the fixture convention where the change extends a fixture (for example, one `RULE_FIXTURES` entry per reason variant). Check the recipient's actual tool list before assigning a tool.
+- Keep any worker commit-message file in its authorized worktree's `tmp/`. For a partial slice keep the issue open with a body line `Refs #N [slice: <id>]`. Use [ADR-PATH-NUMBERING and ADR-SUPERSEDE-NOT-REWRITE](decision-record-contract.md#rule-ownership) for decision records.
+- Name the targeted check in the worker's order. The worker runs the named check after editing and reports the result. For a single Bun test file, use `dev-loops-run --repo-root <checkout> scripts/run-bun-test.mjs <file>`. For a package script in another directory, use `bun run --cwd <dir> <script>`. Apply the full [changelog rules](https://github.com/mfittko/dev-loops/blob/main/changes/README.md), including code-file diffs, and the post-edit [pre-push review checks](pre-pr-review-contract.md) when applicable.
+- Review submission uses the [interactive confirmation mechanism](gate-review-comment-contract.md#review-gate-submit-modes-1840). Tool-shell TTY state supplies no proof of an operator decision (ADR 0054).
 
 ## Sanctioned tooling
 
@@ -39,9 +21,9 @@ lists the raw commands that are forbidden. Read the index for the current list. 
 not copy it.
 
 The `SANCTIONED_COMMANDS` index marks the orchestrator-owned operations. A spawned `dev-loop`
-subagent routes them to the orchestrator:
+subagent routes them to the orchestrator.
 
-- Merge, through `scripts/github/merge-pr.mjs`.
+- The orchestrator runs the sanctioned preflight and authorized merges through `scripts/github/merge-pr.mjs` under [Merge Preconditions](./merge-preconditions.md#sanctioned-merge-wrapper-issue-1939), including eligible drains with recorded standing authorization.
 - Board status transitions, through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs`.
 - Issue creation, through `scripts/github/create-issue.mjs`.
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
@@ -49,7 +31,7 @@ subagent routes them to the orchestrator:
 - Milestone create or edit, through `scripts/github/milestone.mjs` (main agent only).
 
 <!-- rule: MAIN-AGENT-ORCHESTRATOR-PUSH -->
-`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent runs two `git push` forms and no others. The first is `git -C <worktree> push --force-with-lease origin <lane-branch>` after a rebase reconciliation (step 9 of the copilot-pr-followup skill). It targets a lane branch, never the default branch, and uses `--force-with-lease` only. The second is the release tag push of step 2 of the [release runbook](release-runbook.md) and the tag re-cut forms under its "Failure modes". Every other main agent `git push` stays forbidden. Neither form needs a default-branch guard bypass. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved base; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push. The gate cannot tell a branch name from a tag name, so the `--force-with-lease` limit on a lane branch stays a contract rule.
+`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent pushes release tags only without force, following step 2 and the failure modes of the [release runbook](release-runbook.md). If a reconciliation rewrites a lane branch, the operator alone runs the lease-protected push to that branch. Routine lane pushes stay with the coordinator or fixer as assigned. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved base; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push.
 
 Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
@@ -63,13 +45,18 @@ to the index and to this section.
 
 <!-- rule: MAIN-AGENT-FILING-BLOCKER-ONLY -->
 `MAIN-AGENT-FILING-BLOCKER-ONLY`: The orchestrator files a new issue from a runner finding only
-when the finding is a blocker, that is, when it blocks a merge or deadlocks a PR. Every other
-runner finding goes as a comment on an existing issue or epic. The gate tools follow the same
-bar: `judge-pass.mjs` and `close-gate-findings.mjs` never create an issue for a deferred finding
-(see `GATE-EXEC-DEFERRAL-RECORD` in the
-[Gate review sub-loop contract](gate-review-sub-loop-contract.md)).
+when the finding blocks a merge or deadlocks a PR. The operator may also instruct filing a high-value fix through the approval question.
+Gate deferrals belong in the judge pass's batched deferral comment on the target issue
+(`GATE-EXEC-DEFERRAL-RECORD` in the [Gate review sub-loop contract](gate-review-sub-loop-contract.md)).
+Post other findings on the existing target issue or epic via `scripts/github/comment-issue.mjs`.
+The combined release retrospective decides whether to file, fold or drop each follow-up.
+Before creating an issue, including a retro follow-up, ask the operator with the title, milestone and
+priority and Yes/No options. Use the ask tool or a direct question if that tool is unavailable.
+The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runbook.md) have standing authorization.
 
 ## Questions to the operator
+
+When the operator relays a gate decision or round note, only the orchestrator writes the focus file under `GATE-EXEC-OPERATOR-FOCUS`. Validate it through that rule's existing check before dispatch and pass the same path to the coordinator. All receiving roles consume it read-only. [Gate coordinator rules](gate-coordinator-contract.md)
 
 <!-- rule: MAIN-AGENT-OPERATOR-QUESTION-SCOPE -->
 `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`: Parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`. The orchestrator asks the
@@ -189,19 +176,22 @@ fixed repository-relative `path`, verified `absolutePath`, authoritative lowerca
 Qualify `shasum` with `command -v shasum`, verify every contract against its `digest` with `shasum -a 256`, then
 fully read all three before scoped artifact writes, Git writes or targeted verification.
 Stop on missing/unreadable files, unsupported/malformed metadata, a hash mismatch or uncertainty;
-never substitute consumer-cwd role/setup files. Then resolve and read `handoff.requiredReads`
+never substitute consumer-cwd role/setup files. If the order has a handoff, resolve and read `handoff.requiredReads`
 in order from `toolchainRoot`; these relative reads do not have individual byte hashes.
 
 Check actual shell cwd, repository and branch independently. The recorded cwd describes
-emission only, not an instruction to move the shell. Verify `handoff.cwd` and branch authority,
+emission only. Bootstrap facts never authorize creating or acquiring a worktree.
+For every entry, record genuine native runtime provenance per [Codex runtime setup](copilot-loop-operations.md#codex-runtime-setup),
+without claiming Claude roles/hooks, and follow [Codex active joins](#codex-active-joins).
+
+For a fresh order, run startup as directed by Fresh entry in the coordinator role template.
+If the order has a handoff, verify `handoff.cwd` and branch authority,
 then use its valid isolated root explicitly as cwd for continuation. Invalid or conflicting
-handoff cwd remains a stop; bootstrap facts never authorize creating/acquiring a worktree.
-Preserve `stopRules`, `allowedFiles`, `outputRefs` and handoff authority. Follow the
+handoff cwd remains a stop.
+Only with a supplied handoff, preserve its `stopRules`, `allowedFiles`, `outputRefs` and authority and follow the
 handoff `nextAction` subject to the direct-handoff progress check in the coordinator role template.
 When the check confirms `laneCommits` for the verified branch, follow the refreshed
-pre-PR review `nextAction` within the pinned authority. Record genuine native
-runtime provenance per [Codex runtime setup](copilot-loop-operations.md#codex-runtime-setup),
-without claiming Claude roles/hooks, and follow [Codex active joins](#codex-active-joins).
+pre-PR review `nextAction` within the pinned authority.
 
 This additive data is authenticated by the existing materialization hash; each contract's
 `digest` participates in the shared canonical digest while absolute paths stay local-only.

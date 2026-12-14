@@ -157,7 +157,7 @@ export function parseTickVerifiedCliArgs(argv) {
 }
 
 // Tick `currentBody` for the verified labels and, when something flips (and not a
-// dry run), persist it with ONE `writeEdited(bodyFile)` call. Shared by the PR
+// dry run), persist it with ONE `writeEdited` call and runtime-only tick authorization. Shared by the PR
 // and issue targets here and by upsert-checkpoint-verdict's pre_approval_gate
 // tick, so the temp-file write/cleanup lives in one place. `body` is the ticked
 // body (equal to `currentBody` when nothing flipped).
@@ -170,7 +170,7 @@ export async function applyTick(currentBody, verified, dryRun, writeEdited, line
   try {
     const bodyFile = join(dir, "body.md");
     await writeFile(bodyFile, nextBody, "utf8");
-    await writeEdited(bodyFile);
+    await writeEdited(bodyFile, { allowTick: true });
     return { body: nextBody, flipped, unmatched, edited: true };
   } finally {
     // Clean up the temp dir on success or failure; never let cleanup mask the result/error.
@@ -201,10 +201,10 @@ export async function tickCheckboxes(
       { env, ghCommand, run },
     );
     const currentBody = typeof pr.body === "string" ? pr.body : "";
-    const r = await applyTick(currentBody, options.verified, options.dryRun, (bodyFile) =>
+    const r = await applyTick(currentBody, options.verified, options.dryRun, (bodyFile, tickAuthority) =>
       edit(
         { repo: options.repo, pr: options.pr, bodyFile, addAssignees: [], removeAssignees: [] },
-        { env, ghCommand, run, currentBody },
+        { env, ghCommand, run, currentBody, ...tickAuthority },
       ),
     );
     result.pr = options.pr;

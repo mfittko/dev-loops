@@ -24,7 +24,7 @@ Provenance shape:
 `skipped` records are not provenance-gated: no retro ran, so there is nothing to have provenance.
 
 <!-- rule: RETRO-ENFORCEMENT-CONFIG-GATED -->
-Whether the checkpoint is evaluated MUST be controlled by `.devloops` at repo root `workflow.requireRetrospective`; shipped defaults remain permissive and this repo opts in. With the flag unset or `false`, startup reports no `pendingRetrospectives`, `merge-pr` does not evaluate `retrospective_checkpoint`, and neither site reads the checkpoint file or runs the ancestry lookup.
+The root `.devloops` setting `workflow.requireRetrospective` MUST control whether the checkpoint is evaluated. This repository opts out because [`RELEASE-COMBINED-RETRO`](release-runbook.md#post-release-recurring-steps) collects lessons across merged PRs. With the flag unset or `false`, startup reports no `pendingRetrospectives`, `merge-pr` does not evaluate `retrospective_checkpoint`, and neither site reads the checkpoint file or runs the ancestry lookup.
 
 ## Coordinator context and traffic report (issue 2955)
 
@@ -54,7 +54,7 @@ Formal local dev mode and the required post-run behavioral retrospective are rel
 | Requirement | Scope |
 |---|---|
 | **Formal local dev mode** | Local implementation/self-improvement work; explicitly scoped in [Dev Loop Skill](../dev-loop/SKILL.md) |
-| **Required post-run behavioral retrospective** | Every qualifying async GitHub-first `dev-loop` completion in this repo |
+| **Required post-run behavioral retrospective checkpoint** | Every qualifying async GitHub-first `dev-loop` completion in a repository with `workflow.requireRetrospective` enabled |
 
 Routed GitHub-first async `dev-loop` runs do **not** need to be in full formal local dev mode. When `workflow.requireRetrospective` is enabled, they **do** require the retrospective checkpoint to be discharged before the next merge. A pending retrospective does not block start or resume (ADR 0125).
 

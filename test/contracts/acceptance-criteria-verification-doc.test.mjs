@@ -1,10 +1,9 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
-import { parseTickVerifiedCliArgs } from "../../scripts/github/tick-verified-checkboxes.mjs";
 
 const OWNER = "skills/docs/acceptance-criteria-verification.md";
 
-test("acceptance owner describes the automatic ledger tick and keeps a parseable manual tick command", async () => {
+test("acceptance owner authorizes only automatic ticks backed by fresh reviewer evidence", async () => {
   assertRuleOwned("ACCEPT-CRITERIA-VERIFY-AND-REFLECT", OWNER);
   const doc = await readRepo(OWNER);
   const step5 = doc.split(/\n(?=\d+\. )/).find((text) => text.startsWith("5. "));
@@ -12,19 +11,13 @@ test("acceptance owner describes the automatic ledger tick and keeps a parseable
   for (const literal of ["verifiedItems", "upsert-checkpoint-verdict.mjs", "--findings-ledger", "draft_gate"]) {
     assert.ok(step5.includes(`\`${literal}\``), `step 5 missing automatic-tick handoff: ${literal}`);
   }
-  const command = [...doc.matchAll(/`([^`]+)`/g)].map((match) => match[1])
-    .find((text) => text.startsWith("node scripts/github/tick-verified-checkboxes.mjs "));
-  assert.ok(command, "missing combined verification handoff");
-  // Instantiate the documented placeholders and exercise the actual argument
-  // parser. Split only this bounded example; this is not a general shell parser.
-  const args = command.replace("<owner/name>", "owner/repo").replace("<issue-number>", "42")
-    .replace("<pr-number>", "17").replace("<exact label>...", "Verified-criterion")
-    .split(/\s+/).slice(2);
-  const parsed = parseTickVerifiedCliArgs(args);
-  assert.equal(parsed.repo, "owner/repo");
-  assert.equal(parsed.issue, 42);
-  assert.equal(parsed.pr, 17);
-  assert.deepEqual(parsed.verified, ["Verified-criterion"]);
+  assert.match(step5, /No reviewer finding, judge remedy or gate step asks to untick/);
+  assert.match(step5, /the remedy is to do the missing work/);
+  assert.match(step5, /standing authorization/);
+  assert.match(step5, /exact label/);
+  assert.match(step5, /verified at this head/);
+  assert.match(step5, /inline_single_agent/);
+  assert.match(step5, /no manual fallback/);
 });
 
 test("step 5 consumers describe the dry-run then write-before-post tick and name the deferred-write refusal (#2898)", async () => {

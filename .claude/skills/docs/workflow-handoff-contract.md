@@ -143,7 +143,7 @@ contract classes as pure read/observe, and the envelope builder names them in on
 read-only route means adding it there too. That keeps the field from contradicting a route's own
 stop rules. Because it derives only from target and strategy, it stays inside the byte-stable prefix.
 
-A coordinator brief never contains a merge step, because a subagent never runs `merge-pr.mjs`, `--check` included (ADR 0297). The orchestrator is the only actor that runs it. At `await_final_human_approval` the hand-back carries the merge-ready evidence. The orchestrator runs `merge-pr.mjs --check` and composes the exact `merge-pr.mjs` command line, with `--human-approved-by <login>` and, on a drain merge under standing authorization, `--standing-authorization`. In keyless mode, on `approvalPath: comment_marker` the operator posts the exact `approveMergeLine` only when `--check` supplies one. Under signed Codex enforcement, `approveMergeLine` is always `null`, even for a verified marker. Follow `codexRecovery` before seeking fresh consent. The orchestrator or operator runs that command.
+A coordinator brief ends at `await_final_human_approval` with the merge-ready evidence. The orchestrator runs the sanctioned preflight and authorized merges, including eligible drains with recorded standing authorization, under [Merge Preconditions](merge-preconditions.md#sanctioned-merge-wrapper-issue-1939). In keyless mode, on `approvalPath: comment_marker` the operator posts the exact `approveMergeLine` only when `--check` supplies one. Under signed Codex enforcement, `approveMergeLine` is always `null`, even for a verified marker. Follow `codexRecovery` before seeking fresh consent.
 
 ## Acceptance templates
 

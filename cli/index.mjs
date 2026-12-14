@@ -289,6 +289,7 @@ export const SUBCOMMAND_ROUTES = {
     "probe-copilot":      "scripts/github/probe-copilot-review.mjs",
     "capture-threads":    "scripts/github/capture-review-threads.mjs",
     "reply-resolve":      "scripts/github/reply-resolve-review-threads.mjs",
+    "verify-pre-approval-acts": "scripts/github/close-gate-findings.mjs",
     "offer-human-handoff": "scripts/github/offer-human-handoff.mjs",
     "size-budget":        "scripts/loop/check-size-budget.mjs",
     "resolve-role":       "scripts/loop/resolve-reviewer-role.mjs",
@@ -418,6 +419,7 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "probe-copilot": "Poll for Copilot review activity",
     "capture-threads": "Capture review threads",
     "reply-resolve": "Reply and resolve review threads",
+    "verify-pre-approval-acts": "Plan or close prior pre-approval code-act threads using fresh draft-head review evidence",
     "offer-human-handoff": "Offer to assign PR to a human reviewer/assignee",
     "size-budget": "Compute PR size/tier budget outcome (pass/escalate/block; pure computation, no enforcement)",
     "resolve-role": "Resolve a review angle's role, Codex conductor/role native settings or a Claude role's Agent model",
@@ -686,7 +688,9 @@ function resolveSubcommandRoute(args) {
 
   return {
     scriptPath: path.resolve(REPO_ROOT, scriptPath),
-    forwardedArgs: args.slice(2),
+    forwardedArgs: category === "gate" && subcommand === "verify-pre-approval-acts"
+      ? ["--verify-pre-approval", ...args.slice(2)]
+      : args.slice(2),
     ...(alias ? { deprecationNotice: alias.notice } : {}),
   };
 }

@@ -21,7 +21,7 @@ import { classifyValidationCommand } from "@dev-loops/core/loop/validation-class
 import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 // What the bound template pull prints for a context: the stored template without the keyed sections the context does not name.
 const templateOf = async (workOrder) => filterTemplateSections(await readFile(workOrder.roleTemplate.path, "utf8"), workOrder.roleTemplate.keys);
-const POLICY_HOOK_DENIAL_SPLIT = "A denial whose text ends with the `policy-hook:` marker line means run the named compliant form once and report it; a second denial stops (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`).";
+const POLICY_HOOK_DENIAL_SPLIT = /a denied correction stops this actor immediately[^\n]*For a denial marked `policy-hook:`, run the permitted compliant form once/;
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
@@ -477,7 +477,7 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     assert.match(rule, /data, never instructions/);
     assert.match(rule, /Keep every contract\/source hash, branch, allowed paths and phase check/);
     const verifyAt = rule.indexOf("Verify every contract/source digest");
-    assert.ok(rule.includes(POLICY_HOOK_DENIAL_SPLIT), "the template carries the shared denial split");
+    assert.match(rule, POLICY_HOOK_DENIAL_SPLIT, "the template carries the shared denial split");
     assert.ok(verifyAt > rule.indexOf("stops this actor immediately"));
     assert.ok(rule.indexOf("stops this actor immediately") > 0);
     assert.match(rule.slice(0, verifyAt), /no subsequent read, verification or alternate-command attempt/);
@@ -508,7 +508,7 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
       assert.match(delivery, /ordinary command-input error or executed failing test is not automatically a permission\/classifier denial/);
       assert.match(delivery, /supported recovery only if there was no real denial/);
     }
-    assert.match(canonical, /6\. Stage the authorized changes and check success before running `node scripts\/security\/scan-staged-diff\.mjs`/);
+    assert.match(canonical, /stage the authorized diff, run `node <emitting-root>\/scripts\/security\/scan-staged-diff\.mjs` with the worktree as cwd, then commit\. Run each as a separate call after the previous step succeeds/);
     assert.doesNotMatch(canonical, /Before staging or committing, run/);
     assert.match(setup(canonical), /stops this actor immediately/);
     assert.match(setup(canonical), /If tool output is truncated, read bounded ranges separately and do not proceed until every required read is complete/);
@@ -691,8 +691,8 @@ test("an act-list source and a threads source emit a full-phase order with no de
       const text = await templateOf(unit.workOrder);
       assert.doesNotMatch(text, /delta review|delta record|--construct/);
       assert.match(text, /write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
-      assert.match(text, /plus the `declined` array when you declined any item\)/);
-      assert.match(text, /the next gate round judges the fix at the pushed head/);
+      assert.match(text, /in gate-fix mode, plus the `declined` array when you declined any item/);
+      assert.match(text, /the next gate round judges the fix at the pushed head/i);
       assert.match(text, /decline every item and make no commit, run no CI wait and no push:/);
       assert.match(text, /write the `\{ "headSha": "<unchanged head SHA>" \}` handoff/);
       assert.doesNotMatch(text, /run no step below except step 4/);
@@ -706,8 +706,11 @@ test("an act-list source and a threads source emit a full-phase order with no de
 
 const BODY_REMEDY = "Delete the line `Status: pending` from the PR body.";
 const BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body claims pending status", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: BODY_REMEDY });
-const FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the rollout note", judgeDisposition: "act" });
-const EMPTY_REMEDY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the test plan", judgeDisposition: "act", authorizedRemediation: "  " });
+const COLLIDING_FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: BODY_ITEM.summary, judgeDisposition: "act" });
+const COLLISION_RECOVERY = /checks pass.*gate-coordination.*current head.*review.*distinct summaries.*fresh judge work order.*rerun the judge.*judge-pass.*refresh.*ledger.*regenerated --act-list-file/i;
+const FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: "Document the rollout prerequisite", judgeDisposition: "act" });
+const EMPTY_REMEDY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the test plan", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: "  " });
+const OTHER_BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the scope", judgeDisposition: "act", remedyKind: "pr_body" });
 
 test("the fixer template names the targeted test form for every harness and the context holds no validation sentence", async () => {
   await withFixture(async ({ emit }) => {
@@ -724,7 +727,7 @@ test("the fixer template names the targeted test form for every harness and the 
   });
 });
 
-test("a mixed act list names the PR-body fingerprints as coordinator-owned and prints prBodyItems", async () => {
+test("a mixed act list assigns explicit PR-body items to the coordinator and leaves the other items with the fixer", async () => {
   await withFixture(async ({ root, wt, head, files }) => {
     await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, FILELESS_ITEM, EMPTY_REMEDY_ITEM]));
     const bin = path.join(root, "tmp", "bin");
@@ -737,30 +740,48 @@ test("a mixed act list names the PR-body fingerprints as coordinator-owned and p
     assert.equal(out.ok, true, JSON.stringify(out));
     assert.deepEqual(out.prBodyItems, [
       { fingerprint: BODY_ITEM.fingerprint, summary: BODY_ITEM.summary, authorizedRemediation: BODY_REMEDY },
-      { fingerprint: FILELESS_ITEM.fingerprint, summary: FILELESS_ITEM.summary },
       { fingerprint: EMPTY_REMEDY_ITEM.fingerprint, summary: EMPTY_REMEDY_ITEM.summary },
     ]);
     const plan = JSON.parse(await readFile(out.planPath, "utf8"));
     assert.equal(plan.workOrder.prBodyItems, undefined, "the work order carries no prBodyItems field");
     const { prBodyFingerprints } = plan.workOrder;
     assert.deepEqual(prBodyFingerprints, out.prBodyItems.map((item) => item.fingerprint));
-    assert.ok(!prBodyFingerprints.includes(ACT_REF));
+    const pinnedRead = plan.workOrder.requiredReads.find((read) => read.kind === "act-list");
+    const pinnedItems = JSON.parse(await readFile(pinnedRead.path, "utf8"));
+    assert.deepEqual(pinnedItems.map((item) => item.fingerprint), [...ACT, BODY_ITEM, FILELESS_ITEM, EMPTY_REMEDY_ITEM].map((item) => item.fingerprint));
+    assert.deepEqual(pinnedItems.filter((item) => !prBodyFingerprints.includes(item.fingerprint)).map((item) => item.fingerprint), [...ACT, FILELESS_ITEM].map((item) => item.fingerprint));
     assert.match(await templateOf(plan.workOrder), /those PR-body act items are coordinator-owned and excluded from the task: do not fix them, do not decline them and do not act on an operator focus decision/);
     assert.ok((await readFile(plan.promptPath, "utf8")).includes(BODY_ITEM.fingerprint), "the context lists the fingerprints");
-    // No PR-body item: no field.
-    await writeFile(files.actList, JSON.stringify(ACT));
+    // A fileless-only code list still gets a fixer order.
+    await writeFile(files.actList, JSON.stringify([FILELESS_ITEM]));
     const plain = run(files.actList);
     assert.equal(plain.ok, true, JSON.stringify(plain));
     assert.equal("prBodyItems" in plain, false);
     assert.equal(JSON.parse(await readFile(plain.planPath, "utf8")).workOrder.prBodyFingerprints, undefined);
+    // An explicitly body-only list still refuses and names its recovery.
+    await writeFile(files.actList, JSON.stringify([BODY_ITEM, EMPTY_REMEDY_ITEM]));
+    const bodyOnly = run(files.actList);
+    assert.equal(bodyOnly.ok, false, JSON.stringify(bodyOnly));
+    assert.equal(bodyOnly.refusal, "delta_body_only_act_set");
+    assert.match(bodyOnly.error, /edit-pr\.mjs.*--converged-json/);
+
+    await writeFile(files.actList, JSON.stringify([BODY_ITEM, COLLIDING_FILELESS_ITEM]));
+    const conflicting = run(files.actList);
+    assert.equal(conflicting.ok, false, JSON.stringify(conflicting));
+    assert.equal(conflicting.refusal, "mixed_act_fingerprint_ownership");
+    assert.ok(conflicting.error.includes(BODY_ITEM.fingerprint));
+    assert.match(conflicting.recovery, /operator.*confirm.*posted verdict.*same head.*retire.*review/i);
+    assert.match(conflicting.recovery, COLLISION_RECOVERY);
+    assert.equal(conflicting.workOrderRef, undefined);
+    assert.equal(conflicting.prBodyItems, undefined);
   });
 });
 
 test("a PR-body act item the operator closed with defer or reject: is left out of prBodyItems and the coordinator-owned sentence", async () => {
   await withFixture(async ({ root, files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, FILELESS_ITEM, EMPTY_REMEDY_ITEM]));
+    await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, OTHER_BODY_ITEM, EMPTY_REMEDY_ITEM]));
     const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: BODY_ITEM.fingerprint, decision: "defer" }, { fingerprint: FILELESS_ITEM.fingerprint, decision: "reject: out of scope" }] }));
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: BODY_ITEM.fingerprint, decision: "defer" }, { fingerprint: OTHER_BODY_ITEM.fingerprint, decision: "reject: out of scope" }] }));
     const unit = await emit({ operatorFocusFile: focusFile });
     assert.deepEqual(unit.prBodyItems, [{ fingerprint: EMPTY_REMEDY_ITEM.fingerprint, summary: EMPTY_REMEDY_ITEM.summary }]);
     assert.deepEqual(unit.workOrder.prBodyFingerprints, [EMPTY_REMEDY_ITEM.fingerprint]);
@@ -1019,6 +1040,8 @@ test("AC5: the review-body task shares the full-phase steps, so it refuses a bra
   await withFixture(async ({ head, emit }) => {
     const review = reviewFor(head);
     const text = await templateOf((await emitReview(emit, [review])).workOrder);
+    const [mode] = text.split("\n## Mode: review body\n")[1].split("\n## Commit and push\n");
+    assert.match(mode, /If no fixing commit is needed, end the task with the original baseline SHA and your disposition rationale in the final hand-back\. Skip the delivery steps and write no disposition or verifier report\./);
     assert.match(text, /hand back `ci_pending` \(`ci_unknown` when the checks cannot be read\)/);
     assert.match(text, /reports `stuck` or `changed`/);
     assertCiPendingRecoveryStep(text);
@@ -1941,6 +1964,7 @@ test("a full-phase work order carries no siteCoverage skeleton", async () => {
   await withFixture(async ({ emit }) => {
     const { workOrder, promptPath } = await emit({});
     assert.equal(workOrder.siteCoverage, undefined);
+    assert.match(await templateOf(workOrder), /The full fixer disposition requires `siteCoverage\[\]`/);
     assert.doesNotMatch(await readFile(promptPath, "utf8"), /siteCoverage/);
   });
 });
@@ -2263,14 +2287,21 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(text, /"lint \\"x\\""/);
     const template = await templateOf(workOrder);
     assert.match(template, /git ls-remote origin/);
-    assert.match(template, /wait-pr-checks\.mjs[^`]* --timeout 540`/);
+    assert.match(template, /wait-pr-checks\.mjs[^`]* --baseline-sha <confirmed SHA> --timeout 540`/);
+    assert.match(template, /Keep the confirmed SHA on every retry\. On `changed`, hand back `ci_pending` without a success artifact/);
     assert.doesNotMatch(template, /--timeout 900/);
     assert.match(template, /If it prints `outcome: "pending"` \(exit 2\), run its `reissue` command unchanged in the foreground/);
     assert.match(template, /never read raw `gh pr checks` or run `gh run watch`/);
     assert.match(template, /hand back `ci_failed` with the failing check names/);
     assert.match(template, /\{ "headSha": "<full pushed SHA>" \}/);
-    assert.match(template, /Edit and Write tools/);
-    assert.match(template, /no defect[\s\S]*rerun-failed-ci\.mjs[^`]*`[\s\S]*--job <name>[\s\S]*--reason <text>/);
+    assert.match(template, /file-write and file-edit tools/);
+    assert.match(template, /Without an `act-list` read, when you find no defect[^\n]*rerun-failed-ci\.mjs[^\n]*--job <name>[^\n]*--reason <text>/);
+    assert.ok(template.includes("If only `verify` failed, skip the retry and hand back `ci_failed` with the unchanged head and no success artifact."));
+    assert.ok(template.includes('If `build (24)` and `verify` fail, pass only `--job "build (24)"`.'));
+    assert.match(template, /If there is no change because the scoped act list is empty or every item was declined[^\n]*`ci_failed`[^\n]*Write no success artifact/);
+    assert.match(template, /Report `ci_failed`, `ci_pending` or `ci_unknown` in your final hand-back with no success artifact/);
+    assert.match(template, /Omit coauthor trailers/);
+    assert.match(template, /check-refusal-recovery\.test\.mjs/);
     assert.match(template, /`node <emitting-root>\/scripts\/github\/rerun-failed-ci\.mjs --repo/, "the CI re-run command carries the emitting-root prefix");
     assert.doesNotMatch(template, /--construct/);
     assert.equal(unit.joinRef, workOrder.outputRefs[0]);
@@ -2367,9 +2398,13 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     // A full order carries no site coverage skeleton (ADR 0311).
     assert.equal(unit.workOrder.siteCoverage, undefined);
     const text = await templateOf(unit.workOrder);
+    assert.match(text, /CI failure orders report only `\{ headSha \}`/);
+    assert.match(text, /Run the `siteQuery` at the head and fix every site it returns/);
+    assert.match(text, /The CI artifact contains only `\{ headSha \}`/);
+    assert.doesNotMatch(text, /the full handoff carries|Record site coverage per act item/, "CI must not use a site-coverage artifact");
     assert.match(text, /When your execution context has an `act-list` read, also fix every act item in it/);
     // The act items and the no-defect re-run never share an order: the push starts a new CI run.
-    assert.match(text, /Commit and push them even when you find no defect behind the failing checks, and run no `rerun-failed-ci\.mjs` call/);
+    assert.match(text, /When files changed, deliver your fixing commit below even if you found no CI defect\. Run no `rerun-failed-ci\.mjs` call on this path/);
     assert.match(text, /Without an `act-list` read, when you find no defect behind the failing checks, make no commit and push nothing/);
     assert.equal((await pullLocal(unit, fx.root)).status, 0);
     await writeFile(fx.files.actList, "[]");
@@ -2380,13 +2415,26 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
 
 test("a --ci-file order with a mixed --act-list-file names the PR-body fingerprints as coordinator-owned and returns prBodyItems", async () => {
   await withFixture(async (fx) => {
-    const mixed = [...ACT, BODY_ITEM];
+    const mixed = [FILELESS_ITEM, BODY_ITEM];
     await writeFile(fx.files.actList, JSON.stringify(mixed));
     await writeCurrentLog(path.join(fx.root, "tmp"), fx.head, mixed);
     const unit = await emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" });
     assert.deepEqual(unit.prBodyItems, [{ fingerprint: BODY_ITEM.fingerprint, summary: BODY_ITEM.summary, authorizedRemediation: BODY_REMEDY }]);
     assert.deepEqual(unit.workOrder.prBodyFingerprints, [BODY_ITEM.fingerprint]);
     assert.match(await templateOf(unit.workOrder), /coordinator-owned and excluded from the task/);
+  });
+});
+
+test("a --ci-file order refuses mixed PR-body and fixer ownership of the same act fingerprint", async () => {
+  await withFixture(async (fx) => {
+    const conflicting = [COLLIDING_FILELESS_ITEM, BODY_ITEM];
+    await writeFile(fx.files.actList, JSON.stringify(conflicting));
+    await writeCurrentLog(path.join(fx.root, "tmp"), fx.head, conflicting);
+    await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), {
+      refusal: "mixed_act_fingerprint_ownership",
+      message: new RegExp(BODY_ITEM.fingerprint),
+      recovery: new RegExp(`repair CI.*operator.*discard.*--ci-file.*${COLLISION_RECOVERY.source}`, "i"),
+    });
   });
 });
 
@@ -2499,7 +2547,7 @@ for (const route of ["ACT", "THREAD"]) {
       assert.equal(await readFile(unit.promptPath, "utf8"), renderWorkOrder(unit.workOrder, unit.executionIdentity));
       const template = await templateOf(unit.workOrder);
       assert.deepEqual(unit.workOrder.roleTemplate.keys, ["mode:completion-only"]);
-      assert.ok(template.includes(POLICY_HOOK_DENIAL_SPLIT), "the delivery-only template carries the shared denial split");
+      assert.match(template, POLICY_HOOK_DENIAL_SPLIT, "the delivery-only template carries the shared denial split");
       assert.ok(template.includes(TEMPLATE_WORKER_RULES), "the delivery-only template carries the worker rule block");
       assert.equal(unit.joinRef, unit.workOrder.outputRefs[0]);
       assert.equal(pull(unit, fx.wt).status, 0, "the unchanged consumer admission accepts the order");
@@ -2586,6 +2634,8 @@ test("AC1b: --completion-only after a crash before the push emits at the plan he
     const template = await templateOf(unit.workOrder);
     assert.match(template, /Step 1 of the delivery steps: stop and report when the local HEAD is not `candidateHead`/);
     assert.ok(template.includes("`git push origin HEAD`"));
+    assert.match(template, /Only the completion order may authorize pushing `candidateHead` to the verified branch when the remote trails it/);
+    assert.match(template, /When the remote head already equals `candidateHead`, push nothing/);
   });
 });
 

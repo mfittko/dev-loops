@@ -1,21 +1,32 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 
 // Read .devloops (and extension variants). Returns { settings: <queue>, tracker }
-// from the first readable file, { error } when files exist but none parses, and
+// from the first usable file, { error } when files exist but none is usable, and
 // nulls when no file exists. The one `.devloops` reader for the queue tooling.
+// A malformed tracker reports trackerError separately from usable queue settings.
 export function readDevloopsSettings(repoRoot) {
   const base = path.join(repoRoot, ".devloops");
   const extensions = ["", ".yaml", ".yml", ".json"];
   let foundError = null;
   for (const ext of extensions) {
+    const file = base + ext;
     try {
-      const raw = readFileSync(base + ext, "utf8");
+      // Check the directory entry so a dangling symlink counts as unreadable.
+      if (!lstatSync(file, { throwIfNoEntry: false })) continue;
+      const raw = readFileSync(file, "utf8");
       const settings = ext === ".json" ? JSON.parse(raw) : parseYaml(raw);
-      return { settings: settings?.queue ?? null, tracker: settings?.tracker ?? null };
+      if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+        throw new Error(`${file}: settings must be an object`);
+      }
+      const { queue, tracker } = settings;
+      if (tracker !== undefined && (!tracker || typeof tracker !== "object" || Array.isArray(tracker))) {
+        return { settings: queue ?? null, tracker: null, trackerError: `${file}: tracker must be an object` };
+      }
+      return { settings: queue ?? null, tracker: tracker ?? null };
     } catch (err) {
-      if (err?.code !== "ENOENT" && !foundError) foundError = err;
+      foundError ??= err;
     }
   }
   if (foundError) return { error: foundError.message };
@@ -178,9 +189,9 @@ function findProject(projects, { projectRef, projectTitle }, owner) {
 
 // Apply .devloops board settings when --project was not passed. Precedence:
 // explicit --project flag > tracker.board.number/tracker.board.title. Mutates args.
-function applyDevloopsBoard(args, cwd) {
+function applyDevloopsBoard(args, cwd, config) {
   if (args.project === undefined) {
-    const settings = resolveSettings(cwd);
+    const settings = boardSelector((config ?? readDevloopsSettings(cwd)).tracker?.board);
     if (settings?.project) args.project = String(settings.project);
     else if (settings?.title) args.projectTitle = settings.title;
   }

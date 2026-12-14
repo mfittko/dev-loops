@@ -276,15 +276,12 @@ test("public dev-loop agent is a thin executable entrypoint that defers to the p
   assert.match(agentSource, /name:\s*"dev-loop"/);
   assert.match(agentSource, /user-invocable:\s*true/);
   assert.match(agentContent, /skills\/dev-loop\/SKILL\.md/);
-  // Entrypoint-thinness is agent-surface routing guidance (agents own no rules);
-  // the loose /must stay thin/i token is the structural check (#1159).
-  assert.match(agentContent, /must stay thin/i);
-  assert.match(agentContent, /deterministic public routing contract/i);
+  assert.match(agentContent, /route to the correct internal strategy by deferring to the `dev-loop` skill/i);
+  assert.match(skillContent, /Runtime evaluator: `@dev-loops\/core\/loop\/public-dev-loop-routing`/);
   assert.doesNotMatch(agentContent, /compatibility\/internal entrypoints during migration/i);
-  // Disagreeing-facts fail-closed semantics are owned by STOP-RECONCILE-001;
-  // the agent surface keeps a loose stop-and-ask token, not the exact sentence (#1159).
   assertRuleOwned("STOP-RECONCILE-001", "skills/docs/stop-conditions.md");
-  assert.match(agentContent, /stop and ask for human direction rather than guessing/i);
+  assert.match(agentContent, /Follow its nextAction, stopRules, requiredReads and sanctionedCommands/);
+  assert.match(skillContent, /Fail closed to reconcile\/unknown when unresolved/);
   assert.match(skillContent, /public `dev-loop` façade/i);
 });
 test("canonical contract docs carry their expected contract content", async () => {

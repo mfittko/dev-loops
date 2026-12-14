@@ -504,19 +504,10 @@ test("summarizeCanonicalState keeps the public status summary fields stable", ()
   });
 });
 
-// Pin for the "isolated cwd, not the ambient repo root" comments below and in
-// resolve-dev-loop-startup-cli-contract.test.mjs: this repo's own `.devloops`
-// really does set `workflow.requireRetrospective: true`, so a CLI-spawning
-// test that used the ambient repo root as cwd (instead of an isolated tmp
-// dir) would depend on THIS WORKTREE's own git history and checkpoint file
-// for the retrospective ancestry check — a live, non-deterministic
-// dependency this suite must never have. If this ever flips to false/unset,
-// the isolation those tests rely on stops being load-bearing and the
-// rationale below should be revisited.
-test("this repo's own .devloops sets workflow.requireRetrospective: true — the reason several tests in this suite use an isolated cwd instead of the repo root", async () => {
+test("this repository disables the per-merge retrospective checkpoint", async () => {
   const thisRepoRoot = fileURLToPath(new URL("../../", import.meta.url));
   const { config } = await loadDevLoopConfig({ repoRoot: thisRepoRoot });
-  assert.equal(config?.workflow?.requireRetrospective, true);
+  assert.equal(config?.workflow?.requireRetrospective, false);
 });
 
 test("resolve-dev-loop-startup CLI emits stable JSON for a final-approval route", async () => {
@@ -542,11 +533,7 @@ test("resolve-dev-loop-startup CLI emits stable JSON for a final-approval route"
       loopState: "waiting_for_human_pr_approval",
     });
 
-    // cwd MUST be the isolated tempDir, not the ambient process cwd: this
-    // repo's own `.devloops` sets `workflow.requireRetrospective: true`
-    // (pinned above), which would otherwise make this test's resolution
-    // depend on a live git ancestry check against this worktree's own
-    // history instead of being a pure argument-shape check.
+    // Keep the argument-shape test independent of the checkout configuration.
     const result = await runNode(["--input", inputPath], { cwd: tempDir });
     assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
 

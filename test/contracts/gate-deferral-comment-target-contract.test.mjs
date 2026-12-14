@@ -95,13 +95,13 @@ test("the judge-pass paragraph names the comment target, the act-thread exclusio
   assert.doesNotMatch(paragraph, /ensureFollowUpIssue|createIssue/);
 });
 
-test("MAIN-AGENT-FILING-BLOCKER-ONLY lives in the main-agent contract: new issue only for a blocker", async () => {
+test("MAIN-AGENT-FILING-BLOCKER-ONLY limits runner filings to blockers and operator-approved high-value fixes", async () => {
   const text = await readFile(`${repoRoot}skills/docs/main-agent-contract.md`, "utf8");
   assert.equal(text.split("<!-- rule: MAIN-AGENT-FILING-BLOCKER-ONLY -->").length, 2, "exactly one rule marker");
   const section = ruleSection(text, "MAIN-AGENT-FILING-BLOCKER-ONLY");
-  assert.match(section, /files a new issue from a runner finding only\s+when the finding is a blocker/);
-  assert.match(section, /blocks a merge or deadlocks a PR/);
-  assert.match(section, /comment on an existing issue or epic/);
+  assert.match(section, /files a new issue from a runner finding only\s+when the finding blocks a merge or deadlocks a PR/);
+  assert.match(section, /operator may also instruct filing a high-value fix through the approval question/);
+  assert.match(section, /Post other findings on the existing target issue or epic via `scripts\/github\/comment-issue\.mjs`/);
 });
 
 test("the judge `defer` bullets file a new issue only for a blocker, never via create-issue.mjs", async () => {

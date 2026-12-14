@@ -123,7 +123,7 @@ for (const command of [
     `cd . ${separator} sudo -u root -n gh api -X PATCH repos/o/r/pulls/5 -f body=x`,
   ]),
   "nice -n 5 gh pr edit 5 --body x",
-  // Whole-command deny: any order, any body-flag spelling, print and quoted forms included.
+  // Whole-command deny: any order and any body-flag spelling.
   "gh -R o/r pr edit 5 --body x",
   "gh pr -R o/r edit 5 --body x",
   "{gh,x} pr edit 5 --body x",
@@ -137,7 +137,17 @@ for (const command of [
   "gh pr edit 5 -db x",
   "echo gh pr edit 5 --body x | sh",
   "echo gh pr edit 5 --body x",
-  "printf '%s' 'cd . && timeout 30 gh pr edit 5 --body x'",
+  "echo 'gh pr edit 5 --body x' | sh",
+  "echo 'gh pr edit 5 --body x' | fish",
+  "echo 'gh pr edit 5 --body x' | tcsh",
+  "echo 'gh pr edit 5 --body x' | env -u NAME 'sh'",
+  "echo 'gh pr edit 5 --body x' | /bin/csh",
+  "gh pr edit 5 '--body=example text'",
+  "gh api -X PUT repos/o/r/pulls/5/reviews/9 '--input=my file.json'",
+  "gh api -X PATCH repos/o/r/pulls/5 --input r.json > response.json",
+  "echo x | xargs gh pr edit 5 --body-file b.md",
+  "bash -c 'gh pr edit 5 --body x'",
+  'eval "gh api repos/o/r/pulls/5 -f body=x"',
   "sudo -n echo gh pr edit 5 --body x",
   "setsid -f gh pr edit 5 --body x",
   "stdbuf -oL gh pr create --body x",
@@ -162,9 +172,29 @@ for (const command of [
   "env -iS'gh api -X PATCH repos/o/r/pulls/5 -f body=x'",
   "env -P /usr/bin gh api -X PATCH repos/o/r/pulls/5 -f body=x",
   "gh api -X PATCH repos/o/r/pulls/5 -F body=@f.md",
+  "pwd && gh api -X PATCH repos/o/r/pulls/5 --input r.json",
+  "gh api -X PATCH 'repos/o/r/pulls/5?x=1' --input r.json",
+  "gh api -X PATCH repos/o/r/pulls/5 --input - <<'JSON'\n{}\nJSON",
+  "gh api <<'JSON' -X PATCH repos/o/r/pulls/5 --input -\n{}\nJSON",
+  "gh api 2<<'JSON' -X PATCH repos/o/r/pulls/5 --input -\n{}\nJSON",
+  "gh api -X PUT repos/o/r/rulesets/1 --input - <<J\\\nSON\n$(echo data)\nJSON",
+  "gh api -X PUT $EP --input - <<'JSON'\n{}\nJSON",
+  "gh api -X PUT repos/o/r/rulesets/1 --input - <<JSON\n$(echo data)\nJSON",
+  "gh api repos/o/r/issues/5 -f 'body=example text'",
+  "gh api repos/o/r/issues/5 '-f' 'body=example text'",
+  "'gh' pr edit 5 --body-file b.md",
+  "gh api repos/o/r/rulesets/1 --input r.json && gh api $EP --input r.json",
+  "printf '{}' | gh api repos/o/r/issues/5 --input -",
   "gh api -X PATCH repos/o/r/pulls/5 --raw-field body=x",
   "gh api -X PATCH repos/o/r/pulls/5 -fbody=x",
   "gh api -f body=x -X PATCH repos/o/r/pulls/5",
+  "gh api -X PUT repos/o/r/pulls/5/reviews/9 -f body=x",
+  'gh api "$EP" --input f.json',
+  'GH_HOST=github.com gh api "$EP" --input f.json',
+  "GH_HOST=github.com gh api repos/o/r/issues/5 --input f.json",
+  'gh api --header="X-Note: some text" repos/o/r/pulls/5 --input f.json',
+  "gh api user && echo 'gh api repos/o/r/pulls/5 --input f.json' | sh",
+  "gh pr edit 5 --title x && echo 'gh pr edit 5 --body y' | sh",
   // The graphql body-write token rule: gh, api, graphql and updatePullRequest/updateIssue/body.
   "sudo gh api graphql -f query=mutation{updatePullRequest}",
   "gh api graphql -f query='mutation{updatePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
@@ -182,6 +212,25 @@ for (const command of [
   });
 }
 
+test("redirects cannot hide protected or unresolved API endpoints", async () => {
+  await withManagedRepo(async (root) => {
+    for (const command of [
+      "gh api -X PATCH $EP --input r.json > response.json",
+      "gh api -X PATCH > response.json repos/o/r/pulls/5 --input r.json",
+    ]) {
+      const { decision, reason } = bash(root, command);
+      assert.equal(decision, "deny", command);
+      assert.match(reason, /ADR-TRIPWIRE-STANDING-WAIVER/);
+    }
+  });
+});
+
+test("an unterminated heredoc containing a body write fails closed", async () => {
+  await withManagedRepo(async (root) => {
+    denyForEveryActor(root, "cat > tmp/x.mjs <<'EOF'\ngh pr edit 5 --body x", /OPS-NO-INLINE-INTERPRETER/);
+  });
+});
+
 test("non-body writes and reads remain allowed", async () => {
   await withManagedRepo(async (root) => {
     // Naming the shapes must not turn the token rules into a blanket deny: a read that merely
@@ -191,6 +240,30 @@ test("non-body writes and reads remain allowed", async () => {
     for (const command of [
       "grep -n body README.md",
       "dev-loops-run cli/index.mjs pr edit --body-file waiver.md",
+      "dev-loops-run cli/index.mjs pr create --title 'explain gh pr edit --body'",
+      "cat > tmp/x.mjs <<'EOF'\nxargs gh api repos/o/r/issues/5 --input f.json\nEOF",
+      "printf '%s' 'xargs gh api repos/o/r/issues/5 --input f.json'",
+      "sed -i '' 's#a#gh pr edit 5 --body-file b.md#' tmp/x.md",
+      "printf '%s' 'cd . && timeout 30 gh pr edit 5 --body x'",
+      "gh api -X PUT repos/o/r/rulesets/1 --input r.json",
+      "gh api -X PUT repos/o/r/rulesets/1 --input - <<'JSON'\n{}\nJSON",
+      "GH_HOST=github.com gh api -X PUT repos/o/r/rulesets/1 --input r.json",
+      "git commit -m '--body=example gh pr edit 5 --body x'",
+      "printf '%s' 'xargs' 'gh pr edit 5 --body x'",
+      "env printf '%s' 'xargs' 'gh pr edit 5 --body x'",
+      "gh api -X PUT > response.json repos/o/r/rulesets/1 --input r.json",
+      "printf '%s' '--body=example gh pr edit 5 --body x'",
+      "echo 'gh pr edit 5 --body x' | cat",
+      "gh api -X PUT repos/o/r/rulesets/1 '--input=my file.json'",
+      "gh api -X PUT repos/o/r/rulesets/1 --input r.json > response.json",
+      "pwd && gh api -X PUT repos/o/r/rulesets/1 --input r.json",
+      "printf '{}' | gh api -X PUT repos/o/r/rulesets/1 --input -",
+      "gh api repos/o/r/pulls/5 && gh api repos/o/r/rulesets/1 --input r.json",
+      "gh api -X PUT 'repos/o/r/rulesets/1?includes_parents=false' --input r.json",
+      "printf '%s' 'body=example gh pr edit 5 --body x'",
+      "rg 'gh pr edit 5 --body x' .",
+      "dev-loops-run cli/index.mjs pr create --title 'gh' --body-file f.md",
+      'gh api --header="X-Note: some text" repos/o/r/rulesets/1 --input r.json',
       "timeout 30 gh pr edit 5 --add-label needs-review",
       "timeout 30 gh api repos/o/r/pulls/5",
       "nice -n 5 gh pr edit 5 --add-label needs-review",
@@ -331,12 +404,10 @@ test("the token-rule deny names both sanctioned launcher routes", async () => {
   });
 });
 
-test("the sanctioned writer is denied when its title holds the word gh (known false positive)", async () => {
+test("the sanctioned writer accepts a quoted title mentioning gh and a body file", async () => {
   await withManagedRepo(async (root) => {
-    const { decision, reason } = bash(root, "dev-loops-run cli/index.mjs pr create --title 'fix(gh): x' --body-file f.md", undefined);
-    assert.equal(decision, "deny");
-    assert.match(reason, /ADR-TRIPWIRE-STANDING-WAIVER/);
-    assert.match(reason, /rephrase the title/);
+    const { decision } = bash(root, "dev-loops-run cli/index.mjs pr create --title 'fix(gh): x' --body-file f.md", undefined);
+    assert.equal(decision, "allow");
   });
 });
 

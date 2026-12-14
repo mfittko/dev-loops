@@ -6,6 +6,12 @@ Accepted, 2026-12-12 ([issue 3785](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 0059](./0059-matrix-on-issue-checklist-on-pr-refinement-floor.md) for the writer of the PR projection and [ADR 0159](./0159-pre-pr-review-runs-stale-surface-sweep.md) for the Acceptance criteria and Definition of done comparison. Every other decision of both records stays in force.
 
+Amended by [ADR 4014](./4014-checklist-tick-writers.md) for who can tick checklist rows.
+
+Amended by [ADR 4019](./4019-pr-body-item-routing.md) for routing findings about the PR body.
+
+Amended by [ADR 4022](./4022-combined-release-retrospective.md) for this repository's retrospective policy.
+
 ## Context
 
 ADR 0059 defines the PR checklists as a projection of the issue matrix (`derivePrChecklistsFromIssueMatrix`), but no writer applied it. Lanes hand-wrote the Acceptance criteria and Definition of done sections, and `pr create` only validated them. The pre-PR scan of ADR 0159 then required the hand-written sections to equal the matrix evidence column verbatim, and it had no slice input. The result was one finding per round on most tracker-backed PRs, 14 to 58 skip entries on a slice PR of a multi-slice issue, a closing PR that omitted a whole-issue row, and merge-condition rows that no reviewer could verify inside a gate round.

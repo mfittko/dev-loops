@@ -6,6 +6,8 @@ Accepted, 2026-12-06 ([issue 3852](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 3651](./3651-close-gate-threads-after-a-fix-pass.md) for the fresh-round clause of the fixed-act close only. Every other decision of that record stays in force, and that record changes only inside its `Status` section.
 
+Amended by [ADR 3998](./3998-verify-prior-pre-approval-acts-on-draft.md): prior pre-approval code-act threads can be verified on a draft.
+
 ## Context
 
 ADR 3651 keeps the fresh-round condition of the fixed-act close: the current round must have reviewed the thread's angle fresh. A `findings_present` verdict post runs no close. The clean round is the only round whose verdict post runs the close.
