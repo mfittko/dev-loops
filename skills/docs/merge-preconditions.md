@@ -114,8 +114,8 @@ draft_gate / current-head pre_approval_gate / threads / runner-lock / fan-out-pr
 - **Merge class.** A normal **drain** merge is satisfied by a recorded standing
   authorization OR a fresh operator approval. Config alone establishes no standing
   authorization (`autonomy.humanMergeOnly: false` authorizes nothing on its own): the
-  orchestrator asserts a recorded standing authorization via `--standing-authorization`;
-  absent that flag, a drain merge also requires a fresh operator approval. A
+  orchestrator relays the recorded standing authorization to the operator, who passes `--standing-authorization` for a drain merge.
+  Absent that flag, a drain merge also requires a fresh operator approval. A
   **stable-release** (`--stable-release`), **size-escalated** (`gates.size` outcome
   `escalate`/`block`), or **T1-touching** merge is escalated: a standing
   authorization does NOT satisfy it — a fresh per-merge operator approval is required.

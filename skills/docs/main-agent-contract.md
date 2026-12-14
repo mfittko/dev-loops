@@ -29,7 +29,7 @@ subagent routes them to the orchestrator. The orchestrator hands off merge execu
 - Milestone create or edit, through `scripts/github/milestone.mjs` (main agent only).
 
 <!-- rule: MAIN-AGENT-ORCHESTRATOR-PUSH -->
-`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent pushes release tags only, using the forms in step 2 and the failure modes of the [release runbook](release-runbook.md). If a reconciliation rewrites a lane branch, the operator alone runs the lease-protected push to that branch. Routine lane pushes stay with the coordinator or fixer as assigned. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved base; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push.
+`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent pushes release tags only without force, following step 2 and the failure modes of the [release runbook](release-runbook.md). If a reconciliation rewrites a lane branch, the operator alone runs the lease-protected push to that branch. Routine lane pushes stay with the coordinator or fixer as assigned. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved base; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push.
 
 Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
@@ -321,7 +321,7 @@ The rule binds the coordinator on every harness, so it stays outside the section
 The main agent is **read-only** for every file tracked by the repository. Every
 write, edit, delete, commit, branch, push, and PR lifecycle operation must flow
 through the `dev-loop` async subagent. The exceptions are the orchestrator-owned
-operations in [Sanctioned tooling](#sanctioned-tooling): merge, board status
+operations in [Sanctioned tooling](#sanctioned-tooling): board status
 transitions, issue creation, board-item removal, the ADR tripwire waiver, PR close or reopen, and milestone create or edit. The main agent performs them through their wrappers.
 
 This contract is a hard rule, not a default or guideline. The main agent must
@@ -334,7 +334,6 @@ because "the user said yes," not because it is running from a worktree.
 - `git worktree list`, `git status`, `git log` (read-only git). `git fetch` is also allowed (updates local refs but does not touch tracked working-tree files).
 - Issue reads, edits, and comments through the wrappers in the [Sanctioned tooling](#sanctioned-tooling) index (GitHub API, not file mutations)
 - Issue creation through `scripts/github/create-issue.mjs` (orchestrator-owned)
-- Merge through `scripts/github/merge-pr.mjs` (orchestrator-owned)
 - Board status transitions through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs` (orchestrator-owned)
 - Board-item removal through `scripts/projects/remove-queue-item.mjs` (orchestrator-owned)
 - PR close or reopen through `scripts/github/close-pr.mjs` and milestone create or edit through `scripts/github/milestone.mjs` (orchestrator-owned)
@@ -349,7 +348,7 @@ because "the user said yes," not because it is running from a worktree.
 ## Main agent must NEVER
 
 - `write`, `edit`, or delete any file tracked by the repo
-- `git commit`, `git push` (except the two forms of `MAIN-AGENT-ORCHESTRATOR-PUSH`), create branches, create worktrees
+- `git commit`, `git push` (except ordinary release tag pushes under `MAIN-AGENT-ORCHESTRATOR-PUSH`), create branches, create worktrees
 - Run state-changing dev-loops CLI subcommands (`gate`, any state-changing `loop` subcommand, `pr` commands — those belong inside `dev-loop`). The orchestrator-owned operations in [Sanctioned tooling](#sanctioned-tooling) are the exception.
 - Delegate implementation to any agent other than `dev-loop`
 
@@ -357,7 +356,7 @@ because "the user said yes," not because it is running from a worktree.
 
 - ALL file mutations in the repo (write, edit, delete)
 - ALL git operations (branch, commit, push)
-- ALL PR lifecycle (create, draft, review). Merge is orchestrator-owned; see [Sanctioned tooling](#sanctioned-tooling).
+- ALL PR lifecycle (create, draft, review). Hand merge execution to the operator as described in [Sanctioned tooling](#sanctioned-tooling).
 - Sub-delegation to developer, fixer, review, quality, docs agents. `developer`/`quality`/`docs`/`fixer`
   sub-delegates COMMIT THEIR OWN WORK before exit (`LOCAL-COMMIT-BEFORE-EXIT`); for a session
   that pushes and opens a PR (the scope `PRE-PR-BEFORE-FIRST-PUSH` in the
