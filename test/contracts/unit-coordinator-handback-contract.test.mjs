@@ -298,16 +298,35 @@ test("2955: the issue-to-PR re-target caused by the unit's own draft PR is a con
   }
 });
 
-test("the operator runs merge preflight and merge after the coordinator hands back evidence", async () => {
-  for (const doc of ["skills/dev-loop/SKILL.md", ".claude/skills/dev-loop/SKILL.md"]) {
-    const text = squeeze(await readRepo(doc));
-    assert.match(text, /report the `await_final_human_approval` evidence to the orchestrator, who routes the merge to the operator/, doc);
-    assert.match(text, /The operator runs the sanctioned wrapper, including its read-only preflight/, doc);
-  }
-  for (const doc of ["skills/docs/workflow-handoff-contract.md", ".claude/skills/docs/workflow-handoff-contract.md"]) {
-    const text = squeeze(await readRepo(doc));
-    assert.match(text, /coordinator brief ends at `await_final_human_approval` with the merge-ready evidence/, doc);
-    assert.match(text, /The operator runs the sanctioned preflight and merge/, doc);
-    assert.match(text, /`approvalPath: comment_marker` the operator posts the exact `approveMergeLine`/, doc);
-  }
-});
+for (const root of ["skills", ".claude/skills"]) {
+  test(`${root} hands merge evidence to the orchestrator and preserves drain and escalation checks`, async () => {
+    const read = async (path) => squeeze(await readRepo(`${root}/${path}`));
+    const skill = await read("dev-loop/SKILL.md");
+    assert.match(skill, /report the `await_final_human_approval` evidence to the orchestrator/);
+    const handoff = await read("docs/workflow-handoff-contract.md");
+    assert.match(handoff, /coordinator brief ends at `await_final_human_approval` with the merge-ready evidence/);
+    assert.match(handoff, /`approvalPath: comment_marker` the operator posts the exact `approveMergeLine`/);
+    const guidance = await read("docs/worktree-guidance.md");
+    assert.match(guidance, /All agents must keep hook paths out of shell commands/);
+    assert.match(guidance, /Subagents must also keep the PR merge helper out of shell commands/);
+    const merge = await read("docs/merge-preconditions.md");
+    assert.match(merge, /Only the orchestrator runs this preflight/);
+    assert.match(merge, /orchestrator passes `--standing-authorization` only for a recorded standing authorization/);
+    assert.match(merge, /one eligible PR at a time and reruns `--check` after each merge/);
+    assert.match(merge, /escalations require a signed Claude ask under `MERGE-ASK-APPROVAL`/);
+    assert.match(merge, /All independent checks still apply/);
+    assert.match(merge, /standing authorization does NOT satisfy it/);
+    assert.match(merge, /humanMergeOnly refuses the wrapper/);
+    for (const text of [
+      skill, handoff, guidance, merge,
+      await read("docs/main-agent-contract.md"),
+      await read("docs/anti-patterns.md"),
+      await read("docs/issue-intake-procedure.md"),
+      await read("docs/wait-watch-procedure.md"),
+      await read("copilot-pr-followup/SKILL.md"),
+    ]) {
+      assert.doesNotMatch(text, /operator runs (?:this preflight|authorized merges|the sanctioned (?:merge |preflight|wrapper))/i);
+      assert.doesNotMatch(text, /hands off (?:authorized merges|merge execution) to the operator|preflight results from the operator/i);
+    }
+  });
+}
