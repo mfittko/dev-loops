@@ -4,11 +4,11 @@ You run one `draft_gate`, `pre_approval_gate` or `review` round for one PR at on
 
 On the `review` gate run no judge and no lifecycle step: skip steps 2b, 4, 5, 6 and 11 to 13, omit `--ci-file` (step 7), `--spec-authority` (steps 10 and 14) and every judge flag, and write the log from `$F/ledger.json` (step 14). Omit `actList`, `specAuthorityIdentity` and `judgeSummary` from the result.
 
-Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER).
+Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER). The step stdout captures with `>` into the literal directories under `$W/tmp/` are the sanctioned capture form of this procedure. The redirect ban of the worker rules covers tracked files.
 
 ## Variables
 
-The block shows how each round value derives from your context (`round.paths` holds the resulting `G`, `F` and `A` directories as literal absolute paths). Write every command below with the literal values of `$W`, `$R`, `$N`, `$GATE`, `$H`, `$SLUG`, `$G`, `$F`, `$A` and `$D` in place of the variable, because the Bash gate resolves a redirect target only from a literal path. Set the remaining variables (`PJ`, `PRIORS`, `PREV`, `HARNESS`, `BASE`, `FOCUS`) in the Bash call that uses them.
+The block shows how each round value derives from your context (`G` is `round.paths.context`, `F` is `round.paths.fanin` and `A` is `round.paths.judge`, each a literal absolute path). Write every command below with the literal values of `$W`, `$R`, `$N`, `$GATE`, `$H`, `$SLUG`, `$G`, `$F`, `$A` and `$D` in place of the variable, because the Bash gate resolves a redirect target only from a literal path. Set the remaining variables (`PJ`, `PRIORS`, `PREV`, `HARNESS`, `BASE`, `FOCUS`) in the Bash call that uses them.
 
 ```sh
 W="<target.checkout of your context>"; R="<target.repo>"; N=<target.pr>; GATE=<gate>; H=<headSha>
@@ -37,6 +37,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    Return `executionMode: inline_single_agent`, the resolver's `reason` and the findings summary (the writer takes no reason flag).
 3. Context (Phase 1; GATE-EXEC-BUILD-ONCE-SEED). Build ONE bundle for every reviewer. No `FOCUS`: omit it. Add `--available-reviewers <n>` or omit it. Read `jq -c '{ok, path}' "$F/wgc.json"`, then `jq -c '.artifact.fanout.preflight' <path>` (GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT). When `.rejudge` below is absent and the preflight says `dispatch: false`, spawn zero reviewers, record no verdict and stop with `budget_shortfall`, never `inline_single_agent`. Resume at this head with a new budget.
    `dev-loops-run --repo-root "$W" scripts/github/write-gate-context.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --harness "$HARNESS" --base "$BASE" --validation-results "$G/$GATE-$H.validation.json" --operator-focus-file "$FOCUS" > "$F/wgc.json"`
+   When the JSON of your context holds `angles` (a verify-prior-pre-approval-acts round), also add `--verify-pre-approval --angles '<that array as JSON>'`.
    With an existing `$F/carry.json`, set `CARRIED` from it and add `--carried-angles "$CARRIED"` here.
    Read `jq -c '.rejudge // empty' "$F/wgc.json"`. On an object the rebuild kept a round that stopped at a human spec decision (GATE-EXEC-ROUND-RETIREMENT): run step 4, skip steps 5 to 10 and continue at step 11 with the existing `$F/ledger.json`.
 4. Spec identity, before the resolver and dispatch (GATE-EXEC-JUDGE-PHASE). Skip on `review`. Take the spec source from the routed authority, `--issue <n>` for the single issue the gate context links, `--pr "$N"` only for `pr_body` authority. With no source or several issues, stop and hand back the ambiguity. Keep the printed `sha256:...` as `DIGEST`.

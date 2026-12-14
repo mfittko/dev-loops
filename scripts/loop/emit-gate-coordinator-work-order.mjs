@@ -20,16 +20,29 @@ import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const ROLE = "gate-coordinator";
 const GATES = ["draft_gate", "pre_approval_gate", "review"];
-const USAGE = `Usage: emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <${GATES.join("|")}> --head-sha <sha> --harness <claude|pi|codex> [--operator-focus-file <path>]
+const USAGE = `Usage: emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <${GATES.join("|")}> --head-sha <sha> --harness <claude|pi|codex> [--operator-focus-file <path>] [--angles <json>]
 
 Emit the gate-coordinator context of one gate round and its exact dispatch payload. Run it from the review-target checkout.
 The context holds repo, PR, gate and head; the operator focus file is a pinned required read. Dispatch dispatchPayload unchanged.
+--angles takes a JSON array of review-angle names, only with --gate review: the verify-prior-pre-approval-acts round stores the plan's angles in the context.
 Exit 0 publishes the pointer; exit 1 prints a refusal and its recovery.
 
 ${JQ_OUTPUT_USAGE}`;
 const RECOVERY = "rerun the emitter from the review-target checkout with the round's repo, PR, gate and head, then dispatch its new pointer";
 const refuse = (reason, error) => new WorkOrderRefusal(reason, error, false, RECOVERY);
-const REF_RE = /^gate-coordinator:([^/\s#]+\/[^/\s#]+)#(\d+):(draft_gate|pre_approval_gate|review):([0-9a-f]{40})$/;
+function parseAngles(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw refuse("angles_invalid", "--angles must be valid JSON");
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((angle) => typeof angle !== "string" || angle.trim() === "")) {
+    throw refuse("angles_invalid", "--angles must be a non-empty JSON array of non-empty angle names");
+  }
+  return [...new Set(parsed.map((angle) => angle.trim()))];
+}
+const REF_RE =/^gate-coordinator:([^/\s#]+\/[^/\s#]+)#(\d+):(draft_gate|pre_approval_gate|review):([0-9a-f]{40})$/;
 const unitDir = (tmpRoot, repo, pr, gate, head) => path.join(tmpRoot, "gate-coordinator-work-orders", repoSlugFor(repo), `pr-${pr}`, `${gate}-${head}`);
 const render = (order, execution) => `# Gate-coordinator execution context
 
@@ -76,7 +89,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
   try {
     ({ values } = parseArgs({ args: argv, options: {
       repo: { type: "string" }, pr: { type: "string" }, gate: { type: "string" }, "head-sha": { type: "string" }, harness: { type: "string" },
-      "operator-focus-file": { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
+      "operator-focus-file": { type: "string" }, angles: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
     } }));
     if (values.help) {
       stdout.write(`${USAGE}\n`);
@@ -90,6 +103,11 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const head = values["head-sha"]?.toLowerCase();
     if (!GATES.includes(values.gate) || !/^[0-9a-f]{40}$/.test(head ?? "")) throw refuse("invalid_gate_round", `--gate must be one of ${GATES.join(", ")} and --head-sha 40 hex characters`);
     assertDispatchAdapter(ROLE, values.harness);
+    let angles;
+    if (values.angles !== undefined) {
+      if (values.gate !== "review") throw refuse("angles_invalid", "--angles is accepted only with --gate review");
+      angles = parseAngles(values.angles);
+    }
     const checkout = await realpath(resolveRepoRoot(cwd));
     const tmpRoot = path.join(checkout, "tmp");
     const requiredReads = [];
@@ -108,7 +126,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       paths: { context: path.join(tmpRoot, "gate-context", slug, `pr-${pr}`), fanin: path.join(tmpRoot, "gate-fanin", slug, `pr-${pr}`, `${values.gate}-${head}`), judge: path.join(tmpRoot, "gate-judge", slug, `pr-${pr}`, `${values.gate}-${head}`) },
       agentTypes: gateChildAgentTypes(checkout),
     };
-    const workOrder = { role: ROLE, operation: "round", target: { repo, pr, checkout }, gate: values.gate, headSha: head, round, roleTemplate, requiredReads };
+    const workOrder = { role: ROLE, operation: "round", target: { repo, pr, checkout }, gate: values.gate, headSha: head, ...(angles && { angles }), round, roleTemplate, requiredReads };
     const workOrderRef = `${ROLE}:${repo}#${pr}:${values.gate}:${head}`;
     const executionIdentity = `g${Date.now()}-${randomBytes(4).toString("hex")}`;
     const identity = { workOrderRef, workOrderDigest: workOrderDigest(workOrder), executionIdentity };

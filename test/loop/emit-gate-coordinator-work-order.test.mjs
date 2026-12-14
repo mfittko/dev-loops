@@ -130,3 +130,57 @@ test("a gate doc that loses a contract pin makes the emitter refuse contract_dri
     }
   });
 });
+
+const planOf = (root, gate = "draft_gate") => JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `${gate}-${HEAD}`, "current.json"), "utf8"));
+const REVIEW_ARGS = ["--repo", "o/r-x", "--pr", "7", "--gate", "review", "--head-sha", HEAD, "--harness", "claude"];
+
+test("--angles with --gate review stores the deduplicated angle names in the context", async () => {
+  await withRoot(async (root) => {
+    const { code } = await emitIn(root, [...REVIEW_ARGS, "--angles", '["security"," correctness","security"]']);
+    assert.equal(code, 0);
+    assert.deepEqual(planOf(root, "review").workOrder.angles, ["security", "correctness"]);
+  });
+});
+
+test("an emission without --angles stores no angles key", async () => {
+  await withRoot(async (root) => {
+    assert.equal((await emitIn(root, REVIEW_ARGS)).code, 0);
+    assert.equal("angles" in planOf(root, "review").workOrder, false);
+  });
+});
+
+test("--angles on a gate other than review makes the emitter refuse angles_invalid", async () => {
+  await withRoot(async (root) => {
+    const { code, body } = await emitIn(root, [...ARGS, "--angles", '["security"]']);
+    assert.equal(code, 1);
+    assert.equal(body.refusal, "angles_invalid");
+  });
+});
+
+test("a malformed --angles value makes the emitter refuse angles_invalid", async () => {
+  await withRoot(async (root) => {
+    for (const angles of ["not json", '{"a":1}', "[]", "[1]", '[" "]']) {
+      const { code, body } = await emitIn(root, [...REVIEW_ARGS, "--angles", angles]);
+      assert.equal(code, 1, angles);
+      assert.equal(body.refusal, "angles_invalid", angles);
+    }
+  });
+});
+
+test("the context pull passes for an unchanged operator focus file and refuses once the file changes", async () => {
+  await withRoot((root) => {
+    const PULL = path.join(ROOT, "scripts/github/pull-work-order.mjs");
+    const pull = (id) => { ensureTrustConfigCheckout(root, PULL); return spawnSync(process.execPath, [PULL, id], { cwd: root, encoding: "utf8" }); };
+    const focus = path.join(root, "focus.json");
+    writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));
+    const emitted = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8" });
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const { executionIdentity } = JSON.parse(emitted.stdout);
+    assert.equal(pull(executionIdentity).status, 0);
+    writeFileSync(focus, JSON.stringify({ round: "a changed focus" }));
+    const changed = pull(executionIdentity);
+    assert.equal(changed.status, 1);
+    assert.equal(JSON.parse(changed.stdout.split("\n")[0]).refusal, "local_materialization_integrity_failure");
+    assert.equal(changed.stdout.includes("Gate-coordinator execution context"), false);
+  });
+});

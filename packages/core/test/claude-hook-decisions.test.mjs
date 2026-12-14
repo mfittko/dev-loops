@@ -1941,6 +1941,7 @@ test("decideAgentDispatch denies gate-pointer review and judge dispatches from t
       assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
       assert.match(d.reason, /GATE-EXEC-GATE-COORDINATOR/);
       assert.match(d.reason, /`gate-coordinator` agent/);
+      assert.match(d.reason, /emit-gate-coordinator-work-order\.mjs.*`dispatchPayload`.*unchanged/);
     }
   }
 });
