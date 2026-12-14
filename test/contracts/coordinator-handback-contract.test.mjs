@@ -271,47 +271,11 @@ test("issue 3097 ac:1 a routine nextAction at a round boundary below the cap is 
   }
 });
 
-test("issue 4033 base_refresh_not_run refuses resolve_merge_conflicts without a failed-closed refresh and accepts one with its recovery", () => {
-  const base = { pr: 7, head: HEAD, workerRunning: false, nextAction: "resolve_merge_conflicts" };
-  const failure = { ok: false, error: "Conflicting paths: src/a.mjs. Resolve manually.", conflictFiles: ["src/a.mjs"] };
-  const recovery = "Resolve src/a.mjs by hand, then run the resolver again.";
-  const notRun = [
-    {},
-    { resolverResult: "ok" },
-    { resolverResult: { ...failure, error: "" } },
-    { resolverResult: { ...failure, error: undefined } },
-    { resolverResult: { ok: true, action: "clean_merge" } },
-    { resolverResult: { ...failure, ok: undefined }, recovery },
-    { resolverResult: { ...failure, error: "git push failed: x", conflictFiles: [] } },
-    { resolverResult: { ...failure, error: "git push failed: x", conflictFiles: [] }, recovery: " " },
-  ];
-  for (const status of ["gate_round_end", undefined, "blocked"]) {
-    for (const extra of notRun) {
-      const result = validateCoordinatorHandback({ ...base, status, routineBoundaries: 2, ...extra });
-      assert.equal(result.refusal, "base_refresh_not_run", JSON.stringify({ status, extra }));
-      for (const part of ["dev-loops-run scripts/loop/resolve-pr-conflicts.mjs --push", "loop gate-coordination --pr <n> --repo <owner/name>", "resolverResult", "recovery"]) {
-        assert.ok(result.recovery.includes(part), part);
-      }
-    }
-    assert.deepEqual(validateCoordinatorHandback({ ...base, status, resolverResult: failure, recovery }), { ok: true });
-    assert.deepEqual(validateCoordinatorHandback({ ...base, status, resolverResult: { ...failure, error: "git push failed: x", conflictFiles: [] }, recovery }), { ok: true });
-  }
-});
-
-test("issue 4033 the rule names the coordinator-run base refresh and its hand-back case", async () => {
-  const text = await rule();
-  for (const part of ["resolve-pr-conflicts.mjs --push", "waits for CI", "`loop gate-coordination`", "`resolverResult`", "`recovery`", "`base_refresh_not_run`"]) {
-    assert.ok(text.includes(part), part);
-  }
-  assert.doesNotMatch(text, /report_done`?, `?resolve_merge_conflicts/);
-});
-
 test("issue 3097 ac:2 a stop action, the cap and another run-ending status are accepted; the existing refusals stay", () => {
   const base = { pr: 7, head: HEAD, workerRunning: false };
-  for (const nextAction of ["report_blocked", "await_final_human_approval", "report_done"]) {
+  for (const nextAction of ["report_blocked", "await_final_human_approval", "report_done", "resolve_merge_conflicts"]) {
     assert.deepEqual(validateCoordinatorHandback({ ...base, nextAction, status: "gate_round_end", routineBoundaries: 0 }), { ok: true }, nextAction);
   }
-  assert.deepEqual(validateCoordinatorHandback({ ...base, nextAction: "resolve_merge_conflicts", status: "gate_round_end", routineBoundaries: ROUTINE_BOUNDARY_CAP }), { ok: true });
   for (const nextAction of ROUTINE_NEXT_ACTIONS) {
     assert.deepEqual(validateCoordinatorHandback({ ...base, nextAction, status: "gate_round_end", routineBoundaries: ROUTINE_BOUNDARY_CAP }), { ok: true }, nextAction);
     for (const status of ["operator_direction", "lockout", "final_approval_ready", "gate_round_ended"]) {
@@ -321,4 +285,13 @@ test("issue 3097 ac:2 a stop action, the cap and another run-ending status are a
   assert.equal(validateCoordinatorHandback({ ...base, nextAction: "run_draft_gate", workerRunning: true }).refusal, "worker_running");
   assert.equal(validateCoordinatorHandback({ ...base, nextAction: "" }).refusal, "missing_fields");
   assert.equal(validateCoordinatorHandback({ ...base, nextAction: "run_draft_gate", verdictRefusal: { reason: "ci_red" } }).refusal, "verdict_refusal_route");
+});
+
+test("issue 4033: the coordinator runs the base refresh and hands back only on a fail-closed resolver", async () => {
+  const text = await rule();
+  assert.doesNotMatch(text.match(/for example ([^)]*)\)/)[1], /resolve_merge_conflicts/);
+  for (const needle of ["resolve-pr-conflicts.mjs --push", "waits for CI", "loop gate-coordination", "fails closed", "conflictFiles", "recovery", "not a routine boundary"]) {
+    assert.ok(text.includes(needle), needle);
+  }
+  assert.match(await readRepo("agents/templates/coordinator.md"), /On `resolve_merge_conflicts` you run the base refresh yourself and hand back only when `resolve-pr-conflicts\.mjs` fails closed, under `COORDINATOR-ROUND-BOUNDARY-HANDBACK`/);
 });

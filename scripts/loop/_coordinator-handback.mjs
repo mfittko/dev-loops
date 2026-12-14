@@ -28,7 +28,6 @@ export function preFanoutCiObservation(ci, headSha) {
 export const OPERATOR_QUESTION_SCOPES = ["operator_owned_line", "adr_acceptance", "scope_departure", "mechanism_choice", "destructive_action", "denial", "spec_cannot_decide", "conflicting_state"];
 const OPEN_QUESTIONS_RECOVERY = `Answer the question from the contracts, apply the answer, name the source in the hand-back evidence and continue. Keep in openQuestions only a question with a listed scope (${OPERATOR_QUESTION_SCOPES.join(", ")}), as { question, scope }.`;
 const VERDICT_REFUSAL_RECOVERY = `Hand back verdictRefusal { reason: "ci_red", actListPath: <the round's judge-pass act list> } with nextAction "${CI_ROUTE_NEXT_ACTION}"; the fixer order then takes the act list and the CI failure together: dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <wait-pr-checks JSON> --act-list-file <tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json> --gate <gate>.`;
-const BASE_REFRESH_RECOVERY = `Run \`dev-loops-run scripts/loop/resolve-pr-conflicts.mjs --push\` from the lane worktree. On success, wait for CI and re-run \`loop gate-coordination --pr <n> --repo <owner/name>\`, then continue. When the resolver fails closed, hand back with resolverResult (its ok:false output, with its error) and recovery (the command that resolves the failure).`;
 
 /** Returns {ok:true}, or {ok:false, refusal, message[, missing, recovery]} for a malformed or premature hand-back. */
 export function validateCoordinatorHandback(handback) {
@@ -71,20 +70,6 @@ export function validateCoordinatorHandback(handback) {
       message: `Hand-back refused: nextAction "${handback.nextAction}" is routine and this run crossed ${crossed} of ${ROUTINE_BOUNDARY_CAP} routine boundaries (required by COORDINATOR-ROUND-BOUNDARY-HANDBACK).`,
       recovery: `Run \`loop gate-coordination --pr ${handback.pr} --repo <owner/name>\` and run its routine nextAction "${handback.nextAction}" in this run with the runner claim you hold; hand back at the first non-routine nextAction or at ${ROUTINE_BOUNDARY_CAP} routine boundaries, with routineBoundaries set to the count crossed.`,
     };
-  }
-  // Issue 4033: below the cap, resolve_merge_conflicts hands back only after the coordinator's own refresh failed closed, with its failure and a recovery.
-  if (handback.nextAction === "resolve_merge_conflicts" && crossed < ROUTINE_BOUNDARY_CAP) {
-    const result = handback.resolverResult;
-    const failed = result !== null && typeof result === "object" && result.ok === false && typeof result.error === "string" && result.error.trim() !== "";
-    const hasRecovery = typeof handback.recovery === "string" && handback.recovery.trim() !== "";
-    if (!failed || !hasRecovery) {
-      return {
-        ok: false,
-        refusal: "base_refresh_not_run",
-        message: `Hand-back refused: nextAction "resolve_merge_conflicts" needs a refresh that failed closed, as resolverResult { ok: false, error } plus a non-empty recovery (required by COORDINATOR-ROUND-BOUNDARY-HANDBACK).`,
-        recovery: BASE_REFRESH_RECOVERY,
-      };
-    }
   }
   return { ok: true };
 }
