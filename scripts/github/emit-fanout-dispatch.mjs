@@ -144,6 +144,7 @@ Output (stdout, JSON):
       "promptBytes": <n>, "sectionBytes": { "prefix": <n>, "volatile": <n>, "suffix": <n> },
       "workOrder": { "role", "target", "operation", "roundIdentity", "headSha", "configSha256", "assignedAngles",
         "requiredReads", "outputRefs", "executionRules" } } ] }
+  "preApprovalVerificationId" is present on a scoped draft verification emission.
   "unitBound" is present only when the round's recorded bound (fanout.unitBound)
   differs from 5; its absence means 5. "budget.maxAngles" carries the round's
   resolved unit bound.
@@ -582,6 +583,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // on a scalar) stay at emit time, unchanged.
   const jqSyntaxError = preflightJqFilter(jq);
   if (jqSyntaxError !== undefined) return jqSyntaxError;
+  const { preApprovalVerificationId } = artifact;
+  if (pendingOnly && preApprovalVerificationId !== priorPlan?.preApprovalVerificationId) {
+    return finish({ ok: false, error: "The current context belongs to a different verification round.", recovery: "Run a fresh emission without --pending." }, false);
+  }
 
   const fanout = artifact?.fanout;
   if (!fanout || typeof fanout !== "object") {
@@ -1047,6 +1052,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // each earlier finish call, all of which run before the persist) is the one
   // complete seam.
   const payload = { ok: true, gate, headSha, repo, pr, pending: pendingOnly, roundId, count: emitted.length, maxConcurrent, ...(unitBound !== REVIEWER_UNIT_MAX_ANGLES ? { unitBound } : {}), units: emitted };
+  if (preApprovalVerificationId) payload.preApprovalVerificationId = preApprovalVerificationId;
   if (retiredRound) payload.retiredRound = retiredRound;
   if (carryProof !== undefined) payload.carried = carryProof;
   const planPath = buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot });

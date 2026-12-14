@@ -61,7 +61,7 @@ import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_c
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
@@ -250,6 +250,7 @@ Optional:
   --carried-angles <json>        JSON array of angle-name strings CARRIED FORWARD from a prior clean head (mirrors consolidate-fanin.mjs's own --carried-angles vocabulary, minus its --carry-forward-plan-file proof check — the caller here IS the fail-closed carry-forward seam, resolve-angle-carry-forward.mjs, never a guess). Like consolidate-fanin.mjs's own mandatory-angle refusal, a name whose review surface always re-runs (a configured mandatory angle, or a hardcoded ALWAYS_INCLUDE evidence/security/description angle) fails closed (exit 1) rather than being honored. A dispatch group whose angles are all carried-or-already-complete (already-complete: a terminal (clean or findings_present) per-angle artifact already stamped for this head, scanned automatically — see readCompletedAnglesForHead) is excluded from fanout.preflight.requiredReviewers and pendingGroups, and a carried angle in a mixed group is stripped from it (recorded membership stays whole), so a head-bump re-gate does not over-count angles Phase 1.2 is about to carry. A wrong/stale value can only shrink the dispatch plan, never grow it past the true group count — it can under-dispatch, never over-spend the budget or fabricate findings for an angle that DID run: the configured-mandatory coverage check and the fail-closed merge check's clean current-head merge marker requirement catch an under-dispatched round ONLY when the wrongly-carried angle is a CONFIGURED mandatory angle — neither ever unions the hardcoded ALWAYS_INCLUDE set, so a wrong value naming only a non-mandatory, non-ALWAYS_INCLUDE angle under-dispatches with no mechanical refusal, visible only in the ledger's own carried-angle provenance (an ALWAYS_INCLUDE name is already refused at this CLI's own entry, above). A carried body-reading angle is dropped (it re-runs) when the PR body digest differs from the head's sticky baseline (\`prBodyBaselineSha256\`, kept in \`<gate>-<headSha>.pr-body-baseline\` beside the context so a failed write keeps it). Omit for today's full-count behavior (nothing excluded).
   --known-findings <path>        Default \`capture-review-threads.mjs --repo --pr\` output (every open or resolved thread, full bodies). Rendered to the digest-keyed round-bound <gate>-<headSha>.known-findings-<digest12>.json and hash-bound as a required \`known-findings\` read (volatile tail and every work order; never the prefix) when at least one thread exists. Fails closed (exit 1) if unreadable or not that shape.
   --operator-focus-file <path>   GATE-EXEC-OPERATOR-FOCUS JSON with a fingerprint item carrying a decision for each act fingerprint of the latest effective closed round (draft_gate and pre_approval_gate only). Clears a round_cap_reached stop of the pre_approval_gate scoped final round for a set opened the first time.
+  --verify-pre-approval         Require --base naming the fetched PR base for the full PR diff. Bind the review to the plan's exact angles and PR body, using the default artifact root and no suppression inputs.
   --tmp-root <path>              Root tmp directory. Omitted, the worktree-local gate-context
                                  bundle is written under the worktree's tmp/ while the prior-round
                                  findings-log ledgers are read from the MAIN worktree's tmp/ (the stable
@@ -319,6 +320,7 @@ export function parseWriteGateContextCliArgs(argv) {
       "available-reviewers": { type: "string" },
       "carried-angles": { type: "string" },
       "known-findings": { type: "string" },
+      "verify-pre-approval": { type: "boolean" },
       "tmp-root": { type: "string" },
       "operator-focus-file": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
@@ -397,6 +399,10 @@ export function parseWriteGateContextCliArgs(argv) {
     }
     if (token.name === "angles") {
       options.angles = parseAnglesJson(requireTokenValue(token, parseError));
+      continue;
+    }
+    if (token.name === "verify-pre-approval") {
+      options.verifyPreApproval = true;
       continue;
     }
     if (token.name === "base") {
@@ -2793,6 +2799,27 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       `Angle resolution produced zero angles for gate ${options.gate}; refusing to write a gate-context bundle with no review coverage. Check the gate's configured angles/mandatoryAngles.`,
     );
   }
+  let preApprovalVerificationId;
+  if (options.verifyPreApproval) {
+    if (options.gate !== "review" || options.knownFindingsPath || options.carriedAngles?.length || options.prefixFile || options.tmpRoot !== undefined) {
+      throw new Error("--verify-pre-approval requires a worktree-local review bundle without known findings, carried angles or a custom prefix");
+    }
+    const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(options));
+    const receipt = JSON.parse(await readSealed(receiptPath, { requireSeal: true }).catch((cause) => {
+      throw new Error("Run gate verify-pre-approval-acts without --ledger to plan a verification round first.", { cause });
+    }));
+    if (receipt.repo !== options.repo || receipt.pr !== options.pr || receipt.headSha !== options.headSha || !receipt.id
+        || receipt.prBodySha256 !== prBodySha256(options.prBody)
+        || JSON.stringify(receipt.angles) !== JSON.stringify(options.angles?.slice().sort())) {
+      throw new Error("Use the verification plan's exact angles and current PR body. Rerun gate verify-pre-approval-acts to refresh the plan.");
+    }
+    if (!["base_current", "base_stale_integrate_first"].includes(options.baseFreshness?.status)
+        || options.base !== `origin/${options.baseFreshness.base}` || options.closureRound
+        || options.diffSource !== "base" || !options.diffToWrite || !options.changedFiles?.length) {
+      throw new Error("--verify-pre-approval requires the full PR diff. Pass --base naming the PR's fetched base branch.");
+    }
+    preApprovalVerificationId = receipt.id;
+  }
   const contextPath = buildGateContextPath({
     repo: options.repo,
     pr: options.pr,
@@ -3295,7 +3322,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   );
   const rerunningAngles = (Array.isArray(options.angles) ? options.angles : [])
     .filter((a) => typeof a === "string" && !carriedSet.has(a.trim().toLowerCase()));
-  const priorDispositions = resolvePriorDispositions({
+  const priorDispositions = preApprovalVerificationId ? [] : resolvePriorDispositions({
     logs: await readClosedPriorRoundLogs(options, { repoRoot }),
     rerunningAngles,
   });
@@ -3522,7 +3549,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       await rm(tempPath, { force: true });
     }
   }
-  const artifact = { ...buildGateContextArtifact({ ...options, angleScopes, prefixMode, briefingVariants, capRoundResidue }), ...(requiredReads ? { requiredReads } : {}), ...(prBodyBaselineSha256 ? { prBodyBaselineSha256 } : {}), loggedAt };
+  const artifact = { ...buildGateContextArtifact({ ...options, angleScopes, prefixMode, briefingVariants, capRoundResidue }), ...(requiredReads ? { requiredReads } : {}), ...(prBodyBaselineSha256 ? { prBodyBaselineSha256 } : {}), ...(preApprovalVerificationId ? { preApprovalVerificationId } : {}), loggedAt };
   // Keep the marker available only when prefix AND referenced stable files
   // are unchanged on disk (the prefix hash-binds the evidence and full diff).
   let markerUnchanged = existingBytes !== null && existingBytes.equals(prefixBytes);

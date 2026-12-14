@@ -715,6 +715,57 @@ test("#2381: a DRAFT PR with a clean draft_gate marker but ONE unresolved gate-a
   }
 });
 
+test("the detector routes two prior pre-approval code-act threads after a clean draft review", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-draft-act-verification-"));
+  try {
+    initGitFixture(repoRoot);
+    const repo = "owner/repo";
+    const pr = 10;
+    const headSha = "a".repeat(40);
+    const olderHead = "b".repeat(40);
+    const login = "dev-loops-gate[bot]";
+    const findings = ["correctness", "pr-checklist"].map((angle) => ({
+      severity: "medium", angle, summary: `Missing ${angle} evidence`, judgeDisposition: "act",
+    }));
+    const nodes = findings.map((finding, i) => ({
+      id: `PRRT_${i}`, isResolved: false,
+      comments: { nodes: [{
+        id: `PRRC_${i}`, databaseId: 9000 + i,
+        pullRequestReview: { id: "REVIEW_A", body: renderGateReviewCommentBody({
+          gate: "pre_approval_gate", headSha: olderHead, round: 1, verdict: "findings_present", findingsSummary: "code acts", nextAction: "fix",
+        }) },
+        body: buildFindingMarker({ fp: fingerprintFinding(finding), severity: finding.severity, angle: finding.angle, round: 1 }),
+        author: { login, __typename: "Bot" },
+      }] },
+    }));
+    const ledger = buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: olderHead, tmpRoot: path.join(repoRoot, "tmp") });
+    await mkdir(path.dirname(ledger), { recursive: true });
+    await writeSealed(ledger, JSON.stringify({ repo, pr, gate: "pre_approval_gate", headSha: olderHead, verdict: "findings_present", findings }));
+    const draftBody = renderGateReviewCommentBody({
+      gate: "draft_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues", nextAction: "mark ready for review",
+    });
+    const env = await writeGhStub(repoRoot, [
+      { stdout: jsonLine({ number: pr, state: "OPEN", isDraft: true, headRefOid: headSha, mergeStateStatus: "CLEAN",
+        body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
+        closingIssuesReferences: [], reviews: [],
+        statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }] }) },
+      { stdout: "{\"users\":[]}\n" },
+      { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage: false } } } } } }) },
+      { assertArgs: ["api", "user"], stdout: jsonLine({ login }) },
+      { stdout: jsonLine({ headRefOid: headSha }) },
+      { stdout: jsonLine([[{ id: 11, body: draftBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }]]) },
+      { stdout: "[]\n" },
+      { assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'], stdout: "\n" },
+    ]);
+    const result = await detectPrGateCoordinationState({ repo, pr }, buildMockRuntime(env, { repoRoot }));
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, JSON.stringify(result));
+    assert.match(result.agentRemedy.command, /gate verify-pre-approval-acts/, JSON.stringify(result));
+    assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 // #2381: the detector-level fail-closed case — reuses the deadlock fixture
 // above but makes the `gh api user` login lookup itself fail (after a
 // marker-only candidate thread was found). No detector-level test previously

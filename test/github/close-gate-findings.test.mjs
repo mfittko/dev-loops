@@ -13,7 +13,8 @@ import {
 } from "../../scripts/github/close-gate-findings.mjs";
 import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
-import { buildGateArtifactPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
@@ -2466,6 +2467,166 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
 
 const closesWith = (closed) => ({ closes: closed === 1, assert: (result) => { assert.equal(result.fixedActClosed, closed); assert.equal(result.unresolvedGateThreadCount, 1 - closed); } });
 
+test("draft verification plans both member angles and closes only after fresh coverage", async () => {
+  const checklist = { ...FIXED_ACT_FINDING, angle: "pr-checklist", files: ["cache.mjs"], line: 12, defectKey: "AC2", summary: "Missing cache metadata" };
+  const markers = [FIXED_ACT_FINDING, checklist].map((finding) => ({ ...finding, fp: fingerprintFinding(finding) }));
+  const headSha = "b".repeat(40);
+  const olderHead = "a".repeat(40);
+  const root = threadNode({ id: "THREAD_D", commentId: 6004, body: markers.map(({ fp, angle }) => wfnBody(fp, 1, "act", angle)).join("\n") });
+  const second = { ...FIXED_ACT_FINDING, summary: "missing cache metadata" };
+  const separate = threadNode({ id: "THREAD_E", commentId: 6005, body: wfnBody(fingerprintFinding(second), 1, "act", second.angle) });
+  const unrelated = threadNode({ id: "THREAD_F", commentId: 6006, body: root.comments.nodes[0].body, author: "another-maintainer" });
+  const review = { id: "REVIEW_A", body: `<!-- dev-loops:gate-findings-review pre_approval_gate ${olderHead} round=1 -->` };
+  root.comments.nodes[0].pullRequestReview = review;
+  separate.comments.nodes[0].pullRequestReview = review;
+  const stateEntry = (head = headSha) => ({
+    assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,isDraft,state,body"],
+    stdout: JSON.stringify({ headRefOid: head, isDraft: true, state: "OPEN", body: "Reviewed PR" }),
+  });
+  const expectedReasons = {
+    "lost-marker": "thread_changed", "lost-sibling": "thread_changed",
+    unkeyed: "finding_recurred", "one-key": "finding_recurred",
+    reworded: "finding_recurred", pr_bod: "prior_act_unverified", pr_body: "prior_act_unverified", evidence_only: "prior_act_unverified",
+    "missing-angle": "angle_not_reviewed", recurrence: "finding_recurred", "head-moved": "head_changed",
+    "wrong-gate": "prior_act_unverified", "same-head": "prior_act_unverified", "missing-act": "prior_act_unverified",
+    carried: "angle_not_reviewed", "unreadable-newer-log": "prior_act_unverified",
+    "truncated-newer-log": "prior_act_unverified", "invalid-newer-log": "prior_act_unverified",
+    "malformed-member": "prior_act_unverified", "edited-after-reply": "thread_changed",
+    "short-member": "prior_act_unverified", "truncated-member": "prior_act_unverified", "edited-before-reply": "thread_changed",
+  };
+  const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions"];
+  for (const mode of ["plan", "close", "other-file", "resolved", "resolved-before-reply", "existing-reply", "duplicate", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
+    const original = root.comments.nodes[0].body;
+    const plannedRoot = mode === "lost-marker" ? threadNode({
+      id: "THREAD_D", commentId: 6004, body: buildFindingMarker({ fp: markers[1].fp, severity: "medium", angle: "pr-checklist", round: 1 }),
+    }) : mode.endsWith("-member") ? threadNode({
+      id: "THREAD_D", commentId: 6004, body: mode === "malformed-member"
+        ? original.replace("angle=pr-checklist round=1", "angle=pr-checklist round=broken")
+        : original.replace(/\w{16}(?= severity=\S+ angle=pr-checklist)/, mode === "short-member" ? "abc123" : "0123456789abcde"),
+    }) : root;
+    plannedRoot.comments.nodes[0].pullRequestReview = review;
+    const plannedNodes = [plannedRoot, separate, unrelated];
+    if (mode === "duplicate") {
+      for (const [i, body] of ["", review.body.replace("pre_approval_gate", "draft_gate")].entries()) {
+        const duplicate = threadNode({ id: `OTHER_${i}`, commentId: 6010 + i, body: original });
+        duplicate.comments.nodes[0].pullRequestReview = { id: `OTHER_REVIEW_${i}`, body };
+        plannedNodes.push(duplicate);
+      }
+    }
+    const listing = structuredClone(plannedNodes).map((node) => ({ ...node, isResolved: mode === "resolved" }));
+    if (mode === "lost-marker") listing[0].comments.nodes[0].body = plannedRoot.comments.nodes[0].body.replace("round=1", "round=x");
+    if (mode === "lost-sibling") listing[0].comments.nodes[0].body = original.split("\n").slice(0, 2).join("\n");
+    const freshAngles = markers.slice(0, mode === "missing-angle" ? 1 : 2).map(({ angle }) => ({
+      angle, dispatchId: angle,
+      ...(mode === "carried" && angle === "pr-checklist" ? { carriedFromHead: olderHead, carriedVerdict: "clean" } : {}),
+    }));
+    const fresh = { ...checklist, summary: "Cache metadata absent", defectKey: undefined };
+    const findings = ({
+      recurrence: [checklist],
+      reworded: [{ ...fresh, line: 13, defectKey: "AC2" }],
+      close: [{ ...fresh, defectKey: "AC3" }],
+      unkeyed: [fresh],
+      "one-key": [fresh],
+      "other-file": [{ ...fresh, files: ["other.mjs"], summary: "Other defect" }],
+    })[mode] ?? [];
+    const evidence = makeLedger({
+      gate: "review", headSha, verdict: findings.length ? "findings_present" : "clean", executionMode: "fanout_fanin",
+      roundIdentity: { completed: true, roundId: "verification-round" },
+      prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle: freshAngles, distinctReviewers: freshAngles.length },
+      findings,
+    });
+    const closeBoth = ["close", "other-file", "resolved-before-reply", "existing-reply", "duplicate"].includes(mode);
+    const closeSeparate = closeBoth || mode.startsWith("lost-") || mode.endsWith("-member") || expectedReasons[mode] === "finding_recurred" || ["missing-angle", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
+    const edited = structuredClone(root);
+    edited.comments.nodes[0].body += "\nchanged";
+    const reply = `<!-- dev-loops:verified-pre-approval ${headSha} ${evidence.prBodySha256} ${markers[0].fp} -->\n`
+      + `Verified at draft head ${headSha}. The scoped review did not raise these findings again:\n`
+      + markers.map(({ fp, angle }) => `- ${fp} (${angle}), judged act in pre-approval at ${olderHead}.`).join("\n");
+    const replied = threadNode({ id: "THREAD_D", commentId: 6004, body: original,
+      replies: [{ body: reply, author: AUTHENTICATED_LOGIN, commentId: 6007 }] });
+    replied.comments.nodes[0].pullRequestReview = review;
+    await withLedgerFile(evidence, (ledgerPath) => withGhStub([
+      stateEntry(), userEntry(), threadsEntry(plannedNodes), threadsEntry(plannedNodes),
+      ...(mode === "plan" ? [] : [stateEntry(), userEntry(), threadsEntry(listing), threadsEntry(listing)]),
+      ...(mode === "edited-before-reply" ? [stateEntry(), threadsEntry([edited, separate, unrelated])] : []),
+      ...(mode === "resolved-before-reply" ? [stateEntry(), threadsEntry([{ ...root, isResolved: true }, separate, unrelated])] : []),
+      ...(mode === "existing-reply" ? [stateEntry(), threadsEntry([replied, separate, unrelated]), resolveThreadEntry("THREAD_D")] : []),
+      ...(["close", "other-file", "edited-after-reply", "duplicate"].includes(mode) ? [
+        stateEntry(), threadsEntry(listing),
+        { ...postReplyEntry(6004), assertStdinIncludes: [headSha, olderHead, "pr-checklist", markers[1].fp] },
+        stateEntry(),
+        ...(closeBoth ? [threadsEntry(listing), resolveThreadEntry("THREAD_D")] : [threadsEntry([
+          edited,
+          separate, unrelated,
+        ])]),
+      ] : []),
+      ...(closeSeparate ? [stateEntry(), threadsEntry(listing), postReplyEntry(6005), stateEntry(), threadsEntry(listing), resolveThreadEntry("THREAD_E")] : []),
+      ...(mode === "head-moved" ? [stateEntry("c".repeat(40)), stateEntry("c".repeat(40))] : []),
+    ], async ({ env, ghCommand, runChild, repoRoot }) => {
+      const tmpRoot = path.join(repoRoot, "tmp");
+      const dir = path.join(tmpRoot, "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
+      await mkdir(dir, { recursive: true });
+      const priorGate = mode === "wrong-gate" ? "draft_gate" : "pre_approval_gate";
+      const actHead = mode === "same-head" ? headSha : olderHead;
+      if (mode !== "missing-act") await writeSealed(path.join(dir, `${priorGate}-${actHead}.json`), JSON.stringify(makeLedger({
+        gate: priorGate, headSha: actHead, findings: [...markers, second].map((finding) => ({
+          ...finding, ...(mode === "unkeyed" || mode === "other-file" ? { defectKey: undefined } : {}),
+          judgeDisposition: "act", ...(["pr_body", "pr_bod", "evidence_only"].includes(mode) ? { remedyKind: mode } : {}),
+        })),
+      })));
+      await writeSealed(ledgerPath, JSON.stringify(evidence));
+      const args = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", headSha, "--tmp-root", tmpRoot];
+      const runtime = { env, ghCommand, runChild, repoRoot };
+      const planResult = await closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime);
+      if (mode === "plan") {
+        assert.deepEqual(planResult.angles, ["perf", "pr-checklist"]);
+        return;
+      }
+      const currentLog = path.join(dir, `pre_approval_gate-${headSha}.json`);
+      if (mode === "unreadable-newer-log") await mkdir(currentLog);
+      if (mode === "truncated-newer-log") await writeFile(currentLog, "{");
+      if (mode === "invalid-newer-log") await writeFile(currentLog, "{}");
+      const scope = { repo: REPO, pr: PR, headSha };
+      const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(scope));
+      const receipt = JSON.parse(await readSealed(receiptPath));
+      await writeFile(path.resolve(repoRoot, buildGateEmitPlanPath({ ...scope, gate: "review" })), JSON.stringify({
+        ...scope, gate: "review", roundId: mode === "older-emission" ? "newer-round" : evidence.roundIdentity.roundId,
+        ...(mode === "standalone-review" ? {} : { preApprovalVerificationId: receipt.id }),
+        units: freshAngles.map(({ angle, dispatchId }) => ({
+          angles: [angle], executionIdentity: dispatchId, workOrder: { requiredReads: [
+            { kind: "pr-body", sha256: evidence.prBodySha256 },
+            ...(["known-findings", "prior-dispositions"].includes(mode) ? [{ kind: mode }] : []),
+          ] },
+        })),
+      }));
+      args.push("--ledger", ledgerPath);
+      if (rejectedEvidence.includes(mode)) {
+        await assert.rejects(() => closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime), /verification round/);
+        return;
+      }
+      const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime);
+      assert.equal(result.fixedActClosed, closeBoth ? 2 : closeSeparate ? 1 : 0, mode);
+      const count = mode === "duplicate" ? 4 : mode === "lost-marker" ? 1 : 2;
+      assert.equal(result.unresolvedGateThreadCount, mode === "resolved" ? 0 : count - result.fixedActClosed, mode);
+      if (mode === "duplicate") assert.deepEqual(receipt.threads.map(({ id }) => id), ["THREAD_D", "THREAD_E"]);
+      if (mode.startsWith("lost-")) {
+        const expected = mode === "lost-marker" ? [markers[1]] : markers;
+        assert.deepEqual(result.unverified.map(({ threadId, fingerprint, angle, reason, recovery }) =>
+          [threadId, fingerprint, angle, reason, Boolean(recovery)]),
+          expected.map(({ fp, angle }) => ["THREAD_D", fp, angle, "thread_changed", true]));
+      }
+      assert.ok(result.unverified.every(({ threadId }) => threadId !== "THREAD_F"), mode);
+      if (expectedReasons[mode]) {
+        const entry = result.unverified.find((item) => item.reason === expectedReasons[mode]);
+        assert.ok(entry?.recovery, mode);
+        assert.equal(entry.threadId, "THREAD_D");
+        assert.ok(entry.angle && entry.fingerprint);
+        if (mode.endsWith("-member")) assert.equal(entry.angle, "pr-checklist");
+      }
+    }));
+  }
+});
+
 test("a prior-ledger code act at an ancestor head that the current ledger does not raise again is replied to and resolved", async () => {
   await fixedActCase({}, closesWith(1));
 });
@@ -2530,6 +2691,19 @@ test("the fixed-act close closes a prior-act question thread like any other act 
   const body = `${buildFindingMarker({ fp, severity: "question", angle: "perf", round: 1 })}\n**question** (\`perf\`): why is the cache stale?`;
   const thread = threadNode({ id: "THREAD_D", isResolved: false, path: "src/cache.mjs", line: 9, commentId: 6004, body, author: AUTHENTICATED_LOGIN });
   await fixedActCase({ threads: [thread] }, closesWith(1));
+});
+
+test("the fixed-act close leaves a merged thread open for a malformed checklist fingerprint", async () => {
+  for (const fp of ["abc123", "0123456789abcde"]) {
+    const body = wfnBody(fingerprintFinding(FIXED_ACT_FINDING), 1, "act", "perf")
+      + `\n<!-- dev-loops:finding ${fp} severity=medium angle=pr-checklist round=1 -->`;
+    await fixedActCase({ threads: [threadNode({ id: "THREAD_D", commentId: 6004, body })] }, {
+      closes: false, assert(result) {
+        closesWith(0).assert(result);
+        assert.deepEqual(result.dispositionFailures ?? [], []);
+      },
+    });
+  }
 });
 
 test("the fixed-act close leaves a merged thread open when one member is raised again", async () => {

@@ -49,11 +49,11 @@ export async function writeSealed(file, text, { expectedLive } = {}) {
   });
 }
 
-export async function readSealed(file) {
+export async function readSealed(file, { requireSeal = false } = {}) {
   const text = await readFile(file, "utf8");
   let seal;
   try { seal = (await readFile(sealPath(file), "utf8")).trim().toLowerCase(); } catch (error) {
-    if (error?.code === "ENOENT") return text;
+    if (error?.code === "ENOENT" && !requireSeal) return text;
     throw error;
   }
   if (seal !== digest(text)) {

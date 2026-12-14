@@ -43,6 +43,7 @@ export const REVIEW_THREADS_QUERY = [
   "              viewerDidAuthor",
   "              pullRequestReview {",
   "                id",
+  "                body",
   "              }",
   "              author {",
   "                login",
