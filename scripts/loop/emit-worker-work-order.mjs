@@ -92,15 +92,19 @@ for (const role of EMITTED_WORKER_ROLES) {
 
 async function resolveSpec(values, repo, checkout) {
   const refining = values.role === "refiner";
-  const bodyAndComments = (found) => {
+  const snapshot = (found) => {
     if (refining && !Array.isArray(found.comments)) throw refuse("invalid_spec", "refinement target returned no comments snapshot");
-    return { spec: Buffer.from(found.body), ...(refining && { comments: Buffer.from(`${JSON.stringify(found.comments, null, 2)}\n`) }) };
+    if (refining && typeof found.title !== "string") throw refuse("invalid_spec", "refinement target returned no title");
+    return {
+      spec: Buffer.from(found.body),
+      ...(refining && { specTitle: found.title, comments: Buffer.from(`${JSON.stringify(found.comments, null, 2)}\n`) }),
+    };
   };
   if (values.issue !== undefined) {
     const issue = parseIssueNumber(values.issue);
-    const { issue: found } = await viewIssue({ repo, issue, fields: refining ? "number,body,comments" : "number,body" });
+    const { issue: found } = await viewIssue({ repo, issue, fields: refining ? "number,title,body,comments" : "number,body" });
     if (found.number !== issue || typeof found.body !== "string") throw refuse("invalid_spec", `issue ${issue} returned no matching body`);
-    return { specSource: "issue", specRef: issue, ...bodyAndComments(found) };
+    return { specSource: "issue", specRef: issue, ...snapshot(found) };
   }
   const execution = values["lightweight-context"];
   if (execution !== undefined) {
@@ -115,11 +119,11 @@ async function resolveSpec(values, repo, checkout) {
   }
   if (values.pr !== undefined) {
     const pr = parsePrNumber(values.pr);
-    const { pr: found } = await viewPr({ repo, pr, fields: `number,body,baseRefName,headRefOid,labels${refining ? ",comments" : ""}` });
+    const { pr: found } = await viewPr({ repo, pr, fields: `number,body,baseRefName,headRefOid,labels${refining ? ",title,comments" : ""}` });
     if (found.number !== pr || typeof found.body !== "string" || (!refining && resolveSpecFromBody(found.body, { prDescription: true }).specSource !== "pr_body")) {
       throw refuse("invalid_spec", `PR ${pr} returned no formal PR-body spec`);
     }
-    return { specSource: "pr_body", specRef: pr, ...bodyAndComments(found), prState: found };
+    return { specSource: "pr_body", specRef: pr, ...snapshot(found), prState: found };
   }
   const plan = await realpath(path.resolve(checkout, values["plan-file"]));
   if (!plan.startsWith(await realpath(checkout) + path.sep) || !(await stat(plan)).isFile()) {
@@ -157,7 +161,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const branch = git("branch", "--show-current");
     if (!branch) throw refuse("invalid_worker_checkout", "the authorized checkout needs a named branch");
     const target = { repo, checkout, branch, headSha: git("rev-parse", "HEAD") };
-    const { specSource, specRef, spec, comments, prState } = await resolveSpec(values, repo, checkout);
+    const { specSource, specRef, specTitle, spec, comments, prState } = await resolveSpec(values, repo, checkout);
     if (prState && prState.headRefOid !== target.headSha) {
       const error = prState.headRefOid
         ? `checkout HEAD ${target.headSha} differs from the current PR head ${prState.headRefOid}`
@@ -167,7 +171,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const paths = values.paths === undefined ? [] : values.paths.split(",");
     const body = spec.toString("utf8");
     const projection = refining
-      ? { findings: (await lintSpec({ body, repoRoot: checkout, issue: specSource === "issue" ? specRef : undefined })).findings }
+      ? { specTitle, findings: (await lintSpec({ body, repoRoot: checkout, issue: specSource === "issue" ? specRef : undefined })).findings }
       : { brief: await buildImplementationBrief({ body, repoRoot: checkout, paths }) };
     const tmpRoot = resolveGateArtifactTmpRoot(checkout);
     // The executing toolchain is the worktree, including when main still has the previous puller.

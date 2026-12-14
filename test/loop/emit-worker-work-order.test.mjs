@@ -20,10 +20,11 @@ const spec = "\n## Objective\n\nPreserve the complete scope.\n\n## In scope\n\nW
 test("refiner pulls the issue snapshot and review criteria before synthesis", async () => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd, { branch: "main" });
+    const title = "Retain planned recovery details";
     const body = spec + "## Size forecast\n\n- forecast: slice=S4 wloc=14 files=src/network.mjs,README.md\n- forecast: slice=S5 wloc=invalid\n";
     const comments = [{ author: { login: "operator" }, body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z" }];
     const gh = await writeGhStub(cwd, [
-      { assertArgs: ["issue", "view", "12", "number,body,comments"], stdout: JSON.stringify({ number: 12, body, comments }) },
+      { assertArgs: ["issue", "view", "12", "number,title,body,comments"], stdout: JSON.stringify({ number: 12, title, body, comments }) },
     ]);
     const options = { cwd, env: gh.env };
     const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "codex", "--issue", "12"], options);
@@ -35,6 +36,7 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     assert.match(pull.stdout, new RegExp(`pull-work-order\\.mjs --role refiner ${executionIdentity}`));
     const order = JSON.parse(pull.stdout.split("\n```json\n").at(-1).slice(0, -5));
     assert.equal(order.operation, "refine");
+    assert.equal(order.specTitle, title);
     const [specRead, commentsRead] = order.requiredReads;
     assert.deepEqual(order.requiredReads.map(({ kind, before }) => [kind, before]), [["spec", "synthesis"], ["comments", "synthesis"]]);
     for (const read of order.requiredReads) {
@@ -67,13 +69,14 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
   });
 });
 
-test("refiner can synthesize a draft PR body and pins the empty comments snapshot", async () => {
+test("refiner preserves the scope of a title-only PR and pins the empty body and comments", async () => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd, { branch: "main" });
-    const body = "Rough draft awaiting acceptance criteria.";
+    const title = "Recover pending uploads after restart";
+    const body = "";
     const gh = await writeGhStub(cwd, [{
-      assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels,comments"],
-      stdout: JSON.stringify({ number: 34, body, comments: [], headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [] }),
+      assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels,title,comments"],
+      stdout: JSON.stringify({ number: 34, title, body, comments: [], headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [] }),
     }]);
     const options = { cwd, env: gh.env };
     const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "pi", "--pr", "34"], options);
@@ -84,6 +87,7 @@ test("refiner can synthesize a draft PR body and pins the empty comments snapsho
     assert.equal(pull.code, 0, pull.stderr || pull.stdout);
     const order = JSON.parse(pull.stdout.split("\n```json\n").at(-1).slice(0, -5));
     assert.equal(order.specSource, "pr_body");
+    assert.equal(order.specTitle, title);
     const [specRead, commentsRead] = order.requiredReads;
     assert.equal(await readFile(specRead.path, "utf8"), body);
     assert.equal(await readFile(commentsRead.path, "utf8"), "[]\n");
