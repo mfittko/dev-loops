@@ -812,6 +812,7 @@ export function decideFixerWriteGuard({ agentType = null, targetPath = null, sym
 
 const GATE_ROUND_CHILD_ROLES = new Set(["review", "judge"]);
 const MAIN_SESSION_REVIEW_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator";
+const MAIN_SESSION_FIXER_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n>` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator, which emits the fixer work order";
 // A gate unit is reachable only through its work-order ref or execution identity, so a dev-loop or main-session `review` or `judge` prompt
 // that names `pull-work-order` and carries either token marks a gate dispatch, whatever the flag order, `=` form,
 // quoting or wrapping. A prose pre-PR brief may quote a token but runs no pull. ponytail: a shape gate; a ref or identity assembled from
@@ -903,6 +904,16 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
         `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the dev-loop coordinator. ` +
         "Dispatch one `gate-coordinator` agent for the gate round; it dispatches the round's review and judge agents and returns the typed round result." +
         dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
+    };
+  }
+  // A fixer without an emitted pointer has no execution identity, so FIXER_NO_GRANT blocks its every write; deny at dispatch time instead.
+  if (!callerAgentType && target === FIXER_AGENT_TYPE && !isDispatchPointer(prompt, "fixer")) {
+    return {
+      decision: "deny",
+      reason: withHookMarker("MAIN_AGENT_FIXER_VIA_COORDINATOR",
+        "MAIN_AGENT_FIXER_VIA_COORDINATOR: the main-agent contract boundary table allows a `fixer` dispatch only from within `dev-loop`. " +
+        "This main-session dispatch carries no emitted fixer dispatch pointer, so the fixer has no execution identity and every write it makes is denied. " +
+        `To address the findings, ${MAIN_SESSION_FIXER_FORM}.` + dispatchDiagnostic(prompt, "fixer", judgeWorkOrderRef)),
     };
   }
   const workerRole = caller === GATE_COORDINATOR_AGENT_TYPE ? null : workerContextRole(targetAgentType);

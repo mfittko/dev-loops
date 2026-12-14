@@ -95,3 +95,23 @@ test("the main session may not dispatch a review short pointer through the Agent
     }
   });
 });
+
+test("#3645: a main-session fixer dispatch needs an emitted fixer pointer", async () => {
+  const fixerPointer = "Run `dev-loops-run scripts/github/pull-work-order.mjs f1790000000000-abcdef12`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.";
+  await withTempDir(async (dir) => {
+    const dispatch = (agentType, subagentType, prompt) => spawnGuard(dir, { agent_type: agentType, cwd: dir, tool_input: { subagent_type: subagentType, prompt } });
+    for (const type of ["fixer", "dev-loops:fixer"]) {
+      const d = dispatch(undefined, type, "Address the five review threads.");
+      assert.equal(d.permissionDecision, "deny", type);
+      assert.match(d.permissionDecisionReason, /^MAIN_AGENT_FIXER_VIA_COORDINATOR/, type);
+      assert.ok(d.permissionDecisionReason.includes("emit-coordinator-work-order.mjs --entry fresh"), type);
+      assert.ok(d.permissionDecisionReason.includes("`dev-loop` coordinator"), type);
+      assert.equal(dispatch(undefined, type, fixerPointer).permissionDecision, "allow", type);
+    }
+    assert.equal(dispatch("dev-loop", "fixer", fixerPointer).permissionDecision, "allow");
+    const prose = dispatch("dev-loop", "fixer", "Address the threads.");
+    assert.equal(prose.permissionDecision, "deny");
+    assert.match(prose.permissionDecisionReason, /^GATE_DISPATCH_NOT_VERBATIM/);
+    assert.equal(dispatch(undefined, "Explore", "look around").permissionDecision, "allow");
+  });
+});
