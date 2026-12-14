@@ -844,6 +844,7 @@ const MERGE_DENY_FORMS = [
   'node "scripts/github/merge-pr.mjs" --pr 5',
   "node 'scripts/github/'merge-pr.mjs --pr 5",
   "bun --check scripts/github/merge-pr.mjs",
+  "rg merge-pr scripts && node scripts/github/merge-pr.mjs --check",
   "node scripts/github/merge-pr.mjs --pr 5 {fd}>&2",
   "cat <<EOF\n$(node scripts/github/merge-pr.mjs --repo a/b --pr 5)\nEOF",
   "bash <<EOF\nnode scripts/github/merge-pr.mjs --pr 5\nEOF",
@@ -856,7 +857,7 @@ const MERGE_DENY_FORMS = [
 ];
 
 test("any subagent role is denied a command that runs the merge script, --check included (issue 2500)", () => {
-  for (const role of ["dev-loop", "dev-loops:dev-loop", "gate-coordinator", "fixer"]) {
+  for (const role of ["dev-loop", "dev-loops:dev-loop", "gate-coordinator", "fixer", "review"]) {
     for (const command of MERGE_DENY_FORMS) {
       const d = decideBashGateDeny({ ...BASE, role, command });
       assert.ok(d, `${role}: ${command}`);

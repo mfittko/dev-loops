@@ -100,8 +100,8 @@ Grouped dispatch (multiple angles in one invocation): when your Unit context nam
 
 ## Tool strategy (harness-agnostic)
 
-The `tools:` frontmatter of the agent declares only harness-universal builtins (`read`, `bash`, `edit`, `write`); a tool Pi does not expose fails the review step.
-- Search: use `bash` (`rg`, `grep`, `find`) on both harnesses.
+The `tools:` frontmatter of the agent declares the neutral `search` tool with `read`, `bash`, `edit` and `write`; each harness maps `search` to its native search tools.
+- Search: use the native search tool on both harnesses. Use `bash` only to read the diff.
 - Execute (run-code) verification: delegated to CI. You do not run code.
 
 ## Review Focus

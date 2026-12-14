@@ -271,6 +271,18 @@ test("the approval guard ends a record-directory hit with the escalate marker an
   }
 });
 
+test("a reviewer Grep for merge-pr, a Glob for merge-pr files and a Read of the merge script are allowed", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "hook-deny-home-"));
+  const run = (tool_name, tool_input) => hook("pre-tool-use-approval-guard.mjs", { tool_name, tool_input, cwd: home, agent_type: "review" }, { DEVLOOPS_TEST_HOME: home });
+  try {
+    assert.equal(run("Grep", { pattern: "merge-pr", path: home }), "");
+    assert.equal(run("Glob", { pattern: "**/merge-pr*", path: home }), "");
+    assert.equal(run("Read", { file_path: path.join(root, "scripts/github/merge-pr.mjs") }), "");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("a newline in the cwd adds no marker-shaped line to the unresolved-worktree deny", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "hook-deny-"));
   try {
