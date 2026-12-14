@@ -2486,11 +2486,15 @@ test("draft verification plans both member angles and closes only after fresh co
     carried: "angle_not_reviewed", "unreadable-newer-log": "prior_act_unverified",
     "truncated-newer-log": "prior_act_unverified", "invalid-newer-log": "prior_act_unverified",
     "malformed-member": "prior_act_unverified", "edited-after-reply": "thread_changed",
+    "short-member": "prior_act_unverified", "truncated-member": "prior_act_unverified", "edited-before-reply": "thread_changed",
   };
   const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions"];
-  for (const mode of ["plan", "close", "resolved", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
-    const plannedRoot = mode === "malformed-member" ? threadNode({
-      id: "THREAD_D", commentId: 6004, body: root.comments.nodes[0].body.replace("angle=pr-checklist round=1", "angle=pr-checklist round=broken"),
+  for (const mode of ["plan", "close", "resolved", "resolved-before-reply", "existing-reply", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
+    const original = root.comments.nodes[0].body;
+    const plannedRoot = mode.endsWith("-member") ? threadNode({
+      id: "THREAD_D", commentId: 6004, body: mode === "malformed-member"
+        ? original.replace("angle=pr-checklist round=1", "angle=pr-checklist round=broken")
+        : original.replace(/\w{16}(?= severity=\S+ angle=pr-checklist)/, mode === "short-member" ? "abc123" : "0123456789abcde"),
     }) : root;
     const listing = [plannedRoot, separate].map((node) => ({ ...node, isResolved: mode === "resolved" }));
     listing.push(unrelated);
@@ -2504,12 +2508,21 @@ test("draft verification plans both member angles and closes only after fresh co
       prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle: freshAngles, distinctReviewers: freshAngles.length },
       findings: mode === "recurrence" ? [checklist] : [],
     });
-    const closeSeparate = ["close", "missing-angle", "recurrence", "carried", "malformed-member", "edited-after-reply"].includes(mode);
+    const closeBoth = ["close", "resolved-before-reply", "existing-reply"].includes(mode);
+    const closeSeparate = closeBoth || mode.endsWith("-member") || ["missing-angle", "recurrence", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
+    const edited = threadsEntry([threadNode({ id: "THREAD_D", commentId: 6004, body: original + "\nchanged" }), separate, unrelated]);
+    const reply = `<!-- dev-loops:verified-pre-approval ${headSha} ${evidence.prBodySha256} ${markers[0].fp} -->\n`
+      + `Verified at draft head ${headSha}. The scoped review did not raise these findings again:\n`
+      + markers.map(({ fp, angle }) => `- ${fp} (${angle}), judged act in pre-approval at ${olderHead}.`).join("\n");
     await withLedgerFile(evidence, (ledgerPath) => withGhStub([
       stateEntry(), userEntry(), threadsEntry([plannedRoot, separate, unrelated]), threadsEntry([plannedRoot, separate, unrelated]),
       ...(mode === "plan" ? [] : [stateEntry(), userEntry(), threadsEntry(listing), threadsEntry(listing)]),
+      ...(mode === "edited-before-reply" ? [stateEntry(), edited] : []),
+      ...(mode === "resolved-before-reply" ? [stateEntry(), threadsEntry([{ ...root, isResolved: true }, separate, unrelated])] : []),
+      ...(mode === "existing-reply" ? [stateEntry(), threadsEntry([threadNode({ id: "THREAD_D", commentId: 6004, body: original,
+        replies: [{ body: reply, author: AUTHENTICATED_LOGIN, commentId: 6007 }] }), separate, unrelated]), resolveThreadEntry("THREAD_D")] : []),
       ...(["close", "edited-after-reply"].includes(mode) ? [
-        stateEntry(),
+        stateEntry(), threadsEntry(listing),
         { ...postReplyEntry(6004), assertStdinIncludes: [headSha, olderHead, "pr-checklist", markers[1].fp] },
         stateEntry(),
         ...(mode === "close" ? [threadsEntry(listing), resolveThreadEntry("THREAD_D")] : [threadsEntry([
@@ -2517,7 +2530,7 @@ test("draft verification plans both member angles and closes only after fresh co
           separate, unrelated,
         ])]),
       ] : []),
-      ...(closeSeparate ? [stateEntry(), postReplyEntry(6005), stateEntry(), threadsEntry(listing), resolveThreadEntry("THREAD_E")] : []),
+      ...(closeSeparate ? [stateEntry(), threadsEntry(listing), postReplyEntry(6005), stateEntry(), threadsEntry(listing), resolveThreadEntry("THREAD_E")] : []),
       ...(mode === "head-moved" ? [stateEntry("c".repeat(40)), stateEntry("c".repeat(40))] : []),
     ], async ({ env, ghCommand, runChild, repoRoot }) => {
       const tmpRoot = path.join(repoRoot, "tmp");
@@ -2559,7 +2572,7 @@ test("draft verification plans both member angles and closes only after fresh co
         return;
       }
       const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime);
-      assert.equal(result.fixedActClosed, mode === "close" ? 2 : closeSeparate ? 1 : 0, mode);
+      assert.equal(result.fixedActClosed, closeBoth ? 2 : closeSeparate ? 1 : 0, mode);
       assert.equal(result.unresolvedGateThreadCount, mode === "resolved" ? 0 : 2 - result.fixedActClosed, mode);
       assert.ok(result.unverified.every(({ threadId }) => threadId !== "THREAD_F"), mode);
       if (expectedReasons[mode]) {
@@ -2567,7 +2580,7 @@ test("draft verification plans both member angles and closes only after fresh co
         assert.ok(entry?.recovery, mode);
         assert.equal(entry.threadId, "THREAD_D");
         assert.ok(entry.angle && entry.fingerprint);
-        if (mode === "malformed-member") assert.equal(entry.angle, "pr-checklist");
+        if (mode.endsWith("-member")) assert.equal(entry.angle, "pr-checklist");
       }
     }));
   }
@@ -2637,6 +2650,19 @@ test("the fixed-act close closes a prior-act question thread like any other act 
   const body = `${buildFindingMarker({ fp, severity: "question", angle: "perf", round: 1 })}\n**question** (\`perf\`): why is the cache stale?`;
   const thread = threadNode({ id: "THREAD_D", isResolved: false, path: "src/cache.mjs", line: 9, commentId: 6004, body, author: AUTHENTICATED_LOGIN });
   await fixedActCase({ threads: [thread] }, closesWith(1));
+});
+
+test("the fixed-act close leaves a merged thread open for a malformed checklist fingerprint", async () => {
+  for (const fp of ["abc123", "0123456789abcde"]) {
+    const body = wfnBody(fingerprintFinding(FIXED_ACT_FINDING), 1, "act", "perf")
+      + `\n<!-- dev-loops:finding ${fp} severity=medium angle=pr-checklist round=1 -->`;
+    await fixedActCase({ threads: [threadNode({ id: "THREAD_D", commentId: 6004, body })] }, {
+      closes: false, assert(result) {
+        closesWith(0).assert(result);
+        assert.deepEqual(result.dispositionFailures ?? [], []);
+      },
+    });
+  }
 });
 
 test("the fixed-act close leaves a merged thread open when one member is raised again", async () => {

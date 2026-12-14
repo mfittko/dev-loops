@@ -818,16 +818,21 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
     try {
       await assertCurrentEvidence();
       const { comment: originalRoot } = assertReplyTargetFromSnapshot(snapshot, target);
-      if (!snapshot.comments.some((comment) => comment.threadId === target.threadId
+      const readTarget = async () => {
+        const { thread, comment, parsed } = await validateReplyTarget(target, runtime);
+        if (comment.author.login !== login || comment.body !== originalRoot.body) {
+          throw Object.assign(new Error(VERIFICATION_RECOVERY.thread_changed), { code: "thread_changed" });
+        }
+        return thread.isResolved ? null : parsed;
+      };
+      const live = await readTarget();
+      if (!live) return;
+      if (!live.comments.some((comment) => comment.threadId === target.threadId
           && comment.author.login === login && comment.body === target.body)) {
-        await replyAndMaybeResolve({ ...target, resolve: false }, runtime);
+        await replyAndMaybeResolve({ ...target, validatedSnapshot: live, resolve: false }, runtime);
         await assertCurrentEvidence();
+        if (!(await readTarget())) return;
       }
-      const { thread: liveThread, comment: liveRoot } = await validateReplyTarget(target, runtime);
-      if (liveRoot.author.login !== login || liveRoot.body !== originalRoot.body) {
-        throw Object.assign(new Error(VERIFICATION_RECOVERY.thread_changed), { code: "thread_changed" });
-      }
-      if (liveThread.isResolved) return;
       if (!(await resolveThread(target.threadId, runtime))?.isResolved) {
         throw new Error(`Review thread did not resolve successfully: ${target.threadId}`);
       }

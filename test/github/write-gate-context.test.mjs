@@ -7644,19 +7644,25 @@ test("renderBriefingVolatile: the known-findings line holds the count and the re
 });
 
 test("verification context binds the current plan and excludes suppression reads", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-pre-approval-verification-"));
+  const { repoRoot, baseSha, headSha: intermediate } = await makeBaseDiffRepo();
+  const priorExitCode = process.exitCode;
   try {
-    const target = { repo: "owner/repo", pr: 67, gate: "review", headSha: "a".repeat(40) };
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    await writeFile(path.join(repoRoot, "feature.md"), "feature\n");
+    git(repoRoot, ["add", "feature.md"]);
+    git(repoRoot, ["commit", "-qm", "feature"]);
+    const target = { repo: "owner/repo", pr: 67, gate: "review", headSha: git(repoRoot, ["rev-parse", "HEAD"]).trim() };
     const oldLogPath = path.resolve(repoRoot, buildLogPath({ ...target, headSha: "b".repeat(40), tmpRoot: "tmp" }));
     await mkdir(path.dirname(oldLogPath), { recursive: true });
     await writeSealed(oldLogPath, JSON.stringify({
       ...target, headSha: "b".repeat(40), verdict: "findings_present", roundIdentity: { completed: true },
       findings: [{ angle: "correctness", summary: "previous standalone finding", severity: "medium", judgeDisposition: "reject" }],
     }));
-    const options = parseWriteGateContextCliArgs([
+    const argv = [
       "--repo", target.repo, "--pr", String(target.pr), "--gate", target.gate, "--head-sha", target.headSha,
       "--angles", '["correctness"]', "--pr-body", "Review body", "--verify-pre-approval",
-    ]);
+    ];
+    const options = parseWriteGateContextCliArgs(argv);
     const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(target));
     await mkdir(path.dirname(receiptPath), { recursive: true });
     await writeSealed(receiptPath, JSON.stringify({ ...target, id: "verification-id", angles: options.angles, prBodySha256: prBodySha256(options.prBody) }));
@@ -7664,10 +7670,17 @@ test("verification context binds the current plan and excludes suppression reads
     assert.ok(normal.artifact.requiredReads.some(({ kind }) => kind === "prior-dispositions"));
     await assert.rejects(() => writeGateContext({ ...options, knownFindingsPath: "capture.json" }, { repoRoot }), /without known findings/);
     await assert.rejects(() => writeGateContext({ ...options, angles: ["pr-checklist"] }, { repoRoot }), /exact angles/);
-    const scoped = await writeGateContext(options, { repoRoot });
-    assert.equal(scoped.artifact.preApprovalVerificationId, "verification-id");
-    assert.ok(scoped.artifact.requiredReads.every(({ kind }) => !["known-findings", "prior-dispositions"].includes(kind)));
+    await assert.rejects(() => writeGateContext(options, { repoRoot }), /full PR diff/);
+    for (const extra of [[], ["--base", intermediate], ["--base", "HEAD~1"], ["--base", "main"]]) {
+      await main([...argv, ...extra], { repoRoot, run: stubGhRun });
+      assert.equal(process.exitCode, extra[1] === "main" ? 0 : 1, extra.join(" "));
+    }
+    const scoped = await readGateContext(target, { repoRoot });
+    assert.deepEqual(scoped.scope.changedFiles, ["feature.md", "src/changed.mjs"]);
+    assert.equal(scoped.preApprovalVerificationId, "verification-id");
+    assert.ok(scoped.requiredReads.every(({ kind }) => !["known-findings", "prior-dispositions"].includes(kind)));
   } finally {
+    process.exitCode = priorExitCode;
     await rm(repoRoot, { recursive: true, force: true });
   }
 });

@@ -233,10 +233,10 @@ export function fixedActThreadMembers(body, marker) {
     if (!members.has(key)) members.set(key, { fp, angle, severity: normalizeSeverity(severity) });
   }
   const malformed = [];
-  for (const match of body.matchAll(FINDING_MARKER_FP_ONLY_RE)) {
+  for (const match of body.matchAll(/^<!--\s*dev-loops:finding\b(?:[ \t]+([0-9a-f]{1,16})\b)?/gm)) {
     if (validOffsets.has(match.index)) continue;
     const angle = /^\s+severity=[a-z0-9._-]+\s+angle=([a-z0-9._-]+)\b/.exec(body.slice(match.index + match[0].length))?.[1] ?? null;
-    malformed.push({ fp: match[1], angle, malformed: true });
+    malformed.push({ fp: match[1] ?? null, angle, malformed: true });
   }
   return [...members.values(), ...malformed];
 }
