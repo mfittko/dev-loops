@@ -2296,6 +2296,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(template, /\{ "headSha": "<full pushed SHA>" \}/);
     assert.match(template, /file-write and file-edit tools/);
     assert.match(template, /Without an `act-list` read, when you find no defect[^\n]*rerun-failed-ci\.mjs[^\n]*--job <name>[^\n]*--reason <text>/);
+    assert.ok(template.includes('If `build (24)` and `verify` fail, pass only `--job "build (24)"`.'));
     assert.match(template, /If there is no change because the scoped act list is empty or every item was declined[^\n]*`ci_failed`[^\n]*Write no success artifact/);
     assert.match(template, /Report `ci_failed`, `ci_pending` or `ci_unknown` in your final hand-back with no success artifact/);
     assert.match(template, /Omit coauthor trailers/);
