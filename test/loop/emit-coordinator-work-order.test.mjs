@@ -120,6 +120,22 @@ test("the dispatch prompt holds the root-form pull line with the checkout that h
   }
 });
 
+test("C19 the documented resume form emits an order with no allowedFiles for claude, pi and codex", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "emit-coordinator-harness-"));
+  try {
+    const input = path.join(dir, "resolver.json");
+    await writeFile(input, JSON.stringify(resolverOutput));
+    initGitFixture(dir, { branch: "main" });
+    for (const harness of ["claude", "pi", "codex"]) {
+      const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", harness, "--entry", "queue", "--tmp-root", path.join(dir, "tmp")], { cwd: dir });
+      assert.equal(result.code, 0, `${harness}: ${result.stderr}`);
+      assert.equal("allowedFiles" in JSON.parse(await readFile(JSON.parse(result.stdout).planPath, "utf8")).workOrder, false, harness);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a pinned handoff read that changed after emission refuses the context pull and prints no context (A4, A5)", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "emit-coordinator-pinned-"));
   try {

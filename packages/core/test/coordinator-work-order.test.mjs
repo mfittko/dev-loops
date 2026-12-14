@@ -113,7 +113,7 @@ test("C19 a lightweight unit without an issue still builds", () => {
 });
 
 test("C19 a non-lightweight PR target without an issue is refused with a recovery", () => {
-  assert.throws(() => buildCoordinatorWorkOrder({ envelope: prEnvelope() }), (e) => e instanceof CoordinatorWorkOrderRefusal && /re-resolve startup/.test(e.recovery));
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope: prEnvelope() }), (e) => e instanceof CoordinatorWorkOrderRefusal && /link a closing issue or a `Refs #N` line.*`loop startup` again/.test(e.recovery));
 });
 
 test("C19 the order names no file allowlist and refuses an allowedFiles input", () => {
