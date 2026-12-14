@@ -6,6 +6,8 @@ Accepted — 2026-12-08 (https://github.com/mfittko/dev-loops/pull/3888)
 
 Amended by [3909](./3909-same-round-unit-recovery.md): D-C recovery of a receipt-less, blocked or result-less unit runs in the same round.
 
+Amended by [issue 3895](https://github.com/mfittko/dev-loops/issues/3895): the D-B registry text lives in `PI_POLICY_HOOK_COMPLIANT_FORMS` in `extension/readonly-role-gate.ts`. `POLICY_HOOK_COMPLIANT_FORMS` keeps the 29 entries that Claude Code hooks read, and the Pi-only `REVIEW_READ_BOUNDARY` entry moves to the Pi map. `withHookMarker(denyId, reason, form, harnessForms)` looks up the core forms, then `harnessForms`, then `TERMINAL_STOP_REASONS`. Every registry that a Claude Code hook reads stays in its mirrored hook source. The ADR 3909 amendment amends only D-C and stays in force.
+
 ## Context
 
 A denied command can stop a reviewer before it records a result and strand a review round. [Issue 3884](https://github.com/mfittko/dev-loops/issues/3884) tracks the problem. [PR 3888](https://github.com/mfittko/dev-loops/pull/3888) has a saved round with two verified dispatch units and one missing unit.
