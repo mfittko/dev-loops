@@ -188,7 +188,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "COORDINATOR-VERIFY-BOUNDARY": "delegate the check to a quality worker; a gate coordinator runs `gate resolve-validation` or returns a typed observation",
   "OPS-EDITOR-TOOL-WRITES": "write the file with the Edit or Write tool",
   "COORDINATOR_DELEGATION_BOUNDARY": "delegate the edit to a developer worker; a gate coordinator writes only round artifacts under `tmp/` and returns a typed observation",
-  "GATE_COORDINATOR_REQUIRED": "dispatch one `gate-coordinator` agent for the round",
+  "GATE_COORDINATOR_REQUIRED": "run `scripts/loop/emit-gate-coordinator-work-order.mjs` for the round and dispatch its printed `dispatchPayload` to the `gate-coordinator` agent unchanged",
   "JUDGE_READ_BOUNDARY": "read with `Read` or a listed read-only search form",
   "FIXER_PULL_LINE": "run the dispatched pull line again, alone",
   "JUDGE_WRITE_BOUNDARY": "write only a verdict file at the pulled outputRef",
