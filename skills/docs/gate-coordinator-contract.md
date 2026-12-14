@@ -13,7 +13,7 @@ Phase 1.2 carry-forward, the Phase 2 wave dispatch of `review` agents, the
 Phase 3 fan-in, the Phase 3.5 judge, `judge-pass`, and the durable ledger write. A light-mode
 `inline_single_agent` round also runs inside the gate coordinator. Inside a round, "conductor" in
 this contract means the gate coordinator. The dev-loop coordinator dispatches the gate
-coordinator with the round's arguments (repo, PR, gate, head SHA and the operator focus file path, no prior heads),
+coordinator with the pointer that `scripts/loop/emit-gate-coordinator-work-order.mjs` emits for the round's arguments (repo, PR, gate, head SHA and the operator focus file path, no prior heads), and the pull line of that pointer is the gate coordinator's only brief: its execution context, then its role template, the context's first required read,
 and awaits it with a blocking join (`END-TURN-AND-AWAIT-WAKE` in
 [Anti-patterns](./anti-patterns.md)). The gate coordinator derives the prior heads with `gate prior-heads`
 (the distinct heads of the closed-round ledgers, oldest first) and reads the prior rounds' ledgers,

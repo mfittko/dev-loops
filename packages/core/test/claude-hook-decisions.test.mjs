@@ -2060,9 +2060,7 @@ test("decideAgentDispatch allows main-session prose review and judge dispatches 
       }
     }
   }
-  for (const target of ["gate-coordinator", "Explore"]) {
-    assert.equal(dispatch(null, target, REVIEW_POINTER).decision, "allow", target);
-  }
+  assert.equal(dispatch(null, "Explore", REVIEW_POINTER).decision, "allow");
 });
 
 test("decideAgentDispatch keeps the dev-loop coordinator deny reason and marker", () => {
@@ -2129,7 +2127,7 @@ test("decideAgentDispatch denies every other target from the gate coordinator", 
 });
 
 test("decideAgentDispatch does not block other dispatches", () => {
-  for (const target of ["general-purpose", "gate-coordinator"]) {
+  for (const target of ["general-purpose"]) {
     assert.equal(dispatch("dev-loop", target).decision, "allow", target);
   }
   for (const target of ["review", "judge"]) {
@@ -2140,9 +2138,9 @@ test("decideAgentDispatch does not block other dispatches", () => {
 });
 
 // One pointer-dispatch rule for every role (ADR 2482, A9): the dispatcher of each role allows its own pointer, plain or `--repo-root`, and denies the rest.
-const POINTER_ID = { review: "r1790000000000-abcdef12-u3", judge: IDENTITIES.judge, fixer: IDENTITIES.fixer, refiner: "s1790000000000-abcdef12", "dev-loop": "c1790000000000-abcdef12" };
-const POINTER_DISPATCHERS = { review: "gate-coordinator", judge: "gate-coordinator", fixer: "dev-loop", refiner: null, "dev-loop": null };
-const PREFIX_OF = { review: "r", judge: "j", fixer: "f", refiner: "s", "dev-loop": "c" };
+const POINTER_ID = { review: "r1790000000000-abcdef12-u3", judge: IDENTITIES.judge, fixer: IDENTITIES.fixer, refiner: "s1790000000000-abcdef12", "dev-loop": "c1790000000000-abcdef12", "gate-coordinator": "g1790000000000-abcdef12" };
+const POINTER_DISPATCHERS = { review: "gate-coordinator", judge: "gate-coordinator", fixer: "dev-loop", refiner: null, "dev-loop": null, "gate-coordinator": "dev-loop" };
+const PREFIX_OF = { review: "r", judge: "j", fixer: "f", refiner: "s", "dev-loop": "c", "gate-coordinator": "g" };
 const pointerOf = (target, root = "") => `Run \`dev-loops-run ${root}scripts/github/pull-work-order.mjs ${POINTER_ID[target]}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
 
 for (const target of Object.keys(POINTER_ID)) {
@@ -2171,6 +2169,15 @@ test("refiner dispatch requires the emitted pointer from both the main session a
     }
   }
   assert.equal(dispatch(null, "another-plugin:refiner").decision, "allow");
+});
+
+test("a prose gate-coordinator dispatch is denied and names its emitter, from the dev-loop coordinator and the plugin namespace alike", () => {
+  for (const target of ["gate-coordinator", "dev-loops:gate-coordinator"]) {
+    const { decision, reason } = dispatch("dev-loop", target, "Run the draft_gate round for PR 7.");
+    assert.equal(decision, "deny", target);
+    assert.match(reason, /emit-gate-coordinator-work-order\.mjs --harness claude --repo <owner\/name> --pr <n> --gate/);
+    assert.equal(dispatch("dev-loop", target, pointerOf("gate-coordinator")).decision, "allow", target);
+  }
 });
 
 test("decideAgentDispatch denies a main-session fresh dev-loop dispatch that is not the pointer and names the emitter command", () => {

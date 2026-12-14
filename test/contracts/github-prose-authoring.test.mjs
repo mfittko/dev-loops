@@ -34,7 +34,7 @@ test("delegated authors in Pi and Claude can open the contract in their own inst
     const raw = read("agents/" + name + ".agent.md");
     const pi = renderPiAgent(raw);
     const file = ".claude/agents/" + name + ".md";
-    if (["developer", "quality", "docs", "refiner"].includes(name)) {
+    if (["developer", "quality", "docs", "refiner", "gate-coordinator"].includes(name)) {
       for (const instructions of [pi, read(file)]) {
         assert.match(instructions, /context pull/);
         assert.match(instructions, /bound (?:role-|quality |docs )template/);

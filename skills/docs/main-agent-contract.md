@@ -106,10 +106,10 @@ For issue, PR-body and local-plan synthesis, including artifact-only refiners, r
 
 ## Generic Codex dispatch
 
-Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
+Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer, gate-coordinator and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
 Preserve the mandatory initial startup/envelope and exact pull-first protocols.
 
-For dispatches without a work-order emitter (gate-coordinator and
+For dispatches without a work-order emitter (the
 pre-push-reviewer), run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness codex`
 from the target repository. Only exit 0 permits dispatch; exit 1 (config refusal)
 and exit 2 (argument or runtime error) stop it. Pass the returned `nativeOverrides`

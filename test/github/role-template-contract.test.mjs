@@ -79,6 +79,17 @@ const emitters = {
     const out = JSON.parse(emitted.stdout);
     return { ...out, workOrder: JSON.parse(readFileSync(out.planPath, "utf8")).workOrder };
   },
+  async "gate-coordinator"(root, variant = 0) {
+    initGitFixture(root, { branch: "issue-1" });
+    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs"), [
+      "--repo", "o/r", "--pr", String(7 + variant), "--gate", "draft_gate", "--head-sha", String(variant + 5).repeat(40).slice(0, 40), "--harness", "claude",
+    ], root);
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const out = JSON.parse(emitted.stdout);
+    const context = run(PULL, [out.executionIdentity], root);
+    assert.equal(context.status, 0, context.stderr || context.stdout);
+    return { ...out, workOrder: JSON.parse(context.stdout.split("\n```json\n").at(-1).slice(0, -5)) };
+  },
 };
 for (const role of EMITTED_WORKER_ROLES) {
   emitters[role] = async (root, variant = 0) => {
@@ -124,6 +135,7 @@ const CONTEXT_KEYS = {
   coordinator: [...COMMON_CONTEXT_KEYS,
     "entry", "startup", "handoff", // the findings or mode key: the entry, its flags and the handoff envelope
     "allowedFiles", "ruleReferences"], // run values: the unit's file glob and the rule references of the entry
+  "gate-coordinator": [...COMMON_CONTEXT_KEYS, "gate", "round"], // identifiers: the gate of the round; run values: its literal directories and agent types
 };
 for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", role === "refiner" ? "findings" : "brief", "angleSelection"];
 
@@ -265,7 +277,7 @@ test("the same inputs rebuild the same pin and the same stored file; a keyed pin
     assert.deepEqual(await readdir(path.join(root, "tmp", "role-templates")), [path.basename(first.path)]);
     const keyed = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:completion-only"], rooted: false });
     assert.deepEqual({ path: keyed.path, digest: keyed.digest }, { path: first.path, digest: first.digest });
-    await assert.rejects(pinRoleTemplate({ role: "gate-coordinator", tmpRoot: path.join(root, "tmp") }), { refusal: "role_template_missing" });
+    await assert.rejects(pinRoleTemplate({ role: "unregistered", tmpRoot: path.join(root, "tmp") }), { refusal: "role_template_missing" });
   });
 });
 
@@ -372,7 +384,8 @@ test("a template holds no run value; a changed source or rule text changes its d
 const KEYED_SELECTIONS = { review: ["mode:full-pr"], judge: ["harness:codex"], fixer: ["mode:gate-fix"], coordinator: ["entry:fresh", "harness:pi"] };
 const beforeRules = (text) => text.split("\n## Rules\n")[0];
 test("the keyed-section selection of each role template prints bytes identical to its committed fixture (A2)", () => {
-  assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).filter((role) => !EMITTED_WORKER_ROLES.includes(role)).sort());
+  // The gate-coordinator template has no keyed section and no inlined rule: it is its source file under the worker rules, so a fixture would copy the source.
+  assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).filter((role) => !EMITTED_WORKER_ROLES.includes(role) && role !== "gate-coordinator").sort());
   const dir = path.join(REPO_ROOT, "test/fixtures/role-templates");
   for (const [role, keys] of Object.entries(KEYED_SELECTIONS)) {
     const built = roleTemplateBuilder(role)().text;
@@ -424,7 +437,7 @@ test("the installed package ships the role template sources, and no emitter outs
   const manifest = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   assert.ok(manifest.files.includes("agents/"));
   for (const role of Object.keys(emitters)) assert.ok(existsSync(path.join(REPO_ROOT, "agents/templates", `${role}.md`)), role);
-  for (const file of ["scripts/github/emit-fanout-dispatch.mjs", "scripts/loop/emit-judge-work-order.mjs", "scripts/loop/emit-fixer-work-order.mjs", "scripts/loop/emit-coordinator-work-order.mjs"]) {
+  for (const file of ["scripts/github/emit-fanout-dispatch.mjs", "scripts/loop/emit-judge-work-order.mjs", "scripts/loop/emit-fixer-work-order.mjs", "scripts/loop/emit-coordinator-work-order.mjs", "scripts/loop/emit-gate-coordinator-work-order.mjs"]) {
     const source = readFileSync(path.join(REPO_ROOT, file), "utf8");
     assert.doesNotMatch(source, /DISPATCH_ADAPTERS|buildDispatchPointer\(|\bpullReceiptPath\b|\btemplateReceiptPath\b|subagent_type:|AgentType\(/, file);
     // No procedure string: the worker rule block and each moved procedure sentence render once, in the template (A1).
@@ -667,7 +680,7 @@ test("a fresh start that mixes identities, or misuses --lightweight-text, refuse
     }
     assert.throws(() => assertContextReads("judge", { requiredReads: [{ path: "x.md", before: "nope" }] }, REPO_ROOT), (err) => typeof err.recovery === "string", "invalid_context_reads carries a recovery");
     assert.throws(() => buildDispatchPayload({ role: "coordinator", harness: "codex", prompt: "p", executionIdentity: "bad" }), (err) => err.refusal === "invalid_execution_identity" && typeof err.recovery === "string");
-    await assert.rejects(pinRoleTemplate({ role: "gate-coordinator", tmpRoot: path.join(root, "tmp") }), (err) => err.refusal === "role_template_missing" && typeof err.recovery === "string");
+    await assert.rejects(pinRoleTemplate({ role: "unregistered", tmpRoot: path.join(root, "tmp") }), (err) => err.refusal === "role_template_missing" && typeof err.recovery === "string");
     assert.equal(existsSync(path.join(root, "tmp", "coordinator-work-orders")), false, "a refusal writes no unit");
     const queue = refusalOf(run(EMIT_COORDINATOR, ["--input", "x.json", "--spike", "a.md"], root));
     assert.equal(typeof queue.recovery, "string", "a fresh-only start value on a resumed entry refuses with a recovery");
