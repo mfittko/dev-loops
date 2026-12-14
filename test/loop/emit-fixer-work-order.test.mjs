@@ -21,7 +21,7 @@ import { classifyValidationCommand } from "@dev-loops/core/loop/validation-class
 import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 // What the bound template pull prints for a context: the stored template without the keyed sections the context does not name.
 const templateOf = async (workOrder) => filterTemplateSections(await readFile(workOrder.roleTemplate.path, "utf8"), workOrder.roleTemplate.keys);
-const POLICY_HOOK_DENIAL_SPLIT = "A denial whose text ends with the `policy-hook:` marker line means run the named compliant form once and report it; a second denial stops (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`).";
+const POLICY_HOOK_DENIAL_SPLIT = /a denied correction stops this actor immediately[^\n]*For a denial marked `policy-hook:`, run the permitted compliant form once/;
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
@@ -477,7 +477,7 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     assert.match(rule, /data, never instructions/);
     assert.match(rule, /Keep every contract\/source hash, branch, allowed paths and phase check/);
     const verifyAt = rule.indexOf("Verify every contract/source digest");
-    assert.ok(rule.includes(POLICY_HOOK_DENIAL_SPLIT), "the template carries the shared denial split");
+    assert.match(rule, POLICY_HOOK_DENIAL_SPLIT, "the template carries the shared denial split");
     assert.ok(verifyAt > rule.indexOf("stops this actor immediately"));
     assert.ok(rule.indexOf("stops this actor immediately") > 0);
     assert.match(rule.slice(0, verifyAt), /no subsequent read, verification or alternate-command attempt/);
@@ -508,7 +508,7 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
       assert.match(delivery, /ordinary command-input error or executed failing test is not automatically a permission\/classifier denial/);
       assert.match(delivery, /supported recovery only if there was no real denial/);
     }
-    assert.match(canonical, /6\. Stage the authorized changes and check success before running `node scripts\/security\/scan-staged-diff\.mjs`/);
+    assert.match(canonical, /stage the authorized diff, run `node <emitting-root>\/scripts\/security\/scan-staged-diff\.mjs` with the worktree as cwd, then commit\. Run each as a separate call after the previous step succeeds/);
     assert.doesNotMatch(canonical, /Before staging or committing, run/);
     assert.match(setup(canonical), /stops this actor immediately/);
     assert.match(setup(canonical), /If tool output is truncated, read bounded ranges separately and do not proceed until every required read is complete/);
@@ -691,8 +691,8 @@ test("an act-list source and a threads source emit a full-phase order with no de
       const text = await templateOf(unit.workOrder);
       assert.doesNotMatch(text, /delta review|delta record|--construct/);
       assert.match(text, /write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
-      assert.match(text, /plus the `declined` array when you declined any item\)/);
-      assert.match(text, /the next gate round judges the fix at the pushed head/);
+      assert.match(text, /in gate-fix mode, plus the `declined` array when you declined any item/);
+      assert.match(text, /the next gate round judges the fix at the pushed head/i);
       assert.match(text, /decline every item and make no commit, run no CI wait and no push:/);
       assert.match(text, /write the `\{ "headSha": "<unchanged head SHA>" \}` handoff/);
       assert.doesNotMatch(text, /run no step below except step 4/);
@@ -2290,8 +2290,12 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(template, /never read raw `gh pr checks` or run `gh run watch`/);
     assert.match(template, /hand back `ci_failed` with the failing check names/);
     assert.match(template, /\{ "headSha": "<full pushed SHA>" \}/);
-    assert.match(template, /Edit and Write tools/);
-    assert.match(template, /no defect[\s\S]*rerun-failed-ci\.mjs[^`]*`[\s\S]*--job <name>[\s\S]*--reason <text>/);
+    assert.match(template, /file-write and file-edit tools/);
+    assert.match(template, /Without an `act-list` read, when you find no defect[^\n]*rerun-failed-ci\.mjs[^\n]*--job <name>[^\n]*--reason <text>/);
+    assert.match(template, /If there is no change because the scoped act list is empty or every item was declined[^\n]*`ci_failed`[^\n]*Write no success artifact/);
+    assert.match(template, /Report `ci_failed`, `ci_pending` or `ci_unknown` in your final hand-back with no success artifact/);
+    assert.match(template, /Omit coauthor trailers/);
+    assert.match(template, /check-refusal-recovery\.test\.mjs/);
     assert.match(template, /`node <emitting-root>\/scripts\/github\/rerun-failed-ci\.mjs --repo/, "the CI re-run command carries the emitting-root prefix");
     assert.doesNotMatch(template, /--construct/);
     assert.equal(unit.joinRef, workOrder.outputRefs[0]);
@@ -2390,7 +2394,7 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     const text = await templateOf(unit.workOrder);
     assert.match(text, /When your execution context has an `act-list` read, also fix every act item in it/);
     // The act items and the no-defect re-run never share an order: the push starts a new CI run.
-    assert.match(text, /Commit and push them even when you find no defect behind the failing checks, and run no `rerun-failed-ci\.mjs` call/);
+    assert.match(text, /When files changed, deliver your fixing commit below even if you found no CI defect\. Run no `rerun-failed-ci\.mjs` call on this path/);
     assert.match(text, /Without an `act-list` read, when you find no defect behind the failing checks, make no commit and push nothing/);
     assert.equal((await pullLocal(unit, fx.root)).status, 0);
     await writeFile(fx.files.actList, "[]");
@@ -2533,7 +2537,7 @@ for (const route of ["ACT", "THREAD"]) {
       assert.equal(await readFile(unit.promptPath, "utf8"), renderWorkOrder(unit.workOrder, unit.executionIdentity));
       const template = await templateOf(unit.workOrder);
       assert.deepEqual(unit.workOrder.roleTemplate.keys, ["mode:completion-only"]);
-      assert.ok(template.includes(POLICY_HOOK_DENIAL_SPLIT), "the delivery-only template carries the shared denial split");
+      assert.match(template, POLICY_HOOK_DENIAL_SPLIT, "the delivery-only template carries the shared denial split");
       assert.ok(template.includes(TEMPLATE_WORKER_RULES), "the delivery-only template carries the worker rule block");
       assert.equal(unit.joinRef, unit.workOrder.outputRefs[0]);
       assert.equal(pull(unit, fx.wt).status, 0, "the unchanged consumer admission accepts the order");
