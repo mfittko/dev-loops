@@ -2468,7 +2468,7 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
 const closesWith = (closed) => ({ closes: closed === 1, assert: (result) => { assert.equal(result.fixedActClosed, closed); assert.equal(result.unresolvedGateThreadCount, 1 - closed); } });
 
 test("draft verification plans both member angles and closes only after fresh coverage", async () => {
-  const checklist = { ...FIXED_ACT_FINDING, angle: "pr-checklist" };
+  const checklist = { ...FIXED_ACT_FINDING, angle: "pr-checklist", files: ["cache.mjs"], line: 12, defectKey: "AC2", summary: "Missing cache metadata" };
   const markers = [FIXED_ACT_FINDING, checklist].map((finding) => ({ ...finding, fp: fingerprintFinding(finding) }));
   const headSha = "b".repeat(40);
   const olderHead = "a".repeat(40);
@@ -2481,6 +2481,7 @@ test("draft verification plans both member angles and closes only after fresh co
     stdout: JSON.stringify({ headRefOid: head, isDraft: true, state: "OPEN", body: "Reviewed PR" }),
   });
   const expectedReasons = {
+    reworded: "finding_recurred", pr_bod: "prior_act_unverified", pr_body: "prior_act_unverified", evidence_only: "prior_act_unverified",
     "missing-angle": "angle_not_reviewed", recurrence: "finding_recurred", "head-moved": "head_changed",
     "wrong-gate": "prior_act_unverified", "same-head": "prior_act_unverified", "missing-act": "prior_act_unverified",
     carried: "angle_not_reviewed", "unreadable-newer-log": "prior_act_unverified",
@@ -2502,14 +2503,16 @@ test("draft verification plans both member angles and closes only after fresh co
       angle, dispatchId: angle,
       ...(mode === "carried" && angle === "pr-checklist" ? { carriedFromHead: olderHead, carriedVerdict: "clean" } : {}),
     }));
+    const findings = mode === "recurrence" ? [checklist] : ["reworded", "close"].includes(mode)
+      ? [{ ...checklist, summary: "Cache metadata absent", defectKey: mode === "close" ? "AC3" : "AC2" }] : [];
     const evidence = makeLedger({
-      gate: "review", headSha, verdict: mode === "recurrence" ? "findings_present" : "clean", executionMode: "fanout_fanin",
+      gate: "review", headSha, verdict: findings.length ? "findings_present" : "clean", executionMode: "fanout_fanin",
       roundIdentity: { completed: true, roundId: "verification-round" },
       prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle: freshAngles, distinctReviewers: freshAngles.length },
-      findings: mode === "recurrence" ? [checklist] : [],
+      findings,
     });
     const closeBoth = ["close", "resolved-before-reply", "existing-reply"].includes(mode);
-    const closeSeparate = closeBoth || mode.endsWith("-member") || ["missing-angle", "recurrence", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
+    const closeSeparate = closeBoth || mode.endsWith("-member") || ["missing-angle", "recurrence", "reworded", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
     const edited = threadsEntry([threadNode({ id: "THREAD_D", commentId: 6004, body: original + "\nchanged" }), separate, unrelated]);
     const reply = `<!-- dev-loops:verified-pre-approval ${headSha} ${evidence.prBodySha256} ${markers[0].fp} -->\n`
       + `Verified at draft head ${headSha}. The scoped review did not raise these findings again:\n`
@@ -2539,7 +2542,9 @@ test("draft verification plans both member angles and closes only after fresh co
       const priorGate = mode === "wrong-gate" ? "draft_gate" : "pre_approval_gate";
       const actHead = mode === "same-head" ? headSha : olderHead;
       if (mode !== "missing-act") await writeSealed(path.join(dir, `${priorGate}-${actHead}.json`), JSON.stringify(makeLedger({
-        gate: priorGate, headSha: actHead, findings: [...markers, second].map((finding) => ({ ...finding, judgeDisposition: "act" })),
+        gate: priorGate, headSha: actHead, findings: [...markers, second].map((finding) => ({
+          ...finding, judgeDisposition: "act", ...(["pr_body", "pr_bod", "evidence_only"].includes(mode) ? { remedyKind: mode } : {}),
+        })),
       })));
       await writeSealed(ledgerPath, JSON.stringify(evidence));
       const args = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", headSha, "--tmp-root", tmpRoot];

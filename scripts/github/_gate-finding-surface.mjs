@@ -1806,11 +1806,15 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
         continue; // A malformed finding (no summary) can never fingerprint-match.
       }
       if (!fpMatches) continue;
+      if (angle !== undefined && finding.remedyKind !== undefined && !["evidence_only", "pr_body"].includes(finding.remedyKind)) {
+        throw new Error(`Invalid remedyKind in ${filename}`);
+      }
       const reason = typeof finding.judgeReason === "string" && finding.judgeReason.trim().length > 0 ? finding.judgeReason.trim() : null;
       const rationale = typeof finding.judgeRationale === "string" && finding.judgeRationale.trim().length > 0
         ? finding.judgeRationale.trim()
         : null;
       matches.push({
+        ...(angle !== undefined ? { finding } : {}),
         disposition: finding.judgeDisposition.trim(),
         rationale,
         reason,
@@ -1831,6 +1835,7 @@ const verdictHeadOf = (candidates) => {
   const heads = new Set(candidates.map((m) => m.verdictHeadSha));
   const digests = new Set(candidates.map((m) => m.bodySha256));
   return {
+    ...(candidates[0].finding ? { findings: candidates.map((m) => m.finding) } : {}),
     ...(heads.size === 1 && [...heads][0] ? { headSha: [...heads][0] } : {}),
     ...(digests.size === 1 && [...digests][0] ? { bodySha256: [...digests][0] } : {}),
   };
@@ -1918,7 +1923,8 @@ export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, ma
   if (!angle || severity === "question" || malformed) return null;
   const prior = await findJudgeDispositionForFingerprint({ ...lookup, gate: "pre_approval_gate", headSha, fp, angle });
   const priorHead = normalizeFullHeadSha(prior?.headSha);
-  return prior?.disposition === "act" && !prior.remedyKind && priorHead !== headSha ? priorHead : null;
+  return prior?.disposition === "act" && !prior.remedyKind && priorHead && priorHead !== headSha
+    ? { headSha: priorHead, findings: prior.findings } : null;
 }
 
 // Tier 3 (last-resort) of the reject-close judge-disposition lookup: parses

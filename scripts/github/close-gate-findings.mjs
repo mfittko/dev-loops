@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { randomUUID } from "node:crypto";
+import { isSameDefect } from "./_gate-finding-text.mjs";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
@@ -779,9 +780,16 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
     const marker = parseFindingMarker(thread.body);
     if (!marker || marker.severity === "question" || marker.disposition === "deferred") continue;
     const members = [];
+    const recurring = new Set();
     for (const member of fixedActThreadMembers(thread.body, marker)) {
-      const priorHead = await priorPreApprovalCodeAct({ ...lookup, ...member });
-      members.push({ ...member, priorHead });
+      const prior = await priorPreApprovalCodeAct({ ...lookup, ...member });
+      const plannedMember = { ...member, priorHead: prior?.headSha ?? null };
+      members.push(plannedMember);
+      // Fresh reviewers have not judged the finding yet.
+      if (prior && ledger?.findings.some((finding) => findingFingerprintMatches(finding, member.fp)
+          || prior.findings.some((old) => isSameDefect({ ...old, judgeDisposition: finding.judgeDisposition }, finding)))) {
+        recurring.add(plannedMember);
+      }
     }
     const plannedThread = { id: thread.threadId, members };
     const planned = evidence?.receipt.threads.some((entry) => JSON.stringify(entry) === JSON.stringify(plannedThread));
@@ -789,7 +797,7 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
     for (const member of members) {
       let reason;
       if (!member.priorHead) reason = "prior_act_unverified";
-      else if (ledger?.findings.some((finding) => findingFingerprintMatches(finding, member.fp))) reason = "finding_recurred";
+      else if (recurring.has(member)) reason = "finding_recurred";
       else if (evidence && !planned) reason = "thread_changed";
       else if (evidence && !evidence.fresh.has(member.angle)) reason = "angle_not_reviewed";
       if (reason) {
