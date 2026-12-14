@@ -4095,7 +4095,7 @@ export async function main(
     return;
   }
   try {
-    // Refuse a --tmp-root the reviewer locality guard would reject, before any read or write (#3275).
+    // Refuse a --tmp-root the reviewer locality guard would reject, before any read or write.
     if (options.tmpRoot) {
       const resolvedTmpRoot = path.resolve(repoRoot, options.tmpRoot);
       if (!isWithinDirectory(resolvedTmpRoot, repoRoot)) {

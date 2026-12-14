@@ -179,13 +179,13 @@ function resolveHeadRound(cwd = process.cwd()) {
     return null; // not a git repo / git unavailable
   }
 }
+/** True when the resolved path is the directory or inside it (the reviewer locality guard). */
+export const isWithinDirectory = (resolved, dir) => resolved === dir || resolved.startsWith(dir + path.sep);
+
 // The live-sentinel filename prefix, owned here by the sentinel producer and
 // imported by every consumer that globs sentinels (verify-briefing-prefixes,
 // retire-gate-round, write-gate-context's rebuild warning) so the vocabulary
 // cannot drift.
-/** True when the resolved path is the directory or inside it (the reviewer locality guard). */
-export const isWithinDirectory = (resolved, dir) => resolved === dir || resolved.startsWith(dir + path.sep);
-
 export const CHECKPOINT_SENTINEL_PREFIX = "checkpoint-context-sentinel-";
 
 function sentinelRelative(scope, round) {

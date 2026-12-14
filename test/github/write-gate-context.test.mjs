@@ -11139,7 +11139,7 @@ test("--operator-focus-file clears a round_cap_reached stop of a pre_approval_ga
   }
 });
 
-// Issue 3275: an explicit --tmp-root outside the review worktree is refused at write time.
+// An explicit --tmp-root outside the review worktree is refused at write time.
 async function captureTmpRootRun(repoRoot, headSha, extra) {
   const priorExitCode = process.exitCode;
   const stderrWrite = process.stderr.write.bind(process.stderr);
