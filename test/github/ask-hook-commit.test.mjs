@@ -1,0 +1,308 @@
+// Ask-dialog hook commit (HOOK-COMMIT-ASK-APPROVAL, ADR 4002). Disposable fixture repositories only:
+// no real repository, no push. Negative cases first.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "bun:test";
+import {
+  HOOK_COMMIT_SUBJECT, HOOK_COMMIT_STALE_RECOVERY, buildHookCommitQuestion, classifyHookCommitAnswer, commitApprovedHookDiff, computeProposal,
+  hasHookCommitQuestion, hookCommitOutcome, parseHookCommitQuestion, resolveMainCheckout, isValidBranchName,
+} from "@dev-loops/core/github/ask-hook-commit";
+import { main as proposalCli } from "../../scripts/loop/hook-commit-proposal.mjs";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const REAL_SCAN = path.join(repoRoot, "scripts/security/scan-staged-diff.mjs");
+const POST_HOOK = path.join(repoRoot, ".claude/hooks/post-tool-use-ask-approval.mjs");
+const ANSWERS_GUARD = path.join(repoRoot, ".claude/hooks/pre-tool-use-ask-answers-guard.mjs");
+const HOOK_MIRROR = path.join(repoRoot, ".claude/hooks/_ask-hook-commit.mjs");
+
+const run = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME } }).trim();
+const write = (root, rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
+const stubScan = (root, name, body) => { const p = path.join(root, name); fs.writeFileSync(p, body); return p; };
+
+// A main checkout with hook files, plus the lane worktree issue-1 on branch issue-1.
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "hook-commit-"));
+  run(root, "init", "-q", "-b", "main");
+  run(root, "config", "user.name", "Fixture");
+  run(root, "config", "user.email", "fixture@example.invalid");
+  run(root, "remote", "add", "origin", "https://github.com/example/fixture.git");
+  write(root, ".claude/hooks/hand.mjs", "export const a = 1;\n");
+  write(root, ".claude/hooks/_gen.mjs", "// GENERATED\nexport const b = 1;\n");
+  write(root, "src/app.mjs", "export const app = 1;\n");
+  run(root, "add", "-A");
+  run(root, "commit", "-q", "-m", "init");
+  const lane = path.join(root, "tmp/worktrees/dev-loops/issue-1");
+  run(root, "worktree", "add", "-q", "-b", "issue-1", lane);
+  const cleanScan = stubScan(root, "scan-clean.mjs", "process.exit(0);\n");
+  return { root, lane, cleanScan };
+}
+const editHooks = (f) => { write(f.lane, ".claude/hooks/hand.mjs", "export const a = 2;\n"); write(f.lane, ".claude/hooks/_gen.mjs", "// GENERATED\nexport const b = 2;\n"); };
+const payload = (proposal, answer = "Yes", over = {}) => {
+  const q = { ...proposal.ask.questions[0], ...over };
+  return { tool_name: "AskUserQuestion", tool_input: { questions: [q] }, tool_response: { answers: { [q.question]: answer } } };
+};
+const snapshot = (f) => ({ head: run(f.lane, "rev-parse", "HEAD"), status: run(f.lane, "status", "--porcelain=v1", "-uall"), cached: run(f.lane, "diff", "--cached"), files: fs.readdirSync(path.join(f.lane, ".claude/hooks")).map((n) => fs.readFileSync(path.join(f.lane, ".claude/hooks", n), "utf8")) });
+const outcome = (f, p) => hookCommitOutcome(p, { mainCheckout: f.root, scanScript: f.cleanScan });
+
+test("the commit subject is the fixed constant", () => {
+  assert.equal(HOOK_COMMIT_SUBJECT, "chore(hooks): commit operator-approved hook diff");
+});
+
+// R2: refusals, each with a recovery
+test("the proposal refuses a malformed or unknown lane with lane_not_found and a recovery", () => {
+  const f = fixture();
+  for (const lane of ["issue-x", "../x", "issue-2", "branch-1", "issue-0", undefined]) {
+    assert.throws(() => computeProposal(f.root, lane), (e) => e.code === "lane_not_found" && e.recovery.length > 0, String(lane));
+  }
+});
+
+test("the proposal returns no_hook_changes when the lane holds no hook diff, even with other changes", () => {
+  const f = fixture();
+  write(f.lane, "src/app.mjs", "export const app = 2;\n");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "no_hook_changes" && /Resume the lane/.test(e.recovery));
+});
+
+test("the proposal refuses a detached HEAD and the default branch with branch_refused", () => {
+  const f = fixture();
+  editHooks(f);
+  run(f.lane, "checkout", "-q", "--detach");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "branch_refused" && e.recovery.length > 0);
+  run(f.lane, "checkout", "-q", "-B", "main-tmp");
+  run(f.root, "checkout", "-q", "-b", "scratch");
+  run(f.lane, "checkout", "-q", "main");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "branch_refused");
+});
+
+// R1
+test("the proposal covers a mirror and a handwritten hook, binds the digest and changes nothing", () => {
+  const f = fixture();
+  editHooks(f);
+  write(f.lane, ".claude/hooks/new.mjs", "export const n = 1;\n");
+  fs.rmSync(path.join(f.lane, ".claude/hooks/hand.mjs"));
+  const before = snapshot({ ...f });
+  const p = computeProposal(resolveMainCheckout(f.lane), "issue-1");
+  assert.deepEqual(p.paths, [".claude/hooks/_gen.mjs", ".claude/hooks/hand.mjs", ".claude/hooks/new.mjs"]);
+  assert.equal(p.repo, "example/fixture");
+  assert.equal(p.branch, "issue-1");
+  assert.match(p.digest, /^sha256:[0-9a-f]{64}$/u);
+  assert.match(p.diff, /^diff --git a\/\.claude\/hooks\/_gen\.mjs b\/\.claude\/hooks\/_gen\.mjs/mu);
+  const q = p.ask.questions[0];
+  assert.equal(q.question, buildHookCommitQuestion(p));
+  assert.equal(q.multiSelect, false);
+  assert.deepEqual(q.options.map((o) => [o.label, o.description]), [["Yes", "Commit this hook diff"], ["No", "Do not commit"]]);
+  assert.ok(q.options[0].preview.includes(p.diff) && q.options[0].preview.includes(p.parentSha) && q.options[0].preview.includes("example/fixture"));
+  assert.equal(q.options[1].preview, undefined);
+  assert.deepEqual(parseHookCommitQuestion(q.question), { repo: p.repo, lane: "issue-1", branch: "issue-1", parentSha: p.parentSha, digest: p.digest });
+  assert.deepEqual(snapshot(f), before, "the proposal is read-only");
+});
+
+// R3: the question and options must equal the template
+test("a question or options that differ from the template are not a hook commit question", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  const q = p.ask.questions[0];
+  assert.equal(parseHookCommitQuestion(`${q.question} `), null);
+  assert.equal(parseHookCommitQuestion(q.question.replace("lane issue-1", "lane issue-01")), null);
+  assert.equal(parseHookCommitQuestion(q.question.replace("example/fixture", "example/../fixture")), null);
+  assert.equal(parseHookCommitQuestion(q.question.replace("sha256:", "sha1:")), null);
+  assert.equal(parseHookCommitQuestion(undefined), null);
+  const reworded = (options) => classifyHookCommitAnswer(payload(p, "Yes", { options }));
+  const [yes, no] = q.options;
+  assert.equal(reworded([{ ...yes, description: "Commit everything" }, no]).outcome, "other");
+  assert.equal(reworded([{ label: "Yes", description: yes.description }, no]).outcome, "other", "no preview");
+  assert.equal(reworded([{ ...yes, extra: 1 }, no]).outcome, "other");
+  assert.equal(reworded([yes]).outcome, "other");
+  assert.equal(classifyHookCommitAnswer(payload(p, "Yes", { multiSelect: true })).outcome, "other");
+  assert.equal(classifyHookCommitAnswer(payload(p)).outcome, "approved");
+  assert.equal(classifyHookCommitAnswer({ tool_input: { questions: [{ question: "Which color?" }] } }), null);
+  assert.equal(hasHookCommitQuestion(payload(p)), true);
+});
+
+test("a branch name that git rejects, and a preview that differs from the recomputed text, commit nothing", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  assert.equal(isValidBranchName("issue-1"), true);
+  assert.equal(isValidBranchName("bad..name"), false);
+  assert.equal(isValidBranchName("-x"), false);
+  const facts = parseHookCommitQuestion(p.ask.questions[0].question);
+  const before = snapshot(f);
+  assert.throws(() => commitApprovedHookDiff({ facts: { ...facts, branch: "a..b" }, preview: p.preview, mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "invalid_branch");
+  assert.throws(() => commitApprovedHookDiff({ facts, preview: `${p.preview}\n+extra`, mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "stale_proposal" && e.recovery === HOOK_COMMIT_STALE_RECOVERY);
+  assert.deepEqual(snapshot(f), before);
+});
+
+// R4, R6: commit exactly the approved content
+test("a Yes commits only the approved hook paths and leaves other staged work and the worktree alone", () => {
+  const f = fixture();
+  editHooks(f);
+  write(f.lane, ".claude/hooks/new.mjs", "export const n = 1;\n");
+  write(f.lane, "src/app.mjs", "export const app = 2;\n");
+  run(f.lane, "add", "src/app.mjs", ".claude/hooks/hand.mjs");
+  write(f.lane, "notes.txt", "untracked\n");
+  const p = computeProposal(f.root, "issue-1");
+  const filesBefore = fs.readFileSync(path.join(f.lane, ".claude/hooks/_gen.mjs"), "utf8");
+  const message = outcome(f, payload(p));
+  assert.match(message, /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1 \(3 paths under \.claude\/hooks\/\)\. Nothing was pushed\./u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD~1"), p.parentSha);
+  assert.equal(run(f.lane, "log", "-1", "--format=%s"), HOOK_COMMIT_SUBJECT);
+  assert.equal(run(f.lane, "log", "-1", "--format=%b").trim(), "", "no trailer");
+  assert.deepEqual(run(f.lane, "diff", "--name-only", "HEAD~1", "HEAD").split("\n"), [".claude/hooks/_gen.mjs", ".claude/hooks/hand.mjs", ".claude/hooks/new.mjs"]);
+  assert.equal(run(f.lane, "diff", "--cached", "--name-only"), "src/app.mjs", "the unrelated staged path stays staged and out of the commit");
+  assert.equal(run(f.lane, "status", "--porcelain=v1", "-uall", "--", ".claude/hooks"), "", "index entries of approved paths equal HEAD");
+  assert.equal(fs.readFileSync(path.join(f.lane, ".claude/hooks/_gen.mjs"), "utf8"), filesBefore);
+  assert.match(run(f.lane, "status", "--porcelain=v1", "-uall"), /\?\? notes\.txt/u);
+});
+
+// R7, R9
+test("a changed diff, a moved parent or a changed branch commits nothing and names the recovery", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  write(f.lane, ".claude/hooks/hand.mjs", "export const a = 3;\n");
+  let before = snapshot(f);
+  assert.match(outcome(f, payload(p)), /stale proposal.*Run `dev-loops-run .*hook-commit-proposal/u);
+  assert.deepEqual(snapshot(f), before);
+  const p2 = computeProposal(f.root, "issue-1");
+  run(f.lane, "commit", "-q", "--allow-empty", "-m", "other work");
+  before = snapshot(f);
+  assert.match(outcome(f, payload(p2)), /\(stale_proposal\)/u, "the parent moved");
+  assert.deepEqual(snapshot(f), before);
+  const p3 = computeProposal(f.root, "issue-1");
+  run(f.lane, "checkout", "-q", "-b", "other-branch");
+  assert.match(outcome(f, payload(p3)), /nothing committed/u, "the branch changed");
+});
+
+test("a second Yes to an answered question creates no second commit", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  assert.match(outcome(f, payload(p)), /committed/u);
+  const head = run(f.lane, "rev-parse", "HEAD");
+  assert.match(outcome(f, payload(p)), /\(stale_proposal\).*no remaining hook diff/u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), head);
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "no_hook_changes", "a restarted loop sees no remaining diff and resumes");
+});
+
+test("a Yes after a later commit refuses as stale", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  run(f.lane, "add", "-A");
+  run(f.lane, "commit", "-q", "-m", "chore: manual hook commit");
+  const head = run(f.lane, "rev-parse", "HEAD");
+  assert.match(outcome(f, payload(p)), /\(stale_proposal\)/u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), head);
+});
+
+test("a crash before the ref update leaves the branch at the parent and the next proposal works", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  const failing = stubScan(f.root, "scan-crash.mjs", "process.exit(3);\n");
+  const message = hookCommitOutcome(payload(p), { mainCheckout: f.root, scanScript: failing });
+  assert.match(message, /\(secret_scan_error\)/u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
+  assert.equal(computeProposal(f.root, "issue-1").digest, p.digest);
+});
+
+// R5
+test("a secret scan hit commits nothing and reports file, line and rule id", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  const hit = stubScan(f.root, "scan-hit.mjs", `process.stderr.write(JSON.stringify({ ok: false, error: "secret_scan_hit", hits: [{ file: ".claude/hooks/hand.mjs", line: 3, ruleId: "fixture-rule" }] }));\nprocess.exit(1);\n`);
+  const message = hookCommitOutcome(payload(p), { mainCheckout: f.root, scanScript: hit });
+  assert.match(message, /\(secret_scan_hit\).*\.claude\/hooks\/hand\.mjs:3 fixture-rule.*secret-scan:allow/u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
+});
+
+test("the real staged secret scanner runs over the approved diff and a clean diff commits", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  assert.match(hookCommitOutcome(payload(p), { mainCheckout: f.root, scanScript: REAL_SCAN }), /committed/u);
+});
+
+test("a missing scanner is a scan error and commits nothing", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  assert.match(hookCommitOutcome(payload(p), { mainCheckout: f.root }), /\(secret_scan_error\)/u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
+});
+
+// R8
+test("No, any other answer and an unknown payload shape commit nothing and leave the state byte-identical", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  const before = snapshot(f);
+  assert.match(outcome(f, payload(p, "No")), /declined.*Do not ask again/u);
+  assert.match(outcome(f, payload(p, "Yes, please")), /nothing committed.*not exactly "Yes".*scoped script/u);
+  const odd = { ...payload(p), tool_response: { answers: ["Yes"] } };
+  assert.match(outcome(f, odd), /unknown shape/u);
+  assert.equal(outcome(f, { tool_input: { questions: [] } }), null);
+  assert.deepEqual(snapshot(f), before);
+});
+
+// R10, R12: the hook scripts
+test("the answers guard denies a pre-filled answers map next to a hook commit question", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  const q = p.ask.questions[0];
+  const call = (tool_input) => spawnSync("node", [ANSWERS_GUARD], { input: JSON.stringify({ tool_name: "AskUserQuestion", tool_input }), encoding: "utf8" });
+  const denied = call({ questions: [q], answers: { [q.question]: "Yes" } });
+  const out = JSON.parse(denied.stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "deny");
+  assert.match(out.permissionDecisionReason, /MERGE-ASK-APPROVAL.*answered in the dialog/u);
+  assert.equal(call({ questions: [q] }).stdout.includes("deny"), false);
+  assert.equal(call({ questions: [q], answers: {} }).stdout.includes("deny"), false);
+});
+
+test("the PostToolUse hook commits on a Yes, never blocks and pushes nothing", () => {
+  const f = fixture();
+  editHooks(f);
+  write(f.root, "scripts/security/scan-staged-diff.mjs", "process.exit(0);\n");
+  const p = computeProposal(f.root, "issue-1");
+  const hook = (input) => spawnSync("node", [POST_HOOK], { input: JSON.stringify(input), encoding: "utf8", env: { ...process.env, CLAUDE_PROJECT_DIR: f.root } });
+  const no = hook(payload(p, "No"));
+  assert.equal(no.status, 0);
+  assert.match(JSON.parse(no.stdout).hookSpecificOutput.additionalContext, /declined/u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
+  const yes = hook(payload(p));
+  assert.equal(yes.status, 0);
+  assert.match(JSON.parse(yes.stdout).hookSpecificOutput.additionalContext, /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1/u);
+  assert.equal(run(f.lane, "log", "-1", "--format=%s"), HOOK_COMMIT_SUBJECT);
+  const notGit = hook({ ...payload(p), cwd: os.tmpdir() });
+  assert.equal(notGit.status, 0);
+});
+
+test("the vendored hook copy matches its core source apart from the banner", () => {
+  const core = fs.readFileSync(path.join(repoRoot, "packages/core/src/github/ask-hook-commit.mjs"), "utf8");
+  assert.ok(fs.readFileSync(HOOK_MIRROR, "utf8").endsWith(core));
+});
+
+// R1, R2: the CLI
+test("the proposal CLI prints the documented shape and refuses with a code and a recovery", async () => {
+  const f = fixture();
+  const capture = () => { const chunks = []; return { chunks, stream: { write: (c) => chunks.push(c) } }; };
+  const run1 = async (argv) => { const out = capture(); const err = capture(); process.exitCode = 0; await proposalCli(argv, { stdout: out.stream, stderr: err.stream, cwd: f.lane }); const code = process.exitCode; process.exitCode = 0; return { code, out: out.chunks.join(""), err: err.chunks.join("") }; };
+  const none = await run1(["--lane", "issue-1"]);
+  assert.equal(none.code, 1);
+  assert.deepEqual(Object.keys(JSON.parse(none.out)), ["ok", "code", "message", "recovery"]);
+  assert.equal(JSON.parse(none.out).code, "no_hook_changes");
+  assert.equal(JSON.parse((await run1(["--lane", "bogus"])).out).code, "lane_not_found");
+  assert.equal((await run1([])).code, 1);
+  assert.match((await run1(["--help"])).out, /--lane <kind>-<n>/u);
+  editHooks(f);
+  const ok = await run1(["--lane", "issue-1"]);
+  assert.equal(ok.code, 0);
+  assert.deepEqual(Object.keys(JSON.parse(ok.out)), ["ok", "repo", "lane", "branch", "parentSha", "paths", "digest", "diff", "ask"]);
+});
