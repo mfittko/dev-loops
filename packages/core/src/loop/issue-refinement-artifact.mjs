@@ -472,7 +472,9 @@ function rowIsSemantic(criterion, evidence) {
  * Resolve which columns hold the criterion and evidence by HEADER NAME, so a
  * leading index column (`#`, `No`, `Idx`, empty, …) shifts the mapped columns
  * off positions 0/1 without breaking detection. Returns `{ criterionCol,
- * evidenceCol }` when both header families are named in distinct columns.
+ * evidenceCol }` when both header families are named in distinct columns; a
+ * typed matrix (`Item`, `Type (AC/DoD/Non-goal)`, `Evidence`) also returns
+ * `typed: true` and `typeCol`.
  * Falls back to positions 0/1 for a matrix-heading table whose columns are not
  * explicitly named (the pre-index-aware behavior); returns null otherwise.
  */
@@ -481,6 +483,13 @@ function resolveMatrixColumns(headerCells, underHeading) {
   const evidenceCol = headerCells.findIndex((h) => MATRIX_EVIDENCE_HEADER.test(h ?? ""));
   // The optional `Slice` column names the slice that owns each row; an empty cell is a whole-issue row.
   const sliceCol = headerCells.findIndex((h) => /^slice$/iu.test(h ?? ""));
+  // The typed shape (`Item`, `Type (AC/DoD/Non-goal)`, `Evidence`) names one `Type` column that matches both header families, so read it by name.
+  const typeCol = underHeading ? headerCells.findIndex((h) => /^type\b/iu.test(h ?? "")) : -1;
+  const itemCol = headerCells.findIndex((h) => /^item$/iu.test(h ?? ""));
+  if (typeCol >= 0 && itemCol >= 0) {
+    const typedEvidenceCol = headerCells.findIndex((h) => !/^type\b/iu.test(h ?? "") && MATRIX_EVIDENCE_HEADER.test(h ?? ""));
+    return { typed: true, criterionCol: itemCol, evidenceCol: typedEvidenceCol, typeCol, sliceCol };
+  }
   if (criterionCol >= 0 && evidenceCol >= 0 && criterionCol !== evidenceCol) {
     return { criterionCol, evidenceCol, sliceCol };
   }
@@ -551,7 +560,9 @@ function parseMarkdownTables(body) {
  * SEMANTIC data row (both mapped cells carry real prose — see
  * {@link rowIsSemantic}); a header/separator-only table (no data rows) or a
  * table whose rows are all identifier-only/tautological (`AC1 → D1`) is
- * malformed.
+ * malformed. A typed matrix (`Item`, `Type (AC/DoD/Non-goal)`, `Evidence`) keeps
+ * a row when its Item cell carries a prose word and its Type is `AC` (evidence
+ * may be empty) or `DoD` (criterion is empty); every other Type is dropped.
  *
  * @param {string} [body]
  * A matrix with a `Slice` column also returns each row's `slice` cell ("" for a whole-issue row).
@@ -575,15 +586,21 @@ export function detectAcDodMatrix(body = "") {
   // first candidate as malformed.
   for (const table of candidates) {
     const { criterionCol, evidenceCol } = table;
-    const minCells = Math.max(criterionCol, evidenceCol) + 1;
+    const minCells = Math.max(criterionCol, table.typed ? table.typeCol : evidenceCol) + 1;
     const semanticRows = [];
     for (const [rowIndex, cells] of table.rows.entries()) {
       if (cells.length < minCells) continue;
-      const criterion = cells[criterionCol] ?? "";
-      const evidence = cells[evidenceCol] ?? "";
-      if (rowIsSemantic(criterion, evidence)) {
-        semanticRows.push({ criterion, evidence, rowNumber: rowIndex + 1, ...(table.sliceCol >= 0 ? { slice: cells[table.sliceCol] ?? "" } : {}) });
-      }
+      let criterion = cells[criterionCol] ?? "";
+      let evidence = evidenceCol >= 0 ? cells[evidenceCol] ?? "" : "";
+      if (table.typed) {
+        // An AC row keeps its prose evidence, a DoD row is a completion item, any other type is dropped.
+        const type = (cells[table.typeCol] ?? "").trim().toLowerCase();
+        if (cellProseWordCount(criterion) < 1) continue;
+        if (type === "ac") evidence = cellProseWordCount(evidence) >= 1 ? evidence : "";
+        else if (type === "dod") [criterion, evidence] = ["", criterion];
+        else continue;
+      } else if (!rowIsSemantic(criterion, evidence)) continue;
+      semanticRows.push({ criterion, evidence, rowNumber: rowIndex + 1, ...(table.sliceCol >= 0 ? { slice: cells[table.sliceCol] ?? "" } : {}) });
     }
     if (semanticRows.length > 0) {
       return {

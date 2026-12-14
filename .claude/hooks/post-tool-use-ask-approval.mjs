@@ -10,13 +10,21 @@
  */
 import { execFileSync } from "node:child_process";
 import { readHookInput } from "./_hook-io.mjs";
+import { hasHookCommitQuestion, hookCommitOutcome, resolveMainCheckout } from "./_ask-hook-commit.mjs";
 import { extractYesApproval, classifyApprovalOutcome, writeApprovalRecord, buildApprovalComment, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY } from "./_ask-merge-approval.mjs";
 
 const tell = (additionalContext) => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } })}\n`);
 
 const input = readHookInput();
 const approval = extractYesApproval(input);
-if (approval) {
+// HOOK-COMMIT-ASK-APPROVAL (ADR 4002): a yes to the hook commit question commits the approved hook diff.
+if (hasHookCommitQuestion(input)) {
+  let outcome;
+  try { outcome = hookCommitOutcome(input, { mainCheckout: resolveMainCheckout(process.env.CLAUDE_PROJECT_DIR || process.cwd()) }); } catch (error) {
+    outcome = `HOOK-COMMIT-ASK-APPROVAL: nothing committed (${error?.message ?? error}). Run the proposal again from the main checkout.`;
+  }
+  tell(outcome);
+} else if (approval) {
   try {
     // The real process env, so the hook resolves the same directory as the merge verifier (the test override never applies here).
     const { id } = writeApprovalRecord({ approval, session: input?.session_id ?? null }, process.env);

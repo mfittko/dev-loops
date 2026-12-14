@@ -527,6 +527,28 @@ describe("spec extraction from a tracker body", () => {
     assert.equal(computeSpecDigest(spec), computeSpecDigest(SPEC));
   });
 
+  test("extractSpecFromBody reads a typed matrix: AC items as criteria, prose evidence and DoD items as done, no non-goal", () => {
+    const body = [
+      "## AC / DoD matrix",
+      "",
+      "| Slice | Item | Type (AC/DoD/Non-goal) | Status (Met/Partial/Unmet/Unverified) | Evidence | Notes |",
+      "|---|---|---|---|---|---|",
+      "| S1 | The packer packs the units. | AC | Unmet | A pack fixture test. | |",
+      "| S1 | The changelog fragment is recorded. | DoD | Unmet | The fragment file. | |",
+      "| S1 | No change to the refiner output. | Non-goal | Met | None. | |",
+      "",
+      "## Non-goals",
+      "",
+      "- No change to the refiner output.",
+    ].join("\n");
+    const spec = normalizeSpec(extractSpecFromBody(body));
+    assert.deepEqual(spec.acceptanceCriteria, ["The packer packs the units."]);
+    assert.deepEqual(spec.definitionOfDone, ["A pack fixture test.", "The changelog fragment is recorded."]);
+    const raw = extractSpecFromBody(body);
+    assert.deepEqual(raw.acceptanceCriteria, ["The packer packs the units."]);
+    assert.deepEqual(raw.definitionOfDone, ["A pack fixture test.", "The changelog fragment is recorded."]);
+  });
+
   test("extractSpecFromBody reads a 3-column indexed AC→DoD matrix (columns resolved by name)", () => {
     const body = [
       "## Acceptance criteria / Definition of Done",
