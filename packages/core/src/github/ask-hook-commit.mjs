@@ -113,10 +113,10 @@ function proposalIn(ctx, env) {
   const names = git(worktree, ["diff-tree", "-r", "--name-only", "--no-renames", "-z", parentSha, tree]).toString("utf8").split("\0").filter(Boolean).sort();
   // A hook killed between update-ref and the index reset leaves the real index at the parent content: a staged revert.
   // Only a hook path whose index entry equals HEAD~1 while HEAD differs counts, and only right after a hook commit; a staged edit does not.
-  if (git(worktree, ["log", "-1", "--format=%s", "HEAD"]).toString("utf8").trim() === HOOK_COMMIT_SUBJECT) {
+  if (git(worktree, ["log", "-1", "--no-show-signature", "--format=%s", "HEAD"]).toString("utf8").trim() === HOOK_COMMIT_SUBJECT) {
     const blob = (spec) => { try { return gitText(worktree, ["rev-parse", "--verify", "-q", spec]); } catch { return ""; } };
     const reverted = gitText(worktree, ["diff", "--cached", "--name-only", "-z", "HEAD", "--", HOOK_DIR]).split("\0").filter(Boolean).sort().filter((n) => blob(`:${n}`) === blob(`HEAD~1:${n}`));
-    if (reverted.length > 0) throw new HookCommitRefusal("index_revert_staged", `the real index holds ${reverted.join(", ")} at the parent content, which would revert the committed hook change`, `Run \`git reset -q -- ${reverted.join(" ")}\` in the lane worktree, then resume the lane.`);
+    if (reverted.length > 0) throw new HookCommitRefusal("index_revert_staged", `the real index holds ${reverted.join(", ")} at the parent content, which would revert the committed hook change`, `Run \`git reset -q -- ${reverted.map((n) => `'${n.replaceAll("'", "'\\''")}'`).join(" ")}\` in the lane worktree, then resume the lane.`);
   }
   if (names.length === 0) throw new HookCommitRefusal("no_hook_changes", `the lane has no change under ${HOOK_DIR}/`, "Resume the lane: the hook diff is already committed or was never made.");
   const diff = git(worktree, ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", parentSha, tree]);

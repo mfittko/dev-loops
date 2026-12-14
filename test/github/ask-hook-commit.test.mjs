@@ -275,7 +275,7 @@ test("a crash between the ref update and the index reset is detected as a staged
   const p = computeProposal(f.root, "issue-1");
   assert.match(outcome(f, payload(p)), /committed/u);
   run(f.lane, "read-tree", "HEAD~1");
-  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && /git reset -q -- \.claude\/hooks/.test(e.recovery));
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && /git reset -q -- '\.claude\/hooks/.test(e.recovery));
 });
 
 test("a staged hook edit with a restored worktree file is not refused as a revert", () => {
@@ -295,7 +295,17 @@ test("a staged revert is named alone when the worktree holds another hook edit",
   run(f.lane, "read-tree", "HEAD~1");
   run(f.lane, "add", ".claude/hooks/_gen.mjs");
   write(f.lane, ".claude/hooks/new.mjs", "export const c = 1;\n");
-  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && e.recovery.includes("git reset -q -- .claude/hooks/hand.mjs") && !e.recovery.includes("_gen.mjs"));
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && e.recovery.includes("git reset -q -- '.claude/hooks/hand.mjs'") && !e.recovery.includes("_gen.mjs"));
+});
+
+test("a staged revert quotes a hook path that holds a space and a single quote", () => {
+  const f = fixture();
+  editHooks(f);
+  write(f.lane, ".claude/hooks/a b'c.mjs", "export const d = 1;\n");
+  const p = computeProposal(f.root, "issue-1");
+  assert.match(outcome(f, payload(p)), /committed/u);
+  run(f.lane, "read-tree", "HEAD~1");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && e.recovery.includes("'.claude/hooks/a b'\\''c.mjs'"));
 });
 
 test("a lane is refused when origin/HEAD cannot be read", () => {
