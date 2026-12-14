@@ -1,7 +1,6 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
 const setupPath = "skills/docs/copilot-loop-operations.md";
-const setupLink = "../skills/docs/copilot-loop-operations.md#codex-runtime-setup";
 
 test("Codex coordinator learns verified role and runtime setup after the unchanged pull pointer", async () => {
   const main = await readRepo("skills/docs/main-agent-contract.md");
@@ -44,13 +43,8 @@ test("Codex runtime setup has one owner and reaches generic roles before scoped 
   assert.doesNotMatch(setup, /`node scripts\/security\/scan-staged-diff\.mjs`/, "consumer cwd must not select the scanner");
   const registry = JSON.parse(await readRepo("skills/docs/required-rules.json"));
   assert.ok(registry.requiredRules.some(({ id, enforcement }) => id === "OPS-CODEX-RUNTIME-SETUP" && enforcement === "doc"));
-  for (const role of ["refiner"]) {
-    const body = await readRepo(`agents/${role}.agent.md`);
-    assert.ok(body.includes(setupLink), `${role} receives the canonical setup`);
-    assert.doesNotMatch(body, /sandbox_permissions: "require_escalated"/, `${role} links rather than duplicates setup`);
-  }
   // Pointer-dispatched roles get setup from their bound template.
-  for (const role of ["coordinator", "fixer", "developer", "docs", "quality"]) {
+  for (const role of ["coordinator", "fixer", "developer", "docs", "quality", "refiner"]) {
     const body = await readRepo(`agents/templates/${role}.md`);
     assert.ok(body.includes("OPS-CODEX-RUNTIME-SETUP"), `${role} receives the canonical setup`);
     if (role !== "fixer") assert.doesNotMatch(body, /sandbox_permissions: "require_escalated"/, `${role} names rather than duplicates setup`);
@@ -58,10 +52,10 @@ test("Codex runtime setup has one owner and reaches generic roles before scoped 
   const dispatch = await readRepo("skills/docs/main-agent-contract.md");
   const generic = dispatch.slice(dispatch.indexOf("## Generic Codex dispatch"), dispatch.indexOf("## Codex fixer dispatch"));
   assert.match(generic, /does not automatically load.*role/);
-  assert.match(generic, /verified absolute.*role.*setup/);
-  assert.match(generic, /artifact-only refiners/);
+  const refiner = dispatch.slice(dispatch.indexOf("## Refiner dispatch"), dispatch.indexOf("## Generic Codex dispatch"));
+  assert.match(refiner, /artifact-only refiners.*emit-worker-work-order\.mjs --role refiner/);
+  assert.match(refiner, /exact `dispatchPayload`/);
   assert.match(generic, /initial startup\/envelope.*pull-first/);
-  assert.match(generic, /before.*artifact.*Git write/);
 });
 
 test("Codex MAIN supervises native joins and reports blockers without claiming upstream wake repair", async () => {

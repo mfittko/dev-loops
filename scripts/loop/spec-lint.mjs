@@ -28,6 +28,16 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-
 import { isConfigSource } from "./check-adr-tripwire.mjs";
 import { fetchIssueBody } from "./detect-issue-refinement-artifact.mjs";
 
+export const SPEC_LINT_FINDING_KINDS = `Finding kinds: unknown_rule_id, unknown_adr, adr_not_accepted, adr_superseded, adr_amended,
+size_forecast_malformed (PLAN-SIZE-BAND; the forecast is optional, and wloc uses the
+check-size-budget formula: added code + deletionDiscount * removed code + testDiscount * test; the form is
+"- forecast: slice=<id> wloc=<n> [files=<path>,<path>]" per slice under "## Size forecast";
+a list item that starts with the word "forecast" or contains "wloc=" and does not parse is
+size_forecast_malformed, not disposable; non-list lines are never claimed),
+simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast" section and no "## Simplest design" section),
+state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
+adr_required_read (an accepted record, uncited by the body, whose text names a non-config-source forecast files= path (matched as a repo-relative literal string) or a registered rule ID cited in a valid AC / DoD matrix row (matched as a registered ID); a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).`;
+
 const USAGE = `Usage: dev-loops loop spec-lint (--body-file <path> | --issue <number>) [--repo-root <path>]
 
 Lint an issue body against skills/docs/required-rules.json and docs/decisions; a broken .devloops fails the lint.
@@ -42,15 +52,7 @@ Output (stdout, JSON):
                 "rules": { "status": "ran" } | { "status": "skipped", "reason" },
                 "adrs":  { "status": "ran" } | { "status": "skipped", "reason" } } }
 
-Finding kinds: unknown_rule_id, unknown_adr, adr_not_accepted, adr_superseded, adr_amended,
-size_forecast_malformed (PLAN-SIZE-BAND; the forecast is optional, and wloc uses the
-check-size-budget formula: added code + deletionDiscount * removed code + testDiscount * test; the form is
-"- forecast: slice=<id> wloc=<n> [files=<path>,<path>]" per slice under "## Size forecast";
-a list item that starts with the word "forecast" or contains "wloc=" and does not parse is
-size_forecast_malformed, not disposable; non-list lines are never claimed),
-simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast" section and no "## Simplest design" section),
-state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
-adr_required_read (an accepted record, uncited by the body, whose text names a non-config-source forecast files= path (matched as a repo-relative literal string) or a registered rule ID cited in a valid AC / DoD matrix row (matched as a registered ID); a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).
+${SPEC_LINT_FINDING_KINDS}
 ADR citation forms: "ADR NNNN", "ADR-<digits>" and docs/decisions/NNNN-*.md links.
 
 ${JQ_OUTPUT_USAGE}
@@ -227,6 +229,9 @@ export function lintAdrCitations(body, records, ownAdr) {
 }
 
 const FORECAST_LINE_RE = /^\s*-\s+forecast:\s+slice=(\S+)\s+wloc=(\d+)(?:\s+files=(\S+))?\s*$/;
+const forecastLines = (body) => (extractSection(stripFencedCode(body), "Size forecast") ?? "").split(/\r?\n/);
+export const forecastPaths = (body) => [...new Set(forecastLines(body)
+  .flatMap((line) => FORECAST_LINE_RE.exec(line)?.[3]?.split(",") ?? []).filter(Boolean))];
 
 // The accepted record a mention of `id` resolves to: a superseded record goes to its superseder, an amended one to each in-force amender. `seen` guards cycles.
 function latestAccepted(id, records, seen = new Set()) {
@@ -241,14 +246,12 @@ function latestAccepted(id, records, seen = new Set()) {
 
 /** One finding per accepted record that a naming record resolves to; a record names a forecast path outside the config sources or a registered, matrix-cited rule ID as a literal string. The grill reads it and cites or disposes it. */
 export function lintAdrRequiredReads(body, records, knownRuleIds = new Set()) {
-  const forecast = extractSection(stripFencedCode(body), "Size forecast") ?? "";
   const matrix = detectAcDodMatrix(body);
   const ruleText = matrix.found && matrix.valid ? matrix.rows.map((row) => `${row.criterion}\n${row.evidence}`).join("\n") : "";
   // Rule names keep only registered IDs.
   const ruleNames = (ruleText.match(RULE_ID_CITATION_RE) ?? []).flatMap((token) => knownRuleIds.has(token) ? [token] : (token.match(RULE_ID_SHAPE_RE) ?? []).filter((id) => knownRuleIds.has(id)));
-  const pathNames = forecast.split(/\r?\n/).flatMap((line) => FORECAST_LINE_RE.exec(line)?.[3]?.split(",") ?? []).filter(Boolean);
   const matchers = new Map([
-    ...pathNames.filter((name) => !isConfigSource(name)).map((name) => [name, (text) => text.includes(name)]),
+    ...forecastPaths(body).filter((name) => !isConfigSource(name)).map((name) => [name, (text) => text.includes(name)]),
     ...ruleNames.map((name) => [name, (text) => new RegExp(`(?<![A-Z0-9-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Z0-9-])`).test(text)]),
   ]);
   const names = new Set(matchers.keys());
@@ -271,7 +274,7 @@ export function lintAdrRequiredReads(body, records, knownRuleIds = new Set()) {
 const FORECAST_BULLET_RE = /^\s*(?:[-*+]|\d+[.)])\s+(?:[*_`]*forecast\b|.*wloc\s*=)/iu;
 
 /** The wloc of every forecast line under `## Size forecast`, in body order (GATE-EXEC-CAP-BRAKES growth limit). */
-export const forecastWlocs = (body) => (extractSection(stripFencedCode(body), "Size forecast") ?? "").split(/\r?\n/)
+export const forecastWlocs = (body) => forecastLines(body)
   .map((line) => FORECAST_LINE_RE.exec(line)?.[2]).filter(Boolean).map(Number);
 
 /**
@@ -281,7 +284,7 @@ export const forecastWlocs = (body) => (extractSection(stripFencedCode(body), "S
  * forecast bullet that fails to parse is one (size_forecast_malformed).
  */
 export function lintSizeForecast(body) {
-  return (extractSection(stripFencedCode(body), "Size forecast") ?? "").split(/\r?\n/)
+  return forecastLines(body)
     .filter((line) => FORECAST_BULLET_RE.test(line) && !FORECAST_LINE_RE.test(line))
     .map((line) => ({ kind: "size_forecast_malformed", id: "size-forecast", detail: { line: line.trim() } }));
 }

@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 import { isDirectCliRun } from "../_core-helpers.mjs";
-import { verifyExecutionReceipts } from "../github/_work-order-protocol.mjs";
+import { EMITTED_WORKER_ROLES, verifyExecutionReceipts } from "../github/_work-order-protocol.mjs";
 import { emitResult, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE } from "../lib/jq-output.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "./_repo-root-resolver.mjs";
 import "./emit-worker-work-order.mjs";
 
-const USAGE = `Usage: verify-worker-handback.mjs --role <developer|docs|quality> <executionIdentity>\n\n${JQ_OUTPUT_USAGE}`;
+const USAGE = `Usage: verify-worker-handback.mjs --role <${EMITTED_WORKER_ROLES.join("|")}> <executionIdentity>\n\n${JQ_OUTPUT_USAGE}`;
 
 export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr } = {}) {
   let values = {};
@@ -23,7 +22,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       stdout.write(`${USAGE}\n`);
       return 0;
     }
-    if (!WORKER_CONTEXT_ROLES.includes(values.role) || !execution || extra.length) throw new Error(USAGE);
+    if (!EMITTED_WORKER_ROLES.includes(values.role) || !execution || extra.length) throw new Error(USAGE);
     result = await verifyExecutionReceipts({
       role: values.role, execution, cwd, tmpRoots: resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp")),
       receiptTmpRoot: resolveGateArtifactTmpRoot(cwd),
