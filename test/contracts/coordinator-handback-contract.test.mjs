@@ -286,3 +286,12 @@ test("issue 3097 ac:2 a stop action, the cap and another run-ending status are a
   assert.equal(validateCoordinatorHandback({ ...base, nextAction: "" }).refusal, "missing_fields");
   assert.equal(validateCoordinatorHandback({ ...base, nextAction: "run_draft_gate", verdictRefusal: { reason: "ci_red" } }).refusal, "verdict_refusal_route");
 });
+
+test("issue 4033: the coordinator runs the base refresh and hands back only on a fail-closed resolver", async () => {
+  const text = await rule();
+  assert.doesNotMatch(text.match(/for example ([^)]*)\)/)[1], /resolve_merge_conflicts/);
+  for (const needle of ["resolve-pr-conflicts.mjs --push", "waits for CI", "re-runs `loop gate-coordination` and continues in the same run", "fails closed", "conflictFiles", "and the recovery", "not a routine boundary", "is not routine and is not `resolve_merge_conflicts`"]) {
+    assert.ok(text.includes(needle), needle);
+  }
+  assert.match(await readRepo("agents/templates/coordinator.md"), /On `resolve_merge_conflicts` you run the base refresh yourself and hand back only when `resolve-pr-conflicts\.mjs` fails closed, under `COORDINATOR-ROUND-BOUNDARY-HANDBACK`/);
+});
