@@ -901,7 +901,7 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
       decision: "deny",
       reason: withHookMarker("GATE_COORDINATOR_REQUIRED",
         `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the dev-loop coordinator. ` +
-        "Run `dev-loops-run scripts/loop/emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --harness <claude|pi|codex>` and dispatch its printed `dispatchPayload` to the `gate-coordinator` agent unchanged; it dispatches the round's review and judge agents and returns the typed round result." +
+        "Run `dev-loops-run --repo-root <worktree> scripts/loop/emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --harness <claude|pi|codex>` and dispatch its printed `dispatchPayload` to the `gate-coordinator` agent unchanged; it dispatches the round's review and judge agents and returns the typed round result." +
         dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
     };
   }
@@ -917,7 +917,7 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
       : pointerRole === FIXER_AGENT_TYPE
         ? "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`"
         : pointerRole === GATE_COORDINATOR_AGENT_TYPE
-          ? "`dev-loops-run scripts/loop/emit-gate-coordinator-work-order.mjs --harness claude --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--operator-focus-file <path>]`"
+          ? "`dev-loops-run --repo-root <worktree> scripts/loop/emit-gate-coordinator-work-order.mjs --harness claude --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--operator-focus-file <path>]`"
           : `\`dev-loops-run scripts/loop/emit-worker-work-order.mjs --role ${pointerRole} --harness claude --repo <owner/name> (--issue <n> | --pr <n> | --plan-file <path>)\``;
     return {
       decision: "deny",

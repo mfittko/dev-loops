@@ -43,7 +43,7 @@ function markedRuleIds(docsDir) {
  * render may name. Returns `{ ok: true, text }` or a refusal
  * `{ ok: false, refused: true, reason, error, recovery }`.
  */
-export function buildRoleTemplate({ docsDir, docs, pins, render, subject, artifact, source, rerun, markedIds }) {
+export function buildRoleTemplate({ docsDir, docs, pinDocs, pins, render, subject, artifact, source, rerun, markedIds }) {
   const files = docs.map((file) => path.join(docsDir, file));
   const missing = files.find((file) => !existsSync(file));
   if (missing) {
@@ -55,7 +55,8 @@ export function buildRoleTemplate({ docsDir, docs, pins, render, subject, artifa
   if (unresolved.length > 0) {
     return refuse("rule_unresolved", `The ${artifact} names rule IDs with no rule marker in ${docsDir}: ${unresolved.join(", ")}`, `operator: reinstall the dev-loops package, or fix the source: add the rule marker for ${unresolved[0]} under ${docsDir} or update ${source} to the current rule ID, ${rerun}`);
   }
-  const text = files.map((file) => readFileSync(file, "utf8")).join("\n");
+  // The pins check the contract docs only: `pinDocs` leaves out the role's own source, which may repeat a pinned phrase.
+  const text = (pinDocs ?? docs).map((file) => readFileSync(path.join(docsDir, file), "utf8")).join("\n");
   const drifted = pins.map(([pin]) => pin).filter((pin) => !text.includes(pin));
   if (drifted.length > 0) {
     return refuse("contract_drift", `The ${subject} docs no longer hold pinned phrases the ${artifact} projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update ${source} to the current contract text for ${drifted[0]}, ${rerun}`);
@@ -172,7 +173,7 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
   };
   const docs = refiner ? [source, grill] : gate ? [source, ...GATE_DOCS] : [source];
   const pins = refiner ? [[`## ${grillHeading}`], ["| Gap kind | Detection signal |"]] : gate ? CONTRACT_PINS : [];
-  return buildRoleTemplate({ docsDir, docs, pins, render, markedIds: new Set(defs.keys()), subject: `${role} template`, artifact: "template", source: `agents/templates/${role}.md`, rerun: "then pull the role template again." });
+  return buildRoleTemplate({ docsDir, docs, pinDocs: refiner || gate ? docs.slice(1) : docs, pins, render, markedIds: new Set(defs.keys()), subject: `${role} template`, artifact: "template", source: `agents/templates/${role}.md`, rerun: "then pull the role template again." });
 }
 
 /**

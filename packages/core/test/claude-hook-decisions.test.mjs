@@ -1941,7 +1941,7 @@ test("decideAgentDispatch denies gate-pointer review and judge dispatches from t
       assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
       assert.match(d.reason, /GATE-EXEC-GATE-COORDINATOR/);
       assert.match(d.reason, /`gate-coordinator` agent/);
-      assert.match(d.reason, /emit-gate-coordinator-work-order\.mjs.*`dispatchPayload`.*unchanged/);
+      assert.match(d.reason, /dev-loops-run --repo-root <worktree> scripts\/loop\/emit-gate-coordinator-work-order\.mjs.*`dispatchPayload`.*unchanged/);
     }
   }
 });
@@ -2176,7 +2176,7 @@ test("a prose gate-coordinator dispatch is denied and names its emitter, from th
   for (const target of ["gate-coordinator", "dev-loops:gate-coordinator"]) {
     const { decision, reason } = dispatch("dev-loop", target, "Run the draft_gate round for PR 7.");
     assert.equal(decision, "deny", target);
-    assert.match(reason, /emit-gate-coordinator-work-order\.mjs --harness claude --repo <owner\/name> --pr <n> --gate/);
+    assert.match(reason, /dev-loops-run --repo-root <worktree> scripts\/loop\/emit-gate-coordinator-work-order\.mjs --harness claude --repo <owner\/name> --pr <n> --gate/);
     assert.equal(dispatch("dev-loop", target, pointerOf("gate-coordinator")).decision, "allow", target);
   }
 });

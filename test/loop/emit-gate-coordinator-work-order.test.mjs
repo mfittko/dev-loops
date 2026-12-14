@@ -110,7 +110,14 @@ test("a template rule with no rule marker makes the emitter refuse rule_unresolv
 });
 
 test("a gate doc that loses a contract pin makes the emitter refuse contract_drift", async () => {
-  const [pin] = CONTRACT_PINS[0];
+  await assertPinDrift(CONTRACT_PINS[0][0]);
+});
+
+test("a gate doc that loses a pinned phrase the template also holds makes the emitter refuse contract_drift", async () => {
+  await assertPinDrift("planDispatchRetry");
+});
+
+async function assertPinDrift(pin) {
   await withPackage((docsDir) => {
     for (const name of ["gate-coordinator-contract.md", "gate-coordinator-fanout-contract.md", "gate-judge-contract.md", "gate-fixer-contract.md", CONTRACT_FILE]) {
       const file = path.join(docsDir, name);
@@ -129,7 +136,7 @@ test("a gate doc that loses a contract pin makes the emitter refuse contract_dri
       registerRoleTemplate("gate-coordinator", () => buildSourceTemplate("gate-coordinator"));
     }
   });
-});
+}
 
 const planOf = (root, gate = "draft_gate") => JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `${gate}-${HEAD}`, "current.json"), "utf8"));
 const REVIEW_ARGS = ["--repo", "o/r-x", "--pr", "7", "--gate", "review", "--head-sha", HEAD, "--harness", "claude"];
