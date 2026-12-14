@@ -78,7 +78,7 @@ export async function main(argv = process.argv.slice(2), { wait = waitUntil } = 
       result = { ...result, ...pending, reissue: `${reissue} -- ${options.probe.map(shellWord).join(" ")}` };
     }
   } catch (error) {
-    result = { ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.code === "string" ? { code: error.code } : {}), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) };
+    result = { ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.code === "string" ? { code: error.code } : {}), recovery: typeof error?.recovery === "string" ? error.recovery : undefined };
   }
   emitResult(result);
   process.exitCode = result.ok ? EXIT[result.outcome] : 1;
