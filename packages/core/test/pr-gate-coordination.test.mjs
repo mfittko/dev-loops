@@ -5186,6 +5186,20 @@ test("cap brakes: a pre_approval_gate round posted past the ceiling stops with r
   }
 });
 
+// GATE-COMMENT-BLOCKED-BY: a pre_approval_gate verdict blocked only by unticked rows reruns the gate up to the round ceiling (cap+2), then stops.
+test("a ready PR whose pre_approval_gate verdict is blocked only by unticked_checkboxes runs the gate at the round ceiling and stops past it with a recovery", () => {
+  const head = "ab".repeat(20);
+  const blocked = { visible: true, headSha: head, verdict: "blocked", blockedBy: ["unticked_checkboxes"], contractComplete: true };
+  const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", maxCopilotRounds: 0, draftGate: clean, draftGateMarker: clean, preApprovalGate: blocked, preApprovalGateMarker: blocked };
+  const atCeiling = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round: 4, cap: 2, items: [] } });
+  assert.equal(atCeiling.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, atCeiling.reason);
+  const past = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round: 5, cap: 2, items: [] } });
+  assert.equal(past.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.match(past.reason, /round_cap_reached/);
+  assert.ok(past.recovery, "the stop carries a recovery");
+});
+
 // Issue 3604: a posted round whose open act items are all PR-body items, with the PR body edited since, returns the gate round on a draft and a ready PR, below and past the cap.
 test("body-only retirement (issue 3604): the gate round runs on a ready PR and on a draft PR past the cap, while a draft PR below the cap keeps the converged post", () => {
   const head = "ab".repeat(20);
