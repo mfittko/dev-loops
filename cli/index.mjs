@@ -333,7 +333,7 @@ export const SUBCOMMAND_ROUTES = {
     "pre-pr-review":        "scripts/loop/record-pre-pr-review.mjs",
     "spec-lint":            "scripts/loop/spec-lint.mjs",
     "hook-commit-proposal": "scripts/loop/hook-commit-proposal.mjs",
-    "validation-record":   "scripts/loop/validation-record.mjs",
+    "validation-record":    "scripts/loop/validation-record.mjs",
   },
   pr: {
     create:             "scripts/github/create-pr.mjs",

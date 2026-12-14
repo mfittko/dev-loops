@@ -299,7 +299,16 @@ test("the proposal CLI prints the documented shape and refuses with a code and a
   assert.deepEqual(Object.keys(JSON.parse(none.out)), ["ok", "code", "message", "recovery"]);
   assert.equal(JSON.parse(none.out).code, "no_hook_changes");
   assert.equal(JSON.parse((await run1(["--lane", "bogus"])).out).code, "lane_not_found");
-  assert.equal((await run1([])).code, 1);
+  const noLane = await run1([]);
+  assert.equal(noLane.code, 1);
+  assert.deepEqual(Object.keys(JSON.parse(noLane.out)), ["ok", "code", "message", "recovery"]);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "hook-commit-nogit-"));
+  const out = capture();
+  process.exitCode = 0;
+  await proposalCli(["--lane", "issue-1"], { stdout: out.stream, stderr: capture().stream, cwd: outside });
+  assert.equal(process.exitCode, 1);
+  process.exitCode = 0;
+  assert.deepEqual(Object.keys(JSON.parse(out.chunks.join(""))), ["ok", "code", "message", "recovery"]);
   assert.match((await run1(["--help"])).out, /--lane <kind>-<n>/u);
   editHooks(f);
   const ok = await run1(["--lane", "issue-1"]);

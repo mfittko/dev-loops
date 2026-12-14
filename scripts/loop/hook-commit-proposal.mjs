@@ -14,8 +14,8 @@ Without the Claude Code ask dialog (Pi, Codex) the operator commits the hook fil
 
 ${JQ_OUTPUT_USAGE}`;
 
-const refuse = (stdout, error) => {
-  stdout.write(`${JSON.stringify({ ok: false, error: error.message, recovery: "run with --help for the usage" })}\n`);
+const refuse = (stdout, code, message, recovery) => {
+  stdout.write(`${JSON.stringify({ ok: false, code, message, recovery })}\n`);
   process.exitCode = 1;
 };
 
@@ -31,15 +31,21 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     }
     if (!args.help && !args.lane) throw new Error("--lane is required");
   } catch (error) {
-    return refuse(stdout, error);
+    return refuse(stdout, "invalid_arguments", error.message, "run with --help for the usage");
   }
   if (args.help) {
     stdout.write(`${USAGE}\n`);
     return;
   }
+  let mainCheckout;
+  try {
+    mainCheckout = resolveMainCheckout(cwd);
+  } catch (error) {
+    return refuse(stdout, "not_a_repository", error.message, "run from inside the dev-loops checkout or one of its lane worktrees");
+  }
   let result;
   try {
-    const { ok, repo, lane, branch, parentSha, paths, digest, diff, ask } = computeProposal(resolveMainCheckout(cwd), args.lane);
+    const { ok, repo, lane, branch, parentSha, paths, digest, diff, ask } = computeProposal(mainCheckout, args.lane);
     result = { ok, repo, lane, branch, parentSha, paths, digest, diff, ask };
   } catch (error) {
     if (!error?.code) throw error;
