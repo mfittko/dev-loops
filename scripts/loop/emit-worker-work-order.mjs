@@ -11,7 +11,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { resolveSpecFromBody } from "@dev-loops/core/loop/spec-authority";
 import { classifyValidationCommand, readValidationPaths } from "@dev-loops/core/loop/validation-classify";
-import { OperatorFocusRefusal, normalizeWorkerInstruction } from "./_operator-focus.mjs";
+import { OperatorFocusRefusal, instructionDigestEntry, normalizeWorkerInstruction } from "./_operator-focus.mjs";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseIssueNumber, parsePrNumber } from "../_cli-primitives.mjs";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
@@ -227,7 +227,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       seamInput: { repo, pr: prState?.number, headSha: target.headSha, tmpRoot: executionTmpRoot },
     }, checkout);
     const roleTemplate = await pinRoleTemplate({ role, tmpRoot: executionTmpRoot, config, angleSelection });
-    const workOrder = { role, operation: operationFor(role), target, specSource, specRef, specDigest, ...projection, ...(instruction ? { instruction } : {}), angleSelection, roleTemplate, requiredReads };
+    const workOrder = { role, operation: operationFor(role), target, specSource, specRef, specDigest, ...projection, ...(instruction ? { instruction, ...instructionDigestEntry(instruction) } : {}), angleSelection, roleTemplate, requiredReads };
     const identity = { workOrderRef, workOrderDigest: workOrderDigest(workOrder), executionIdentity };
     const model = harness === "codex" ? null : resolveRoleModel(config, { role, harness });
     const nativeOverrides = harness === "codex" ? resolveRoleDispatch(configResult, { role, harness }).nativeOverrides : {};

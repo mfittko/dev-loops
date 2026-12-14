@@ -512,6 +512,15 @@ test("a worker instruction is stored in the order and enters the digest; an abse
   });
 });
 
+test("two corrections that start with a slash give different digests (the canonicalizer drops absolute-path strings)", async () => {
+  await withInstructionCheckout(async ({ emit, orderOf }) => {
+    const a = (await emit({ correction: "/a: fix it" })).out;
+    assert.match((await orderOf(a)).instructionDigest, /^[0-9a-f]{64}$/);
+    const b = (await emit({ correction: "/b: fix it" })).out;
+    assert.notEqual(a.workOrderDigest, b.workOrderDigest);
+  });
+});
+
 test.each([
   ["an unreadable file", undefined, { file: "missing.json" }, /missing or unreadable/],
   ["non-JSON", "{nope", {}, /not JSON/],

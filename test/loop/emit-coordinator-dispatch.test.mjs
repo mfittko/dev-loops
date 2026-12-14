@@ -505,6 +505,17 @@ test("--operator-focus-file stores a normalized copy and operatorFocus on the fr
   });
 });
 
+test("--operator-focus-file refuses an empty value with a recovery", async () => {
+  await withDirs(async (ctx) => {
+    const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", ctx.tmp, "--operator-focus-file", ""], { cwd: ctx.dir });
+    assert.equal(result.code, 1);
+    const refusal = JSON.parse(result.stdout);
+    assert.match(refusal.error, /must not be an empty value/);
+    assert.match(refusal.recovery, /omit the flag/);
+    assert.equal(existsSync(path.join(ctx.tmp, "coordinator-work-orders")), false);
+  });
+});
+
 test("--operator-focus-file refuses a malformed file before materialization, and refuses without --harness", async () => {
   await withDirs(async (ctx) => {
     const focusFile = path.join(ctx.dir, "focus.json");

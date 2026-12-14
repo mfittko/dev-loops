@@ -25,7 +25,7 @@ import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
 import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile } from "./_operator-focus.mjs";
 
 const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--allowed-file <path>]... [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>] [--operator-focus-file <path>]]
-       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>]
+       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>] [--operator-focus-file <path>]
 --operator-focus-file <path> (every entry, with --harness) validates the orchestrator's focus file (GATE-EXEC-OPERATOR-FOCUS), writes a normalized copy next to the unit and stores operatorFocus { path, round?, items? } in the order. The focus bytes change the digest and so the unit; a malformed file refuses before materialization.
 Derives the coordinator work order from the resolved handoff envelope. The allowed-file list
 always includes changes/<issue>-*.md (the PR number for a unit without an issue).
@@ -220,6 +220,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (!fresh && FRESH_ONLY_OPTIONS.some((option) => values[option] !== undefined)) return fail("--issue, --pr, --spike, --plan-file, --review, --ui-review, --lightweight, --lightweight-text and --auto apply only to --entry fresh", USAGE, undefined, undefined, HELP_RECOVERY);
     if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE, undefined, undefined, HELP_RECOVERY);
     if (values.harness) assertDispatchAdapter("coordinator", values.harness); // refuse before input consumption or materialization
+    if (values["operator-focus-file"] === "") return fail("--operator-focus-file must not be an empty value", USAGE, undefined, undefined, "pass the path of the operator focus file, or omit the flag");
     if (values["operator-focus-file"] !== undefined && !values.harness) return fail("--operator-focus-file needs --harness and --entry: the focus rides the materialized order", USAGE, undefined, undefined, HELP_RECOVERY);
     // A malformed focus file refuses here, before any materialization.
     const focus = await readOperatorFocusFile(values["operator-focus-file"] && path.resolve(cwd, values["operator-focus-file"])).catch((error) => {
@@ -262,7 +263,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         const text = `${JSON.stringify(focus)}\n`;
         const focusPath = path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(workOrder.target.repo), unitKey(workOrder), `operator-focus-${materializationHash(text).slice(7, 23)}.json`);
         await mkdir(path.dirname(focusPath), { recursive: true });
-        await writeFile(focusPath, text);
+        const tempPath = `${focusPath}.tmp-${randomBytes(4).toString("hex")}`;
+        await writeFile(tempPath, text);
+        await rename(tempPath, focusPath);
         workOrder = { ...workOrder, operatorFocus: { path: focusPath, ...focus }, ...operatorFocusDigestEntry(focus) };
       }
       assertContextReads("coordinator", { requiredReads: workOrder.handoff?.requiredReads ?? [], suggestedReads: workOrder.suggestedReads }, resolveRepoRoot(cwd));

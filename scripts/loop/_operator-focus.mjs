@@ -111,6 +111,11 @@ export function operatorFocusDigestEntry(focus) {
   return focus ? { operatorFocusDigest: createHash("sha256").update(JSON.stringify(focus)).digest("hex") } : {};
 }
 
+/** Exact-content digest entry of a normalized worker instruction, for the same reason as `operatorFocusDigestEntry`. */
+export function instructionDigestEntry(instruction) {
+  return instruction ? { instructionDigest: createHash("sha256").update(JSON.stringify(instruction)).digest("hex") } : {};
+}
+
 /**
  * Worker instruction: a bounded `{ correction?, commands? }` a coordinator may add to a developer or quality order.
  * A command must equal, byte for byte, an entry of `allowedCommands` (the non-templated commands of the checkout's
@@ -136,6 +141,7 @@ export function normalizeWorkerInstruction(raw, { allowedCommands, classify }) {
       if (classify(command) === "full-repository") throw new OperatorFocusRefusal(`${what} commands[${index}] runs full-repository validation: ${command}`);
       return command;
     }))];
+    if (classify(commands.join("\n")) === "full-repository") throw new OperatorFocusRefusal(`${what} commands together run full-repository validation`);
     if (commands.length > 0) instruction.commands = commands;
   }
   return Object.keys(instruction).length > 0 ? instruction : null;
