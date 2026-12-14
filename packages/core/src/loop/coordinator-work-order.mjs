@@ -82,7 +82,7 @@ export function buildCoordinatorWorkOrder(input) {
   // A unit needs an issue number; the PR number serves only a lightweight (specSource pr_body) unit.
   const n = envelope.target?.issue ?? (envelope.specSource === "pr_body" ? envelope.target?.pr : undefined);
   if (!Number.isInteger(n) || n < 1) {
-    throw new CoordinatorWorkOrderRefusal("coordinator target names no issue number (a PR number is accepted only for a lightweight pr_body unit)", "link a closing issue or a `Refs #N` line to the PR, or make the PR body a valid lightweight spec, then run `loop startup` again");
+    throw new CoordinatorWorkOrderRefusal("coordinator target names no issue number (a PR number is accepted only for a lightweight pr_body unit)", "link a closing issue or a lone `Refs #N [slice: <id>]` line to the PR, or make the PR body a valid lightweight spec, then run `loop startup` again");
   }
   // gateState.derivedAt is a collection timestamp, not semantic; every other envelope field is retained.
   const { gateState, ...handoff } = envelope;
