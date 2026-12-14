@@ -1,8 +1,9 @@
-// Worker hard limits (#3654): fixer and developer agents carry the same `## Hard limits` section.
+// Workers receive common write limits and role-specific lifecycle limits.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const read = (rel) => readFile(`${repoRoot}${rel}`, "utf8");
@@ -16,10 +17,8 @@ function hardLimits(text) {
 for (const file of ["agents/templates/fixer.md", "agents/templates/developer.md"]) {
   test(`${file} has a Hard limits section with the worker limits`, async () => {
     const section = hardLimits(await read(file));
-    assert.match(section, /Edit or Write tools/);
-    assert.match(section, /sed -i/);
-    assert.match(section, /shell redirection/);
-    assert.match(section, /any other script that rewrites files/);
+    assert.match(TEMPLATE_WORKER_RULES, /Write repository files and JSON outputs only with the file-write and file-edit tools/);
+    assert.match(TEMPLATE_WORKER_RULES, /Never write a repository file with a redirect, `tee`, `sed -i` or `perl -i`/);
     assert.match(section, /--allow-untick/);
     assert.match(section, /--allow-cross-issue/);
     assert.match(section, /merge script/);

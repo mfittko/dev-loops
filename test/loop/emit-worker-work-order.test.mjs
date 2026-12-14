@@ -59,6 +59,14 @@ test("worker emission resolves the referenced spec and pins the same projection 
       assert.match(bound.stdout, /structural-quality\.md/);
       assert.match(bound.stdout, /changes\/README\.md/);
       assert.match(bound.stdout, /<type>\(<scope>\)/);
+      assert.match(bound.stdout, /omit coauthor trailers/i);
+      if (role === "developer") {
+        assert.match(bound.stdout, /before (?:the|your) first edit[^\n]*pinned spec[^\n]*brief/i);
+        assert.match(bound.stdout, /PRE-PR-DEVELOPER-SELF-CHECK/);
+        assert.match(bound.stdout, /search forms your role permits/);
+      }
+      if (role === "docs") assert.match(bound.stdout, /review mode is read-only/i);
+      if (role === "quality") assert.match(bound.stdout, /repository-setting follow-ups/i);
       assert.ok(order.angleSelection.draft_gate.length > 0);
       assert.ok(order.angleSelection.pre_approval_gate.length > 0);
       assert.match(bound.stdout, /### Angle: threat-model\b/);
