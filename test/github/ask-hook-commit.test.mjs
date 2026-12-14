@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, test } from "bun:test";
 import {
-  HOOK_COMMIT_SUBJECT, HOOK_COMMIT_STALE_RECOVERY, buildHookCommitQuestion, classifyHookCommitAnswer, commitApprovedHookDiff, computeProposal,
+  HOOK_COMMIT_SUBJECT, HOOK_COMMIT_STALE_RECOVERY, SCRIPT_ROUTE, buildHookCommitQuestion, classifyHookCommitAnswer, commitApprovedHookDiff, computeProposal,
   hasHookCommitQuestion, hookCommitOutcome, parseHookCommitQuestion, resolveMainCheckout, isValidBranchName,
 } from "@dev-loops/core/github/ask-hook-commit";
 import { main as proposalCli } from "../../scripts/loop/hook-commit-proposal.mjs";
@@ -76,12 +76,12 @@ test("the proposal returns no_hook_changes when the lane holds no hook diff, eve
 
 test("the proposal refuses a control character in the diff and commits nothing, but accepts a tab", () => {
   const f = fixture();
-  for (const [name, line] of [["ESC conceal", "\u001b[8mhidden\u001b[0m"], ["carriage return", "shown\rhidden"], ["C1 CSI", "\u009b8mhidden"], ["DEL", "a\u007fb"]]) {
+  for (const [name, line] of [["ESC conceal", "\u001b[8mhidden\u001b[0m"], ["carriage return", "shown\rhidden"], ["C1 CSI", "\u009b8mhidden"], ["DEL", "a\u007fb"], ["ZWSP", "x\u{200b}y"], ["ZWNJ", "x\u{200c}y"], ["ZWJ", "x\u{200d}y"], ["LRM", "x\u{200e}y"], ["RLM", "x\u{200f}y"], ["LS", "x\u{2028}y"], ["PS", "x\u{2029}y"], ["BOM", "x\u{feff}y"], ["ALM", "x\u{61c}y"], ["LRE", "x\u{202a}y"], ["RLE", "x\u{202b}y"], ["PDF", "x\u{202c}y"], ["LRO", "x\u{202d}y"], ["RLO", "if (a /* \u{202e} } */) {"], ["LRI", "x\u{2066}y"], ["RLI", "x\u{2067}y"], ["FSI", "x\u{2068}y"], ["PDI", "x\u{2069}y"]]) {
     write(f.lane, ".claude/hooks/hand.mjs", `export const a = 2;\n// ${line}\n`);
     assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "control_characters" && /Remove the control characters/.test(e.recovery), name);
     assert.equal(run(f.lane, "rev-parse", "HEAD"), run(f.root, "rev-parse", "main"), name);
   }
-  write(f.lane, ".claude/hooks/hand.mjs", "export const a = 2;\n\t// indented\n");
+  write(f.lane, ".claude/hooks/hand.mjs", "export const a = 2;\n\t// indented caf\u{e9}\n");
   assert.equal(computeProposal(f.root, "issue-1").ok, true);
 });
 
@@ -89,6 +89,12 @@ test("the proposal refuses a control character in a hook path and names the path
   const f = fixture();
   write(f.lane, ".claude/hooks/bad\u001b[8mname.mjs", "export const c = 1;\n");
   assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "control_characters" && /path/.test(e.message) && e.message.includes("bad"));
+});
+
+test("the proposal refuses a newline in a hook path", () => {
+  const f = fixture();
+  write(f.lane, ".claude/hooks/bad\nname.mjs", "export const c = 1;\n");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "control_characters" && /path/.test(e.message));
 });
 
 test("the proposal refuses a detached HEAD and the default branch with branch_refused", () => {
@@ -406,7 +412,12 @@ test("the proposal CLI prints the documented shape and refuses with a code and a
   assert.equal(none.code, 1);
   assert.deepEqual(Object.keys(JSON.parse(none.out)), ["ok", "code", "message", "recovery"]);
   assert.equal(JSON.parse(none.out).code, "no_hook_changes");
-  assert.equal(JSON.parse((await run1(["--lane", "bogus"])).out).code, "lane_not_found");
+  assert.match(JSON.parse(none.out).recovery, /Resume the lane/);
+  assert.ok(!JSON.parse(none.out).recovery.includes(SCRIPT_ROUTE));
+  const bogus = JSON.parse((await run1(["--lane", "bogus"])).out);
+  assert.equal(bogus.code, "lane_not_found");
+  assert.ok(bogus.recovery.endsWith(SCRIPT_ROUTE));
+  assert.ok(JSON.parse((await run1([])).out).recovery.endsWith(SCRIPT_ROUTE));
   const noLane = await run1([]);
   assert.equal(noLane.code, 1);
   assert.deepEqual(Object.keys(JSON.parse(noLane.out)), ["ok", "code", "message", "recovery"]);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { HookCommitRefusal, computeProposal, resolveMainCheckout } from "@dev-loops/core/github/ask-hook-commit";
+import { HookCommitRefusal, SCRIPT_ROUTE, computeProposal, resolveMainCheckout } from "@dev-loops/core/github/ask-hook-commit";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -15,8 +15,11 @@ Without the Claude Code ask dialog (Pi, Codex) the operator commits the hook fil
 
 ${JQ_OUTPUT_USAGE}`;
 
+// no_hook_changes means resume the lane; every other refusal also names the no-dialog route (R12).
+const withRoute = (code, recovery) => (code === "no_hook_changes" ? recovery : `${recovery} ${SCRIPT_ROUTE}`);
+
 const refuse = (stdout, code, message, recovery) => {
-  stdout.write(`${JSON.stringify({ ok: false, code, message, recovery })}\n`);
+  stdout.write(`${JSON.stringify({ ok: false, code, message, recovery: withRoute(code, recovery) })}\n`);
   process.exitCode = 1;
 };
 
@@ -50,8 +53,8 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     result = { ok, repo, lane, branch, parentSha, paths, digest, diff, ask };
   } catch (error) {
     result = error instanceof HookCommitRefusal
-      ? { ok: false, code: error.code, message: error.message, recovery: error.recovery }
-      : { ok: false, code: "proposal_failed", message: String(error?.stderr?.toString?.().trim() || error?.message || error).split("\n")[0], recovery: "Check the lane worktree with `git status` (an unborn HEAD or a locked repository stops the proposal), then run the proposal again." };
+      ? { ok: false, code: error.code, message: error.message, recovery: withRoute(error.code, error.recovery) }
+      : { ok: false, code: "proposal_failed", message: String(error?.stderr?.toString?.().trim() || error?.message || error).split("\n")[0], recovery: withRoute("proposal_failed", "Check the lane worktree with `git status` (an unborn HEAD or a locked repository stops the proposal), then run the proposal again.") };
   }
   process.exitCode = emitResult(result, { jq: args.jq, fields: args.fields, silent: args.silent, stdout, stderr });
 }

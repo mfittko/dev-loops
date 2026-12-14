@@ -21,10 +21,10 @@ const MAX_BUFFER = 64 * 1024 * 1024;
 const LANE_RE = /^(?:issue|pr)-[1-9]\d{0,14}$/u;
 const SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const QUESTION_RE = /^Approve hook commit for (\S+) lane (\S+) on branch (\S+) at parent ([0-9a-f]{40}) with diff (sha256:[0-9a-f]{64})\?$/u;
-const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u; // C0 except tab and newline, DEL, C1
+const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u{61c}\u{200b}-\u{200f}\u{2028}\u{2029}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{feff}]/u; // C0 except tab and newline, DEL, C1, zero-width, line and paragraph separators, bidirectional controls
 const OPTION_DESCRIPTIONS = { Yes: "Commit this hook diff", No: "Do not commit" };
 const PROPOSE = "dev-loops-run --repo-root <checkout> cli/index.mjs loop hook-commit-proposal --lane <kind>-<n>";
-const SCRIPT_ROUTE = "Without the Claude Code ask dialog (Pi, Codex) the operator commits the hook files through the scoped script of the worktree guidance.";
+export const SCRIPT_ROUTE = "Without the Claude Code ask dialog (Pi, Codex) the operator commits the hook files through the scoped script of the worktree guidance.";
 export const HOOK_COMMIT_STALE_RECOVERY = `Recovery: the proposal changed after it was shown. Run \`${PROPOSE}\` again and ask the printed question once.`;
 
 /** A refusal with a stable code and the recovery step that follows it. */
@@ -124,7 +124,7 @@ function proposalIn(ctx, env) {
   const diff = git(worktree, ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", parentSha, tree]);
   const diffText = diff.toString("utf8");
   // A terminal escape or carriage return can hide a line in the ask dialog while the hook still commits it.
-  const badPath = names.find((n) => CONTROL_RE.test(n));
+  const badPath = names.find((n) => CONTROL_RE.test(n) || n.includes("\n"));
   if (badPath !== undefined || CONTROL_RE.test(diffText)) throw new HookCommitRefusal("control_characters", `the hook ${badPath === undefined ? "diff" : `path ${JSON.stringify(badPath)}`} holds a terminal control character that the approval dialog could hide`, "Remove the control characters from the hook file (only tab and newline are allowed), then run the proposal again.");
   const facts = { repo: ctx.repo, lane: ctx.lane, branch: ctx.branch, parentSha, digest: `sha256:${createHash("sha256").update(diff).digest("hex")}` };
   const preview = buildHookCommitPreview({ ...facts, paths: names, diff: diffText });
