@@ -161,7 +161,7 @@ test("issue-based shorthand auto dev-loop trigger is documented as one public in
     readRepo("agents/templates/coordinator.md"),
   ]);
 
-  for (const content of [publicContract, devLoopSkill, issueIntakeSkill, devLoopAgent]) {
+  for (const content of [publicContract, devLoopSkill, issueIntakeSkill]) {
     assert.match(content, /auto dev loop on issue/i);
   }
 
@@ -188,8 +188,8 @@ test("issue-based shorthand auto dev-loop trigger is documented as one public in
   assert.match(issueIntakeSkill, /after approval, report `waiting_for_merge_authorization` and stop again/i);
   assert.doesNotMatch(issueIntakeSkill, /Only when merge has been explicitly authorized for this issue\/PR scope:/i);
 
-  assert.match(devLoopAgent, /Interpret issue-based shorthand triggers/i);
-  assert.match(devLoopAgent, /not a second public workflow entrypoint/i);
+  assert.match(devLoopAgent, /`startup\.auto` selects the routed skill's auto mode/);
+  assert.match(devLoopAgent, /deferring to the `dev-loop` skill/);
 });
 
 
