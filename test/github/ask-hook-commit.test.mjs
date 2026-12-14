@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "bun:test";
+import { afterAll, beforeAll, test } from "bun:test";
 import {
   HOOK_COMMIT_SUBJECT, HOOK_COMMIT_STALE_RECOVERY, buildHookCommitQuestion, classifyHookCommitAnswer, commitApprovedHookDiff, computeProposal,
   hasHookCommitQuestion, hookCommitOutcome, parseHookCommitQuestion, resolveMainCheckout, isValidBranchName,
@@ -21,7 +21,10 @@ const HOOK_MIRROR = path.join(repoRoot, ".claude/hooks/_ask-hook-commit.mjs");
 
 // An empty HOME keeps the developer's global git config (commit.gpgSign, core.hooksPath) out of the fixtures and the module under test.
 const EMPTY_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "hook-commit-home-"));
-process.env.HOME = EMPTY_HOME;
+// The runner uses --no-isolate, so HOME is restored for the test files that run after this one.
+const SAVED_HOME = process.env.HOME;
+beforeAll(() => { process.env.HOME = EMPTY_HOME; });
+afterAll(() => { if (SAVED_HOME === undefined) delete process.env.HOME; else process.env.HOME = SAVED_HOME; });
 const run = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: EMPTY_HOME } }).trim();
 const write = (root, rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
 const stubScan = (root, name, body) => { const p = path.join(root, name); fs.writeFileSync(p, body); return p; };
@@ -38,7 +41,9 @@ function fixture() {
   write(root, "src/app.mjs", "export const app = 1;\n");
   run(root, "add", "-A");
   run(root, "commit", "-q", "-m", "init");
-  const lane = path.join(root, "tmp/worktrees/dev-loops/issue-1");
+  run(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  run(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  const lane =path.join(root, "tmp/worktrees/dev-loops/issue-1");
   run(root, "worktree", "add", "-q", "-b", "issue-1", lane);
   const cleanScan = stubScan(root, "scan-clean.mjs", "process.exit(0);\n");
   return { root, lane, cleanScan };
@@ -273,6 +278,35 @@ test("a crash between the ref update and the index reset is detected as a staged
   assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && /git reset -q -- \.claude\/hooks/.test(e.recovery));
 });
 
+test("a staged hook edit with a restored worktree file is not refused as a revert", () => {
+  const f = fixture();
+  write(f.lane, ".claude/hooks/hand.mjs", "export const a = 2;\n");
+  run(f.lane, "add", ".claude/hooks/hand.mjs");
+  write(f.lane, ".claude/hooks/hand.mjs", "export const a = 1;\n");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "no_hook_changes");
+  assert.equal(run(f.lane, "diff", "--cached", "--name-only"), ".claude/hooks/hand.mjs");
+});
+
+test("a staged revert is named alone when the worktree holds another hook edit", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  assert.match(outcome(f, payload(p)), /committed/u);
+  run(f.lane, "read-tree", "HEAD~1");
+  run(f.lane, "add", ".claude/hooks/_gen.mjs");
+  write(f.lane, ".claude/hooks/new.mjs", "export const c = 1;\n");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && e.recovery.includes("git reset -q -- .claude/hooks/hand.mjs") && !e.recovery.includes("_gen.mjs"));
+});
+
+test("a lane is refused when origin/HEAD cannot be read", () => {
+  const f = fixture();
+  editHooks(f);
+  run(f.root, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+  const before = run(f.lane, "rev-parse", "HEAD");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "branch_refused" && /git remote set-head origin --auto/u.test(e.recovery));
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), before);
+});
+
 test("a lane on a non-main default branch is refused through origin/HEAD", () => {
   const f = fixture();
   editHooks(f);
@@ -360,6 +394,7 @@ test("the proposal CLI prints the documented shape and refuses with a code and a
   const unborn = fs.mkdtempSync(path.join(os.tmpdir(), "hook-commit-unborn-"));
   run(unborn, "init", "-q", "-b", "feature");
   run(unborn, "remote", "add", "origin", "https://github.com/example/fixture.git");
+  run(unborn, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   fs.mkdirSync(path.join(unborn, "tmp/worktrees/dev-loops"), { recursive: true });
   fs.symlinkSync(unborn, path.join(unborn, "tmp/worktrees/dev-loops/issue-1"));
   const out2 = capture();

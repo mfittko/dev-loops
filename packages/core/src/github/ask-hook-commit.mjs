@@ -84,8 +84,11 @@ function laneContext(mainCheckout, lane) {
     if (error?.status !== 1) throw new HookCommitRefusal("branch_unreadable", `git could not read the lane branch (${firstLine(error)})`, "Retry once. If it repeats, check the lane worktree with `git status`.");
     branch = null;
   }
-  let defaultBranch = null;
-  try { defaultBranch = gitText(worktree, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace(/^origin\//u, ""); } catch { /* no origin/HEAD: main and master stay refused */ }
+  // commit-tree and update-ref skip the pre-commit guard, so this is the only default-branch check: fail closed without origin/HEAD.
+  let defaultBranch;
+  try { defaultBranch = gitText(worktree, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace(/^origin\//u, ""); } catch {
+    throw new HookCommitRefusal("branch_refused", "git cannot read the default branch (refs/remotes/origin/HEAD is missing)", "Run `git remote set-head origin --auto` in the main checkout, then run the proposal again.");
+  }
   if (!branch || ["main", "master", defaultBranch].includes(branch)) {
     throw new HookCommitRefusal("branch_refused", `the lane is on ${branch ? `the default branch ${branch}` : "a detached HEAD"}`, "Check out the lane feature branch before the hook diff is proposed.");
   }
@@ -109,7 +112,12 @@ function proposalIn(ctx, env) {
   const tree = gitText(worktree, ["write-tree"], env);
   const names = git(worktree, ["diff-tree", "-r", "--name-only", "--no-renames", "-z", parentSha, tree]).toString("utf8").split("\0").filter(Boolean).sort();
   // A hook killed between update-ref and the index reset leaves the real index at the parent content: a staged revert.
-  if (names.length === 0 && gitText(worktree, ["diff", "--cached", "--name-only", "--", HOOK_DIR]) !== "") throw new HookCommitRefusal("index_revert_staged", `the real index holds ${HOOK_DIR}/ paths that differ from HEAD, which would revert the committed hook change`, `Run \`git reset -q -- ${HOOK_DIR}\` in the lane worktree, then resume the lane.`);
+  // Only a hook path whose index entry equals HEAD~1 while HEAD differs counts, and only right after a hook commit; a staged edit does not.
+  if (git(worktree, ["log", "-1", "--format=%s", "HEAD"]).toString("utf8").trim() === HOOK_COMMIT_SUBJECT) {
+    const blob = (spec) => { try { return gitText(worktree, ["rev-parse", "--verify", "-q", spec]); } catch { return ""; } };
+    const reverted = gitText(worktree, ["diff", "--cached", "--name-only", "-z", "HEAD", "--", HOOK_DIR]).split("\0").filter(Boolean).sort().filter((n) => blob(`:${n}`) === blob(`HEAD~1:${n}`));
+    if (reverted.length > 0) throw new HookCommitRefusal("index_revert_staged", `the real index holds ${reverted.join(", ")} at the parent content, which would revert the committed hook change`, `Run \`git reset -q -- ${reverted.join(" ")}\` in the lane worktree, then resume the lane.`);
+  }
   if (names.length === 0) throw new HookCommitRefusal("no_hook_changes", `the lane has no change under ${HOOK_DIR}/`, "Resume the lane: the hook diff is already committed or was never made.");
   const diff = git(worktree, ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", parentSha, tree]);
   const facts = { repo: ctx.repo, lane: ctx.lane, branch: ctx.branch, parentSha, digest: `sha256:${createHash("sha256").update(diff).digest("hex")}` };
