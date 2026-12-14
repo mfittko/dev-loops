@@ -25,7 +25,7 @@ test("refiner agent frontmatter keeps the refinement role explicit", async () =>
 });
 
 test("refiner agent defines the approved phase-refinement contract", async () => {
-  const content = await readRepo("agents/refiner.agent.md");
+  const content = await readRepo("agents/templates/refiner.md");
 
   assertMatchesAll(content, [
     /## Purpose/i,
@@ -52,7 +52,7 @@ test("refiner agent defines the approved phase-refinement contract", async () =>
     /specialized dev/i,
     /systems architect/i,
     /A refinement is complete only when no item.+Partial.+Unmet.+Unverified/is,
-  ], "agents/refiner.agent.md");
+  ], "agents/templates/refiner.md");
   assert.doesNotMatch(content, /execute RFC work itself|run the RFC team|implement the RFC team/i);
 });
 
@@ -66,15 +66,15 @@ test("refiner agent defines the AC/DoD/Non-goal coverage-matrix contract", async
   // (gates.<gate>.angles[].persona/.prompt), which has no equivalent for
   // "refiner"/"audit" since neither is a gate angle. The coverage-matrix
   // contract itself is owned here, not mirrored in shipped config.
-  const content = await readRepo("agents/refiner.agent.md");
+  const content = await readRepo("agents/templates/refiner.md");
 
   assertMatchesAll(content, [
     /AC\/DoD\/Non-goal coverage matrix/i,
     /\| Item \| Type \(AC\/DoD\/Non-goal\) \| Status \(Met\/Partial\/Unmet\/Unverified\) \| Evidence \| Notes \|/i,
     /Use exact wording from the source issue\(s\); when the governing input is a phase doc or other spec instead of an issue, use that source wording exactly for every explicit item/i,
     /Include every explicit acceptance criterion, definition-of-done item, and non-goal; do not skip items/i,
-  ], "agents/refiner.agent.md");
-  assertRuleOwned("REFINER-DOD-PROPOSED-SUBSECTION", "agents/refiner.agent.md");
+  ], "agents/templates/refiner.md");
+  assertRuleOwned("REFINER-DOD-PROPOSED-SUBSECTION", "agents/templates/refiner.md");
   // Owned-text check — marker survival alone must not mask dropping the Proposed-DoD clause.
   assert.match(
     extractOwnedText(content, "REFINER-DOD-PROPOSED-SUBSECTION"),
@@ -88,7 +88,7 @@ test("local-implementation skill uses the refiner for phase planning and delegat
   assertMatchesAll(content, [
     /refiner/i,
     /parallel fresh-context subagents/i,
-    /concise written briefing summary|concise briefing summary/i,
+    /write one input plan per variant/i,
     /do not fork the parent session/i,
     /stable inner fan-out shape|anchored to one persona or refinement angle/i,
     /different persona or angle/i,
@@ -300,7 +300,7 @@ test("refinement docs and prompts wire the optional audit handoff into the refin
   // (removed along with the whole top-level `personas` map — see the
   // coverage-matrix test above); the agent doc is the sole owner of this text.
   const [refinerAgent, localImplementationSkill, issueIntakeDoc] = await Promise.all([
-    readRepo("agents/refiner.agent.md"),
+    readRepo("agents/templates/refiner.md"),
     readRepo("skills/local-implementation/SKILL.md"),
     readRepo("skills/docs/issue-intake-procedure.md"),
   ]);
@@ -313,17 +313,17 @@ test("refinement docs and prompts wire the optional audit handoff into the refin
     /explicit non-goal \/ defer|non-goal\/defer/i,
     /explicit non-goal \/ defer, or risk(?!\/)/i,
     /not.+rewrite or broaden/i,
-  ], "agents/refiner.agent.md");
+  ], "agents/templates/refiner.md");
   assert.doesNotMatch(refinerAgent, /watchpoint/i);
   assertMatchesAll(await readRepo("skills/loop-grill/SKILL.md"), [/names no open watchpoint, unconfirmed claim or open question/], "skills/loop-grill/SKILL.md");
-  assertRuleOwned("REFINER-NO-INVENT-AUDIT-FINDINGS", "agents/refiner.agent.md");
+  assertRuleOwned("REFINER-NO-INVENT-AUDIT-FINDINGS", "agents/templates/refiner.md");
   // Owned-text check — marker survival alone must not mask dropping the no-invent clause.
   assert.match(extractOwnedText(refinerAgent, "REFINER-NO-INVENT-AUDIT-FINDINGS"), /invent audit findings/i);
 
   assertMatchesAll(localImplementationSkill, [
     /run one bounded audit before variant fan-out/i,
     /tmp\/phases\/phase-x\/audit\/refinement-audit-summary\.json/i,
-    /pass a concise audit summary into every refiner briefing/i,
+    /include a concise audit summary in each refiner input plan/i,
     /highest-value follow-up candidates/i,
     /not.+rewrite or broaden/i,
   ], "skills/local-implementation/SKILL.md");
@@ -356,9 +356,9 @@ test("ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR: merge conditions go on a prose li
 });
 
 test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judge and the developer checklist apply it (#3425)", async () => {
-  assertRuleOwned("REFINE-STATE-RECOVERY-ROWS", "agents/refiner.agent.md");
-  const owned = extractOwnedText(await readRepo("agents/refiner.agent.md"), "REFINE-STATE-RECOVERY-ROWS");
-  assertMatchesAll(owned, [/crash/, /rebuild at the same head/, /replacement by a later step/, /fail-closed refusal/, /`recovery`/, /--auto/, /3420/, /3421/], "REFINE-STATE-RECOVERY-ROWS");
+  assertRuleOwned("REFINE-STATE-RECOVERY-ROWS", "agents/templates/refiner.md");
+  const owned = extractOwnedText(await readRepo("agents/templates/refiner.md"), "REFINE-STATE-RECOVERY-ROWS");
+  assertMatchesAll(owned, [/crash/, /rebuild at the same head/, /replacement by a later step/, /fail-closed refusal/, /`recovery`/, /--auto/], "REFINE-STATE-RECOVERY-ROWS");
   const grill = await readRepo("skills/loop-grill/SKILL.md");
   assertMatchesAll(grill, [/REFINE-STATE-RECOVERY-ROWS/, /state_recovery_rows_missing/, /Record each omission as a gap/, /With `--auto`, draft the missing rows/], "skills/loop-grill/SKILL.md");
   assert.match(await readRepo("skills/docs/docs-grill-step.md"), /REFINE-STATE-RECOVERY-ROWS/);

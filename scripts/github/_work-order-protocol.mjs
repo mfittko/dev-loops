@@ -23,6 +23,7 @@ import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 export { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, canonicalizeWorkOrder, executionIndexPath, workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
 
 export const materializationHash = sha256Hex;
+export const EMITTED_WORKER_ROLES = Object.freeze([...WORKER_CONTEXT_ROLES, "refiner"]);
 
 // The one source of the generic worker rules; templates use a checkout-independent root.
 const workerRules = (proseContract, packageRoot = "the dev-loops package root") => `## Worker rules
@@ -97,7 +98,7 @@ export async function publishExecution({ tmpRoot, identity, rooted = true }) {
 }
 
 // The one dispatch-adapter table (ADR 2482): each role names the agent a harness launches; a role without an entry has no agent definition.
-const DISPATCH_AGENTS = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop", ...Object.fromEntries(WORKER_CONTEXT_ROLES.map((role) => [role, role])) };
+const DISPATCH_AGENTS = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop", ...Object.fromEntries(EMITTED_WORKER_ROLES.map((role) => [role, role])) };
 const IDENTITY_PREFIX_OF = Object.fromEntries(Object.entries(IDENTITY_ROLES).map(([prefix, role]) => [role, prefix]));
 export const DISPATCH_HARNESSES = ["claude", "pi", "codex"];
 
@@ -124,7 +125,7 @@ export function assertDispatchAdapter(role, harness) {
 export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null }) {
   const agent = assertDispatchAdapter(role, harness);
   if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} work order`, prompt, ...(model ? { model } : {}) };
-  if (harness === "pi") return { agent, task: prompt, ...(model && WORKER_CONTEXT_ROLES.includes(role) ? { model } : {}) };
+  if (harness === "pi") return { agent, task: prompt, ...(model && EMITTED_WORKER_ROLES.includes(role) ? { model } : {}) };
   const prefix = IDENTITY_PREFIX_OF[role];
   if (typeof executionIdentity !== "string" || !new RegExp(`^${prefix}\\d+-[0-9a-f]{8}$`).test(executionIdentity)) {
     throw new WorkOrderRefusal("invalid_execution_identity", `Codex ${role} execution identity must match ${prefix}<digits>-<8 lowercase hex>`, false, "operator: re-run the emitter for this unit and dispatch the execution identity it prints");
@@ -219,7 +220,7 @@ export class WorkOrderRefusal extends Error {
 
 // A worker ref survives replacement, so a late pull must publish only to its own execution.
 function receiptName(ref, execution) {
-  const worker = WORKER_CONTEXT_ROLES.includes(ref.split(":", 1)[0]);
+  const worker = EMITTED_WORKER_ROLES.includes(ref.split(":", 1)[0]);
   return `${sha256Hex(worker ? `${ref}\n${execution}` : ref)}.json`;
 }
 export const pullReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", receiptName(ref, execution));
@@ -338,7 +339,7 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
   if (workOrderDigest(unit.workOrder) !== digest || check.receipt.templateDigest !== unit.workOrder?.roleTemplate?.digest) {
     return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${execution} and pull both receipts for the new pointer` };
   }
-  if (WORKER_CONTEXT_ROLES.includes(role) && check.receipt.materializationHash !== unit.materializationHash) {
+  if (EMITTED_WORKER_ROLES.includes(role) && check.receipt.materializationHash !== unit.materializationHash) {
     return { ok: false, reason: "materialization_mismatch", recovery: `pull the context of ${execution} again` };
   }
   if (role === "coordinator" && unit.workOrder.entry === "fresh" && unit.workOrder.startup?.lightweight) {

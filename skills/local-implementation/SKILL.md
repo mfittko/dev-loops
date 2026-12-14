@@ -282,7 +282,7 @@ When used:
 - run one bounded audit before variant fan-out
 - write the audit artifact to `tmp/phases/phase-x/audit/refinement-audit-summary.json`
 - use `node scripts/loop/run-refinement-audit.mjs --paths ... --output tmp/phases/phase-x/audit/refinement-audit-summary.json`
-- pass a concise audit summary into every refiner briefing
+- include a concise audit summary in each refiner input plan
 - keep the audit opt-in; do not turn it into a mandatory precondition
 - preserve prioritized findings, the highest-value follow-up candidates, and an explicit statement of what this phase will not rewrite or broaden in the merged plan and review artifacts
 
@@ -314,7 +314,8 @@ When a phase includes a bounded audit, inventory, or scan:
 - state explicitly what the scan does **not** authorize or rewrite in the current phase
 
 If subagents generate the variants:
-- give each variant generator a concise briefing summary that includes phase objective, in-scope work, constraints, known risks, and required outputs
+- write one input plan per variant under `tmp/phases/phase-x/`, distinct from the output path. Include the active phase spec, the variant focus, constraints, known risks, the intended output path and the optional audit summary. Preserve the spec's forecast lines.
+- emit each input with `--plan-file` using [Refiner dispatch](../docs/main-agent-contract.md#refiner-dispatch). Dispatch its emitted payload and verify pull receipts before using the variant.
 - keep each `variant-a` / `variant-b` pair anchored to one persona or refinement angle so the alternatives are directly comparable
 - when you want broader hardening, add another fan-out pass with a different persona or angle and its own `variant-a` / `variant-b` pair instead of blending multiple personas into one pair; merge across the resulting passes
 - do not fork the parent session just to share planning context; summarize it instead
@@ -415,17 +416,11 @@ For each delegated task:
 - avoid circular delegation and overlapping scopes
 - <!-- rule: LOCAL-DELEGATE-SELF-COMMIT --> `developer`/`quality`/`docs`/`fixer` dispatches COMMIT THEIR OWN WORK before exit per [LOCAL-COMMIT-BEFORE-EXIT](#implementation-loop-for-the-phase) (step 11); for a session that pushes and opens a PR (the scope step 11b defines: tracker-backed or issue-less `--lightweight`) the first push is deferred to the pre-PR review step (11b) so the branch reaches origin once, already cleaned. There is no "edit here, commit there" split: an editing sub-delegate is never told not to commit, and an orchestrator that wants a single consolidated commit performs the edits itself rather than delegating the edit and keeping the commit. The removed `DEVLOOPS_ORCHESTRATOR_OWNS_COMMIT` exemption must not be used; `subagent-stop-uncommitted-guard` remains enforced for every editing role.
 <!-- pi-only -->
-- resolve the subagent's model via `resolveRoleModel(config, { role, harness: "pi" })` (`role` = the delegate name, e.g. `developer`/`quality`/`docs`/`fixer`/`refiner`) and pass it at dispatch **only when non-null**; this is a routine **role** dispatch, so leave `kind` unset (a gate inspection-angle fan-out passes `kind: "angle"` instead — see the pull-request gate reviewer dispatch in [Gate Review Sub-Loop Contract](../docs/gate-review-sub-loop-contract.md)). Built-in Pi tiers are `null`, so this is a no-op until an operator sets `models.tiers.<alias>.pi`. See [Main-agent delegation contract](../docs/main-agent-contract.md).
+- for delegates without an emitted payload, resolve the subagent's model via `resolveRoleModel(config, { role, harness: "pi" })` and pass it at dispatch **only when non-null**; this is a routine **role** dispatch, so leave `kind` unset (a gate inspection-angle fan-out passes `kind: "angle"` instead — see the pull-request gate reviewer dispatch in [Gate Review Sub-Loop Contract](../docs/gate-review-sub-loop-contract.md)). Built-in Pi tiers are `null`, so this is a no-op until an operator sets `models.tiers.<alias>.pi`. See [Main-agent delegation contract](../docs/main-agent-contract.md).
 <!-- /pi-only -->
 - on Claude, resolve the subagent's model with `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness claude` and dispatch per `MAIN-CLAUDE-DISPATCH-MODEL`; the baked `model:` frontmatter is the fallback. See [Main-agent delegation contract](../docs/main-agent-contract.md#model-tier-at-dispatch-pi-and-claude).
 
 ### Status monitoring
-
-On Codex, refiner dispatch follows [Generic Codex dispatch](../docs/main-agent-contract.md#generic-codex-dispatch):
-run `gate resolve-role --role <name> --harness codex` from the target repo,
-forward `nativeOverrides` unchanged with `fork_turns: "none"`, and stop on
-config or native rejection without fallback. This includes artifact-only
-refiners; fixer work orders keep their immutable emitted payloads.
 
 Track each dispatched task:
 - at minimum record agent name, task summary, status (`queued`, `running`, `done`, `failed`),

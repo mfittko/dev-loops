@@ -27,7 +27,7 @@ test("each size rule is registered once and defined once in its owner (and the C
 test("the grill skill, the refiner and the developer cite the size rules, in source and Claude assets", () => {
   const cites = {
     "skills/loop-grill/SKILL.md": ["PLAN-SIZE-BAND"],
-    "agents/refiner.agent.md": ["PLAN-SIZE-BAND"],
+    "agents/templates/refiner.md": ["PLAN-SIZE-BAND"],
     "agents/templates/developer.md": ["PRE-PR-SIZE-CHECK", "LOCAL-DEV-SIZE-STOP"],
   };
   for (const [file, ids] of Object.entries(cites)) {

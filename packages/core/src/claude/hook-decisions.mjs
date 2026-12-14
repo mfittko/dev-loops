@@ -907,7 +907,8 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
   }
   const workerRole = caller === GATE_COORDINATOR_AGENT_TYPE ? null : workerContextRole(targetAgentType);
   const pointerRole = workerRole ?? (
-    !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator"
+    caller !== GATE_COORDINATOR_AGENT_TYPE && ["refiner", "dev-loops:refiner"].includes(targetAgentType) ? "refiner"
+      : !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator"
       : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null);
   if (pointerRole && !isDispatchPointer(prompt, pointerRole)) {
     const emitter = pointerRole === "coordinator"

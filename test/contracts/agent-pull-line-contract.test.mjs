@@ -1,4 +1,4 @@
-// ADR 2482 row A21 (slice S1): the agent definitions of review, judge, fixer and dev-loop name only the pull line for their
+// ADR 2482 row A21: the migrated agent definitions name only the pull line for their
 // brief and hold no procedure section that their role template also holds. Covers the sources and the generated assets.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -9,9 +9,12 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const read = (file) => readFileSync(path.join(REPO_ROOT, file), "utf8");
 const headings = (text) => [...text.matchAll(/^#{2,3} (.+)$/gm)].map((match) => match[1].trim());
 
-// agent source name, generated asset name and template of each S1 role.
-const ROLES = [["review", "review", "review"], ["judge", "judge", "judge"], ["fixer", "fixer", "fixer"], ["dev-loop", "dev-loop", "coordinator"]];
-const OTHER_BRIEF_COMMANDS = /implementation-brief|gate runbook|view-issue\.mjs|view-pr\.mjs|emit-(?:fanout-dispatch|judge-work-order|fixer-work-order|coordinator-work-order)\.mjs/;
+// Agent source name, generated asset name and template of each migrated role.
+const ROLES = [
+  ...["review", "judge", "fixer", "refiner"].map((role) => [role, role, role]),
+  ["dev-loop", "dev-loop", "coordinator"],
+];
+const OTHER_BRIEF_COMMANDS = /implementation-brief|gate runbook|view-issue\.mjs|view-pr\.mjs|emit-(?:fanout-dispatch|judge-work-order|fixer-work-order|coordinator-work-order|worker-work-order)\.mjs/;
 
 for (const [agent, asset, template] of ROLES) {
   for (const file of [`agents/${agent}.agent.md`, `.claude/agents/${asset}.md`]) {

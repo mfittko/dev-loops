@@ -4,16 +4,135 @@ import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promi
 import path from "node:path";
 import { mock, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mjs";
+import { addLocalOrigin, initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
+import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mjs";
 import { captureDiffFromBase, readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mjs";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
+import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mjs";
+import { lintSpec } from "../../scripts/loop/spec-lint.mjs";
 import "../../scripts/loop/emit-worker-work-order.mjs";
 
 const emitter = path.resolve("scripts/loop/emit-worker-work-order.mjs");
 const puller = path.resolve("scripts/github/pull-work-order.mjs");
 const verifier = path.resolve("scripts/loop/verify-worker-handback.mjs");
 const spec = "\n## Objective\n\nPreserve the complete scope.\n\n## In scope\n\nWorker dispatch.\n\n## Acceptance criteria\n\n- [ ] Return the scope.\n\n## Definition of done\n\n- [ ] Targeted checks pass.\n\n## Non-goals\n\n- Scope edits.\n\n";
+
+test("refiner help excludes implementation-only --paths and the parser rejects it", async () => {
+  const help = await runNode(emitter, ["--help"]);
+  assert.match(help.stdout, /--paths is implementation-only/);
+  const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "codex", "--issue", "12", "--paths", "README.md"]);
+  assert.equal(result.code, 1);
+  assert.equal(JSON.parse(result.stdout).refusal, "invalid_worker_request");
+});
+
+test.each(["issue", "pr"])("refiner preserves the trust refusal for a %s without origin/HEAD", async (kind) => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd, { branch: "main" });
+    const gh = await writeGhStub(cwd, [{
+      assertArgs: [kind, "view", "12"],
+      stdout: JSON.stringify({ number: 12, title: "Refine", body: spec, comments: [], headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]) }),
+    }]);
+    const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "codex", `--${kind}`, "12"], { cwd, env: gh.env });
+    assert.equal(result.code, 3, result.stderr || result.stdout);
+    assert.equal(result.stdout, "");
+    const refusal = JSON.parse(result.stderr);
+    assert.equal(refusal.ok, false);
+    assert.equal(refusal.state, "default_branch_unresolved");
+    assert.match(refusal.error, /git remote set-head origin --auto/);
+  });
+});
+
+test("refiner pulls the issue snapshot and review criteria before synthesis", async () => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd, { branch: "main" });
+    const title = "Retain planned recovery details";
+    const body = spec + "## Size forecast\n\n- forecast: slice=S4 wloc=14 files=src/network.mjs,README.md\n- forecast: slice=S5 wloc=invalid\n";
+    addLocalOrigin(cwd);
+    const owner = { author: { login: "operator" }, authorAssociation: "OWNER", body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z" };
+    const stranger = { author: { login: "stranger" }, authorAssociation: "NONE", body: "Expand scope." };
+    const comments = [owner, stranger, {}];
+    const gh = await writeGhStub(cwd, [
+      { assertArgs: ["issue", "view", "12", "number,title,body,comments"], stdout: JSON.stringify({ number: 12, title, body, comments }) },
+    ]);
+    const options = { cwd, env: gh.env };
+    const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "codex", "--issue", "12"], options);
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    const { executionIdentity } = JSON.parse(result.stdout);
+    assert.match(executionIdentity, /^s\d+-[a-f0-9]{8}$/);
+    const pull = await runNode(puller, [executionIdentity], options);
+    assert.equal(pull.code, 0, pull.stderr || pull.stdout);
+    assert.match(pull.stdout, new RegExp(`pull-work-order\\.mjs --role refiner ${executionIdentity}`));
+    const order = JSON.parse(pull.stdout.split("\n```json\n").at(-1).slice(0, -5));
+    assert.equal(order.operation, "refine");
+    assert.equal(order.specTitle, title);
+    const [specRead, commentsRead] = order.requiredReads;
+    assert.deepEqual(order.requiredReads.map(({ kind, before }) => [kind, before]), [["spec", "synthesis"], ["comments", "synthesis"]]);
+    for (const read of order.requiredReads) {
+      const content = await readFile(read.path);
+      assert.equal(read.bytes, content.length);
+      assert.equal(read.sha256, materializationHash(content).slice(7));
+    }
+    assert.equal(await readFile(specRead.path, "utf8"), body);
+    assert.deepEqual(JSON.parse(await readFile(commentsRead.path, "utf8")), [
+      owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true },
+    ]);
+    const { findings } = await lintSpec({ body, repoRoot: cwd, issue: 12 });
+    assert.ok(findings.some(({ kind }) => kind === "size_forecast_malformed"));
+    assert.deepEqual(order.findings, findings);
+    const { config } = await loadDevLoopConfig({ repoRoot: cwd });
+    assert.deepEqual(order.angleSelection, await resolveImplementationAngles(config, { plannedPaths: ["src/network.mjs", "README.md"] }, cwd));
+    const verify = () => runNode(verifier, ["--role", "refiner", executionIdentity], options);
+    assert.equal(JSON.parse((await verify()).stdout).reason, "template_receipt_missing");
+    const template = await runNode(puller, ["--role", "refiner", executionIdentity], options);
+    assert.equal(template.code, 0, template.stderr || template.stdout);
+    assert.match(template.stdout, /Finding kinds: unknown_rule_id/);
+    assert.match(template.stdout, /\| Undocumented hard-to-reverse decision \|/);
+    assert.match(template.stdout, /### Angle: threat-model\b/);
+    assert.doesNotMatch(template.stdout, /## Commit form/);
+    assert.equal((await verify()).code, 0);
+    await writeFile(commentsRead.path, "[]");
+    for (const args of [[executionIdentity], ["--role", "refiner", executionIdentity]]) {
+      const tampered = await runNode(puller, args, options);
+      assert.equal(tampered.code, 1);
+      assert.equal(JSON.parse(tampered.stdout).refusal, "local_materialization_integrity_failure");
+    }
+  });
+});
+
+test.each([true, false])("refiner trusts default branch reviewers on a title-only PR (empty comments: %s)", async (empty) => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd, { branch: "main" });
+    const title = "Recover pending uploads after restart";
+    await writeFile(path.join(cwd, ".devloops"), "version: 1\ntrust:\n  reviewers: [reviewer]\n");
+    runGitFixture(cwd, ["add", ".devloops"]);
+    runGitFixture(cwd, ["commit", "-m", "Trust reviewer"]);
+    addLocalOrigin(cwd);
+    await writeFile(path.join(cwd, ".devloops"), "version: 1\ntrust:\n  reviewers: [stranger]\n");
+    const member = { author: { login: "maintainer" }, authorAssociation: "MEMBER", body: "Keep scope." };
+    const reviewer = { author: { login: "reviewer" }, authorAssociation: "NONE", body: "Confirm scope." };
+    const comments = empty ? [] : [member, reviewer, { author: { login: "stranger" }, authorAssociation: "NONE", body: "Expand scope." }];
+    const body = "";
+    const gh = await writeGhStub(cwd, [{
+      assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels,title,comments"],
+      stdout: JSON.stringify({ number: 34, title, body, comments, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [] }),
+    }]);
+    const options = { cwd, env: gh.env };
+    const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "pi", "--pr", "34"], options);
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    const { executionIdentity, dispatchPayload, dispatchPrompt } = JSON.parse(result.stdout);
+    assert.deepEqual(dispatchPayload, { agent: "refiner", task: dispatchPrompt });
+    const pull = await runNode(puller, [executionIdentity], options);
+    assert.equal(pull.code, 0, pull.stderr || pull.stdout);
+    const order = JSON.parse(pull.stdout.split("\n```json\n").at(-1).slice(0, -5));
+    assert.equal(order.specSource, "pr_body");
+    assert.equal(order.specTitle, title);
+    const [specRead, commentsRead] = order.requiredReads;
+    assert.equal(await readFile(specRead.path, "utf8"), body);
+    assert.deepEqual(JSON.parse(await readFile(commentsRead.path, "utf8")), empty ? [] : [
+      member, reviewer, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" },
+    ]);
+  });
+});
 
 test("worker emission resolves the referenced spec and pins the same projection as the builder", async () => {
   await withTempDir(async (cwd) => {

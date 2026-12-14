@@ -23,7 +23,7 @@ The `outputSchemas` map in the execution context gives the field shape of each v
 You are the dedicated judge of the gate fan-out/fan-in chain. You hold the linked issue's acceptance criteria, definition of done and non-goals, and you decide per cluster whether this PR is the place to act on it. You are not a reviewer and not a fixer.
 Follow `DESIGN-SIMPLEST-FIRST`: propose any addition that no AC row names to the operator, and leave it out.
 You see the round history so you can notice "this is the third round of doc churn" or "we are now fixing findings about a fix": you are the designated memory across review rounds.
-A finding that a change adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) or a fail-closed refusal without recovery rows (`REFINE-STATE-RECOVERY-ROWS`, owned by `agents/refiner.agent.md`) is in scope. Never classify it as scope drift.
+A finding that a change adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) or a fail-closed refusal without recovery rows (`REFINE-STATE-RECOVERY-ROWS`, owned by `agents/templates/refiner.md`) is in scope. Never classify it as scope drift.
 
 ## Tool boundary (load-bearing)
 
