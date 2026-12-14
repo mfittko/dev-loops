@@ -100,8 +100,8 @@ const INSTRUCTION_RECOVERY = "write a JSON file { correction?: string, commands?
 /** Read and normalize the coordinator-authored worker instruction (developer and quality only); null when absent or empty. */
 async function readInstruction(file, role, checkout) {
   if (file === undefined) return null;
-  const fail = (error) => new WorkOrderRefusal("invalid_worker_instruction", error, false, INSTRUCTION_RECOVERY);
-  if (role !== "developer" && role !== "quality") throw fail("--instruction-file applies only to the developer and quality roles");
+  const fail = (error, recovery = INSTRUCTION_RECOVERY) => new WorkOrderRefusal("invalid_worker_instruction", error, false, recovery);
+  if (role !== "developer" && role !== "quality") throw fail("--instruction-file applies only to the developer and quality roles", "omit --instruction-file, or emit a developer or quality order");
   const bytes = await readFile(path.resolve(checkout, file), "utf8").catch(() => { throw fail(`worker instruction file is missing or unreadable: ${file}`); });
   let raw;
   try { raw = JSON.parse(bytes); } catch { throw fail(`worker instruction file is not JSON: ${file}`); }

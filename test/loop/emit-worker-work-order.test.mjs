@@ -471,6 +471,7 @@ const devloops = JSON.stringify({ version: 1, validation: { mode: "ci-only", pat
   { match: "docs/**", surface: "docs", commands: ["bun run test:docs", "bun scripts/run-bun-test.mjs {path}"] },
   { match: "scripts/**", surface: "scripts", commands: ["bun run test:scripts"] },
   { match: "**", surface: "all", commands: ["bun run test"] },
+  { match: "**", surface: "components", commands: ["bun run test:core", "bun run test:assets", "bun run test:extension", "bun run test:dev-loop", "bun run test:pack", "bun run test:workflows"] },
 ] } });
 
 async function withInstructionCheckout(fn) {
@@ -530,8 +531,9 @@ test.each([
   ["a command outside validation.paths", { commands: ["bun run assets:check"] }, {}, /not a non-templated command of validation\.paths/],
   ["a templated command", { commands: ["bun scripts/run-bun-test.mjs {path}"] }, {}, /not a non-templated command/],
   ["a full-repository command", { commands: ["bun run test"] }, {}, /full-repository/],
-  ["a role other than developer and quality", { correction: "x" }, { role: "docs" }, /only to the developer and quality roles/],
-])("the worker emitter refuses %s, keeps the current order and names a recovery", async (_name, instruction, options, pattern) => {
+  ["commands that together run full-repository validation", { commands: ["bun run test:docs", "bun run test:scripts", "bun run test:core", "bun run test:assets", "bun run test:extension", "bun run test:dev-loop", "bun run test:pack", "bun run test:workflows"] }, {}, /together run full-repository validation/],
+  ["a role other than developer and quality", { correction: "x" }, { role: "docs" }, /only to the developer and quality roles/, /omit --instruction-file, or emit a developer or quality order/],
+])("the worker emitter refuses %s, keeps the current order and names a recovery", async (_name, instruction, options, pattern, recovery = /emit again with --instruction-file/) => {
   await withInstructionCheckout(async ({ cwd, emit }) => {
     const first = (await emit()).out;
     const before = await readFile(path.join(cwd, "tmp", "worker-work-orders", first.workOrderRef.replace(":", "-"), "current.json"), "utf8");
@@ -539,7 +541,7 @@ test.each([
     assert.equal(result.code, 1, result.stderr);
     assert.equal(out.refusal, "invalid_worker_instruction");
     assert.match(out.error, pattern);
-    assert.match(out.recovery, /--instruction-file/);
+    assert.match(out.recovery, recovery);
     const after = await readFile(path.join(cwd, "tmp", "worker-work-orders", first.workOrderRef.replace(":", "-"), "current.json"), "utf8");
     assert.equal(after, before);
   });
