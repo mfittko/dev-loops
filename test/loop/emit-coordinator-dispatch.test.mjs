@@ -209,6 +209,31 @@ test("fresh Codex issue dispatch pins the three required bootstrap contracts", a
   });
 });
 
+test("coordinator pulls deliver only the current entry and harness with the hand-back contract", async () => {
+  const harnessHeading = { claude: "Claude CLI invocation", pi: "Pi CLI invocation", codex: "Codex bootstrap" };
+  await withDirs(async (ctx) => {
+    for (const [harness, heading] of Object.entries(harnessHeading)) {
+      for (const entry of ["fresh", "direct", "queue"]) {
+        const args = entry === "fresh" ? ["--issue", "42"] : ["--input", ctx.input];
+        const emission = await runNode(script, ["--entry", entry, "--harness", harness, "--repo", "o/r", "--tmp-root", ctx.tmp, ...args], { cwd: ctx.dir });
+        assert.equal(emission.code, 0, emission.stderr);
+        const out = JSON.parse(emission.stdout);
+        const pull = (...role) => runNode(path.resolve("scripts/github/pull-work-order.mjs"), [...role, out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+        const context = await pull();
+        assert.equal(context.code, 0, context.stderr);
+        assert.match(context.stdout, /--role coordinator/);
+        const template = await pull("--role", "coordinator");
+        assert.equal(template.code, 0, template.stderr);
+        assert.equal(template.stdout.includes("## Fresh entry"), entry === "fresh");
+        assert.deepEqual(Object.values(harnessHeading).filter((title) => template.stdout.includes(`## ${title}`)), [heading]);
+        assert.match(template.stdout, /Hand back only at the run-ending cases in \[Unit coordinator boundaries\]/);
+        assert.match(template.stdout, /startup-output path your unit ran.*openQuestions/);
+        if (entry === "fresh") assert.match(template.stdout, /loop build-envelope --input .*Validate the envelope before loading any route pack/);
+      }
+    }
+  });
+});
+
 test("Codex bootstrap uses the supplied cwd despite inherited Git directory overrides", async () => {
   await withDirs(async (ctx) => withDirs(async (foreign) => {
     execFileSync("git", ["-C", ctx.dir, "symbolic-ref", "HEAD", "refs/heads/issue-2843"]);

@@ -235,7 +235,10 @@ test("2955: one canonical run-ending list in the shared prose, no harness-specif
   for (const doc of ["agents/templates/coordinator.md"]) {
     const text = squeeze(await readRepo(doc));
     const list = between(text, "Hand back only at the run-ending cases", "The orchestrator never runs");
-    for (const item of RUN_ENDING_CASES) assert.ok(list.includes(item), `${doc} run-ending list: ${item}`);
+    assert.match(list, /\[Unit coordinator boundaries\]\(\.\.\/\.\.\/skills\/docs\/main-agent-contract\.md\)/);
+    for (const item of RUN_ENDING_CASES.filter((item) => item !== "changed route")) {
+      assert.ok(!list.includes(item), `${doc} repeats the run-ending case: ${item}`);
+    }
     assert.ok(!list.includes("SubagentHandback"), `${doc} shared paragraph must not name SubagentHandback`);
   }
   const adr = squeeze(await readRepo("docs/decisions/0220-coordinator-report-points-replace-per-phase-handback.md"));

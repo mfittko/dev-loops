@@ -2,34 +2,16 @@
 
 Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](./github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
 
-How dev-loop work is structured depends on the harness.
+The main agent delegates repo mutations to the async dev-loop coordinator and runs no gate, fixer or reviewer step. The coordinator owns Git and PR lifecycle operations within its lane and posts gate verdicts under the operating session's identity. It delegates tracked-file edits and targeted verification to authorized workers. It may write gitignored or non-repo artifacts such as scratch files, PR and comment bodies, dispatch inputs and gate ledgers. A tracked worktree file under `tmp/` is still tracked.
 
-**Under the Claude Code harness, the main session dispatches the `dev-loops:dev-loop` coordinator
-(`dev-loop` inside the dev-loops repo itself), and the coordinator is one agent that acts as a delegating
-COORDINATOR.** The main session runs no gate, fixer or reviewer step. Under Claude Code the `Agent|Task` PreToolUse hook denies a main-session `review` or `judge` dispatch whose prompt pulls a gate work order (`GATE_COORDINATOR_REQUIRED`, ADR 3876). A standalone review goes through the `dev-loop` coordinator with `loop startup --pr <n> --review`, and its interactive submit choice stays with the main session. The coordinator runs git and PR lifecycle operations, runs the
-`dev-loops` CLI (including state-changing `gate` / `pr` / `loop` subcommands), and posts gate
-verdicts under the operating session's identity. The main session is the main agent. It dispatches the coordinator. The opt-in `DEVLOOPS_MAIN_AGENT_READONLY` hook covers it (`agent_type: null`). As COORDINATOR, the dev-loop agent is read-only for
-TRACKED repo files (source, tests, docs) and MUST delegate every tracked-file implementation edit
-and targeted verification run to a fresh WORKER subagent (`developer`/`fixer`/`quality`/`docs`).
-The coordinator MAY still write EPHEMERAL gitignored/non-repo artifacts directly: `tmp/`, the
-scratchpad, and sanctioned ledger paths (the PR body markdown, comment bodies, dispatch prompts,
-gate evidence/ledgers under `tmp/gate-findings/`; tracked files of a loop worktree under `tmp/` stay denied). The `PreToolUse` Write/Edit guard hook enforces
-this boundary: opt-in via `DEVLOOPS_COORDINATOR_READONLY=1` (default fail-open), fail-closed once
-enforced, it denies a tracked-file Write/Edit whose `agent_type` is `dev-loop` or `gate-coordinator`; a worker
-subagent's `agent_type` is unaffected. It is a targeted denylist, not an airtight sandbox:
-Bash-driven tracked mutations (`git commit`, `git push`, branch creation) stay convention-enforced (a shell file write is denied by `OPS-EDITOR-TOOL-WRITES`), and
-the top-level/inline agent (`agent_type: null`) falls under the opt-in `DEVLOOPS_MAIN_AGENT_READONLY` hook described at the end of this section. On Pi, see
-"Guarded surface and deliberate ceilings" below for what it does and does not cover. **The coordinator also
-delegates code-verification/build runs** (#2082): it MUST NOT run `bun run verify`/`bun test`/
-`vitest`/`npm test`/`npm run test`, and the analogous `build` script across `bun`/`npm`/`yarn`/
-`pnpm`, inline — delegate targeted checks to a fresh worker subagent, which reports back a compact
-pass/fail plus any failing-test names; request a local full-repository run only through `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation` on a clean commit, or, when checking a pushed commit, prefer CI's structured
-conclusion (`scripts/github/probe-ci-status.mjs` / `scripts/github/detect-checkpoint-evidence.mjs`) over a local run. Enforced by the
-same opt-in `PreToolUse` Bash gate hook and the same `DEVLOOPS_COORDINATOR_READONLY=1` flag; a
-worker subagent's targeted verify/build run is unaffected; a local full-repository run is owned only by `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation` per [Validation Policy](validation-policy.md). The draft-gate `gh pr ready`
-guard still applies (harness-agnostic). A separate, stricter main-agent read-only boundary can
-also be re-imposed via the same hook — opt-in with `DEVLOOPS_MAIN_AGENT_READONLY=1` (default
-fail-open) — for repos that want it.
+On Claude Code, the main session dispatches the `dev-loops:dev-loop` coordinator (`dev-loop` inside this repository) under [MAIN-CLAUDE-DISPATCH-MODEL](#model-tier-at-dispatch-pi-and-claude). A standalone review starts with `loop startup --pr <n> --review` and the interactive submit choice stays with the main session. ADR 3876 makes the Agent/Task guard refuse a main-session `review` or `judge` dispatch that pulls a gate work order (`GATE_COORDINATOR_REQUIRED`). The coordinator write and verification guards are opt-in under `DEVLOOPS_COORDINATOR_READONLY=1` and fail closed once active. The main-session write guard uses `DEVLOOPS_MAIN_AGENT_READONLY=1`. The delegation boundary also covers tool forms outside these guards. Prefer structured CI evidence after push. Local full-repository verification goes through the producers in [Validation Policy](validation-policy.md).
+
+## Dispatching corrections and checks
+
+- Record scope and remedies on the authoritative issue, PR body or plan before emitting a worker order. Verify referenced issues exist and quote the spec's actor and requirement wherever it applies. Cite the owning rule and the fixture convention where the change extends a fixture (for example, one `RULE_FIXTURES` entry per reason variant). Check the recipient's actual tool list before assigning a tool.
+- Keep any worker commit-message file in its authorized worktree's `tmp/`. For a partial slice keep the issue open with a body line `Refs #N`. Use [ADR-PATH-NUMBERING and ADR-SUPERSEDE-NOT-REWRITE](decision-record-contract.md#rule-ownership) for decision records.
+- Name the targeted check and say when to run it. After edits, run a single Bun test file as `dev-loops-run --repo-root <checkout> scripts/run-bun-test.mjs <file>`. Run a package script in another directory as `bun run --cwd <dir> <script>`. Apply the full [changelog rules](https://github.com/mfittko/dev-loops/blob/main/changes/README.md), including code-file diffs, and the post-edit [pre-push review checks](pre-pr-review-contract.md) when applicable.
+- Review submission uses the [interactive confirmation mechanism](gate-review-comment-contract.md#review-gate-submit-modes-1840). Tool-shell TTY state supplies no proof of an operator decision (ADR 0054).
 
 ## Sanctioned tooling
 
@@ -63,11 +45,14 @@ to the index and to this section.
 
 <!-- rule: MAIN-AGENT-FILING-BLOCKER-ONLY -->
 `MAIN-AGENT-FILING-BLOCKER-ONLY`: The orchestrator files a new issue from a runner finding only
-when the finding is a blocker, that is, when it blocks a merge or deadlocks a PR. Every other
-runner finding goes as a comment on an existing issue or epic. The gate tools follow the same
-bar: `judge-pass.mjs` and `close-gate-findings.mjs` never create an issue for a deferred finding
-(see `GATE-EXEC-DEFERRAL-RECORD` in the
-[Gate review sub-loop contract](gate-review-sub-loop-contract.md)).
+when the finding blocks a merge or deadlocks a PR. The operator may also instruct filing a high-value fix through the approval question.
+Gate deferrals belong in the judge pass's batched deferral comment on the target issue
+(`GATE-EXEC-DEFERRAL-RECORD` in the [Gate review sub-loop contract](gate-review-sub-loop-contract.md)).
+Post other findings on the existing target issue or epic via `scripts/github/comment-issue.mjs`.
+The combined release retrospective decides whether to file, fold or drop each follow-up.
+Before creating an issue, including a retro follow-up, ask the operator with the title, milestone and
+priority and Yes/No options. Use the ask tool or a direct question if that tool is unavailable.
+The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runbook.md) have standing authorization.
 
 ## Questions to the operator
 
