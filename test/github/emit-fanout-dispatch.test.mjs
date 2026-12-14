@@ -133,7 +133,9 @@ test("verification emission stamps the plan and cannot resume another verificati
     await seedBundle(cwd, { gate, artifactExtra: { preApprovalVerificationId: "second-plan" } });
     const resumed = runEmitCli([...args, "--pending"], { cwd });
     assert.equal(resumed.status, 1, resumed.stderr);
-    assert.match(JSON.parse(resumed.stdout).error, /different verification round/);
+    const refusal = JSON.parse(resumed.stdout);
+    assert.match(refusal.error, /different verification round/);
+    assert.match(refusal.recovery, /without --pending/);
   });
 });
 

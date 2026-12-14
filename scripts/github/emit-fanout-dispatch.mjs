@@ -585,7 +585,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   if (jqSyntaxError !== undefined) return jqSyntaxError;
   const { preApprovalVerificationId } = artifact;
   if (pendingOnly && preApprovalVerificationId !== priorPlan?.preApprovalVerificationId) {
-    return finish({ ok: false, error: "The current context belongs to a different verification round. Run a fresh emission without --pending." }, false);
+    return finish({ ok: false, error: "The current context belongs to a different verification round.", recovery: "Run a fresh emission without --pending." }, false);
   }
 
   const fanout = artifact?.fanout;
