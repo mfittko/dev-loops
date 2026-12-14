@@ -11,7 +11,7 @@ import path from "node:path";
 import { workOrderDigest } from "./work-order-digest.mjs";
 import { validateHandoffEnvelope } from "./handoff-envelope.mjs";
 
-const INPUT_KEYS = new Set(["envelope", "allowedFiles", "pinnedReads"]);
+const INPUT_KEYS = new Set(["envelope", "pinnedReads"]);
 
 // C9: the order names the rule owners (`<doc>#<RULE-ID>`) and carries no rule prose.
 // A guard failure stays a failure and is reported, never bypassed.
@@ -31,13 +31,6 @@ export const RULE_REFERENCES = {
 
 export class CoordinatorWorkOrderRefusal extends Error {
   constructor(message, recovery) { super(message); this.recovery = recovery; }
-}
-
-/** `changes/<n>-*.md`: n is the unit's issue number; the PR number only for a lightweight (specSource pr_body) unit. */
-export function changesFragmentGlob(target, specSource) {
-  const n = target?.issue ?? (specSource === "pr_body" ? target?.pr : undefined);
-  if (!Number.isInteger(n) || n < 1) throw new CoordinatorWorkOrderRefusal("coordinator target names no issue number (a PR number is accepted only for a lightweight pr_body unit)");
-  return `changes/${n}-*.md`;
 }
 
 /** The route flags a fresh entry carries as `startup`: `review`, `uiReview` and `lightweight` are `loop startup` flags; `auto` is the operator's autonomy request (`loop startup` has no `--auto`). */
@@ -81,23 +74,15 @@ export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }
  */
 export function buildCoordinatorWorkOrder(input) {
   const unknown = Object.keys(input ?? {}).filter((key) => !INPUT_KEYS.has(key));
-  if (unknown.length > 0) throw new CoordinatorWorkOrderRefusal(`coordinator work order accepts only envelope and allowedFiles (plus the emitter's pinnedReads); refused: ${unknown.join(", ")}`);
-  const { envelope, allowedFiles = [], pinnedReads } = input ?? {};
+  if (unknown.length > 0) throw new CoordinatorWorkOrderRefusal(`coordinator work order accepts only envelope (plus the emitter's pinnedReads); refused: ${unknown.join(", ")}`);
+  const { envelope, pinnedReads } = input ?? {};
   const valid = validateHandoffEnvelope(envelope);
   if (!valid.ok) throw new CoordinatorWorkOrderRefusal(`handoff envelope is invalid: ${valid.errors.map((e) => e.field).join(", ")}`);
   if (envelope.overrides !== undefined) throw new CoordinatorWorkOrderRefusal("handoff envelope overrides are not a coordinator source; re-resolve without overrides");
-  if (!Array.isArray(allowedFiles) || allowedFiles.some((p) => typeof p !== "string" || /[\u0000-\u001f\u007f\\]/.test(p))) {
-    throw new CoordinatorWorkOrderRefusal("allowedFiles must be repository-relative paths without control characters or backslashes");
-  }
-  const ownGlob = changesFragmentGlob(envelope.target, envelope.specSource);
-  const normalized = allowedFiles.map((p) => p.split("/").filter((seg) => seg !== "" && seg !== ".").join("/"));
-  if (normalized.some((p, i) => p === "" || p.split("/").includes("..") || allowedFiles[i].startsWith("/"))) {
-    throw new CoordinatorWorkOrderRefusal("allowedFiles must be repository-relative paths");
-  }
-  // Own-fragment guard: closed allowlist. The first segment must be a plain name that is not `changes` in any case; globs, extglobs and whitespace refuse.
-  const coversChanges = (p) => p !== ownGlob && !(/^[A-Za-z0-9._-]+$/.test(p.split("/")[0]) && p.split("/")[0].toLowerCase() !== "changes");
-  if (normalized.some(coversChanges)) {
-    throw new CoordinatorWorkOrderRefusal(`allowedFiles may name only the unit's own ${ownGlob}`);
+  // A unit needs an issue number; the PR number serves only a lightweight (specSource pr_body) unit.
+  const n = envelope.target?.issue ?? (envelope.specSource === "pr_body" ? envelope.target?.pr : undefined);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new CoordinatorWorkOrderRefusal("coordinator target names no issue number (a PR number is accepted only for a lightweight pr_body unit)", "link a closing issue or a lone `Refs #N [slice: <id>]` line to the PR, or make the PR body a valid lightweight spec, then run `loop startup` again");
   }
   // gateState.derivedAt is a collection timestamp, not semantic; every other envelope field is retained.
   const { gateState, ...handoff } = envelope;
@@ -127,7 +112,6 @@ export function buildCoordinatorWorkOrder(input) {
     operation: "coordinate",
     target: envelope.target,
     handoff: { ...handoff, gateState: semanticGateState },
-    allowedFiles: [...new Set([...normalized, ownGlob])].sort(),
     ruleReferences: RULE_REFERENCES,
   };
   return { workOrder, workOrderDigest: workOrderDigest(workOrder) };

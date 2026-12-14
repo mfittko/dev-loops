@@ -134,7 +134,7 @@ const CONTEXT_KEYS = {
     "failedChecks", "failedChecksOmitted", "prBodyFingerprints"], // findings: the failed checks and the coordinator-owned PR-body items
   coordinator: [...COMMON_CONTEXT_KEYS,
     "entry", "startup", "handoff", // the findings or mode key: the entry, its flags and the handoff envelope
-    "allowedFiles", "ruleReferences"], // run values: the unit's file glob and the rule references of the entry
+    "ruleReferences"], // run values: the rule references of the entry
   "gate-coordinator": [...COMMON_CONTEXT_KEYS, "gate", "angles", "round"], // identifiers: the gate of the round; the verification angle selection, as angle names only; run values: its literal directories and agent types
 };
 for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", role === "refiner" ? "findings" : "brief", "angleSelection"];

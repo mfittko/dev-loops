@@ -125,9 +125,8 @@ for (const harness of ["claude", "pi", "codex"]) {
         assert.equal(resumed.workOrderRef, first.workOrderRef);
         assert.equal(resumed.workOrderDigest, first.workOrderDigest);
         assert.notEqual(resumed.executionIdentity, first.executionIdentity);
-        const scoped = (await emit(ctx, harness, entry, ["--allowed-file", "src/a.mjs"])).out;
-        assert.notEqual(scoped.workOrderDigest, first.workOrderDigest);
-        assert.notEqual(scoped.workOrderRef, first.workOrderRef);
+        const plan = JSON.parse(await readFile(first.planPath, "utf8"));
+        assert.equal("allowedFiles" in plan.workOrder, false);
       });
     });
   }
