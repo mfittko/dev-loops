@@ -4640,7 +4640,7 @@ async function actListFixture(ledgers, { nextAction = "fix", ledgerGate = "draft
   return { tempDir, headSha, findingsDir, detect };
 }
 const ACT = { severity: "medium", summary: "fix x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
-const BODY_ACT = { severity: "medium", summary: "PR body lacks non-goals", judgeDisposition: "act" };
+const BODY_ACT = { severity: "medium", summary: "PR body lacks non-goals", judgeDisposition: "act", remedyKind: "pr_body" };
 
 for (const gate of ["draft_gate", "pre_approval_gate"]) {
   test(`${gate}: focus past the cap clears a security act but preserves an unrelated rejected high`, async () => {
@@ -5197,7 +5197,7 @@ test("3105 AC15: the scoped rounds cap+1 and cap+2 route to the fixer, and a rou
 
 // A round of PR-body items only has no fixer route; the refusal names the ADR 0271 body-only converged post.
 test("3309: a cap-round act list of PR-body items only names the body-only converged post", async () => {
-  const result = await detectCapFixture({ cap: 2, priorRounds: 1, finding: { file: undefined, severity: "low", summary: "PR body lacks non-goals" } });
+  const result = await detectCapFixture({ cap: 2, priorRounds: 1, finding: { ...BODY_ACT, file: undefined, severity: "low" } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
   assert.match(result.agentRemedy?.command ?? "", /gate upsert-verdict .*--converged-json/);
   assert.doesNotMatch(result.agentRemedy?.command ?? "", /emit-fixer-work-order/);
@@ -5205,9 +5205,9 @@ test("3309: a cap-round act list of PR-body items only names the body-only conve
 
 // Issue 3611 (ADR 0332): the same route applies below the cap and at cap 0; run_draft_gate is forbidden and the detector is stable on a rerun.
 test("3611: a below-cap and a cap-0 all-PR-body act list routes to the body-only post, never run_draft_gate", async () => {
-  const finding = { file: undefined, severity: "medium", summary: "PR body lacks non-goals" };
+  const finding = { ...BODY_ACT, file: undefined };
   for (const { cap, priorRounds } of [{ cap: 4, priorRounds: 1 }, { cap: 0, priorRounds: 0 }]) {
-    const [first, second] = await detectCapFixture({ cap, priorRounds, finding, extraFindings: [{ severity: "low", judgeDisposition: "act", summary: "PR body lacks a validation section" }], twice: true });
+    const [first, second] = await detectCapFixture({ cap, priorRounds, finding, extraFindings: [{ ...BODY_ACT, severity: "low", summary: "PR body lacks a validation section" }], twice: true });
     assert.equal(first.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, first.reason);
     assert.equal(second.nextAction, first.nextAction);
     assert.deepEqual(second.agentRemedy, first.agentRemedy);    assert.ok(first.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
@@ -5220,15 +5220,15 @@ test("3611: a below-cap and a cap-0 all-PR-body act list routes to the body-only
 
 // Issue 3611 (ADR 0332): equal prior and current act counts trip no brake, so a blocker-free all-PR-body list gets the body-only route.
 test("3611: equal act counts with an all-PR-body act list still return the body-only agentRemedy", async () => {
-  const finding = { file: undefined, severity: "medium", summary: "PR body lacks non-goals" };
-  const result = await detectCapFixture({ cap: 4, priorRounds: 1, priorActs: 2, finding, extraFindings: [{ severity: "low", judgeDisposition: "act", summary: "PR body lacks a validation section" }] });
+  const finding = { ...BODY_ACT, file: undefined };
+  const result = await detectCapFixture({ cap: 4, priorRounds: 1, priorActs: 2, finding, extraFindings: [{ ...BODY_ACT, severity: "low", summary: "PR body lacks a validation section" }] });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
   assert.doesNotMatch(result.reason, /did not shrink|round_cap_reached/);
   assert.match(result.agentRemedy?.command ?? "", /gate upsert-verdict .*bodyOnly: true/);
 });
 
 test("3611: a below-cap all-PR-body act list with a high item reports blocked on an operator decision", async () => {
-  const result = await detectCapFixture({ cap: 4, priorRounds: 1, finding: { file: undefined, severity: "high", summary: "decide the auth model" } });
+  const result = await detectCapFixture({ cap: 4, priorRounds: 1, finding: { ...BODY_ACT, file: undefined, severity: "high", summary: "decide the auth model" } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
   assert.equal(result.blockedOn, "operator_decision");
   assert.equal(result.agentRemedy, undefined);

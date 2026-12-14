@@ -194,13 +194,13 @@ test("an act item with a missing or non-canonical fingerprint refuses", async ()
   }
 });
 
-test("an all-body or file-less act list refuses delta_body_only_act_set naming the refs, and a list with a file item passes", async () => {
-  const error = await catches(admitFixerItems(items({ source: { parsed: [bodyItem, fileless] }, guardParsed: [bodyItem, fileless] }), itemsIo()));
+test("an explicitly body-only act list refuses and a fileless code item is admitted", async () => {
+  const error = await catches(admitFixerItems(items({ source: { parsed: [bodyItem] }, guardParsed: [bodyItem] }), itemsIo()));
   assert.equal(error.refusal, "delta_body_only_act_set");
-  assert.match(error.message, new RegExp(`every act item is a PR-body item \\(no file, or remedyKind pr_body; items: ${bodyItem.fingerprint}, ${fileless.fingerprint}\\)`));
+  assert.match(error.message, new RegExp(`every act item is a PR-body item \\(remedyKind pr_body; items: ${bodyItem.fingerprint}\\)`));
   assert.match(error.message, /edit-pr\.mjs/);
   assert.doesNotMatch(error.message, /delta review/);
-  const mixed = { parsed: [ACT, bodyItem] };
+  const mixed = { parsed: [fileless, bodyItem] };
   assert.equal((await admitFixerItems(items({ source: mixed, guardParsed: mixed.parsed }), itemsIo())).source, mixed);
 });
 

@@ -373,8 +373,9 @@ Optional:
   --converged-json <path>                   draft_gate body-only post
                                             { fixerCommit, actList, bodyOnly: true }.
                                             A round whose open act items are
-                                            all PR-body items (no file named, or
-                                            remedyKind pr_body)
+                                            all PR-body items (remedyKind pr_body,
+                                            excluding review-thread and
+                                            operator-focus items)
                                             clears with no commit (ADR 0271); it
                                             refuses body_item_locatable,
                                             body_unchanged, own_commit_in_range,
@@ -3162,7 +3163,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       throw new Error(`Cannot read --converged-json "${options.convergedJson}": ${err instanceof Error ? err.message : String(err)}`);
     }
     if (convergedInput === null || typeof convergedInput !== "object" || Array.isArray(convergedInput) || convergedInput.bodyOnly !== true) {
-      throw new Error(`--converged-json "${options.convergedJson}" must be a JSON object { fixerCommit, actList, bodyOnly: true }: the body-only post is the only converged shape; an act list with a file goes to a fix commit and the next draft_gate round`);
+      throw new Error(`--converged-json "${options.convergedJson}" must be a JSON object { fixerCommit, actList, bodyOnly: true }. A body-only post requires all open act items to have remedyKind pr_body, excluding review-thread and operator-focus items. Other open act items need a fix commit and the next draft_gate round.`);
     }
   }
   // The only path that lets a clean verdict stand over open act items is the GATE-EXEC-NO-DEAD-END body-only post, checked in composeBodyOnlyConvergedDraftGate. Items compare by severity and trimmed summary as a multiset: the ledger and
