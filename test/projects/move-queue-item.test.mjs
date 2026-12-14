@@ -18,9 +18,21 @@ import {
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-function mockRunChild(responses) {
+// Ownership reads and the claim edit are answered by argv so they never shift the
+// positional graphql responses. Default: Copilot-assigned, so no claim runs.
+// `calls` records every gh argv in order.
+function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [] } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
+    calls.push(args);
+    if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) {
+      if (assignees instanceof Error) return { code: 1, stdout: "", stderr: assignees.message };
+      return { code: 0, stdout: JSON.stringify({ assignees }), stderr: "" };
+    }
+    if (args[0] === "api" && args[1] === "user") {
+      return viewer === null ? { code: 1, stdout: "", stderr: "no auth" } : { code: 0, stdout: JSON.stringify({ login: viewer }), stderr: "" };
+    }
+    if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
     if (callIndex >= responses.length) {
       throw new Error(`Unexpected gh call #${callIndex + 1} (only ${responses.length} mocked)`);
     }
@@ -1160,6 +1172,103 @@ describe("move-queue-item", () => {
       assert.equal(result.ok, true);
       assert.equal(result.item.newColumn, "Next Up");
       assert.equal("refinement" in result, false);
+    });
+  });
+
+  describe("QUEUE-NEXT-UP-OWNERSHIP (pickup-column move)", () => {
+    const REFINED_BODY = "## AC / DoD matrix\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n- none";
+    const ARGS = { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" };
+    const isEdit = (a) => a[0] === "issue" && a[1] === "edit";
+    const isMutation = (a) => a.some((x) => typeof x === "string" && /mutation/u.test(x));
+
+    // Backlog -> `toColumn` for issue #10; the body read only happens for the pickup column.
+    function responses({ pickup = true, write = true } = {}) {
+      return [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([STATUS_FIELD]) },
+        { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("Issue", 10), "Backlog")]) },
+        ...(pickup ? [{ payload: { body: REFINED_BODY } }] : []),
+        ...(write ? [{ payload: updateItemFieldResponse() }] : []),
+      ];
+    }
+
+    async function withCwd(fn) {
+      const dir = mkdtempSync(nodePath.join(tmpdir(), "move-queue-ownership-"));
+      try {
+        return await fn(dir);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    it("assigns @me to an unassigned issue before the Status mutation", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses(), { assignees: [], calls }) });
+        assert.equal(result.item.newColumn, "Next Up");
+        const edit = calls.findIndex(isEdit);
+        assert.ok(edit >= 0, "expected an issue edit");
+        assert.deepEqual(calls[edit].slice(-2), ["--add-assignee", "@me"]);
+        assert.ok(edit < calls.findIndex(isMutation), "the assignee write must precede the Status mutation");
+      });
+    });
+
+    it("refuses an issue assigned only to another human, or co-assigned with the viewer, with no write", async () => {
+      await withCwd(async (cwd) => {
+        for (const assignees of [[{ login: "alice" }], [{ login: "viewerlogin" }, { login: "alice" }]]) {
+          const calls = [];
+          await assert.rejects(
+            () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { assignees, viewer: "viewerlogin", calls }) }),
+            (err) => err.code === "ASSIGNED_TO_OTHER" && /alice/u.test(err.message) && !/viewerlogin/u.test(err.message)
+              && /dev-loops loop startup --pr <pr> --review/u.test(err.message),
+          );
+          assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+        }
+      });
+    });
+
+    it("moves an issue assigned to the viewer alone or to Copilot without an assignee write", async () => {
+      await withCwd(async (cwd) => {
+        for (const [assignees, viewer] of [[[{ login: "viewerlogin" }], "viewerlogin"], [[{ login: "copilot-swe-agent" }], null]]) {
+          const calls = [];
+          const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses(), { assignees, viewer, calls }) });
+          assert.equal(result.item.newColumn, "Next Up");
+          assert.equal(calls.some(isEdit), false);
+          assert.equal(calls.some((a) => a[0] === "api" && a[1] === "user"), viewer !== null);
+        }
+      });
+    });
+
+    it("refuses with no write when the assignee read fails", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        await assert.rejects(
+          () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { assignees: new Error("boom"), calls }) }),
+          /gh issue view 10 failed: boom/u,
+        );
+        assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+      });
+    });
+
+    it("refuses with no write when a human assignee needs a viewer login that cannot be resolved", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        await assert.rejects(
+          () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { assignees: [{ login: "alice" }], viewer: null, calls }) }),
+          /Unable to resolve the current GitHub viewer login/u,
+        );
+        assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+      });
+    });
+
+    it("reads no assignees for a move into another column", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main({ ...ARGS, toColumn: "In Progress" }, { env: {}, cwd, runChild: mockRunChild(responses({ pickup: false }), { assignees: [{ login: "alice" }], calls }) });
+        assert.equal(result.item.newColumn, "In Progress");
+        assert.equal(calls.some((a) => a[0] === "issue" && a[1] === "view"), false);
+      });
     });
   });
 

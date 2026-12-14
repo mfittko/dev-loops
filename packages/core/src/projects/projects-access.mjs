@@ -233,7 +233,7 @@ export function classifyQueueExitCode(err) {
   const code = err?.code ?? "";
   if (code.startsWith("INVALID_")) return 1;
   if (code.endsWith("_NOT_FOUND")) return 3;
-  if (code === "MISSING_REFINEMENT_ARTIFACT") return 4;
+  if (code === "MISSING_REFINEMENT_ARTIFACT" || code === "ASSIGNED_TO_OTHER") return 4;
   return 2;
 }
 

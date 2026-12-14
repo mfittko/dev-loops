@@ -3,6 +3,8 @@ import { runPickupRefinementGate } from "../loop/issue-refinement-artifact.mjs";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "../loop/queue-board-sync.mjs";
 import { resolveProjectSelector, parseItemRef } from "./resolve-project.mjs";
 import { ghGraphql } from "../github/gh.mjs";
+import { assertIssuePromotable, editIssue } from "../github/issue-ops.mjs";
+import { OWNERSHIP_STATE } from "../github/ownership-helpers.mjs";
 import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn } from "./projects-access.mjs";
 
 // ── GraphQL fragments ────────────────────────────────────────────────────
@@ -92,6 +94,12 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
       }
       const decision = await runPickupRefinementGate({ issueNumber, repo, env, runChild: child, auto: false, repoRoot: cwd });
       refinement = { refined: decision.action === "enqueue" };
+      // QUEUE-NEXT-UP-OWNERSHIP: refuse another human's issue, claim an unassigned one.
+      // The claim and the Status write are two calls; a crash between them is safe to re-run.
+      const ownership = await assertIssuePromotable({ issueNumber, repo, env, runChild: child });
+      if (ownership === OWNERSHIP_STATE.UNASSIGNED) {
+        await editIssue({ repo, issue: issueNumber, addAssignees: ["@me"] }, { env, run: child });
+      }
     }
   }
 

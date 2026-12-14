@@ -4,6 +4,8 @@
 
 Accepted — 2026-07-17 ([PR 1378](https://github.com/mfittko/dev-loops/pull/1378))
 
+Amended by [4048](4048-next-up-promotion-ownership.md): the clause that claiming is "a deliberate act surfaced in the fail-closed message rather than an implicit side effect". A promotion into Next Up now claims an unassigned issue and refuses another human's issue.
+
 ## Context
 
 Startup routing and Next Up pickup acted on any issue or PR regardless of assignee, so in a multi-contributor repo the loop could silently hijack a teammate's in-flight work or run on unclaimed items with no recorded owner. That broke the run-singleton and idempotency assumptions the conductor and board-sync model depend on: two operators pointing loops at the same board could both advance the same item with neither run visible to the other. The correction landed 2026-07-17 as a shared ownership classifier plus fail-closed gates at both entry seams ([PR 1378](https://github.com/mfittko/dev-loops/pull/1378)); see `packages/core/src/github/ownership-helpers.mjs`, `scripts/loop/resolve-dev-loop-startup.mjs`, and `scripts/projects/resolve-active-board-item.mjs`.

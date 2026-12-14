@@ -22,9 +22,21 @@ const defaultCwd = mkdtempSync(nodePath.join(tmpdir(), "add-queue-item-default-c
 afterAll(() => rmSync(defaultCwd, { recursive: true, force: true }));
 const main = (args, deps = {}) => mainInCwd(args, { cwd: defaultCwd, ...deps });
 
-function mockRunChild(responses) {
+// Ownership reads and the claim edit are answered by argv so they never shift the
+// positional graphql responses. Default: Copilot-assigned, so no claim runs.
+// `calls` records every gh argv in order.
+function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [] } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
+    calls.push(args);
+    if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) {
+      if (assignees instanceof Error) return { code: 1, stdout: "", stderr: assignees.message };
+      return { code: 0, stdout: JSON.stringify({ assignees }), stderr: "" };
+    }
+    if (args[0] === "api" && args[1] === "user") {
+      return viewer === null ? { code: 1, stdout: "", stderr: "no auth" } : { code: 0, stdout: JSON.stringify({ login: viewer }), stderr: "" };
+    }
+    if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
     if (callIndex >= responses.length) {
       throw new Error(`Unexpected gh call #${callIndex + 1} (only ${responses.length} mocked)`);
     }
@@ -1179,6 +1191,118 @@ describe("add-queue-item", () => {
         assert.match(err, /INVALID_PROJECT/);
         process.exitCode = 0; // avoid leaking a failure code into the test runner
       });
+    });
+  });
+
+  describe("QUEUE-NEXT-UP-OWNERSHIP (pickup-column ownership)", () => {
+    const GRAPHQL_PREFIX = () => [
+      { payload: userPayload() },
+      { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+      { payload: getFieldsResponse([STATUS_FIELD]) },
+      { payload: emptyItemsResponse() },
+      { payload: resolveIssueResponse("I_kwDO_10") },
+    ];
+    const WRITES = () => [{ payload: addItemResponse("PVTI_new") }, { payload: updateFieldResponse() }];
+    const ARGS = { repo: "mfittko/dev-loops", project: "1", item: 10, nextUp: true };
+    const isEdit = (a) => a[0] === "issue" && a[1] === "edit";
+    const isMutation = (a) => a.some((x) => typeof x === "string" && /mutation/u.test(x));
+    const indexOf = (calls, pred) => calls.findIndex(pred);
+
+    it("assigns @me to an unassigned refined issue before the add and Status mutations", async () => {
+      const calls = [];
+      const result = await main(ARGS, {
+        env: {},
+        runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: refinedIssueBodyResponse() }, ...WRITES()], { assignees: [], calls }),
+      });
+      assert.equal(result.item.status, "Next Up");
+      const edit = indexOf(calls, isEdit);
+      assert.ok(edit >= 0, "expected an issue edit");
+      assert.deepEqual(calls[edit].slice(-2), ["--add-assignee", "@me"]);
+      assert.ok(edit < indexOf(calls, isMutation), "the assignee write must precede the first board mutation");
+    });
+
+    for (const auto of [false, true]) {
+      it(`refuses an issue assigned only to another human with no write (auto=${auto})`, async () => {
+        const calls = [];
+        await assert.rejects(
+          () => main({ ...ARGS, auto }, {
+            env: {},
+            runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: auto ? unrefinedIssueBodyResponse() : refinedIssueBodyResponse() }], { assignees: [{ login: "alice" }], viewer: "viewerlogin", calls }),
+          }),
+          (err) => err.code === "ASSIGNED_TO_OTHER" && /alice/u.test(err.message) && /dev-loops loop startup --pr <pr> --review/u.test(err.message),
+        );
+        assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+      });
+    }
+
+    it("names only the other assignee when the viewer is co-assigned", async () => {
+      await assert.rejects(
+        () => main(ARGS, {
+          env: {},
+          runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: refinedIssueBodyResponse() }], { assignees: [{ login: "viewerlogin" }, { login: "alice" }], viewer: "viewerlogin" }),
+        }),
+        (err) => err.code === "ASSIGNED_TO_OTHER" && /alice/u.test(err.message) && !/viewerlogin/u.test(err.message),
+      );
+    });
+
+    it("exits 4 from the CLI on ASSIGNED_TO_OTHER", async () => {
+      let err = "";
+      await runCli(["--repo", "mfittko/dev-loops", "--project", "1", "--item", "10", "--next-up"], {
+        env: {}, cwd: defaultCwd,
+        runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: refinedIssueBodyResponse() }], { assignees: [{ login: "alice" }] }),
+        stdout: { write() {} }, stderr: { write(s) { err += s; } },
+      });
+      assert.equal(process.exitCode, 4);
+      assert.match(err, /ASSIGNED_TO_OTHER/);
+      process.exitCode = 0;
+    });
+
+    it("makes no assignee write for an issue assigned to the viewer alone or to Copilot", async () => {
+      for (const [assignees, viewer] of [[[{ login: "viewerlogin" }], "viewerlogin"], [[{ login: "copilot-swe-agent" }], null]]) {
+        const calls = [];
+        const result = await main(ARGS, {
+          env: {},
+          runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: refinedIssueBodyResponse() }, ...WRITES()], { assignees, viewer, calls }),
+        });
+        assert.equal(result.item.status, "Next Up");
+        assert.equal(calls.some(isEdit), false);
+        // The Copilot case resolves no viewer login.
+        assert.equal(calls.some((a) => a[0] === "api" && a[1] === "user"), viewer !== null);
+      }
+    });
+
+    it("makes no assignee write when the interactive refinement gate blocks", async () => {
+      const calls = [];
+      await assert.rejects(
+        () => main(ARGS, {
+          env: {},
+          runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: unrefinedIssueBodyResponse() }], { assignees: [], calls }),
+        }),
+        (err) => err.code === "MISSING_REFINEMENT_ARTIFACT",
+      );
+      assert.equal(calls.some(isEdit), false);
+    });
+
+    it("makes no assignee write when --auto diverts the issue to the park column", async () => {
+      const calls = [];
+      const result = await main({ ...ARGS, auto: true }, {
+        env: {},
+        runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: unrefinedIssueBodyResponse() }, ...WRITES()], { assignees: [], calls }),
+      });
+      assert.equal(result.refinement.diverted, true);
+      assert.equal(calls.some(isEdit), false);
+    });
+
+    it("refuses with no write when the assignee read fails", async () => {
+      const calls = [];
+      await assert.rejects(
+        () => main(ARGS, {
+          env: {},
+          runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: refinedIssueBodyResponse() }], { assignees: new Error("boom"), calls }),
+        }),
+        /gh issue view 10 failed: boom/u,
+      );
+      assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
     });
   });
 });
