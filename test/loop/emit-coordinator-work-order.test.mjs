@@ -22,16 +22,16 @@ const resolverOutput = {
   },
 };
 
-test("C1 C19 emit-coordinator-work-order prints the envelope-derived order with the changes fragment path", async () => {
+test("C1 C19 emit-coordinator-work-order prints the envelope-derived order with no file allowlist", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "emit-coordinator-"));
   try {
     const input = path.join(dir, "resolver.json");
     await writeFile(input, JSON.stringify(resolverOutput));
-    const result = await runNode(["--input", input, "--repo", "o/r", "--allowed-file", "src/a.mjs"]);
+    const result = await runNode(["--input", input, "--repo", "o/r"]);
     assert.equal(result.code, 0, result.stderr);
     const out = JSON.parse(result.stdout);
     assert.equal(out.workOrder.handoff.nextAction, resolverOutput.bundle.nextAction);
-    assert.deepEqual(out.workOrder.allowedFiles, ["changes/42-*.md", "src/a.mjs"]);
+    assert.equal("allowedFiles" in out.workOrder, false);
     assert.match(out.workOrderDigest, /^sha256:[0-9a-f]{64}$/);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -180,12 +180,9 @@ test("C1 --fields workOrderDigest prints only the digest", async () => {
   });
 });
 
-test("C19 a refused allowed file exits 1 with ok:false JSON on stdout", async () => {
+test("C19 the removed --allowed-file flag exits 1 as an unknown option", async () => {
   await withInput(async (input) => {
-    const result = await runNode(["--input", input, "--repo", "o/r", "--allowed-file", "../x"]);
-    assert.equal(result.code, 1);
-    assert.equal(JSON.parse(result.stdout).ok, false);
-    const silent = await runNode(["--input", input, "--repo", "o/r", "--allowed-file", "../x", "--silent"]);
+    const silent = await runNode(["--input", input, "--repo", "o/r", "--allowed-file", "src/a.mjs", "--silent"]);
     assert.equal(silent.code, 1);
     assert.equal(silent.stdout, "");
   });
