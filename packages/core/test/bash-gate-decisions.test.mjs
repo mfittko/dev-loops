@@ -273,6 +273,21 @@ test("every rule ends its deny with its exact marker line: policy-hook for a key
   }
 });
 
+test("withHookMarker reads a harness map after the core forms and before the stop reasons", () => {
+  const harness = { HARNESS_ONLY_FIXTURE: "do the pi thing" };
+  assert.equal(withHookMarker("HARNESS_ONLY_FIXTURE", "r", null, harness), "r\npolicy-hook: HARNESS_ONLY_FIXTURE; compliant form: do the pi thing");
+  assert.equal(withHookMarker("WORKTREE-NO-STASH", "r", null, { "WORKTREE-NO-STASH": "other" }), withHookMarker("WORKTREE-NO-STASH", "r"));
+  assert.equal(withHookMarker("HOOK_GUARD_FAILED", "r", null, harness), withHookMarker("HOOK_GUARD_FAILED", "r"));
+  assert.equal(withHookMarker("WORKTREE-NO-STASH", "r"), withHookMarker("WORKTREE-NO-STASH", "r", null, null));
+});
+
+test("withHookMarker throws for an unknown id and names the three places to register it", () => {
+  for (const harness of [undefined, { OTHER: "x" }]) {
+    assert.throws(() => withHookMarker("NOT_REGISTERED", "r", null, harness), /POLICY_HOOK_COMPLIANT_FORMS.*TERMINAL_STOP_REASONS.*harnessForms/);
+  }
+  assert.equal(Object.hasOwn(POLICY_HOOK_COMPLIANT_FORMS, "REVIEW_READ_BOUNDARY"), false);
+});
+
 test("every registered rule fires with its own id and its exact reason text", () => {
   for (const { id, facts, reason, form } of RULE_FIXTURES) {
     const decision = decideBashGateDeny(facts);

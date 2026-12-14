@@ -194,7 +194,8 @@ test("dev-loops code is harness-agnostic: no owned PI_* env var, harness-runtime
     for (const name of names) {
       // Ignore non-env JS identifiers used by the Pi *import* detector tests
       // (regex/token constants like PI_IMPORT_RE, PI_DYNAMIC_RE, PI_TOKEN).
-      if (name.endsWith("_RE") || name === "PI_TOKEN") continue;
+      // PI_POLICY_HOOK_COMPLIANT_FORMS is a JS constant (the Pi-only compliant-form map), not an env var.
+      if (name.endsWith("_RE") || name === "PI_TOKEN" || name === "PI_POLICY_HOOK_COMPLIANT_FORMS") continue;
       const adapterPaths = HARNESS_RUNTIME_ENV.get(name);
       if (adapterPaths) {
         // Pi-runtime-injected var: permitted only at the adapter boundary.

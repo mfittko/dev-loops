@@ -4,6 +4,14 @@ import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
 import { isPlainTemplatePullLine, isRootPullLineWithIndexEntry } from '@dev-loops/core/claude/hook-decisions';
 
 /**
+ * Compliant forms only the Pi guard reads. No Claude Code hook reads this map, so adding a form here
+ * changes no mirrored `.claude/hooks` file. `withHookMarker` stays the only builder of the marker line.
+ */
+export const PI_POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
+  REVIEW_READ_BOUNDARY: "the command stays denied; take the next read from the work order's pinned evidence with the native read tool; if no authorized read remains, return a typed blocked result that quotes the denial verbatim",
+});
+
+/**
  * Pi enforcement of the read-only role boundary
  * (skills/docs/cross-harness-regression-contract.md, "Read-only role enforcement on Pi"). Pi's `tool_call`
  * event carries no agent identity, so the handler resolves the role per call from the calling session's own
@@ -198,7 +206,7 @@ export function decidePiToolCall({ toolName, input, agentType }: {
     (READ_SEARCH_ROLES.has(agentType) ?' and shell-inert read or search commands' : '') +
     '. Never run shell, test or build commands.';
   // Every reviewer denial carries the marker, whatever the command shape; the command stays denied (OPS-POLICY-HOOK-DENIAL-RECOVERABLE).
-  if (READ_SEARCH_ROLES.has(agentType)) return { block: true, reason: withHookMarker('REVIEW_READ_BOUNDARY', reason) };
+  if (READ_SEARCH_ROLES.has(agentType)) return { block: true, reason: withHookMarker('REVIEW_READ_BOUNDARY', reason, null, PI_POLICY_HOOK_COMPLIANT_FORMS) };
   return { block: true, reason };
 }
 
