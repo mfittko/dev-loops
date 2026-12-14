@@ -17,6 +17,7 @@ import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, exec
 import {
   DEV_LOOP_AGENT_TYPE,
   GATE_COORDINATOR_AGENT_TYPE,
+  POLICY_HOOK_COMPLIANT_FORMS,
   decideBashGateDeny,
   decideUnresolveOwnerDeny,
   isCoordinatorRole,
@@ -812,7 +813,7 @@ export function decideFixerWriteGuard({ agentType = null, targetPath = null, sym
 
 const GATE_ROUND_CHILD_ROLES = new Set(["review", "judge"]);
 const MAIN_SESSION_REVIEW_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator";
-const MAIN_SESSION_FIXER_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n>` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator, which emits the fixer work order";
+const MAIN_SESSION_FIXER_FORM = POLICY_HOOK_COMPLIANT_FORMS.MAIN_AGENT_FIXER_VIA_COORDINATOR;
 // A gate unit is reachable only through its work-order ref or execution identity, so a dev-loop or main-session `review` or `judge` prompt
 // that names `pull-work-order` and carries either token marks a gate dispatch, whatever the flag order, `=` form,
 // quoting or wrapping. A prose pre-PR brief may quote a token but runs no pull. ponytail: a shape gate; a ref or identity assembled from
@@ -856,7 +857,7 @@ const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
  * `review` dispatches are allowed. The `gate-coordinator` agent dispatches only
  * `review` and `judge`, each with the emitted `dispatchPrompt` byte for byte. The main session
  * (no `agent_type`) may not dispatch a `review` or `judge` whose prompt pulls a gate work order
- * (ADR 3876, amends ADR 0112); its prose-briefed dispatches are allowed. Every other caller is allowed.
+ * (ADR 3876, amends ADR 0112); its prose-briefed dispatches are allowed. The main session may dispatch a `fixer` or `dev-loops:fixer` only with an emitted fixer dispatch pointer; any other prompt is denied with `MAIN_AGENT_FIXER_VIA_COORDINATOR`. Every other caller is allowed.
  *
  * @param {Object} params
  * @param {string|null} [params.callerAgentType] - Hook payload `agent_type` of the caller.
@@ -907,7 +908,7 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
     };
   }
   // A fixer without an emitted pointer has no execution identity, so FIXER_NO_GRANT blocks its every write; deny at dispatch time instead.
-  if (!callerAgentType && target === FIXER_AGENT_TYPE && !isDispatchPointer(prompt, "fixer")) {
+  if (!callerAgentType && isWorkerAgentType(targetAgentType) && target === FIXER_AGENT_TYPE && !isDispatchPointer(prompt, "fixer")) {
     return {
       decision: "deny",
       reason: withHookMarker("MAIN_AGENT_FIXER_VIA_COORDINATOR",

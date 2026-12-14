@@ -118,5 +118,8 @@ test("#3645: a main-session fixer dispatch needs an emitted fixer pointer", asyn
     assert.equal(prose.permissionDecision, "deny");
     assert.match(prose.permissionDecisionReason, /^GATE_DISPATCH_NOT_VERBATIM/);
     assert.equal(dispatch(undefined, "Explore", "look around").permissionDecision, "allow");
+    for (const type of ["otherplugin:fixer", "acme:fixer"]) {
+      assert.equal(dispatch(undefined, type, "Address the threads.").permissionDecision, "allow", type);
+    }
   });
 });
