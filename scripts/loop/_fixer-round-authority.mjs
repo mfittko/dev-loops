@@ -30,7 +30,7 @@ async function readCapRoundLedger(ledgerFile, probeHead, gate, io) {
 export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guardParsed, ciActFile, lowNitOnly, actSeverities, operatorFocusRaw }, io) {
   let capRoundHead = headSha;
   if ((gate === "pre_approval_gate" || gate === "draft_gate") && guardFile) {
-    // A posted blocked verdict whose causes hold no findings entry has no fix round; its next step is the operator's.
+    // A posted blocked verdict whose causes hold no findings entry has no fix round; each cause names its next step from BLOCKED_BY_OPERATOR_STEPS.
     // A ledger-less head carries the origin head's round and verdict (the carry seam), so both reads follow the origin head.
     const guardHead = (!io.ledgerFileExists(io.ledgerPath(headSha)) && (await io.carryOriginHead() || await io.baseMergeCapHead())) || headSha;
     capRoundHead = guardHead; // the posted-verdict probe of the emitter reads the cap-round head, not the ledgerless merged head

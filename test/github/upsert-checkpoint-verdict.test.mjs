@@ -13546,7 +13546,7 @@ test("upsert-checkpoint-verdict: a ledger-only review post whose ledger records 
   }, { prefix: "dev-loops-upsert-ledger-only-review-inline-" });
 });
 
-// GATE-COMMENT-BLOCKED-BY: a blocked verdict names its causes; without a findings cause the next action is the operator step.
+// GATE-COMMENT-BLOCKED-BY: a blocked verdict names its causes; without a findings cause the next action names the next step of each cause from BLOCKED_BY_OPERATOR_STEPS.
 test("renderGateReviewCommentBody renders the Blocked by line only on a blocked verdict with causes, and the parser ignores it", () => {
   const base = {
     gate: "pre_approval_gate", headSha: "a".repeat(40), repo: "owner/repo", pr: 1, verdict: "blocked",
@@ -13570,11 +13570,11 @@ test("deriveEffectiveNextAction names wait_for_ci for pending CI when ci alone b
 });
 
 test("deriveEffectiveNextAction names the ci_red fixer route for failing CI when ci alone blocks", () => {
-  assert.match(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["ci"]), /take the ci_red fixer route while CI fails/);
+  assert.match(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["ci"]), /take the ci_red fixer route \(fix_ci_failure\) while CI fails/);
 });
 
 test("deriveEffectiveNextAction joins the steps of several causes and keeps the fix round for a findings cause", () => {
-  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route while CI fails");
+  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails");
   assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["findings", "ci"]), "rerun gate");
   assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, []), "stay draft and fix");
   assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block");

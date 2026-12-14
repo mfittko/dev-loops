@@ -2851,8 +2851,8 @@ export function deriveEffectiveNextAction(verdict, gate, actItems = [], unjudged
     // A clean draft_gate has one legal next step; "request Copilot review while draft" is refused by request-copilot-review.mjs (suppressed_draft).
     return gate === "draft_gate" && verdict === "clean" ? "mark ready for review" : null;
   }
-  // GATE-COMMENT-BLOCKED-BY: a blocked verdict with no findings cause has no fix round; its next step is the operator's.
-  if (verdict === "blocked" && blockedBy.length > 0 && !blockedBy.includes("findings")) return `${blockedBy.map((cause) => BLOCKED_BY_OPERATOR_STEPS[cause]).join("; ")}`;
+  // GATE-COMMENT-BLOCKED-BY: a blocked verdict with no findings cause has no fix round; the next action names the next step of each cause from BLOCKED_BY_OPERATOR_STEPS.
+  if (verdict === "blocked" && blockedBy.length > 0 && !blockedBy.includes("findings")) return blockedBy.map((cause) => BLOCKED_BY_OPERATOR_STEPS[cause]).join("; ");
   // draft_gate: the PR stays draft and fixes are required before retrying.
   // pre_approval_gate: follow-up fixes are required before final approval —
   // address the findings and re-run the gate.
