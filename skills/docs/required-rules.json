@@ -817,6 +817,10 @@
       "enforcement": "runtime"
     },
     {
+      "id": "HOOK-COMMIT-ASK-APPROVAL",
+      "enforcement": "runtime"
+    },
+    {
       "id": "MERGE-POSTMERGE-FULL-SHA-REPORT",
       "enforcement": "doc"
     },
