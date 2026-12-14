@@ -21,6 +21,7 @@ const MAX_BUFFER = 64 * 1024 * 1024;
 const LANE_RE = /^(?:issue|pr)-[1-9]\d{0,14}$/u;
 const SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const QUESTION_RE = /^Approve hook commit for (\S+) lane (\S+) on branch (\S+) at parent ([0-9a-f]{40}) with diff (sha256:[0-9a-f]{64})\?$/u;
+const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u; // C0 except tab and newline, DEL, C1
 const OPTION_DESCRIPTIONS = { Yes: "Commit this hook diff", No: "Do not commit" };
 const PROPOSE = "dev-loops-run --repo-root <checkout> cli/index.mjs loop hook-commit-proposal --lane <kind>-<n>";
 const SCRIPT_ROUTE = "Without the Claude Code ask dialog (Pi, Codex) the operator commits the hook files through the scoped script of the worktree guidance.";
@@ -121,9 +122,13 @@ function proposalIn(ctx, env) {
   }
   if (names.length === 0) throw new HookCommitRefusal("no_hook_changes", `the lane has no change under ${HOOK_DIR}/`, "Resume the lane: the hook diff is already committed or was never made.");
   const diff = git(worktree, ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", parentSha, tree]);
+  const diffText = diff.toString("utf8");
+  // A terminal escape or carriage return can hide a line in the ask dialog while the hook still commits it.
+  const badPath = names.find((n) => CONTROL_RE.test(n));
+  if (badPath !== undefined || CONTROL_RE.test(diffText)) throw new HookCommitRefusal("control_characters", `the hook ${badPath === undefined ? "diff" : `path ${JSON.stringify(badPath)}`} holds a terminal control character that the approval dialog could hide`, "Remove the control characters from the hook file (only tab and newline are allowed), then run the proposal again.");
   const facts = { repo: ctx.repo, lane: ctx.lane, branch: ctx.branch, parentSha, digest: `sha256:${createHash("sha256").update(diff).digest("hex")}` };
-  const preview = buildHookCommitPreview({ ...facts, paths: names, diff: diff.toString("utf8") });
-  return { ...facts, paths: names, diff: diff.toString("utf8"), tree, preview };
+  const preview = buildHookCommitPreview({ ...facts, paths: names, diff: diffText });
+  return { ...facts, paths: names, diff: diffText, tree, preview };
 }
 
 /**

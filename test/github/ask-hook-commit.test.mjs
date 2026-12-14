@@ -74,6 +74,23 @@ test("the proposal returns no_hook_changes when the lane holds no hook diff, eve
   assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "no_hook_changes" && /Resume the lane/.test(e.recovery));
 });
 
+test("the proposal refuses a control character in the diff and commits nothing, but accepts a tab", () => {
+  const f = fixture();
+  for (const [name, line] of [["ESC conceal", "\u001b[8mhidden\u001b[0m"], ["carriage return", "shown\rhidden"], ["C1 CSI", "\u009b8mhidden"], ["DEL", "a\u007fb"]]) {
+    write(f.lane, ".claude/hooks/hand.mjs", `export const a = 2;\n// ${line}\n`);
+    assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "control_characters" && /Remove the control characters/.test(e.recovery), name);
+    assert.equal(run(f.lane, "rev-parse", "HEAD"), run(f.root, "rev-parse", "main"), name);
+  }
+  write(f.lane, ".claude/hooks/hand.mjs", "export const a = 2;\n\t// indented\n");
+  assert.equal(computeProposal(f.root, "issue-1").ok, true);
+});
+
+test("the proposal refuses a control character in a hook path and names the path", () => {
+  const f = fixture();
+  write(f.lane, ".claude/hooks/bad\u001b[8mname.mjs", "export const c = 1;\n");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "control_characters" && /path/.test(e.message) && e.message.includes("bad"));
+});
+
 test("the proposal refuses a detached HEAD and the default branch with branch_refused", () => {
   const f = fixture();
   editHooks(f);
