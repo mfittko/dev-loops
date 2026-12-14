@@ -274,8 +274,8 @@ test("every rule ends its deny with its exact marker line: policy-hook for a key
 });
 
 test("withHookMarker reads a harness map after the core forms and before the stop reasons", () => {
-  const harness = { PI_ONLY_FIXTURE: "do the pi thing" };
-  assert.equal(withHookMarker("PI_ONLY_FIXTURE", "r", null, harness), "r\npolicy-hook: PI_ONLY_FIXTURE; compliant form: do the pi thing");
+  const harness = { HARNESS_ONLY_FIXTURE: "do the pi thing" };
+  assert.equal(withHookMarker("HARNESS_ONLY_FIXTURE", "r", null, harness), "r\npolicy-hook: HARNESS_ONLY_FIXTURE; compliant form: do the pi thing");
   assert.equal(withHookMarker("WORKTREE-NO-STASH", "r", null, { "WORKTREE-NO-STASH": "other" }), withHookMarker("WORKTREE-NO-STASH", "r"));
   assert.equal(withHookMarker("HOOK_GUARD_FAILED", "r", null, harness), withHookMarker("HOOK_GUARD_FAILED", "r"));
   assert.equal(withHookMarker("WORKTREE-NO-STASH", "r"), withHookMarker("WORKTREE-NO-STASH", "r", null, null));
