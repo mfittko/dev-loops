@@ -5,6 +5,7 @@ import { parse as parseYaml } from "yaml";
 // Read .devloops (and extension variants). Returns { settings: <queue>, tracker }
 // from the first usable file, { error } when files exist but none is usable, and
 // nulls when no file exists. The one `.devloops` reader for the queue tooling.
+// A malformed tracker reports trackerError separately from usable queue settings.
 export function readDevloopsSettings(repoRoot) {
   const base = path.join(repoRoot, ".devloops");
   const extensions = ["", ".yaml", ".yml", ".json"];
@@ -19,11 +20,11 @@ export function readDevloopsSettings(repoRoot) {
       if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
         throw new Error(`${file}: settings must be an object`);
       }
-      const { tracker } = settings;
+      const { queue, tracker } = settings;
       if (tracker !== undefined && (!tracker || typeof tracker !== "object" || Array.isArray(tracker))) {
-        throw new Error(`${file}: tracker must be an object`);
+        return { settings: queue ?? null, tracker: null, trackerError: `${file}: tracker must be an object` };
       }
-      return { settings: settings.queue ?? null, tracker: tracker ?? null };
+      return { settings: queue ?? null, tracker: tracker ?? null };
     } catch (err) {
       foundError ??= err;
     }

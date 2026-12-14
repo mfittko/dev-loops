@@ -189,9 +189,10 @@ async function defaultReadStatus(args, itemId, { env, runChild }) {
 async function main(args, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false } = {}) {
   validateProjectsRepo(args.repo);
   if (args.project === undefined) {
-    const { tracker, error } = readDevloopsSettings(cwd);
-    if (error && args.projectTitle === undefined) {
-      throw Object.assign(new Error(`config read/parse error: ${error}`), { code: "INVALID_PROJECT" });
+    const { tracker, error, trackerError } = readDevloopsSettings(cwd);
+    const configError = error ?? trackerError;
+    if (configError && args.projectTitle === undefined) {
+      throw Object.assign(new Error(`config read/parse error: ${configError}`), { code: "INVALID_PROJECT" });
     }
     if (tracker?.board === undefined && args.projectTitle === undefined) {
       return { ok: true, moved: 0, unchanged: 0, reconciled: [] };

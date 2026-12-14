@@ -134,6 +134,31 @@ it.each([
   assert.deepEqual(listArgs, [{ repo: "o/r", project: expected, projectTitle: undefined }]);
 });
 
+it("uses configured destination columns with an explicit project and malformed tracker settings", async () => {
+  const cwd = tmp();
+  writeFileSync(path.join(cwd, ".devloops"), `
+tracker: broken
+queue:
+  nonSuccessStatus: Blocked
+  statusColumns:
+    done: Finished
+`);
+  const moves = [];
+  const result = await main({ repo: "o/r", project: "9" }, {
+    cwd,
+    env: {},
+    listItems: async () => ({ items: [
+      { itemId: "I_open", issueNumber: 1, status: null },
+      { itemId: "I_closed", issueNumber: 2, status: null },
+    ] }),
+    gatherFacts: async () => new Map([["I_open", UNTOUCHED], ["I_closed", CLOSED_ISSUE]]),
+    readStatus: async () => null,
+    moveItem: async ({ project, item, toColumn }) => { moves.push([project, item, toColumn]); },
+  });
+  assert.equal(result.moved, 2);
+  assert.deepEqual(moves, [["9", "I_open", "Blocked"], ["9", "I_closed", "Finished"]]);
+});
+
 // Run main() with fully injected deps so no network / gh / .devloops is needed.
 // cwd omitted → loadStateColumnMap falls back to the AC1 default column names,
 // so "In Progress"/"Done" resolve deterministically.
