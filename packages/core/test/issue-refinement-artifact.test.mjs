@@ -517,8 +517,14 @@ test("a short typed DoD row without an Evidence cell is kept", () => {
 });
 
 test("a second Type column does not become the Evidence column", () => {
-  const body = "## AC / DoD matrix\n\n| Item | Type (AC/DoD/Non-goal) | Type of proof | Evidence |\n|---|---|---|---|\n| the checker reports the drift | AC | unit | a checker unit test |\n";
+  const body = "## AC / DoD matrix\n\n| Item | Type (AC/DoD/Non-goal) | Type of evidence | Evidence |\n|---|---|---|---|\n| the checker reports the drift | AC | unit | a checker unit test |\n";
   assert.equal(detectAcDodMatrix(body).rows[0].evidence, "a checker unit test");
+});
+
+test("a typed matrix with only identifier-only Item cells is found and invalid", () => {
+  const body = "## AC / DoD matrix\n\n| Item | Type (AC/DoD/Non-goal) | Evidence |\n|---|---|---|\n| AC1 | AC | D1 |\n| D1 | DoD | AC1 |\n";
+  const { found, valid } = detectAcDodMatrix(body);
+  assert.deepEqual([found, valid], [true, false]);
 });
 
 test("a typed header outside a matrix heading is not read as a typed matrix", () => {

@@ -472,7 +472,9 @@ function rowIsSemantic(criterion, evidence) {
  * Resolve which columns hold the criterion and evidence by HEADER NAME, so a
  * leading index column (`#`, `No`, `Idx`, empty, …) shifts the mapped columns
  * off positions 0/1 without breaking detection. Returns `{ criterionCol,
- * evidenceCol }` when both header families are named in distinct columns.
+ * evidenceCol }` when both header families are named in distinct columns; a
+ * typed matrix (`Item`, `Type (AC/DoD/Non-goal)`, `Evidence`) also returns
+ * `typed: true` and `typeCol`.
  * Falls back to positions 0/1 for a matrix-heading table whose columns are not
  * explicitly named (the pre-index-aware behavior); returns null otherwise.
  */
@@ -485,7 +487,7 @@ function resolveMatrixColumns(headerCells, underHeading) {
   const typeCol = underHeading ? headerCells.findIndex((h) => /^type\b/iu.test(h ?? "")) : -1;
   const itemCol = headerCells.findIndex((h) => /^item$/iu.test(h ?? ""));
   if (typeCol >= 0 && itemCol >= 0) {
-    const typedEvidenceCol = headerCells.findIndex((h, i) => !/^type/iu.test(h ?? "") && MATRIX_EVIDENCE_HEADER.test(h ?? ""));
+    const typedEvidenceCol = headerCells.findIndex((h) => !/^type\b/iu.test(h ?? "") && MATRIX_EVIDENCE_HEADER.test(h ?? ""));
     return { typed: true, criterionCol: itemCol, evidenceCol: typedEvidenceCol, typeCol, sliceCol };
   }
   if (criterionCol >= 0 && evidenceCol >= 0 && criterionCol !== evidenceCol) {
@@ -558,7 +560,9 @@ function parseMarkdownTables(body) {
  * SEMANTIC data row (both mapped cells carry real prose — see
  * {@link rowIsSemantic}); a header/separator-only table (no data rows) or a
  * table whose rows are all identifier-only/tautological (`AC1 → D1`) is
- * malformed.
+ * malformed. A typed matrix (`Item`, `Type (AC/DoD/Non-goal)`, `Evidence`) keeps
+ * a row when its Item cell carries a prose word and its Type is `AC` (evidence
+ * may be empty) or `DoD` (criterion is empty); every other Type is dropped.
  *
  * @param {string} [body]
  * A matrix with a `Slice` column also returns each row's `slice` cell ("" for a whole-issue row).
