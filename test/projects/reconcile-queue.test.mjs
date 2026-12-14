@@ -1,9 +1,9 @@
 import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { main, gatherLiveFacts } from "../../scripts/projects/reconcile-queue.mjs";
+import { main, gatherLiveFacts, runCli } from "../../scripts/projects/reconcile-queue.mjs";
 import { boardRunChild, itemNodeResponse } from "./_fixtures.mjs";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";
@@ -29,6 +29,135 @@ const crossRef = (number, willCloseTarget = true) => ({
 const tmpDirs = [];
 const tmp = () => { const d = mkdtempSync(path.join(tmpdir(), "reconcile-claims-")); tmpDirs.push(d); return d; };
 afterAll(() => { for (const d of tmpDirs) rmSync(d, { recursive: true, force: true }); });
+
+describe("reconcile-queue without a board", () => {
+  const empty = { ok: true, moved: 0, unchanged: 0, reconciled: [] };
+  const repoArgs = ["--repo", "o/r"];
+
+  async function captureCli(argv, options) {
+    let stdout = "";
+    let stderr = "";
+    const previousExitCode = process.exitCode;
+    try {
+      await runCli(argv, {
+        ...options,
+        stdout: { write: (chunk) => { stdout += chunk; } },
+        stderr: { write: (chunk) => { stderr += chunk; } },
+      });
+      return { stdout, stderr, exitCode: process.exitCode };
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  }
+
+  it.each([
+    ["no settings file", null],
+    ["no tracker section", "queue: {}"],
+    ["no board entry", "tracker: {}"],
+  ])("returns an empty result without calling GitHub with %s", async (_name, settings) => {
+    const cwd = tmp();
+    if (settings !== null) writeFileSync(path.join(cwd, ".devloops"), settings);
+    const calls = [];
+    const runChild = async (...args) => { calls.push(args); throw new Error("unexpected gh call"); };
+    const options = { cwd, env: {}, runChild };
+    assert.deepEqual(await main({ repo: "o/r" }, options), empty);
+    assert.deepEqual(await captureCli(repoArgs, options), {
+      stdout: `${JSON.stringify(empty)}\n`, stderr: "", exitCode: 0,
+    });
+    assert.deepEqual(calls, []);
+  });
+
+  it("uses the standard output options for the empty result", async () => {
+    const options = { cwd: tmp(), env: {} };
+    for (const [flags, stdout, exitCode] of [
+      [["--jq", ".moved"], "0\n", 0],
+      [["--fields", "moved,unchanged"], "0\t0\n", 0],
+      [["--silent"], "", 0],
+      [["--jq", ".moved > 0", "--silent"], "", 1],
+    ]) {
+      assert.deepEqual(await captureCli([...repoArgs, ...flags], options), { stdout, stderr: "", exitCode });
+    }
+  });
+
+  it.each([
+    ["missing repo", [], /--repo is required/],
+    ["malformed repo", ["--repo", "o/r/extra"], /--repo must be exactly owner\/name/],
+    ["missing project value", [...repoArgs, "--project"], /Missing value for --project/],
+    ["malformed explicit project", [...repoArgs, "--project", "0"], /--project must be a positive integer/],
+    ["unknown option", [...repoArgs, "--unknown"], /Unknown flag: --unknown/],
+  ])("rejects %s", async (_name, argv, message) => {
+    const result = await captureCli(argv, { cwd: tmp(), env: {} });
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.stdout, "");
+    assert.match(JSON.parse(result.stderr).error, message);
+  });
+
+  it.each([
+    ["malformed YAML", "tracker: [", /config read\/parse error/],
+    ["scalar settings", "broken", /settings must be an object/],
+    ["sequence settings", "[]", /settings must be an object/],
+    ["scalar tracker", "tracker: broken", /tracker must be an object/],
+    ["sequence tracker", "tracker: []", /tracker must be an object/],
+    ["unreadable settings", mkdirSync, /config read\/parse error/],
+    ["dangling settings symlink", (file) => symlinkSync("missing-settings", file), /config read\/parse error.*ENOENT/],
+    ["invalid board selector", "tracker:\n  board:\n    number: 0\n", /--project is required/],
+  ])("rejects %s when there is no explicit target", async (_name, settings, message) => {
+    const cwd = tmp();
+    const file = path.join(cwd, ".devloops");
+    if (typeof settings === "function") settings(file);
+    else writeFileSync(file, settings);
+    const calls = [];
+    const runChild = async (...args) => { calls.push(args); throw new Error("unexpected gh call"); };
+    const result = await captureCli(repoArgs, { cwd, env: {}, runChild });
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.stdout, "");
+    const error = JSON.parse(result.stderr);
+    assert.equal(error.code, "INVALID_PROJECT");
+    assert.match(error.error, message);
+    assert.deepEqual(calls, []);
+  });
+});
+
+it.each([
+  ["tracker:\n  board:\n    number: 7\n", undefined, "7"],
+  ["tracker:\n  board:\n    title: Configured Board\n", "9", "9"],
+  [null, "9", "9"],
+  ["tracker: [", "9", "9"],
+])("resolves the board for settings %j and explicit project %s", async (settings, project, expected) => {
+  const cwd = tmp();
+  if (settings !== null) writeFileSync(path.join(cwd, ".devloops"), settings);
+  const listArgs = [];
+  await main({ repo: "o/r", project }, {
+    cwd,
+    listItems: async (args) => { listArgs.push(args); return { items: [] }; },
+  });
+  assert.deepEqual(listArgs, [{ repo: "o/r", project: expected, projectTitle: undefined }]);
+});
+
+it("uses configured destination columns with an explicit project and malformed tracker settings", async () => {
+  const cwd = tmp();
+  writeFileSync(path.join(cwd, ".devloops"), `
+tracker: broken
+queue:
+  nonSuccessStatus: Blocked
+  statusColumns:
+    done: Finished
+`);
+  const moves = [];
+  const result = await main({ repo: "o/r", project: "9" }, {
+    cwd,
+    env: {},
+    listItems: async () => ({ items: [
+      { itemId: "I_open", issueNumber: 1, status: null },
+      { itemId: "I_closed", issueNumber: 2, status: null },
+    ] }),
+    gatherFacts: async () => new Map([["I_open", UNTOUCHED], ["I_closed", CLOSED_ISSUE]]),
+    readStatus: async () => null,
+    moveItem: async ({ project, item, toColumn }) => { moves.push([project, item, toColumn]); },
+  });
+  assert.equal(result.moved, 2);
+  assert.deepEqual(moves, [["9", "I_open", "Blocked"], ["9", "I_closed", "Finished"]]);
+});
 
 // Run main() with fully injected deps so no network / gh / .devloops is needed.
 // cwd omitted → loadStateColumnMap falls back to the AC1 default column names,
@@ -514,13 +643,6 @@ describe("reconcile-queue main (#1069)", () => {
         assert.deepEqual(result.reconciled.map((e) => [e.number, e.to, e.ok]), [[1, "Done", true], [2, "Done", true]]);
         assert.deepEqual(moveCalls.map((c) => c.item), ["P_1", "I_2"]);
       }
-    });
-
-    it("a repo with no board configured makes no board call: reconcile stops before any gh call", async () => {
-      const calls = [];
-      const runChild = async (...args) => { calls.push(args); return { code: 0, stdout: "{}", stderr: "" }; };
-      await assert.rejects(main({ repo: "o/r" }, { env: {}, runChild, cwd: tmp() }));
-      assert.deepEqual(calls, []);
     });
 
     it("an unreadable claim record is a fact gap while the other items still move", async () => {
