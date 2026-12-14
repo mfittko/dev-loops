@@ -544,6 +544,9 @@ describe("spec extraction from a tracker body", () => {
     const spec = normalizeSpec(extractSpecFromBody(body));
     assert.deepEqual(spec.acceptanceCriteria, ["The packer packs the units."]);
     assert.deepEqual(spec.definitionOfDone, ["A pack fixture test.", "The changelog fragment is recorded."]);
+    const raw = extractSpecFromBody(body);
+    assert.deepEqual(raw.acceptanceCriteria, ["The packer packs the units."]);
+    assert.deepEqual(raw.definitionOfDone, ["A pack fixture test.", "The changelog fragment is recorded."]);
   });
 
   test("extractSpecFromBody reads a 3-column indexed AC→DoD matrix (columns resolved by name)", () => {

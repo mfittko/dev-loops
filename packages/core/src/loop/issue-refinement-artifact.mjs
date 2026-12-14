@@ -485,7 +485,7 @@ function resolveMatrixColumns(headerCells, underHeading) {
   const typeCol = underHeading ? headerCells.findIndex((h) => /^type\b/iu.test(h ?? "")) : -1;
   const itemCol = headerCells.findIndex((h) => /^item$/iu.test(h ?? ""));
   if (typeCol >= 0 && itemCol >= 0) {
-    const typedEvidenceCol = headerCells.findIndex((h, i) => i !== typeCol && MATRIX_EVIDENCE_HEADER.test(h ?? ""));
+    const typedEvidenceCol = headerCells.findIndex((h, i) => !/^type/iu.test(h ?? "") && MATRIX_EVIDENCE_HEADER.test(h ?? ""));
     return { typed: true, criterionCol: itemCol, evidenceCol: typedEvidenceCol, typeCol, sliceCol };
   }
   if (criterionCol >= 0 && evidenceCol >= 0 && criterionCol !== evidenceCol) {
@@ -582,12 +582,12 @@ export function detectAcDodMatrix(body = "") {
   // first candidate as malformed.
   for (const table of candidates) {
     const { criterionCol, evidenceCol } = table;
-    const minCells = Math.max(criterionCol, evidenceCol, table.typeCol ?? -1) + 1;
+    const minCells = Math.max(criterionCol, table.typed ? table.typeCol : evidenceCol) + 1;
     const semanticRows = [];
     for (const [rowIndex, cells] of table.rows.entries()) {
       if (cells.length < minCells) continue;
       let criterion = cells[criterionCol] ?? "";
-      let evidence = cells[evidenceCol] ?? "";
+      let evidence = evidenceCol >= 0 ? cells[evidenceCol] ?? "" : "";
       if (table.typed) {
         // An AC row keeps its prose evidence, a DoD row is a completion item, any other type is dropped.
         const type = (cells[table.typeCol] ?? "").trim().toLowerCase();

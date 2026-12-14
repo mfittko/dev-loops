@@ -455,17 +455,27 @@ const TYPED_MATRIX = [
   "| S1 | changelog fragment recorded | DoD | Unmet | the fragment file | |",
   "| S2 | the judge slice scores the units | AC | Unmet | a judge fixture test | |",
   "|  | every slice PR carries its tests | AC | Unmet | a test in each slice diff | |",
+  "|  | the docs name the slice rule | DoD | Unmet | the doc diff | |",
   "| S1 | no change to the refiner output | Non-goal | Met | none | |",
   "| | no migration of old verdicts | Non-goal | Met | none | |",
   "",
 ].join("\n");
+// The matrix of issue 3275, which has no Slice column.
 const TYPED_NO_SLICE_MATRIX = [
   "## AC / DoD matrix", "",
   "| Item | Type (AC/DoD/Non-goal) | Status (Met/Partial/Unmet/Unverified) | Evidence | Notes |",
   "|---|---|---|---|---|",
-  "| the checker reports the drift | AC | Unmet | a checker unit test | |",
-  "| the docs name the drift rule | DoD | Unmet | the doc diff | |",
-  "| no change to the audit output | Non-goal | Met | none | |",
+  "| Writing a gate context with a tmp root that the reviewer guard would reject fails at write time, before any reviewer dispatches. The error names the expected root. | AC | Met | Tests 1 and 2; check in `main()` before the ordering tripwire | Refined: no GitHub read, artifact write or retirement happens first |",
+  "| With `--repo-root <worktree>` and no `--tmp-root`, the bundle lands where the reviewers can read it. | AC | Met | Test 3; default `tmp` resolves against `repoRoot` | Already true; pinned by test |",
+  "| A regression test covers a worktree nested under the main checkout's `tmp/`. | AC | Met | Tests 1 and 3 | Fixture uses `git worktree add` under `<main>/tmp/worktrees/dev-loops/issue-N` |",
+  "| The writer and the reviewer guard share one exported path-containment predicate. | DoD | Met | Simplest design | Proposed DoD |",
+  "| The refusal returns a `recovery` that reruns the command without `--tmp-root` and drops the same root from the round's later gate CLIs, and a test asserts the text. | DoD | Met | Test 1 | `RECOVERY-COMMAND-REQUIRED`; this is the named recovery of the new fail-closed refusal |",
+  "| The `--tmp-root` USAGE entry of `write-gate-context.mjs` states the refusal. | DoD | Met | In scope | Proposed DoD |",
+  "| A changelog fragment under `changes/` describes the refusal (ADR 0077). | DoD | Met | In scope | Proposed DoD |",
+  "| The targeted tests pass, and `gate resolve-validation` records the full validation. | DoD | Met | Validation | Proposed DoD |",
+  "| No code comment added by this change cites an issue or PR number (`LOCAL-COMMENT-DISCIPLINE`); `pr create` passes its comment-discipline check. | DoD | Met | `pr create` | Added 2026-12-14 after `pr create` refused a comment ending in an issue number |",
+  "| Changing where lane worktrees live. | Non-goal | Met | Non-goals | No worktree path change |",
+  "| Relaxing the guard for paths outside the round's recorded context. | Non-goal | Met | Non-goals | The reviewer guard predicate is extracted unchanged |",
   "",
 ].join("\n");
 
@@ -476,11 +486,44 @@ test("renderPrChecklistSections renders a typed matrix: AC items as criteria, pr
   assert.match(closing, /## Definition of done\n\n- \[ \] a pack fixture test\n- \[ \] changelog fragment recorded\n- \[ \] a test in each slice diff\n/u);
   assert.doesNotMatch(closing, /Non-goal|no change to the refiner|no migration|R1|judge/u);
   const refs = render("Refs #7 [slice: S1]");
-  assert.doesNotMatch(refs, /every slice PR carries its tests|a test in each slice diff/u);
+  assert.doesNotMatch(refs, /every slice PR carries its tests|a test in each slice diff|the docs name the slice rule|no change to the refiner/u);
   assert.match(refs, /- \[ \] changelog fragment recorded/u);
+  assert.match(refs, /- \[ \] the pack slice packs the units\n- \[ \] the pack slice keeps its refusals\n/u);
+  assert.match(closing, /- \[ \] the docs name the slice rule/u);
   const whole = renderPrChecklistSections({ prBody: "Closes #7\n\n## Objective\n\nShip.\n", issueBody: TYPED_NO_SLICE_MATRIX });
-  assert.match(whole, /## Acceptance criteria\n\n- \[ \] the checker reports the drift\n\n## Definition of done\n\n- \[ \] a checker unit test\n- \[ \] the docs name the drift rule\n/u);
-  assert.doesNotMatch(whole, /audit output|Non-goal/u);
+  const acSection = whole.split("## Definition of done")[0];
+  const dodSection = whole.split("## Definition of done")[1];
+  assert.equal(acSection.split("\n").filter((l) => l.startsWith("- [ ] ")).length, 3);
+  assert.match(acSection, /- \[ \] A regression test covers a worktree nested under the main checkout's `tmp\/`\./u);
+  assert.match(dodSection, /- \[ \] Tests 1 and 2; check in `main\(\)` before the ordering tripwire/u);
+  assert.match(dodSection, /- \[ \] The writer and the reviewer guard share one exported path-containment predicate\./u);
+  assert.equal(dodSection.split("\n").filter((l) => l.startsWith("- [ ] ")).length, 9);
+  assert.doesNotMatch(whole, /lane worktrees|Relaxing the guard/u);
+});
+
+test("a typed matrix without an Evidence column renders its AC row with empty evidence and does not throw", () => {
+  const body = "## AC / DoD matrix\n\n| Item | Type (AC/DoD/Non-goal) |\n|---|---|\n| the checker reports the drift | AC |\n| the docs name the rule | DoD |\n";
+  assert.deepEqual(detectAcDodMatrix(body).rows.map(({ criterion, evidence }) => ({ criterion, evidence })), [
+    { criterion: "the checker reports the drift", evidence: "" },
+    { criterion: "", evidence: "the docs name the rule" },
+  ]);
+});
+
+test("a short typed DoD row without an Evidence cell is kept", () => {
+  const body = "## AC / DoD matrix\n\n| Slice | Item | Type (AC/DoD/Non-goal) | Evidence |\n|---|---|---|---|\n| S1 | the doc names the rule | DoD |\n";
+  assert.deepEqual(detectAcDodMatrix(body).rows.map(({ criterion, evidence }) => ({ criterion, evidence })), [
+    { criterion: "", evidence: "the doc names the rule" },
+  ]);
+});
+
+test("a second Type column does not become the Evidence column", () => {
+  const body = "## AC / DoD matrix\n\n| Item | Type (AC/DoD/Non-goal) | Type of proof | Evidence |\n|---|---|---|---|\n| the checker reports the drift | AC | unit | a checker unit test |\n";
+  assert.equal(detectAcDodMatrix(body).rows[0].evidence, "a checker unit test");
+});
+
+test("a typed header outside a matrix heading is not read as a typed matrix", () => {
+  const body = "## Notes\n\n| Item | Type (AC/DoD/Non-goal) | Evidence |\n|---|---|---|\n| the checker reports the drift | AC | a checker unit test |\n";
+  assert.deepEqual([detectAcDodMatrix(body).found], [false]);
 });
 
 test("detectAcDodMatrix reads a typed matrix by header name and drops every non-AC/DoD row", () => {
@@ -492,12 +535,13 @@ test("detectAcDodMatrix reads a typed matrix by header name and drops every non-
     { criterion: "", evidence: "changelog fragment recorded" },
     { criterion: "the judge slice scores the units", evidence: "a judge fixture test" },
     { criterion: "every slice PR carries its tests", evidence: "a test in each slice diff" },
+    { criterion: "", evidence: "the docs name the slice rule" },
   ]);
   const onlyNonGoals = TYPED_MATRIX.split("\n").filter((l) => !/\| (AC|DoD) \|/u.test(l)).join("\n");
   const none = detectAcDodMatrix(onlyNonGoals);
   assert.deepEqual([none.found, none.valid, none.rows.length], [true, false, 0]);
   const unknown = detectAcDodMatrix(TYPED_NO_SLICE_MATRIX.replace("| DoD |", "| Idea |"));
-  assert.deepEqual(unknown.rows.map((r) => r.criterion), ["the checker reports the drift"]);
+  assert.equal(unknown.rows.length, 8, "3 AC rows and the 5 DoD rows that keep the DoD type");
 });
 
 test("detectAcDodMatrix keeps the Item, Slice, Acceptance criterion, Required completion evidence pair shape", () => {
