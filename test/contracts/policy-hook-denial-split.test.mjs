@@ -22,8 +22,8 @@ test("the owner doc states the fail-open split, both stops and the recovery", as
   const rule = doc.slice(ruleAnchor).split("\n")[0];
   for (const phrase of [
     "policy-hook: <rule-id>; compliant form: <text>",
-    "runs the compliant form the marker names, once",
-    "Any denial of the compliant-form attempt stops the actor",
+    "tries the named compliant form once within its role authority and continues only if the correction succeeds",
+    "A failed correction stops the actor, who hands back the original denial verbatim and the correction result",
     "A denial without the `policy-hook:` marker line stops the actor immediately",
     "runs the compliant form only when its own role contract permits that action; otherwise it stops and hands back the denial text verbatim",
     "the actor quotes the denial text verbatim, and the orchestrator decides with the operator",

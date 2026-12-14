@@ -36,7 +36,8 @@ for (const rel of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/ma
   test(`${rel} has a shared Sanctioned tooling section naming the index and orchestrator-owned operations`, () => {
     const doc = read(rel);
     const body = section(doc, "Sanctioned tooling");
-    for (const needle of [INDEX_PATH, "merge-pr.mjs", "sync-item-status.mjs", "create-issue.mjs"]) {
+    assert.ok(body.includes("The orchestrator hands off merge execution to the operator"));
+    for (const needle of [INDEX_PATH, "sync-item-status.mjs", "create-issue.mjs"]) {
       assert.ok(body.includes(needle), `section must name ${needle}`);
     }
   });
