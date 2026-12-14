@@ -221,8 +221,8 @@ export function reviewerBudgetPreflight(dispatchGroups, availableReviewers, { co
 // an act on a question cluster stands as defer). "nit" trails last: it is never deferred (the judge disposes it act or reject).
 export const SEVERITY_ORDER = Object.freeze(["high", "question", "medium", "low", "nit"]);
 
-/** The operator step each blocked-by cause without findings names in the derived next action and in the fixer refusal (GATE-COMMENT-BLOCKED-BY). */
-export const BLOCKED_BY_OPERATOR_STEPS = Object.freeze({ unticked_checkboxes: "tick the verified PR-body checkboxes", size_budget: "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block", ci: "wait for CI" });
+/** The next step each blocked-by cause without findings names in the derived next action and in the fixer refusal (GATE-COMMENT-BLOCKED-BY). */
+export const BLOCKED_BY_OPERATOR_STEPS = Object.freeze({ unticked_checkboxes: "rerun the pre_approval_gate at the current head so the acceptance-criteria and pr-checklist reviewers assess each unticked row", size_budget: "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block", ci: "wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails" });
 
 // A reviewer's optional `defectKey`: the rule ID or AC row label the finding
 // violates. Fan-in drops a non-matching value; the ledger writer rejects one.

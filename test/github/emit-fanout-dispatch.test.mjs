@@ -2169,6 +2169,9 @@ test("unitTemplateKeys names the verified-items section for every unit carrying 
     assert.doesNotMatch(buildAngleNamingSuffix(unit, "pre-approval-gate-x"), /verifiedItems/, unit.name);
   }
   assert.match(REVIEW_TEMPLATE, /<!-- section: verified-items -->\nVerified items: in the findings artifact of each `acceptance-criteria` or `pr-checklist` angle you review/);
+  // Both verified-items paragraphs route an unmet row to a finding keyed by its row label.
+  assert.equal(REVIEW_TEMPLATE.match(/Report every item you judge unmet as a finding with `defectKey` set to its row label \(`AC1`, `DoD2`\)/g)?.length, 2);
+  assert.doesNotMatch(REVIEW_TEMPLATE, /Omit every item you did not verify/);
 });
 
 test("a packed unit carrying acceptance-criteria emits the verifiedItems instruction and stays under the work-order ceiling", async () => {

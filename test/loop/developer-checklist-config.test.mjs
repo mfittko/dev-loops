@@ -38,6 +38,13 @@ test("the shipped defaults carry the checklist ids under the mapped angles", asy
   });
 });
 
+test("the shipped draft_gate pr-description prompt asks whether each AC and DoD row can be met and whether the names it cites exist", async () => {
+  const { config } = await loadDevLoopConfig({ repoRoot: emptyRoot() });
+  const prompt = config.gates.draft.angles.find((a) => a.name === "pr-description").prompt;
+  assert.match(prompt, /whether recorded evidence can meet it before the gate verdict/);
+  assert.match(prompt, /whether every command, script or file the row names exists in the target repo/);
+});
+
 test("checklist line P2 names the changelog validator, keeps its id and stays within 200 characters", async () => {
   const { config } = await loadDevLoopConfig({ repoRoot: emptyRoot() });
   const line = config.gates.draft.angles.find((a) => a.name === "pr-description")["developer-checklist"].find((l) => l.startsWith("P2:"));
