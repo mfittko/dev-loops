@@ -226,6 +226,7 @@ test("coordinator pulls deliver only the current entry and harness with the hand
         assert.equal(template.code, 0, template.stderr);
         assert.equal(template.stdout.includes("## Fresh entry"), entry === "fresh");
         assert.deepEqual(Object.values(harnessHeading).filter((title) => template.stdout.includes(`## ${title}`)), [heading]);
+        assert.match(template.stdout, /After reading the handoff, load the public `dev-loop` skill \(`skills\/dev-loop\/SKILL\.md`\)/);
         assert.match(template.stdout, /Hand back only at the run-ending cases in \[Unit coordinator boundaries\]/);
         assert.match(template.stdout, /startup-output path your unit ran.*openQuestions/);
         if (entry === "fresh") assert.match(template.stdout, /loop build-envelope --input .*Validate the envelope before loading any route pack/);

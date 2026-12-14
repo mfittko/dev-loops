@@ -50,7 +50,7 @@ The Codex coordinator dispatch section of `skills/docs/main-agent-contract.md` o
 
 A denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue; a permission or classifier denial, or any denial without the marker, stops this actor and hands back the text verbatim (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`). Under Claude Code, run each lifecycle step (push, verdict post, `pr create`, ready flip) as its own Bash call (`OPS-ONE-COMMAND-PER-STEP`).
 
-For an installed consumer, resolve route reads from the [bundled skill layout](../../skills/copilot-pr-followup/SKILL.md#skill-asset-path-resolution).
+After reading the handoff, load the public `dev-loop` skill (`skills/dev-loop/SKILL.md`) for guard rules and fallback procedures before executing `nextAction`. Reuse the skill if already loaded. For an installed consumer, resolve it and the route reads from the [bundled skill layout](../../skills/copilot-pr-followup/SKILL.md#skill-asset-path-resolution).
 
 Merge, retrospective, and issue creation are orchestrator-owned. The routed child emits its findings as structured text and stops at the human-approval checkpoint: it never merges, never runs a retrospective, and never files issues. Merge and issue creation are carried in the envelope's `sanctionedCommands` orchestrator-owned list; retrospective ownership is stated here so no routed child re-derives which operations it may never perform.
 

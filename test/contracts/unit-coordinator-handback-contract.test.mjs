@@ -138,6 +138,9 @@ test("hand-back contract carries no harness-specific drift (#1086)", async () =>
       assert.ok(normalized.includes(squeeze(claim)), `${doc} keeps its harness-agnostic rule: ${claim}`);
     }
   }
+  for (const doc of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/main-agent-contract.md"]) {
+    assert.match(squeeze(await readRepo(doc)), /The worker runs the named check after editing and reports the result\./);
+  }
 });
 
 // Issue 2955: report points replace the forced per-phase hand-back; 150K is advisory only.
