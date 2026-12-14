@@ -446,6 +446,73 @@ test("derivePrChecklistsFromIssueMatrix moves a whole row to the outcome prose w
   assert.equal(isGateOutcomeItem("the operator’s size approval is recorded"), true);
 });
 
+const TYPED_MATRIX = [
+  "## AC / DoD matrix", "",
+  "| Slice | Item | Type (AC/DoD/Non-goal) | Status (Met/Partial/Unmet/Unverified) | Evidence | Notes |",
+  "|---|---|---|---|---|---|",
+  "| S1 | the pack slice packs the units | AC | Unmet | a pack fixture test | |",
+  "| S1 | the pack slice keeps its refusals | AC | Unmet | R1, R2 | |",
+  "| S1 | changelog fragment recorded | DoD | Unmet | the fragment file | |",
+  "| S2 | the judge slice scores the units | AC | Unmet | a judge fixture test | |",
+  "|  | every slice PR carries its tests | AC | Unmet | a test in each slice diff | |",
+  "| S1 | no change to the refiner output | Non-goal | Met | none | |",
+  "| | no migration of old verdicts | Non-goal | Met | none | |",
+  "",
+].join("\n");
+const TYPED_NO_SLICE_MATRIX = [
+  "## AC / DoD matrix", "",
+  "| Item | Type (AC/DoD/Non-goal) | Status (Met/Partial/Unmet/Unverified) | Evidence | Notes |",
+  "|---|---|---|---|---|",
+  "| the checker reports the drift | AC | Unmet | a checker unit test | |",
+  "| the docs name the drift rule | DoD | Unmet | the doc diff | |",
+  "| no change to the audit output | Non-goal | Met | none | |",
+  "",
+].join("\n");
+
+test("renderPrChecklistSections renders a typed matrix: AC items as criteria, prose evidence and DoD items as done, no non-goal", () => {
+  const render = (head) => renderPrChecklistSections({ prBody: `${head}\n\n## Objective\n\nShip.\n`, issueBody: TYPED_MATRIX });
+  const closing = render("Closes #7 [slice: S1]");
+  assert.match(closing, /## Acceptance criteria\n\n- \[ \] the pack slice packs the units\n- \[ \] the pack slice keeps its refusals\n- \[ \] every slice PR carries its tests\n/u);
+  assert.match(closing, /## Definition of done\n\n- \[ \] a pack fixture test\n- \[ \] changelog fragment recorded\n- \[ \] a test in each slice diff\n/u);
+  assert.doesNotMatch(closing, /Non-goal|no change to the refiner|no migration|R1|judge/u);
+  const refs = render("Refs #7 [slice: S1]");
+  assert.doesNotMatch(refs, /every slice PR carries its tests|a test in each slice diff/u);
+  assert.match(refs, /- \[ \] changelog fragment recorded/u);
+  const whole = renderPrChecklistSections({ prBody: "Closes #7\n\n## Objective\n\nShip.\n", issueBody: TYPED_NO_SLICE_MATRIX });
+  assert.match(whole, /## Acceptance criteria\n\n- \[ \] the checker reports the drift\n\n## Definition of done\n\n- \[ \] a checker unit test\n- \[ \] the docs name the drift rule\n/u);
+  assert.doesNotMatch(whole, /audit output|Non-goal/u);
+});
+
+test("detectAcDodMatrix reads a typed matrix by header name and drops every non-AC/DoD row", () => {
+  const { found, valid, rows } = detectAcDodMatrix(TYPED_MATRIX);
+  assert.deepEqual([found, valid], [true, true]);
+  assert.deepEqual(rows.map(({ criterion, evidence }) => ({ criterion, evidence })), [
+    { criterion: "the pack slice packs the units", evidence: "a pack fixture test" },
+    { criterion: "the pack slice keeps its refusals", evidence: "" },
+    { criterion: "", evidence: "changelog fragment recorded" },
+    { criterion: "the judge slice scores the units", evidence: "a judge fixture test" },
+    { criterion: "every slice PR carries its tests", evidence: "a test in each slice diff" },
+  ]);
+  const onlyNonGoals = TYPED_MATRIX.split("\n").filter((l) => !/\| (AC|DoD) \|/u.test(l)).join("\n");
+  const none = detectAcDodMatrix(onlyNonGoals);
+  assert.deepEqual([none.found, none.valid, none.rows.length], [true, false, 0]);
+  const unknown = detectAcDodMatrix(TYPED_NO_SLICE_MATRIX.replace("| DoD |", "| Idea |"));
+  assert.deepEqual(unknown.rows.map((r) => r.criterion), ["the checker reports the drift"]);
+});
+
+test("detectAcDodMatrix keeps the Item, Slice, Acceptance criterion, Required completion evidence pair shape", () => {
+  const body = [
+    "## AC / DoD matrix", "",
+    "| Item | Slice | Acceptance criterion | Required completion evidence |",
+    "|---|---|---|---|",
+    "| 1 | S1 | the packer packs the units | a pack fixture test |",
+    "",
+  ].join("\n");
+  assert.deepEqual(detectAcDodMatrix(body).rows.map(({ criterion, evidence, slice }) => ({ criterion, evidence, slice })), [
+    { criterion: "the packer packs the units", evidence: "a pack fixture test", slice: "S1" },
+  ]);
+});
+
 test("renderPrChecklistSections replaces the sections, keeps ticked labels the render holds and writes the Merge conditions line", () => {
   const prBody = "Refs #7 [slice: pack]\n\n## Objective\n\nShip.\n\n## Acceptance criteria\n\n- [x] the pack slice packs the units\n- [x] a label the matrix dropped\n\n## Definition of done\n\n- [ ] hand written\n\nMerge conditions, outside the checklist: stale.\n\n## Non-goals\n\n- none\n";
   const rendered = renderPrChecklistSections({ prBody, issueBody: SLICE_MATRIX });
