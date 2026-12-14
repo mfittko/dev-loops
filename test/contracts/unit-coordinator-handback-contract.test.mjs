@@ -96,9 +96,8 @@ const RULE_PROSE = {
     "and `openQuestions` only for a question with a listed operator scope",
     // Only final_approval is a recorded naming approximation; issue_intake reaches both points.
     "recorded naming approximation",
-    // A pull-dispatched coordinator keeps its pulled order and adopts the new PR identity.
-    "builds no new envelope",
-    "adopts the new PR identity for state reads and gate calls under the same assigned task",
+    // Fresh and supplied envelopes both survive draft creation.
+    "After opening the draft, reuse the existing envelope and adopt the new PR identity for state reads and gate calls under the same assigned task",
   ],
   "skills/docs/main-agent-contract.md": [
     "never writes or summarizes the next brief",
@@ -137,6 +136,9 @@ test("hand-back contract carries no harness-specific drift (#1086)", async () =>
     for (const claim of claims) {
       assert.ok(normalized.includes(squeeze(claim)), `${doc} keeps its harness-agnostic rule: ${claim}`);
     }
+  }
+  for (const doc of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/main-agent-contract.md"]) {
+    assert.match(squeeze(await readRepo(doc)), /The worker runs the named check after editing and reports the result\./);
   }
 });
 
@@ -235,7 +237,10 @@ test("2955: one canonical run-ending list in the shared prose, no harness-specif
   for (const doc of ["agents/templates/coordinator.md"]) {
     const text = squeeze(await readRepo(doc));
     const list = between(text, "Hand back only at the run-ending cases", "The orchestrator never runs");
-    for (const item of RUN_ENDING_CASES) assert.ok(list.includes(item), `${doc} run-ending list: ${item}`);
+    assert.match(list, /\[Unit coordinator boundaries\]\(\.\.\/\.\.\/skills\/docs\/main-agent-contract\.md\)/);
+    for (const item of RUN_ENDING_CASES.filter((item) => item !== "changed route")) {
+      assert.ok(!list.includes(item), `${doc} repeats the run-ending case: ${item}`);
+    }
     assert.ok(!list.includes("SubagentHandback"), `${doc} shared paragraph must not name SubagentHandback`);
   }
   const adr = squeeze(await readRepo("docs/decisions/0220-coordinator-report-points-replace-per-phase-handback.md"));
