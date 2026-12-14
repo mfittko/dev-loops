@@ -6,9 +6,9 @@ import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder, CoordinatorW
 import { INTERNAL_DEV_LOOP_STRATEGY } from "../src/loop/public-dev-loop-routing-contract.mjs";
 
 const artifact = (kind, fields) => ({ kind, branch: null, phase: null, ...fields });
-function envelopeFor(activeArtifact, { repoRoot = "/checkout-a", requiredReads, now } = {}) {
+function envelopeFor(activeArtifact, { repoRoot = "/checkout-a", requiredReads, now, strategy = INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP } = {}) {
   const resolved = { bundle: {
-    selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP,
+    selectedStrategy: strategy,
     executionMode: "bounded_handoff",
     nextAction: "Follow up on the PR.",
     requiredReads: requiredReads ?? ["skills/docs/b.md", "skills/docs/a.md"],
@@ -110,6 +110,12 @@ test("C2 changing a semantic input changes the digest", () => {
 // C19
 test("C19 a lightweight unit without an issue still builds", () => {
   assert.doesNotThrow(() => buildCoordinatorWorkOrder({ envelope: { ...prEnvelope(), specSource: "pr_body" } }));
+});
+
+test("C19 a stateless review route for an issue-less PR builds", () => {
+  const envelope = prEnvelope({ strategy: INTERNAL_DEV_LOOP_STRATEGY.REVIEW });
+  assert.equal(envelope.unitBoundaries, undefined);
+  assert.equal(buildCoordinatorWorkOrder({ envelope }).workOrder.role, "coordinator");
 });
 
 test("C19 a non-lightweight PR target without an issue is refused with a recovery", () => {
