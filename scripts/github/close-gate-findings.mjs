@@ -743,11 +743,10 @@ async function readVerificationEvidence(target, ledger, repoRoot) {
 
 function mayRecur(old, finding) {
   if (isSameDefect({ ...old, judgeDisposition: finding.judgeDisposition }, finding)) return true;
-  // Without comparable keys, rewording at the same reviewed line cannot prove a fix.
-  if (old.defectKey && finding.defectKey) return false;
+  // Edits can shift the line. Only distinct keys rule out recurrence within a file and angle.
   const file = resolveFindingFile(old);
   return Boolean(file) && file === resolveFindingFile(finding) && old.angle === finding.angle
-    && Number.isInteger(old.line) && old.line === finding.line;
+    && (!old.defectKey || !finding.defectKey || old.defectKey === finding.defectKey);
 }
 
 async function verifyPreApprovalActs(options, gh, repoRoot) {

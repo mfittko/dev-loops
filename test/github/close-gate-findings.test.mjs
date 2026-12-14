@@ -2507,7 +2507,7 @@ test("draft verification plans both member angles and closes only after fresh co
     const fresh = { ...checklist, summary: "Cache metadata absent", defectKey: undefined };
     const findings = ({
       recurrence: [checklist],
-      reworded: [{ ...fresh, defectKey: "AC2" }],
+      reworded: [{ ...fresh, line: 13, defectKey: "AC2" }],
       close: [{ ...fresh, defectKey: "AC3" }],
       unkeyed: [fresh],
       "one-key": [fresh],
