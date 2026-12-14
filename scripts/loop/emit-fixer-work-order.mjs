@@ -40,7 +40,7 @@ import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.
 import { isCommitContainedByHead } from "../github/_commit-containment.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
-import { findHeadCiRun, isGreen, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun } from "../github/rerun-failed-ci.mjs";
+import { findHeadCiRun, isGreen, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun, rerunCommand } from "../github/rerun-failed-ci.mjs";
 import { readPrViewOnce } from "../github/_pr-view-memo.mjs";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mjs";
 
@@ -100,7 +100,6 @@ export function buildFixerDir({ repo, pr, tmpRoot }) {
 }
 
 // emitFixerWorkOrder renders the message for the target harness before it rethrows.
-const rerunRecovery = (repo, pr, headSha, runId) => `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}${runId ? ` --run-id ${runId}` : ""}`;
 async function readSource(kind, filePath, capture, recovery) {
   const bytes = await capture.read(filePath);
   if (bytes === null) throw new Refusal(`required fixer source ${kind} is missing or unreadable: ${filePath}`, undefined, recovery);
@@ -364,11 +363,11 @@ async function emitPlan({
       const runtime = { env, ghCommand, runChild };
       const headRun = await findHeadCiRun({ repo, headSha }, runtime).catch(() => null);
       // A re-run already started (or the run is otherwise unsettled): emit nothing until CI settles, as the re-run script's run_in_progress refusal does.
-      if (headRun && headRun.status !== "completed") throw new Refusal(`CI run ${headRun.databaseId} attempt ${headRun.attempt} is ${headRun.status}, not completed; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, which waits for the runs to complete (wait-pr-checks.mjs returns at once on a red head), then emit again`, undefined, rerunRecovery(repo, pr, headSha));
+      if (headRun && headRun.status !== "completed") throw new Refusal(`CI run ${headRun.databaseId} attempt ${headRun.attempt} is ${headRun.status}, not completed; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, which waits for the runs to complete (wait-pr-checks.mjs returns at once on a red head), then emit again`, undefined, rerunCommand({ repo, pr, headSha }));
       // A completed green run makes the red ci file stale: a fixer order would fix a head that has nothing to fix.
       if (headRun && isGreen(headRun)) throw new Refusal(`CI run ${headRun.databaseId} completed green, so ci file ${ciFile} is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
       const run = headRun && isRerunnableAttempt(headRun.attempt) && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId }, runtime).catch(() => false) ? headRun : null;
-      if (run) throw new Refusal(`every failed job of CI run ${run.databaseId} attempt ${run.attempt} is a timed-out smoke job: a hang, not a code defect, so emit no fixer; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha} --run-id ${run.databaseId}, then wait for CI again`, undefined, rerunRecovery(repo, pr, headSha, run.databaseId));
+      if (run) throw new Refusal(`every failed job of CI run ${run.databaseId} attempt ${run.attempt} is a timed-out smoke job: a hang, not a code defect, so emit no fixer; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha} --run-id ${run.databaseId}, then wait for CI again`, undefined, rerunCommand({ repo, pr, headSha }, run.databaseId));
     }
     },
     readCiActList: () => readSource("act-list", abs(ciActFile), capture, CI_ACT_RETRY),

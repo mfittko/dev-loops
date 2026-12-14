@@ -197,8 +197,9 @@ test("all newest runs green resolves a green run, so run_succeeded is refused", 
 });
 
 test("--run-id acts on the named run through gh run view", async () => {
-  const { call } = await run([{ assertArgs: ["view", "99"], stdout: JSON.stringify(wf(99, 1, "other-ci")) }, ...smokeCauses, rerun99], { runId: "99" });
+  const { call, calls } = await run([{ assertArgs: ["view", "99"], stdout: JSON.stringify(wf(99, 1, "other-ci")) }, ...smokeCauses, rerun99], { runId: "99" });
   assert.equal((await call()).runId, 99);
+  assert.ok(!JSON.stringify(calls).includes("--workflow"), "no workflow is hard-coded");
 });
 
 test("--run-id of a run at another head refuses no_run with the command without --run-id, and makes no rerun call", async () => {
