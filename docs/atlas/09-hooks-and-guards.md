@@ -278,7 +278,7 @@ flowchart TD
 
 Type: `flowchart`
 
-Shows how `decideAgentDispatch` checks an Agent or Task call by caller role, target role and prompt. The insight: the dev-loop coordinator cannot dispatch a gate `review` or `judge` unit directly. It must dispatch one `gate-coordinator`. The gate coordinator may dispatch only `review` and `judge`, and only with the emitted pointer prompt relayed byte for byte. The one exemption is a standalone `review` gate judge, whose ref resolves through the execution index. The main session (a caller with no `agent_type`) is denied a `review` or `judge` dispatch whose prompt pulls a gate work order, with no exemption, and must dispatch the dev-loop coordinator review route instead. Derived from `.claude/hooks/pre-tool-use-agent-guard.mjs` and `decideAgentDispatch` in `.claude/hooks/_hook-decisions.mjs`.
+Shows how `decideAgentDispatch` checks an Agent or Task call by caller role, target role and prompt. The insight: the dev-loop coordinator cannot dispatch a gate `review` or `judge` unit directly. It must dispatch one `gate-coordinator`. The gate coordinator may dispatch only `review` and `judge`, and only with the emitted pointer prompt relayed byte for byte. The one exemption is a standalone `review` gate judge, whose ref resolves through the execution index. The main session (a caller with no `agent_type`) is denied a `review` or `judge` dispatch whose prompt pulls a gate work order, with no exemption, and must dispatch the dev-loop coordinator review route instead. The main session is also denied a `fixer` dispatch whose prompt is not an emitted fixer dispatch pointer, because that fixer has no execution identity and every write it makes is denied. Derived from `.claude/hooks/pre-tool-use-agent-guard.mjs` and `decideAgentDispatch` in `.claude/hooks/_hook-decisions.mjs`.
 
 ```mermaid
 flowchart TD
@@ -290,7 +290,9 @@ flowchart TD
   DL -- "judge, not standalone review pointer" --> X2(["deny: GATE_COORDINATOR_REQUIRED"])
   DL -- "review with gate work-order token" --> X2
   DL -- otherwise --> GC{"caller is gate-coordinator?"}
-  GC -- no --> OK(["allow"])
+  GC -- no --> MF{"caller has no agent_type, target fixer, prompt not a fixer pointer?"}
+  MF -- yes --> X5(["deny: MAIN_AGENT_FIXER_VIA_COORDINATOR"])
+  MF -- no --> OK(["allow"])
   GC -- yes --> CH{"target review or judge?"}
   CH -- no --> X3(["deny: GATE_COORDINATOR_DISPATCH_SCOPE"])
   CH -- yes --> PT{"prompt is the exact dispatch pointer?"}
