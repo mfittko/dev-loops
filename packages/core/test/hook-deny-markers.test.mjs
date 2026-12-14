@@ -125,6 +125,10 @@ test("the request-helper deny marker names the Copilot helper and the human hand
   assert.ok(last.includes("gate offer-human-handoff --request-review"));
 });
 
+test("the FIXER_NO_GRANT deny asks for the template pull only when the printed work order names one (issue 3978)", () => {
+  assert.equal(FIXTURES.FIXER_NO_GRANT().split("\n").at(-1), "policy-hook: FIXER_NO_GRANT; compliant form: run the exact dispatched pull line alone, then the template pull line if its printed work order names one, then write");
+});
+
 test("the merge owner deny ends with a policy-hook line that names the Read tool (issue 3812)", () => {
   const last = FIXTURES.MERGE_PR_OWNER().split("\n").at(-1);
   assert.equal(last, "policy-hook: MERGE_PR_OWNER; compliant form: read merge-pr.mjs with the Read tool; only the main session runs it");

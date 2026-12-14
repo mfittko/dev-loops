@@ -166,8 +166,8 @@ const boundTo = (mainRoot, receipt, agentId, template = false) => {
   }
 };
 
-// A fixer order grants only after the same agent's template pull (ADR 2482, the contract step): the template binding names the agent
-// and the template receipt the pull wrote names the pinned digest. An order that pins no template (absent or null) grants nothing, as acceptance refuses it.
+// An order that pins a template grants only after the same agent's template pull (ADR 2482:48): the template binding names the agent
+// and the template receipt the pull wrote names the pinned digest. This function returns false for a null pin; `loadFixerGrants` skips it for an order with no pin field.
 // A pin that is not `{ role: "fixer", path: <absolute>, digest: <string> }` is malformed and grants nothing (A7, S1).
 // The template receipt has the context receipt's file name under `templates/`.
 export const templateRequirementMet = (mainRoot, receipt, order, agentId, receiptName, expectedRole = FIXER_AGENT_TYPE) => {
@@ -259,7 +259,8 @@ export function loadFixerGrants(mainRoot, agentId, checkoutRoots, dropped = []) 
       // A work order that hashes to the receipt but does not parse throws: receipt_unreadable.
       if (text !== null && `sha256:${sha256(text)}` === receipt.materializationHash) order = JSON.parse(text.slice(text.lastIndexOf("\n```json\n") + "\n```json\n".length, text.lastIndexOf("\n```")));
       if (!order || workOrderDigest(order) !== receipt.workOrderDigest) { drop("materialization_changed"); continue; }
-      if (!templateRequirementMet(mainRoot, receipt, order, agentId, name)) { drop("template_pull_missing"); continue; }
+      // ADR 2482: the template binding and receipt apply only to an order that pins a template (`!== undefined`); a pin-less order (older emitter) grants on the bound context pull alone, a null or malformed pin grants nothing.
+      if (order.roleTemplate !== undefined && !templateRequirementMet(mainRoot, receipt, order, agentId, name)) { drop("template_pull_missing"); continue; }
       const staleReason = isStale(mainRoot, checkoutRoots, order, plan.executionIdentity);
       const { branch, allowedPaths } = order.mutationAuthority;
       const outputRef = realpathNearestExisting(path.join(path.dirname(planPath), plan.executionIdentity, "fixer-disposition.json"));
