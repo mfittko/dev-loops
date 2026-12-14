@@ -19,7 +19,10 @@ const POST_HOOK = path.join(repoRoot, ".claude/hooks/post-tool-use-ask-approval.
 const ANSWERS_GUARD = path.join(repoRoot, ".claude/hooks/pre-tool-use-ask-answers-guard.mjs");
 const HOOK_MIRROR = path.join(repoRoot, ".claude/hooks/_ask-hook-commit.mjs");
 
-const run = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME } }).trim();
+// An empty HOME keeps the developer's global git config (commit.gpgSign, core.hooksPath) out of the fixtures and the module under test.
+const EMPTY_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "hook-commit-home-"));
+process.env.HOME = EMPTY_HOME;
+const run = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: EMPTY_HOME } }).trim();
 const write = (root, rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
 const stubScan = (root, name, body) => { const p = path.join(root, name); fs.writeFileSync(p, body); return p; };
 
@@ -113,11 +116,12 @@ test("a question or options that differ from the template are not a hook commit 
   assert.equal(parseHookCommitQuestion(undefined), null);
   const reworded = (options) => classifyHookCommitAnswer(payload(p, "Yes", { options }));
   const [yes, no] = q.options;
-  assert.equal(reworded([{ ...yes, description: "Commit everything" }, no]).outcome, "other");
-  assert.equal(reworded([{ label: "Yes", description: yes.description }, no]).outcome, "other", "no preview");
-  assert.equal(reworded([{ ...yes, extra: 1 }, no]).outcome, "other");
-  assert.equal(reworded([yes]).outcome, "other");
-  assert.equal(classifyHookCommitAnswer(payload(p, "Yes", { multiSelect: true })).outcome, "other");
+  assert.equal(reworded([{ ...yes, description: "Commit everything" }, no]).outcome, "malformed_options");
+  assert.equal(reworded([{ label: "Yes", description: yes.description }, no]).outcome, "malformed_options", "no preview");
+  assert.equal(reworded([{ ...yes, extra: 1 }, no]).outcome, "malformed_options");
+  assert.equal(reworded([yes]).outcome, "malformed_options");
+  assert.equal(classifyHookCommitAnswer(payload(p, "Yes", { multiSelect: true })).outcome, "malformed_options");
+  assert.equal(classifyHookCommitAnswer({ ...payload(p, "Yes, please", { multiSelect: true }) }).outcome, "other");
   assert.equal(classifyHookCommitAnswer(payload(p)).outcome, "approved");
   assert.equal(classifyHookCommitAnswer({ tool_input: { questions: [{ question: "Which color?" }] } }), null);
   assert.equal(hasHookCommitQuestion(payload(p)), true);
@@ -229,12 +233,53 @@ test("the real staged secret scanner runs over the approved diff and a clean dif
   assert.match(hookCommitOutcome(payload(p), { mainCheckout: f.root, scanScript: REAL_SCAN }), /committed/u);
 });
 
-test("a missing scanner is a scan error and commits nothing", () => {
+test("a missing scanner file fails closed with the scoped-script recovery and commits nothing", () => {
   const f = fixture();
   editHooks(f);
   const p = computeProposal(f.root, "issue-1");
-  assert.match(hookCommitOutcome(payload(p), { mainCheckout: f.root }), /\(secret_scan_error\)/u);
+  const message = hookCommitOutcome(payload(p), { mainCheckout: f.root });
+  assert.match(message, /\(scanner_missing\).*scoped script/u);
+  assert.doesNotMatch(message, /bun install/u);
   assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
+});
+
+test("a Yes to reworded options is told to ask the unchanged input once", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  const [yes, no] = p.ask.questions[0].options;
+  const message = outcome(f, payload(p, "Yes", { options: [{ label: yes.label, description: yes.description }, no] }));
+  assert.match(message, /nothing committed.*answered "Yes".*Ask the unchanged `ask` input.*once/u);
+  assert.doesNotMatch(message, /Asking again cannot help/u);
+});
+
+test("an index that cannot sync after the ref moved reports a committed outcome with the reset recovery", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  fs.writeFileSync(path.join(run(f.lane, "rev-parse", "--absolute-git-dir"), "index.lock"), "");
+  const message = outcome(f, payload(p));
+  assert.match(message, /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1 but the index did not sync.*git reset -q -- \.claude\/hooks/u);
+  assert.doesNotMatch(message, /nothing committed/u);
+  assert.notEqual(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
+});
+
+test("a crash between the ref update and the index reset is detected as a staged revert", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  assert.match(outcome(f, payload(p)), /committed/u);
+  run(f.lane, "read-tree", "HEAD~1");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && /git reset -q -- \.claude\/hooks/.test(e.recovery));
+});
+
+test("a lane on a non-main default branch is refused through origin/HEAD", () => {
+  const f = fixture();
+  editHooks(f);
+  run(f.lane, "checkout", "-q", "-b", "develop");
+  run(f.root, "update-ref", "refs/remotes/origin/develop", run(f.root, "rev-parse", "HEAD"));
+  run(f.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
+  assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "branch_refused" && /default branch develop/u.test(e.message));
 });
 
 // R8
@@ -280,8 +325,10 @@ test("the PostToolUse hook commits on a Yes, never blocks and pushes nothing", (
   assert.equal(yes.status, 0);
   assert.match(JSON.parse(yes.stdout).hookSpecificOutput.additionalContext, /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1/u);
   assert.equal(run(f.lane, "log", "-1", "--format=%s"), HOOK_COMMIT_SUBJECT);
-  const notGit = hook({ ...payload(p), cwd: os.tmpdir() });
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "hook-commit-outside-"));
+  const notGit = spawnSync("node", [POST_HOOK], { input: JSON.stringify(payload(p)), encoding: "utf8", env: { ...process.env, CLAUDE_PROJECT_DIR: outside } });
   assert.equal(notGit.status, 0);
+  assert.match(String(notGit.stdout), /nothing committed/u);
 });
 
 test("the vendored hook copy matches its core source apart from the banner", () => {
@@ -310,6 +357,19 @@ test("the proposal CLI prints the documented shape and refuses with a code and a
   process.exitCode = 0;
   assert.deepEqual(Object.keys(JSON.parse(out.chunks.join(""))), ["ok", "code", "message", "recovery"]);
   assert.match((await run1(["--help"])).out, /--lane <kind>-<n>/u);
+  const unborn = fs.mkdtempSync(path.join(os.tmpdir(), "hook-commit-unborn-"));
+  run(unborn, "init", "-q", "-b", "feature");
+  run(unborn, "remote", "add", "origin", "https://github.com/example/fixture.git");
+  fs.mkdirSync(path.join(unborn, "tmp/worktrees/dev-loops"), { recursive: true });
+  fs.symlinkSync(unborn, path.join(unborn, "tmp/worktrees/dev-loops/issue-1"));
+  const out2 = capture();
+  process.exitCode = 0;
+  await proposalCli(["--lane", "issue-1"], { stdout: out2.stream, stderr: capture().stream, cwd: unborn });
+  const refusal = JSON.parse(out2.chunks.join(""));
+  assert.equal(process.exitCode, 1);
+  process.exitCode = 0;
+  assert.equal(refusal.code, "proposal_failed");
+  assert.ok(typeof refusal.code === "string" && refusal.recovery.length > 0, "a plain git failure still prints a refusal with a recovery");
   editHooks(f);
   const ok = await run1(["--lane", "issue-1"]);
   assert.equal(ok.code, 0);

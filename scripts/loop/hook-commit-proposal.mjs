@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { computeProposal, resolveMainCheckout } from "@dev-loops/core/github/ask-hook-commit";
+import { HookCommitRefusal, computeProposal, resolveMainCheckout } from "@dev-loops/core/github/ask-hook-commit";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -9,7 +9,8 @@ const USAGE = `Usage: hook-commit-proposal.mjs --lane <kind>-<n> [--jq <filter>]
 Read-only (HOOK-COMMIT-ASK-APPROVAL, ADR 4002). Resolves the lane worktree from the main checkout and prints
 { ok: true, repo, lane, branch, parentSha, paths, digest, diff, ask } for every change under .claude/hooks/.
 Pass \`ask\` to AskUserQuestion unchanged. The PostToolUse hook commits the approved diff on a Yes.
-Exit 1 and { ok: false, code, message, recovery } for lane_not_found, no_hook_changes (resume the lane) or branch_refused.
+Exit 1 and { ok: false, code, message, recovery } for invalid_arguments, not_a_repository, lane_not_found, no_hook_changes (resume the lane),
+branch_refused, branch_unreadable, index_revert_staged or proposal_failed (any other failure).
 Without the Claude Code ask dialog (Pi, Codex) the operator commits the hook files through the scoped script.
 
 ${JQ_OUTPUT_USAGE}`;
@@ -48,8 +49,9 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     const { ok, repo, lane, branch, parentSha, paths, digest, diff, ask } = computeProposal(mainCheckout, args.lane);
     result = { ok, repo, lane, branch, parentSha, paths, digest, diff, ask };
   } catch (error) {
-    if (!error?.code) throw error;
-    result = { ok: false, code: error.code, message: error.message, recovery: error.recovery };
+    result = error instanceof HookCommitRefusal
+      ? { ok: false, code: error.code, message: error.message, recovery: error.recovery }
+      : { ok: false, code: "proposal_failed", message: String(error?.stderr?.toString?.().trim() || error?.message || error).split("\n")[0], recovery: "Check the lane worktree with `git status` (an unborn HEAD or a locked repository stops the proposal), then run the proposal again." };
   }
   process.exitCode = emitResult(result, { jq: args.jq, fields: args.fields, silent: args.silent, stdout, stderr });
 }

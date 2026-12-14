@@ -37,6 +37,7 @@ export class HookCommitRefusal extends Error {
 const childEnv = (extra = {}) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"))), ...extra });
 const git = (cwd, args, env = {}) => execFileSync("git", args, { cwd, env: childEnv(env), timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER, stdio: ["ignore", "pipe", "pipe"] });
 const gitText = (cwd, args, env) => git(cwd, args, env).toString("utf8").trim();
+const firstLine = (error) => String(error?.stderr?.toString?.().trim() || error?.message || error).split("\n")[0];
 
 /** The main checkout of the repository that holds `cwd` (a main checkout or any linked worktree). */
 export function resolveMainCheckout(cwd) {
@@ -78,7 +79,11 @@ function laneContext(mainCheckout, lane) {
     throw error instanceof HookCommitRefusal ? error : notFound;
   }
   if (!repoSlug) throw new HookCommitRefusal("lane_not_found", "the origin remote has no owner/name slug", "Set the origin remote to the GitHub repository.");
-  try { branch = gitText(worktree, ["symbolic-ref", "-q", "--short", "HEAD"]); } catch { branch = null; }
+  try { branch = gitText(worktree, ["symbolic-ref", "-q", "--short", "HEAD"]); } catch (error) {
+    // `symbolic-ref -q` exits 1 on a detached HEAD; any other failure is not a detached HEAD.
+    if (error?.status !== 1) throw new HookCommitRefusal("branch_unreadable", `git could not read the lane branch (${firstLine(error)})`, "Retry once. If it repeats, check the lane worktree with `git status`.");
+    branch = null;
+  }
   let defaultBranch = null;
   try { defaultBranch = gitText(worktree, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace(/^origin\//u, ""); } catch { /* no origin/HEAD: main and master stay refused */ }
   if (!branch || ["main", "master", defaultBranch].includes(branch)) {
@@ -103,6 +108,8 @@ function proposalIn(ctx, env) {
   }
   const tree = gitText(worktree, ["write-tree"], env);
   const names = git(worktree, ["diff-tree", "-r", "--name-only", "--no-renames", "-z", parentSha, tree]).toString("utf8").split("\0").filter(Boolean).sort();
+  // A hook killed between update-ref and the index reset leaves the real index at the parent content: a staged revert.
+  if (names.length === 0 && gitText(worktree, ["diff", "--cached", "--name-only", "--", HOOK_DIR]) !== "") throw new HookCommitRefusal("index_revert_staged", `the real index holds ${HOOK_DIR}/ paths that differ from HEAD, which would revert the committed hook change`, `Run \`git reset -q -- ${HOOK_DIR}\` in the lane worktree, then resume the lane.`);
   if (names.length === 0) throw new HookCommitRefusal("no_hook_changes", `the lane has no change under ${HOOK_DIR}/`, "Resume the lane: the hook diff is already committed or was never made.");
   const diff = git(worktree, ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", parentSha, tree]);
   const facts = { repo: ctx.repo, lane: ctx.lane, branch: ctx.branch, parentSha, digest: `sha256:${createHash("sha256").update(diff).digest("hex")}` };
@@ -138,7 +145,7 @@ export function hasHookCommitQuestion(payload) {
   return Array.isArray(questions) && questions.some((q) => parseHookCommitQuestion(q?.question) !== null);
 }
 
-/** "approved" (with facts and preview), "declined", "unknown_shape" or "other"; null without a hook commit question. */
+/** "approved" (with facts and preview), "declined", "malformed_options" (Yes to non-fixed options), "unknown_shape" or "other"; null without a hook commit question. */
 export function classifyHookCommitAnswer(payload) {
   const questions = payload?.tool_input?.questions;
   const q = Array.isArray(questions) ? questions.find((x) => parseHookCommitQuestion(x?.question) !== null) : undefined;
@@ -148,10 +155,13 @@ export function classifyHookCommitAnswer(payload) {
   if (typeof answer !== "string") return { outcome: "unknown_shape" };
   const options = hookCommitOptions(q);
   if (answer === "Yes" && options) return { outcome: "approved", facts: parseHookCommitQuestion(q.question), preview: options.preview };
+  if (answer === "Yes") return { outcome: "malformed_options" };
   return { outcome: answer === "No" && options ? "declined" : "other" };
 }
 
 function scanApprovedDiff(ctx, env, scanScript) {
+  // A consumer project has no dev-loops scanner; fail closed and point at the route that works there.
+  if (!fs.existsSync(scanScript)) throw new HookCommitRefusal("scanner_missing", `the staged secret scanner ${scanScript} does not exist`, `${SCRIPT_ROUTE} The commit stays uncommitted and fail-closed.`);
   try {
     execFileSync(process.execPath, [scanScript], { cwd: ctx.worktree, env: childEnv(env), timeout: SCAN_TIMEOUT_MS, maxBuffer: MAX_BUFFER, stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
@@ -184,12 +194,12 @@ export function commitApprovedHookDiff({ facts, preview, mainCheckout, scanScrip
     }
     scanApprovedDiff(ctx, env, scanScript);
     const sha = gitText(ctx.worktree, ["commit-tree", p.tree, "-p", p.parentSha, "-m", HOOK_COMMIT_SUBJECT]);
-    try { git(ctx.worktree, ["update-ref", "-m", HOOK_COMMIT_SUBJECT, `refs/heads/${p.branch}`, sha, p.parentSha]); } catch {
-      throw new HookCommitRefusal("stale_proposal", "stale proposal: the branch moved before the commit", HOOK_COMMIT_STALE_RECOVERY);
+    try { git(ctx.worktree, ["update-ref", "-m", HOOK_COMMIT_SUBJECT, `refs/heads/${p.branch}`, sha, p.parentSha]); } catch (error) {
+      throw new HookCommitRefusal("stale_proposal", `stale proposal: the branch moved before the commit (${firstLine(error)})`, HOOK_COMMIT_STALE_RECOVERY);
     }
     // The real index entries of the approved paths now equal the new HEAD. Other staged paths and the worktree stay as they were.
     try { git(ctx.worktree, ["reset", "-q", "--", ...p.paths]); } catch (error) {
-      throw new HookCommitRefusal("index_sync_failed", `committed ${sha} but the index did not sync (${String(error?.message ?? error).split("\n")[0]})`, `Run \`git reset -q -- ${HOOK_DIR}\` in the lane worktree.`);
+      throw new HookCommitRefusal("index_sync_failed", `committed ${sha} on ${p.branch} but the index did not sync (${firstLine(error)})`, `Run \`git reset -q -- ${HOOK_DIR}\` in the lane worktree.`);
     }
     return { sha, branch: p.branch, paths: p.paths };
   });
@@ -201,11 +211,14 @@ export function hookCommitOutcome(payload, { mainCheckout, scanScript }) {
   if (!answer) return null;
   const tag = "HOOK-COMMIT-ASK-APPROVAL:";
   if (answer.outcome === "declined") return `${tag} the operator declined. Nothing committed and the hook diff stays in the worktree. Do not ask again; report the decline and wait for the operator.`;
+  if (answer.outcome === "malformed_options") return `${tag} nothing committed. The operator answered "Yes", but the question did not carry the fixed Yes (with preview) and No options, single select. Ask the unchanged \`ask\` input printed by \`${PROPOSE}\` once.`;
   if (answer.outcome !== "approved") return `${tag} nothing committed. The answer was not exactly "Yes" to a question with the fixed Yes (with preview) and No options, single select, or the payload has an unknown shape. Asking again cannot help. ${SCRIPT_ROUTE}`;
   try {
     const { sha, branch, paths } = commitApprovedHookDiff({ ...answer, mainCheckout, ...(scanScript ? { scanScript } : {}) });
     return `${tag} committed ${sha} on ${branch} (${paths.length} path${paths.length === 1 ? "" : "s"} under ${HOOK_DIR}/). Nothing was pushed. Resume the lane.`;
   } catch (error) {
+    // index_sync_failed is thrown after the ref moved: the commit exists.
+    if (error?.code === "index_sync_failed") return `${tag} ${error.message}. ${error.recovery}`;
     return `${tag} nothing committed (${error?.code ?? "error"}): ${error?.message ?? error}. ${error?.recovery ?? ""}`.trim();
   }
 }
