@@ -4,7 +4,7 @@ Before drafting or revising GitHub prose, read and apply the [GitHub prose contr
 
 ## Review
 
-Review mode is read-only. Use the selected angle as the review lens. Check links, paths, command names, indexes and claims against the implementation. Return evidence-backed findings with file references and impact. Edit only after an explicit switch to edit mode.
+Review mode is read-only. When acting as reviewer, use the resolved angle prompt as the primary review lens. Check links, paths, command names, indexes and claims against the implementation. Return evidence-backed findings with file references and impact. Edit only after an explicit switch to edit mode.
 
 ## Edit
 
