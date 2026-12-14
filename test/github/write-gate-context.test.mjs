@@ -10,6 +10,7 @@ import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement"
 
 import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
 import { buildAngleRequestGroups, composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES, INHERIT_MODEL_KEY } from "@dev-loops/core/loop/review-dispatch-plan";
+import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mjs";
 import { initGitFixture, makeGhMock, runGitFixture, trustGhEntries } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
@@ -11135,5 +11136,78 @@ test("--operator-focus-file clears a round_cap_reached stop of a pre_approval_ga
     assert.equal(existsSync(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-64", `pre_approval_gate-${newHead}.json`)), true);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+// Issue 3275: an explicit --tmp-root outside the review worktree is refused at write time.
+async function captureTmpRootRun(repoRoot, headSha, extra) {
+  const priorExitCode = process.exitCode;
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  let err = "";
+  const calls = [];
+  process.stderr.write = (chunk) => { err += String(chunk); return true; };
+  try {
+    process.exitCode = undefined;
+    await main(["--repo", "owner/repo", "--pr", "47", "--gate", "draft_gate", "--head-sha", headSha, "--angles", '["scope"]', ...extra], {
+      repoRoot,
+      run: async (...a) => { calls.push(a); return stubGhRun(...a); },
+    });
+    return { exitCode: process.exitCode, err, calls };
+  } finally {
+    process.stderr.write = stderrWrite;
+    process.exitCode = priorExitCode;
+  }
+}
+
+async function makeNestedWorktree() {
+  const { repoRoot: main0, baseSha, headSha } = await makeBaseDiffRepo();
+  const mainRoot = await realpath(main0);
+  const worktree = path.join(mainRoot, "tmp", "worktrees", "dev-loops", "issue-7");
+  git(mainRoot, ["worktree", "add", "-q", "--detach", worktree, headSha]);
+  return { mainRoot, worktree: await realpath(worktree), baseSha, headSha };
+}
+
+test("issue 3275: CLI in a nested linked worktree refuses --tmp-root <main>/tmp before any GitHub read or write", async () => {
+  const { mainRoot, worktree, headSha } = await makeNestedWorktree();
+  try {
+    const { exitCode, err, calls } = await captureTmpRootRun(worktree, headSha, ["--tmp-root", path.join(mainRoot, "tmp")]);
+    assert.equal(exitCode, 1);
+    const json = JSON.parse(err.trim().split("\n").at(-1));
+    assert.ok(err.includes(path.join(mainRoot, "tmp")), "names the given root");
+    assert.ok(err.includes(path.join(worktree, "tmp")), "names the expected root");
+    assert.match(json.recovery, /rerun without `--tmp-root`/);
+    assert.match(json.recovery, /drop the same `--tmp-root`\/`--context-tmp-root` from the round's later gate CLIs/);
+    assert.equal(calls.length, 0, "no GitHub read");
+    assert.equal(existsSync(path.join(mainRoot, "tmp", "gate-context")), false);
+    assert.equal(existsSync(path.join(worktree, "tmp", "gate-context")), false);
+  } finally {
+    await rm(mainRoot, { recursive: true, force: true });
+  }
+});
+
+test("issue 3275: CLI in a plain checkout refuses --tmp-root ../outside with the same contract", async () => {
+  const { repoRoot, headSha } = await makeBaseDiffRepo();
+  try {
+    const { exitCode, err, calls } = await captureTmpRootRun(repoRoot, headSha, ["--tmp-root", "../outside"]);
+    assert.equal(exitCode, 1);
+    assert.match(err, /"recovery":"rerun without `--tmp-root`/);
+    assert.ok(err.includes(path.join(repoRoot, "tmp")));
+    assert.equal(calls.length, 0);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("issue 3275: CLI in a nested linked worktree without --tmp-root writes the bundle inside the worktree, where the reviewer guard accepts it", async () => {
+  const { mainRoot, worktree, baseSha, headSha } = await makeNestedWorktree();
+  try {
+    const { exitCode, err } = await captureTmpRootRun(worktree, headSha, ["--base", baseSha]);
+    assert.notEqual(exitCode, 1, err);
+    const bundle = path.join(worktree, "tmp", "gate-context", "owner-repo", "pr-47", `draft_gate-${headSha}.json`);
+    assert.equal(existsSync(bundle), true);
+    assert.equal(isWithinDirectory(bundle, worktree), true);
+    assert.equal(existsSync(path.join(mainRoot, "tmp", "gate-context")), false);
+  } finally {
+    await rm(mainRoot, { recursive: true, force: true });
   }
 });

@@ -47,7 +47,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { requireSpecFromBody, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
+import { CHECKPOINT_SENTINEL_PREFIX, isWithinDirectory } from "./verify-fresh-review-context.mjs";
 
 import { parseNonNegativeInteger, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
@@ -254,7 +254,8 @@ Optional:
   --tmp-root <path>              Root tmp directory. Omitted, the worktree-local gate-context
                                  bundle is written under the worktree's tmp/ while the prior-round
                                  findings-log ledgers are read from the MAIN worktree's tmp/ (the stable
-                                 per-repo ledger location); an explicit path pins both.
+                                 per-repo ledger location); an explicit path pins both. An explicit path that resolves outside the
+                                 review worktree is refused before any write: the reviewer locality guard would block every reviewer.
 Prior dispositions (no flag): every closed prior round of this gate on this PR (a findings-log ledger at any other head) contributes its reject/defer-disposed findings; the latest disposition of a finding wins. The cumulative list, scoped to angles re-running this round (not in --carried-angles), is written in full to <gate>-<headSha>.prior-dispositions.json and hash-bound as a required \`prior-dispositions\` read (a "do not re-raise" hint, skills/docs/gate-review-sub-loop-contract.md). A ledger that is unreadable, malformed, of a foreign identity, or not clean/findings_present contributes nothing; no usable ledger omits the read.
 Output: the artifact summary on stdout. When the rebuild retired a stale round at this head it adds "retiredRound" ({ retirementDir, retired, sentinels, dispatchPromptRecords, findingsDirRetired }). A failure after that retirement carries the same key on stderr. An unchanged-prefix rebuild after a spec-decision stop with a changed spec retires nothing and adds "rejudge" ({ pinnedDigest }): the judge re-runs on the existing fan-in ledger (runbook step 3). A prefix-changing rebuild retires a posted PR-body-only round as a whole, so every unit reruns. The posted-verdict and live-round refusals of the stale-round retirement (exit 1) carry a "recovery" field with the runnable command or stop route. A round with a posted verdict, or with a live reviewer sentinel (no findings artifact newer than it), is refused, never retired.
 
@@ -4094,6 +4095,15 @@ export async function main(
     return;
   }
   try {
+    // Refuse a --tmp-root the reviewer locality guard would reject, before any read or write (#3275).
+    if (options.tmpRoot) {
+      const resolvedTmpRoot = path.resolve(repoRoot, options.tmpRoot);
+      if (!isWithinDirectory(resolvedTmpRoot, repoRoot)) {
+        throw Object.assign(new Error(`--tmp-root "${options.tmpRoot}" resolves to ${resolvedTmpRoot}, outside the review worktree; reviewers refuse a gate-context bundle outside their working directory. Expected a root inside ${path.join(repoRoot, "tmp")}.`), {
+          recovery: "rerun without `--tmp-root`, and drop the same `--tmp-root`/`--context-tmp-root` from the round's later gate CLIs",
+        });
+      }
+    }
     // Gate-ORDERING tripwire — the FIRST action, before any spec-of-record read,
     // diff capture, gate-context tmp artifact, or fan-out dispatch plan. Refuse a
     // pre_approval_gate (exit non-zero, naming run_draft_gate) when the draft gate
