@@ -199,7 +199,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH": "dispatch the bare agent type",
   "GATE_COORDINATOR_DISPATCH_SCOPE": "return the typed round result to the dev-loop coordinator",
   "GATE_DISPATCH_NOT_VERBATIM": "relay the emitted dispatchPrompt byte for byte",
-  "MAIN_AGENT_FIXER_VIA_COORDINATOR": "dispatch the `dev-loop` coordinator from `emit-coordinator-work-order.mjs --entry fresh --pr <n>`",
+  "MAIN_AGENT_FIXER_VIA_COORDINATOR": "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n>` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator, which emits the fixer work order",
   "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
   MERGE_PR_OWNER: "read merge-pr.mjs with the Read tool; only the main session runs it",

@@ -107,7 +107,12 @@ test("#3645: a main-session fixer dispatch needs an emitted fixer pointer", asyn
       assert.ok(d.permissionDecisionReason.includes("emit-coordinator-work-order.mjs --entry fresh"), type);
       assert.ok(d.permissionDecisionReason.includes("`dev-loop` coordinator"), type);
       assert.equal(dispatch(undefined, type, fixerPointer).permissionDecision, "allow", type);
+      const wrongRole = dispatch(undefined, type, fixerPointer.replace("f1790000000000", "d1790000000000"));
+      assert.equal(wrongRole.permissionDecision, "deny", type);
+      assert.match(wrongRole.permissionDecisionReason, /^MAIN_AGENT_FIXER_VIA_COORDINATOR/, type);
     }
+    const marker = dispatch(undefined, "fixer", "Address the threads.").permissionDecisionReason.split("\n").at(-1);
+    assert.match(marker, /^policy-hook: MAIN_AGENT_FIXER_VIA_COORDINATOR; compliant form: run `dev-loops-run scripts\/loop\/emit-coordinator-work-order\.mjs --entry fresh .* --pr <n>` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator/);
     assert.equal(dispatch("dev-loop", "fixer", fixerPointer).permissionDecision, "allow");
     const prose = dispatch("dev-loop", "fixer", "Address the threads.");
     assert.equal(prose.permissionDecision, "deny");

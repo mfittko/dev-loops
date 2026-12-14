@@ -914,7 +914,8 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
       reason: withHookMarker("MAIN_AGENT_FIXER_VIA_COORDINATOR",
         "MAIN_AGENT_FIXER_VIA_COORDINATOR: the main-agent contract boundary table allows a `fixer` dispatch only from within `dev-loop`. " +
         "This main-session dispatch carries no emitted fixer dispatch pointer, so the fixer has no execution identity and every write it makes is denied. " +
-        `To address the findings, ${MAIN_SESSION_FIXER_FORM}.` + dispatchDiagnostic(prompt, "fixer", judgeWorkOrderRef)),
+        `To address the findings, ${MAIN_SESSION_FIXER_FORM}.` + dispatchDiagnostic(prompt, "fixer", judgeWorkOrderRef),
+        MAIN_SESSION_FIXER_FORM),
     };
   }
   const workerRole = caller === GATE_COORDINATOR_AGENT_TYPE ? null : workerContextRole(targetAgentType);
