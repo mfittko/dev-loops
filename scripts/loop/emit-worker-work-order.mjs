@@ -5,6 +5,8 @@ import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/prom
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { GATE_FULL_LABEL, loadDevLoopConfigStrict, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config";
+import { isTrustedGraphqlComment } from "@dev-loops/core/github/comment-trust";
+import { loadCommentTrustConfig } from "../github/_comment-trust-config.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { resolveSpecFromBody } from "@dev-loops/core/loop/spec-authority";
@@ -27,7 +29,7 @@ const USAGE = `Usage: emit-worker-work-order.mjs --role <${EMITTED_WORKER_ROLES.
 Emit a worker context and its exact dispatch payload from the referenced spec.
 Run from the authorized branch checkout. Implementation requires a formal PR-body spec for --pr.
 Before PR creation, --lightweight-context reads the draft body from the pulled issue-less coordinator.
-The refiner reads planned paths from the spec's Size forecast section.
+--paths is implementation-only. The refiner reads planned paths from the spec's Size forecast section.
 Exit 0 publishes the pointer; exit 1 prints a refusal and its recovery.
 Invalid output selectors exit 2 without superseding a worker context.
 
@@ -95,10 +97,13 @@ async function resolveSpec(values, repo, checkout) {
   const snapshot = (found) => {
     if (refining && !Array.isArray(found.comments)) throw refuse("invalid_spec", "refinement target returned no comments snapshot");
     if (refining && typeof found.title !== "string") throw refuse("invalid_spec", "refinement target returned no title");
-    return {
-      spec: Buffer.from(found.body),
-      ...(refining && { specTitle: found.title, comments: Buffer.from(`${JSON.stringify(found.comments, null, 2)}\n`) }),
-    };
+    const spec = Buffer.from(found.body);
+    if (!refining) return { spec };
+    loadCommentTrustConfig({ repoRoot: checkout });
+    const comments = found.comments.map((comment) => isTrustedGraphqlComment(comment) ? comment : {
+      skippedUntrusted: true, login: comment?.author?.login, authorAssociation: comment?.authorAssociation,
+    });
+    return { spec, specTitle: found.title, comments: Buffer.from(`${JSON.stringify(comments, null, 2)}\n`) };
   };
   if (values.issue !== undefined) {
     const issue = parseIssueNumber(values.issue);
