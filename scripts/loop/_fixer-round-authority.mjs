@@ -30,7 +30,7 @@ async function readCapRoundLedger(ledgerFile, probeHead, gate, io) {
 export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guardParsed, ciActFile, lowNitOnly, actSeverities, operatorFocusRaw }, io) {
   let capRoundHead = headSha;
   if ((gate === "pre_approval_gate" || gate === "draft_gate") && guardFile) {
-    // A posted blocked verdict whose causes hold no findings entry has no fix round; its next step is the operator's.
+    // A posted blocked verdict whose causes hold no findings entry has no fix round; each cause names its next step from BLOCKED_BY_OPERATOR_STEPS.
     // A ledger-less head carries the origin head's round and verdict (the carry seam), so both reads follow the origin head.
     const guardHead = (!io.ledgerFileExists(io.ledgerPath(headSha)) && (await io.carryOriginHead() || await io.baseMergeCapHead())) || headSha;
     capRoundHead = guardHead; // the posted-verdict probe of the emitter reads the cap-round head, not the ledgerless merged head
@@ -40,7 +40,9 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
       return null;
     }))?.[gate]?.blockedBy;
     if (blockedBy?.length > 0 && !blockedBy.includes("findings")) {
-      throw new WorkOrderRefusal("blocked_without_findings", `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Operator step: ${blockedBy.map((cause) => BLOCKED_BY_OPERATOR_STEPS[cause]).join("; ")}`);
+      // RECOVERY-COMMAND-REQUIRED: the merge approval of a size_budget cause is the operator's step, so it carries the `operator: ` marker.
+      const steps = blockedBy.map((cause) => `${cause === "size_budget" ? "operator: " : ""}${BLOCKED_BY_OPERATOR_STEPS[cause]}`).join("; ");
+      throw new WorkOrderRefusal("blocked_without_findings", `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Next step: ${steps}`, false, steps);
     }
     // The act list of a round past the cap reaches the fixer; an item of the security floor, or any item of a round past the ceiling, needs an operator focus decision by fingerprint.
     const preCap = io.maxReviewRounds();

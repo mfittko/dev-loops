@@ -22,7 +22,7 @@ Before drafting or revising GitHub prose, read and apply the [GitHub prose contr
 
 ## Result
 
-When a script refuses with a `recovery` field (`RECOVERY-COMMAND-REQUIRED`), run the named command once, then re-run the refused step once. Hand back the refusal when the recovery fails, names `operator`, or the same refusal recurs after the re-run.
+When a script refuses with a `recovery` field (`RECOVERY-COMMAND-REQUIRED`), run the named command once, then re-run the refused step once. Hand back the refusal when the recovery fails, names `operator`, or the same refusal recurs after the re-run. Exception: when a posted-verdict retirement refusal names `operator` and the posted verdict at the current head is blocked with `blockedBy` holding only `unticked_checkboxes`, `ci` or both (no findings and no `size_budget` cause), run its `retire-gate-round.mjs` command once and re-run the refused emission once. Hand back every other `operator` recovery.
 
 Return only the typed round result that `GATE-EXEC-GATE-COORDINATOR` lists, leaving out the fields it omits on a `review` round. Return it once, after your wave join completes (Pi: the blocking join; Claude Code: `wait-for-units` returns `all_done`) or you stop with `units_stalled`, `round_retired` or `ci_not_green`, or at step 0 with `FANOUT_UNAVAILABLE` when the dispatch tool is absent. Never hand back an interim completion while a dispatched unit is pending, except the forced hand-back that `GATE-EXEC-HARNESS-JOIN` allows. On a stop condition of the rule, return the typed observation instead. Reviewer and judge outputs stay in your context.
 
