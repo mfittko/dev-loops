@@ -1,5 +1,5 @@
 /**
- * The one role-template builder (ADR 2482), extracted from `buildGateRunbook` (scripts/loop/gate-runbook.mjs).
+ * The one role-template builder (ADR 2482), which replaced the gate runbook builder.
  *
  * A template is the generic, run-value-free text of one role. The builder keeps the runbook's three
  * fail-closed checks: every doc in `docs` exists under `docsDir` (`contract_missing`), every rule ID the

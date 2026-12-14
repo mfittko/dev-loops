@@ -1,5 +1,5 @@
 /**
- * The gate docs and the contract pins of the gate-coordinator role template (ADR 2482, issue 2482 slice S5).
+ * The gate docs and the contract pins of the gate-coordinator role template (ADR 2482).
  * The round procedure is `agents/templates/gate-coordinator.md`, a short, ordered, hand-written projection of the five
  * gate docs that `GATE_DOCS` lists: every step names the rule IDs that own it. The shared role-template builder
  * (`buildSourceTemplate` in `scripts/github/_role-template.mjs`) fails closed when a gate doc is missing

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,12 +15,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs");
 const HEAD = "a".repeat(40);
 const ARGS = ["--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD, "--harness", "claude"];
-const withRoot = (fn) => {
+const withRoot = async (fn) => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "emit-gate-coordinator-")));
   try {
     initGitFixture(root, { branch: "issue-1" });
     ensureTrustConfigCheckout(root, EMIT);
-    return fn(root);
+    return await fn(root);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -37,14 +38,14 @@ const withPackage = async (change, fn) => {
     rmSync(base, { recursive: true, force: true });
   }
 };
-const emitIn = async (root) => {
+const emitIn = async (root, args = ARGS) => {
   let stdout = "";
-  const code = await runCli(ARGS, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} } });
+  const code = await runCli(args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} } });
   return { code, body: JSON.parse(stdout.split("\n")[0]) };
 };
 
-test("an --operator-focus-file becomes one pinned operator-focus read of the emitted context", () => {
-  withRoot((root) => {
+test("an --operator-focus-file becomes one pinned operator-focus read of the emitted context", async () => {
+  await withRoot((root) => {
     const focus = path.join(root, "focus.json");
     writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));
     const result = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8" });
@@ -53,7 +54,38 @@ test("an --operator-focus-file becomes one pinned operator-focus read of the emi
     assert.equal(requiredReads.length, 1);
     const [read] = requiredReads;
     assert.deepEqual({ kind: read.kind, path: read.path, bytes: read.bytes, before: read.before }, { kind: "operator-focus", path: focus, bytes: readFileSync(focus).length, before: "round" });
-    assert.match(read.sha256, /^[0-9a-f]{64}$/);
+    assert.equal(read.sha256, createHash("sha256").update(readFileSync(focus)).digest("hex"));
+  });
+});
+
+test("an --operator-focus-file that is missing or a directory makes the emitter refuse operator_focus_unreadable", async () => {
+  await withRoot(async (root) => {
+    mkdirSync(path.join(root, "focus-dir"));
+    for (const focus of [path.join(root, "no-such-focus.json"), path.join(root, "focus-dir")]) {
+      const { code, body } = await emitIn(root, [...ARGS, "--operator-focus-file", focus]);
+      assert.equal(code, 1);
+      assert.equal(body.refusal, "operator_focus_unreadable");
+    }
+  });
+});
+
+test("an invalid gate or head makes the emitter refuse invalid_gate_round", async () => {
+  const swap = (flag, value) => ARGS.map((arg, i) => (ARGS[i - 1] === flag ? value : arg));
+  await withRoot(async (root) => {
+    for (const args of [swap("--gate", "not_a_gate"), swap("--head-sha", "abc123")]) {
+      const { code, body } = await emitIn(root, args);
+      assert.equal(code, 1);
+      assert.equal(body.refusal, "invalid_gate_round");
+    }
+  });
+});
+
+test("a missing --pr makes the emitter refuse", async () => {
+  await withRoot(async (root) => {
+    const { code, body } = await emitIn(root, ARGS.filter((arg, i) => arg !== "--pr" && ARGS[i - 1] !== "--pr"));
+    assert.equal(code, 1);
+    assert.equal(body.ok, false);
+    assert.match(body.error, /--pr must be a positive integer/);
   });
 });
 

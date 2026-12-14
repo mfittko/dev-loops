@@ -102,7 +102,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     assertContextReads(ROLE, { requiredReads }, checkout);
     const configResult = await loadDevLoopConfigStrict({ repoRoot: checkout });
     const roleTemplate = await pinRoleTemplate({ role: ROLE, tmpRoot, config: configResult.config });
-    // The round's literal directories and agent types: the Bash gate resolves a redirect target only from a literal path (#3745).
+    // The round's literal directories and agent types: the Bash gate resolves a redirect target only from a literal path.
     const slug = repoSlugFor(repo);
     const round = {
       paths: { context: path.join(tmpRoot, "gate-context", slug, `pr-${pr}`), fanin: path.join(tmpRoot, "gate-fanin", slug, `pr-${pr}`, `${values.gate}-${head}`), judge: path.join(tmpRoot, "gate-judge", slug, `pr-${pr}`, `${values.gate}-${head}`) },
