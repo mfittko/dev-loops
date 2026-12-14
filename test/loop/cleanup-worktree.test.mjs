@@ -32,7 +32,7 @@ function writeGitStub(dir, { exitCode = 0, logFile, failSubcommand, emptySubcomm
       ? [`exit ${exitCode}`]
       : [`if [ "$1" = ${JSON.stringify(failSubcommand)} ]; then echo "fatal: stub ${failSubcommand} failure" >&2; exit 1; fi`, 'exec git "$@"'];
   const lines = [
-    "#!/usr/bin/env sh",
+    "#!/bin/sh",
     `echo "$@" >> ${JSON.stringify(logFile)}`,
     ...tail,
   ];
@@ -389,8 +389,8 @@ test("cleanup --branch: a failed git status skips the removal (fail safe)", () =
   }
 });
 
-// Cache non-hung stages before timing so real git latency cannot consume the
-// shared 1500 ms budget; each reason must name the deliberately hung stage.
+// Cache non-hung stages before timing and allow the stub to start and log
+// under load. The budget stays below both the assertion bound and stub sleep.
 for (const [sleepOn, reason] of [
   ["status", /^skipped: git status of .* timed out/],
   ["worktree remove", /^git worktree remove .* timed out .*worktree state unknown/],
@@ -404,15 +404,20 @@ for (const [sleepOn, reason] of [
       writeFileSync(worktreeListPath, git(main, ["worktree", "list", "--porcelain"]));
       const gitPath = writeGitStub(base, { logFile, sleepOn, worktreeListPath });
       const started = Date.now();
-      const res = cleanupWorktree({ repoRoot: main, branch: "issue-7" }, { gitCommand: gitPath, timeoutMs: 1500 });
-      assert.ok(Date.now() - started < 4500, "the budget bounded the hung call");
+      const res = cleanupWorktree({ repoRoot: main, branch: "issue-7" }, { gitCommand: gitPath, timeoutMs: 3000 });
+      const elapsedMs = Date.now() - started;
+      const observation = `${res.reason} after ${elapsedMs} ms`;
+      assert.ok(elapsedMs < 4500, observation);
       assert.deepEqual({ ok: res.ok, removed: res.removed }, { ok: true, removed: null });
       assert.match(res.reason, reason);
       const calls = ["worktree list --porcelain", "status --porcelain --untracked-files=normal --ignore-submodules=none", `worktree remove ${paths["issue-7"]}`];
-      assert.deepEqual(readFileSync(logFile, "utf8").trim().split("\n"), calls.slice(0, calls.findIndex(call => call.startsWith(sleepOn)) + 1));
+      const expectedLog = calls.slice(0, calls.findIndex(call => call.startsWith(sleepOn)) + 1).join("\n") + "\n";
+      assert.ok(existsSync(logFile), `missing Git call log: ${observation}`);
+      const log = readFileSync(logFile, "utf8");
+      assert.equal(log, expectedLog, observation);
       assert.ok(existsSync(paths["issue-7"]));
       if (sleepOn === "worktree remove") {
-        assert.doesNotMatch(readFileSync(logFile, "utf8"), /worktree prune/, "no prune after a killed remove");
+        assert.doesNotMatch(log, /worktree prune/, "no prune after a killed remove");
       }
     } finally {
       rmSync(base, { recursive: true, force: true });
