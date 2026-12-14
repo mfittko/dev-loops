@@ -45,7 +45,7 @@ When you decline an item, add a `declined` array to the handoff, one `{ "id": "<
 <!-- section: mode:ci-failure -->
 ## Mode: CI failure
 
-Work from the `ci-failure` read, which supplies the named failed checks and any `failedChecksOmitted` more failing checks not listed in the context. There are no threads to reply to or resolve. Choose one path:
+Work from the `ci-failure` read, which supplies the named failed checks and any `failedChecksOmitted` more failing checks not listed in the context. There are no threads to reply to or resolve. The CI artifact contains only `{ headSha }`. Choose one path:
 
 - When your execution context has an `act-list` read, also fix every act item in it that your authority covers. If there is no change because the scoped act list is empty or every item was declined, report the unchanged head, red checks, declines and no-commit reason in your final `ci_failed` hand-back. Write no success artifact. When files changed, deliver your fixing commit below even if you found no CI defect. Run no `rerun-failed-ci.mjs` call on this path.
 - Without an `act-list` read, when you find no defect behind the failing checks, make no commit and push nothing. Run `node <emitting-root>/scripts/github/rerun-failed-ci.mjs --repo <target.repo> --pr <target.pr> --head-sha <headSha>` with one `--job <name>` per failed job and a `--reason <text>` stating what you checked. On refusal hand back its text. On success use the checks step below for the unchanged head and write that head only on green.
@@ -56,6 +56,8 @@ Work from the `ci-failure` read, which supplies the named failed checks and any 
 ## Mode: review body
 
 Address each point in the pinned `review-body` read. No thread exists to reply to or resolve. The verifier posts the reply comment after the pushed fix passes checks.
+
+If no fixing commit is needed, end the task with the original baseline SHA and your disposition rationale in the final hand-back. Skip the delivery steps and write no disposition or verifier report.
 <!-- /section -->
 
 <!-- section: mode:gate-fix|mode:ci-failure|mode:review-body -->
@@ -65,7 +67,7 @@ Read your diff against each item and its returned sites. Correct regressions, in
 
 When files changed, stage the authorized diff, run `node <emitting-root>/scripts/security/scan-staged-diff.mjs` with the worktree as cwd, then commit. Run each as a separate call after the previous step succeeds. Apply the secret-scan hand-back rules of Codex runtime setup under every harness. Use a scoped conventional commit subject and put issue references only in body directives. Omit coauthor trailers on dev-loops lane commits.
 
-Confirm the PR head before acting and again just before pushing your own fixing commit to `mutationAuthority.branch`. Never force-push. If a review-body item needs no commit, report that and the disposition rationale. Never cite another actor's commit as your fix.
+Confirm the PR head before acting and again just before pushing your own fixing commit to `mutationAuthority.branch`. Never force-push. Never cite another actor's commit as your fix.
 <!-- /section -->
 
 <!-- section: mode:completion-only -->
@@ -100,12 +102,15 @@ On a `ci_pending` refusal from step 5 or 6, follow its recovery once; a second `
 <!-- section: mode:gate-fix|mode:ci-failure|mode:review-body -->
 ## Authorized remediation sites (`GATE-EXEC-REMEDIATION-SITE-QUERY`)
 
-- An act item carries the judge's `authorizedRemediation`, `defectClass` and `siteQuery`. Run the `siteQuery` at the head and fix every site it returns. When the item carries `siblingRemediations[]`, run each sibling `siteQuery` too and cover its sites in the same record. A matcher or guard item lists its accepted and rejected input forms: add one test per form.
+- An act item carries the judge's `authorizedRemediation`, `defectClass` and `siteQuery`. Run the `siteQuery` at the head and fix every site it returns. Run each sibling `siteQuery` in `siblingRemediations[]` too. A matcher or guard item lists its accepted and rejected input forms: add one test per form.
+- Same-class residue rides the same fix commit unless you record a skip reason for that site. Never defer it and never close it with a rationale alone.
+- When authorized remediation conflicts with a rule registered in `skills/docs/required-rules.json`, apply the compliant form.
+<!-- /section -->
+<!-- section: mode:gate-fix|mode:review-body -->
 - Record site coverage per act item in `siteCoverage[]`, as `{ fingerprint, returnedSites[], noSitesReason?, sites[], ruleCitations? }` keyed by the act item's `fingerprint`. The handoff carries it, and a threadless act item needs it as well. Give every returned site a `sites[]` entry that is `fixed` or `skipped`. A skipped site needs a `reason`. A fixed input form needs the `test` that covers it, with `kind: "input_form"`. When the site query returns nothing, leave `returnedSites[]` empty and state a non-empty `noSitesReason`. `verify-fixer-disposition.mjs` fails a record that leaves a returned site neither fixed nor skipped with a reason.
+- Cover sibling sites in the same record. For any rule conflict, include the registered rule ID in `ruleCitations[]`.
 - If the live head H descends from the pushed candidate X, pass H as the verifier's observed head and preserve the report and fixing commit at X. Before delivery, the verifier checks historical root coordinates and every later commit for thread-site overlap, then checks H's CI. A base-only merge between X and H passes the site check when the carry predicate proves it (ADR 0330). `thread_site_changed` or `thread_site_unverifiable` closes nothing: on a ready PR, route the open threads, with their full bodies, into the full `pre_approval_gate` round's `--known-findings` input; on a draft PR, pass the threads in the next `draft_gate` round's `--known-findings`. A descendant ACT delivery always refuses `thread_site_unverifiable`; follow the same fallback. LEFT-side, missing, deleted, binary or nonlinear historical coordinates conservatively use this fallback; never repair evidence by hand.
 - An `input_form` site is covered when it is `fixed` with a test, or `skipped` with a concrete, non-placeholder reason (for example an operator document decision). A `skipped` site with an empty reason or a `FILL:` placeholder fails the verifier: record the site as fixed with a test, or as skipped with a reason. `complete: true` covers tackled dispositions, never a clean gate.
-- Same-class residue rides the same fix commit unless you record a skip reason for that site. Never defer it and never close it with a rationale alone.
-- When the authorized remediation conflicts with a rule registered in `skills/docs/required-rules.json`, apply the compliant form and list the rule ID in `ruleCitations[]` of the record. An ID that the registry lacks fails the check.
 <!-- /section -->
 
 <!-- section: mode:gate-fix|mode:ci-failure|mode:review-body -->
@@ -114,7 +119,10 @@ On a `ci_pending` refusal from step 5 or 6, follow its recovery once; a second `
 For an act item about stale or contradicting prose, search before you edit.
 1. Search every site of the same claim, using its key phrases and synonyms, across `skills/`, `agents/`, `docs/` (not `docs/decisions/`), `scripts/`, `packages/core/src/` and `test/`.
 2. Fix every in-scope hit in the same pass.
-3. This search widens the act item's `siteQuery`. Record each hit as a `siteCoverage[].sites[]` entry of that act item: `fixed`, or `skipped` with the out-of-scope reason.
+3. This search widens the act item's `siteQuery`.
+<!-- /section -->
+<!-- section: mode:gate-fix|mode:review-body -->
+4. Record each hit as a `siteCoverage[].sites[]` entry of that act item: `fixed`, or `skipped` with the out-of-scope reason.
 <!-- /section -->
 
 ## Hand-back

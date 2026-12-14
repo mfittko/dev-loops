@@ -1040,6 +1040,8 @@ test("AC5: the review-body task shares the full-phase steps, so it refuses a bra
   await withFixture(async ({ head, emit }) => {
     const review = reviewFor(head);
     const text = await templateOf((await emitReview(emit, [review])).workOrder);
+    const [mode] = text.split("\n## Mode: review body\n")[1].split("\n## Commit and push\n");
+    assert.match(mode, /If no fixing commit is needed, end the task with the original baseline SHA and your disposition rationale in the final hand-back\. Skip the delivery steps and write no disposition or verifier report\./);
     assert.match(text, /hand back `ci_pending` \(`ci_unknown` when the checks cannot be read\)/);
     assert.match(text, /reports `stuck` or `changed`/);
     assertCiPendingRecoveryStep(text);
@@ -2392,6 +2394,10 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     // A full order carries no site coverage skeleton (ADR 0311).
     assert.equal(unit.workOrder.siteCoverage, undefined);
     const text = await templateOf(unit.workOrder);
+    const [procedure] = text.split("\n## Rules\n");
+    assert.match(procedure, /Run the `siteQuery` at the head and fix every site it returns/);
+    assert.match(procedure, /The CI artifact contains only `\{ headSha \}`/);
+    assert.doesNotMatch(procedure, /`siteCoverage\[\]/, "CI must not use a site-coverage artifact");
     assert.match(text, /When your execution context has an `act-list` read, also fix every act item in it/);
     // The act items and the no-defect re-run never share an order: the push starts a new CI run.
     assert.match(text, /When files changed, deliver your fixing commit below even if you found no CI defect\. Run no `rerun-failed-ci\.mjs` call on this path/);
