@@ -707,7 +707,7 @@ test("an act-list source and a threads source emit a full-phase order with no de
 const BODY_REMEDY = "Delete the line `Status: pending` from the PR body.";
 const BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body claims pending status", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: BODY_REMEDY });
 const COLLIDING_FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: BODY_ITEM.summary, judgeDisposition: "act" });
-const COLLISION_RECOVERY = /review.*distinct summaries.*fresh judge work order.*rerun the judge.*judge-pass.*refresh.*ledger.*original source.*regenerated --act-list-file.*--ci-file/i;
+const COLLISION_RECOVERY = /checks pass.*gate-coordination.*current head.*review.*distinct summaries.*fresh judge work order.*rerun the judge.*judge-pass.*refresh.*ledger.*regenerated --act-list-file/i;
 const FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: "Document the rollout prerequisite", judgeDisposition: "act" });
 const EMPTY_REMEDY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the test plan", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: "  " });
 const OTHER_BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the scope", judgeDisposition: "act", remedyKind: "pr_body" });
@@ -770,6 +770,7 @@ test("a mixed act list assigns explicit PR-body items to the coordinator and lea
     assert.equal(conflicting.ok, false, JSON.stringify(conflicting));
     assert.equal(conflicting.refusal, "mixed_act_fingerprint_ownership");
     assert.ok(conflicting.error.includes(BODY_ITEM.fingerprint));
+    assert.match(conflicting.recovery, /operator.*confirm.*posted verdict.*same head.*retire.*review/i);
     assert.match(conflicting.recovery, COLLISION_RECOVERY);
     assert.equal(conflicting.workOrderRef, undefined);
     assert.equal(conflicting.prBodyItems, undefined);
@@ -2418,7 +2419,7 @@ test("a --ci-file order refuses mixed PR-body and fixer ownership of the same ac
     await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), {
       refusal: "mixed_act_fingerprint_ownership",
       message: new RegExp(BODY_ITEM.fingerprint),
-      recovery: COLLISION_RECOVERY,
+      recovery: new RegExp(`repair CI.*operator.*discard.*--ci-file.*${COLLISION_RECOVERY.source}`, "i"),
     });
   });
 });

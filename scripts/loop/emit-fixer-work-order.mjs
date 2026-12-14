@@ -482,7 +482,10 @@ async function emitPlan({
   const coordinatorOwned = new Set(prBodyFingerprints);
   const conflicting = openActItems.find((item) => coordinatorOwned.has(item.fingerprint) && !isDeltaBodyItem(item));
   if (conflicting) {
-    throw new Refusal(`Act fingerprint ${conflicting.fingerprint} names both a PR-body item and a fixer item. The fixer exclusion would skip both.`, "mixed_act_fingerprint_ownership", "Rerun the gate review to regenerate the findings with distinct summaries. Emit a fresh judge work order, rerun the judge, then run judge-pass. Refresh the round's findings ledger and retry the original source with the regenerated --act-list-file, retaining --ci-file if supplied.");
+    const prerequisite = ciFile
+      ? "Repair CI first. If blocked, ask the operator how to proceed. Discard the stale --ci-file."
+      : "Ask the operator to confirm the posted verdict is superseded before retrying at the same head, then retire that round.";
+    throw new Refusal(`Act fingerprint ${conflicting.fingerprint} names both a PR-body item and a fixer item. The fixer exclusion would skip both.`, "mixed_act_fingerprint_ownership", `${prerequisite} Once checks pass, recheck gate-coordination for the current head. Rebuild the review context with fresh evidence and rerun the gate review with distinct summaries. Emit a fresh judge work order, rerun the judge, then run judge-pass. Refresh the round's findings ledger and post the new verdict before retrying with the regenerated --act-list-file.`);
   }
   const repoRoot = resolveRepoRoot(cwd);
   const angleDiff = await readImplementationAngleDiff(config, { repoRoot, head: headSha, baseRefName: prState.baseRefName });
