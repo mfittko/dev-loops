@@ -229,7 +229,14 @@ test("coordinator pulls deliver only the current entry and harness with the hand
         assert.match(template.stdout, /After reading the handoff, load the public `dev-loop` skill \(`skills\/dev-loop\/SKILL\.md`\)/);
         assert.match(template.stdout, /Hand back only at the run-ending cases in \[Unit coordinator boundaries\]/);
         assert.match(template.stdout, /startup-output path your unit ran.*openQuestions/);
-        if (entry === "fresh") assert.match(template.stdout, /loop build-envelope --input .*Validate the envelope before loading any route pack/);
+        assert.match(template.stdout, /After opening the draft, reuse the existing envelope/);
+        assert.doesNotMatch(template.stdout, /A pull-dispatched coordinator builds no new envelope/);
+        if (entry === "fresh") {
+          assert.match(template.stdout, /loop build-envelope --input .*Validate the envelope before loading any route pack/);
+        } else {
+          assert.match(template.stdout, /When your execution context has a `handoff`, treat it as the complete envelope/);
+          assert.doesNotMatch(template.stdout, /loop build-envelope --input/);
+        }
         if (harness === "codex") {
           assert.match(template.stdout, /4\. If the order has a handoff, resolve its `requiredReads`/);
           assert.match(template.stdout, /5\. Check actual cwd and branch.*If the order has a handoff, verify the handoff cwd and branch authority.*isolated root.*stop/);

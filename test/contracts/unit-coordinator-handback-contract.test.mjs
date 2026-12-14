@@ -96,9 +96,8 @@ const RULE_PROSE = {
     "and `openQuestions` only for a question with a listed operator scope",
     // Only final_approval is a recorded naming approximation; issue_intake reaches both points.
     "recorded naming approximation",
-    // A pull-dispatched coordinator keeps its pulled order and adopts the new PR identity.
-    "builds no new envelope",
-    "adopts the new PR identity for state reads and gate calls under the same assigned task",
+    // Fresh and supplied envelopes both survive draft creation.
+    "After opening the draft, reuse the existing envelope and adopt the new PR identity for state reads and gate calls under the same assigned task",
   ],
   "skills/docs/main-agent-contract.md": [
     "never writes or summarizes the next brief",
