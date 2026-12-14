@@ -48,6 +48,7 @@ import {
   commandContainsRawPrBodyApiWrite,
   commandContainsDetachedWaitTool,
   commandContainsTimeoutWrappedSanctionedTool,
+  waitUntilProbeCommands,
   classifyDecisionRecorderCommand,
   commandContainsInlineInterpreter,
   inlineInterpreterDenyDetail,
@@ -420,6 +421,12 @@ function decideBashGateDenyUnmarked(facts) {
   const gatePassed = readyGate?.passed === true;
   // Collapse newlines so probe stderr cannot inject a marker-looking last line into a deny reason.
   const gateError = readyGate?.error?.replace(/\s+/g, " ") ?? null;
+
+  // `loop wait-until` runs the argv after `--` itself, so no segment head names it: every deny applies to that probe as its own command.
+  for (const probe of waitUntilProbeCommands(command)) {
+    const denied = decideBashGateDenyUnmarked({ ...injected, command: probe });
+    if (denied) return denied;
+  }
 
   // Unresolve ownership (issue 2577) is the FIRST rule, so this shared set reproduces the Claude
   // seam's evaluation order exactly (there the owner allowlist is checked before the judge and fixer
