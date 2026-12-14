@@ -21,7 +21,9 @@ lists the raw commands that are forbidden. Read the index for the current list. 
 not copy it.
 
 The `SANCTIONED_COMMANDS` index marks the orchestrator-owned operations. A spawned `dev-loop`
-subagent routes them to the orchestrator. The orchestrator hands off merge execution to the operator and follows `WORKTREE-NONINTERACTIVE-FILE-OPS` for native inspection of the PR merge helper.
+subagent routes them to the orchestrator.
+
+- The orchestrator runs the sanctioned preflight and authorized merges through `scripts/github/merge-pr.mjs` under [Merge Preconditions](./merge-preconditions.md#sanctioned-merge-wrapper-issue-1939), including eligible drains with recorded standing authorization.
 - Board status transitions, through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs`.
 - Issue creation, through `scripts/github/create-issue.mjs`.
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
@@ -321,7 +323,7 @@ The rule binds the coordinator on every harness, so it stays outside the section
 The main agent is **read-only** for every file tracked by the repository. Every
 write, edit, delete, commit, branch, push, and PR lifecycle operation must flow
 through the `dev-loop` async subagent. The exceptions are the orchestrator-owned
-operations in [Sanctioned tooling](#sanctioned-tooling): board status
+operations in [Sanctioned tooling](#sanctioned-tooling): merge, board status
 transitions, issue creation, board-item removal, the ADR tripwire waiver, PR close or reopen, and milestone create or edit. The main agent performs them through their wrappers.
 
 This contract is a hard rule, not a default or guideline. The main agent must
@@ -333,6 +335,7 @@ because "the user said yes," not because it is running from a worktree.
 - Read, inspect, search any repo file
 - `git worktree list`, `git status`, `git log` (read-only git). `git fetch` is also allowed (updates local refs but does not touch tracked working-tree files).
 - Issue reads, edits, and comments through the wrappers in the [Sanctioned tooling](#sanctioned-tooling) index (GitHub API, not file mutations)
+- Merge through `scripts/github/merge-pr.mjs` (orchestrator-owned)
 - Issue creation through `scripts/github/create-issue.mjs` (orchestrator-owned)
 - Board status transitions through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs` (orchestrator-owned)
 - Board-item removal through `scripts/projects/remove-queue-item.mjs` (orchestrator-owned)
@@ -356,7 +359,7 @@ because "the user said yes," not because it is running from a worktree.
 
 - ALL file mutations in the repo (write, edit, delete)
 - ALL git operations (branch, commit, push)
-- ALL PR lifecycle (create, draft, review). Hand merge execution to the operator as described in [Sanctioned tooling](#sanctioned-tooling).
+- ALL PR lifecycle (create, draft, review). Merge is orchestrator-owned. See [Sanctioned tooling](#sanctioned-tooling).
 - Sub-delegation to developer, fixer, review, quality, docs agents. `developer`/`quality`/`docs`/`fixer`
   sub-delegates COMMIT THEIR OWN WORK before exit (`LOCAL-COMMIT-BEFORE-EXIT`); for a session
   that pushes and opens a PR (the scope `PRE-PR-BEFORE-FIRST-PUSH` in the
