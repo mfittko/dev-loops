@@ -93,7 +93,8 @@ database), wait with `dev-loops-run --repo-root <checkout> cli/index.mjs loop wa
 It runs the probe argv without a shell every 2 seconds until the probe exits 0
 (`outcome: "met"`) or the timeout ends (`outcome: "timeout"`, exit 2). One call
 waits at most about 170 seconds; on `outcome: "pending"` run the returned
-`reissue` command unchanged. Guidance, not a refusal: PR, CI and Copilot waits
+`reissue` command unchanged. The deadline kills only the probe process, so the
+probe must be a single short check that forks no long-lived child. Guidance, not a refusal: PR, CI and Copilot waits
 keep their capped probes (`probe-copilot-review.mjs`, `wait-pr-checks.mjs`,
 `loop watch-ci`), and `loop wait-until` is not their substitute.
 

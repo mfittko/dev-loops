@@ -211,8 +211,8 @@ const SALVAGED_DENY_ROWS = [
   ...["node -e 'x'", "node scripts/loop/probe-copilot-review.mjs --pr 5 &"].flatMap(groupedHeredocRows),
 ];
 /**
- * Rows whose only deny signal was a raw-text gh or file-marker loop match (the two frozen poll predicates, removed from the head). `commandIsSleepLoop` reads tokenizer segments, so a loop sitting in quoted text,
- * a heredoc body or a later-run script is data to it; ADR 0244 accepts that gap.
+ * Rows whose only deny signal was a raw-text gh or file-marker loop match (the two frozen poll predicates, removed from the head). `commandIsSleepLoop` reads tokenizer segments, so a loop sitting in quoted text
+ * or in a backtick substitution is data to it; ADR 0244 accepts that gap. A loop that a heredoc, substitution or shell feeds to a shell stays denied (`LOOP_EXEC_DENY_ROWS`).
  */
 const LOOP_TEXT_ROWS = [
   "echo 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; eval \"$_\"",
@@ -224,9 +224,13 @@ const LOOP_TEXT_ROWS = [
   "sed -i 's/`gh pr view 5`/while sleep 5/' f",
   "sed -n -e 's/`gh pr view 5`/while sleep 5/e' f",
   "sed -n --expression='s/`gh pr view 5`/while sleep 5/e' f",
-  "cat > tmp/x <<EOF\n$(while true; do gh pr view 5; sleep 5; done)\nEOF",
   "cat > tmp/x <<EOF\n`while true; do gh pr view 5; sleep 5; done`\nEOF",
+];
+/** Executed sleep loops (a substitution, a written script, a grouped or piped heredoc, a process substitution): denied on the frozen copy and on the head. */
+const LOOP_EXEC_DENY_ROWS = [
+  "cat > tmp/x <<EOF\n$(while true; do gh pr view 5; sleep 5; done)\nEOF",
   "tee tmp/x <<-EOF\n$(while true; do gh pr view 5; sleep 5; done)\nEOF",
+  "cat > tmp/l.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash tmp/l.sh",
   "cat > tmp/l.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash -c 'bash tmp/l.sh'",
   "cat &> tmp/l.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash tmp/l.sh",
   "tee />(sh) <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF",
@@ -302,11 +306,11 @@ const R_QUOTE_WRAP = "the form sits in a quoted --notes/-m/echo argument: quoted
 const R_HEREDOC_WRAP = "the form is the body of a cat/tee heredoc (quoted delimiter) written to a temp path: the body is data (item 8)";
 const R_HAZARD_DATA = "the loop sits in quotes next to a quote-pairing hazard (comment apostrophe, escaped quote, heredoc quote): the tokenizer pairs the quotes correctly, so the loop is data";
 const R_BODY_WRITE_DATA = "the PR or issue body-write text is a closed data heredoc";
-const R_LOOP_TEXT = "the loop is quoted text, a data heredoc body or a later-run script: only the removed raw-text gh and file-marker loop matches denied it, and commandIsSleepLoop reads tokenizer segments (ADR 0244)";
-const PINNED_REMOVAL_COUNTS = { [R_QUOTE_WRAP]: 23, [R_HEREDOC_WRAP]: 85, [R_HAZARD_DATA]: 87, [R_BODY_WRITE_DATA]: 54, [R_LOOP_TEXT]: 28 };
+const R_LOOP_TEXT = "the loop is quoted text (echoed, printed or handed to sed or perl) or sits in a backtick substitution, which commandIsSleepLoop does not parse (ADR 0244); every loop that a heredoc, a substitution or a shell runs stays denied";
+const PINNED_REMOVAL_COUNTS = { [R_QUOTE_WRAP]: 23, [R_HEREDOC_WRAP]: 85, [R_HAZARD_DATA]: 87, [R_BODY_WRITE_DATA]: 54, [R_LOOP_TEXT]: 10 };
 
 function buildCorpus() {
-  const corpus = new Set([...RESIDUE_SHAPES,...SALVAGED_DENY_ROWS, ...LOOP_TEXT_ROWS,...HAZARD_ROWS, ...QUOTED_HASH_ROWS, EOF_PAREN_ROW, ...ARITH_SHIFT_ROWS, ...CHAINED_HEREDOC_ROWS]);
+  const corpus = new Set([...RESIDUE_SHAPES,...SALVAGED_DENY_ROWS, ...LOOP_EXEC_DENY_ROWS, ...LOOP_TEXT_ROWS,...HAZARD_ROWS, ...QUOTED_HASH_ROWS, EOF_PAREN_ROW, ...ARITH_SHIFT_ROWS, ...CHAINED_HEREDOC_ROWS]);
   const forms = [...INLINE_FORMS, ...WAIT_FORMS, ...PR_BODY_FORMS];
   for (const f of forms) {
     for (const sep of SEPARATORS) for (const suf of SUFFIXES) corpus.add(`${sep}${f}${suf}`);
@@ -422,7 +426,7 @@ test("differential: both the frozen copy and the head deny the four PR #2741 res
 });
 
 test("differential: the salvaged deny rows are denied by the head", () => {
-  const live = SALVAGED_DENY_ROWS.filter((cmd) => PREDICATES.some(([, mainFn]) => mainFn(cmd)));
+  const live = [...SALVAGED_DENY_ROWS, ...LOOP_EXEC_DENY_ROWS].filter((cmd) => PREDICATES.some(([, mainFn]) => mainFn(cmd)));
   assert.ok(live.length >= 10);
   for (const cmd of live) assert.ok(PREDICATES.some(([, , headFn]) => headFn(cmd)), JSON.stringify(cmd));
 });

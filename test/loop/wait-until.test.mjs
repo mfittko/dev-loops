@@ -125,4 +125,15 @@ test("the equals form of --timeout parses and --help prints the usage", () => {
   const cli = spawnSync(NODE, [SCRIPT, "--help"], { encoding: "utf8", timeout: 30_000 });
   assert.equal(cli.status, 0);
   assert.match(cli.stdout, /^Usage: wait-until\.mjs --timeout <seconds> -- <command>/u);
+  assert.match(cli.stdout, /kills only the probe process, so the probe must be a single short check that forks no long-lived child/u);
+  assert.match(readFileSync(fileURLToPath(new URL("../../skills/docs/wait-watch-procedure.md", import.meta.url)), "utf8"), /kills only the probe process, so the\s+probe must be a single short check that forks no long-lived child/u);
+});
+
+test("the final check with 1 ms left still gets the one-second minimum probe time", async () => {
+  const timeouts = [];
+  let t = 0;
+  const spawn = (_cmd, _args, options) => { timeouts.push(options.timeout); return { status: 1 }; };
+  // the delay ends 1 ms before the deadline, so the last probe sees remaining = 1
+  await waitUntil({ probe: ["x"], timeoutMs: 2001, spawn, now: () => t, delay: async (ms) => { t += ms; } });
+  assert.deepEqual(timeouts, [2001, 1000, 1000]);
 });

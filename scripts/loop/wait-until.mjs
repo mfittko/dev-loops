@@ -19,6 +19,7 @@ const USAGE_LINE = "wait-until.mjs --timeout <seconds> -- <command> [args...]";
 const USAGE = `Usage: ${USAGE_LINE}
 Wait in the foreground until <command> exits 0, or the timeout ends. The command runs without a shell, every ${RECHECK_INTERVAL_MS / 1000} seconds.
 One call waits at most ${WAIT_CAP_MS / 1000} seconds: a longer --timeout returns pending (exit 2) with a \`reissue\` command that carries the remaining --timeout; run it.
+The deadline kills only the probe process, so the probe must be a single short check that forks no long-lived child.
 For a local condition only. PR, CI and Copilot waits keep their capped probes.
 Outcomes (JSON on stdout): met (exit 0, with attempts), timeout (exit 2, with attempts and lastExitCode), pending (exit 2). Invalid input: ok false, exit 1.
   --timeout <seconds>  0 for one immediate check`;
@@ -55,7 +56,7 @@ export async function waitUntil({ probe, timeoutMs, now = Date.now, delay = (ms)
   for (;;) {
     const remaining = timeoutMs - (now() - started);
     // The probe is killed when the remaining time ends.
-    const run = spawn(probe[0], probe.slice(1), { stdio: "ignore", shell: false, timeout: remaining > 0 ? remaining : MIN_PROBE_MS, killSignal: "SIGKILL" });
+    const run = spawn(probe[0], probe.slice(1), { stdio: "ignore", shell: false, timeout: Math.max(remaining, MIN_PROBE_MS), killSignal: "SIGKILL" });
     attempts += 1;
     if (run.error && run.error.code !== "ETIMEDOUT") throw Object.assign(new Error(`the probe ${probe[0]} did not start: ${run.error.message}`), { code: "wait_until_probe_failed", recovery: `Check that \`${probe[0]}\` is on PATH, then re-run with the same arguments.` });
     if (run.status === 0) return { ok: true, outcome: "met", attempts, elapsedMs: now() - started };

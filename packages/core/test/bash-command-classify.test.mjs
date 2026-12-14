@@ -1892,13 +1892,17 @@ test("slice 2: the wait predicate ignores operators and names in data, and still
   ]) assert.equal(commandContainsDetachedWaitTool(c), true, c);
 });
 
-test("slice 2: a written script run through a wrapper, runner payload, glob or alias, an eval-ed or piped substitution heredoc, a git/env host and process substitution stay visible (#2442)", () => {
+test("slice 2: a sleep loop in an executed heredoc (written script run later, grouped pipe to sh, unquoted substitution, process substitution) is denied, a data heredoc is allowed, and the nohup and inline-interpreter rows still deny (#2442)", () => {
   const LOOP = "while true; do gh pr view 5; sleep 5; done";
-  // a heredoc loop body written to a file and run by a later command is data to the tokenizer: only a detach wrapper or an unclosed heredoc still denies (ADR 0244)
   for (const c of [
     `cat > tmp/l.sh <<'EOF'\n${LOOP}\nEOF\nnohup /abs/tmp/l.sh`,
     `echo "$(cat <<'EOF'\n${LOOP}\nEOF)rest"`,
+    `{\ncat <<'EOF'\n${LOOP}\nEOF\n} | sh`,
+    `cat > tmp/x <<EOF\n$(${LOOP})\nEOF`,
+    `tee >(sh) <<'EOF'\n${LOOP}\nEOF`,
+    `cat > tmp/l.sh <<'EOF'\n${LOOP}\nEOF\nbash tmp/l.sh`,
   ]) assert.equal(commandContainsDetachedWaitTool(c), true, c);
+  for (const c of ["while ! gh pr view 5; do sleep 5; done", "while [ ! -f tmp/done ]; do sleep 2; done"]) assert.equal(commandContainsDetachedWaitTool(`cat > f.md <<'EOF'\n${c}\nEOF`), false, c);
   for (const c of INLINE_DENY_ROWS) assert.equal(commandContainsInlineInterpreter(c), true, c);
 });
 

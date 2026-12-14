@@ -1447,7 +1447,21 @@ test("merge-pr stays open to the top-level session and an unrelated command stay
   assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command: "dev-loops-run scripts/github/wait-pr-checks.mjs --repo mfittko/dev-loops --pr 5" }), null);
 });
 
-const WAIT_UNTIL_COMMAND = "dev-loops-run --repo-root /Users/mfittko/github/dev-loops/tmp/worktrees/dev-loops/issue-3258 cli/index.mjs loop wait-until --timeout 60 -- test -f x";
+const WAIT_UNTIL_COMMAND = "dev-loops-run --repo-root /repo cli/index.mjs loop wait-until --timeout 60 -- test -f x";
+
+test("the probe argv of loop wait-until is classified as its own command", () => {
+  const probeOf = (probe, spelling = "cli/index.mjs loop wait-until") => `dev-loops-run --repo-root /repo ${spelling} --timeout 0 -- ${probe}`;
+  for (const command of [probeOf("test -f x"), probeOf("gh pr checks 5"), probeOf("gh pr checks 5", "scripts/loop/wait-until.mjs")]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  const denied = [
+    [probeOf("gh pr merge 5 --squash"), "STOP-HUMAN-MERGE-001"],
+    [probeOf("node -e 1"), "OPS-NO-INLINE-INTERPRETER"],
+    [probeOf("git push --no-verify"), "MAIN-AGENT-ORCHESTRATOR-PUSH"],
+    [probeOf("gh pr merge 5 --squash", "scripts/loop/wait-until.mjs"), "STOP-HUMAN-MERGE-001"],
+  ];
+  for (const [command, ruleId] of denied) assert.equal(decideBashGateDeny({ ...BASE, humanMergeOnly: true, command })?.ruleId, ruleId, command);
+});
 
 test("loop wait-until is the sanctioned bounded wait for a local condition, and the denial names it", () => {
   assert.equal(decideBashGateDeny({ ...BASE, command: WAIT_UNTIL_COMMAND }), null);

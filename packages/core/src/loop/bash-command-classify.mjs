@@ -1750,7 +1750,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 
 /**
  * Whether COMMAND holds a `while`/`until`/`for` loop whose body runs `sleep`, whatever the loop condition.
- * Reads tokenizer segments, so quoted literals and heredoc bodies never count; `eval` and `sh|bash|zsh -c`
+ * Reads tokenizer segments, so quoted literals and data heredoc bodies (`dataHeredocs`) never count; an executed heredoc body, `eval` and `sh|bash|zsh -c`
  * payloads are checked again as shell. An incomplete parse fails closed on raw text.
  * A `sh|bash|zsh|dash|ksh [flags] -c` payload is found after wrappers only, so `env -i`, `nice -n` and `xargs -I{}` do not hide it and `echo bash -c ...` is text.
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
@@ -1831,7 +1831,37 @@ export function commandIsSleepLoop(command) {
     }
   };
   flat(segments, command);
+  // An executed heredoc body (anything `dataHeredocs` does not find to be data: a grouped or piped `cat`, an unquoted `$(...)`, a written script) runs as shell text, so its loop counts. A bash 5.3 `${ cmd; }` funsub is read as `$(`: its `}` leaves the parse incomplete, which fails closed on raw text.
+  const dataBodies = new Set(dataHeredocs(segments));
+  const executedBodies = (segs) => segs.flatMap((seg) => [...seg.heredocs.filter((h) => !dataBodies.has(h)).map((h) => h.body.replace(/\$\{[\s|]/g, "$( ")), ...seg.words.flatMap((w) => w.subs.flatMap((s) => executedBodies(s.segments)))]);
+  if (executedBodies(segments).some((body) => commandIsSleepLoop(body))) heads.push("while", "sleep");
   return heads.some((h) => LOOP.test(h ?? "")) && heads.includes("sleep");
+}
+
+/**
+ * The probe commands of every `loop wait-until` call in COMMAND (`cli/index.mjs loop wait-until` and `scripts/loop/wait-until.mjs` spellings): the words after the literal `--`, joined as shell text.
+ * `loop wait-until` runs that argv itself, so no segment head names it; the Bash gate classifies each probe as its own command (the way a wrapper head such as `xargs` is unwrapped).
+ * An incomplete parse fails closed on the raw text after the first ` -- `.
+ * @param {string} command @returns {string[]}
+ */
+export function waitUntilProbeCommands(command) {
+  const { segments, incomplete } = tokenizeShellCommand(command);
+  if (incomplete) {
+    const raw = /wait-until(?:\.mjs)?\b[^\n]*?\s--\s+([^\n]+)/.exec(command)?.[1];
+    return raw ? [raw] : [];
+  }
+  const probes = [];
+  const walk = (segs) => {
+    for (const seg of segs) {
+      const words = seg.words;
+      const at = words.findIndex((w, i) => /(?:^|\/)wait-until\.mjs$/.test(w.value) || (w.value === "wait-until" && words[i - 1]?.value === "loop"));
+      const sep = at < 0 ? -1 : words.findIndex((w, i) => i > at && w.value === "--");
+      if (sep >= 0 && sep + 1 < words.length) probes.push(words.slice(sep + 1).map((w) => w.raw).join(" "));
+      for (const w of words) for (const s of w.subs) walk(s.segments);
+    }
+  };
+  walk(segments);
+  return probes;
 }
 
 /**
