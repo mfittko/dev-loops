@@ -186,6 +186,7 @@ test("worker emission resolves the referenced spec and pins the same projection 
       }
       if (role === "docs") assert.match(bound.stdout, /review mode is read-only/i);
       if (role === "quality") assert.match(bound.stdout, /repository-setting follow-ups/i);
+      if (role === "developer" || role === "quality") assert.match(bound.stdout, /apply `instruction\.correction` inside the spec and the order's paths, run each `instruction\.commands` entry as written and report each pass or fail outcome[^\n]*widens no path, role or validation authority/);
       assert.ok(order.angleSelection.draft_gate.length > 0);
       assert.ok(order.angleSelection.pre_approval_gate.length > 0);
       assert.match(bound.stdout, /### Angle: threat-model\b/);
@@ -464,4 +465,73 @@ test("worker emission refuses caller-supplied brief inputs", async () => {
     assert.equal(result.code, 1, flag);
     assert.match(JSON.parse(result.stdout).error, /Unknown option/, flag);
   }
+});
+
+const devloops = JSON.stringify({ version: 1, validation: { mode: "ci-only", paths: [
+  { match: "docs/**", surface: "docs", commands: ["bun run test:docs", "bun scripts/run-bun-test.mjs {path}"] },
+  { match: "scripts/**", surface: "scripts", commands: ["bun run test:scripts"] },
+  { match: "**", surface: "all", commands: ["bun run test"] },
+] } });
+
+async function withInstructionCheckout(fn) {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd);
+    await writeFile(path.join(cwd, "plan.md"), spec);
+    await writeFile(path.join(cwd, ".devloops"), devloops);
+    // `instruction` undefined emits without the flag; a string is written verbatim, anything else as JSON.
+    const emit = async (instruction, { role = "developer", file = "instruction.json" } = {}) => {
+      if (instruction !== undefined) await writeFile(path.join(cwd, "instruction.json"), typeof instruction === "string" ? instruction : JSON.stringify(instruction));
+      const args = ["--role", role, "--repo", "o/r", "--harness", "codex", "--plan-file", "plan.md", ...(instruction === undefined && file === "instruction.json" ? [] : ["--instruction-file", file])];
+      const result = await runNode(emitter, args, { cwd });
+      return { result, out: JSON.parse(result.stdout) };
+    };
+    const orderOf = async ({ executionIdentity }) => {
+      const pull = await runNode(puller, [executionIdentity], { cwd });
+      return JSON.parse(pull.stdout.split("\n```json\n").at(-1).slice(0, -5));
+    };
+    await fn({ cwd, emit, orderOf });
+  });
+}
+
+test("a worker instruction is stored in the order and enters the digest; an absent or empty one keeps the bytes", async () => {
+  await withInstructionCheckout(async ({ emit, orderOf }) => {
+    const plain = (await emit()).out;
+    assert.equal(Object.hasOwn(await orderOf(plain), "instruction"), false);
+    for (const empty of [{}, { correction: " <`> " }, { commands: [] }]) {
+      const { out } = await emit(empty);
+      assert.equal(out.workOrderDigest, plain.workOrderDigest, JSON.stringify(empty));
+      assert.equal(Object.hasOwn(await orderOf(out), "instruction"), false);
+    }
+    const { result, out } = await emit({ correction: "Reword  the <comment>", commands: ["bun run test:docs", "bun run test:docs"] });
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    assert.notEqual(out.workOrderDigest, plain.workOrderDigest);
+    assert.deepEqual((await orderOf(out)).instruction, { correction: "Reword the comment", commands: ["bun run test:docs"] });
+    const quality = await emit({ correction: "Tighten" }, { role: "quality" });
+    assert.equal(quality.result.code, 0, quality.result.stderr);
+    assert.deepEqual((await orderOf(quality.out)).instruction, { correction: "Tighten" });
+  });
+});
+
+test.each([
+  ["an unreadable file", undefined, { file: "missing.json" }, /missing or unreadable/],
+  ["non-JSON", "{nope", {}, /not JSON/],
+  ["an unknown field", { note: "x" }, {}, /unknown field\(s\) note/],
+  ["a string over 2000 characters", { correction: "x".repeat(2001) }, {}, /over 2000 characters/],
+  ["a non-string command", { commands: [1] }, {}, /commands\[0\] must be a string/],
+  ["a command outside validation.paths", { commands: ["bun run assets:check"] }, {}, /not a non-templated command of validation\.paths/],
+  ["a templated command", { commands: ["bun scripts/run-bun-test.mjs {path}"] }, {}, /not a non-templated command/],
+  ["a full-repository command", { commands: ["bun run test"] }, {}, /full-repository/],
+  ["a role other than developer and quality", { correction: "x" }, { role: "docs" }, /only to the developer and quality roles/],
+])("the worker emitter refuses %s, keeps the current order and names a recovery", async (_name, instruction, options, pattern) => {
+  await withInstructionCheckout(async ({ cwd, emit }) => {
+    const first = (await emit()).out;
+    const before = await readFile(path.join(cwd, "tmp", "worker-work-orders", first.workOrderRef.replace(":", "-"), "current.json"), "utf8");
+    const { result, out } = await emit(instruction, options);
+    assert.equal(result.code, 1, result.stderr);
+    assert.equal(out.refusal, "invalid_worker_instruction");
+    assert.match(out.error, pattern);
+    assert.match(out.recovery, /--instruction-file/);
+    const after = await readFile(path.join(cwd, "tmp", "worker-work-orders", first.workOrderRef.replace(":", "-"), "current.json"), "utf8");
+    assert.equal(after, before);
+  });
 });

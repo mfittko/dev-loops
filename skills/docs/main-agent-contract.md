@@ -56,7 +56,7 @@ The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runb
 
 ## Questions to the operator
 
-When the operator relays a gate decision or round note, only the orchestrator writes the focus file under `GATE-EXEC-OPERATOR-FOCUS`. Validate it through that rule's existing check before dispatch and pass the same path to the coordinator. All receiving roles consume it read-only. [Gate coordinator rules](gate-coordinator-contract.md)
+When the operator relays a gate decision or round note, only the orchestrator writes the focus file under `GATE-EXEC-OPERATOR-FOCUS`. Validate it through that rule's existing check before dispatch and pass the same path to the coordinator emitter as `emit-coordinator-work-order.mjs --operator-focus-file <path>`. All receiving roles consume it read-only. [Gate coordinator rules](gate-coordinator-contract.md)
 
 <!-- rule: MAIN-AGENT-OPERATOR-QUESTION-SCOPE -->
 `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`: Parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`. The orchestrator asks the
