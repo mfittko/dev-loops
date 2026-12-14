@@ -24,11 +24,10 @@ import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateAr
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
 import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile } from "./_operator-focus.mjs";
 
-const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--allowed-file <path>]... [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>] [--operator-focus-file <path>]]
+const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>] [--operator-focus-file <path>]]
        emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>] [--operator-focus-file <path>]
 --operator-focus-file <path> (every entry, with --harness) validates the orchestrator's focus file (GATE-EXEC-OPERATOR-FOCUS), writes a normalized copy next to the unit and stores operatorFocus { path, round?, items? } in the order. The focus bytes change the digest and so the unit; a malformed file refuses before materialization.
-Derives the coordinator work order from the resolved handoff envelope. The allowed-file list
-always includes changes/<issue>-*.md (the PR number for a unit without an issue).
+Derives the coordinator work order from the resolved handoff envelope. The order names no file allowlist.
 A fresh entry (--entry fresh) has no startup output: its context holds the target, the route flags (--review, --ui-review, --lightweight, --auto) and the start values as the typed startup field and no handoff, and the role template tells the coordinator to run loop startup itself with those flags. The start is exactly one of --issue, --pr, --spike, --plan-file or an issue-less --lightweight, the same exclusions as loop startup. A --spike or --plan-file start carries its path (resolved against the working directory) as startup.spike or startup.planFile. An issue-less --lightweight start needs --lightweight-text <text>, an input of this emitter only because loop startup takes no text: the context carries it as startup.lightweightText, the task of the coordinator, and the text is required and refused anywhere else. The unit of such a start is keyed by spike-, plan- or light- and 16 hex of the sha256 of the path or the trimmed text, in place of the number: the same start emitted again supersedes the earlier unit and another path or text is another unit. Every refusal carries a recovery.
 The order pins each handoff required read (kind, path, sha256, bytes) and, when materialized, its role template, stored under <tmp-root>/role-templates/ (ADR 2482).
 With --harness and --entry it also materializes the order under <tmp-root>/coordinator-work-orders/ (one order-<executionIdentity>.md per execution)
@@ -192,7 +191,7 @@ registerWorkOrderRole("coordinator", {
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
   let values;
   const options = {
-    input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" }, "allowed-file": { type: "string", multiple: true },
+    input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" },
     harness: { type: "string" }, entry: { type: "string" }, "tmp-root": { type: "string" }, "operator-focus-file": { type: "string" },
     review: { type: "boolean" }, "ui-review": { type: "boolean" }, lightweight: { type: "boolean" }, auto: { type: "boolean" },
     spike: { type: "string" }, "plan-file": { type: "string" }, "lightweight-text": { type: "string" },
@@ -214,8 +213,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       return 0;
     }
     const fresh = values.entry === "fresh";
-    if (fresh ? values.input || values["allowed-file"] || !values.harness : !values.input) {
-      return fail(fresh ? "--entry fresh takes --harness and one start (--repo with --issue, --pr, --spike, --plan-file or an issue-less --lightweight), and no --input or --allowed-file" : "--input is required", USAGE, undefined, undefined, HELP_RECOVERY);
+    if (fresh ? values.input || !values.harness : !values.input) {
+      return fail(fresh ? "--entry fresh takes --harness and one start (--repo with --issue, --pr, --spike, --plan-file or an issue-less --lightweight), and no --input" : "--input is required", USAGE, undefined, undefined, HELP_RECOVERY);
     }
     if (!fresh && FRESH_ONLY_OPTIONS.some((option) => values[option] !== undefined)) return fail("--issue, --pr, --spike, --plan-file, --review, --ui-review, --lightweight, --lightweight-text and --auto apply only to --entry fresh", USAGE, undefined, undefined, HELP_RECOVERY);
     if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE, undefined, undefined, HELP_RECOVERY);
@@ -242,7 +241,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         // `loop startup` resolves a path against its cwd (path.resolve); the context carries the absolute path so the coordinator's cwd cannot change the start.
         ["spike", absolute(values.spike)], ["planFile", absolute(values["plan-file"])], ["lightweightText", values["lightweight-text"]?.trim()],
       ].filter(([, value]) => value !== undefined && value !== false)) })
-      : buildCoordinatorWorkOrder({ envelope, allowedFiles: values["allowed-file"] ?? [], pinnedReads: await pinHandoffReads(envelope?.requiredReads) });
+      : buildCoordinatorWorkOrder({ envelope, pinnedReads: await pinHandoffReads(envelope?.requiredReads) });
     let workOrder = bootstrap ? { ...built.workOrder, codexBootstrap: bootstrap } : built.workOrder;
     let workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
     const out = { ok: true, workOrder, workOrderDigest };

@@ -37,7 +37,7 @@ async function callWith(prompt, command, toolName = "bash", env = {}, sessionId)
       getSystemPrompt: prompt === undefined ? undefined : () => prompt,
       ...(sessionId === undefined ? {} : { sessionManager: { getSessionId: () => sessionId } }),
     };
-    return await toolCallHandler()({ toolName, input: { command } }, ctx);
+    return await toolCallHandler()({ toolName, input: typeof command === "object" ? command : { command } }, ctx);
   } finally {
     for (const [name, prior] of priors) {
       if (prior === undefined) delete process.env[name];
@@ -107,8 +107,20 @@ test("Pi reviewer reads and searches but cannot run tests or builds", async () =
   for (const cmd of ["bun run test", "npm test", "bun run build", "node script.mjs", "cat a > b", "git push", "grep x $(id)", "ls; bun test",
     "rg --pre bun foo test/", "rg --pre sh . x", "git grep -Obun foo", "git grep --open-files-in-pager=sh x", "git diff --output=x", "git diff --ext-diff",
     "find . -exec sh -c x ;", "find . -delete", 'dev-loops-run --repo-root "/Users/x/My Projects/a" scripts/github/verify-fresh-review-context.mjs && rm -rf /tmp/x', 'dev-loops-run --repo-root "/Users/x/a" scripts/github/edit-pr.mjs', "dev-loops-run scripts/other.mjs","dev-loops-run scripts/loop/other.mjs --file x", "cd /w && bun test", "git -C /w push",
-    "rg '--pre' bun foo test/", "rg --p're' bun foo", 'git diff "--output=x"', 'git grep "-Obun" foo', "git grep -nObun foo", "file -bC -m x", "find . '-delete'", "rg foo *", "find . -delet?", "rg --hostname-bin=make foo", "rg --host=make foo", "file --compile -m x", "file --comp -m x"]) {
+    "rg '--pre' bun foo test/", "rg --p're' bun foo", 'git diff "--output=x"', 'git grep "-Obun" foo', "git grep -nObun foo", "file -bC -m x", "find . '-delete'", "rg foo *", "find . -delet?", "rg --hostname-bin=make foo", "rg --host=make foo", "file --compile -m x", "file --comp -m x",
+    "node scripts/github/merge-pr.mjs --check", "rg merge-pr scripts; node scripts/github/merge-pr.mjs --check", "rg merge-pr scripts > out.txt"]) {
     assert.equal((await callAs("review", cmd)).block, true, cmd);
+  }
+});
+
+test("Pi reviewer grep, find and ls calls with a merge-pr pattern or path are allowed", async () => {
+  const inputs = {
+    grep: { pattern: "merge-pr", path: "scripts" },
+    find: { pattern: "merge-pr", path: "scripts" },
+    ls: { path: "scripts/github/merge-pr.mjs" },
+  };
+  for (const [toolName, input] of Object.entries(inputs)) {
+    assert.deepEqual(await callAs("review", input, toolName), { block: false }, toolName);
   }
 });
 
@@ -128,6 +140,7 @@ test("a Pi call with an id in no map throws", () => {
   assert.throws(() => withHookMarker("NOT_REGISTERED", "r", null, PI_POLICY_HOOK_COMPLIANT_FORMS), /unregistered deny id/);
   assert.throws(() => withHookMarker("REVIEW_READ_BOUNDARY", "r"), /unregistered deny id/);
 });
+
 const markerLines = (reason) => reason.split("\n").filter((l) => /^(?:policy-hook|stop):/.test(l));
 
 function assertReviewMarker(decision, expected, command) {
@@ -141,7 +154,8 @@ test("every Pi reviewer denial ends with exactly one REVIEW_READ_BOUNDARY marker
   for (const cmd of ["jq . a; git diff", "jq . a && git diff", "grep x a | sh", "cat a || cat b", "cat a & cat b",
     "cat a; cat b # note", "cd /w && jq . a; git diff", "bun test", "bun run build", "npm test",
     "dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json; jq . a", "rm -rf /",
-    "", "grep 'foo src", "'bun' test"]) {
+    "", "grep 'foo src", "'bun' test", "node scripts/github/merge-pr.mjs --check",
+    "rg merge-pr scripts; node scripts/github/merge-pr.mjs --check"]) {
     assertReviewMarker(await callAs("review", cmd), REVIEW_MARKER, cmd);
   }
 });

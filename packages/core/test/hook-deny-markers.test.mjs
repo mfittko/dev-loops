@@ -25,6 +25,7 @@ const POLICY_KEYS = [
   "FIXER_PULL_LINE", "JUDGE_WRITE_BOUNDARY", "WORKTREE-WRONG-CHECKOUT-GUARD", "FIXER_NO_GRANT",
   "WORKER_PULL_LINE", "WORKER_NO_GRANT",
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH", "GATE_COORDINATOR_DISPATCH_SCOPE", "GATE_DISPATCH_NOT_VERBATIM",
+  "MAIN_AGENT_FIXER_VIA_COORDINATOR",
   "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT", "MERGE_PR_OWNER",
 ];
 const STOP_KEYS = [
@@ -91,6 +92,7 @@ const FIXTURES = {
   AGENT_OVERRIDE_NAMESPACED_DISPATCH: () => decideAgentDispatch({ targetAgentType: "dev-loops:fixer", agentOverrides: "fixer" }).reason,
   GATE_COORDINATOR_DISPATCH_SCOPE: () => decideAgentDispatch({ callerAgentType: "gate-coordinator", targetAgentType: "fixer" }).reason,
   GATE_DISPATCH_NOT_VERBATIM: () => decideAgentDispatch({ callerAgentType: "gate-coordinator", targetAgentType: "review", prompt: "hi" }).reason,
+  MAIN_AGENT_FIXER_VIA_COORDINATOR: () => decideAgentDispatch({ targetAgentType: "fixer", prompt: "fix it" }).reason,
   MERGE_ASK_APPROVAL_NAME_HIT: () => hook("pre-tool-use-approval-guard.mjs", { tool_name: "Bash", tool_input: { command: "cat .claude/hooks/post-tool-use-ask-approval.mjs" }, cwd: root }),
   "LOCAL-COMMIT-BEFORE-EXIT": () => decideSubagentStopGuard({ cwd: "/a/tmp/worktrees/x", porcelain: " M a" }).reason,
   UNRESOLVE_OWNER: () => bash("dev-loops-run scripts/github/unresolve-review-thread.mjs --repo o/r --pr 5 --thread-id T1", { agentType: "fixer" }),
@@ -141,7 +143,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
   assert.equal(sites([
     "packages/core/src/loop/bash-gate-decisions.mjs", "packages/core/src/claude/hook-decisions.mjs",
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
-  ]), 32);
+  ]), 33);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
   assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 23);
 });
@@ -268,6 +270,18 @@ test("the approval guard ends a record-directory hit with the escalate marker an
     for (const file_path of [".claude/hooks/post-tool-use-ask-approval.mjs", "packages/core/src/github/ask-merge-approval.mjs"]) {
       assert.equal(run("Read", { file_path: path.join(root, file_path) }), "");
     }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a reviewer Grep for merge-pr, a Glob for merge-pr files and a Read of the merge script are allowed", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "hook-deny-home-"));
+  const run = (tool_name, tool_input) => hook("pre-tool-use-approval-guard.mjs", { tool_name, tool_input, cwd: home, agent_type: "review" }, { DEVLOOPS_TEST_HOME: home });
+  try {
+    assert.equal(run("Grep", { pattern: "merge-pr", path: home }), "");
+    assert.equal(run("Glob", { pattern: "**/merge-pr*", path: home }), "");
+    assert.equal(run("Read", { file_path: path.join(root, "scripts/github/merge-pr.mjs") }), "");
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
