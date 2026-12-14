@@ -2481,6 +2481,7 @@ test("draft verification plans both member angles and closes only after fresh co
     stdout: JSON.stringify({ headRefOid: head, isDraft: true, state: "OPEN", body: "Reviewed PR" }),
   });
   const expectedReasons = {
+    unkeyed: "finding_recurred", "one-key": "finding_recurred",
     reworded: "finding_recurred", pr_bod: "prior_act_unverified", pr_body: "prior_act_unverified", evidence_only: "prior_act_unverified",
     "missing-angle": "angle_not_reviewed", recurrence: "finding_recurred", "head-moved": "head_changed",
     "wrong-gate": "prior_act_unverified", "same-head": "prior_act_unverified", "missing-act": "prior_act_unverified",
@@ -2490,7 +2491,7 @@ test("draft verification plans both member angles and closes only after fresh co
     "short-member": "prior_act_unverified", "truncated-member": "prior_act_unverified", "edited-before-reply": "thread_changed",
   };
   const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions"];
-  for (const mode of ["plan", "close", "resolved", "resolved-before-reply", "existing-reply", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
+  for (const mode of ["plan", "close", "other-file", "resolved", "resolved-before-reply", "existing-reply", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
     const original = root.comments.nodes[0].body;
     const plannedRoot = mode.endsWith("-member") ? threadNode({
       id: "THREAD_D", commentId: 6004, body: mode === "malformed-member"
@@ -2503,16 +2504,23 @@ test("draft verification plans both member angles and closes only after fresh co
       angle, dispatchId: angle,
       ...(mode === "carried" && angle === "pr-checklist" ? { carriedFromHead: olderHead, carriedVerdict: "clean" } : {}),
     }));
-    const findings = mode === "recurrence" ? [checklist] : ["reworded", "close"].includes(mode)
-      ? [{ ...checklist, summary: "Cache metadata absent", defectKey: mode === "close" ? "AC3" : "AC2" }] : [];
+    const fresh = { ...checklist, summary: "Cache metadata absent", defectKey: undefined };
+    const findings = ({
+      recurrence: [checklist],
+      reworded: [{ ...fresh, defectKey: "AC2" }],
+      close: [{ ...fresh, defectKey: "AC3" }],
+      unkeyed: [fresh],
+      "one-key": [fresh],
+      "other-file": [{ ...fresh, files: ["other.mjs"], summary: "Other defect" }],
+    })[mode] ?? [];
     const evidence = makeLedger({
       gate: "review", headSha, verdict: findings.length ? "findings_present" : "clean", executionMode: "fanout_fanin",
       roundIdentity: { completed: true, roundId: "verification-round" },
       prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle: freshAngles, distinctReviewers: freshAngles.length },
       findings,
     });
-    const closeBoth = ["close", "resolved-before-reply", "existing-reply"].includes(mode);
-    const closeSeparate = closeBoth || mode.endsWith("-member") || ["missing-angle", "recurrence", "reworded", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
+    const closeBoth = ["close", "other-file", "resolved-before-reply", "existing-reply"].includes(mode);
+    const closeSeparate = closeBoth || mode.endsWith("-member") || expectedReasons[mode] === "finding_recurred" || ["missing-angle", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
     const edited = threadsEntry([threadNode({ id: "THREAD_D", commentId: 6004, body: original + "\nchanged" }), separate, unrelated]);
     const reply = `<!-- dev-loops:verified-pre-approval ${headSha} ${evidence.prBodySha256} ${markers[0].fp} -->\n`
       + `Verified at draft head ${headSha}. The scoped review did not raise these findings again:\n`
@@ -2524,11 +2532,11 @@ test("draft verification plans both member angles and closes only after fresh co
       ...(mode === "resolved-before-reply" ? [stateEntry(), threadsEntry([{ ...root, isResolved: true }, separate, unrelated])] : []),
       ...(mode === "existing-reply" ? [stateEntry(), threadsEntry([threadNode({ id: "THREAD_D", commentId: 6004, body: original,
         replies: [{ body: reply, author: AUTHENTICATED_LOGIN, commentId: 6007 }] }), separate, unrelated]), resolveThreadEntry("THREAD_D")] : []),
-      ...(["close", "edited-after-reply"].includes(mode) ? [
+      ...(["close", "other-file", "edited-after-reply"].includes(mode) ? [
         stateEntry(), threadsEntry(listing),
         { ...postReplyEntry(6004), assertStdinIncludes: [headSha, olderHead, "pr-checklist", markers[1].fp] },
         stateEntry(),
-        ...(mode === "close" ? [threadsEntry(listing), resolveThreadEntry("THREAD_D")] : [threadsEntry([
+        ...(closeBoth ? [threadsEntry(listing), resolveThreadEntry("THREAD_D")] : [threadsEntry([
           threadNode({ id: "THREAD_D", commentId: 6004, body: `${root.comments.nodes[0].body}\n${wfnBody(fingerprintFinding(second), 1, "act", second.angle)}` }),
           separate, unrelated,
         ])]),
@@ -2543,7 +2551,8 @@ test("draft verification plans both member angles and closes only after fresh co
       const actHead = mode === "same-head" ? headSha : olderHead;
       if (mode !== "missing-act") await writeSealed(path.join(dir, `${priorGate}-${actHead}.json`), JSON.stringify(makeLedger({
         gate: priorGate, headSha: actHead, findings: [...markers, second].map((finding) => ({
-          ...finding, judgeDisposition: "act", ...(["pr_body", "pr_bod", "evidence_only"].includes(mode) ? { remedyKind: mode } : {}),
+          ...finding, ...(mode === "unkeyed" || mode === "other-file" ? { defectKey: undefined } : {}),
+          judgeDisposition: "act", ...(["pr_body", "pr_bod", "evidence_only"].includes(mode) ? { remedyKind: mode } : {}),
         })),
       })));
       await writeSealed(ledgerPath, JSON.stringify(evidence));

@@ -33,7 +33,7 @@ import {
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, resolveThread, validateReplyTarget } from "./_review-thread-mutations.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
-import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError } from "@dev-loops/core/loop/gate-fanin";
+import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { prBodySha256, readGateContext, readReviewedBodySha256 } from "./write-gate-context.mjs";
@@ -741,6 +741,15 @@ async function readVerificationEvidence(target, ledger, repoRoot) {
   return { receipt, fresh };
 }
 
+function mayRecur(old, finding) {
+  if (isSameDefect({ ...old, judgeDisposition: finding.judgeDisposition }, finding)) return true;
+  // Without comparable keys, rewording at the same reviewed line cannot prove a fix.
+  if (old.defectKey && finding.defectKey) return false;
+  const file = resolveFindingFile(old);
+  return Boolean(file) && file === resolveFindingFile(finding) && old.angle === finding.angle
+    && Number.isInteger(old.line) && old.line === finding.line;
+}
+
 async function verifyPreApprovalActs(options, gh, repoRoot) {
   const { repo, pr, headSha, ledgerPath } = options;
   const ledger = ledgerPath === undefined ? null : await readGateFindingsLedger(ledgerPath, { errorFactory: parseError, requireSeal: true });
@@ -787,7 +796,7 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
       members.push(plannedMember);
       // Fresh reviewers have not judged the finding yet.
       if (prior && ledger?.findings.some((finding) => findingFingerprintMatches(finding, member.fp)
-          || prior.findings.some((old) => isSameDefect({ ...old, judgeDisposition: finding.judgeDisposition }, finding)))) {
+          || prior.findings.some((old) => mayRecur(old, finding)))) {
         recurring.add(plannedMember);
       }
     }
