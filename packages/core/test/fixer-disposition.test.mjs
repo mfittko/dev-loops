@@ -3,17 +3,29 @@ import { test } from "bun:test";
 
 import {
   COMPLETE_FIXER_DISPOSITION_ACTION,
+  composeBodyOnlyConvergedDraftGate,
   composeFixedInCommitBody,
   composeFixerReplyBody,
   evaluateFixerDisposition,
   FIXER_DISPOSITION_FAILED_STEP,
   FIXER_DISPOSITION_FORBIDDEN_ACTIONS,
+  isDeltaBodyItem,
   normalizeFixerDispositionHandoff,
   siteCoverageGaps,
 } from "../src/loop/fixer-disposition.mjs";
 import { PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mjs";
 
 const SHA = "abc1234def567000000000000000000000000000";
+
+test("a fileless act item without a pr_body remedy is refused by the body-only verdict", () => {
+  const item = { angle: "correctness", severity: "medium", summary: "guard empty results", judgeDisposition: "act" };
+  assert.equal(isDeltaBodyItem({ ...item, remedyKind: "pr_body" }), true);
+  assert.equal(isDeltaBodyItem(item), false);
+  assert.throws(() => composeBodyOnlyConvergedDraftGate({
+    gate: "draft_gate", headSha: SHA, round: 1, cap: 3, roundActItems: [item],
+    converged: { fixerCommit: SHA, actList: [item] }, reviewedBodySha: "old", liveBodySha: "new", ownCommits: 0,
+  }), /body_item_locatable: .*next draft_gate round.*requires remedyKind pr_body/);
+});
 
 test("a skipped input-form site passes with an operator document decision as its reason", () => {
   const items = [{ fingerprint: "fp", siteQuery: "query", acceptedForms: ["--flag"] }];
