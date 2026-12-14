@@ -2320,8 +2320,14 @@ test("issue 3251: a smoke-only red head whose failed jobs carry GitHub timeout a
     ]);
     const ghCalls = (mock) => mock.calls.filter((c) => c.command === "gh").length;
     const timedOut = gh([{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }], ["The action 'Run inspect-run viewer WebKit smoke' has timed out after 10 minutes."]);
-    const recovery = `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${REPO} --pr ${PR} --head-sha ${fx.head}`;
-    await assert.rejects(emitCi(fx, { runChild: timedOut.runChild }, smokeOnly), (error) => /timed-out smoke job.*rerun-failed-ci\.mjs/.test(error.message) && error.recovery === recovery);
+    const recovery = `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${REPO} --pr ${PR} --head-sha ${fx.head} --run-id 7`;
+    await assert.rejects(emitCi(fx, { runChild: timedOut.runChild }, smokeOnly), (error) => /timed-out smoke job.*rerun-failed-ci\.mjs.*--run-id 7/.test(error.message) && error.recovery === recovery);
+    // Issue 3992: two not-green workflows at the head make the lookup ambiguous, so the fixer order is emitted and no re-run is named.
+    const ambiguous = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "failure", attempt: 1 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "other-ci", status: "completed", conclusion: "failure", attempt: 1 }]) }]);
+    assert.equal((await emitCi(fx, { runChild: ambiguous.runChild }, smokeOnly)).workOrder.source, "ci-failure");
+    // Issue 3992: every newest run green keeps the stale-green refusal.
+    const allGreen = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 1 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "other-ci", status: "completed", conclusion: "success", attempt: 1 }]) }]);
+    await assert.rejects(emitCi(fx, { runChild: allGreen.runChild }, smokeOnly), /completed green.*stale/);
     // The re-run keeps the run id, so the attempt must make the attempt 2 refusal differ from attempt 1 (RECOVERY-COMMAND-REQUIRED).
     const attempt2 = makeGhMock([
       { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", attempt: 2 }]) },
