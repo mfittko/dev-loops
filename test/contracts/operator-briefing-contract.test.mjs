@@ -36,7 +36,8 @@ for (const rel of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/ma
   test(`${rel} has a shared Sanctioned tooling section naming the index and orchestrator-owned operations`, () => {
     const doc = read(rel);
     const body = section(doc, "Sanctioned tooling");
-    for (const needle of [INDEX_PATH, "merge-pr.mjs", "sync-item-status.mjs", "create-issue.mjs"]) {
+    assert.ok(body.includes("The orchestrator hands off merge execution to the operator"));
+    for (const needle of [INDEX_PATH, "sync-item-status.mjs", "create-issue.mjs"]) {
       assert.ok(body.includes(needle), `section must name ${needle}`);
     }
   });
@@ -70,7 +71,8 @@ test("main-agent contract Pi-only lines do not contradict the index", () => {
     assert.equal(allowed.includes(raw), false, `allowed list must not name forbidden ${raw}`);
   }
   assert.doesNotMatch(allowed, /gh issue (view \/ )?create/);
-  for (const needle of ["merge-pr.mjs", "sync-item-status.mjs", "create-issue.mjs"]) {
+  assert.equal(allowed.includes("merge-pr.mjs"), false);
+  for (const needle of ["sync-item-status.mjs", "create-issue.mjs"]) {
     assert.ok(allowed.includes(needle), `allowed list must name orchestrator-owned ${needle}`);
   }
 
@@ -86,7 +88,7 @@ test("main-agent contract Pi-only lines do not contradict the index", () => {
   const owned = lifecycle.match(/^- ALL PR lifecycle \(([^)]*)\)/);
   assert.ok(owned, "PR-lifecycle bullet must list its owned steps in parentheses");
   assert.doesNotMatch(owned[1], /merge/i);
-  assert.match(lifecycle, /Merge is orchestrator-owned/);
+  assert.match(lifecycle, /Hand merge execution to the operator/);
 });
 
 test("operatorBriefing names the index and contract anchor without restating the command list", () => {
