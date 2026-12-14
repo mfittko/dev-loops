@@ -79,7 +79,6 @@ test("resolve-dev-loop-startup help documents accepted flags and JSON contracts"
 });
 
 test("resolve-dev-loop-startup success stdout keeps documented JSON shape", async () => {
-  // Use a complete retrospective so route resolves (not blocked by enforcement).
   await withInputFile({
     currentState: {
       target: { kind: "issue", issue: 429 },
@@ -96,15 +95,7 @@ test("resolve-dev-loop-startup success stdout keeps documented JSON shape", asyn
     retrospectiveCheckpointState: "complete",
   }, async (inputPath, tmpDir) => {
     const result = spawnSync((Bun.which("node") ?? "node"), [cliPath, "--input", inputPath], {
-      // An isolated, non-repo cwd (no `.devloops`) rather than repoRoot: this
-      // repo's own `.devloops` sets `workflow.requireRetrospective: true`
-      // (pinned in resolve-dev-loop-startup.test.mjs), which would make the
-      // resolver run a live git ancestry check against this worktree's own
-      // history for the retrospective gate — an ambient dependency this test
-      // must never have. (The retrospectiveCheckpointState in the input above
-      // is not authoritative either way — the resolver always recomputes it —
-      // but an isolated cwd keeps that recomputation itself hermetic: no
-      // checkpoint file, no config opting into the ancestry check.)
+      // Keep checkpoint resolution independent of the checkout configuration and history.
       cwd: tmpDir,
       encoding: "utf8",
       env: { ...process.env, ...resolverTestEnv() },
