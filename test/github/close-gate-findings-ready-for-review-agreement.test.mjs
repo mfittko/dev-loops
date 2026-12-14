@@ -67,6 +67,7 @@ function threadNodeFromState(threadState) {
         id: `gid-${c.databaseId}`,
         databaseId: c.databaseId,
         body: c.body,
+        pullRequestReview: c.pullRequestReview,
         authorAssociation: "OWNER", author: { login: c.author, __typename: "User" },
       })),
     },
@@ -193,6 +194,7 @@ test("ready refuses a partial draft verification and succeeds after both prior p
     threadId: `THREAD_VERIFICATION_${i}`, isResolved: false,
     comments: [{
       databaseId: DEFECT_COMMENT_ID + i, author: LOGIN,
+      pullRequestReview: { id: "PRE_APPROVAL", body: `<!-- dev-loops:gate-findings-review pre_approval_gate ${priorHead} round=1 -->` },
       body: buildFindingMarker({ fp: fingerprintFinding(finding), severity: finding.severity, angle: finding.angle, round: 1 })
         + `\n**${finding.severity}** (\`${finding.angle}\`): ${finding.summary}`,
     }],

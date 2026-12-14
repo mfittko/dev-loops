@@ -2476,11 +2476,15 @@ test("draft verification plans both member angles and closes only after fresh co
   const second = { ...FIXED_ACT_FINDING, summary: "missing cache metadata" };
   const separate = threadNode({ id: "THREAD_E", commentId: 6005, body: wfnBody(fingerprintFinding(second), 1, "act", second.angle) });
   const unrelated = threadNode({ id: "THREAD_F", commentId: 6006, body: root.comments.nodes[0].body, author: "another-maintainer" });
+  const review = { id: "REVIEW_A", body: `<!-- dev-loops:gate-findings-review pre_approval_gate ${olderHead} round=1 -->` };
+  root.comments.nodes[0].pullRequestReview = review;
+  separate.comments.nodes[0].pullRequestReview = review;
   const stateEntry = (head = headSha) => ({
     assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,isDraft,state,body"],
     stdout: JSON.stringify({ headRefOid: head, isDraft: true, state: "OPEN", body: "Reviewed PR" }),
   });
   const expectedReasons = {
+    "lost-marker": "thread_changed", "lost-sibling": "thread_changed",
     unkeyed: "finding_recurred", "one-key": "finding_recurred",
     reworded: "finding_recurred", pr_bod: "prior_act_unverified", pr_body: "prior_act_unverified", evidence_only: "prior_act_unverified",
     "missing-angle": "angle_not_reviewed", recurrence: "finding_recurred", "head-moved": "head_changed",
@@ -2491,15 +2495,27 @@ test("draft verification plans both member angles and closes only after fresh co
     "short-member": "prior_act_unverified", "truncated-member": "prior_act_unverified", "edited-before-reply": "thread_changed",
   };
   const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions"];
-  for (const mode of ["plan", "close", "other-file", "resolved", "resolved-before-reply", "existing-reply", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
+  for (const mode of ["plan", "close", "other-file", "resolved", "resolved-before-reply", "existing-reply", "duplicate", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
     const original = root.comments.nodes[0].body;
-    const plannedRoot = mode.endsWith("-member") ? threadNode({
+    const plannedRoot = mode === "lost-marker" ? threadNode({
+      id: "THREAD_D", commentId: 6004, body: buildFindingMarker({ fp: markers[1].fp, severity: "medium", angle: "pr-checklist", round: 1 }),
+    }) : mode.endsWith("-member") ? threadNode({
       id: "THREAD_D", commentId: 6004, body: mode === "malformed-member"
         ? original.replace("angle=pr-checklist round=1", "angle=pr-checklist round=broken")
         : original.replace(/\w{16}(?= severity=\S+ angle=pr-checklist)/, mode === "short-member" ? "abc123" : "0123456789abcde"),
     }) : root;
-    const listing = [plannedRoot, separate].map((node) => ({ ...node, isResolved: mode === "resolved" }));
-    listing.push(unrelated);
+    plannedRoot.comments.nodes[0].pullRequestReview = review;
+    const plannedNodes = [plannedRoot, separate, unrelated];
+    if (mode === "duplicate") {
+      for (const [i, body] of ["", review.body.replace("pre_approval_gate", "draft_gate")].entries()) {
+        const duplicate = threadNode({ id: `OTHER_${i}`, commentId: 6010 + i, body: original });
+        duplicate.comments.nodes[0].pullRequestReview = { id: `OTHER_REVIEW_${i}`, body };
+        plannedNodes.push(duplicate);
+      }
+    }
+    const listing = structuredClone(plannedNodes).map((node) => ({ ...node, isResolved: mode === "resolved" }));
+    if (mode === "lost-marker") listing[0].comments.nodes[0].body = plannedRoot.comments.nodes[0].body.replace("round=1", "round=x");
+    if (mode === "lost-sibling") listing[0].comments.nodes[0].body = original.split("\n").slice(0, 2).join("\n");
     const freshAngles = markers.slice(0, mode === "missing-angle" ? 1 : 2).map(({ angle }) => ({
       angle, dispatchId: angle,
       ...(mode === "carried" && angle === "pr-checklist" ? { carriedFromHead: olderHead, carriedVerdict: "clean" } : {}),
@@ -2519,25 +2535,28 @@ test("draft verification plans both member angles and closes only after fresh co
       prBodySha256: prBodySha256("Reviewed PR"), provenance: { perAngle: freshAngles, distinctReviewers: freshAngles.length },
       findings,
     });
-    const closeBoth = ["close", "other-file", "resolved-before-reply", "existing-reply"].includes(mode);
-    const closeSeparate = closeBoth || mode.endsWith("-member") || expectedReasons[mode] === "finding_recurred" || ["missing-angle", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
-    const edited = threadsEntry([threadNode({ id: "THREAD_D", commentId: 6004, body: original + "\nchanged" }), separate, unrelated]);
+    const closeBoth = ["close", "other-file", "resolved-before-reply", "existing-reply", "duplicate"].includes(mode);
+    const closeSeparate = closeBoth || mode.startsWith("lost-") || mode.endsWith("-member") || expectedReasons[mode] === "finding_recurred" || ["missing-angle", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
+    const edited = structuredClone(root);
+    edited.comments.nodes[0].body += "\nchanged";
     const reply = `<!-- dev-loops:verified-pre-approval ${headSha} ${evidence.prBodySha256} ${markers[0].fp} -->\n`
       + `Verified at draft head ${headSha}. The scoped review did not raise these findings again:\n`
       + markers.map(({ fp, angle }) => `- ${fp} (${angle}), judged act in pre-approval at ${olderHead}.`).join("\n");
+    const replied = threadNode({ id: "THREAD_D", commentId: 6004, body: original,
+      replies: [{ body: reply, author: AUTHENTICATED_LOGIN, commentId: 6007 }] });
+    replied.comments.nodes[0].pullRequestReview = review;
     await withLedgerFile(evidence, (ledgerPath) => withGhStub([
-      stateEntry(), userEntry(), threadsEntry([plannedRoot, separate, unrelated]), threadsEntry([plannedRoot, separate, unrelated]),
+      stateEntry(), userEntry(), threadsEntry(plannedNodes), threadsEntry(plannedNodes),
       ...(mode === "plan" ? [] : [stateEntry(), userEntry(), threadsEntry(listing), threadsEntry(listing)]),
-      ...(mode === "edited-before-reply" ? [stateEntry(), edited] : []),
+      ...(mode === "edited-before-reply" ? [stateEntry(), threadsEntry([edited, separate, unrelated])] : []),
       ...(mode === "resolved-before-reply" ? [stateEntry(), threadsEntry([{ ...root, isResolved: true }, separate, unrelated])] : []),
-      ...(mode === "existing-reply" ? [stateEntry(), threadsEntry([threadNode({ id: "THREAD_D", commentId: 6004, body: original,
-        replies: [{ body: reply, author: AUTHENTICATED_LOGIN, commentId: 6007 }] }), separate, unrelated]), resolveThreadEntry("THREAD_D")] : []),
-      ...(["close", "other-file", "edited-after-reply"].includes(mode) ? [
+      ...(mode === "existing-reply" ? [stateEntry(), threadsEntry([replied, separate, unrelated]), resolveThreadEntry("THREAD_D")] : []),
+      ...(["close", "other-file", "edited-after-reply", "duplicate"].includes(mode) ? [
         stateEntry(), threadsEntry(listing),
         { ...postReplyEntry(6004), assertStdinIncludes: [headSha, olderHead, "pr-checklist", markers[1].fp] },
         stateEntry(),
         ...(closeBoth ? [threadsEntry(listing), resolveThreadEntry("THREAD_D")] : [threadsEntry([
-          threadNode({ id: "THREAD_D", commentId: 6004, body: `${root.comments.nodes[0].body}\n${wfnBody(fingerprintFinding(second), 1, "act", second.angle)}` }),
+          edited,
           separate, unrelated,
         ])]),
       ] : []),
@@ -2587,7 +2606,15 @@ test("draft verification plans both member angles and closes only after fresh co
       }
       const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime);
       assert.equal(result.fixedActClosed, closeBoth ? 2 : closeSeparate ? 1 : 0, mode);
-      assert.equal(result.unresolvedGateThreadCount, mode === "resolved" ? 0 : 2 - result.fixedActClosed, mode);
+      const count = mode === "duplicate" ? 4 : mode === "lost-marker" ? 1 : 2;
+      assert.equal(result.unresolvedGateThreadCount, mode === "resolved" ? 0 : count - result.fixedActClosed, mode);
+      if (mode === "duplicate") assert.deepEqual(receipt.threads.map(({ id }) => id), ["THREAD_D", "THREAD_E"]);
+      if (mode.startsWith("lost-")) {
+        const expected = mode === "lost-marker" ? [markers[1]] : markers;
+        assert.deepEqual(result.unverified.map(({ threadId, fingerprint, angle, reason, recovery }) =>
+          [threadId, fingerprint, angle, reason, Boolean(recovery)]),
+          expected.map(({ fp, angle }) => ["THREAD_D", fp, angle, "thread_changed", true]));
+      }
       assert.ok(result.unverified.every(({ threadId }) => threadId !== "THREAD_F"), mode);
       if (expectedReasons[mode]) {
         const entry = result.unverified.find((item) => item.reason === expectedReasons[mode]);

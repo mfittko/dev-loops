@@ -1919,11 +1919,15 @@ export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpR
   return Boolean(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase());
 }
 
-export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, malformed, ...lookup }) {
+export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, malformed, review, round, ...lookup }) {
   if (!angle || severity === "question" || malformed) return null;
+  const headers = review?.body?.match(new RegExp(REVIEW_HEADER_RE.source, "gm"));
+  if (!review?.id || headers?.length !== 1 || ![headers[0], `### Gate review: \`pre_approval_gate\`\n${headers[0]}`]
+    .some((prefix) => review.body.startsWith(prefix))) return null;
   const prior = await findJudgeDispositionForFingerprint({ ...lookup, gate: "pre_approval_gate", headSha, fp, angle });
   const priorHead = normalizeFullHeadSha(prior?.headSha);
   return prior?.disposition === "act" && !prior.remedyKind && priorHead && priorHead !== headSha
+    && headers[0] === buildReviewHeaderMarker({ gate: "pre_approval_gate", headSha: priorHead, round })
     ? { headSha: priorHead, findings: prior.findings } : null;
 }
 

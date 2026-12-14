@@ -731,6 +731,9 @@ test("the detector routes two prior pre-approval code-act threads after a clean 
       id: `PRRT_${i}`, isResolved: false,
       comments: { nodes: [{
         id: `PRRC_${i}`, databaseId: 9000 + i,
+        pullRequestReview: { id: "REVIEW_A", body: renderGateReviewCommentBody({
+          gate: "pre_approval_gate", headSha: olderHead, round: 1, verdict: "findings_present", findingsSummary: "code acts", nextAction: "fix",
+        }) },
         body: buildFindingMarker({ fp: fingerprintFinding(finding), severity: finding.severity, angle: finding.angle, round: 1 }),
         author: { login, __typename: "Bot" },
       }] },

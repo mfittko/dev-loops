@@ -1116,7 +1116,7 @@ async function hasPriorPreApprovalCodeActThreads({ threadsPayload, repo, pr, cur
     const marker = parseFindingMarker(root.body);
     if (!marker || marker.severity === "question" || marker.disposition === "deferred") continue;
     for (const member of fixedActThreadMembers(root.body, marker)) {
-      if (await priorPreApprovalCodeAct({ ...lookup, ...member })) return true;
+      if (await priorPreApprovalCodeAct({ ...lookup, ...member, review: root.pullRequestReview, round: marker.round })) return true;
     }
   }
   return false;

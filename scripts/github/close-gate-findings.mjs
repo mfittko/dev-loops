@@ -783,14 +783,24 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
   const record = (threadId, { fp, angle }, reason) => {
     unverified.push({ threadId, fingerprint: fp, angle, reason, recovery: VERIFICATION_RECOVERY[reason] });
   };
+  const planned = new Map(evidence?.receipt.threads.map((entry) => [entry.id, entry]));
   for (const thread of threads) {
-    if (thread.isResolved || thread.author !== login) continue;
+    if (thread.isResolved) continue;
+    const saved = planned.get(thread.threadId);
+    const review = snapshot.rootReviews.get(thread.threadId);
     const marker = parseFindingMarker(thread.body);
-    if (!marker || marker.severity === "question" || marker.disposition === "deferred") continue;
+    const current = thread.author === login && marker && marker.severity !== "question" && marker.disposition !== "deferred"
+      ? fixedActThreadMembers(thread.body, marker) : [];
+    if (saved && (saved.reviewId !== review?.id || saved.round !== marker?.round
+        || JSON.stringify(saved.members.map(({ priorHead, ...member }) => member)) !== JSON.stringify(current))) {
+      for (const member of saved.members) record(thread.threadId, member, "thread_changed");
+      continue;
+    }
+    if (!current.length) continue;
     const members = [];
     const recurring = new Set();
-    for (const member of fixedActThreadMembers(thread.body, marker)) {
-      const prior = await priorPreApprovalCodeAct({ ...lookup, ...member });
+    for (const member of current) {
+      const prior = await priorPreApprovalCodeAct({ ...lookup, ...member, review, round: marker.round });
       const plannedMember = { ...member, priorHead: prior?.headSha ?? null };
       members.push(plannedMember);
       // Fresh reviewers have not judged the finding yet.
@@ -799,14 +809,14 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
         recurring.add(plannedMember);
       }
     }
-    const plannedThread = { id: thread.threadId, members };
-    const planned = evidence?.receipt.threads.some((entry) => JSON.stringify(entry) === JSON.stringify(plannedThread));
+    const plannedThread = { id: thread.threadId, reviewId: review?.id, round: marker.round, members };
+    const matchesPlan = JSON.stringify(saved) === JSON.stringify(plannedThread);
     let verified = Boolean(evidence);
     for (const member of members) {
       let reason;
       if (!member.priorHead) reason = "prior_act_unverified";
       else if (recurring.has(member)) reason = "finding_recurred";
-      else if (evidence && !planned) reason = "thread_changed";
+      else if (evidence && !matchesPlan) reason = "thread_changed";
       else if (evidence && !evidence.fresh.has(member.angle)) reason = "angle_not_reviewed";
       if (reason) {
         verified = false;
@@ -836,7 +846,10 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
       const { comment: originalRoot } = assertReplyTargetFromSnapshot(snapshot, target);
       const readTarget = async () => {
         const { thread, comment, parsed } = await validateReplyTarget(target, runtime);
-        if (comment.author.login !== login || comment.body !== originalRoot.body) {
+        const review = parsed.rootReviews.get(target.threadId);
+        const originalReview = snapshot.rootReviews.get(target.threadId);
+        if (comment.author.login !== login || comment.body !== originalRoot.body
+            || review?.id !== originalReview.id || review.body !== originalReview.body) {
           throw Object.assign(new Error(VERIFICATION_RECOVERY.thread_changed), { code: "thread_changed" });
         }
         return thread.isResolved ? null : parsed;
