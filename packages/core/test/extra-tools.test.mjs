@@ -336,7 +336,7 @@ process.exit(3);
 
 describe("decideAgentDispatch with agent overrides", () => {
   const prompt = buildDispatchPointer({ workOrderRef: "developer:ref", executionIdentity: "d1-0123abcd" });
-  const dispatch = (target, agentOverrides) => decideAgentDispatch({ callerAgentType: null, targetAgentType: target, prompt, agentOverrides });
+  const dispatch = (target, agentOverrides, dispatchPrompt = prompt) => decideAgentDispatch({ callerAgentType: null, targetAgentType: target, prompt: dispatchPrompt, agentOverrides });
 
   test("denies a namespaced dispatch of a listed role and names the bare type", () => {
     const decision = dispatch("dev-loops:developer", "developer,fixer");
@@ -356,7 +356,9 @@ describe("decideAgentDispatch with agent overrides", () => {
   });
 
   test("allows unlisted roles, bare dispatch and an absent variable", () => {
-    assert.equal(dispatch("dev-loops:refiner", "developer").decision, "allow");
+    const refinerPrompt = buildDispatchPointer({ workOrderRef: "refiner:ref", executionIdentity: "s1-0123abcd" });
+    assert.equal(dispatch("dev-loops:refiner", "developer", refinerPrompt).decision, "allow");
+    assert.match(dispatch("dev-loops:refiner", "developer").reason, /^GATE_DISPATCH_NOT_VERBATIM/);
     assert.equal(dispatch("developer", "developer").decision, "allow");
     assert.equal(dispatch("dev-loops:developer", null).decision, "allow");
     assert.equal(dispatch("dev-loops:developer", undefined).decision, "allow");
