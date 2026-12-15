@@ -24,4 +24,4 @@ Rejected: a new operator-decision flag for a kept low, because the judge `act` a
 
 A low-only round that the judge keeps as `act` composes `findings_present` and reaches the fixer in every round. The judge carries the burden of rejecting a cosmetic low. A lane that wants fewer low rounds uses the `reject` disposition.
 
-Rollback: `git revert` of the slice PR. Trigger: a v1.2.0 combined-retro finding that low-only rounds again ran past round 2 with cosmetic fixes.
+Rollback: `git revert` of the slice PR. Trigger: a v1.2.0 combined-retro finding that low-only fix rounds again ran past round 2 with cosmetic fixes.

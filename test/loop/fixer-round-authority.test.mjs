@@ -430,7 +430,7 @@ test("a low act item, a mixed list and an empty severity list are not refused by
 test("a pre_approval_gate act list holding a low reaches the fixer, and a nit-only list is refused", async () => {
   const capped = (over) => makeIo({ rounds: 1, cap: 4, resolve: () => ({ lowFixCapped: true, round: 0, cap: 4 }), ...over });
   for (const actSeverities of [["low"], ["low", "nit"], ["medium"]]) {
-    assert.deepEqual(await decideFixerRoundAuthority(args({ ...LOW_NIT, gate: "pre_approval_gate", actSeverities }), capped()), { capRoundHead: HEAD }, JSON.stringify(actSeverities));
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...LOW_NIT, lowNitOnly: !actSeverities.includes("medium"), gate: "pre_approval_gate", actSeverities }), capped()), { capRoundHead: HEAD }, JSON.stringify(actSeverities));
   }
   const error = await catches(decideFixerRoundAuthority(args({ ...LOW_NIT, gate: "pre_approval_gate", actSeverities: ["nit"] }), capped()));
   assert.equal(error.refusal, "low_floor");
