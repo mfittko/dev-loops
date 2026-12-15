@@ -292,6 +292,12 @@ test("main prints one JSON object and exits 0 with findings", async () => {
   const parsed = JSON.parse(stdout.read());
   assert.equal(parsed.ok, true);
   assert.equal(parsed.findings[0].kind, "unknown_rule_id");
+  assert.deepEqual(Object.keys(parsed).sort(), ["advisories", "checks", "findings", "ok"]);
+});
+
+test("lintSpec with no decisions directory returns an empty advisories list", async () => {
+  const result = await lintSpec({ body: "MISSING-RULE-ID", repoRoot: await fixtureRepo({ decisions: null }) });
+  assert.deepEqual(result.advisories, []);
 });
 
 test("the CLI route prints help and rejects bad input", async () => {

@@ -4,8 +4,6 @@
 
 Accepted, 2026-12-15 ([issue 3906](https://github.com/mfittko/dev-loops/issues/3906), slice r42).
 
-Amends [ADR 3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md) for decision 3 of slice `config-key-scope`.
-
 ## Context
 
 `loop spec-lint` reported an `adr_required_read` finding for an accepted record that names a forecast `files=` path or a registered, matrix-cited rule ID. The grill owed one disposition per finding in its results comment. A path match is a weak signal: the record names the file as prose, and the grill and the refiner read the governing records anyway.
@@ -17,7 +15,7 @@ Observed in the v1.1.0 combined retro of issue 3753: L226 (19 to 24 dispositions
 1. `loop spec-lint` reports a path match as an entry of a separate top-level `advisories` list, with kind `adr_path_match` and the same `id` and `detail` as `adr_required_read`. The list carries no disposition duty and never blocks `grill-clean`.
 2. A registered rule ID cited in a valid matrix row keeps the `adr_required_read` finding and its disposition duty. A record that matches both a path and a rule ID is an `adr_required_read` finding, and its path names stay in the detail.
 3. The combined-retro spec-lint step of `RELEASE-COMBINED-RETRO` is removed. It existed only to list path matches for a forecast `files=` draft.
-4. Config-source paths stay excluded from matching, as ADR 3782 decided.
+4. Config-source paths stay excluded from matching, as [ADR 3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md) decided.
 
 Protections that remain: rule-ID matches, the unknown, unaccepted, superseded and amended ADR citation findings, the forecast, simplest-design and recovery-row findings, and the grill and spec-authority judge reading of governing records.
 
