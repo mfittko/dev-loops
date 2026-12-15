@@ -4339,7 +4339,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   });
   const inlineClusters = new Set((findingSurface?.locatable ?? []).map((f) => f.clusterId).filter(Number.isInteger));
   const desiredBody = humanMode
-    ? `${renderHumanReviewPart(findingSurface ? [...findingSurface.nonLocatable, ...findingSurface.folded].filter((f) => !inlineClusters.has(f.clusterId)) :flattenAnglesForBodyList(structuredFindings ?? []).filter((f) => !f.unparseable), { repo: options.repo, headSha: canonicalHeadSha })}\n\n${REVIEW_DETAILS_OPEN}${mechanicalBody}${REVIEW_DETAILS_CLOSE}\n`
+    ? `${renderHumanReviewPart(findingSurface ? [...findingSurface.nonLocatable, ...findingSurface.folded].filter((f) => !inlineClusters.has(f.clusterId)) : flattenAnglesForBodyList(structuredFindings ?? []).filter((f) => !f.unparseable), { repo: options.repo, headSha: canonicalHeadSha })}\n\n${REVIEW_DETAILS_OPEN}${mechanicalBody}${REVIEW_DETAILS_CLOSE}\n`
     : mechanicalBody;
   // ISSUE/PR-ID GUARD: the rendered gate verdict body must never emit a
   // raw issue/PR id (fail-closed unless explicitly allowlisted). Guarded here at
