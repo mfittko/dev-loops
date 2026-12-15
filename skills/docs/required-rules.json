@@ -480,6 +480,14 @@
       "enforcement": "runtime"
     },
     {
+      "id": "GATE-EXEC-GATE-COORDINATOR-ROUND",
+      "enforcement": "doc"
+    },
+    {
+      "id": "GATE-EXEC-WAVE-JOIN",
+      "enforcement": "doc"
+    },
+    {
       "id": "GATE-EXEC-JUDGE-AUTHORITY-SPLIT"
     },
     {
