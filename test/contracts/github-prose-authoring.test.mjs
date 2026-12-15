@@ -34,10 +34,10 @@ test("delegated authors in Pi and Claude can open the contract in their own inst
     const raw = read("agents/" + name + ".agent.md");
     const pi = renderPiAgent(raw);
     const file = ".claude/agents/" + name + ".md";
-    if (["developer", "quality", "docs", "refiner"].includes(name)) {
+    if (["developer", "quality", "docs", "refiner", "gate-coordinator"].includes(name)) {
       for (const instructions of [pi, read(file)]) {
-        assert.match(instructions, /context pull/);
-        assert.match(instructions, /bound (?:role-|quality |docs )template/);
+        assert.match(instructions, /scripts\/github\/pull-work-order\.mjs <executionIdentity>/);
+        assert.match(instructions, new RegExp(`pull-work-order\\.mjs --role ${name} <executionIdentity>`));
       }
       const template = new URL(`agents/templates/${name}.md`, root);
       const link = readFileSync(template, "utf8").match(/Before drafting or revising[^\n]*?\]\(([^)]+github-prose\.md)\)/);

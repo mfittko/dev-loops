@@ -99,19 +99,24 @@ test(".claude/hooks/hooks.json wires the plugin hooks via ${CLAUDE_PLUGIN_ROOT} 
   const hooks = JSON.parse(fs.readFileSync(path.join(repoRoot, ".claude", "hooks", "hooks.json"), "utf8")).hooks;
   const bashGate = hooks.PreToolUse.find((h) => h.matcher === "Bash");
   const writeGuard = hooks.PreToolUse.find((h) => h.matcher === "Edit|Write");
-  const postMerge = hooks.PostToolUse.find((h) => h.matcher === "Bash");
   const subagentStop = hooks.SubagentStop?.find((h) => h.matcher === "*");
   assert.match(bashGate.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-bash-gate\.mjs/);
   assert.match(writeGuard.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-write-guard\.mjs/);
-  assert.match(postMerge.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/post-tool-use-merge\.mjs/);
   assert.ok(subagentStop, "SubagentStop matcher must be registered in hooks.json");
   assert.equal(hooks.SubagentStop.length, 1);
   assert.match(subagentStop.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/subagent-stop-uncommitted-guard\.mjs/);
 });
 
-test("the three hook scripts (+ _hook-io, _fixer-grants) exist under the plugin root", () => {
-  for (const script of ["_hook-io.mjs", "_fixer-grants.mjs", "pre-tool-use-bash-gate.mjs", "pre-tool-use-write-guard.mjs", "post-tool-use-merge.mjs"]) {
+test("the two hook scripts (+ _hook-io, _fixer-grants) exist under the plugin root", () => {
+  for (const script of ["_hook-io.mjs", "_fixer-grants.mjs", "pre-tool-use-bash-gate.mjs", "pre-tool-use-write-guard.mjs"]) {
     assert.ok(fs.existsSync(path.join(hooksDir, script)), `missing hook script ${script}`);
+  }
+});
+
+test("neither hook registration file registers a PostToolUse Bash entry (ADR 3794)", () => {
+  for (const file of [["settings.json"], ["hooks", "hooks.json"]]) {
+    const { hooks } = JSON.parse(fs.readFileSync(path.join(repoRoot, ".claude", ...file), "utf8"));
+    assert.equal(hooks.PostToolUse.some((g) => g.matcher === "Bash"), false, file.join("/"));
   }
 });
 

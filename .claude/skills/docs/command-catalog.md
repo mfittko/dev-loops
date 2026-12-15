@@ -123,12 +123,12 @@ Output filtering:
 - `scripts/loop/detect-tracker-pr-state.mjs`: ` Usage: detect-tracker-pr-state.mjs --input <path> `
 - `scripts/loop/emit-coordinator-work-order.mjs` (`loop coordinator-work-order`: Emit coordinator work order from startup output (Claude, Pi, Codex)): ` Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>] [--operator-focus-file <path>]] `
 - `scripts/loop/emit-fixer-work-order.mjs`: ` Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>] `
+- `scripts/loop/emit-gate-coordinator-work-order.mjs`: ` Usage: emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --harness <claude|pi|codex> [--operator-focus-file <path>] [--angles <json>] `
 - `scripts/loop/emit-judge-work-order.mjs`: ` Usage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>] `
 - `scripts/loop/emit-worker-work-order.mjs`: ` Usage: emit-worker-work-order.mjs --role <developer|docs|quality|refiner> --harness <claude|pi|codex> --repo <owner/name> `
 - `scripts/loop/ensure-worktree.mjs` (`loop ensure-worktree`: Create/reuse and provision a loop-owned worktree): ` Usage: ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n>) [--branch <name>] [--base <ref>] `
 - `scripts/loop/gate-finding-classes.mjs` (`gate finding-classes`: Report the most frequent act-judged finding angles of each PR first draft_gate round (offline)): ` Usage: gate finding-classes [--repo <owner/name>] [--top <n>] [--tmp-root <path>] [--copilot-file <path>] `
 - `scripts/loop/gate-prior-heads.mjs` (`gate prior-heads`: List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)): ` Usage: gate prior-heads --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> [--tmp-root <path>] `
-- `scripts/loop/gate-runbook.mjs` (`gate runbook`: Print the gate coordinator round runbook (a pinned projection of the gate contract; read it instead of the contract)): ` Usage: gate-runbook.mjs [--docs-dir <path>] [--repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>] `
 - `scripts/loop/gh-calls.mjs` (`loop gh-calls`: Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)): ` Usage: loop gh-calls [--log <path>] `
 - `scripts/loop/hook-commit-proposal.mjs` (`loop hook-commit-proposal`: Print the read-only hook diff proposal and the exact ask question for a lane (HOOK-COMMIT-ASK-APPROVAL)): ` Usage: hook-commit-proposal.mjs --lane <kind>-<n> [--jq <filter>] [--silent] `
 - `scripts/loop/info.mjs` (`loop info`: Show read-only issue/PR state summary): ` Usage: loop info --issue <number> | loop info --pr <number> `
@@ -187,6 +187,7 @@ Output filtering:
 - `scripts/loop/check-shell-slug-injection.mjs`
 - `scripts/loop/docs-grill-contract.mjs`
 - `scripts/loop/early-surface-checks.mjs`
+- `scripts/loop/gate-runbook.mjs`
 - `scripts/loop/implementation-brief.mjs`
 - `scripts/loop/resolve-human-merge-only.mjs`
 - `scripts/loop/sanctioned-commands.mjs`

@@ -559,7 +559,7 @@ the `|| true` guard. Its failure blocks neither merge nor retrospective.
 
 `dev-loops-run cli/index.mjs queue reconcile` (idempotent, run best-effort at loop startup) is the fallback when the Done move reports a skip: it re-derives every item's column from live GitHub state.
 
-The post-merge hook also fast-forwards the main checkout's local `main` to `origin/main` (#1596) so read-only gate scripts run current code; see [Merge Preconditions](../docs/merge-preconditions.md) "Post-merge" for the canonical step. Best-effort and non-blocking (`--ff-only` refuses a diverged main without rewriting history).
+`merge-pr.mjs` (and the Pi `post-merge-update` hook) also fast-forwards the main checkout's local `main` to `origin/main` (#1596) so read-only gate scripts run current code; see [Merge Preconditions](../docs/merge-preconditions.md) "Post-merge" for the canonical step. Best-effort and non-blocking (`--ff-only` refuses a diverged main without rewriting history).
 
 ## Validation policy
 
