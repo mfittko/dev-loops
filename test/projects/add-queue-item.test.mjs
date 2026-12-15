@@ -1305,4 +1305,104 @@ describe("add-queue-item", () => {
       assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
     });
   });
+
+  describe("QUEUE-NEXT-UP-PRIORITY-ORDER (pickup-column write)", () => {
+    const isPosition = (a) => a.some((x) => typeof x === "string" && x.includes("updateProjectV2ItemPosition"));
+    const positionResponse = { payload: { data: { updateProjectV2ItemPosition: { clientMutationId: null } } } };
+    const labeled = (response, ...names) => {
+      response.data.repository.issueOrPullRequest.labels = { nodes: names.map((name) => ({ name })) };
+      return response;
+    };
+    const listing = () => ({
+      payload: {
+        data: {
+          node: {
+            items: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [
+                { ...makeItemNode("PVTI_a", { ...makeContent("Issue", 1), labels: { nodes: [{ name: "prio:0" }] } }, "Next Up") },
+                { ...makeItemNode("PVTI_b", { ...makeContent("Issue", 2), labels: { nodes: [{ name: "prio:1" }] } }, "Next Up") },
+              ],
+            },
+          },
+        },
+      },
+    });
+    const prefix = (items = []) => [
+      { payload: userPayload() },
+      { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+      { payload: getFieldsResponse([STATUS_FIELD]) },
+      { payload: issueSideItemsResponse(items) },
+    ];
+
+    it("places a new --next-up card by priority after its Status write", async () => {
+      const calls = [];
+      const responses = [
+        ...prefix(),
+        { payload: labeled(resolveIssueResponse("I_kwDO_10"), "prio:1") },
+        { payload: refinedIssueBodyResponse() },
+        { payload: addItemResponse("PVTI_new") },
+        { payload: updateFieldResponse() },
+        listing(),
+        positionResponse,
+      ];
+      const result = await main({ repo: "mfittko/dev-loops", project: "1", item: 10, nextUp: true }, { env: {}, runChild: mockRunChild(responses, { calls }) });
+      assert.deepEqual(result.placement, { ok: true, afterId: "PVTI_b" });
+      const positions = calls.filter(isPosition);
+      assert.equal(positions.length, 1);
+      assert.ok(positions[0].includes("itemId=PVTI_new") && positions[0].includes("afterId=PVTI_b"));
+    });
+
+    it("places a present card that has no Status", async () => {
+      const calls = [];
+      const responses = [
+        ...prefix([makeItemNode("PVTI_existing", makeContent("Issue", 10), null)]),
+        { payload: labeled(resolveIssueResponse("I_kwDO_10"), "prio:0") },
+        { payload: refinedIssueBodyResponse() },
+        { payload: updateFieldResponse() },
+        listing(),
+        positionResponse,
+      ];
+      const result = await main({ repo: "mfittko/dev-loops", project: "1", item: 10, column: "Next Up" }, { env: {}, runChild: mockRunChild(responses, { calls }) });
+      assert.deepEqual(result.placement, { ok: true, afterId: "PVTI_a" });
+      assert.ok(calls.filter(isPosition)[0].includes("itemId=PVTI_existing"));
+    });
+
+    it("makes no position call for a present card that already has a Status", async () => {
+      const calls = [];
+      const result = await main(
+        { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Next Up" },
+        { env: {}, runChild: mockRunChild(prefix([makeItemNode("PVTI_existing", makeContent("Issue", 10), "Backlog")]), { calls }) },
+      );
+      assert.equal(result.placement, undefined);
+      assert.equal(calls.some(isPosition), false);
+    });
+
+    it("makes no position call for --column Backlog or a headless --auto divert", async () => {
+      for (const [args, middle] of [
+        [{ column: "Backlog" }, []],
+        [{ nextUp: true, auto: true }, [{ payload: unrefinedIssueBodyResponse() }]],
+      ]) {
+        const calls = [];
+        const responses = [...prefix(), { payload: resolveIssueResponse("I_kwDO_10") }, ...middle, { payload: addItemResponse("PVTI_new") }, { payload: updateFieldResponse() }];
+        const result = await main({ repo: "mfittko/dev-loops", project: "1", item: 10, ...args }, { env: {}, runChild: mockRunChild(responses, { calls }) });
+        assert.equal(result.item.status, "Backlog");
+        assert.equal(result.placement, undefined);
+        assert.equal(calls.some(isPosition), false);
+      }
+    });
+
+    for (const [name, tail] of [
+      ["board read", [{ error: "gh: simulated read failure" }]],
+      ["position mutation", [listing(), { error: "gh: simulated mutation failure" }]],
+    ]) {
+      it(`keeps the Status write and reports placement ok:false when the ${name} fails`, async () => {
+        const responses = [...prefix(), { payload: resolveIssueResponse("I_kwDO_10") }, { payload: refinedIssueBodyResponse() }, { payload: addItemResponse("PVTI_new") }, { payload: updateFieldResponse() }, ...tail];
+        const result = await main({ repo: "mfittko/dev-loops", project: "1", item: 10, nextUp: true }, { env: {}, runChild: mockRunChild(responses) });
+        assert.equal(result.item.status, "Next Up");
+        assert.equal(result.placement.ok, false);
+        assert.match(result.placement.reason, /simulated (read|mutation) failure.*queue reorder/u);
+      });
+    }
+  });
 });
