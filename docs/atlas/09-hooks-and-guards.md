@@ -8,7 +8,7 @@ source_commit: f6619004d3edc2caccc98edd96914a5706c5d59b
 
 ## Hooks, guards and permissions
 
-dev-loops enforces its workflow contracts at the tool-call boundary, before a command or write runs. Under Claude Code, eight hook scripts in `.claude/hooks` read the hook payload on stdin, gather facts (git state, repo identity, gate evidence), and call pure deciders. A deny is a `permissionDecision: "deny"` JSON object on stdout with exit 0 (`_hook-io.mjs`); the SubagentStop block uses exit 2 and a JSON reason on stderr. Most Bash rules live in one harness-neutral module, `packages/core/src/loop/bash-gate-decisions.mjs`, vendored into `.claude/hooks/_bash-gate-decisions.mjs` by `scripts/claude/generate-claude-assets.mjs`. Pi has a separate `tool_call` gate in `extension/readonly-role-gate.ts`. That gate restricts only the read-only roles. Per the cross-harness contract, the Claude seam is the only consumer of the shared deny set today. A code search finds no `decideBashGateDeny` caller outside the Claude seam, so Pi use of the shared set is spec-only. Permissions add one more layer. The project `.claude/settings.json` allows two Bash prefixes: `Bash(node scripts/github/edit-issue.mjs:*)` and `Bash(dev-loops-run:*)`. Any other repo script matches a project allow rule only when it runs through the `dev-loops-run` launcher.
+dev-loops enforces its workflow contracts at the tool-call boundary, before a command or write runs. Under Claude Code, seven hook scripts in `.claude/hooks` read the hook payload on stdin, gather facts (git state, repo identity, gate evidence), and call pure deciders. A deny is a `permissionDecision: "deny"` JSON object on stdout with exit 0 (`_hook-io.mjs`); the SubagentStop block uses exit 2 and a JSON reason on stderr. Most Bash rules live in one harness-neutral module, `packages/core/src/loop/bash-gate-decisions.mjs`, vendored into `.claude/hooks/_bash-gate-decisions.mjs` by `scripts/claude/generate-claude-assets.mjs`. Pi has a separate `tool_call` gate in `extension/readonly-role-gate.ts`. That gate restricts only the read-only roles. Per the cross-harness contract, the Claude seam is the only consumer of the shared deny set today. A code search finds no `decideBashGateDeny` caller outside the Claude seam, so Pi use of the shared set is spec-only. Permissions add one more layer. The project `.claude/settings.json` allows two Bash prefixes: `Bash(node scripts/github/edit-issue.mjs:*)` and `Bash(dev-loops-run:*)`. Any other repo script matches a project allow rule only when it runs through the `dev-loops-run` launcher.
 
 <a id="d113"></a>
 
@@ -16,7 +16,7 @@ dev-loops enforces its workflow contracts at the tool-call boundary, before a co
 
 Type: `flowchart`
 
-Shows which harness event and tool matcher fires each hook script, and which pure decider each script calls. Both files register the same scripts: the project registration uses `${CLAUDE_PROJECT_DIR}` and the plugin registration uses `${CLAUDE_PLUGIN_ROOT}`. The checkout disables the plugin, so one source runs per session. The insight: each PreToolUse and SubagentStop script only gathers facts at the edge, and every allow or deny comes from a decider in `_hook-decisions.mjs`, `_bash-gate-decisions.mjs` or `_ask-merge-approval.mjs`. The two PostToolUse scripts never block. The Bash one calls the `syncMainCheckout` helper in `_main-checkout-ff.mjs`. The AskUserQuestion one records a yes answer to the merge approval question. Derived from `.claude/settings.json`, `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/post-tool-use-ask-approval.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs`, `.claude/hooks/post-tool-use-merge.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
+Shows which harness event and tool matcher fires each hook script, and which pure decider each script calls. Both files register the same scripts: the project registration uses `${CLAUDE_PROJECT_DIR}` and the plugin registration uses `${CLAUDE_PLUGIN_ROOT}`. The checkout disables the plugin, so one source runs per session. The insight: each PreToolUse and SubagentStop script only gathers facts at the edge, and every allow or deny comes from a decider in `_hook-decisions.mjs`, `_bash-gate-decisions.mjs` or `_ask-merge-approval.mjs`. The one PostToolUse script never blocks. It records a yes answer to the merge approval question. Derived from `.claude/settings.json`, `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/post-tool-use-ask-approval.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,6 @@ flowchart LR
     PW["PreToolUse: Edit or Write"]
     PA["PreToolUse: Agent or Task"]
     PK["PostToolUse: AskUserQuestion"]
-    PO["PostToolUse: Bash"]
     SS["SubagentStop: *"]
   end
   subgraph HK["hook scripts"]
@@ -37,7 +36,6 @@ flowchart LR
     WG["pre-tool-use-write-guard"]
     AG["pre-tool-use-agent-guard"]
     PK2["post-tool-use-ask-approval"]
-    PM["post-tool-use-merge"]
     SG["subagent-stop-uncommitted-guard"]
   end
   subgraph DC["pure deciders"]
@@ -53,7 +51,6 @@ flowchart LR
   end
   subgraph HP["non-blocking helpers"]
     D11["extractYesApproval, signed record and approve line"]
-    D8["syncMainCheckout ff-only"]
   end
   PR --> RG --> D9
   PQ --> QG --> D10
@@ -63,7 +60,6 @@ flowchart LR
   WG --> D4
   WG --> D5
   PA --> AG --> D6
-  PO --> PM --> D8
   SS --> SG --> D7
 ```
 
@@ -392,7 +388,7 @@ flowchart TD
 
 Type: `mindmap`
 
-Groups every guard named in this section by harness and hook event. The insight: Claude Code has eight hook entry points (six can deny or block; the two PostToolUse hooks never block), but Pi has one `tool_call` gate covering two roles plus the agent-set preflight. Cross-harness parity covers the judge and review restrictions, and stops there. Derived from `.claude/settings.json`, `.claude/hooks/*.mjs`, `extension/index.ts` and `extension/readonly-role-gate.ts`.
+Groups every guard named in this section by harness and hook event. The insight: Claude Code has seven hook entry points (six can deny or block; the PostToolUse hook never blocks), but Pi has one `tool_call` gate covering two roles plus the agent-set preflight. Cross-harness parity covers the judge and review restrictions, and stops there. Derived from `.claude/settings.json`, `.claude/hooks/*.mjs`, `extension/index.ts` and `extension/readonly-role-gate.ts`.
 
 ```mermaid
 mindmap
@@ -418,8 +414,6 @@ mindmap
         gate-coordinator dispatch
       PostToolUse AskUserQuestion
         merge approval record
-      PostToolUse Bash
-        main checkout ff-only
       SubagentStop
         uncommitted-work block
     Pi
@@ -484,14 +478,14 @@ classDiagram
 
 Type: `xychart-beta`
 
-Shows the line count of each file in `.claude/hooks`, from `wc -l .claude/hooks/*.mjs` (6303 lines in total). The insight: the shell classifier is the largest file at 2013 lines. Hook policy is mostly shell parsing (tokenizing, heredocs, substitutions, brace expansion). The eight entry scripts are thin by comparison. Derived from `.claude/hooks/*.mjs`.
+Shows the line count of each file in `.claude/hooks`, from `wc -l .claude/hooks/*.mjs` (5867 lines in total). The insight: the shell classifier is the largest file at 2013 lines. Hook policy is mostly shell parsing (tokenizing, heredocs, substitutions, brace expansion). The seven entry scripts are thin by comparison. Derived from `.claude/hooks/*.mjs`.
 
 ```mermaid
 xychart-beta
   title "Lines per hook file (wc -l)"
-  x-axis ["answers-guard", "agent-guard", "hook-io", "round-retire", "post-ask", "approval-guard", "wo-digest", "stop-guard", "post-merge", "fixer-grants", "write-guard", "main-ff", "bash-gate", "ask-approval", "worktree", "run-context", "gate-decide", "hook-decide", "classify"]
+  x-axis ["answers-guard", "agent-guard", "hook-io", "round-retire", "post-ask", "approval-guard", "wo-digest", "stop-guard", "fixer-grants", "write-guard", "bash-gate", "ask-approval", "worktree", "run-context", "gate-decide", "hook-decide", "classify"]
   y-axis "lines" 0 --> 2100
-  bar [23, 25, 38, 41, 41, 70, 77, 93, 152, 238, 254, 284, 324, 337, 358, 578, 640, 717, 2013]
+  bar [23, 25, 38, 41, 41, 70, 77, 93, 238, 254, 324, 337, 358, 578, 640, 717, 2013]
 ```
 
 <a id="d127"></a>
@@ -521,7 +515,7 @@ Shows the date each guard entry file was first added at its current path, from `
 ```mermaid
 timeline
   title Guard entry files first added
-  2026-06-24 : bash gate : write guard : post-merge hook
+  2026-06-24 : bash gate : write guard
   2026-08-11 : subagent stop guard
   2026-09-28 : fixer grants
   2026-09-29 : agent dispatch guard
