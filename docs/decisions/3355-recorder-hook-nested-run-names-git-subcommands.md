@@ -29,7 +29,7 @@ Accepted residuals, joined to the ceiling of ADR 0295 and ADR 0344:
 
 ## Consequences
 
-- A read-only `grep`, `rg`, `sed`, `find` or `git log` that names or quotes the recorder passes for every actor.
+- A read-only `grep`, `rg`, `sed`, `find` or `git log` that names or quotes the recorder passes for every actor, unless its text also holds a nested-run atom, quoted or not (for example `filter-branch`, `submodule foreach`, `bisect run` or `--exec`). The hook denies that command. This over-deny is accepted, because the nested-run check runs on the raw segment before quotes are judged. A caller can search with a pattern such as `filter.branch` instead.
 - Each residual either builds the command at run time or belongs to a ceiling class that ADR 0295 names. An agent can forge a record-only decision through one. The forgery is harmless while no gate reads those kinds.
 - The first gate that reads a decision record must authenticate the record in the same change (ADR 0344).
 - No new matcher is added. The hook is not an execution sandbox.
