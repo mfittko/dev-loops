@@ -72,7 +72,7 @@ const RULE_FIXTURES = [
   {
     id: "COPILOT-FOLLOWUP-WAIT-TOOLS",
     facts: { ...BASE, command: "nohup node scripts/github/probe-copilot-review.mjs --pr 5 > /tmp/x.log 2>&1 &" },
-    reason: "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit --timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; gh run watch) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` backgrounding of a probe/wait script are barred for the coordinator and every subagent (a backgrounded wait orphans under Claude Code, which has no async wake to join it).",
+    reason: "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit --timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; gh run watch; for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` backgrounding of a probe/wait script are barred for the coordinator and every subagent (a backgrounded wait orphans under Claude Code, which has no async wake to join it).",
   },
   {
     id: "OPS-NO-TIMEOUT-WRAPPER",
@@ -1446,5 +1446,42 @@ test("merge-pr stays open to the top-level session and an unrelated command stay
     assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null, command);
   }
   assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command: "dev-loops-run scripts/github/wait-pr-checks.mjs --repo mfittko/dev-loops --pr 5" }), null);
+});
+
+const WAIT_UNTIL_COMMAND = "dev-loops-run --repo-root /repo cli/index.mjs loop wait-until --timeout 60 -- dev-loops-run --repo-root /repo scripts/loop/path-exists.mjs --path x";
+
+test("the probe argv of loop wait-until is classified as its own command", () => {
+  const probeOf = (probe, spelling = "cli/index.mjs loop wait-until") => `dev-loops-run --repo-root /repo ${spelling} --timeout 0 -- ${probe}`;
+  for (const command of [probeOf("test -f x"), probeOf("gh pr checks 5"), probeOf("gh pr checks 5", "scripts/loop/wait-until.mjs")]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  const denied = [
+    [probeOf("gh pr merge 5 --squash"), "STOP-HUMAN-MERGE-001"],
+    [probeOf("node -e 1"), "OPS-NO-INLINE-INTERPRETER"],
+    [probeOf("git push --no-verify"), "MAIN-AGENT-ORCHESTRATOR-PUSH"],
+    [probeOf("gh pr merge 5 --squash", "scripts/loop/wait-until.mjs"), "STOP-HUMAN-MERGE-001"],
+  ];
+  for (const [command, ruleId] of denied) assert.equal(decideBashGateDeny({ ...BASE, humanMergeOnly: true, command })?.ruleId, ruleId, command);
+});
+
+test("loop wait-until is the sanctioned bounded wait for a local condition, and the denial names it", () => {
+  assert.equal(decideBashGateDeny({ ...BASE, command: WAIT_UNTIL_COMMAND }), null);
+  assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command: WAIT_UNTIL_COMMAND }), null);
+  const denied = decideBashGateDeny({ ...BASE, command: "until [ -f x ]; do sleep 2; done" });
+  assert.equal(denied.ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS");
+  assert.match(denied.reason, /for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli\/index\.mjs loop wait-until --timeout <seconds> -- <probe command>/);
+  assert.equal(
+    POLICY_HOOK_COMPLIANT_FORMS["COPILOT-FOLLOWUP-WAIT-TOOLS"],
+    "run a bounded foreground probe with an explicit --timeout <seconds>, or for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`",
+  );
+});
+
+test("a data heredoc that names a polling loop gets no COPILOT-FOLLOWUP-WAIT-TOOLS deny, and a loop fed to a shell does", () => {
+  for (const body of ["while ! gh pr view 5; do sleep 5; done", "it's: while [ -f tmp/done ]; do sleep 2; done"]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command: `cat > f.md <<'EOF'\n${body}\nEOF` }), null, body);
+  }
+  const fed = decideBashGateDeny({ ...BASE, command: "bash <<'EOF'\nwhile ! gh pr view 5; do sleep 5; done\nEOF" });
+  assert.equal(fed.ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS");
+  assert.equal(decideBashGateDeny({ ...BASE, command: 'while [ "$(gh pr view 5)" != MERGED ]; do sleep 5; done' }).ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS");
 });
 
