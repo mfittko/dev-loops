@@ -11,7 +11,14 @@ import {
   isInRepoFrame,
   topInRepoFrame,
 } from "@dev-loops/core/loop/ui-review-diagnose";
-import { parseUiReviewDiagnoseCliArgs, normalizePrInfo, LOOP_INFO_SCRIPT } from "../../scripts/loop/ui-review-diagnose.mjs";
+import { parseUiReviewDiagnoseCliArgs, normalizePrInfo, driveIncompleteReason, LOOP_INFO_SCRIPT } from "../../scripts/loop/ui-review-diagnose.mjs";
+
+test("driveIncompleteReason: a drive with no steps is incomplete, with its stop reason when it has one", () => {
+  assert.equal(driveIncompleteReason({ ok: false, stopped: true, steps: [], stopReason: "runner unavailable" }), "runner unavailable");
+  assert.equal(driveIncompleteReason({ ok: false, stopped: true, steps: [], failures: [{ kind: "missing-recipe" }], stopReason: "no recipe" }), "no recipe");
+  assert.equal(driveIncompleteReason({ ok: true, steps: [], failures: [] }), "the drive ran 0 steps");
+  assert.equal(driveIncompleteReason({ ok: true, steps: [{ flow: "f", step: "s" }] }), null);
+});
 
 // A synthetic PR diff over two changed files. Added (RIGHT-side) head lines:
 //   app/models/user.rb  -> {11, 12, 14}   (line 13 is an unchanged context line)

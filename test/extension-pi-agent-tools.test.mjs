@@ -71,7 +71,6 @@ test("mapAgentToolsForPi dedupes and drops todo, preserving first-seen order", (
     ["read", "grep", "find", "ls", "bash", "subagent"],
   );
   // developer/docs/fixer/quality/refiner vocabulary: read, search, execute, bash, edit, write
-  // (review dropped search/execute per #1659 — see the dedicated test below)
   assert.deepEqual(
     mapAgentToolsForPi(["read", "search", "execute", "bash", "edit", "write"]),
     ["read", "grep", "find", "ls", "bash", "edit", "write"],
@@ -319,9 +318,7 @@ test("#2854 role-agent sources keep search/bash without execute (no Claude regre
   // under Pi; .pi/agents is rendered at provision time (#2865) and the preflight refuses raw tokens.
   // Retain search and bash: the Claude generator maps them to Grep/Glob and Bash.
   // agent-tools-contract.test.mjs proves that generated capability parity.
-  // #1659 already established removing unavailable source tools for review;
-  // its dedicated test below retains the review agent's bash-only search policy.
-  const roleAgents = ["fixer", "developer", "docs", "quality", "refiner"];
+  const roleAgents = ["fixer", "developer", "docs", "quality", "refiner", "review"];
   for (const name of roleAgents) {
     const raw = await readFile(fileURLToPath(new URL(`../agents/${name}.agent.md`, import.meta.url)), "utf8");
     const tools = (raw.match(/^tools:\s*(.*)$/m)?.[1] ?? "").split(/[\s,]+/).filter(Boolean);
@@ -333,35 +330,15 @@ test("#2854 role-agent sources keep search/bash without execute (no Claude regre
   }
 });
 
-// #1659 — the review agent drops search/execute from source so Pi does not mark
-// review fan-out steps `failed` for unavailable declared tools. The review agent
-// uses `bash` (rg/grep) for search on both harnesses; code-execution verification
-// is delegated to CI. This is the root-cause fix for shallow gate review on Pi:
-// each wave dispatches `review` agents in one `runs.all`, and a `failed`
-// status on any step aborts the entire `runs.all`.
-test("#1659 review agent source is Pi-safe (no search/execute) and keeps bash/read", async () => {
+// The review agent declares neutral `search` like every other role: Claude maps it to Grep+Glob,
+// and .pi/agents is rendered at provision time so Pi sees only builtins.
+test("review agent source declares search without execute and renders to Pi builtins only", async () => {
   const raw = await readFile(fileURLToPath(new URL("../agents/review.agent.md", import.meta.url)), "utf8");
   const tools = (raw.match(/^tools:\s*(.*)$/m)?.[1] ?? "").split(/[\s,]+/).filter(Boolean);
-  // search/execute dropped — these cause Pi to mark the step `failed`
-  assert.equal(tools.includes("search"), false, "review agent must not declare `search` (Pi has no builtin — #1659)");
-  assert.equal(tools.includes("execute"), false, "review agent must not declare `execute` (Pi has no builtin — #1659)");
-  // bash + read + edit + write retained — the full Pi-valid toolset (#1659 coverage finding)
-  assert.ok(tools.includes("bash"), "review agent must declare `bash` (search via rg/grep on both harnesses)");
-  assert.ok(tools.includes("read"), "review agent must declare `read` (read diff/source)");
-  assert.ok(tools.includes("edit"), "review agent must declare `edit` (part of retained toolset)");
-  assert.ok(tools.includes("write"), "review agent must declare `write` (part of retained toolset)");
-  // every declared tool is already a Pi builtin — no sync mapping needed
-  for (const tool of tools) {
-    assert.ok(
-      VALID_PI_TOOLS.has(tool),
-      `review agent source tool must be a Pi builtin (no mapping needed): ${tool}`,
-    );
-    assert.equal(
-      FORBIDDEN_UNDER_PI.includes(tool),
-      false,
-      `review agent must not list a forbidden tool under Pi: ${tool}`,
-    );
-  }
+  assert.ok(tools.includes("search"), "review agent must declare neutral `search`");
+  assert.equal(tools.includes("execute"), false, "review agent must not declare `execute`");
+  const rendered = renderPiAgent(raw).match(/^tools:\s*(.*)$/m)[1];
+  assert.deepEqual(rendered.split(/,\s*/), ["read", "grep", "find", "ls", "bash", "edit", "write"]);
 });
 
 // Project-local sync replaces source symlinks without mutating neutral templates.

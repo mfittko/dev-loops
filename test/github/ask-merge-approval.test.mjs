@@ -506,6 +506,30 @@ test("the post hook reports success, a failed post and an unrecorded answer thro
   assert.equal(runHook(POST_HOOK, askPayload("Which color?"), f.env).stdout.trim(), "", "an unrelated question stays silent");
 });
 
+test("a question that names a merge for a PR but fails the template gets feedback and records nothing", () => {
+  const near = ["Approve merge of PR #5?", "Ready to merge a/b PR #5 now?", "OK to merge #5?", `${question()} `, "Approve the merge of this pull request?"];
+  for (const text of near) {
+    const f = fixture();
+    const r = runHook(POST_HOOK, askPayload(text), f.env);
+    assert.equal(r.status, 0, text);
+    const ctx = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    assert.match(ctx, /no approval recorded/, text);
+    assert.match(ctx, /does not equal the approval template/, text);
+    assert.match(ctx, /If the operator declined, report the decline and do not ask again/, text);
+    assert.ok(ctx.includes(ASK_APPROVAL_RECOVERY), text);
+    assert.ok(ctx.includes("Approve merge of <owner/name> PR #<n> at head <40-hex>"), text);
+    assert.ok(!fs.existsSync(f.dir), `${text}: no record directory`);
+    assert.ok(!fs.existsSync(f.out), `${text}: no posted comment`);
+  }
+  const f = fixture();
+  for (const text of ["Approve the merge?", "Review PR #5 first?"]) {
+    assert.equal(runHook(POST_HOOK, askPayload(text), f.env).stdout.trim(), "", `${text} stays silent`);
+  }
+  const mixed = askPayload(question(), "No");
+  mixed.tool_input.questions.push({ question: "Merge PR #5 now?", options: YES_NO, multiSelect: false });
+  assert.equal(classifyApprovalOutcome(mixed), "declined", "a template question keeps its own outcome");
+});
+
 // Cluster 4: the guard's catch is its only protection when path resolution throws. readHookInput swallows
 // non-JSON stdin, so the preload makes the account home a non-string to reach the catch.
 test("the guard hook fails closed with exit 2 when its path resolution throws", () => {

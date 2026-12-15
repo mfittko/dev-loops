@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-06 ([PR 2679](https://github.com/mfittko/dev-loops/pull/2679))
 
+Amended by [4080](./4080-size-escalate-no-longer-stops-the-coordinator.md): after the ready flip a size-budget `escalate` is advisory and no longer stops the coordinator.
+
 Amended by [3843](./3843-amend-0123-stale-draft-gate-spec-digest-reroutes-draft-path.md): a stale draft_gate spec digest routes the draft path instead of `resolve_adr_tripwire`.
 
 ## Context
