@@ -233,6 +233,33 @@ test("watch-ci with headsNeverCheckless never settles a check-less head as succe
   );
 });
 
+test("watch-ci loads headsNeverCheckless from the checkout .devloops when the dep is omitted", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "probe-ci-devloops-"));
+  const cwd = process.cwd();
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nci:\n  headsNeverCheckless: true\n");
+    await withGhStub(
+      {
+        routes: [
+          { match: ["pr", "view"], stdout: prView("sha-a", []) },
+          { match: ["check-runs"], stdout: checkRuns([]) },
+          { match: ["/status"], stdout: statuses([]) },
+        ],
+      },
+      async (env) => {
+        process.chdir(repoRoot);
+        const { headsNeverCheckless: _omitted, ...deps } = fastDeps(env);
+        const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 100 }, deps);
+        assert.equal(result.status, "timeout");
+        assert.equal(result.settled, false);
+      },
+    );
+  } finally {
+    process.chdir(cwd);
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("watch-ci with headsNeverCheckless awaits a mandatory workflow that registers after the grace", async () => {
   let checkRunsCount = 0;
   await withGhStub(
