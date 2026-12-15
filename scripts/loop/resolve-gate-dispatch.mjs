@@ -9,7 +9,7 @@ import {
   resolveLightMode,
   GATE_FULL_LABEL,
 } from "@dev-loops/core/config";
-import { detectScope } from "./detect-change-scope.mjs";
+import { detectScope, detectVersionOnlyManifests } from "./detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
 import { DIFF_ISOLATION_FLAGS, readFullLabel } from "../github/write-gate-context.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
@@ -236,6 +236,7 @@ export async function run(argv, { run: runner } = {}) {
       sizeOutcome,
       hasFullLabel: opts.hasFullLabel,
       inlineFindingSeverities: opts.inlineFindingSeverities,
+      versionOnlyManifests: detectVersionOnlyManifests({ base: opts.base, head: opts.head, cwd: process.cwd() }),
     });
     process.exitCode = emitResult(
       { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, threshold, angles: decision.angles, groups: decision.groups, floors: decision.floors },

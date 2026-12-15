@@ -71,6 +71,70 @@ test("a round with a posted verdict at the head is refused with a recovery and l
   });
 });
 
+// The operator: recoveries bind their retire command to the round the keyed emit plan records.
+async function writeRoundPlan(root, roundId) {
+  const planPath = buildGateEmitPlanPath({ ...KEY, tmpRoot: root });
+  await mkdir(path.dirname(planPath), { recursive: true });
+  await writeFile(planPath, JSON.stringify({ roundId, units: [] }));
+}
+const postVerdict = async (tmpRoot) => {
+  const ledger = buildLogPath({ ...KEY, tmpRoot });
+  await mkdir(path.dirname(ledger), { recursive: true });
+  await writeFile(ledger, "{}");
+};
+
+test("the posted-verdict recovery names --round-id, --repo and --pr from the plan under the same root", async () => {
+  await withRound(async (tmpRoot) => {
+    await postVerdict(tmpRoot);
+    await writeRoundPlan(tmpRoot, "r1700-ab12");
+    const { recovery } = (await retireStaleRound({ ...KEY, tmpRoot })).refusal;
+    assert.match(recovery, /^operator: /);
+    assert.ok(recovery.includes(` --findings-dir ${shellQuote(buildGateReviewsDir({ ...KEY, tmpRoot }))} --repo owner/repo --pr 7 --round-id r1700-ab12`), recovery);
+  });
+});
+
+test("the live-sentinel recovery names --round-id, --repo and --pr from the plan under the same root", async () => {
+  await withRound(async (tmpRoot) => {
+    await rm(path.join(buildGateReviewsDir({ ...KEY, tmpRoot }), "coverage.json"));
+    await writeRoundPlan(tmpRoot, "r1700-ab12");
+    const { recovery } = (await retireStaleRound({ ...KEY, tmpRoot })).refusal;
+    assert.match(recovery, /operator: run `dev-loops-run scripts\/github\/retire-gate-round\.mjs .* --repo owner\/repo --pr 7 --round-id r1700-ab12`$/);
+  });
+});
+
+test("both operator recoveries keep the unbound command with no readable plan roundId or a plan under another root", async () => {
+  await withRound(async (tmpRoot) => {
+    await postVerdict(tmpRoot);
+    const unbound = (await retireStaleRound({ ...KEY, tmpRoot })).refusal.recovery;
+    assert.doesNotMatch(unbound, /--round-id/);
+    assert.ok(unbound.includes(`--tmp-root ${shellQuote(tmpRoot)} --findings-dir `), unbound);
+    assert.doesNotMatch(unbound, /--repo /);
+    await writeRoundPlan(tmpRoot, undefined);
+    assert.doesNotMatch((await retireStaleRound({ ...KEY, tmpRoot })).refusal.recovery, /--round-id/, "a plan with no roundId");
+    await rm(buildGateEmitPlanPath({ ...KEY, tmpRoot }));
+    const otherRoot = await mkdtemp(path.join(os.tmpdir(), "stale-round-plan-"));
+    try {
+      await writeRoundPlan(otherRoot, "r1700-ab12");
+      const elsewhere = (await retireStaleRound({ ...KEY, tmpRoot, findingsTmpRoot: otherRoot, verdictRoots: [tmpRoot] })).refusal.recovery;
+      assert.doesNotMatch(elsewhere, /--round-id/, "the tool reads the plan under --tmp-root, so a plan elsewhere cannot bind the command");
+    } finally {
+      await rm(otherRoot, { recursive: true, force: true });
+    }
+  });
+  await withRound(async (tmpRoot) => {
+    await rm(path.join(buildGateReviewsDir({ ...KEY, tmpRoot }), "coverage.json"));
+    const live = (await retireStaleRound({ ...KEY, tmpRoot })).refusal.recovery;
+    assert.doesNotMatch(live, /--round-id/);
+  });
+});
+
+test("buildRetireCommand adds --round-id only when given, and --repo and --pr beside --findings-dir", () => {
+  const base = { gate: "draft_gate", headSha: HEAD, tmpRoot: "/t", repo: "o/r", pr: 1, reason: "why" };
+  assert.doesNotMatch(buildRetireCommand({ ...base, findingsDir: "/t/f" }), /--round-id|--repo/);
+  assert.ok(buildRetireCommand({ ...base, roundId: "r1" }).endsWith("--tmp-root /t --repo o/r --pr 1 --round-id r1"));
+  assert.ok(buildRetireCommand({ ...base, findingsDir: "/t/f", roundId: "r1" }).endsWith("--tmp-root /t --findings-dir /t/f --repo o/r --pr 1 --round-id r1"));
+});
+
 test("a recorded verdict with no live round (retired manually) does not refuse", async () => {
   await withRound(async (tmpRoot) => {
     const ledger = buildGateFaninLedgerPath({ ...KEY, tmpRoot });
