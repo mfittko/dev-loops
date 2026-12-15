@@ -448,7 +448,12 @@ test("the keyed-section selection of each role template prints bytes identical t
   assert.doesNotMatch(ruleBody("review", "COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING"), /consolidate-fanin/, "the reviewer briefing rule holds no coordinator step");
   assert.match(ruleBody("coordinator", "END-TURN-AND-AWAIT-WAKE"), /^`END-TURN-AND-AWAIT-WAKE` — \*\*Ending a turn/, "the turn-end rule starts with its own sentence");
   assert.match(ruleBody("coordinator", "RECOVERY-COMMAND-REQUIRED"), /^`RECOVERY-COMMAND-REQUIRED` \| Parent/, "the recovery rule is its own table row");
-  assert.match(ruleBody("coordinator", "REVIEW-GATE-JUDGE-PHASE"), /\S/, "the rule above a heading has a body");
+  const coordinatorText = roleTemplateBuilder("coordinator")().text;
+  assert.ok(coordinatorText.includes("`REVIEW-GATE-JUDGE-PHASE`; procedure in `skills/review/SKILL.md`"), "the coordinator names the review-route judge rule");
+  assert.equal(coordinatorText.includes("### REVIEW-GATE-JUDGE-PHASE"), false, "the review-route judge rule is cite-only for the coordinator");
+  assert.doesNotMatch(ruleBody("coordinator", "GATE-EXEC-GATE-COORDINATOR"), /step 0|gate prior-heads|result at once|`wait-pr-checks\.mjs --timeout 0`|emit-worker-work-order|materializes and binds/, "the coordinator's gate-coordinator rule holds no in-round step");
+  assert.doesNotMatch(ruleBody("coordinator", "GATE-EXEC-HARNESS-JOIN"), /Blocked unit|dead unit|three consecutive `timeout` outcomes/, "the coordinator's join rule holds no wave-join step");
+  assert.equal(coordinatorText.includes("### GATE-EXEC-GATE-COORDINATOR-ROUND") || coordinatorText.includes("### GATE-EXEC-WAVE-JOIN"), false, "the coordinator inlines no gate-coordinator rule");
   assert.match(roleTemplateBuilder("coordinator")().text, /when a posted-verdict retirement refusal names `operator`[^\n]*`unticked_checkboxes`, `ci` or both/, "the coordinator runs the same-head retirement for an unticked_checkboxes or ci blocker");
   assert.match(ruleBody("judge", "REFINE-STATE-RECOVERY-ROWS"), /^`REFINE-STATE-RECOVERY-ROWS`: a spec/, "the refiner rule is its own bullet");
 });
