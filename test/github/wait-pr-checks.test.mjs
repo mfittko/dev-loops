@@ -143,7 +143,7 @@ test("wait-pr-checks carries no recovery when a mismatch sits next to a failed c
   });
 });
 
-test("wait-pr-checks carries no recovery on a settled or changed result", async () => {
+test("wait-pr-checks carries no recovery on a changed result", async () => {
   const owned = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: "https://github.com/o/r/actions/runs/123/job/456" };
   let views = 0;
   const stdout = makeStream();
