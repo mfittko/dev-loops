@@ -23,6 +23,7 @@ function passingCommentDiscipline() {
 }
 
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { formatCliError } from "../../scripts/_core-helpers.mjs";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
@@ -496,7 +497,7 @@ test("final ready failure preserves stderr or an honest exit fallback", async ()
   } finally { await rm(tempDir, { recursive: true, force: true }); }
 });
 
-test("a flagged comment refuses the ready flip with a named recovery and marks nothing ready (ADR 4122)", async () => {
+test("a flagged comment refuses the ready flip with a named recovery and marks nothing ready (ADR 4128)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-comment-discipline-"));
   try {
     const { env } = await preReadyGhStub(tempDir, { closingIssueNodes: [{ number: 55 }] });
@@ -504,7 +505,11 @@ test("a flagged comment refuses the ready flip with a named recovery and marks n
       env, repoRoot: tempDir, runChild: env[GH_RUNNER],
       evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire,
       evaluateCommentDiscipline: async () => ({ outcome: "block", reasons: ["scripts/sample.mjs:1 cites an issue"] }),
-    }), (error) => /blocked by comment discipline: scripts\/sample\.mjs:1/.test(error.message) && error.recovery === COMMENT_DISCIPLINE_RECOVERY);
+    }), (error) => {
+      // The CLI main() catch prints formatCliError(error) to stderr; assert that envelope.
+      const printed = JSON.parse(formatCliError(error));
+      return /blocked by comment discipline: scripts\/sample\.mjs:1/.test(printed.error) && printed.recovery === COMMENT_DISCIPLINE_RECOVERY;
+    });
     const calls = await readGhCalls(tempDir);
     assert.ok(!calls.some((call) => call[0] === "pr" && call[1] === "ready"));
   } finally { await rm(tempDir, { recursive: true, force: true }); }

@@ -21,6 +21,7 @@ import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { detectLinkedIssuePr } from "./detect-linked-issue-pr.mjs";
 import { evaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "./ready-for-review.mjs";
 import { evaluateEarlySurface } from "../loop/early-surface-checks.mjs";
 import { PRE_PR_REVIEW_MISSING, validatePrePrReview } from "../loop/_pre-pr-review-record.mjs";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
@@ -659,18 +660,18 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       throw Object.assign(parseError(`${review.code}: ${review.detail}`), { code: review.code });
     }
   }
-  // LOCAL-COMMENT-DISCIPLINE preflight: refuse before gh is invoked when the
+  // LOCAL-COMMENT-DISCIPLINE preflight: warn before gh is invoked when the
   // diff about to become the PR adds a runtime comment the shared evaluator
   // (also used by the ready boundary) would block. Base is normalized to
   // `origin/<bare>` to match the ready boundary's diff base exactly. The ONLY
-  // case that skips this preflight and defers to that boundary as the
-  // fail-closed backstop is an unresolvable base (non-git dir, no such remote
+  // case that skips this preflight and defers to that boundary, where the ready
+  // flip refuses, is an unresolvable base (non-git dir, no such remote
   // ref) — checked narrowly via isResolvableRef() BEFORE the evaluator runs.
   // Once the base resolves, evaluateCommentDiscipline runs uncaught: a git I/O
   // error, a malformed-ref rejection, or an evaluator bug propagates and
   // refuses PR creation, matching how the ready boundary lets it throw.
   let resolvedHead = "HEAD";
-  // Create-time findings the ready flip re-checks (or CI owns) report as warnings, not refusals (ADR 4122).
+  // Create-time findings the ready flip re-checks (or CI owns) report as warnings, not refusals (ADR 4128).
   const warnings = [];
   const skipNotices = [];
   const baseForDiff = hasBase ? sources.base : baseDefault;
@@ -714,7 +715,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
         env: diffEnv,
       });
       if (commentDiscipline.outcome === "block") {
-        warnings.push(`comment discipline flagged before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}. The ready flip refuses until fixed. Recovery: emit a developer order with \`emit-worker-work-order.mjs --role developer --instruction-file <path>\` whose correction names the flagged lines, and dispatch its pointer`);
+        warnings.push(`comment discipline flagged before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}. The ready flip refuses until fixed. Recovery: ${COMMENT_DISCIPLINE_RECOVERY}`);
       }
       const oid = (ref) => execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -798,13 +799,13 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     // closing issue is present via --issue or a `Closes #N` keyword) must
     // independently carry the spec-of-record sections the ready boundary
     // requires. Run the SAME shared validateTrackerBackedPrBodySpec the ready
-    // boundary uses so a non-conformant body fails closed here with identical
-    // error codes, instead of being discovered only at ready-for-review. One
-    // validator, run at both ends, never drifting. A PR with no linked issue
-    // (neither a closing reference nor a Refs slice line) is exempt.
+    // boundary uses so a non-conformant body warns here with identical
+    // error codes; the ready flip refuses. One validator, run at both ends,
+    // never drifting. A PR with no linked issue (neither a closing reference
+    // nor a Refs slice line) is exempt.
     const prBodySpec = validateTrackerBackedPrBodySpec({ body: body ?? "", closingIssues: [linkedIssue] });
     if (!prBodySpec.ok) {
-      warnings.push(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the ready flip refuses until the body independently carries Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference (or a Refs #${linkedIssue} [slice: <id>] line). Recovery: fix the body with \`pr edit\` per the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
+      warnings.push(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the ready flip refuses until the body independently carries Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference (or a Refs #${linkedIssue} [slice: <id>] line). Recovery: ${PR_BODY_SPEC_RECOVERY}`);
     }
   }
   if (closingIssue !== null) {

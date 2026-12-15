@@ -25,7 +25,7 @@ function writeFeatureRecord(cwd, ref) {
 
 // ADR-TRIPWIRE-EARLY-SURFACE appends one `{adrTripwire,sizeBudget}` JSON line after gh stdout.
 const withoutEarlySurface = (stdout) => stdout.split("\n").filter((line) => !line.startsWith("{\"adrTripwire\"")).join("\n");
-// `pr create` reports changelog, comment-discipline and PR-body findings as stderr warnings (ADR 4122).
+// `pr create` reports changelog, comment-discipline and PR-body findings as stderr warnings (ADR 4128).
 const CHANGELOG_WARNING = /\[create-pr\] warning: LIFECYCLE-CHANGELOG-COMPLETENESS/;
 async function createWithWarnings(argv, runtime) {
   const write = process.stderr.write;
@@ -1887,7 +1887,7 @@ test("create-pr warns and still creates the PR when the diff adds an issue-citin
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stderr, /\[create-pr\] warning: comment discipline flagged before PR creation \(LOCAL-COMMENT-DISCIPLINE\)/);
     assert.match(result.stderr, /scripts\/sample\.mjs/);
-    assert.match(result.stderr, /Recovery: emit a developer order with `emit-worker-work-order\.mjs --role developer --instruction-file <path>` whose correction names the flagged lines/);
+    assert.match(result.stderr, /Recovery: run `dev-loops-run --repo-root <checkout> scripts\/loop\/emit-worker-work-order\.mjs --role developer --harness <claude\|pi\|codex> --repo <owner\/name> --pr <n> --instruction-file <path>` with a correction that names the flagged lines/);
     assert.equal((await readGhCalls(ghLogPath)).length, 1);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -2101,13 +2101,15 @@ test("create-pr skips the LOCAL-COMMENT-DISCIPLINE preflight (only) when --base 
 
 // --- tracker-backed PR-body spec contract at CREATE time ---
 
-// A non-conformant tracker-backed body warns at create; the ready flip is the fail-closed point (ADR 4122).
-const bodyWarningStub = () => [{ stdout: issueViewPayload() }, { stdout: graphqlNoLinkedPrPayload() }, { stdout: "https://github.com/owner/repo/pull/1\n" }];
+// A non-conformant tracker-backed body warns at create; the ready flip is the fail-closed point (ADR 4128).
+// An issue body without an AC/DoD matrix renders no checklists, so the PR body also lacks them.
+const NO_MATRIX_ISSUE_BODY = "No matrix here.\n";
+const bodyWarningStub = (issueBody) => [{ stdout: issueViewPayload(issueBody) },{ stdout: graphqlNoLinkedPrPayload() }, { stdout: "https://github.com/owner/repo/pull/1\n" }];
 
 test("create-pr warns at create when a tracker-backed body omits the spec sections, with the same validate-pr-body-spec codes, and still creates the PR", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-fail-"));
   try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub());
+    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub(NO_MATRIX_ISSUE_BODY));
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -2122,8 +2124,10 @@ test("create-pr warns at create when a tracker-backed body omits the spec sectio
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stderr, /warning: tracker-backed PR body fails the PR-description contract \(validate-pr-body-spec/);
     assert.match(result.stderr, /missing_in_scope/);
+    assert.match(result.stderr, /missing_acceptance_criteria/);
+    assert.match(result.stderr, /missing_definition_of_done/);
     assert.match(result.stderr, /missing_explicit_non_goals/);
-    assert.match(result.stderr, /Recovery: fix the body with `pr edit`/);
+    assert.match(result.stderr, /Recovery: run `dev-loops-run --repo-root <checkout> cli\/index\.mjs pr edit --repo <owner\/name> --pr <n> --body-file <file>`/);
     assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -2133,7 +2137,7 @@ test("create-pr warns at create when a tracker-backed body omits the spec sectio
 test("create-pr warns at create for a keyword-only tracker-backed body (no --issue), same codes", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-keyword-only-"));
   try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub());
+    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub(NO_MATRIX_ISSUE_BODY));
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -2147,7 +2151,30 @@ test("create-pr warns at create for a keyword-only tracker-backed body (no --iss
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stderr, /warning: tracker-backed PR body fails the PR-description contract \(validate-pr-body-spec/);
     assert.match(result.stderr, /missing_in_scope/);
+    assert.match(result.stderr, /missing_acceptance_criteria/);
+    assert.match(result.stderr, /missing_definition_of_done/);
     assert.match(result.stderr, /missing_explicit_non_goals/);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr prints the changelog, comment-discipline and PR-body warnings in one run and still creates the PR", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-all-warnings-"));
+  try {
+    await initSizeBudgetFixtureRepo(tempDir, {
+      headFiles: [{ path: "scripts/sample.mjs", content: "// see #2171 for context\nexport const x = 1;\n" }],
+    });
+    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub());
+    const result = await runNode([
+      "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature",
+      "--title", "chore: x", "--issue", "77", "--body", "Closes #77",
+    ], { env, cwd: tempDir });
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, CHANGELOG_WARNING);
+    assert.match(result.stderr, /\[create-pr\] warning: comment discipline flagged before PR creation \(LOCAL-COMMENT-DISCIPLINE\)/);
+    assert.match(result.stderr, /\[create-pr\] warning: tracker-backed PR body fails the PR-description contract/);
     assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });

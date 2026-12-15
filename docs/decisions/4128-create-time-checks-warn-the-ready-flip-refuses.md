@@ -1,10 +1,14 @@
-# 4122. Create-time changelog, comment-discipline and PR-body checks warn; the ready flip refuses
+# 4128. Create-time changelog, comment-discipline and PR-body checks warn; the ready flip refuses
 
 ## Status
 
 Accepted, 2026-12-15 ([issue 3906](https://github.com/mfittko/dev-loops/issues/3906), slice r33).
 
-Amends the create-time refusals in `LIFECYCLE-CHANGELOG-COMPLETENESS` (`skills/docs/pr-lifecycle-contract.md`). The record is numbered by its PR, because issue 3906 already owns a record. No existing record owns the create-time refusals.
+Amends the create-time refusals in `LIFECYCLE-CHANGELOG-COMPLETENESS` (`skills/docs/pr-lifecycle-contract.md`).
+
+Amends [ADR 4045](./4045-worker-instruction-and-coordinator-focus.md): decision item 3 stated that the `LOCAL-COMMENT-DISCIPLINE` refusal of `pr create` names `--instruction-file` as its recovery. `pr create` now warns and the ready flip refuses with that recovery.
+
+The record is numbered by its PR, because issue 3906 already owns a record.
 
 ## Context
 
@@ -19,7 +23,7 @@ Operator decision 2026-12-15: the orchestrator approved slice r33 under the oper
 ## Decision
 
 1. `pr create` reports the three findings as `[create-pr] warning:` lines on stderr and creates the PR. `changelog_incomplete_before_pr` no longer exists.
-2. `ready-for-review.mjs` and `pre-pr-ready-gate.mjs` keep their comment-discipline and PR-body refusals. Each refusal now carries a `recovery` that names the fix. The two recovery texts live in `ready-for-review.mjs`, and the gate imports them.
+2. `ready-for-review.mjs` and `pre-pr-ready-gate.mjs` keep their comment-discipline and PR-body refusals. Each refusal now carries a `recovery` that names a runnable fix, in `ready-for-review.mjs` and in the `pre-pr-ready-gate.mjs` JSON result. The raw `gh pr ready` hook path stays fail-closed on exit 1 and does not surface the recovery. The two recovery texts live in `ready-for-review.mjs`, and the gate and `pr create` import them.
 3. The changelog stays fail-closed through CI (`test:docs`). The slice adds no ready-flip changelog check.
 4. The size, ADR-tripwire and policy-approval refusals at create and at the ready flip are unchanged.
 
