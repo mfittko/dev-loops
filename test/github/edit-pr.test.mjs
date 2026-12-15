@@ -688,6 +688,61 @@ test("parseEditPrCliArgs: --sync-checklists is an edit and refuses --body and --
   assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--sync-checklists", "--body-file", "f"]), /neither --body nor --body-file/);
 });
 
+// runCli renders the checklist sections of a linked body from the issue matrix before the guards and the write.
+const cliGh = (issueBody, liveBody = "") => makeGhStub([
+  { match: (args) => args[0] === "issue", resp: { stdout: JSON.stringify({ body: issueBody }) } },
+  { match: (args) => args[0] === "pr" && args[1] === "view", resp: { stdout: JSON.stringify({ headRefName: "x", closingIssuesReferences: [], body: liveBody }) } },
+  { match: (args) => args[0] === "pr" && args[1] === "edit", resp: { stdout: "https://github.com/o/n/pull/5\n" } },
+]);
+const cliEditBody = (gh) => { const edit = gh.calls.find((args) => args[0] === "pr" && args[1] === "edit"); return edit?.[edit.indexOf("--body") + 1]; };
+const cliBodyFile = (body) => { const file = join(mkdtempSync(join(tmpdir(), "edit-pr-render-")), "body.md"); writeFileSync(file, body); return file; };
+const placeholderBody = (ref) => `${ref}\n\n## Acceptance criteria\n\n- [ ] Placeholder, rendered from the issue matrix.\n\n## Definition of done\n\n- [ ] Placeholder, rendered from the issue matrix.\n\n## Non-goals\n\n- none\n`;
+
+test("runCli: --body-file and --body with a slice line render the matrix rows over the placeholders", async () => {
+  for (const flags of [["--body-file", cliBodyFile(placeholderBody("Refs #9 [slice: pack]"))], ["--body", placeholderBody("Refs #9 [slice: pack]")]]) {
+    const gh = cliGh(SYNC_ISSUE);
+    assert.equal(await runCli(["--repo", "o/n", "--pr", "5", ...flags], { run: gh.run, stdout: captureStream(), stderr: captureStream() }), 0);
+    const body = cliEditBody(gh);
+    assert.match(body, /- \[ \] the pack slice packs the units/u);
+    assert.match(body, /- \[ \] a pack test proves the units/u);
+    assert.doesNotMatch(body, /Placeholder|judge/u);
+  }
+});
+
+test("runCli: a slice id no Slice cell names is refused before any gh pr edit, naming the recovery", async () => {
+  const gh = cliGh(SYNC_ISSUE);
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(placeholderBody("Refs #9 [slice: nobody]"))], { run: gh.run, stdout: captureStream(), stderr });
+  assert.equal(code, 1);
+  assert.equal(gh.calls.some((args) => args[1] === "edit"), false);
+  assert.match(JSON.parse(stderr.get()).error, /Recovery: add or fix the Slice cell with `issue edit`, or fix the `\[slice: <id>\]` line with `edit-pr`/u);
+});
+
+test("runCli: a body with no linked issue is written as given", async () => {
+  const gh = cliGh(SYNC_ISSUE);
+  const body = placeholderBody("No reference here");
+  assert.equal(await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(body)], { run: gh.run, stdout: captureStream(), stderr: captureStream() }), 0);
+  assert.equal(cliEditBody(gh), body);
+  assert.equal(gh.calls.some((args) => args[0] === "issue"), false);
+});
+
+test("runCli: a body whose issue has no valid matrix is written as given", async () => {
+  const gh = cliGh("## Summary\n\nno matrix here\n");
+  const body = placeholderBody("Refs #9 [slice: pack]");
+  assert.equal(await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(body)], { run: gh.run, stdout: captureStream(), stderr: captureStream() }), 0);
+  assert.equal(cliEditBody(gh), body);
+});
+
+test("runCli: the untick guard checks the rendered body", async () => {
+  const live = "Refs #9 [slice: pack]\n\n## Acceptance criteria\n\n- [x] the pack slice packs the units\n\n## Definition of done\n\n- [ ] a pack test proves the units\n";
+  const gh = cliGh(SYNC_ISSUE, live);
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(placeholderBody("Refs #9 [slice: pack]"))], { run: gh.run, stdout: captureStream(), stderr });
+  assert.equal(code, 1);
+  assert.equal(gh.calls.some((args) => args[1] === "edit"), false);
+  assert.match(JSON.parse(stderr.get()).error, /untick or remove 1 checked row.*the pack slice packs the units/su);
+});
+
 const attemptEdit = (live, body) => editPr(
   { repo: "o/n", pr: 5, body, addAssignees: [], removeAssignees: [] },
   { run: stubGh().run, fetchPrContext: async () => ({ headRefName: "x", closingIssuesReferences: [], body: live }) },

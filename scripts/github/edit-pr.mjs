@@ -28,6 +28,13 @@ At least one edit:
   --title <t>                   New PR title
   --body <b>                    New PR body as a single argument
   --body-file <path>            Read the new body from a file (- reads stdin)
+                                A body with a closing reference or a \`Refs #N [slice: <id>]\`
+                                line gets its \`## Acceptance criteria\` and \`## Definition of
+                                done\` sections and the \`Merge conditions, outside the
+                                checklist:\` line rendered from the issue matrix before the
+                                guards and the write, as \`pr create\` does. A slice id that no
+                                \`Slice\` cell names is refused. A body with no linked issue, or
+                                an issue with no valid matrix, is written as given.
   --add-assignee <u>            Assignee to add (repeatable)
   --remove-assignee <u>         Assignee to remove (repeatable)
   --milestone <m>               Milestone to set (empty string clears it)
@@ -503,6 +510,16 @@ export async function runCli(
   }
   let result;
   try {
+    // A tracker-backed body gets the same checklist render as `pr create`, before every body guard and the write.
+    if (options.body !== undefined || options.bodyFile !== undefined) {
+      const prBody = await resolveBody(options);
+      const issue = extractClosingIssueNumber(prBody) ?? extractSliceRef(prBody)?.issue ?? null;
+      const body = issue === null ? prBody : await renderPrBodyFromIssue(
+        { prBody, repo: options.repo, issue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr`" },
+        { env, ghCommand, runChild: run },
+      );
+      options = { ...options, body, bodyFile: undefined };
+    }
     result = await editPr(options, { env, ghCommand, run });
   } catch (error) {
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) })}\n`);
