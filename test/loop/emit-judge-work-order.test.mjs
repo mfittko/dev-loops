@@ -10,6 +10,7 @@ import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderPrBodyRead } from "../../scripts/github/write-gate-context.mjs";
+import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mjs";
 import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { ensureTrustConfigCheckout, initGitFixture, withTempDir, writeGhStub } from "../_helpers.mjs";
@@ -1068,7 +1069,14 @@ test("grill-results: the newest trusted results comment is pinned, hash-bound, n
       grillComment("newer reviewer login", "2026-12-04T00:00:00Z", { authorAssociation: "CONTRIBUTOR", author: { login: "trusted-reviewer" } }),
     ];
     const seen = [];
-    const plan = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async (args) => (seen.push(args), comments) });
+    // ADR 0290: the configured reviewer login is trusted by the predicate, so only the association filter keeps it out.
+    setCommentTrustConfig({ reviewers: ["trusted-reviewer"] });
+    let plan;
+    try {
+      plan = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async (args) => (seen.push(args), comments) });
+    } finally {
+      setCommentTrustConfig();
+    }
     assert.deepEqual(seen, [{ repo: "o/r", issue: 4051 }]);
     const read = grillRead(plan);
     const bytes = await readFile(read.path);
