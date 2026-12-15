@@ -75,7 +75,7 @@ const FIXTURES = {
   "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY": () => bash("gh api -X POST repos/o/r/pulls/5/requested_reviewers -f reviewers[]=x"),
   "ADR-TRIPWIRE-STANDING-WAIVER": () => bash("gh pr edit 5 --body hello"),
   "WORKTREE-NO-STASH": () => bash("git stash"),
-  "RAW-GH-WRAPPER-ONLY": () => bash("gh issue view 5"),
+  "RAW-GH-WRAPPER-ONLY": () => bash("gh issue close 5"),
   "OPS-DRAFT-FIRST-PR": () => bash("gh pr create --fill"),
   "OPERATOR-OWNED-LINE": () => hook("pre-tool-use-bash-gate.mjs", { tool_name: "Bash", tool_input: { command: "gh issue comment 5 --body hi" }, cwd: root }),
   "COORDINATOR-VERIFY-BOUNDARY": () => bash("bun run verify", { agentType: "dev-loop", enforceCoordinator: true }),
@@ -113,8 +113,8 @@ test("one fixture per key of both maps ends its deny with exactly the exact mark
   assert.deepEqual(Object.keys(FIXTURES).sort(), [...POLICY_KEYS, ...STOP_KEYS].sort());
   for (const id of Object.keys(FIXTURES)) {
     const lines = FIXTURES[id]().split("\n");
-    // The wrapper rule's compliant form is per row: this fixture denies `gh issue view`.
-    const expected = withHookMarker(id, "", id === "RAW-GH-WRAPPER-ONLY" ? "dev-loops-run scripts/github/view-issue.mjs" : null).slice(1);
+    // The wrapper rule's compliant form is per row: this fixture denies `gh issue close`.
+    const expected = withHookMarker(id, "", id === "RAW-GH-WRAPPER-ONLY" ? "dev-loops-run scripts/github/edit-issue.mjs --state closed --reason completed" : null).slice(1);
     assert.ok(expected.length > 0, `${id} has a marker`);
     assert.equal(lines.at(-1), expected, `${id} last line`);
     assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1, `${id} carries one marker line`);
