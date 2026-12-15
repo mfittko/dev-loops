@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "bun:test";
 
 import { run } from "../../scripts/docs/lint-command-usage.mjs";
+import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const GOOD = 'process.stdout.write("Usage: ok.mjs\\n");\n';
 const roots = [];
@@ -21,9 +21,9 @@ function fixture(files) {
   mkdirSync(path.join(root, "scripts/github"), { recursive: true });
   mkdirSync(path.join(root, "scripts/loop"), { recursive: true });
   for (const [rel, source] of Object.entries(files)) writeFileSync(path.join(root, rel), source);
-  for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "fixture"]]) {
-    assert.equal(spawnSync("git", args, { cwd: root, timeout: 30_000 }).status, 0);
-  }
+  initGitFixture(root, { commit: null });
+  runGitFixture(root, ["add", "-A"]);
+  runGitFixture(root, ["commit", "-q", "--allow-empty", "-m", "fixture"]);
   return root;
 }
 
@@ -42,7 +42,7 @@ test("runs every non-underscore, non-library script and skips the others", () =>
     "scripts/loop/_helper.mjs": marker(names[2]),
   });
   const { code, output } = lint(root, { libraries: ["scripts/loop/lib.mjs"] });
-  const ran = (n) => spawnSync("test", ["-e", path.join(os.tmpdir(), n)]).status === 0;
+  const ran = (n) => existsSync(path.join(os.tmpdir(), n));
   try {
     assert.equal(code, 0, output);
     assert.equal(ran(names[0]), true);
@@ -70,6 +70,24 @@ for (const [check, source] of FAILING) {
     assert.match(output, /Recovery: add an early `--help` branch that prints `USAGE` and exits 0, or add a library module to LIBRARY_MODULES/);
   });
 }
+
+test("exits 1 naming the git-status check when GIT_DIR points at an unrelated repository", () => {
+  const root = fixture({ "scripts/github/git-status.mjs": FAILING.find(([check]) => check === "git-status")[1] });
+  const other = fixture({});
+  const saved = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
+  process.env.GIT_DIR = path.join(other, ".git");
+  process.env.GIT_WORK_TREE = other;
+  try {
+    const { code, output } = lint(root);
+    assert.equal(code, 1);
+    assert.match(output, /scripts\/github\/git-status\.mjs: git-status:/);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
 
 test("exits 1 naming a stale library entry and its recovery", () => {
   const root = fixture({ "scripts/github/a.mjs": GOOD });

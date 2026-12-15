@@ -12,10 +12,10 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../_core-helpers.mjs";
 
-export const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop"]);
+const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop"]);
 
 /** Non-`_` files that are library modules with no CLI. */
-export const LIBRARY_MODULES = Object.freeze([
+const LIBRARY_MODULES = Object.freeze([
   "scripts/github/build-adjacent-bundle.mjs",
   "scripts/github/head-declared-keys-schema.mjs",
   "scripts/github/observe-head-ci.mjs",
@@ -36,7 +36,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const RECOVERY = "Recovery: add an early `--help` branch that prints `USAGE` and exits 0, or add a library module to LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.";
 
 /** Lists the CLI candidates (non-`_` `.mjs` files, not libraries) in the script dirs, sorted by path. */
-export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
+function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
   const listed = new Set(libraries);
   const found = [];
   for (const dir of SCRIPT_DIRS) {
@@ -51,7 +51,10 @@ export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
 }
 
 function gitStatus(root) {
-  const result = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8", timeout: DEFAULT_TIMEOUT_MS });
+  // An ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE (set inside git hooks) would make git read another repository.
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+  const result = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8", timeout: DEFAULT_TIMEOUT_MS, env });
   if (result.status !== 0) throw new Error(`git status --porcelain failed in ${root}: ${result.error?.message ?? result.stderr.trim()}`);
   return result.stdout;
 }
