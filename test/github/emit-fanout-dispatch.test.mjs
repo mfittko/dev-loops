@@ -410,7 +410,7 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     }
     await assert.rejects(() => consolidateGateFanin({ ...faninOptions, headSha: "d".repeat(40) }), /stamped for head/);
     await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-      provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "coverage", reviewer: "fresh-reviewer" }] }) }, { repoRoot }), /invalid dispatch unit membership: unit "correctness" contains angle "correctness" that is not a member of any re-derived base unit/);
+      provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "coverage", reviewer: "fresh-reviewer" }] }) }, { repoRoot }), /invalid dispatch unit membership: unit "correctness-input" contains angle "correctness" that is not a member of any re-derived base unit/);
     const cleanPlan = buildCarryForwardPlan({
       log: { headSha: "b".repeat(40), verdict: "clean", findings: [],
         provenance: { perAngle: provenance.perAngle.map(({ angle, reviewer, model }) => ({ angle, reviewer, model })) } },
