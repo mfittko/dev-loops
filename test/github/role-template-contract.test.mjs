@@ -417,7 +417,7 @@ test("every role template cites DESIGN-SIMPLEST-FIRST, OPS-POLICY-HOOK-DENIAL-RE
       if (source.includes(id)) assert.ok(text.includes(id), `${role}: ${id} stays named`);
     }
     assert.equal(text.includes("### PURPOSE-GUIDANCE-FIRST"), false, `${role}: PURPOSE-GUIDANCE-FIRST body is not inlined`);
-    if (["review", "coordinator"].includes(role)) assert.ok(text.includes(clause), `${role}: failed-correction clause`);
+    if (["review", "coordinator", "judge"].includes(role)) assert.ok(text.includes(clause), `${role}: failed-correction clause`);
     if (["review", "judge", "fixer"].includes(role)) assert.ok(text.includes("answer the three questions of"), `${role}: PURPOSE-GUIDANCE-FIRST sentence`);
     if (["developer", "docs", "quality"].includes(role)) assert.ok(text.includes("<toolchainRoot>/skills/docs/structural-quality.md"), `${role}: structural-quality read`);
   }

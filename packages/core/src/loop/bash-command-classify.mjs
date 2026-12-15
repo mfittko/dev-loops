@@ -2336,9 +2336,11 @@ export function classifyDecisionRecorderCommand(command) {
     const words = segment.replace(/['"\\]/g, "").toLowerCase().split(/\s+/);
     // A file command (`git add`, `rg`) that only names the recorder source is no recorder spelling (ADR 0295: the path under a runner).
     // shortcut: an allow-list of plain file commands, not of runners, so `bash -c 'node ...'` and `xargs` stay denied as before; widen it when another plain file command is blocked.
-    // A nested run keeps the segment a recorder spelling: command or process substitution, or a git exec option (`-x`, `--exec`, `bisect run`, `-c key=value`, `--pre`, `--extcmd`, `--ext-diff`, `submodule foreach`, `-O`, `--open-files-in-pager`, a `--*-filter` or `--*-cmd` option, `--upload-pack`, `--receive-pack`, `-u`, a `GIT_*=` or `*PAGER=` env prefix).
-    const nestedRun = /\$\(|`|[<>]\(|\s-x\b|--exec\b|\bbisect\s+run\b|alias\.[^\s=]*=["']?!|\s-c\s+\S+=|--pre\b|--extcmd\b|--ext-diff\b|\bsubmodule\s+foreach\b|\s-O|--open-files-in-pager\b|--[\w-]*-filter\b|--[\w-]*-cmd\b|--(?:upload|receive)-pack\b|\s-u\b|^\s*(?:\w+=\S*\s+)*(?:GIT_\w*|\w*PAGER)=/i.test(segment);
-    const fileCommand = !nestedRun && stripped.some((s) => /^(?:git|rg|grep|cat|ls|head|tail|wc|diff|stat)$/.test(s.split(/\s+/)[0].replace(/['"\\]/g, "").toLowerCase().replace(/^.*\//, "")));
+    // A nested run keeps the segment a recorder spelling: command or process substitution, or a git exec option (`--exec`, `bisect run`, `-c key=value`, `--pre`, `--extcmd`, `--ext-diff`, `submodule foreach`, `filter-branch`, `--open-files-in-pager`, a `--*-cmd` option, `--upload-pack`, `--receive-pack`, a `GIT_*=` or `*PAGER=` env prefix).
+    // Flags match case-sensitively and each long option is a whole word; git subcommand names match case-insensitively, since a case-insensitive filesystem runs `git SUBMODULE foreach` (ADR 3355). The accepted residuals are listed in ADR 3355.
+    const nestedRun = /\$\(|`|[<>]\(|--exec(?![\w-])|alias\.[^\s=]*=["']?!|\s-c\s+\S+=|--pre(?![\w-])|--extcmd(?![\w-])|--ext-diff(?![\w-])|--open-files-in-pager(?![\w-])|--[\w-]*-cmd(?![\w-])|--(?:upload|receive)-pack(?![\w-])|^\s*(?:\w+=\S*\s+)*(?:GIT_\w*|\w*PAGER)=/.test(segment)
+      || /\bbisect\s+run\b|\bsubmodule\s+foreach\b|\bfilter-branch\b/i.test(segment);
+    const fileCommand = !nestedRun && stripped.some((s) => /^(?:git|rg|grep|cat|ls|head|tail|wc|diff|stat|sed|find)$/.test(s.split(/\s+/)[0].replace(/['"\\]/g, "").toLowerCase().replace(/^.*\//, "")));
     const script = !fileCommand && words.some((w) => w.endsWith("record-operator-decision.mjs"));
     const at = words.findIndex((w, i) => w === "decision" && words[i + 1] === "record");
     const cli = !fileCommand && at >= 0 && words.slice(0, at).some((w) => /(?:^|\/)(?:dev-loops(?:-run)?|index\.mjs)$/.test(w));
