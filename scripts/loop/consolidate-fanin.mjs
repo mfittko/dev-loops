@@ -45,7 +45,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
+import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
@@ -1050,7 +1050,7 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   const detail = angles.map(({ angle, entries }) => `${angle}: ${entries.map((entry) => JSON.stringify(entry)).join(", ")}`).join("; ");
   throw verifiedItemsMismatchError(
     `verified_items_mismatch: verifiedItems entries are not AC/DoD checklist labels of the pr-body read (${detail}); the verdict post would tick nothing for them. Each reviewer copies an entry from its checklist line and never writes a row id such as AC1 or ac:1`,
-    `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${options.headSha} --pending --retry-pending${options.tmpRoot ? ` --tmp-root ${options.tmpRoot}` : ""}`,
+    `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${options.headSha} --pending --retry-pending${options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : ""}`,
     { angles },
   );
 }

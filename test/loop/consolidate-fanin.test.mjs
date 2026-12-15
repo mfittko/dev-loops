@@ -481,6 +481,20 @@ test("consolidateGateFanin refuses verified_items_mismatch for a row id or ac:<n
   });
 });
 
+test("consolidateGateFanin quotes a --tmp-root with a space in the verified_items_mismatch recovery", async () => {
+  await withLabelContext(["Checked label", "Open label"], mismatchFiles(), async ({ options }) => {
+    const spaced = "/tmp/with space/tmp";
+    await mkdir(path.dirname(buildGateContextPath({ ...options, tmpRoot: spaced })), { recursive: true });
+    await writeFile(buildGateContextPath({ ...options, tmpRoot: spaced }), JSON.stringify({ verifiedItemLabels: ["Checked label", "Open label"] }), "utf8");
+    try {
+      const refusal = await consolidateGateFanin({ ...options, tmpRoot: spaced }).then(() => null, (error) => error);
+      assert.ok(refusal?.refusalPayload?.recovery.endsWith(` --tmp-root '${spaced}'`));
+    } finally {
+      await rm("/tmp/with space", { recursive: true, force: true });
+    }
+  });
+});
+
 test("consolidateGateFanin writes the ledger when every verifiedItems entry is an exact label, a checked one included", async () => {
   const files = {
     "acceptance-criteria.json": { angle: "acceptance-criteria", verdict: "clean", findings: [], headSha: VERIFIED_HEAD, verifiedItems: [" Checked label "] },
