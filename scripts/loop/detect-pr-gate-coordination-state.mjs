@@ -1500,7 +1500,7 @@ export function declineClosedActFps(context, logs, items) {
 }
 
 /**
- * The current head's open act list for the active gate. Pre-approval excludes low/nit-only and body-only fixer work.
+ * The current head's open act list for the active gate. Pre-approval excludes nit-only and body-only fixer work; a low act list reaches the fixer.
  * Draft rules (ADR 0288):
  * Null when the head has no live ledger with an open act item, past the ceiling (cap > 0 and round > cap + 2) unless `operatorCleared` (then `{ operatorCleared: true }`, which routes the fixer with `--operator-focus-file`), and when every open item is a nit outside draft round 1.
  * At every round up to the ceiling an all-PR-body list is `{ bodyOnly: true }`: its exit is the body-only converged post (GATE-EXEC-NO-DEAD-END, ADR 0332).
@@ -1537,7 +1537,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
     const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
     const blockers = isPastRoundCap(round, cap) ? routingBlockers(round) : [];
     const severities = open.flatMap((f) => Array.isArray(f.clusterSeverities) && f.clusterSeverities.length ? f.clusterSeverities : [f.severity]);
-    if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s) => ["low", "nit"].includes(normalizeSeverity(s))))) return null;
+    if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s) => normalizeSeverity(s) === "nit"))) return null;
     return { headSha: head, openActCount: open.length, blockers, ...(operatorCleared ? { operatorCleared: true } : {}) };
   }
   let ledgerHead = head;

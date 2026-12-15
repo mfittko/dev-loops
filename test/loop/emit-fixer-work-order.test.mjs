@@ -1157,13 +1157,13 @@ test("F1: missing or conflicting source and authority refuse before dispatch", a
     assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
     assert.equal((await emit({ gate: "pre_approval_gate", phase: "full" })).workOrder.source, "act-list");
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "low" })]));
-    // GATE-EXEC-LOW-ROUND-FLOOR: pre_approval_gate applies the past-cap rule in every round, so a low-only act list is refused (PR 2945 replay).
-    await assert.rejects(emit({ gate: "pre_approval_gate" }), (e) => e.refusal === "low_floor" && /at pre_approval_gate/.test(e.message));
+    // ADR 4083: a low-only act list the judge kept reaches the fixer at pre_approval_gate (PR 2945 replay, L166).
+    assert.equal((await emit({ gate: "pre_approval_gate", phase: "full" })).workOrder.source, "act-list");
     await rm(path.join(wt, ".devloops.json"));
     // A nit-only list is fixable in draft round 1 below the cap; refused on a gate with no round count.
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "nit" })]));
     assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
-    await assert.rejects(emit({ gate: "pre_approval_gate" }), (e) => e.refusal === "low_floor" && /at pre_approval_gate/.test(e.message));
+    await assert.rejects(emit({ gate: "pre_approval_gate" }), (e) => e.refusal === "low_floor" && /outside draft_gate round 1/.test(e.message));
     await writeFile(files.actList, JSON.stringify(ACT));
     await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ autonomy: { humanMergeOnly: "nope" } }));
     await assert.rejects(emit(), /dev-loops config is invalid|Schema validation failed/);
