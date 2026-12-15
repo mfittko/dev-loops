@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.2.0-pre.3
+
+### Added
+
+- `loop wait-until --timeout <seconds> -- <command>` waits in the foreground for a local condition; the Bash gate classifies its probe like any other command (#3258)
+
+### Changed
+
+- A docs-only head bump now carries the clean scope, coverage and threat-model angles of a draft gate. The SOLID angles carry in the pre-approval gate (#2332)
+- Fan-out, gate coordinator and review docs now say the reviewer's angle prompts are keyed sections of the pinned review template (#2482)
+- The gate coordinator pulls only the steps of its own gate and drops repeated Dispatch and Result text (#3903)
+- A release PR that changes only `version` and the first-party pins in `package.json` files can run the light inline gate (#3943)
+- The hook commit question shows its proposal in the Yes description, and `loop hook-commit-proposal --commit <digest>` commits without the ask dialog (#4002)
+- The coordinator template names the worker --instruction-file flag and when to pass { correction?, commands? } (#4045)
+- Promoting an issue into Next Up assigns it to you, and refuses an issue assigned to another human (#4048)
+- `retire-gate-round.mjs --round-id` refuses a stale retirement with `round_mismatch` and treats a repeat as a no-op; a crashed gate round resumes through `--pending` and fan-in (#3884)
+
+### Fixed
+
+- A quoted heredoc that only describes a polling loop no longer triggers the wait-tool denial; a loop fed to a shell as a heredoc body or written directly stays denied (#3258)
+- `loop wait-until` kills the probe's process group when the probe exits, so a descendant the probe leaves running does not outlive the call (#3258)
+- The recorder hook allows read-only `grep`, `rg`, `sed`, `find` and `git log` on the recorder unless the text holds a nested-run atom such as `--exec`, quoted or not (accepted over-deny) (#3355)
+- A `package.json` whose `version` is deleted or changed to a non-semver value now counts as a risk-path touch instead of a version-only change (#3943)
+- `rerun-failed-ci.mjs` reruns the one failed run at a head when the other not-green runs are `cancelled`, instead of refusing `ambiguous_run` (#3992)
+- A typed matrix row whose `Type` cell is bold or in backticks renders, and the state-recovery spec lint counts the `DoD` items of a typed matrix (#4040)
+- The judge role template stops the actor after a failed policy-hook correction and hands back the original denial and the correction result verbatim (#4053)
+- A check that GitHub reports in progress after it succeeded now names a bounded rerun of its workflow run instead of stalling CI waits (#4090)
+- A pre-approval gate round refuses a `verifiedItems` entry that is not an AC/DoD checklist label at fan-in and at the inline findings write, so a bad entry no longer costs a whole round (#4091)
+
 ## 1.2.0-pre.2
 
 ### Added
