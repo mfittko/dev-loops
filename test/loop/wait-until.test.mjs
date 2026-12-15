@@ -1,7 +1,9 @@
 // loop wait-until: a bounded foreground wait on a local condition (the probe argv runs without a shell).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
@@ -90,18 +92,46 @@ test("a probe that cannot start is an error with a recovery, not a timeout", asy
   );
 });
 
-test("a --timeout above 170 s returns pending with a reissue that carries the remaining timeout and the probe", async () => {
+// Runs main with an injected wait, returning the printed JSON and the exit code; process.exitCode is reset.
+async function runMain(argv, result) {
   const chunks = [];
   const write = process.stdout.write;
   process.stdout.write = (chunk) => { chunks.push(String(chunk)); return true; };
   try {
-    await main(["--timeout", "200", "--", "dev-loops-run", "--repo-root", "a b"], { wait: async ({ timeoutMs }) => ({ ok: true, outcome: "timeout", attempts: 2, lastExitCode: 1, elapsedMs: timeoutMs }) });
+    await main(argv, { wait: async ({ timeoutMs }) => ({ ok: true, attempts: 2, elapsedMs: timeoutMs, ...result }) });
   } finally {
     process.stdout.write = write;
   }
   const code = process.exitCode;
   process.exitCode = 0;
-  const json = JSON.parse(chunks.join(""));
+  return { code, json: JSON.parse(chunks.join("")) };
+}
+
+test("main exits 0 with outcome met and exits 2 with outcome timeout", async () => {
+  const probe = ["dev-loops-run", "--repo-root", "/repo", "scripts/loop/path-exists.mjs", "--path", "x"];
+  const met = await runMain(["--timeout", "60", "--", ...probe], { outcome: "met" });
+  assert.deepEqual({ code: met.code, outcome: met.json.outcome }, { code: 0, outcome: "met" });
+  const timeout = await runMain(["--timeout", "60", "--", ...probe], { outcome: "timeout", lastExitCode: 1 });
+  assert.deepEqual({ code: timeout.code, outcome: timeout.json.outcome }, { code: 2, outcome: "timeout" });
+});
+
+test("loop wait-until with the path-exists probe is met for an existing file and times out for a missing one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wait-until-"));
+  const probeFor = (name) => ["dev-loops-run", "--repo-root", fileURLToPath(new URL("../..", import.meta.url)), "scripts/loop/path-exists.mjs", "--path", join(dir, name)];
+  try {
+    writeFileSync(join(dir, "here"), "");
+    const spawn = (_cmd, args, options) => spawnSync(NODE, [fileURLToPath(new URL("../../scripts/loop/path-exists.mjs", import.meta.url)), ...args.slice(args.indexOf("--path"))], options);
+    const met = await waitUntil({ probe: probeFor("here"), timeoutMs: 0, spawn });
+    assert.equal(met.outcome, "met");
+    const late = await waitUntil({ probe: probeFor("never"), timeoutMs: 0, spawn });
+    assert.deepEqual({ outcome: late.outcome, lastExitCode: late.lastExitCode }, { outcome: "timeout", lastExitCode: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a --timeout above 170 s returns pending with a reissue that carries the remaining timeout and the probe", async () => {
+  const { code, json } = await runMain(["--timeout", "200", "--", "dev-loops-run", "--repo-root", "a b"], { outcome: "timeout", lastExitCode: 1 });
   assert.equal(code, 2);
   assert.equal(json.outcome, "pending");
   assert.equal(json.remainingTimeoutSeconds, 30);
@@ -133,8 +163,8 @@ test("the equals form of --timeout parses and --help prints the usage", () => {
   const cli = spawnSync(NODE, [SCRIPT, "--help"], { encoding: "utf8", timeout: 30_000 });
   assert.equal(cli.status, 0);
   assert.match(cli.stdout, /^Usage: wait-until\.mjs --timeout <seconds> -- <command>/u);
-  assert.match(cli.stdout, /kills only the probe process, so the probe must be a single short check that forks no long-lived child/u);
-  assert.match(readFileSync(fileURLToPath(new URL("../../skills/docs/wait-watch-procedure.md", import.meta.url)), "utf8"), /kills only the probe process, so the\s+probe must be a single short check that forks no long-lived child/u);
+  assert.match(cli.stdout, /kills only the dev-loops-run launcher, so the probe script itself must be a single short check that exits on its own/u);
+  assert.match(readFileSync(fileURLToPath(new URL("../../skills/docs/wait-watch-procedure.md", import.meta.url)), "utf8"), /kills only the dev-loops-run launcher, so the\s+probe script itself must be a single short check that exits on its own/u);
 });
 
 test("the final check with 1 ms left still gets the one-second minimum probe time", async () => {

@@ -19,7 +19,7 @@ const USAGE_LINE = "wait-until.mjs --timeout <seconds> -- <command> [args...]";
 const USAGE = `Usage: ${USAGE_LINE}
 Wait in the foreground until <command> exits 0, or the timeout ends. <command> must be a \`dev-loops-run --repo-root <checkout> <script>\` call; any other program is refused before it runs. It runs without a shell, every ${RECHECK_INTERVAL_MS / 1000} seconds.
 One call waits at most ${WAIT_CAP_MS / 1000} seconds: a longer --timeout returns pending (exit 2) with a \`reissue\` command that carries the remaining --timeout; run it.
-The deadline kills only the probe process, so the probe must be a single short check that forks no long-lived child.
+The deadline kills only the dev-loops-run launcher, so the probe script itself must be a single short check that exits on its own.
 For a local condition only. PR, CI and Copilot waits keep their capped probes.
 Outcomes (JSON on stdout): met (exit 0, with attempts), timeout (exit 2, with attempts and lastExitCode), pending (exit 2). Invalid input: ok false, exit 1.
   --timeout <seconds>  0 for one immediate check`;
