@@ -1,6 +1,6 @@
 /**
  * The stale-surface sweep of the full pre-PR review (PRE-PR-STALE-SURFACE-SWEEP): the deterministic scan over `base...HEAD`, plus the PR body versus linked issue comparison. The scan
- * writes nothing. The hits are advisory input to the reviewer; the record writer never refuses on them (ADR 3906).
+ * writes nothing. The hits are advisory input to the reviewer; the record writer never refuses on them (ADR 4077).
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";

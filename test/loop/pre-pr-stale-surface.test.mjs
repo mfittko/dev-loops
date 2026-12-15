@@ -60,7 +60,7 @@ test("--scan lists the renamed identifier and the removed sentence still referen
   assert.equal((await validatePrePrReview({ cwd: dir })).ok, false);
 }));
 
-test("record accepts a branch whose hits stay unaddressed (advisory only, ADR 3906)", withRepo(async (dir) => {
+test("record accepts a branch whose hits stay unaddressed (advisory only, ADR 4077)", withRepo(async (dir) => {
   assert.equal((await run(dir, ["--scan", "--base", "main"])).out.staleSurfaceHits.length > 0, true);
   const written = await run(dir, record);
   assert.equal(written.code, 0);
