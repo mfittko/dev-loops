@@ -185,7 +185,9 @@ export async function runCli(
   const restage = `rerun the drive, diagnose and report stages (\`loop ui-review-report\` with its --diagnose-result and --html-output) at the current head, then rerun ui-review-submit with the new reviewId and head`;
   const freshReport = `Open ${reviewUrl} and discard the stale pending review (GitHub allows one pending review per user per PR), ${restage}.`;
   if (liveHead !== options.head) {
-    throw refuse("head_mismatch", `Live PR head (${liveHead ?? "unknown"}) differs from --head (${options.head}).`, freshReport, { liveHead: liveHead ?? null });
+    const atLiveHead = liveHead && review.commit_id === liveHead;
+    const recovery = atLiveHead ? `The pending review ${reviewUrl} is already at the live head, so keep it and rerun ui-review-submit with --head ${liveHead}.` : freshReport;
+    throw refuse("head_mismatch", `Live PR head (${liveHead ?? "unknown"}) differs from --head (${options.head}).`, recovery, { liveHead: liveHead ?? null });
   }
   if (review.commit_id !== options.head) {
     throw refuse("review_head_mismatch", `Review commit_id (${review.commit_id ?? "unknown"}) differs from --head (${options.head}).`, freshReport, { reviewCommitId: review.commit_id ?? null });

@@ -152,7 +152,16 @@ test("ui-review-submit refuses a live PR head that differs from --head", async (
   assert.equal(stub.posts().length, 0);
 });
 
-test("ui-review-submit refuses a review commit_id that differs from --head", async () => {
+test("ui-review-submit tells the operator to fix --head when the review is already at the live head", async () => {
+  const stub = makeStub();
+  const error = await refusal(baseArgs({ "--head": "c".repeat(40) }), stub);
+  assert.equal(error.reason, "head_mismatch");
+  assert.ok(error.recovery.includes(`--head ${HEAD}`));
+  assert.ok(!/discard/u.test(error.recovery));
+  assert.equal(stub.posts().length, 0);
+});
+
+test("ui-review-submit refuses a review commit_id that differs from --head",async () => {
   const stub = makeStub({ review: pending({ commit_id: "b".repeat(40) }) });
   const error = await refusal(baseArgs(), stub);
   assert.equal(error.reason, "review_head_mismatch");
