@@ -100,6 +100,21 @@ test("the deadline kills the probe's whole process group, so a grandchild does n
   }
 });
 
+test("a probe's exit kills the group, so a grandchild left running does not outlive the probe", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wait-until-exit-"));
+  const marker = join(dir, "grandchild-ran");
+  const grandchild = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`;
+  const script = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(`setTimeout(() => { ${grandchild} }, 1500)`)}], { stdio: "ignore" }).unref()`;
+  try {
+    const result = await waitUntil({ probe: [NODE, "-e", script], timeoutMs: 5000 });
+    assert.equal(result.outcome, "met");
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    assert.equal(existsSync(marker), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a probe that cannot start is an error with a recovery, not a timeout", async () => {
   await assert.rejects(
     waitUntil({ probe: ["definitely-not-a-command-3258"], timeoutMs: 0 }),
@@ -178,8 +193,8 @@ test("the equals form of --timeout parses and --help prints the usage", () => {
   const cli = spawnSync(NODE, [SCRIPT, "--help"], { encoding: "utf8", timeout: 30_000 });
   assert.equal(cli.status, 0);
   assert.match(cli.stdout, /^Usage: wait-until\.mjs --timeout <seconds> -- <command>/u);
-  assert.match(cli.stdout, /process group, and the deadline kills the whole group, so no probe process outlives the call/u);
-  assert.match(readFileSync(fileURLToPath(new URL("../../skills/docs/wait-watch-procedure.md", import.meta.url)), "utf8"), /process group, and the deadline\s+kills the whole group, so no probe process outlives the call/u);
+  assert.match(cli.stdout, /process group; the deadline or the probe's exit kills that group/u);
+  assert.match(readFileSync(fileURLToPath(new URL("../../skills/docs/wait-watch-procedure.md", import.meta.url)), "utf8"), /process group; the deadline\s+or the probe's exit kills that group/u);
 });
 
 test("the final check with 1 ms left still gets the one-second minimum probe time", async () => {

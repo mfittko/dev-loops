@@ -19,7 +19,7 @@ const USAGE_LINE = "wait-until.mjs --timeout <seconds> -- <command> [args...]";
 const USAGE = `Usage: ${USAGE_LINE}
 Wait in the foreground until <command> exits 0, or the timeout ends. <command> must be a \`dev-loops-run --repo-root <checkout> <script>\` call; any other program is refused before it runs. It runs without a shell, every ${RECHECK_INTERVAL_MS / 1000} seconds.
 One call waits at most ${WAIT_CAP_MS / 1000} seconds: a longer --timeout returns pending (exit 2) with a \`reissue\` command that carries the remaining --timeout; run it.
-Each probe runs in its own process group, and the deadline kills the whole group, so no probe process outlives the call.
+Each probe runs in its own process group; the deadline or the probe's exit kills that group.
 For a local condition only. PR, CI and Copilot waits keep their capped probes.
 Outcomes (JSON on stdout): met (exit 0, with attempts), timeout (exit 2, with attempts and lastExitCode), pending (exit 2). Invalid input: ok false, exit 1.
   --timeout <seconds>  0 for one immediate check`;
@@ -57,7 +57,7 @@ export function parseWaitUntilArgs(argv) {
 }
 
 /**
- * Runs one probe in its own process group and kills the whole group (launcher and its script) at `options.timeout`.
+ * Runs one probe in its own process group and kills the whole group (launcher and its script) at `options.timeout` or when the probe closes.
  * Resolves `{ status, error? }` like spawnSync: `status` is null after the kill.
  */
 export function runProbe(command, args, options) {
@@ -72,6 +72,8 @@ export function runProbe(command, args, options) {
     child.on("error", (error) => { clearTimeout(timer); resolve({ status: null, error }); });
     child.on("close", (status) => {
       clearTimeout(timer);
+      // A descendant may outlive the probe; kill the group (a gone group raises nothing).
+      try { process.kill(-child.pid, options.killSignal); } catch { /* the group already exited */ }
       resolve(timedOut ? { status: null, error: Object.assign(new Error("probe timed out"), { code: "ETIMEDOUT" }) } : { status });
     });
   });
