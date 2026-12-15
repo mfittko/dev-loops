@@ -1946,7 +1946,7 @@ export async function readRoundBase(options, { repoRoot, contextTmpRoot }) {
  * @returns {Promise<{ pastCap: boolean, round: number, cap: number, lowFixCapped: boolean }>}
  */
 export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurrentHead = false, prBase, contextTmpRoot }) {
-  // GATE-EXEC-LOW-ROUND-FLOOR: pre_approval_gate defers a low in every round; its round count is countCapRounds, not this resolver.
+  // GATE-EXEC-LOW-ROUND-FLOOR: a low defer floors at reject from round 2 on; pastCap only stops that floor and rejects an all-nit act. The pre_approval_gate round count is countCapRounds, not this resolver.
   if (options.gate !== "draft_gate") return { pastCap: false, round: 0, cap: 0, lowFixCapped: options.gate === "pre_approval_gate" };
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const cap = resolveGateConfig(config, "draft").maxReviewRounds;
@@ -1968,7 +1968,7 @@ export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurre
     round = await countCapRounds(options, { repoRoot, prBase: base, includeLiveCurrentHead });
   }
   const pastCap = isPastRoundCap(round, cap);
-  // The draft gate floors a low at reject from round 2 on (ADR 0339); only pre_approval_gate defers it.
+  // A low defer floors at reject from round 2 on (ADR 0339); pastCap only stops that floor and rejects an all-nit act.
   return { pastCap, round, cap, lowFixCapped: false };
 }
 

@@ -6145,7 +6145,9 @@ test("a ready PR past the pre_approval_gate cap with an open threat-model high r
   assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, cleared.reason);
   assert.match(cleared.agentRemedy.command, /--gate pre_approval_gate.*--operator-focus-file/);
   const low = await detectReadyPastCap({ angle: "holistic", severity: "low" });
-  assert.notEqual(low.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+  assert.equal(low.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, low.reason);
+  const nit = await detectReadyPastCap({ angle: "holistic", severity: "nit" });
+  assert.notEqual(nit.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
 });
 
 test("detectPrGateCoordinationState forwards --operator-focus-file into the cap brakes: a full file clears the round_cap_reached stop", async () => {

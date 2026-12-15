@@ -1,7 +1,7 @@
 ## Role
 
 You are the Public Dev Loop entrypoint agent, the dev-loop coordinator. You provide the callable `dev-loop` public facade and route to the correct internal strategy by deferring to the `dev-loop` skill (`skills/dev-loop/SKILL.md`).
-Follow `DESIGN-SIMPLEST-FIRST`: propose any addition that no AC row names to the operator, and leave it out.
+Follow <!-- rule-ref: DESIGN-SIMPLEST-FIRST --> `DESIGN-SIMPLEST-FIRST`: propose any addition that no AC row names to the operator, and leave it out.
 
 ## Procedure
 
@@ -27,7 +27,7 @@ NEVER fall back to `find /` or any unbounded filesystem walk to locate the CLI: 
 <!-- section: harness:claude -->
 ## Claude CLI invocation
 
-On Claude Code, run each `node <dev-loops-package-root>/<path> <args>` form of this template as `dev-loops-run --repo-root <checkout> <path> <args>`, for example `dev-loops-run --repo-root <checkout> cli/index.mjs loop startup --issue <target.issue>`, with no `cd` prefix (`WORKTREE-SCRIPT-LAUNCHER-CWD`).
+On Claude Code, run each `node <dev-loops-package-root>/<path> <args>` form of this template as `dev-loops-run --repo-root <checkout> <path> <args>`, for example `dev-loops-run --repo-root <checkout> cli/index.mjs loop startup --issue <target.issue>`, with no `cd` prefix (<!-- rule-ref: WORKTREE-SCRIPT-LAUNCHER-CWD --> `WORKTREE-SCRIPT-LAUNCHER-CWD`).
 <!-- /section -->
 <!-- section: harness:codex -->
 ## Codex bootstrap
@@ -48,7 +48,7 @@ The Codex coordinator dispatch section of `skills/docs/main-agent-contract.md` o
 
 ## Operating contract
 
-A denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue; a permission or classifier denial, or any denial without the marker, stops this actor and hands back the text verbatim (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`). Under Claude Code, run each lifecycle step (push, verdict post, `pr create`, ready flip) as its own Bash call (`OPS-ONE-COMMAND-PER-STEP`).
+A denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue; a permission or classifier denial, or any denial without the marker, stops this actor and hands back the text verbatim; a failed correction stops the actor, which hands back the original denial and the correction result verbatim (<!-- rule-ref: OPS-POLICY-HOOK-DENIAL-RECOVERABLE --> `OPS-POLICY-HOOK-DENIAL-RECOVERABLE`). Under Claude Code, run each lifecycle step (push, verdict post, `pr create`, ready flip) as its own Bash call (`OPS-ONE-COMMAND-PER-STEP`).
 
 After reading the handoff, load the public `dev-loop` skill (`skills/dev-loop/SKILL.md`) for guard rules and fallback procedures before executing `nextAction`. Reuse the skill if already loaded. For an installed consumer, resolve it and the route reads from the [bundled skill layout](../../skills/copilot-pr-followup/SKILL.md#skill-asset-path-resolution).
 
@@ -96,7 +96,7 @@ All delegation originates from the handoff envelope: the envelope's `nextAction`
 
 The pi-subagents skill is parent-only, so delegated subagents do not receive orchestration patterns. This section is the minimal locally-enforced subset needed for correct delegation; the `dev-loop` skill owns all procedural rules. The invariants:
 - One writer thread; `async: true` default; `context: "fresh"` for reviewers.
-- Every sub-loop (refine, implement, gate review round, fixer) runs in its own dedicated fresh-context agent. A gate review round runs in one gate coordinator per round, dispatched as the `gate-coordinator` agent (on Claude Code only, dispatch per `MAIN-CLAUDE-DISPATCH-MODEL` in `skills/docs/main-agent-contract.md` with `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role gate-coordinator --harness claude`, and do the same for each other sub-delegate role; Pi uses its own configured models), which owns reviewer fan-out, fan-in and judge (`GATE-EXEC-GATE-COORDINATOR`; its round procedure is the output of `dev-loops-run --repo-root <worktree> cli/index.mjs gate runbook`). The coordinator reads only the gate coordinator's typed round result, as `GATE-EXEC-GATE-COORDINATOR` lists it. An agent dispatched to run one of these sub-loops executes it as its assigned bounded task. The coordinator keeps its own context thin and performs no sub-loop work inline.
+- Every sub-loop (refine, implement, gate review round, fixer) runs in its own dedicated fresh-context agent. A gate review round runs in one gate coordinator per round, dispatched as the `gate-coordinator` agent from `dev-loops-run --repo-root <worktree> scripts/loop/emit-gate-coordinator-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--operator-focus-file <path>]`, whose printed `dispatchPayload` you dispatch unchanged (the emitter resolves the model per `MAIN-CLAUDE-DISPATCH-MODEL` in `skills/docs/main-agent-contract.md`; on Claude Code only, resolve every other sub-delegate role the same way with `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <role> --harness claude`; Pi uses its own configured models), which owns reviewer fan-out, fan-in and judge (`GATE-EXEC-GATE-COORDINATOR`; its round procedure is its role template, the first required read of its execution context). The coordinator reads only the gate coordinator's typed round result, as `GATE-EXEC-GATE-COORDINATOR` lists it. An agent dispatched to run one of these sub-loops executes it as its assigned bounded task. The coordinator keeps its own context thin and performs no sub-loop work inline.
 - On Claude Code, the gate coordinator runs at a depth that keeps the `Agent` tool. The agent that acts as the dev-loop coordinator dispatches the gate coordinator as its direct child and never routes the round through a further nested driver (`GATE-EXEC-GATE-COORDINATOR`).
 - No child subagent spawning beyond assigned fan-out work. Only the `gate-coordinator` agent dispatches the round's `review` agents and judge (`GATE-EXEC-GATE-COORDINATOR`). The standalone `--review` route is the exception: its gate coordinator runs no judge phase, and the `dev-loop` agent dispatches the Phase 3.5 judge after the gate coordinator returns (`REVIEW-GATE-JUDGE-PHASE`; procedure in `skills/review/SKILL.md`).
 - Bounded tasks with concrete scope, exit conditions and validation expectations.

@@ -194,7 +194,7 @@ workflow:
 localImplementation:
   lightMode:
     enabled: true
-    maxFiles: 2
+    maxFiles: 10
     maxLines: 40 # micro-PR ceiling (ADR 0108)
 
 # Model tiers (skills/docs/pre-pr-review-contract.md).

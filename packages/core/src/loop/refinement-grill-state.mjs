@@ -289,7 +289,7 @@ export function detectGrillProvenance(comments) {
 }
 
 // The latest results comment has the greatest parseable createdAt (a later position breaks ties); undated ones never count.
-function latestResultsBody(comments) {
+export function latestResultsBody(comments) {
   let latest = null;
   let latestTime = null;
   for (const comment of Array.isArray(comments) ? comments : []) {

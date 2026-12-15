@@ -143,6 +143,18 @@ server-log-exception) maps to `REQUEST_CHANGES` only when submit is authorized;
 otherwise the review stays pending with the severity recorded. Submitting via the
 events endpoint is a separate authorized action outside this stage.
 
+`node <dev-loops-package-root>/cli/index.mjs loop ui-review-submit --pr <n> --head <sha> --review-id <id> --author <login> --summary-file <p> [--repo <slug>] [--confirmed-preview <sha256>] [--out <p>]`
+is the sanctioned path to submit the pending review as a Comment, with an adjudicated
+summary above the original report. The coordinator runs it without `--confirmed-preview`.
+That call writes nothing and prints `previewBody` and `previewSha256`. The coordinator
+hands back both and its own command line word for word. Only the main session asks the
+operator through the question tool. After the operator approves the Comment event, the
+main session reruns that command line with `--confirmed-preview <previewSha256>`
+appended (the hand-back split of ADR 3878). The command refuses a changed head, a review
+of another author, a review that is not pending and a body that carries an
+operator-owned line. It re-reads the review after the submit and exits 1 with
+`verification_failed` on a mismatch. It sends only the `COMMENT` event.
+
 The stage always produces a CSP-safe, fully inlined HTML artifact. The hosting path per harness and its fail-closed case are in [Artifact hosting (Stage 4)](../docs/ui-review-recipe-contract.md#artifact-hosting-stage-4). The review body links a hosted artifact when one exists and otherwise states the artifact is unhosted with the reason, so the review never blocks on hosting.
 
 ## Teardown + side-effect ledger

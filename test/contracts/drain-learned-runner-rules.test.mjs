@@ -237,7 +237,8 @@ test("DEV-LOOP-PROBE-TIMEOUT-CEILING pins the explicit timeout and the 170 s cap
 test("DEV-LOOP-RUNNER-STOP-CONDITIONS names all three conditions and the quote-and-do-not-retry rule", async () => {
   const rule = sectionFrom(await readRepo(DEV_LOOP_SKILL), "<!-- rule: DEV-LOOP-RUNNER-STOP-CONDITIONS -->", "\n## ");
   assert.match(rule, /MUST stop and report, and never self-waives/);
-  assert.match(rule, /- a size-budget `escalate` or `block` outcome;/);
+  assert.match(rule, /- a size-budget `block` outcome;/);
+  assert.doesNotMatch(rule, /- a size-budget `escalate`/);
   assert.match(rule, /- an ADR tripwire trip \(`check-adr-tripwire\.mjs`\)(, except [^;]*)?;/);
   assert.match(rule, /- a harness permission or classifier denial, or an interruption\./);
   assert.match(rule, /quotes the denial text verbatim/);
@@ -266,7 +267,7 @@ test("every agent definition that grants Bash points to WORKTREE-NONINTERACTIVE-
     let content = await readRepo(`agents/${name}`);
     // A pull-line agent holds no procedure: its role template carries the pointer (ADR 2482).
     const worker = name.replace(".agent.md", "");
-    const role = WORKER_CONTEXT_ROLES.includes(worker) ? worker : content.match(/pull-work-order\.mjs --role (\w+) <executionIdentity>/)?.[1];
+    const role = WORKER_CONTEXT_ROLES.includes(worker) ? worker : content.match(/pull-work-order\.mjs --role ([\w-]+) <executionIdentity>/)?.[1];
     if (role) content = await readRepo(`agents/templates/${role}.md`);
     const namesCommands = ["command cp -f", "command mv -f", "command rm -f"].every((cmd) => content.includes(cmd));
     assert.ok(namesCommands || content.includes("`WORKTREE-NONINTERACTIVE-FILE-OPS`"), `expected ${name} to carry the file-ops pointer`);

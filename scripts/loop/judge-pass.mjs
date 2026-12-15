@@ -421,7 +421,7 @@ export function questionsForHandback(enriched) {
  * @param {Array<object>} findings — the flat consolidated findings array (already unwrapped)
  * @param {object} judgeVerdict — the judge agent's verdict artifact (JSON object)
  * @param {string} headSha — the round's current head (the verdict must be current-head)
- * @param {{ pastCap?: boolean, round?: number }} [options] — `pastCap` receives the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate only (the draft gate floors a low at reject from round 2, ADR 0339)
+ * @param {{ pastCap?: boolean, round?: number }} [options] — `pastCap` receives the `lowFixCapped` state from `resolveDraftRoundCap`; it only stops the low-defer floor (reject from round 2, ADR 0339) and rejects an all-nit act
  * @returns {{ enriched: Array<object>, act: Array<object>, scopeDrift: object,
  *             counts: { act: number, defer: number, reject: number } (act excludes evidence-only remedies), headSha: string }}
  */
@@ -520,7 +520,7 @@ function validateFindingsArray(parsed, flagLabel) {
  * already the judge-pass's own fresh copy from `applyJudgeDispositions`). A
  * re-run does not append a fingerprint the target already lists.
  */
-async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider, operatorDeferred = [] }, deps) {
+async function applyDeferralComment(enriched, { repo, pr, trackerProvider, operatorDeferred = [] }, deps) {
   for (const f of enriched) {
     f.fingerprint = fingerprintFinding(f);
   }
@@ -537,15 +537,6 @@ async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider,
   })).filter((entry) => !seen.has(entry.fingerprint) && seen.add(entry.fingerprint));
   const { issueNumber, closingRelationship } = await commentDeferredFindings({ repo, pr, entries, trackerProvider }, deps);
   for (const f of deferred) f.followUpIssueNumber = issueNumber;
-  // GATE-EXEC-LOW-ROUND-FLOOR: a pre_approval_gate low_floor defer needs a target other than the PR itself; with none the whole cluster (nit members included) is a reject.
-  if (gate === "pre_approval_gate" && issueNumber === pr) {
-    for (const f of enriched) {
-      if (f.judgeDisposition !== "defer" || !f.judgeReason?.startsWith("low_floor ")) continue;
-      f.judgeDisposition = "reject";
-      delete f.followUpDraft;
-      delete f.followUpIssueNumber;
-    }
-  }
   return closingRelationship;
 }
 
@@ -628,7 +619,7 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
   }
   if (validated.specDigest !== specDigest) {
     throw new Error(
-      `spec-authority verdict.specDigest ${JSON.stringify(validated.specDigest)} does not match the current spec digest ${JSON.stringify(specDigest)} — re-judge against the current spec (fail closed). Recovery: re-run the round from gate runbook step 3 at this head; after a spec-decision stop, step 3 reports \`rejudge\` and only the judge re-runs when the prefix bytes are unchanged (a linked-issue spec edit changes the evidence hash in the prefix and retires the round)`,
+      `spec-authority verdict.specDigest ${JSON.stringify(validated.specDigest)} does not match the current spec digest ${JSON.stringify(specDigest)} — re-judge against the current spec (fail closed). Recovery: re-run the round from gate-coordinator role template step 3 at this head; after a spec-decision stop, step 3 reports \`rejudge\` and only the judge re-runs when the prefix bytes are unchanged (a linked-issue spec edit changes the evidence hash in the prefix and retires the round)`,
     );
   }
   if (validated.headSha !== headSha) {
@@ -992,7 +983,7 @@ export async function judgePassCli(
   } else {
     closingRelationship = await applyDeferralComment(
       result.enriched,
-      { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
+      { repo: options.repo, pr: Number(options.pr), trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
       { env, ghCommand, run, commentIssue },
     );
     result.counts = countByDisposition(result.enriched);

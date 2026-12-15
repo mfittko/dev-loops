@@ -55,7 +55,7 @@ Symmetrically, for a change targeting the Claude-Code-specific seam that MUST NO
 
 ## Comment trust predicate
 
-`GATE-REVIEW-COMMENT-TRUST` (ADR 0238, owner: [Gate review sub-loop contract](./gate-review-sub-loop-contract.md)) is enforced in shared scripts and the core module, so Pi and Claude Code take the same path. The cross-harness row is `test/contracts/comment-trust-rule-contract.test.mjs` plus the trust cases in `test/loop/emit-fixer-work-order.test.mjs`; neither depends on a harness identity.
+`GATE-REVIEW-COMMENT-TRUST` (ADR 0238, owner: [Gate fixer contract](./gate-fixer-contract.md#comment-trust)) is enforced in shared scripts and the core module, so Pi and Claude Code take the same path. The cross-harness row is `test/contracts/comment-trust-rule-contract.test.mjs` plus the trust cases in `test/loop/emit-fixer-work-order.test.mjs`; neither depends on a harness identity.
 
 ## Read-only role enforcement on Pi
 

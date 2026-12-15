@@ -295,7 +295,6 @@ export const SUBCOMMAND_ROUTES = {
     "resolve-role":       "scripts/loop/resolve-reviewer-role.mjs",
     "resolve-validation": "scripts/loop/resolve-validation.mjs",
     "wait-for-units":     "scripts/loop/wait-for-gate-units.mjs",
-    "runbook":            "scripts/loop/gate-runbook.mjs",
     "prior-heads":        "scripts/loop/gate-prior-heads.mjs",
     "check-operator-focus": "scripts/loop/check-operator-focus.mjs",
   },
@@ -326,6 +325,7 @@ export const SUBCOMMAND_ROUTES = {
     "ui-review-drive":      "scripts/loop/ui-review-drive.mjs",
     "ui-review-diagnose":   "scripts/loop/ui-review-diagnose.mjs",
     "ui-review-report":     "scripts/loop/ui-review-report.mjs",
+    "ui-review-submit":     "scripts/loop/ui-review-submit.mjs",
     "ui-review-teardown":   "scripts/loop/ui-review-teardown.mjs",
     "ui-review-converge":   "scripts/loop/ui-review-lenses.mjs",
     "visual-grill-capture": "scripts/loop/visual-grill-capture.mjs",
@@ -407,7 +407,7 @@ const EXTRA_SUBCOMMAND_HELP = {
 
 const TOP_LEVEL_HELP_CATEGORY_ORDER = ["gate", "loop", "pr", "decision", "issue", "queue", "project", "inspect", "refine"];
 
-const SUBCOMMAND_DESCRIPTIONS = {
+export const SUBCOMMAND_DESCRIPTIONS = {
   gate: {
     "upsert-verdict": "Post/update gate review comment",
     "detect-evidence": "Check merge preconditions",
@@ -425,7 +425,6 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "size-budget": "Compute PR size/tier budget outcome (pass/escalate/block; pure computation, no enforcement)",
     "resolve-role": "Resolve a review angle's role, Codex conductor/role native settings or a Claude role's Agent model",
     "resolve-validation": "Resolve gate validation at an exact head (ci-only CI evidence, declared full command, or the pinned-Bun verify script)",
-    "runbook": "Print the gate coordinator round runbook (a pinned projection of the gate contract; read it instead of the contract)",
     "prior-heads": "List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)",
     "wait-for-units": "Block until a gate round's dispatched reviewer or judge units are done, or (--artifact, requires --after <reference file>) a single child's hand-back file is final: it parses with its terminal field (outcome, or headSha on a fixer handoff) or stays unchanged for 10 seconds (read-only)",
     "check-operator-focus": "Check an operator focus file against the reader's bounds and shape before the coordinator is dispatched (read-only)",
@@ -457,6 +456,7 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "ui-review-drive": "Drive a headless browser through the PR's changed UI surfaces",
     "ui-review-diagnose": "Classify UI-review drive errors and anchor findings to the diff",
     "ui-review-report": "Post the UI-review findings as a pending PR review",
+    "ui-review-submit": "Submit the own pending UI review as a Comment review with an adjudicated summary (preview, then --confirmed-preview)",
     "ui-review-teardown": "Tear down the UI-review worktree/app and emit the side-effect ledger",
     "ui-review-converge": "Converge the vision template's flat findings into the deduped findings, outcome and coverage",
     "visual-grill-capture": "Drive a headless browser to a described screen and capture it for loop-grill",

@@ -1,6 +1,6 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
-import { buildGateRunbook } from "../../scripts/loop/gate-runbook.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
 
 const flat = (text) => text.replace(/\s+/gu, " ");
 
@@ -48,7 +48,7 @@ test("REVIEW-GATE-JUDGE-PHASE is owned by the comment contract and registered", 
 });
 
 test("the gate runbook routes a rejudge report from step 3 to step 4, skips steps 5 to 10 and continues at step 11 with the existing ledger", () => {
-  const { runbook } = buildGateRunbook();
+  const { text: runbook } = buildSourceTemplate("gate-coordinator");
   const step3 = flat(runbook).match(/3\. Context[\s\S]*?(?= 4\. Spec identity)/)?.[0] ?? "";
   assert.match(step3, /\.rejudge/);
   assert.match(step3, /When `\.rejudge` below is absent and the preflight says `dispatch: false`[^.]*stop with `budget_shortfall`/);
