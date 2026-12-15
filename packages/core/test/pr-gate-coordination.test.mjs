@@ -1582,7 +1582,8 @@ test("issue 4090: the draft and ready wait_for_ci results carry the wait remedy 
     draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }), draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
     preApprovalGate: gate({ visible: false }), preApprovalGateMarker: gate({ visible: false }),
   };
-  for (const input of [draft, ready]) {
+  const roundCap = { ...ready, lifecycleState: STATE.ROUND_CAP_CLEAN_FALLBACK };
+  for (const input of [draft, ready, roundCap]) {
     const result = evaluatePrGateCoordination(input);
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
     assert.match(result.agentRemedy.command, /wait-pr-checks\.mjs --repo o\/r --pr 266 --timeout 600$/);

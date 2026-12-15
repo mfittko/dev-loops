@@ -57,15 +57,16 @@ async function ghJson(args, { env = process.env, ghCommand = "gh", runChild = de
 const RUN_FIELDS = "databaseId,status,conclusion,attempt,headSha,workflowName,workflowDatabaseId";
 export const isGreen = (run) => run.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion);
 
+// --check-state-mismatch requires --run-id, so its recovery is a fresh wait read, not the run-id-less rerun command.
+const noRun = (what, options) => options.checkStateMismatch
+  ? refuse(`no_run: ${what}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options))
+  : refuse(`no_run: ${what}; drop --run-id to look the run up from the head`, rerunCommand(options));
+
 /**
  * The run to act on at the head ({ databaseId, status, conclusion, attempt }), or undefined when the head has none.
  * With runId: that run, which must belong to the head. Without: the newest run of each workflow; the one not-green run,
  * or the newest run when all are green. Two or more not-green runs refuse ambiguous_run.
  */
-// --check-state-mismatch requires --run-id, so its recovery is a fresh wait read, not the run-id-less rerun command.
-const noRun = (what, options) => options.checkStateMismatch
-  ? refuse(`no_run: ${what}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options))
-  : refuse(`no_run: ${what}; drop --run-id to look the run up from the head`, rerunCommand(options));
 
 export async function findHeadCiRun(options, runtime = {}) {
   const { repo, headSha, runId } = options;
@@ -181,7 +182,7 @@ export function parseRerunFailedCiCliArgs(argv) {
   return options;
 }
 
-// A green run whose check run GitHub still reports in_progress (issue 4090): re-read the head's check runs, then re-run the whole run.
+// A green run whose check run GitHub still reports in_progress: re-read the head's check runs, then re-run the whole run.
 async function rerunCheckStateMismatch(options, run, runtime) {
   const { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = runtime;
   if (!isGreen(run)) throw refuse(`run_not_green: CI run ${run.databaseId} concluded ${run.conclusion}, so no check is stuck; run wait-pr-checks.mjs for a fresh read and take the fixer route for a red head`, waitRecovery(options));

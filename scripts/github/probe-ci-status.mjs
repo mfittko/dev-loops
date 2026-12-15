@@ -520,7 +520,7 @@ export async function watchCiStatus(
   }
   // Budget exhausted while still pending: report the last poll. A zero-timeout
   // single check reports the live "pending" state; a real watch budget reports "timeout".
-  // A mismatch owned by an Actions run names one bounded recovery; the check itself stays pending (issue 3562).
+  // A mismatch owned by an Actions run names one bounded recovery; the check itself stays pending ("PR wait check-state mismatch diagnostic" in skills/docs/copilot-ci-status-contract.md).
   const mismatchRunId = lastPoll.checkStateMismatches?.find((entry) => entry.runId)?.runId;
   return settledResult({ ...lastPoll, attempts: attemptBudget }, {
     settled: false,

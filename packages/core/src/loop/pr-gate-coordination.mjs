@@ -152,7 +152,7 @@ function ciAgentRemedy(input, ciStatus) {
   }));
 }
 
-// Issue 4090: a wait_for_ci result keeps the remedy command, never the operator-decision fallback of a missing repo or PR.
+// A wait_for_ci result keeps the remedy command, never the operator-decision fallback of a missing repo or PR.
 const waitRemedy = (remedy) => (remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
 
 // Issue 3105: strip the merge-blocking markers (see pr-title-markers.mjs) and name the title edit.
@@ -1716,7 +1716,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         loopDisposition: DISPOSITION.PENDING,
         gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
         nextAction: PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
-        ...waitRemedy(remedy),
+        ...waitRemedy(ciAgentRemedy(input, ciStatus)),
         reason: waitReason,
       });
     }

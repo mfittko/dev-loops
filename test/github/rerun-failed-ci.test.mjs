@@ -250,7 +250,7 @@ test("--run-id must be a positive integer", () => {
   for (const bad of ["0", "-1", "abc", "1.5"]) assert.throws(() => parseRerunFailedCiCliArgs([...base, "--run-id", bad]), /--run-id must be a positive integer/, bad);
 });
 
-// --check-state-mismatch (issue 4090): a green run whose check run GitHub still reports in_progress.
+// --check-state-mismatch: a green run whose check run GitHub still reports in_progress.
 const mismatchRun = (over = {}) => ({ assertArgs: ["view", "99"], matchByClaims: true, stdout: JSON.stringify(wf(99, 1, "ci", { conclusion: "success", ...over })) });
 const mismatchRead = (runId = 99) => [
   { assertArgContains: ["check-runs"], matchByClaims: true, stdout: JSON.stringify({ check_runs: [{ name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: `https://github.com/owner/repo/actions/runs/${runId}/job/456` }] }) },
