@@ -59,7 +59,7 @@ const LAUNCHER = 'dev-loops-run --repo-root "$W" ';
 const LAUNCHER_RE = /^dev-loops-run --repo-root (?:"[^"]*"|'(?:[^']|'\\'')*') /;
 
 // Every backticked command in the runbook (launcher form and prefixless `gate <sub>` form), in text order.
-// The runbook proper ends at `## Dispatch`; the later sections hold the dispatch, result and boundary rules, whose model-resolution command is no round step.
+// The runbook proper ends at `## Dispatch`; the later sections hold the dispatch boundary, result, boundary and typed-result rules, which hold no round step.
 function runbookCommands(text = runbook.split("\n## Dispatch")[0]) {
   const commands = [];
   for (const [, span] of text.matchAll(/`([^`\n]+)`/g)) {
@@ -376,7 +376,7 @@ test("AC6: Pi, Claude Code and Codex read the same round brief through the agent
     assert.doesNotMatch(text, /gate runbook|follow its `recovery` field/);
   }
   assert.match(source, /^tools: .*\bsubagent\b/m, "Pi dispatches through the subagent tool");
-  assert.equal(runbook.split("\n").filter((line) => line.includes("--harness claude")).length, 1, "one Claude-scoped model rule");
+  assert.equal(runbook.split("\n").filter((line) => line.includes("Models (MAIN-CLAUDE-DISPATCH-MODEL)")).length, 1, "one model rule");
   // The Pi step on the same runbook keeps the blocking join, and the harness-neutral dispatch rules stay named.
   assert.match(runbook, /On Pi send the wave as ONE `subagent` call/);
   assert.match(runbook, /GATE-EXEC-HARNESS-JOIN/);

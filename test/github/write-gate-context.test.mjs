@@ -1753,7 +1753,8 @@ test("CLI without --base and without --angles: static fallback pool + CLI/API pa
 test("writeDraftDevLoops honors an excludeAngles override (emitted excludeAngles matches draft, not hard-coded [])", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-exclude-angles-"));
   try {
-    await writeDraftDevLoops(repoRoot, { excludeAngles: ["coverage"] });
+    // The fixture adds docs to the shipped 24-angle pool, so excluding dry keeps the one-wave fit, while excluding coverage would refuse with GATE-EXEC-FANOUT-CAPACITY.
+    await writeDraftDevLoops(repoRoot, { excludeAngles: ["dry"] });
     await main([
       "--repo", "owner/repo", "--pr", "63", "--gate", "draft_gate",
       "--head-sha", "abc1234567890",
@@ -1764,8 +1765,8 @@ test("writeDraftDevLoops honors an excludeAngles override (emitted excludeAngles
     }, { repoRoot });
 
     // diff=null -> static fallback pool. If excludeAngles were still ignored in
-    // the emitted .devloops YAML, "coverage" would leak into resolvedAngles.
-    assert.ok(!cliArtifact.resolvedAngles.includes("coverage"), "excludeAngles override must be honored by the loaded config");
+    // the emitted .devloops YAML, "dry" would leak into resolvedAngles.
+    assert.ok(!cliArtifact.resolvedAngles.includes("dry"), "excludeAngles override must be honored by the loaded config");
     for (const a of ["gate-evidence", "scope", "correctness", "docs", "link-check", "config-drift"]) {
       assert.ok(cliArtifact.resolvedAngles.includes(a), `${a} present in the static fallback pool`);
     }
@@ -6921,7 +6922,7 @@ test("main threads { repoRoot } into its own readCompletedAnglesForHead call (mu
       result.artifact.fanout.pendingGroups.some((g) => g.angles.includes("docs")),
       false,
     );
-    assert.deepEqual(result.artifact.fanout.pendingGroups.flatMap((g) => g.angles), ["scope", "gate-evidence"]);
+    assert.deepEqual(result.artifact.fanout.pendingGroups.flatMap((g) => g.angles), ["gate-evidence", "scope"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

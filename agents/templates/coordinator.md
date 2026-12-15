@@ -126,6 +126,6 @@ The Pi runtime `contact_supervisor` tool has a broken response path: supervisor 
 
 ## Output
 
-When a script refuses with a `recovery` field (`RECOVERY-COMMAND-REQUIRED`), run the named command once, then re-run the refused step once. Hand back the refusal when the recovery fails, names `operator`, or the same refusal recurs after the re-run. Exception: when a posted-verdict retirement refusal names `operator` and the posted verdict at the current head is blocked with `blockedBy` holding only `unticked_checkboxes`, `ci` or both (no findings and no `size_budget` cause), run its `retire-gate-round.mjs` command once and re-run the refused emission once. Hand back every other `operator` recovery. A `routine_boundary` refusal at a later boundary with a higher `routineBoundaries` count is a new step, not a recurrence.
+When a script refuses with a `recovery` field (`RECOVERY-COMMAND-REQUIRED`), run the named command once, then re-run the refused step once. Hand back the refusal when the recovery fails, names `operator`, or the same refusal recurs after the re-run. Exception: `GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION`. A `routine_boundary` refusal at a later boundary with a higher `routineBoundaries` count is a new step, not a recurrence.
 
 Use the concise status format defined by the skill. Keep user-facing summaries operational: what artifact or state was inspected, which internal strategy is routed, the next recommended action, and whether authorization is needed before taking it.

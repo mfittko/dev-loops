@@ -42,7 +42,7 @@ test("the rule forbids every non-command wait by purpose", async () => {
 test("the gate coordinator hands back once, after the join", async () => {
   assert.match(await rule(), /hands back its round result once.*never hands back an interim completion while a dispatched unit is pending/s);
   for (const file of ["agents/templates/gate-coordinator.md"]) {
-    assert.match(await readRepo(file), /Return it once, after your wave join completes \(Pi: the blocking join; Claude Code: `wait-for-units` returns `all_done`\) or you stop with `units_stalled`, `round_retired` or `ci_not_green`, or at step 0 with `FANOUT_UNAVAILABLE` when the dispatch tool is absent\. Never hand back an interim completion/);
+    assert.match(await readRepo(file), /Return the typed round result that `GATE-EXEC-GATE-COORDINATOR` lists once, after step 14 or at a stop condition\. Never hand back an interim result while a dispatched unit is pending, except the forced hand-back that `GATE-EXEC-HARNESS-JOIN` allows\. Reviewer and judge outputs stay in your context\./);
   }
 });
 
@@ -50,7 +50,8 @@ test("the gate coordinator names the command on Claude Code and does not require
   for (const file of ["agents/templates/gate-coordinator.md"]) {
     const text = await readRepo(file);
     assert.match(text, /gate wait-for-units/);
-    assert.match(text, /from the lane's linked worktree as `dev-loops-run --repo-root <worktree> cli\/index\.mjs gate wait-for-units`/);
+    assert.match(text, /`dev-loops-run --repo-root "\$W" cli\/index\.mjs gate wait-for-units --emit-plan "\$G\/\$GATE-\$H\.emit-plan\.json" --unit <scope> --timeout 540`/);
+    assert.match(text, /in the foreground, with an explicit `--timeout`/);
     assert.doesNotMatch(text, /async: false|bg_wait/);
   }
 });

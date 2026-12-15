@@ -581,6 +581,11 @@
       "enforcement": "runtime"
     },
     {
+      "id": "GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION",
+      "enforcement": "agent",
+      "enforcementNote": "The coordinator owns the decision and the retirement refusal carries the command; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+    },
+    {
       "id": "GATE-EXEC-SOFT-CAP",
       "enforcement": "runtime",
       "enforcementNote": "Enforced by pastCapBlockers in packages/core/src/loop/gate-fanin.mjs, which upsert-checkpoint-verdict.mjs and _fixer-round-authority.mjs call; the rule body in gate-review-sub-loop-contract.md owns the clauses"

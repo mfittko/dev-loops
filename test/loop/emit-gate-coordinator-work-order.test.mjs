@@ -80,6 +80,18 @@ test("an invalid gate or head makes the emitter refuse invalid_gate_round", asyn
   });
 });
 
+test("the emitted context pins the template keys of its own gate and none of another gate's", async () => {
+  await withRoot(async (root) => {
+    for (const gate of ["draft_gate", "pre_approval_gate", "review"]) {
+      const { code, body } = await emitIn(root, ARGS.map((arg, i) => (ARGS[i - 1] === "--gate" ? gate : arg)));
+      assert.equal(code, 0);
+      const { workOrder } = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `${gate}-${HEAD}`, "current.json"), "utf8"));
+      assert.equal(body.ok, true);
+      assert.deepEqual(workOrder.roleTemplate.keys, [`gate:${gate}`]);
+    }
+  });
+});
+
 test("a missing --pr makes the emitter refuse", async () => {
   await withRoot(async (root) => {
     const { code, body } = await emitIn(root, ARGS.filter((arg, i) => arg !== "--pr" && ARGS[i - 1] !== "--pr"));
