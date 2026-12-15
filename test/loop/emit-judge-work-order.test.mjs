@@ -160,7 +160,7 @@ test("cited rule IDs reach the judge with their text and owning doc (issue 3092)
     assert.doesNotMatch(row, /\\\|\s*\|$/);
     const json = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(text)[1]);
     assert.deepEqual(json.citedRules, plan.workOrder.citedRules.map(({ id, doc }) => ({ id, doc })));
-    const none =await emitJudgeWorkOrder(await seed(root));
+    const none = await emitJudgeWorkOrder(await seed(root));
     assert.deepEqual(none.workOrder.citedRules, []);
     assert.doesNotMatch(await readFile(none.promptPath, "utf8"), /## Cited rules/);
   });
