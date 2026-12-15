@@ -56,8 +56,9 @@ script's attempt cap (attempt 3) stays as the backstop. This bound applies to ev
 wait result the coordinator reads, including the `--ci-file` of the pre-fan-out CI
 stop. A result with no `runId`, no mismatch, a settled status or the `changed` status
 carries no `recovery`. Gate coordination names the wait command, with this
-`recovery`, in the `agentRemedy` of its `wait_for_ci` results (not the
-`mergeable=UNKNOWN` hold).
+`recovery`, in the `agentRemedy` of its draft-branch and `ciHold` pending
+`wait_for_ci` results (not the `waiting_for_ci` lifecycle result, the pending-CI
+result after the Copilot review limit or the `mergeable=UNKNOWN` hold).
 
 ### Zero-suite local-validation exception
 

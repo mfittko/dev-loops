@@ -170,8 +170,10 @@ Output (stdout, JSON):
   result carries neither). Results listed in KNOWN_GAPS in
   packages/core/src/loop/gate-no-dead-end.mjs carry neither until the
   issue 3105 slices that remove them land)
-  (a CI wait_for_ci result carries the wait agentRemedy when the repo and PR
-  form an agent command; the mergeable=UNKNOWN wait_for_ci hold carries none)
+  (the draft-branch and ciHold pending wait_for_ci results carry the wait
+  agentRemedy when the repo and PR form an agent command; the waiting_for_ci
+  lifecycle result, the pending-CI result after the Copilot review limit and
+  the mergeable=UNKNOWN wait_for_ci hold carry none)
   (fixerDispositionWarning is present only when the fixer disposition is
   incomplete; it is advisory and blocks nothing, ADR 0155)
   (refinementArtifact.planDocPath is present only when specSource is
