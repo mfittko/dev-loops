@@ -24,4 +24,4 @@ Amends [ADR 3785](./3785-pr-checklists-from-the-issue-matrix.md) decision 1 for 
 
 ## Consequences
 
-A lane that edits a tracker-backed PR body from a placeholder file keeps the matrix rows. The render writes unticked rows only, so the tick writers of ADR 4014 are unchanged.
+A lane that edits a tracker-backed PR body from a placeholder file keeps the matrix rows. The render keeps only the ticks the given body holds, and the add-tick guard still refuses new ticks, so the tick writers of ADR 4014 are unchanged. An unreadable linked issue refuses the edit, as in `pr create`.

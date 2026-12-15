@@ -34,7 +34,8 @@ At least one edit:
                                 checklist:\` line rendered from the issue matrix before the
                                 guards and the write, as \`pr create\` does. A slice id that no
                                 \`Slice\` cell names is refused. A body with no linked issue, or
-                                an issue with no valid matrix, is written as given.
+                                an issue with no valid matrix, is written as given. An
+                                unreadable linked issue refuses the edit, as in \`pr create\`.
   --add-assignee <u>            Assignee to add (repeatable)
   --remove-assignee <u>         Assignee to remove (repeatable)
   --milestone <m>               Milestone to set (empty string clears it)
@@ -281,6 +282,8 @@ export function parseEditPrCliArgs(argv) {
 // Fail closed on an empty / whitespace-only file so a blank --body-file cannot
 // silently clear the PR body unless --allow-empty-body (USAGE promises
 // --body/--title reject empties). allowStdin: `--body-file -` reads stdin (fd 0).
+const SLICE_RECOVERY = "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr` (a `pr-<N>` slice id renders every row)";
+
 const resolveBody = (options) => resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
 
 // PR-only (ADR 0293): the spike no-merge marker must not change. editIssue never calls this.
@@ -419,7 +422,7 @@ export async function editPr(
       throw new Error(`--sync-checklists cannot resolve the issue PR #${options.pr} is linked to (no slice line, closing reference, issue branch or closing issue); an issue-less PR has no matrix to render.`);
     }
     const body = await renderPrBodyFromIssue(
-      { prBody: ctx.body, repo: options.repo, issue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr`", strictMatrix: true },
+      { prBody: ctx.body, repo: options.repo, issue, recovery: SLICE_RECOVERY, strictMatrix: true },
       { env, ghCommand, runChild: run },
     );
     options = { ...options, body };
@@ -515,7 +518,7 @@ export async function runCli(
       const prBody = await resolveBody(options);
       const issue = extractClosingIssueNumber(prBody) ?? extractSliceRef(prBody)?.issue ?? null;
       const body = issue === null ? prBody : await renderPrBodyFromIssue(
-        { prBody, repo: options.repo, issue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr`" },
+        { prBody, repo: options.repo, issue, recovery: SLICE_RECOVERY },
         { env, ghCommand, runChild: run },
       );
       options = { ...options, body, bodyFile: undefined };

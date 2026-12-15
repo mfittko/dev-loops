@@ -709,13 +709,49 @@ test("runCli: --body-file and --body with a slice line render the matrix rows ov
   }
 });
 
+const MERGE_LINE = "Merge conditions, outside the checklist: draft_gate passes on the final head.";
+const CLOSES_ISSUE = ["## AC / DoD matrix", "", "| Acceptance criterion | Completion evidence |", "|---|---|", "| the whole change works | a test proves it |", "", MERGE_LINE, ""].join("\n");
+
+test("runCli: a Closes body renders the matrix rows and the Merge conditions line over the placeholders", async () => {
+  const gh = cliGh(CLOSES_ISSUE);
+  assert.equal(await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(placeholderBody("Closes #9"))], { run: gh.run, stdout: captureStream(), stderr: captureStream() }), 0);
+  const body = cliEditBody(gh);
+  assert.match(body, /- \[ \] the whole change works/u);
+  assert.ok(body.includes(`\n${MERGE_LINE}\n`));
+  assert.doesNotMatch(body, /Placeholder/u);
+});
+
+test("runCli: --body-file - reads stdin once and writes the rendered body", () => {
+  const modUrl = new URL("../../scripts/github/edit-pr.mjs", import.meta.url).href;
+  const driver = join(mkdtempSync(join(tmpdir(), "edit-pr-render-stdin-")), "driver.mjs");
+  writeFileSync(
+    driver,
+    `import { runCli } from ${JSON.stringify(modUrl)};\n` +
+      "const calls = [];\n" +
+      `const issueBody = ${JSON.stringify(CLOSES_ISSUE)};\n` +
+      "const run = async (_cmd, args) => { calls.push(args); const out = args[0] === \"issue\" ? JSON.stringify({ body: issueBody }) : args[1] === \"view\" ? JSON.stringify({ headRefName: \"x\", closingIssuesReferences: [], body: \"\" }) : \"\"; return { code: 0, stdout: out, stderr: \"\" }; };\n" +
+      "const sink = { write() {} };\n" +
+      "const code = await runCli([\"--repo\", \"o/n\", \"--pr\", \"5\", \"--body-file\", \"-\"], { run, stdout: sink, stderr: sink });\n" +
+      "const edits = calls.filter((args) => args[0] === \"pr\" && args[1] === \"edit\");\n" +
+      "process.stdout.write(JSON.stringify({ code, edits }));\n",
+  );
+  const res = spawnSync((Bun.which("node") ?? "node"), [driver], { input: placeholderBody("Closes #9"), encoding: "utf8" });
+  assert.equal(res.status, 0, res.stderr);
+  const { code, edits } = JSON.parse(res.stdout);
+  assert.equal(code, 0);
+  assert.equal(edits.length, 1);
+  const body = edits[0][edits[0].indexOf("--body") + 1];
+  assert.match(body, /- \[ \] the whole change works/u);
+  assert.doesNotMatch(body, /Placeholder/u);
+});
+
 test("runCli: a slice id no Slice cell names is refused before any gh pr edit, naming the recovery", async () => {
   const gh = cliGh(SYNC_ISSUE);
   const stderr = captureStream();
   const code = await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(placeholderBody("Refs #9 [slice: nobody]"))], { run: gh.run, stdout: captureStream(), stderr });
   assert.equal(code, 1);
   assert.equal(gh.calls.some((args) => args[1] === "edit"), false);
-  assert.match(JSON.parse(stderr.get()).error, /Recovery: add or fix the Slice cell with `issue edit`, or fix the `\[slice: <id>\]` line with `edit-pr`/u);
+  assert.match(JSON.parse(stderr.get()).error, /Recovery: add or fix the Slice cell with `issue edit`, or fix the `\[slice: <id>\]` line with `edit-pr` \(a `pr-<N>` slice id renders every row\)/u);
 });
 
 test("runCli: a body with no linked issue is written as given", async () => {
