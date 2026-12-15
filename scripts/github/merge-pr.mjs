@@ -870,7 +870,7 @@ export async function mergePr(options, runtime = {}) {
     const baseName = typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "";
     if (baseName.length === 0) {
       const error = new Error("merge refused: the PR base branch is unreadable");
-      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true };
+      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true, recovery: `confirm that PR ${options.pr} of ${options.repo} reports a base branch, then call merge-pr again` };
       throw error;
     }
     const repoRootForConfig = resolveRepoRoot(cwd);
