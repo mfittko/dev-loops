@@ -828,15 +828,18 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   if (code !== 0 && stderr.includes("Something went wrong")) {
     const branch = sources.head?.trim().replace(/^[^:]*:/u, "") || resolveCurrentBranch({ cwd: runtime.cwd ?? process.cwd(), env: runtime.env ?? process.env });
     const repo = getFlagValue(forwardedArgv, REPO_FLAG_PATTERN);
+    // `gh pr list --head` ignores the owner: keep only PRs from the expected head owner (same-repo when no prefix).
+    const headOwner = sources.head?.includes(":") ? sources.head.trim().split(":")[0] : "";
     const wantBase = typeof baseForDiff === "string" ? baseForDiff.trim().replace(/^origin\//u, "") : "";
     let found = [];
     let cause = branch ? "" : "the head branch could not be derived";
     if (branch) {
       try {
-        const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch, "--state", "open", "--json", "number,url,baseRefName"], runtime.env ?? process.env);
+        const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch, "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"], runtime.env ?? process.env);
         if (list.code !== 0) cause = "the open PR list could not be read";
         else {
-          found = JSON.parse(list.stdout).filter((pr) => !wantBase || pr.baseRefName === wantBase);
+          found = JSON.parse(list.stdout).filter((pr) => (!wantBase || pr.baseRefName === wantBase)
+            && (headOwner ? pr.headRepositoryOwner?.login === headOwner : pr.isCrossRepository === false));
           if (found.length !== 1) cause = found.length === 0 ? "no open PR was found" : `found ${found.length} open PRs`;
         }
       } catch { cause = "the open PR list could not be read"; }

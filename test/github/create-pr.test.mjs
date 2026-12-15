@@ -864,7 +864,7 @@ test("create-pr --allow-empty-body lets a null body through and is not forwarded
 const WENT_WRONG_ENTRY = { stdout: "", stderr: "GraphQL: Something went wrong while executing your query.\n", exitCode: 1 };
 const WENT_WRONG_ARGS = ["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "Add feature", "--body", "x"];
 
-const listed = (...prs) => ({ stdout: JSON.stringify(prs.map((n) => ({ number: n, url: `https://github.com/owner/repo/pull/${n}`, baseRefName: "main" }))) });
+const listed = (...prs) => ({ stdout: JSON.stringify(prs.map((n) => ({ number: n, url: `https://github.com/owner/repo/pull/${n}`, baseRefName: "main", headRepositoryOwner: { login: "owner" }, isCrossRepository: false }))) });
 
 // Runs create-pr against a stub whose create fails with createEntry, then answers the read-back list with listEntry.
 async function runWentWrong(listEntry, { args = WENT_WRONG_ARGS, createEntry = WENT_WRONG_ENTRY, branch = "feature" } = {}) {
@@ -958,6 +958,36 @@ test("create-pr does not treat an open PR on another base as a landed create", a
   const { result } = await runWentWrong(other);
   assert.notEqual(result.code, 0);
   assert.match(lastJson(result).error, /no open PR was found/);
+});
+
+test("create-pr does not treat an open PR from another fork with the same branch and base as a landed create", async () => {
+  const fork = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "main", headRepositoryOwner: { login: "alice" }, isCrossRepository: true }]) };
+  const { result } = await runWentWrong(fork);
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /no open PR was found/);
+  assert.match(lastJson(result).recovery, /view-pr\.mjs/);
+});
+
+test("create-pr rejects a read-back PR whose head owner differs from the --head owner: prefix", async () => {
+  const fork = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "main", headRepositoryOwner: { login: "alice" }, isCrossRepository: true }]) };
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-fork-"));
+  const stdoutWrite = process.stdout.write;
+  try {
+    await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    execFileSync("git", ["branch", "feature"], { cwd: tempDir });
+    const { env } = await writeGhStub(tempDir, [WENT_WRONG_ENTRY]);
+    process.stdout.write = () => true;
+    await assert.rejects(createPrMain(WENT_WRONG_ARGS.map((a) => (a === "feature" ? "bob:feature" : a)), {
+      cwd: tempDir,
+      env,
+      evaluateEarlySurface: async () => ({}),
+      validatePrePrReview: async () => ({ ok: true }),
+      runChild: async (cmd, args) => (args[1] === "list" ? { code: 0, stdout: fork.stdout, stderr: "" } : { code: 0, stdout: "", stderr: "" }),
+    }), /no open PR was found/);
+  } finally {
+    process.stdout.write = stdoutWrite;
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 test("create-pr makes no read-back list call for a gh failure without the GraphQL text and keeps its exit code", async () => {
