@@ -101,7 +101,7 @@ export function run({ root, out, libraries = LIBRARY_MODULES, timeoutMs = DEFAUL
     const ghStub = path.join(tmp, "bin");
     const ghLog = path.join(tmp, "gh.log");
     mkdirSync(ghStub);
-    writeFileSync(path.join(ghStub, "gh"), '#!/bin/sh\necho "$@" >> "$GH_STUB_LOG"\nexit 1\n');
+    writeFileSync(path.join(ghStub, "gh"), '#!/bin/sh\necho "gh $*" >> "$GH_STUB_LOG"\nexit 1\n');
     chmodSync(path.join(ghStub, "gh"), 0o755);
     for (const rel of scripts) {
       for (const [check, detail] of checkScript({ root, rel, ghStub, ghLog, timeoutMs })) lines.push(`${rel}: ${check}: ${detail}. ${RECOVERY}`);

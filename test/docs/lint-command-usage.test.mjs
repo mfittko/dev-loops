@@ -71,6 +71,13 @@ for (const [check, source] of FAILING) {
   });
 }
 
+test("exits 1 naming the gh-call check when --help calls gh with no arguments", () => {
+  const root = fixture({ "scripts/github/gh-noargs.mjs": `import { spawnSync } from "node:child_process";\nspawnSync("gh", []);\n${GOOD}` });
+  const { code, output } = lint(root);
+  assert.equal(code, 1);
+  assert.match(output, /scripts\/github\/gh-noargs\.mjs: gh-call:/);
+});
+
 test("exits 1 naming the git-status check when GIT_DIR points at an unrelated repository", () => {
   const root = fixture({ "scripts/github/git-status.mjs": FAILING.find(([check]) => check === "git-status")[1] });
   const other = fixture({});
