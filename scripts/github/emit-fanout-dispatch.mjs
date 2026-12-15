@@ -726,7 +726,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (angles.length === 0) continue;
       pendingScopes.add(entry.scope);
       // The resumed unit above keeps entry.scope, so a re-added remainder gets its own name and scope.
-      // expandDispatchUnits renames a one-angle unit to its angle, so `<name>-rest` is printed only for a multi-angle remainder.
+      // expandDispatchUnits renames a one-angle non-packed unit to its angle, so `<name>-rest` is printed only for a multi-angle remainder; a packed unit keeps its packed name and group scope.
       units.push({ name: doneIndexes.length > 0 ? `${entry.name}-rest` : entry.name, angles, group: entry.group ?? null });
       for (const angle of angles) heldAngles.add(angle);
     }
