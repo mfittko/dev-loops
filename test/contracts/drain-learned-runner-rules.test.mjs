@@ -237,7 +237,8 @@ test("DEV-LOOP-PROBE-TIMEOUT-CEILING pins the explicit timeout and the 170 s cap
 test("DEV-LOOP-RUNNER-STOP-CONDITIONS names all three conditions and the quote-and-do-not-retry rule", async () => {
   const rule = sectionFrom(await readRepo(DEV_LOOP_SKILL), "<!-- rule: DEV-LOOP-RUNNER-STOP-CONDITIONS -->", "\n## ");
   assert.match(rule, /MUST stop and report, and never self-waives/);
-  assert.match(rule, /- a size-budget `escalate` or `block` outcome;/);
+  assert.match(rule, /- a size-budget `block` outcome;/);
+  assert.doesNotMatch(rule, /- a size-budget `escalate`/);
   assert.match(rule, /- an ADR tripwire trip \(`check-adr-tripwire\.mjs`\)(, except [^;]*)?;/);
   assert.match(rule, /- a harness permission or classifier denial, or an interruption\./);
   assert.match(rule, /quotes the denial text verbatim/);
