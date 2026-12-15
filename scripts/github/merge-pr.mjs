@@ -46,7 +46,9 @@ import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check
 import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
-import { fetchHeadDeclaredKeys as defaultFetchHeadDeclaredKeys } from "./fetch-head-declared-keys.mjs";
+import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch-head-declared-keys.mjs";
+import { ghAsync } from "@dev-loops/core/github/gh-call-log";
+import { promisify } from "node:util";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
 import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
@@ -54,6 +56,16 @@ import { closingRefs } from "../loop/_slice-linkage.mjs";
 import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
+
+const HEAD_KEYS_FETCH_TIMEOUT_MS = 60_000;
+const execFileAsync = promisify(execFile);
+
+// A timeout kills the child and throws; the fetcher turns that into [] (fail closed).
+export const boundedHeadKeysExec = async (file, args, timeout = HEAD_KEYS_FETCH_TIMEOUT_MS) => {
+  const options = { encoding: "buffer", maxBuffer: 1024 * 1024, timeout };
+  return (await (file === "gh" ? ghAsync(args, options) : execFileAsync(file, args, options))).stdout;
+};
+const defaultFetchHeadDeclaredKeys = (opts) => unboundedFetchHeadDeclaredKeys({ ...opts, exec: boundedHeadKeysExec });
 
 // A boolean flag token: bare (`--flag`) is true; an explicit inline value
 // (`--flag=false`/`=0`/`=no`) is honored so an explicit disable is never read as

@@ -2,7 +2,8 @@ import { test, mock, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
-import { mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
+import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-keys.mjs";
+import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild } from "../../scripts/_cli-primitives.mjs";
@@ -1613,6 +1614,12 @@ test("mergePr passes the head-declared keys fetched for the current head to the 
   await mergePr(baseOptions({ standingAuthorization: false }), runtime).catch(() => {});
   assert.deepEqual(fetched, [HEAD]);
   assert.deepEqual(seen, [[["ci.headsNeverCheckless"], HEAD]]);
+});
+
+test("a hanging head-declared-keys child is killed at the timeout and the fetch yields no keys", async () => {
+  await assert.rejects(() => boundedHeadKeysExec("sleep", ["5"], 50));
+  const keys = await fetchHeadDeclaredKeys({ repo: "o/r", pr: 1, headSha: HEAD, exec: (file, args) => boundedHeadKeysExec("sleep", ["5"], 50) });
+  assert.deepEqual(keys, []);
 });
 
 test("an empty fetched key set keeps the config_load_failed gate_evidence failure and names its recovery", async () => {
