@@ -354,7 +354,7 @@ classDiagram
 
 Type: `sequenceDiagram`
 
-The diagram shows the eight hook registrations the plugin installs and when Claude Code fires them. PreToolUse hooks can deny a tool call. The approval guard runs first on Bash, Read, Edit, Write, NotebookEdit, Grep, Glob and MCP calls and denies a call that names the merge approval record. The answers guard denies an AskUserQuestion approval question that carries a pre-filled `answers` map, and the AskUserQuestion PostToolUse hook records the operator's yes answer. The PostToolUse merge hook fast-forwards the main checkout with `--ff-only` and always exits 0. The SubagentStop guard refuses a stop with exit 2 when a worktree under `tmp/worktrees/` is dirty. The bash gate denies raw `gh pr create`, raw `gh pr merge`, raw PR-body writes, raw comment writes and `git stash`. Counts come from `.claude/hooks/hooks.json` (8 registrations) and `ls .claude/hooks/*.mjs | wc -l` (19 files: 8 hooks and 11 helper modules). Derived from `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs`, `.claude/hooks/post-tool-use-merge.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
+The diagram shows the seven hook registrations the plugin installs and when Claude Code fires them. PreToolUse hooks can deny a tool call. The approval guard runs first on Bash, Read, Edit, Write, NotebookEdit, Grep, Glob and MCP calls and denies a call that names the merge approval record. The answers guard denies an AskUserQuestion approval question that carries a pre-filled `answers` map, and the AskUserQuestion PostToolUse hook records the operator's yes answer. The SubagentStop guard refuses a stop with exit 2 when a worktree under `tmp/worktrees/` is dirty. The bash gate denies raw `gh pr create`, raw `gh pr merge`, raw PR-body writes, raw comment writes and `git stash`. Counts come from `.claude/hooks/hooks.json` (7 registrations) and `ls .claude/hooks/*.mjs | wc -l` (17 files: 7 hooks and 10 helper modules). Derived from `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
 
 ```mermaid
 sequenceDiagram
@@ -366,15 +366,12 @@ sequenceDiagram
   participant AG as agent-guard
   participant AQ as answers-guard
   participant AR as ask-record
-  participant PM as post-merge
   participant SS as stop-guard
   A->>CC: Bash, Read, Edit, Write, NotebookEdit, Grep, Glob or MCP call
   CC->>AP: PreToolUse
   AP-->>CC: deny when the call names the approval record
   CC->>BG: PreToolUse Bash
   BG-->>CC: allow or deny with reason
-  CC->>PM: PostToolUse Bash
-  PM-->>CC: ff-only main, exit 0
   A->>CC: Edit or Write
   CC->>WG: PreToolUse Edit or Write
   WG-->>CC: allow or deny
@@ -407,7 +404,6 @@ flowchart LR
     S3["loop/run-context"]
     S4["claude/hook-decisions"]
     S5["loop/worktree-guard"]
-    S6["loop/main-checkout-ff"]
     S7["github/ask-merge-approval"]
   end
   subgraph vend[".claude/hooks vendored"]
@@ -416,7 +412,6 @@ flowchart LR
     V3["_run-context"]
     V4["_hook-decisions"]
     V5["_worktree-guard"]
-    V6["_main-checkout-ff"]
     V7["_ask-merge-approval"]
   end
   S1 --> V1
@@ -424,7 +419,6 @@ flowchart LR
   S3 --> V3
   S4 --> V4
   S5 --> V5
-  S6 --> V6
   S7 --> V7
   BG["bash-gate"] --> V1
   BG --> V4
@@ -432,9 +426,6 @@ flowchart LR
   WG --> V5
   AG["agent-guard"] --> V4
   SS["stop-guard"] --> V4
-  PM["post-merge"] --> V1
-  PM --> V5
-  PM --> V6
   AP["approval-guard"] --> V7
   AQ["answers-guard"] --> V7
   AR["ask-record"] --> V7

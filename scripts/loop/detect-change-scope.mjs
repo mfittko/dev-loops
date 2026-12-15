@@ -7,7 +7,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { requireTokenValue } from "../_cli-primitives.mjs";
 import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
-import { isScopeCountExcluded } from "@dev-loops/core/config";
+import { isScopeCountExcluded, isVersionOnlyManifestChange } from "@dev-loops/core/config";
 
 const USAGE = `Usage: detect-change-scope.mjs [--base <ref>] [--head <ref>]
 Detect change scope from git diff. The raw counts and eligibleForLightMode are informational;
@@ -142,6 +142,40 @@ function detectMergeBaseChangedFiles({ base, head, cwd } = {}) {
   const files = output.split("\0").filter((l) => l.length > 0);
   return { ok: true, files };
 }
+/**
+ * Changed `package.json` paths in the merge-base (`base...head`) diff whose
+ * change is limited to `version` and the first-party pins
+ * (isVersionOnlyManifestChange). One shared helper for the dispatch decision and
+ * the merge-gate re-verify. Fails CLOSED: a missing base or head, an added,
+ * deleted, renamed or symlinked manifest, or any failed read leaves that file out
+ * (no exemption); a failed diff returns `[]`.
+ */
+function detectVersionOnlyManifests({ base, head, cwd } = {}) {
+  if (!base || !head) return [];
+  const git = (args) => execFileSync("git", [...DIFF_ISOLATION_FLAGS, ...args], {
+    encoding: "utf8", maxBuffer: 10_000_000, timeout: 30_000, cwd: cwd || undefined, env: gitEnvNoDirOverrides(),
+  });
+  let tokens;
+  try {
+    tokens = git(["diff", "--raw", "--no-abbrev", "-z", "--no-renames", `${base}...${head}`]).split("\0");
+  } catch {
+    return [];
+  }
+  const exempt = [];
+  // -z raw records: `:<oldmode> <newmode> <oldsha> <newsha> <status>` NUL `<path>` NUL
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const [oldMode, newMode, oldSha, newSha, status] = tokens[i].slice(1).split(" ");
+    const file = tokens[i + 1];
+    if (status !== "M" || oldMode !== "100644" || newMode !== "100644") continue;
+    if (file !== "package.json" && !file.endsWith("/package.json")) continue;
+    try {
+      if (isVersionOnlyManifestChange(git(["cat-file", "blob", oldSha]), git(["cat-file", "blob", newSha]))) exempt.push(file);
+    } catch {
+      // unreadable blob: no exemption for this file
+    }
+  }
+  return exempt;
+}
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
   const scope = detectScope(opts);
@@ -191,4 +225,4 @@ function detectWorkingTreeChangedFiles({ base, cwd } = {}) {
   return { ok: true, files: output.split("\0").filter((l) => l.length > 0) };
 }
 
-export { detectScope, detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles, isEligibleForLightMode };
+export { detectScope, detectMergeBaseChangedFiles, detectVersionOnlyManifests, detectWorkingTreeChangedFiles, isEligibleForLightMode };

@@ -3,6 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { normalizeSeverity } from "../loop/gate-fanin.mjs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -2519,6 +2520,10 @@ export const GATE_FULL_LABEL = "gate:full";
  *  - hook: repo/CI hook wiring that runs on every commit or tool call.
  *  - release: publish/tag machinery, release CI workflows, and package
  *    publication metadata.
+ * One narrowing: a `package.json` whose change is limited to `version` and the
+ * first-party pins counts as no touch when the caller proves it through
+ * {@link isVersionOnlyManifestChange} (see {@link touchesRiskPath}). Every other
+ * glob above still applies to that file.
  * Glob subset (see {@link matchesGlob}): `**\/` matches
  * zero-or-more whole path segments, a lone `**` matches any suffix, a single
  * `*` matches within one path segment only.
@@ -2590,22 +2595,66 @@ export function isScopeCountExcluded(path) {
   return !p.includes("\\") && SCOPE_COUNT_EXCLUDE_GLOBS.some((pattern) => matchesGlob(p, pattern));
 }
 
+const MANIFEST_DENYLIST_GLOBS = Object.freeze(["package.json", "**/package.json"]);
+const FIRST_PARTY_PINS = Object.freeze(["dev-loops", "@dev-loops/core"]);
+const PIN_VERSION_RE = /^\^?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Pure predicate: do two `package.json` texts differ only in `version` and in
+ * the `dependencies` ranges of the first-party packages (`dev-loops`,
+ * `@dev-loops/core`)? Fails CLOSED (false) on unparseable or non-object text, on
+ * any other differing key, on a first-party entry added or removed, and on a
+ * changed pin that is not `^?<semver>`.
+ * @param {string} baseText
+ * @param {string} headText
+ * @returns {boolean}
+ */
+export function isVersionOnlyManifestChange(baseText, headText) {
+  let base;
+  let head;
+  try {
+    base = JSON.parse(baseText);
+    head = JSON.parse(headText);
+  } catch {
+    return false;
+  }
+  if (!isPlainObject(base) || !isPlainObject(head)) return false;
+  const strip = (manifest) => {
+    const clone = structuredClone(manifest);
+    delete clone.version;
+    if (isPlainObject(clone.dependencies)) for (const name of FIRST_PARTY_PINS) delete clone.dependencies[name];
+    return clone;
+  };
+  if (!isDeepStrictEqual(strip(base), strip(head))) return false;
+  return FIRST_PARTY_PINS.every((name) => {
+    const before = isPlainObject(base.dependencies) ? base.dependencies[name] : undefined;
+    const after = isPlainObject(head.dependencies) ? head.dependencies[name] : undefined;
+    return before === after || (typeof before === "string" && typeof after === "string" && PIN_VERSION_RE.test(after));
+  });
+}
+
 /**
  * Pure risk-path predicate: does ANY changed file match the shipped
  * {@link RISK_PATH_DENYLIST_DEFAULT} floor or a repo's additive
  * `localImplementation.lightMode.riskPaths` globs? Fails CLOSED (returns
  * `true`) when `changedFiles` is not a readable array — absence of evidence is
  * never triviality.
+ * A file listed in `versionOnlyManifests` skips the two shipped `package.json`
+ * globs only; every other shipped glob and every additive glob still applies.
  * @param {unknown} changedFiles — repo-relative paths, or anything non-array (ambiguous)
  * @param {string[]} [extraDenylist] — additive globs from config; never replaces the floor
+ * @param {string[]} [versionOnlyManifests] — changed manifests proven version-only; absent means no exemption
  * @returns {boolean}
  */
-export function touchesRiskPath(changedFiles, extraDenylist = []) {
+export function touchesRiskPath(changedFiles, extraDenylist = [], versionOnlyManifests = []) {
   if (!Array.isArray(changedFiles)) return true;
-  const denylist = [...RISK_PATH_DENYLIST_DEFAULT, ...(Array.isArray(extraDenylist) ? extraDenylist : [])];
+  const extra = Array.isArray(extraDenylist) ? extraDenylist : [];
+  const full = [...RISK_PATH_DENYLIST_DEFAULT, ...extra];
+  const withoutManifest = [...RISK_PATH_DENYLIST_DEFAULT.filter((g) => !MANIFEST_DENYLIST_GLOBS.includes(g)), ...extra];
+  const exempt = new Set(Array.isArray(versionOnlyManifests) ? versionOnlyManifests : []);
   return changedFiles.some((f) => {
     const posix = String(f).replace(/\\/g, "/");
-    return denylist.some((pattern) => matchesGlob(posix, pattern));
+    return (exempt.has(posix) ? withoutManifest : full).some((pattern) => matchesGlob(posix, pattern));
   });
 }
 
@@ -2718,9 +2767,10 @@ export function countLightModeFiles(config, changedFiles) {
  * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [facts.sizeOutcome] check-size-budget.mjs's computeSizeBudget outcome; absent/null fails safe to full_fanout
  * @param {boolean} [facts.hasFullLabel]           `gate:full` label present on the PR
  * @param {string[]} [facts.inlineFindingSeverities] severities from the inline pass (escalation phase)
+ * @param {string[]} [facts.versionOnlyManifests] changed `package.json` paths proven version-only (see touchesRiskPath); absent means no exemption
  * @returns {{ mode: "inline"|"full_fanout", reason: string, threshold: ({maxFiles:number,maxLines:number,riskPaths:string[]})|null }}
  */
-export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities } = {}) {
+export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities, versionOnlyManifests } = {}) {
   if (hasFullLabel) {
     return { mode: "full_fanout", reason: "gate_full_label", threshold: null };
   }
@@ -2735,7 +2785,7 @@ export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcom
   if (!Array.isArray(changedFiles)) {
     return { mode: "full_fanout", reason: "changed_files_unavailable", threshold };
   }
-  if (touchesRiskPath(changedFiles, threshold.riskPaths)) {
+  if (touchesRiskPath(changedFiles, threshold.riskPaths, versionOnlyManifests)) {
     return { mode: "full_fanout", reason: "risk_path_touch", threshold };
   }
   // Both cap inputs read the head config's `classify` rules, so a diff that edits
@@ -3234,6 +3284,7 @@ function selectFloorPlusJustifiedAngles(config, gate, changedFiles) {
  * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [facts.sizeOutcome]
  * @param {boolean} [facts.hasFullLabel]
  * @param {string[]} [facts.inlineFindingSeverities]
+ * @param {string[]} [facts.versionOnlyManifests] reaches the dispatch floor only; tier matching still sees every changed `package.json`
  * @returns {{ mode: "inline"|"full_fanout", angles: string[]|null, groups: { name: string, angles: string[] }[], reason: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
  */
 export function resolveReviewProportionality(config, gate, {
@@ -3242,8 +3293,9 @@ export function resolveReviewProportionality(config, gate, {
   sizeOutcome,
   hasFullLabel = false,
   inlineFindingSeverities,
+  versionOnlyManifests,
 } = {}) {
-  const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities });
+  const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities, versionOnlyManifests });
   const tier = resolveGateTier(config, gate, {
     changedFiles,
     filesChanged: scope?.rawFilesChanged ?? scope?.filesChanged,

@@ -218,7 +218,7 @@ test("review workflow resolves pre-approval gate angles from config with explici
   // The review agent's gate phrasing, fresh-context and limitation duties are checked structurally: the
   // angle resolver literal, the `defaultContext` frontmatter field, and the parallel-limitation claim.
   assert.equal(parseFrontmatter(reviewAgent).defaultContext, "fresh");
-  const focus = reviewRoleTemplate.slice(reviewRoleTemplate.indexOf("## Review Focus")).split("\n## ")[0];
+  const focus = reviewRoleTemplate.slice(reviewRoleTemplate.indexOf("## Full-PR review mode")).split("\n## ")[0];
   assertClaims(focus, [
     ["pre-approval gate", "`resolveGateAngles(config, \"preApproval\")`"],
     ["configured angle", "fresh context", "parallel"],

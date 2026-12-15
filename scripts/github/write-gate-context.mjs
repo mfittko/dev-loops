@@ -39,7 +39,7 @@ import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { HARNESS_VALUES, REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import { retireGateRound } from "./retire-gate-round.mjs";
-import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, retireStaleRound } from "./_stale-round-retirement.mjs";
+import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, readBoundRoundId, retireStaleRound } from "./_stale-round-retirement.mjs";
 import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, normalizeHarnessCapabilities, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
@@ -1946,7 +1946,7 @@ export async function readRoundBase(options, { repoRoot, contextTmpRoot }) {
  * @returns {Promise<{ pastCap: boolean, round: number, cap: number, lowFixCapped: boolean }>}
  */
 export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurrentHead = false, prBase, contextTmpRoot }) {
-  // GATE-EXEC-LOW-ROUND-FLOOR: pre_approval_gate defers a low in every round; its round count is countCapRounds, not this resolver.
+  // GATE-EXEC-LOW-ROUND-FLOOR: a low defer floors at reject from round 2 on; pastCap only stops that floor and rejects an all-nit act. The pre_approval_gate round count is countCapRounds, not this resolver.
   if (options.gate !== "draft_gate") return { pastCap: false, round: 0, cap: 0, lowFixCapped: options.gate === "pre_approval_gate" };
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const cap = resolveGateConfig(config, "draft").maxReviewRounds;
@@ -1968,7 +1968,7 @@ export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurre
     round = await countCapRounds(options, { repoRoot, prBase: base, includeLiveCurrentHead });
   }
   const pastCap = isPastRoundCap(round, cap);
-  // The draft gate floors a low at reject from round 2 on (ADR 0339); only pre_approval_gate defers it.
+  // A low defer floors at reject from round 2 on (ADR 0339); pastCap only stops that floor and rejects an all-nit act.
   return { pastCap, round, cap, lowFixCapped: false };
 }
 
@@ -3164,7 +3164,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const unfinished = names.length === 0 ? names : await findUnfinishedSentinels({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, names }).catch(() => names);
     return names.length > 0 && unfinished.length === 0
       ? buildRetireCommand({ ...retire, reason: `the ${options.gate} round at ${head} ${why}` })
-      : buildLiveRoundRecovery(retire);
+      : buildLiveRoundRecovery({ ...retire, roundId: await readBoundRoundId({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: head, planRoot: findingsRoot, tmpRoot: scanRoot }) });
   };
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true };
   let rebuildWarning = null;

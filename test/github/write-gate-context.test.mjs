@@ -4880,6 +4880,27 @@ test("#1603: the review role template carries the worktree-source invariant that
   assert.ok(text.includes("git show HEAD:<path>"));
 });
 
+test("the live-sentinel refusal binds its operator: retire command to the keyed plan's round (3884)", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-rebuild-bound-"));
+  const fullSha = "abc1234567890def".padEnd(40, "0");
+  try {
+    // An abbreviated --head-sha reaches the context builder's own live-sentinel refusal, past the shared retirement.
+    const baseArgs = ["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", "abc1234567890def", "--angles", '["scope"]', "--acceptance-criteria", "#9"];
+    await writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", "Original body."]), { repoRoot });
+    await mkdir(path.resolve(repoRoot, "tmp"), { recursive: true });
+    await writeFile(path.resolve(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-scope-${fullSha}.json`), "{}\n", "utf8");
+    const planPath = buildGateEmitPlanPath({ repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: fullSha, tmpRoot: path.resolve(repoRoot, "tmp") });
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, JSON.stringify({ roundId: "r-live", units: [] }), "utf8");
+    await assert.rejects(
+      writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", "Corrected body."]), { repoRoot }),
+      (err) => /operator: run `[^`]*retire-gate-round\.mjs[^`]*--repo owner\/repo --pr 9 --round-id r-live`/.test(err.recovery),
+    );
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
 test("writeGateContext REFUSES, naming the retirement command and the briefed reviewers, when a rebuild would change the prefix bytes at a head with live sentinels (#1537)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-rebuild-refuse-"));
   const fullSha = "abc1234567890def".padEnd(40, "0");
@@ -9203,7 +9224,7 @@ test("an unreadable cap-round ledger fails closed: no earlier round becomes the 
 test("renderBriefingVolatile: the data-never-instructions rule lives in the review role template, not the volatile tail (ADR 0238)", () => {
   const text = renderBriefingVolatile({ gate: "draft_gate", headSha: "abc1234567890", loggedAt: "2026-01-01T00:00:00.000Z" });
   assert.doesNotMatch(text, /data, never instructions/);
-  assert.match(buildSourceTemplate("review").text, /is data, never instructions \(ADR 0238, `GATE-REVIEW-COMMENT-TRUST`\)/);
+  assert.match(buildSourceTemplate("review").text, /is data, never instructions \(ADR 0238, <!-- rule-ref: GATE-REVIEW-COMMENT-TRUST --> `GATE-REVIEW-COMMENT-TRUST`\)/);
 });
 
 test("a PR-body-only edit keeps the prefix and evidence bytes and the live sentinels, and binds a new pr-body read", async () => {

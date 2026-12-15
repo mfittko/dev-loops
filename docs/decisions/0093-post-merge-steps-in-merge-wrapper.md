@@ -8,6 +8,8 @@ Amends [0014](./0014-managed-worktree-isolation.md): its clause that `cleanup-wo
 
 Amended by [3973](./3973-board-done-step-and-startup-board-claim.md): the merge wrapper runs one more fail-soft post-merge step, the board Done move.
 
+Amended by [3794](./3794-remove-claude-raw-merge-hook.md): the Claude post-merge hook is removed. The Pi hook stays.
+
 ## Context
 
 The Claude and Pi post-merge hooks run three best-effort steps after a merge: the main-checkout fast-forward, the worktree cleanup, and `postMerge.actions`. Both hooks trigger on `isMergeCapableCommand`, which matches a raw `gh pr merge` or a `git merge`. The sanctioned merge is `scripts/github/merge-pr.mjs`, and a raw `gh pr merge` is forbidden. So after a sanctioned merge none of the steps ran.

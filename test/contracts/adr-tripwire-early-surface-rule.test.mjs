@@ -32,15 +32,17 @@ test("the rule names no resolve_size_budget action and no size waiver flag, in t
   assert.match(row, /`size_budget_human_approval` merge precondition owns which fresh head-pinned human approvals clear it .*, and no size flag does/u);
 });
 
-test("the escalate wording aligns to the existing runner rule on the rule row, the ADR and the SKILL.md paragraph", () => {
+test("the escalate wording is advisory after the ready flip on the rule row, the SKILL.md paragraph and ADR 4080", () => {
   const row = doc.split("\n").find((line) => line.includes("<!-- rule: ADR-TRIPWIRE-EARLY-SURFACE -->"));
-  const adr = read("docs/decisions/0123-adr-tripwire-early-surface.md");
+  const adr = read("docs/decisions/4080-size-escalate-no-longer-stops-the-coordinator.md");
   const paragraph = read("skills/dev-loop/SKILL.md").split("\n").find((line) => line.startsWith("The size-budget `block` and tripwire stops apply at the ready boundary"));
   assert.ok(paragraph);
-  const wording = /During draft rounds a size-budget `escalate` is advisory \(reported in the hand-back\)\. After the ready flip the existing runner stop on `escalate` applies, and merge-pr's `size_budget_human_approval` enforces the approve-merge marker\./u;
-  const contradiction = /escalate`? (is advisory (at every boundary|after the ready flip)|(stops|maps to `?resolve_size_budget|it is `resolve_size_budget)|[^.]*waiver)|advisory at every boundary|stops at the ready boundary|escalate`[^.]*(waive|waiver)/u;
-  for (const surface of [row, adr, paragraph]) {
+  const wording = /A size-budget `escalate` is advisory in a draft round and after the ready flip \(reported in the hand-back\), and merge-pr's `size_budget_human_approval` enforces the head-pinned approve-merge marker/u;
+  const contradiction = /escalate`? ((stops|maps to `?resolve_size_budget|it is `resolve_size_budget)|[^.]*waiver)|existing runner stop on `escalate`|escalate`[^.]*(waive|waiver)/u;
+  for (const surface of [row, paragraph]) {
     assert.match(surface, wording);
     assert.doesNotMatch(surface, contradiction);
   }
+  assert.match(adr, /A size-budget `block` still stops the coordinator at the ready boundary/u);
+  assert.match(adr, /`merge-pr` still refuses an escalated merge without the head-pinned size approval/u);
 });
