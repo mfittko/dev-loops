@@ -6,7 +6,7 @@ Accepted — 2026-10-26 ([issue 2724](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0188](./0188-low-nit-never-block.md) for `pre_approval_gate`. ADR 0188 treated `pre_approval_gate` as never past the cap. All other decisions of ADR 0188 are unchanged. The record of ADR 0188 stays unedited.
 
-Amended by [4083](./4083-judge-kept-low-reaches-the-fixer.md): an `act` on a low cluster is no longer coerced to `defer` at `pre_approval_gate`, and the fixer admits a low-only act list.
+Amended by [ADR 4083](./4083-judge-kept-low-reaches-the-fixer.md): an `act` on a low cluster is no longer coerced to `defer` at `pre_approval_gate`, and the fixer admits a low-only act list.
 
 ## Context
 

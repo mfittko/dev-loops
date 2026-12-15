@@ -4409,6 +4409,23 @@ test("after an in-place re-judge at the cap round the all-pr_body act list takes
   }
 });
 
+test("a pre_approval_gate ledger with one open low act item yields a fixer act list, and an all-nit list yields null (ADR 4083)", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-preapproval-low-"));
+  try {
+    const write = (pr, list) => writeGateFindingsLog({
+      repo: "a/b", pr, gate: "pre_approval_gate", headSha: REJUDGE_HEAD, verdict: "findings_present", findings: JSON.stringify(list), tmpRoot: path.join(dir, "tmp"),
+    });
+    await write(1, [rejudgeFinding("one")]);
+    const low = await resolveDraftOpenActList({ repo: "a/b", pr: 1, currentHeadSha: REJUDGE_HEAD }, { repoRoot: dir, cap: 4, gate: "pre_approval_gate" });
+    assert.equal(low?.openActCount, 1);
+    await write(2, [rejudgeFinding("one", { severity: "nit" })]);
+    const nit = await resolveDraftOpenActList({ repo: "a/b", pr: 2, currentHeadSha: REJUDGE_HEAD }, { repoRoot: dir, cap: 4, gate: "pre_approval_gate" });
+    assert.equal(nit, null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("3297: a fanout_fanin write without --judge-verdict refuses when a judge plan has no verdict yet, and writes with no judge plan", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-judge-plan-"));
   try {
