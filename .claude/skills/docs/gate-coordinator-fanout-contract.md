@@ -107,7 +107,7 @@ checkout, can read it and it survives linked-worktree pruning), so the `write-ga
 ledger writer MUST NOT be `--tmp-root`-pinned to the linked worktree (pinning it loses the ledger
 on prune and refuses the merge for missing provenance). If the context bundle was relocated with `--tmp-root`, pass that same root as `--context-tmp-root` on the ledger write: the ledger writer's `--tmp-root` controls only the ledger destination, not where it reads recorded dispatch membership. Angle identity MUST appear
 ONLY in the suffix (the angle names; each angle's prompt is its keyed `angle:<name>` section of the pinned review template, e.g.
-`COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING`'s persona prompt) and the reviewer's `--scope` flag
+the `angle:contract-surface` section) and the reviewer's `--scope` flag
 — never inside the invariant block, or the byte-identity requirement is violated by
 construction and the shared-prefix prompt-cache opportunity is destroyed byte one.
 

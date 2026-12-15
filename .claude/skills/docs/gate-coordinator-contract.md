@@ -63,7 +63,7 @@ need it:
 
 - agents that dispatch children, such as the gate coordinator: `GATE-EXEC-HARNESS-JOIN`;
 - editing workers (developer, docs, quality): `WORKTREE-NONINTERACTIVE-FILE-OPS` and
-  `OPS-NO-INLINE-INTERPRETER` (a fixer gets both through its role template; a reviewer and judge get only `WORKTREE-NONINTERACTIVE-FILE-OPS` that way);
+  `OPS-NO-INLINE-INTERPRETER` (a fixer, reviewer and judge all get both through their role template);
 - editing workers and fixers: `OPS-EDITOR-TOOL-WRITES`, through the role template;
 - script runners (any role that runs repo scripts; a reviewer, judge or fixer gets it through its role template):
   `WORKTREE-SCRIPT-LAUNCHER-CWD`.
