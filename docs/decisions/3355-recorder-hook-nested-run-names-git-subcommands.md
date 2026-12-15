@@ -4,8 +4,7 @@
 
 Accepted — 2026-12-15 ([issue 3355](https://github.com/mfittko/dev-loops/issues/3355)).
 
-Amends [ADR 0344](./0344-recorder-hook-judges-literal-spellings.md): the nested-run check narrows, and the hook names its accepted residuals. Record 0344 stays unedited.
-
+Amends [ADR 0344](./0344-recorder-hook-judges-literal-spellings.md): the nested-run check narrows, and the hook names its accepted residuals.
 ## Context
 
 The nested-run check in `classifyDecisionRecorderCommand` used a case-insensitive regex with loose flags. It denied read-only commands that name or quote the recorder: `grep -o`, `rg -o`, `rg -u`, `grep -x`, `rg -x` and `git log --diff-filter`. Each denial costs an agent a retry, and a subagent lane stops when no compliant form exists. `sed` and `find` on the recorder source were denied because they are not on the file-command list.
@@ -26,6 +25,7 @@ Accepted residuals, joined to the ceiling of ADR 0295 and ADR 0344:
 - The short exec flags `git rebase -x`, `git clone -u`, `git ls-remote -u`, `git grep -O` and `git difftool -x`.
 - The `find` exec actions `-exec`, `-execdir`, `-ok` and `-okdir`.
 - The GNU `sed` `e` command and `s///e` flag.
+- An abbreviated git long option, because git accepts a unique prefix: `git rebase --exe '...'`, `--upload-pac=`, `--extc=` and `--open-files-in-pag` pass the whole-word anchors.
 
 ## Consequences
 
