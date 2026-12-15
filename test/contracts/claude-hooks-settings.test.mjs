@@ -65,7 +65,7 @@ test(".claude/settings.json enables DEVLOOPS_COORDINATOR_READONLY — the only t
   assert.equal(settings.env?.DEVLOOPS_COORDINATOR_READONLY, "1", "DEVLOOPS_COORDINATOR_READONLY must be set to \"1\" in this repo's own .claude/settings.json env");
 });
 
-test(".claude/settings.json is valid JSON and wires the three dev-loop hook registrations", () => {
+test(".claude/settings.json is valid JSON and every hook command uses the ${CLAUDE_PROJECT_DIR}/.claude/hooks/ prefix", () => {
   const raw = fs.readFileSync(path.join(repoRoot, ".claude", "settings.json"), "utf8");
   const settings = JSON.parse(raw);
   // Project hooks reference the scripts under .claude/hooks via ${CLAUDE_PROJECT_DIR} (#824).
