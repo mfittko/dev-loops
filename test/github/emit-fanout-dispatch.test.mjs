@@ -2169,8 +2169,8 @@ test("unitTemplateKeys names the verified-items section for every unit carrying 
     assert.doesNotMatch(buildAngleNamingSuffix(unit, "pre-approval-gate-x"), /verifiedItems/, unit.name);
   }
   assert.match(REVIEW_TEMPLATE, /<!-- section: verified-items -->\nVerified items: in the findings artifact of each `acceptance-criteria` or `pr-checklist` angle you review/);
-  // Both verified-items paragraphs route an unmet row to a finding keyed by its row label.
-  assert.equal(REVIEW_TEMPLATE.match(/Report every item you judge unmet as a finding with `defectKey` set to its row label \(`AC1`, `DoD2`\)/g)?.length, 2);
+  // The verified-items section routes an unmet row to a finding keyed by its row label; the artifact paragraph states no second copy.
+  assert.equal(REVIEW_TEMPLATE.match(/Report every item you judge unmet as a finding with `defectKey` set to its row label \(`AC1`, `DoD2`\)/g)?.length, 1);
   assert.doesNotMatch(REVIEW_TEMPLATE, /Omit every item you did not verify/);
 });
 
@@ -2196,7 +2196,7 @@ test("buildAngleNamingSuffix states the unit's emitted scope verbatim as the Dis
   const scope = "pre-approval-gate-group-determinism-state-concurrency";
   const suffix = buildAngleNamingSuffix({ name: "group:determinism+state-concurrency", angles: ["determinism", "state-concurrency"] }, scope);
   assert.ok(suffix.includes(`Dispatch scope: \`${scope}\``));
-  assert.match(REVIEW_TEMPLATE, /pass `--scope <the Dispatch scope of your Unit context>` verbatim to the mandatory `verify-fresh-review-context\.mjs` sentinel/);
+  assert.match(REVIEW_TEMPLATE, /Replace `<scope>` with the exact `--scope` value your Unit context names as its Dispatch scope/);
 });
 
 // Copilot review on PR 2404: a caller that omits `scope` must not render the
