@@ -6900,7 +6900,7 @@ test("main threads { repoRoot } into its own readCompletedAnglesForHead call (mu
       result.artifact.fanout.pendingGroups.some((g) => g.angles.includes("docs")),
       false,
     );
-    assert.deepEqual(result.artifact.fanout.pendingGroups.flatMap((g) => g.angles), ["scope", "gate-evidence"]);
+    assert.deepEqual(result.artifact.fanout.pendingGroups.flatMap((g) => g.angles), ["gate-evidence", "scope"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
