@@ -15,7 +15,7 @@ const SCRIPT = fileURLToPath(
 /** Minimal isolated git fixture with a light-mode-enabled `.devloops`, one
  * base commit, and a caller-supplied head commit — mirrors the fixture
  * pattern already used by test/loop/check-adr-tripwire.test.mjs. */
-async function makeFixture({ devloops, headFiles }) {
+async function makeFixture({ devloops, headFiles, baseFiles = {} }) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "resolve-gate-dispatch-"));
   const fixture = path.join(tmp, "repo");
   await mkdir(fixture, { recursive: true });
@@ -25,6 +25,10 @@ async function makeFixture({ devloops, headFiles }) {
   );
   await writeFile(path.join(fixture, ".devloops"), devloops);
   await writeFile(path.join(fixture, "base.md"), "base\n");
+  for (const [relPath, content] of Object.entries(baseFiles)) {
+    await mkdir(path.dirname(path.join(fixture, relPath)), { recursive: true });
+    await writeFile(path.join(fixture, relPath), content);
+  }
   execSync("git add . && git commit -qm base && git branch base", { cwd: fixture, stdio: "ignore" });
   for (const [relPath, content] of Object.entries(headFiles)) {
     const abs = path.join(fixture, relPath);
@@ -110,6 +114,47 @@ test("a diff touching a risk path forces full_fanout even though it is tiny and 
     const result = runDispatch(fixture);
     assert.equal(result.mode, "full_fanout");
     assert.equal(result.reason, "risk_path_touch");
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+const releaseManifest = (version, over = {}) => `${JSON.stringify({ name: "x", version, scripts: { test: "t" }, dependencies: { "@dev-loops/core": `^${version}` }, ...over }, null, 2)}\n`;
+const RELEASE_BASE = { "package.json": releaseManifest("1.0.0"), "packages/core/package.json": releaseManifest("1.0.0") };
+
+test("a version-only release diff resolves inline, and a manifest that also changes scripts resolves risk_path_touch", async () => {
+  const release = await makeFixture({
+    devloops: LIGHT_DEVLOOPS,
+    baseFiles: RELEASE_BASE,
+    headFiles: { "package.json": releaseManifest("1.1.0"), "packages/core/package.json": releaseManifest("1.1.0") },
+  });
+  const scripts = await makeFixture({
+    devloops: LIGHT_DEVLOOPS,
+    baseFiles: RELEASE_BASE,
+    headFiles: { "package.json": releaseManifest("1.1.0"), "packages/core/package.json": releaseManifest("1.1.0", { scripts: { test: "changed" } }) },
+  });
+  try {
+    const exempt = runDispatch(release.fixture);
+    assert.equal(exempt.mode, "inline");
+    assert.equal(exempt.reason, "under_threshold");
+    assert.equal(exempt.floors.riskPath, false);
+    const touched = runDispatch(scripts.fixture);
+    assert.equal(touched.mode, "full_fanout");
+    assert.equal(touched.reason, "risk_path_touch");
+  } finally {
+    await rm(release.tmp, { recursive: true, force: true });
+    await rm(scripts.tmp, { recursive: true, force: true });
+  }
+});
+
+test("resolveGateDispatchMode without versionOnlyManifests returns risk_path_touch for the version-only release files", async () => {
+  const { loadDevLoopConfig, resolveGateDispatchMode } = await import("@dev-loops/core/config");
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "x\n" } });
+  try {
+    const { config } = await loadDevLoopConfig({ repoRoot: fixture });
+    const facts = { changedFiles: ["package.json", "packages/core/package.json"], sizeOutcome: { outcome: "pass", wholeLogicLoc: 0, tierLogicLoc: { t1: 0 } } };
+    assert.equal(resolveGateDispatchMode(config, "draft", facts).reason, "risk_path_touch");
+    assert.equal(resolveGateDispatchMode(config, "draft", { ...facts, versionOnlyManifests: facts.changedFiles }).mode, "inline");
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

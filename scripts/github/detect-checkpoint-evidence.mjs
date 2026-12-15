@@ -30,7 +30,7 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
-import { detectMergeBaseChangedFiles } from "../loop/detect-change-scope.mjs";
+import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { buildGateContextPath } from "./_gate-artifact-paths.mjs";
@@ -1128,6 +1128,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
         changedFiles: changedFilesResult.ok === true ? changedFilesResult.files : undefined,
         sizeOutcome,
         hasFullLabel,
+        versionOnlyManifests: detectVersionOnlyManifests({ base: baseRef, head: scopeHeadSha, cwd: repoRoot }),
       }).mode === "inline";
     }
     // Read ledger provenance for ANY fanout_fanin gate (not just when
