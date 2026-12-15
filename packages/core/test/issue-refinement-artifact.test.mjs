@@ -518,6 +518,14 @@ test("a short typed DoD row without an Evidence cell is kept", () => {
   ]);
 });
 
+test("a typed Type cell wrapped in bold or backticks is read as AC or DoD", () => {
+  const body = "## AC / DoD matrix\n\n| Item | Type (AC/DoD/Non-goal) | Evidence |\n|---|---|---|\n| the checker reports the drift | **AC** | a checker unit test |\n| the docs name the rule | `DoD` | none |\n";
+  assert.deepEqual(detectAcDodMatrix(body).rows.map(({ criterion, evidence }) => ({ criterion, evidence })), [
+    { criterion: "the checker reports the drift", evidence: "a checker unit test" },
+    { criterion: "", evidence: "the docs name the rule" },
+  ]);
+});
+
 test("a second Type column does not become the Evidence column", () => {
   const body = "## AC / DoD matrix\n\n| Item | Type (AC/DoD/Non-goal) | Type of evidence | Evidence |\n|---|---|---|---|\n| the checker reports the drift | AC | unit | a checker unit test |\n";
   assert.equal(detectAcDodMatrix(body).rows[0].evidence, "a checker unit test");

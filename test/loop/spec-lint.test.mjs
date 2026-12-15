@@ -537,6 +537,16 @@ test("state_recovery_rows_missing: a spec adding a lock file without recovery ro
   assert.deepEqual(lintStateRecoveryRows(recoverySpec(["A fail-closed refusal on stale heads", "unit test"])).map((f) => f.id), ["named recovery"]);
 });
 
+test("state_recovery_rows_missing: a typed matrix's DoD items count as recovery rows", () => {
+  const typed = (...rows) => ["## AC / DoD matrix", "", "| Item | Type (AC/DoD/Non-goal) | Evidence |", "|---|---|---|", ...rows.map((r) => `| ${r[0]} | ${r[1]} | ${r[2]} |`), ""].join("\n");
+  const ac = ["The loop writes a lock file", "AC", "a unit test"];
+  assert.deepEqual(lintStateRecoveryRows(typed(ac,
+    ["The lock survives a crash", "DoD", "x"],
+    ["A rebuild at the same head reuses the lock", "DoD", "x"],
+    ["A later step replaces the lock", "DoD", "x"])), []);
+  assert.equal(lintStateRecoveryRows(typed(ac)).length, 3);
+});
+
 test("state_recovery_rows_missing: plurals and lockfile trigger the state check", () => {
   for (const word of ["locks", "receipts", "marker files", "caches", "sentinels", "a lockfile", "plan files"]) {
     const ids = lintStateRecoveryRows(recoverySpec([`The loop writes ${word}`, "unit test"])).map((f) => f.id);
