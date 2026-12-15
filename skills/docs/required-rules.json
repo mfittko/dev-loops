@@ -959,6 +959,10 @@
       "id": "QUEUE-LIVE-PICKUP-SOURCE"
     },
     {
+      "id": "QUEUE-NEXT-UP-OWNERSHIP",
+      "enforcement": "runtime"
+    },
+    {
       "id": "QUEUE-NEXTUP-EMPTY-FAIL-CLOSED"
     },
     {

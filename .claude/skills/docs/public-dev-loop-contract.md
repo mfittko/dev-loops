@@ -296,6 +296,8 @@ The `review` route stays read-only: no assignee claim, no branch push, no fix co
 - the PR path also fails closed when the PR's linked issue is assigned to another human; the issue owner owns the whole loop
 - the viewer login itself failing to resolve fails closed too (cannot verify or claim ownership)
 
+A promotion into `Next Up` applies the same classification at the board write, and claims an unassigned issue for the viewer: see `QUEUE-NEXT-UP-OWNERSHIP` in [Projects queue contract](projects-queue-contract.md#queue-pickup-ordering).
+
 Claiming is NOT compare-and-swap: `gh issue/pr edit --add-assignee @me` can land two racing contributors as co-assignees. Three layers keep ownership safe:
 
 1. `resolve-active-board-item.mjs` (Next Up pickup) claims an unassigned candidate, then immediately RE-READS its assignees. Sole: proceed. A re-read that shows another human is a GENUINE contest only when the viewer's own claim is verified present in that same re-read (case-insensitive membership check). When the re-read shows only another human and the viewer's `@me` is not yet visible, the pickup best-effort self-unclaims and skips without touching the other assignee (`claim_not_visible_post_read`). A genuine contest resolves through a deterministic tiebreak: the case-insensitive lexicographically-smallest login wins. The **loser** self-unassigns (`--remove-assignee @me`) and skips to the next candidate. The **winner** removes the OTHER contender's login (`--remove-assignee <their login>`) before proceeding, so a loser that raced past its own re-read fails closed as foreign on its next ownership read.
