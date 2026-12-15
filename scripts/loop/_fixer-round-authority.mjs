@@ -113,7 +113,7 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
         throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the cap round (cap ${cap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
       }
     }
-    // ADR 4082: a low reaches the fixer in every round; only an all-nit list is refused outside draft round 1 (pre_approval_gate counts round 0).
+    // ADR 4083: a low reaches the fixer in every round; only an all-nit list is refused outside draft round 1 (pre_approval_gate counts round 0).
     if (lowNitOnly && actSeverities.length > 0 && actSeverities.every((s) => normalizeSeverity(s) === "nit") && round !== 1) {
       throw new WorkOrderRefusal("low_floor", `low_floor (GATE-EXEC-LOW-ROUND-FLOOR): act list ${guardFile} holds only nit items outside draft_gate round 1; nit findings no longer reach the fixer`);
     }

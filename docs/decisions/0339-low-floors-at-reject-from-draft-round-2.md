@@ -8,7 +8,7 @@ Amends [ADR 0188](./0188-low-nit-never-block.md) for the `draft_gate` low case o
 
 Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): a `failOpen` `defer` on a `low` cluster is not floored.
 
-Amended by [4082](./4082-judge-kept-low-reaches-the-fixer.md): an `act` on a cluster holding a `low` keeps its disposition in every round and reaches the fixer.
+Amended by [4083](./4083-judge-kept-low-reaches-the-fixer.md): an `act` on a cluster holding a `low` keeps its disposition in every round and reaches the fixer.
 
 ## Context
 

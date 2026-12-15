@@ -426,7 +426,7 @@ test("a low act item, a mixed list and an empty severity list are not refused by
   assert.deepEqual(await decideFixerRoundAuthority(args({ lowNitOnly: false, actSeverities: ["nit"] }), makeIo({ rounds: 2, round: 2, cap: 4 })), { capRoundHead: HEAD }, "the floor reads only a low-or-nit-only list");
 });
 
-// ADR 4082: replays PR 2945 round 5 and L166 (a judge-kept low reaches the fixer at pre_approval_gate, where the resolver counts round 0 and lowFixCapped is true).
+// ADR 4083: replays PR 2945 round 5 and L166 (a judge-kept low reaches the fixer at pre_approval_gate, where the resolver counts round 0 and lowFixCapped is true).
 test("a pre_approval_gate act list holding a low reaches the fixer, and a nit-only list is refused", async () => {
   const capped = (over) => makeIo({ rounds: 1, cap: 4, resolve: () => ({ lowFixCapped: true, round: 0, cap: 4 }), ...over });
   for (const actSeverities of [["low"], ["low", "nit"], ["medium"]]) {

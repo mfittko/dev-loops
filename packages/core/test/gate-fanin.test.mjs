@@ -1597,7 +1597,7 @@ describe("applyJudgeDispositions (#1525)", () => {
     });
   });
 
-  // ADR 0188, ADR 0339 and ADR 4082: an all-nit act is fixed in draft round 1 and rejected after; an act on a low stays act in every round; a defer on a low floors at reject from round 2 unless the judge names a lowException.
+  // ADR 0188, ADR 0339 and ADR 4083: an all-nit act is fixed in draft round 1 and rejected after; an act on a low stays act in every round; a defer on a low floors at reject from round 2 unless the judge names a lowException.
   describe("low and nit act coercion (ADR 0188)", () => {
     const act = { disposition: "act", title: "t", detail: "d", fix: "f", rationale: "r" };
     const cluster = (...severities) => severities.map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: 0 }));
@@ -1617,7 +1617,7 @@ describe("applyJudgeDispositions (#1525)", () => {
       assert.equal(findings[0].judgeReason, undefined);
     });
 
-    test("a cluster holding a low and a nit is one disposition: the judge's act stays act in every round and at pre_approval_gate (ADR 4082)", () => {
+    test("a cluster holding a low and a nit is one disposition: the judge's act stays act in every round and at pre_approval_gate (ADR 4083)", () => {
       const verdict = judgeVerdict([{ index: 0, ...act }]);
       for (const options of [{ pastCap: false, round: 1 }, { pastCap: false, round: 2 }, { pastCap: false, round: 5 }, { pastCap: true, round: 0 }, { pastCap: true, round: 3 }]) {
         assert.deepEqual(applyJudgeDispositions(cluster("low", "nit"), verdict, options).findings.map((f) => f.judgeDisposition), ["act", "act"], JSON.stringify(options));
@@ -1746,14 +1746,14 @@ describe("applyJudgeDispositions (#1525)", () => {
       assert.throws(() => applyJudgeDispositions(cluster("low"), judgeVerdict([{ index: 0, ...act, failOpen: "yes" }])), /failOpen must be a boolean/);
     });
 
-    test("at the cap a ledger of 3 low and 1 nit judged act keeps the 3 lows and the rejected nit, so the round composes findings_present (ADR 4082)", () => {
+    test("at the cap a ledger of 3 low and 1 nit judged act keeps the 3 lows and the rejected nit, so the round composes findings_present (ADR 4083)", () => {
       const findings = ["low", "low", "low", "nit"].map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: i }));
       const { findings: out } = applyJudgeDispositions(findings, judgeVerdict(findings.map((_f, i) => ({ index: i, ...act }))), { pastCap: true });
       assert.equal(listOpenActItems(out).length, 3);
       assert.equal(composeReviewVerdict("findings_present", out), "findings_present");
     });
 
-    test("in draft round 2 the same ledger keeps the 3 lows as act items and rejects the all-nit cluster (ADR 4082)", () => {
+    test("in draft round 2 the same ledger keeps the 3 lows as act items and rejects the all-nit cluster (ADR 4083)", () => {
       const findings = ["low", "low", "low", "nit"].map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: i }));
       const run = (round) => applyJudgeDispositions(findings, judgeVerdict(findings.map((_f, i) => ({ index: i, ...act }))), { pastCap: false, round }).findings;
       assert.equal(listOpenActItems(run(1)).length, 4);

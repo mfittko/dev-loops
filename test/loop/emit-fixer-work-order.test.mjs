@@ -1157,7 +1157,7 @@ test("F1: missing or conflicting source and authority refuse before dispatch", a
     assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
     assert.equal((await emit({ gate: "pre_approval_gate", phase: "full" })).workOrder.source, "act-list");
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "low" })]));
-    // ADR 4082: a low-only act list the judge kept reaches the fixer at pre_approval_gate (PR 2945 replay, L166).
+    // ADR 4083: a low-only act list the judge kept reaches the fixer at pre_approval_gate (PR 2945 replay, L166).
     assert.equal((await emit({ gate: "pre_approval_gate", phase: "full" })).workOrder.source, "act-list");
     await rm(path.join(wt, ".devloops.json"));
     // A nit-only list is fixable in draft round 1 below the cap; refused on a gate with no round count.

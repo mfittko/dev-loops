@@ -1293,7 +1293,7 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
         throw new Error(`judge disposition for cluster ${d.index} defers a cluster whose severity is ${blocked}; a high or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION) — fail closed`);
       }
     }
-    // ADR 0188, ADR 4082: a disposition is coerced from the cluster each finding is projected into and the ORIGINAL severities
+    // ADR 0188, ADR 4083: a disposition is coerced from the cluster each finding is projected into and the ORIGINAL severities
     // (read before any promotion, so the result never depends on disposition order). failOpen promotes a cluster holding a low
     // to medium and keeps act in every round; else (failOpen is ignored on an all-nit cluster) an all-nit cluster stays act only in
     // draft round 1 (the fixer fixes it) and rejects after; a low/nit cluster with a low (its nit members ride along,
@@ -1333,7 +1333,7 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
     // A failOpen cluster is never floored: a failOpen defer keeps its disposition and blocks at the cap (GATE-EXEC-SOFT-CAP).
     const lowFloored = lowOrNitOnly && !allNit && !pastCap && round >= 2 && !lowException && !failOpen;
     const nitFloored = allNit && disposition === "act" && !(round === 1 && !pastCap);
-    // ADR 4082: an act on a low cluster is the judge's call in every round, so only a defer floors.
+    // ADR 4083: an act on a low cluster is the judge's call in every round, so only a defer floors.
     const lowFlooredToReject = lowFloored && disposition === "defer";
     if (disposition === "act" && failOpen && lowOrNitOnly && severities.includes("low")) {
       promote = true;
