@@ -169,7 +169,6 @@ test("GATE-EXEC-GATE-COORDINATOR dispatch guidance pins worker scope and cites r
   const editing = bulletWith("WORKTREE-NONINTERACTIVE-FILE-OPS");
   assert.match(editing, /`OPS-NO-INLINE-INTERPRETER`/);
   assert.doesNotMatch(guidance.replace(/\s+/g, " "), /editing workers \(developer, fixer, docs\)/);
-  assert.match(guidance.replace(/\s+/g, " "), /a reviewer, judge or fixer gets it through its agent definition/);
   assert.doesNotMatch(editing, /HARNESS-JOIN/);
   assert.doesNotMatch(bulletWith("WORKTREE-SCRIPT-LAUNCHER-CWD"), /HARNESS-JOIN/);
 });

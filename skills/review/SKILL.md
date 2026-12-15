@@ -84,7 +84,8 @@ Every command of this route runs with the round's checkout as the launcher root 
    `scripts/github/pull-work-order.mjs` and the `<executionIdentity>`,
    ADR 0115). The reviewer runs the line exactly as dispatched
    and follows the pulled work order, which references the identical neutral
-   evidence and carries its angle prompts — unchanged from draft/
+   evidence and names its angles (their prompts are keyed `angle:<name>`
+   sections of the pinned review template) — unchanged from draft/
    pre-approval fan-out; no new reviewer angles, no bespoke review agent.
 4. **Phase 3 — fan-in + post.** `node scripts/loop/consolidate-fanin.mjs
    --gate review [...] --emit-plan <emit-plan-path> --ledger-out <path>`

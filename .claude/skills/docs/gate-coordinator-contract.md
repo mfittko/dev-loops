@@ -54,7 +54,7 @@ emitter call, no round id. Immediately before the Phase 2 fan-out the gate coord
 as its direct child and never routes the round through a further nested driver.
 
 Dispatch guidance. A reviewer or judge dispatch is exactly the emitted `dispatchPrompt`. Its pulled
-work order carries the spec pointer, and its agent definition cites the rules it needs. The developer, docs and quality worker dispatch uses
+work order carries the spec pointer, and its role template cites the rules it needs. The developer, docs and quality worker dispatch uses
 `scripts/loop/emit-worker-work-order.mjs` to resolve the issue, the PR body on the `pr_body` path or the plan file. Dispatch its exact `dispatchPayload`
 and accept the hand-back only after `scripts/loop/verify-worker-handback.mjs` verifies both of its pull receipts.
 Relay the fixer's `dispatchPayload` unchanged from `scripts/loop/emit-fixer-work-order.mjs`. Its pull line carries the execution identity. The dispatch never restates issue-specific spec.
@@ -63,9 +63,9 @@ need it:
 
 - agents that dispatch children, such as the gate coordinator: `GATE-EXEC-HARNESS-JOIN`;
 - editing workers (developer, docs, quality): `WORKTREE-NONINTERACTIVE-FILE-OPS` and
-  `OPS-NO-INLINE-INTERPRETER` (a fixer gets both through its agent definition; a reviewer and judge get only `WORKTREE-NONINTERACTIVE-FILE-OPS` that way);
+  `OPS-NO-INLINE-INTERPRETER` (a fixer gets both through its role template; a reviewer and judge get only `WORKTREE-NONINTERACTIVE-FILE-OPS` that way);
 - editing workers and fixers: `OPS-EDITOR-TOOL-WRITES`, through the role template;
-- script runners (any role that runs repo scripts; a reviewer, judge or fixer gets it through its agent definition):
+- script runners (any role that runs repo scripts; a reviewer, judge or fixer gets it through its role template):
   `WORKTREE-SCRIPT-LAUNCHER-CWD`.
 
 A worker, reviewer, judge or fixer dispatches no children and receives no join rule.
