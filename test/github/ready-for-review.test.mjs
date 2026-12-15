@@ -22,7 +22,7 @@ function passingCommentDiscipline() {
   return { ok: true, outcome: "pass", findings: [], reasons: [] };
 }
 
-import { describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
@@ -46,7 +46,8 @@ const runNode = async (args = [], options = {}) => {
     });
     return { code: 0, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
   } catch (error) {
-    return { code: 1, stdout: "", stderr: `${error instanceof Error ? error.message : String(error)}\n` };
+    const recovery = typeof error?.recovery === "string" ? `recovery: ${error.recovery}\n` : "";
+    return { code: 1, stdout: "", stderr: `${error instanceof Error ? error.message : String(error)}\n${recovery}` };
   }
 };
 
@@ -495,6 +496,20 @@ test("final ready failure preserves stderr or an honest exit fallback", async ()
   } finally { await rm(tempDir, { recursive: true, force: true }); }
 });
 
+test("a flagged comment refuses the ready flip with a named recovery and marks nothing ready (ADR 4122)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-comment-discipline-"));
+  try {
+    const { env } = await preReadyGhStub(tempDir, { closingIssueNodes: [{ number: 55 }] });
+    await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, {
+      env, repoRoot: tempDir, runChild: env[GH_RUNNER],
+      evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire,
+      evaluateCommentDiscipline: async () => ({ outcome: "block", reasons: ["scripts/sample.mjs:1 cites an issue"] }),
+    }), (error) => /blocked by comment discipline: scripts\/sample\.mjs:1/.test(error.message) && error.recovery === COMMENT_DISCIPLINE_RECOVERY);
+    const calls = await readGhCalls(tempDir);
+    assert.ok(!calls.some((call) => call[0] === "pr" && call[1] === "ready"));
+  } finally { await rm(tempDir, { recursive: true, force: true }); }
+});
+
 test("marking ready with a board configured makes no board call and returns no boardSync field", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-board-none-"));
   try {
@@ -858,6 +873,7 @@ test("an escalated PR whose body fails the PR-description check still refuses (i
   });
   assert.equal(result.code, 1);
   assert.match(result.stderr, /PR-description contract/);
+  assert.ok(result.stderr.includes(`recovery: ${PR_BODY_SPEC_RECOVERY}`), result.stderr);
   assert.ok(!calls.some((call) => call[0] === "pr" && ["ready", "comment"].includes(call[1])));
 });
 

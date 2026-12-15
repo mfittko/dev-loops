@@ -87,7 +87,8 @@ Behavior:
   - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
   - fetches only \`origin <base>\` before the changelog check; refuses with \`base_fetch_failed_before_pr\` on fetch failure
   - validates \`--base\` as a non-empty literal branch name before that fetch: refuses empty values, options, refspecs and revision syntax; valid branch names remain supported
-  - refuses with \`changelog_incomplete_before_pr\` (LIFECYCLE-CHANGELOG-COMPLETENESS) against the fetched base when the selected head equals checkout HEAD; skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
+  - warns on stderr (\`[create-pr] warning: LIFECYCLE-CHANGELOG-COMPLETENESS\`) and still creates the PR when the changelog check fails against the fetched base and the selected head equals checkout HEAD (CI test:docs stays the fail-closed check); skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
+  - warns on stderr, and still creates the PR, when the added lines carry a flagged comment (LOCAL-COMMENT-DISCIPLINE) or a tracker-backed body fails the PR-description contract; \`ready-for-review\` and the raw \`gh pr ready\` hook path refuse on both, each with a \`recovery\`
   - after a successful create, prints one JSON line \`{"adrTripwire":...,"sizeBudget":...}\` (ADR-TRIPWIRE-EARLY-SURFACE);
     a block or unknown outcome is advisory and never refuses the already-created PR
   - after a \`Something went wrong\` gh error, lists the open PRs for the head and base once: exactly one found prints its URL and exits 0 (a \`[create-pr] read-back:\` note on stderr); otherwise exits 1 with a \`recovery\` field
@@ -96,8 +97,8 @@ Examples:
   node <resolved-skill-scripts>/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
 Notes:
   - Run \`scripts/github/ready-for-review.mjs\` later to leave draft state; this wrapper never opens a ready PR.
-  - Wrapper-owned validation: \`--ready\` (rejected), literal \`--base\` branch names (before fetch), \`--issue\` closing-reference enforcement, the tracker-backed PR-body spec contract (same \`validate-pr-body-spec\` the ready boundary runs — a non-conformant body fails closed at create), and the linked-PR duplicate guard; all other argument validation is left to \`gh pr create\`.
-  - A tracker-backed PR (a closing issue via \`--issue\`/\`Closes #N\`) must carry the spec-of-record sections (Objective, In scope, Acceptance criteria + Definition of done checklists, explicit Non-goals) or create fails closed; issue-less \`--lightweight\` PRs carry no closing reference and are exempt. Canonical skeleton: \`skills/dev-loop/templates/pr-body.md\`.
+  - Wrapper-owned validation: \`--ready\` (rejected), literal \`--base\` branch names (before fetch), \`--issue\` closing-reference enforcement, the tracker-backed PR-body spec contract (same \`validate-pr-body-spec\` the ready boundary runs — a non-conformant body warns at create and fails closed at the ready flip), and the linked-PR duplicate guard; all other argument validation is left to \`gh pr create\`.
+  - A tracker-backed PR (a closing issue via \`--issue\`/\`Closes #N\`) must carry the spec-of-record sections (Objective, In scope, Acceptance criteria + Definition of done checklists, explicit Non-goals) or create warns and the ready flip refuses; issue-less \`--lightweight\` PRs carry no closing reference and are exempt. Canonical skeleton: \`skills/dev-loop/templates/pr-body.md\`.
   - \`--issue <n>\` makes the closing reference a MUST (refused if missing or mismatched); without \`--issue\` the closing keyword is not enforced.
   - The linked-PR duplicate guard runs for any closing keyword/\`--issue\` and fails closed on ambiguity when the probe cannot run.
 Exit codes:
@@ -106,7 +107,6 @@ Exit codes:
   N  same non-zero exit code returned by \`gh pr create\``.trim();
 const parseError = buildParseError(USAGE);
 const BASE_FETCH_FAILED_BEFORE_PR = "base_fetch_failed_before_pr";
-const CHANGELOG_INCOMPLETE_BEFORE_PR = "changelog_incomplete_before_pr";
 const READY_FLAG_PATTERN = /^--ready(?:$|=)/u;
 // Bare and inline-boolean forms, mirroring DRAFT_FLAG_PATTERN below: every
 // matching token is consumed (never forwarded to gh, which rejects unknown
@@ -670,6 +670,8 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   // error, a malformed-ref rejection, or an evaluator bug propagates and
   // refuses PR creation, matching how the ready boundary lets it throw.
   let resolvedHead = "HEAD";
+  // Create-time findings the ready flip re-checks (or CI owns) report as warnings, not refusals (ADR 4122).
+  const warnings = [];
   const skipNotices = [];
   const baseForDiff = hasBase ? sources.base : baseDefault;
   if (typeof baseForDiff === "string" && baseForDiff.trim().length > 0) {
@@ -712,7 +714,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
         env: diffEnv,
       });
       if (commentDiscipline.outcome === "block") {
-        throw parseError(`comment discipline blocked before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}. Recovery: emit a developer order with \`emit-worker-work-order.mjs --role developer --instruction-file <path>\` whose correction names the flagged lines, and dispatch its pointer`);
+        warnings.push(`comment discipline flagged before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}. The ready flip refuses until fixed. Recovery: emit a developer order with \`emit-worker-work-order.mjs --role developer --instruction-file <path>\` whose correction names the flagged lines, and dispatch its pointer`);
       }
       const oid = (ref) => execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -734,7 +736,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
           code = 1;
         }
         if (code !== 0) {
-          throw Object.assign(parseError(`LIFECYCLE-CHANGELOG-COMPLETENESS: ${diagnostics.join("; ")}`), { code: CHANGELOG_INCOMPLETE_BEFORE_PR });
+          warnings.push(`LIFECYCLE-CHANGELOG-COMPLETENESS: ${diagnostics.join("; ")}. CI (test:docs) stays the fail-closed check; add a changes/<slug>.md fragment before the ready flip`);
         }
         for (const line of diagnostics) if (line.startsWith("changelog completeness check skipped")) skipNotices.push(line);
       }
@@ -802,7 +804,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     // (neither a closing reference nor a Refs slice line) is exempt.
     const prBodySpec = validateTrackerBackedPrBodySpec({ body: body ?? "", closingIssues: [linkedIssue] });
     if (!prBodySpec.ok) {
-      throw parseError(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the body must independently carry Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference (or a Refs #${linkedIssue} [slice: <id>] line). See the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
+      warnings.push(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the ready flip refuses until the body independently carries Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference (or a Refs #${linkedIssue} [slice: <id>] line). Recovery: fix the body with \`pr edit\` per the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
     }
   }
   if (closingIssue !== null) {
@@ -822,6 +824,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   }
   // Emit the skip notice only after every later wrapper check passed, so a refusal keeps stderr JSON-only.
   for (const line of skipNotices) process.stderr.write(`[create-pr] ${line}\n`);
+  for (const line of warnings) process.stderr.write(`[create-pr] warning: ${line}\n`);
   let { code, stdout, stderr } = await spawnCreatePr(ghArgs, runtime, { captureStdout: issueLess });
   // GitHub can land the create and still return "Something went wrong": read the open PRs for the head once
   // before reporting a failure, so the caller never blind-retries into a duplicate PR.
@@ -895,7 +898,7 @@ if (isDirectCliRun(import.meta.url)) {
   } catch (error) {
     // Preserve typed preflight refusals; formatCliError forwards config_load_failed alone.
     const envelope = JSON.parse(formatCliError(error));
-    if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR, CHANGELOG_INCOMPLETE_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
+    if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
     process.stderr.write(`${JSON.stringify(envelope)}\n`);
     process.exitCode = 1;
   }

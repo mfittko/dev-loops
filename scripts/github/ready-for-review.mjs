@@ -89,6 +89,10 @@ export function parseReadyForReviewCliArgs(argv) {
 // `question` bucket splits from every other gate-authored severity because
 // the two need genuinely different remedies. Exported for direct assertion
 // (the refusal text is asserted per blocking reason).
+// The ready flip is the fail-closed point for these two checks (ADR 4122); `pr create` only warns.
+export const COMMENT_DISCIPLINE_RECOVERY = "emit a developer order with `emit-worker-work-order.mjs --role developer --instruction-file <path>` whose correction names the flagged lines, dispatch its pointer, then rerun the ready flip";
+export const PR_BODY_SPEC_RECOVERY = "fix the PR body with `pr edit` so it carries the sections named in the error (skeleton: skills/dev-loop/templates/pr-body.md), then rerun the ready flip";
+
 export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
   const question = breakdown?.question ?? 0;
   const nit = breakdown?.nit ?? 0;
@@ -256,7 +260,7 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     repoRoot,
   });
   if (commentDiscipline.outcome === "block") {
-    throw new Error(`PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`);
+    throw Object.assign(new Error(`PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`), { recovery: COMMENT_DISCIPLINE_RECOVERY });
   }
   // Fail-closed PR-description contract for a TRACKER-BACKED PR (issue #1863):
   // mirrors pre-pr-ready-gate.mjs's guard on the raw `gh pr ready` path — no
@@ -270,7 +274,7 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: specIssues })
     : null;
   if (prBodySpec && !prBodySpec.ok) {
-    throw new Error(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`);
+    throw Object.assign(new Error(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`), { recovery: PR_BODY_SPEC_RECOVERY });
   }
   // restore-ready's seam (skipCiPrecondition) skipped CI, so the marker
   // verdict read above is the ONLY evidence the head is still clean; re-read
