@@ -199,7 +199,7 @@ test("runCli: --jq extracts the comment URL", async () => {
 const GRILL_CLEAN_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n";
 const GRILL_CLEAN_RESULTS = `${GRILL_HEADING}\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected`;
 
-async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove }) {
+async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove, assignees = [] }) {
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-board-"));
   try {
     if (withBoard) await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
@@ -211,6 +211,9 @@ async function postGrillResults({ labels = ["prio:1"], pr = false, board = new M
       calls.push(args);
       const query = args.find((arg) => arg.startsWith("query=")) ?? "";
       if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees }), stderr: "" };
+      if (args[0] === "api" && args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "viewerlogin" }), stderr: "" };
+      if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
       if (args[0] === "api" && args[1] === "repos/o/n/issues/7" && failLabels) return { code: 1, stdout: "", stderr: "gh: simulated labels failure" };
       if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr, labels }), stderr: "" };
       if (query.includes("lastEditedAt")) {
@@ -246,6 +249,25 @@ test("runCli: a grill-clean prio:0 issue moves from Backlog to Next Up and to th
   const r = await postGrillResults({ labels: ["prio:0", "bug"], board: new Map([[7, "Backlog"]]) });
   assert.equal(r.board.get(7), "Next Up");
   assert.equal(r.reordered.length, 1);
+});
+
+test("runCli: a grill-clean prio:0 unassigned issue gets @me before the card moves", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Backlog"]]) });
+  const edit = r.calls.findIndex((args) => args[0] === "issue" && args[1] === "edit");
+  assert.ok(edit >= 0, "expected an issue edit");
+  assert.deepEqual(r.calls[edit].slice(-2), ["--add-assignee", "@me"]);
+  assert.ok(edit < r.calls.findIndex((args) => args.join(" ").includes("updateProjectV2ItemFieldValue")), "the assignee write must precede the board write");
+  assert.equal(r.board.get(7), "Next Up");
+});
+
+test("runCli: a grill-clean issue assigned to another human is refused with no write and the post still succeeds", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Backlog"]]), assignees: [{ login: "alice" }] });
+  assert.equal(r.code, 0);
+  assert.equal(JSON.parse(r.stdout).commentUrl, COMMENT_URL);
+  assert.equal(r.stderr.trim().split("\n").length, 1);
+  assert.match(r.stderr, /board: grill-clean promotion failed: .*QUEUE-NEXT-UP-OWNERSHIP.*alice.*dev-loops loop startup --pr <pr> --review/);
+  assert.equal(r.board.get(7), "Backlog");
+  assert.equal(r.calls.some((args) => (args[0] === "issue" && args[1] === "edit") || args.join(" ").includes("updateProjectV2ItemFieldValue")), false);
 });
 
 for (const column of ["In Progress", "Done", "On hold", "Next Up"]) {
@@ -322,6 +344,8 @@ test("runCli: run from a checkout subdirectory, the grill-clean card still moves
     const run = async (cmd, args, env) => {
       const query = args.find((arg) => arg.startsWith("query=")) ?? "";
       if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees: [] }), stderr: "" };
+      if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
       if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr: false, labels: ["prio:1"] }), stderr: "" };
       if (query.includes("lastEditedAt")) {
         return { code: 0, stdout: JSON.stringify({ body: GRILL_CLEAN_BODY, lastEditedAt: null, comments: { nodes: [{ body: GRILL_CLEAN_RESULTS, createdAt: "2026-12-01T00:00:00Z" }] } }), stderr: "" };
