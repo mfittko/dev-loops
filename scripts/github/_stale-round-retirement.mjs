@@ -251,7 +251,7 @@ async function findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDi
 }
 
 // The roundId that binds a retire command to the round the plan records now. Null (the unbound command) when the plan sits under a root other than the command's --tmp-root, because the tool reads the plan under --tmp-root and a bound command would refuse round_mismatch in a loop.
-async function readBoundRoundId({ repo, pr, gate, headSha, planRoot, tmpRoot }) {
+export async function readBoundRoundId({ repo, pr, gate, headSha, planRoot, tmpRoot }) {
   if (path.resolve(planRoot) !== path.resolve(tmpRoot)) return null;
   const roundId = (await readEmitPlan({ repo, pr, gate, headSha, tmpRoot: planRoot }))?.roundId;
   return typeof roundId === "string" && roundId.trim() !== "" ? roundId : null;

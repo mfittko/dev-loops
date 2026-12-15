@@ -3643,6 +3643,19 @@ test("a --pending emit whose keyed-plan restore fails returns the structured ref
   });
 });
 
+test("a full emission whose context has no groups refuses with zero units and does not restore the prior plan (3884)", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const { id, tmpRoot, emitArgs, contextPath } = await setupThreeAngleRound(repoRoot);
+    const artifact = JSON.parse(await readFile(contextPath, "utf8"));
+    artifact.fanout = { ...artifact.fanout, groups: [], pendingGroups: [] };
+    await writeFile(contextPath, JSON.stringify(artifact), "utf8");
+    const full = runEmitCli(emitArgs, { cwd: repoRoot });
+    assert.notEqual(full.status, 0);
+    assert.match(JSON.parse(full.stdout).error, /resolves zero units/);
+    assert.equal(existsSync(buildGateEmitPlanPath({ ...id, tmpRoot })), false, "no prior plan is restored outside --pending");
+  });
+});
+
 // Review thread PRRT_kwDOScHU786_37ek: after a crash between judge re-emission and the findings-log write, the rebuild reports no `rejudge` and every angle has a completed artifact.
 // With no keyed emit plan, runbook step 7 emits that round without --pending (the full emission retires it) and --pending resolves zero pending units and refuses.
 // With a keyed plan and no findings log, step 7 adds --pending, which restores the plan and returns the fan-in recovery.

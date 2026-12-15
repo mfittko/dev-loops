@@ -626,10 +626,12 @@ test("--round-id refuses round_mismatch for another round or no plan, moves noth
     assert.deepEqual(await snapshotTree(tmpRoot), before, "no file moved, none written");
 
     await rm(buildGateEmitPlanPath({ ...ROUND_KEY, tmpRoot }));
+    const beforeMissing = await snapshotTree(tmpRoot);
     const missing = await retireGateRound({ ...roundArgs("r-old"), noFindingsArtifacts: true, tmpRoot }).catch((e) => e);
     assert.equal(missing.refusal, "round_mismatch");
     assert.match(missing.message, /no readable keyed emit plan/);
     assert.equal(existsSync(path.join(tmpRoot, "retired-gate-rounds")), false);
+    assert.deepEqual(await snapshotTree(tmpRoot), beforeMissing, "the missing-plan refusal moves nothing");
   });
 });
 

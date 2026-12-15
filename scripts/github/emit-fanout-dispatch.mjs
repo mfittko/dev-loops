@@ -714,7 +714,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const allCarried = pendingOnly && Array.isArray(fanout.groups) && fanout.groups.length > 0
     && fanout.groups.every((unit) => normalizeUnitAngles(unit).length > 0
       && normalizeUnitAngles(unit).every((angle) => carried.has(angle.trim().toLowerCase())));
-  if (Array.isArray(units) && units.length === 0 && !allCarried && priorPlan?.units?.length > 0) {
+  if (Array.isArray(units) && pendingOnly && units.length === 0 && !allCarried && priorPlan?.units?.length > 0) {
     // Every unit is delivered, also on a context rebuilt after the artifacts (liveCompleted is then empty).
     // The start-of-flow rm deleted the keyed plan: restore it so fan-in still finds the round's units.
     try {
