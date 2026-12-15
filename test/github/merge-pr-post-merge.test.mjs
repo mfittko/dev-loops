@@ -96,6 +96,8 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
     detectOriginSlug: () => "mfittko/dev-loops",
     evaluateAdrTripwire: async () => ({ outcome: "pass" }),
     readMergeDiff: () => "",
+    // The base `.devloops` read needs origin/main; the no-origin case removes that ref, so stub the read.
+    readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
     loadConfig: async () => ({ config: { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 } }, errors: [] }),
   };
   if (postMergeSteps) runtime.postMergeSteps = postMergeSteps;

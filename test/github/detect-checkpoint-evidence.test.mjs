@@ -43,6 +43,7 @@ import {
   isSizeOutcomeT1Clean,
   coerceUnresolvedThreadCount,
   EVIDENCE_STATE,
+  readHeadDevloopsSource,
 } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { fetchGithubReviewThreadsPayload } from "../../scripts/github/capture-review-threads.mjs";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -5096,4 +5097,29 @@ test("buildPreMergeGateCheck passes on a clean draft_gate comment rendered at a 
   assert.notEqual(parsed.headSha, evidence.currentHeadSha);
   assert.equal(buildPreMergeGateCheck(evidence, 0).ok, true);
   assert.equal(buildPreMergeGateCheck(evidence, 1).ok, false);
+});
+
+test("readHeadDevloopsSource ignores an inherited GIT_DIR that names another repository", async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), "dev-loops-head-source-repo-"));
+  const other = await mkdtemp(path.join(os.tmpdir(), "dev-loops-head-source-other-"));
+  const savedGitDir = process.env.GIT_DIR;
+  try {
+    const g = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+    g(repo, "init", "-q");
+    g(other, "init", "-q");
+    g(repo, "config", "user.email", "t@example.com");
+    g(repo, "config", "user.name", "t");
+    await writeFile(path.join(repo, ".devloops"), "version: 1\n", "utf8");
+    g(repo, "add", "-A");
+    g(repo, "commit", "-qm", "base");
+    const sha = g(repo, "rev-parse", "HEAD").trim();
+    process.env.GIT_DIR = path.join(other, ".git");
+    const result = readHeadDevloopsSource(repo, sha);
+    assert.equal(result.ok, true);
+    assert.equal(result.raw, "version: 1\n");
+  } finally {
+    if (savedGitDir === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = savedGitDir;
+    await rm(repo, { recursive: true, force: true });
+    await rm(other, { recursive: true, force: true });
+  }
 });
