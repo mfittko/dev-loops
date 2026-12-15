@@ -98,7 +98,7 @@ export async function publishExecution({ tmpRoot, identity, rooted = true }) {
 }
 
 // The one dispatch-adapter table (ADR 2482): each role names the agent a harness launches; a role without an entry has no agent definition.
-const DISPATCH_AGENTS = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop", ...Object.fromEntries(EMITTED_WORKER_ROLES.map((role) => [role, role])) };
+const DISPATCH_AGENTS = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop", "gate-coordinator": "gate-coordinator", ...Object.fromEntries(EMITTED_WORKER_ROLES.map((role) => [role, role])) };
 const IDENTITY_PREFIX_OF = Object.fromEntries(Object.entries(IDENTITY_ROLES).map(([prefix, role]) => [role, prefix]));
 export const DISPATCH_HARNESSES = ["claude", "pi", "codex"];
 
@@ -111,6 +111,9 @@ export function claudeAgentType(agent, cwd = process.cwd(), env = process.env) {
   } catch { /* not a source checkout */ }
   return `dev-loops:${agent}`;
 }
+
+/** The Claude agent types a gate coordinator dispatches its round children as in `cwd` (the context carries them, so the template names no checkout rule). */
+export const gateChildAgentTypes = (cwd) => ({ review: claudeAgentType("review", cwd), judge: claudeAgentType("judge", cwd) });
 
 /** The agent a harness launches for `role`. Any role or harness without an adapter refuses with `unsupported_adapter`, never a prose fallback. */
 export function assertDispatchAdapter(role, harness) {
@@ -218,9 +221,10 @@ export class WorkOrderRefusal extends Error {
   constructor(refusal, message, retryable = false, recovery = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
 }
 
-// A worker ref survives replacement, so a late pull must publish only to its own execution.
+// A worker ref (and a gate-coordinator round ref) survives replacement, so a late pull must publish only to its own execution.
 function receiptName(ref, execution) {
-  const worker = EMITTED_WORKER_ROLES.includes(ref.split(":", 1)[0]);
+  const role = ref.split(":", 1)[0];
+  const worker = EMITTED_WORKER_ROLES.includes(role) || role === "gate-coordinator";
   return `${sha256Hex(worker ? `${ref}\n${execution}` : ref)}.json`;
 }
 export const pullReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", receiptName(ref, execution));

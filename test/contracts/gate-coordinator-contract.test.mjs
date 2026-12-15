@@ -200,17 +200,21 @@ test("the Pi surface (package.json's pi manifest and the rendered agent) carries
 // ADR 0112: the gate coordinator is a dedicated agent definition.
 const GATE_COORDINATOR_AGENT = "agents/gate-coordinator.agent.md";
 
-test("the gate-coordinator agent names the rule, the verbatim relay and defers the typed round result to the rule", async () => {
-  const body = await readRepo(GATE_COORDINATOR_AGENT);
-  assert.match(body, /^name: "gate-coordinator"$/m);
+const GATE_COORDINATOR_TEMPLATE = "agents/templates/gate-coordinator.md";
+
+test("the gate-coordinator agent pulls its brief, and its role template names the rule, the verbatim relay and defers the typed round result to the rule", async () => {
+  const agent = await readRepo(GATE_COORDINATOR_AGENT);
+  assert.match(agent, /^name: "gate-coordinator"$/m);
+  assert.match(agent, /pull-work-order\.mjs --role gate-coordinator <executionIdentity>/);
+  const body = await readRepo(GATE_COORDINATOR_TEMPLATE);
   assert.match(body, /GATE-EXEC-GATE-COORDINATOR/);
-  // The agent cites the rule for the typed result; the contract owns the field list (asserted against the rule above).
+  // The template cites the rule for the typed result; the contract owns the field list (asserted against the rule above).
   assertClaims(body, [
     ["relay", "`dispatchPrompt`", "byte for byte"],
     ["typed round result", "`GATE-EXEC-GATE-COORDINATOR`"],
-  ], "gate-coordinator agent");
+  ], "gate-coordinator template");
   const boundary = body.slice(body.indexOf("## Boundary"));
-  assertClaims(boundary, [["tracked-file edits", "verdict comment", "ready flip", "push", "merge", "fixer dispatch"]], "agent boundary");
+  assertClaims(boundary, [["tracked-file edits", "verdict comment", "ready flip", "push", "merge", "fixer dispatch"]], "template boundary");
 });
 
 test("renderPiAgent maps the gate-coordinator subagent tool to the Pi subagent tool", async () => {
@@ -287,8 +291,8 @@ test("the coordinator template reads only the gate coordinator's typed round res
   assert.match(content, /The coordinator reads only the gate coordinator's typed round result, as `GATE-EXEC-GATE-COORDINATOR` lists it\./);
 });
 
-test("the gate-coordinator Dispatch model rule is scoped to Claude Code in the Pi render", async () => {
-  const rendered = renderPiAgent(await readRepo(GATE_COORDINATOR_AGENT));
+test("the gate-coordinator Dispatch model rule is scoped to Claude Code in the role template", async () => {
+  const rendered = await readRepo(GATE_COORDINATOR_TEMPLATE);
   const rule = rendered.split("\n").filter((line) => line.includes("--harness claude"));
   assert.equal(rule.length, 1);
   assert.match(rule[0], /^- On Claude Code, /);
@@ -340,8 +344,8 @@ test("the contract rule and the dev-loop agent pin the Claude Code gate topology
   }
 });
 
-test("the gate-coordinator agent definition states the step 0 check", async () => {
-  for (const file of [GATE_COORDINATOR_AGENT, ".claude/agents/gate-coordinator.md"]) {
+test("the gate-coordinator role template states the step 0 check", async () => {
+  for (const file of [GATE_COORDINATOR_TEMPLATE]) {
     const dispatch = collapse((await readRepo(file)).split("## Dispatch")[1].split("## Result")[0]);
     assert.match(dispatch, STEP0, file);
     assert.match(dispatch, /`Agent` on Claude Code, `subagent` on Pi/, file);
