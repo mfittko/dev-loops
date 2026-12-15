@@ -445,7 +445,7 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   }
   assert.match(await read("agents/templates/judge.md"), /new file, persisted state or a recovery path that no AC row names[\s\S]{0,60}`defer` on a medium or low cluster[\s\S]{0,80}`act` with the smallest remedy[\s\S]{0,40}on a high cluster[\s\S]{0,40}`reject` on an all-nit cluster/);
   const fixer = await read("agents/templates/fixer.md");
-  assert.match(fixer, /Decline an act item if it fails to reproduce or needs a new file, persisted state or recovery path without an AC row under `DESIGN-SIMPLEST-FIRST`\. Record the item and reason, naming any required addition/);
+  assert.match(fixer, /Decline an act item if it fails to reproduce or needs a new file, persisted state or recovery path without an AC row under <!-- rule-ref: DESIGN-SIMPLEST-FIRST --> `DESIGN-SIMPLEST-FIRST`\. Record the item and reason, naming any required addition/);
   assert.match(fixer, /Escalate unresolved expert decisions before editing with the question, evidence and options/);
   const grill = await read("skills/loop-grill/SKILL.md");
   const grillCite = grill.indexOf("`DESIGN-SIMPLEST-FIRST` binds the grill");
