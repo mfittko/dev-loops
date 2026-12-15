@@ -139,6 +139,10 @@ export async function computeBaseMergeCarry({ prevHead, headSha, baseRef, repoRo
 }
 
 export async function main(argv = process.argv.slice(2), { repoRoot = process.cwd(), runGit = runPinnedGit } = {}) {
+  if (argv.includes("--help")) {
+    process.stdout.write(`${USAGE}\n`);
+    return;
+  }
   try {
     const { values } = parseArgs({
       args: argv,

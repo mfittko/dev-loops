@@ -38,7 +38,13 @@ export async function reportHeadDeclaredKeys(headRoot) {
   }
 }
 
+const USAGE = "Usage: report-head-declared-keys.mjs --head-root <path>";
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.includes("--help")) {
+    console.log(USAGE);
+    process.exit(0);
+  }
   const { values } = parseArgs({ options: { "head-root": { type: "string" } }, strict: false });
   const declaredKeys = values["head-root"] ? await reportHeadDeclaredKeys(values["head-root"]) : [];
   console.log(JSON.stringify({ declaredKeys }));
