@@ -716,11 +716,14 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       // The delivered angles stay in the persisted plan as a resumed unit, so fan-in still checks their receipt (see isResumed below).
       if (doneIndexes.length > 0) {
         const pick = (list) => doneIndexes.map((index) => list[index]);
-        deliveredPrior.set(entry.scope, { ...entry, angles: pick(entryAngles), ...(entry.workOrder?.outputRefs ? { workOrder: { ...entry.workOrder, outputRefs: pick(refs) } } : { outputRefs: pick(refs) }), resumed: true });
+        const assigned = entry.workOrder?.assignedAngles;
+        // A one-angle remainder of a multi-angle unit drops its group (gate-fanin.mjs: a one-angle unit keeps it only as a full-cap tail).
+        deliveredPrior.set(entry.scope, { ...entry, angles: pick(entryAngles), ...(doneIndexes.length === 1 && entryAngles.length > 1 ? { group: null } : {}), ...(entry.workOrder?.outputRefs ? { workOrder: { ...entry.workOrder, outputRefs: pick(refs), ...(Array.isArray(assigned) && assigned.length === entryAngles.length ? { assignedAngles: pick(assigned) } : {}) } } : { outputRefs: pick(refs) }), resumed: true });
       }
       if (angles.length === 0) continue;
       pendingScopes.add(entry.scope);
-      units.push({ name: entry.name, angles, group: entry.group ?? null });
+      // The resumed unit above keeps entry.scope, so a re-added remainder gets its own name and scope.
+      units.push({ name: doneIndexes.length > 0 ? `${entry.name}-rest` : entry.name, angles, group: angles.length === 1 && entryAngles.length > 1 ? null : entry.group ?? null });
       for (const angle of angles) heldAngles.add(angle);
     }
   } else {
