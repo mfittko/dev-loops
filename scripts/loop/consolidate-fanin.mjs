@@ -45,11 +45,13 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
+import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/write-gate-context.mjs";
+import { buildGateEmitPlanPath, buildGateFaninLedgerPath, readGateContext } from "../github/write-gate-context.mjs";
+import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
+import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { writeSealed } from "../github/_gate-artifact-seal.mjs";
 import { lintFillerPhrases } from "../github/_gate-finding-text.mjs";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray, requireAbsolutePlanFilePath, validateCarryForwardPlanEntries, validateCarryForwardPlanShape, validateZeroUnitCarryProof, verifyCarryForwardPlanIdentity } from "../github/_carried-angles.mjs";
@@ -61,7 +63,7 @@ import { verifyPullReceipt, verifyPulledResult } from "../github/_work-order-pro
 import { resolveGateArtifactTmpRoot, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkResolvedAngleEvidence, consolidateFanin, countDistinctReviewers, normalizeSeverity, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
+import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkResolvedAngleEvidence, consolidateFanin, countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
 import { clusterFindings } from "@dev-loops/core/loop/finding-cluster";
 import { enforceCacheTelemetryEvidence } from "@dev-loops/core/loop/cache-telemetry-evidence";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
@@ -126,6 +128,11 @@ Optional:
                                  the deduplicated, trimmed union of the acceptance-criteria and
                                  pr-checklist artifacts' verifiedItems stamped for --head-sha. A
                                  carried or synthetic entry adds nothing.
+                                 When the round's gate context (keyed by the --emit-plan or --repo/--pr identity, --gate,
+                                 --head-sha and --tmp-root) holds verifiedItemLabels, a verifiedItems entry outside that
+                                 list refuses (exit 1) before any write with refusal "verified_items_mismatch", the
+                                 offending angles and entries, and the emit-fanout-dispatch.mjs --pending --retry-pending
+                                 command as recovery.
                                  Rejected at parse time (exit 1) when
                                  it resolves to the same path as --out — one write would otherwise
                                  destroy the other. Neither --out nor --ledger-out may resolve to a
@@ -1024,6 +1031,30 @@ async function readRetiredDispatchExecutions(tmpRoot, gate, headSha) {
   return { count, identities };
 }
 
+// A reviewer's verifiedItems entry that is not a checklist label of the round's context ticks nothing at the verdict post.
+// The context (`verifiedItemLabels`, pre_approval_gate only) is the copy that wins; a context without the field keeps the check off.
+async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan) {
+  const repo = emitPlan?.repo ?? options.repo;
+  const pr = emitPlan?.pr ?? options.pr;
+  if (options.headSha === undefined || typeof options.gate !== "string" || repo === undefined || pr === undefined) return;
+  const gate = options.gate.trim().toLowerCase();
+  if (gate !== "pre_approval_gate") return;
+  const context = await readGateContext({ repo, pr, gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
+  const labels = context?.verifiedItemLabels;
+  if (!Array.isArray(labels)) return;
+  const angles = rawArtifacts
+    .filter((artifact) => normalizeHeadShaValue(artifact.headSha) === options.headSha && VERIFIED_ITEMS_ANGLES.has(baseAngleName(artifact.angle.trim())))
+    .map((artifact) => ({ angle: artifact.angle.trim(), entries: findUnknownVerifiedItems(artifact.verifiedItems, labels) }))
+    .filter(({ entries }) => entries.length > 0);
+  if (angles.length === 0) return;
+  const detail = angles.map(({ angle, entries }) => `${angle}: ${entries.map((entry) => JSON.stringify(entry)).join(", ")}`).join("; ");
+  throw verifiedItemsMismatchError(
+    `verified_items_mismatch: verifiedItems entries are not AC/DoD checklist labels of the pr-body read (${detail}); the verdict post would tick nothing for them. Each reviewer copies an entry from its checklist line and never writes a row id such as AC1 or ac:1`,
+    `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${options.headSha} --pending --retry-pending${options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : ""}`,
+    { angles },
+  );
+}
+
 export async function consolidateGateFanin(options) {
   // Re-normalize/validate headSha here, not only in the CLI parser: a direct
   // programmatic caller bypasses parseConsolidateFaninCliArgs, and an
@@ -1174,6 +1205,7 @@ export async function consolidateGateFanin(options) {
       .join("; ");
     throw new Error(`--findings-dir "${dir}" has duplicate angle name(s) across multiple artifact files (ambiguous fan-out): ${detail}`);
   }
+  await refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan);
   if (emitPlan !== undefined) {
     // Receipts live under the MAIN checkout's tmp root (pull-work-order.mjs).
     const receiptTmpRoot = options.receiptTmpRoot ?? resolveGateArtifactTmpRoot(path.dirname(path.resolve(options.tmpRoot ?? path.join(process.cwd(), "tmp"))));
@@ -1753,7 +1785,7 @@ async function main() {
     const result = await consolidateGateFanin(options);
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
-    process.stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    process.stderr.write(`${JSON.stringify(error?.refusalPayload ?? { ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     process.exitCode = 1;
   }
 }

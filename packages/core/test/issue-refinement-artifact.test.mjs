@@ -14,7 +14,9 @@ import {
   derivePrChecklistsFromIssueMatrix,
   diffPrBodyAgainstIssue,
   extractChecklistItems,
+  extractPrBodyChecklistLabels,
   extractPrBodyUncheckedChecklistItems,
+  findUnknownVerifiedItems,
   extractUncheckedChecklistItems,
   isGateOutcomeItem,
   parseMarkdownSections,
@@ -1609,6 +1611,39 @@ test("renderPrChecklistSections replaces decorated AC and DoD headings and compa
   const rendered = renderPrChecklistSections({ prBody, issueBody: issueWith() });
   assert.doesNotMatch(rendered, /\(v2\)/u);
   assert.deepEqual(diffPrBodyAgainstIssue({ prBody: rendered, issueBody: issueWith() }), []);
+});
+
+const LABEL_BODY = [
+  "## Acceptance criteria",
+  "",
+  "- [x] First ticked row",
+  "- A plain bullet is no label",
+  "",
+  "### Edge cases",
+  "",
+  "- [ ] Nested unticked row",
+  "",
+  "## Definition of done",
+  "",
+  "- [ ] A DoD row",
+  "",
+  "## Notes",
+  "",
+  "- [ ] Outside the checklist sections",
+  "",
+].join("\n");
+
+test("extractPrBodyChecklistLabels returns checked and unchecked AC and DoD labels with ### flattening and ignores other sections", () => {
+  assert.deepEqual(extractPrBodyChecklistLabels({ body: LABEL_BODY }), ["First ticked row", "Nested unticked row", "A DoD row"]);
+  assert.deepEqual(extractPrBodyChecklistLabels({ body: null }), []);
+  assert.deepEqual(extractPrBodyChecklistLabels({}), []);
+});
+
+test("findUnknownVerifiedItems returns row ids and trims a padded exact label", () => {
+  const labels = ["Label one", "Label two"];
+  assert.deepEqual(findUnknownVerifiedItems(["AC9", "ac:11", " Label one ", "Label two"], labels), ["AC9", "ac:11"]);
+  assert.deepEqual(findUnknownVerifiedItems([7, null], labels), ["7", "null"]);
+  assert.deepEqual(findUnknownVerifiedItems(undefined, labels), []);
 });
 
 test("CHECKBOX_ROW_RE is the one checkbox-row grammar (#2898)", async () => {
