@@ -369,11 +369,11 @@ async function emitPlan({
       // A completed green run makes the red ci file stale: a fixer order would fix a head that has nothing to fix.
       if (headRun && isGreen(headRun)) throw new Refusal(`CI run ${headRun.databaseId} completed green, so ci file ${ciFile} is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
       // One jobs read serves the stale check and the timeout test; a failed read keeps the fixer route.
-      const causes = headRun && isRerunnableAttempt(headRun.attempt) ? await failedCauseJobs({ repo, runId: headRun.databaseId }, runtime).catch(() => null) : null;
+      const causes = headRun ? await failedCauseJobs({ repo, runId: headRun.databaseId }, runtime).catch(() => null) : null;
       // The candidate may be another workflow's red run while the CI run is green: when none of its failed jobs is a ci-file check or a smoke job, the ci file is stale.
       const ciNames = new Set([...ci.failedChecks.map((check) => check?.name), ...SMOKE_JOB_NAMES]);
       if (causes?.length > 0 && !causes.some((job) => ciNames.has(job.name))) throw new Refusal(`CI run ${headRun.databaseId} has no failed job named in ci file ${ciFile}, so the file is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
-      const run = causes && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId, causes }, runtime).catch(() => false) ? headRun : null;
+      const run = causes && isRerunnableAttempt(headRun.attempt) && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId, causes }, runtime).catch(() => false) ? headRun : null;
       if (run) throw new Refusal(`every failed job of CI run ${run.databaseId} attempt ${run.attempt} is a timed-out smoke job: a hang, not a code defect, so emit no fixer; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha} --run-id ${run.databaseId}, then wait for CI again`, undefined, rerunCommand({ repo, pr, headSha }, run.databaseId));
     }
     },

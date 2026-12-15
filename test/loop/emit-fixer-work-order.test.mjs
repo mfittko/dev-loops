@@ -2378,20 +2378,32 @@ test("issue 3251: a smoke-only red head whose failed jobs carry GitHub timeout a
     const green = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", conclusion: "success", attempt: 2 }]) }]);
     await assert.rejects(emitCi(fx, { runChild: green.runChild }, smokeOnly), (error) => /completed green.*stale/.test(error.message) && error.recovery === `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`);
     assert.equal(ghCalls(green), 1);
-    // A run with no numeric attempt fails closed to the fixer route and never reads the jobs.
-    const noAttempt = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed" }]) }]);
+    // Issue 3992: a Gate evidence run at the attempt cap beside a green CI run still refuses the stale smoke-only ci file.
+    const otherAtCap = makeGhMock([
+      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 1 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "Gate evidence", status: "completed", conclusion: "failure", attempt: DEFAULT_MAX_ATTEMPTS }]) },
+      { assertArgs: ["view", "8"], stdout: JSON.stringify({ jobs: [{ databaseId: 21, name: "gate-evidence", conclusion: "failure" }] }) },
+    ]);
+    await assert.rejects(emitCi(fx, { runChild: otherAtCap.runChild }, smokeOnly), /no failed job named in ci file.*stale/);
+    // A run with no numeric attempt reads the jobs, skips the timeout test and keeps the fixer route.
+    const noAttempt = makeGhMock([
+      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed" }]) },
+      { assertArgs: ["view", "7"], stdout: JSON.stringify({ jobs: [{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }] }) },
+    ]);
     assert.equal((await emitCi(fx, { runChild: noAttempt.runChild }, smokeOnly)).workOrder.source, "ci-failure");
-    assert.equal(ghCalls(noAttempt), 1);
+    assert.equal(ghCalls(noAttempt), 2);
   });
 });
 
 test("issue 3251: a timed-out smoke run at the re-run cap, or a failed live read, falls through to the fixer route", async () => {
   await withFixture(async (fx) => {
     const smokeOnly = ciFailureFor(fx.head, { failedChecks: [{ name: "viewer-smoke" }] });
-    // At the cap the re-run script would refuse, so the emitter keeps the fixer route and never reads the jobs.
-    const atCap = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", attempt: DEFAULT_MAX_ATTEMPTS }]) }]);
+    // At the cap the re-run script would refuse, so the emitter keeps the fixer route and skips the timeout annotations read.
+    const atCap = makeGhMock([
+      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", attempt: DEFAULT_MAX_ATTEMPTS }]) },
+      { assertArgs: ["view", "7"], stdout: JSON.stringify({ jobs: [{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }] }) },
+    ]);
     assert.equal((await emitCi(fx, { runChild: atCap.runChild }, smokeOnly)).workOrder.source, "ci-failure");
-    assert.equal(atCap.calls.filter((c) => c.command === "gh").length, 1);
+    assert.equal(atCap.calls.filter((c) => c.command === "gh").length, 2);
     // A gh failure in the live read never blocks the fixer.
     const ghDown = makeGhMock([{ assertArgs: ["list"], exitCode: 1, stdout: "", stderr: "HTTP 502" }]);
     assert.equal((await emitCi(fx, { runChild: ghDown.runChild }, smokeOnly)).workOrder.source, "ci-failure");
