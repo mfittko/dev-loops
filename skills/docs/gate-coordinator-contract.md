@@ -8,21 +8,12 @@ The gate coordinator owns these rules for one gate round, and the core [gate rev
 `GATE-EXEC-GATE-COORDINATOR`: Every `draft_gate` and `pre_approval_gate` review round MUST run
 in a dedicated, fresh-context **gate coordinator**, dispatched as the `gate-coordinator` agent
 (ADR 0112). This is the only sanctioned round shape. The dispatch guard ignores leading and trailing whitespace within the dispatch-pointer byte cap when it matches an emitted dispatch pointer. The gate coordinator is the "gate-round capsule" of ADR 0081. It owns exactly one round
-for one gate at one head and runs every in-round step: the step 0 dispatch-tool check, gate validation, the Phase 1 context,
-Phase 1.2 carry-forward, the Phase 2 wave dispatch of `review` agents, the
-Phase 3 fan-in, the Phase 3.5 judge, `judge-pass`, and the durable ledger write. A light-mode
+for one gate at one head and runs every in-round step from its role template. A light-mode
 `inline_single_agent` round also runs inside the gate coordinator. Inside a round, "conductor" in
 this contract means the gate coordinator. The dev-loop coordinator dispatches the gate
 coordinator with the pointer that `scripts/loop/emit-gate-coordinator-work-order.mjs` emits for the round's arguments (repo, PR, gate, head SHA and the operator focus file path, no prior heads), and the pull line of that pointer is the gate coordinator's only brief: its execution context, then its role template, the context's first required read.
 The dev-loop coordinator awaits it with a blocking join (`END-TURN-AND-AWAIT-WAKE` in
-[Anti-patterns](./anti-patterns.md)). The gate coordinator derives the prior heads with `gate prior-heads`
-(the distinct heads of the closed-round ledgers, oldest first) and reads the prior rounds' ledgers,
-judge verdicts, and prior-approvals record for this gate from their deterministic on-disk paths,
-keyed by those prior heads (a prior
-judge verdict path comes from that head's `judge-emit-plan.json` `workOrder.outputRefs`, see
-Phase 3.5 Dispatch), so
-`GATE-EXEC-JUDGE-NOT-FRESH` inputs and `judge-pass`'s `--prior-approvals` survive the fresh
-context. The dev-loop coordinator never runs these steps in its own context. The dev-loop
+[Anti-patterns](./anti-patterns.md)). The dev-loop coordinator never runs the round's steps in its own context. The dev-loop
 coordinator keeps its pre-PR full review dispatch, with the agent type
 the [Pre-PR review contract](./pre-pr-review-contract.md) names per harness; these are not
 gate-round units, are briefed in prose and never carry a `pull-work-order` invocation, so the
@@ -33,9 +24,7 @@ round resolves to `inline_single_agent`), the severity counts, the fan-in output
 durable findings-log path, the act-list path, the spec-authority identity path, and the judge
 summary. On a zero-finding skip (`GATE-EXEC-JUDGE-PHASE`) the result carries the emitter's `judgeSkipped` and
 `scopeDrift` in place of the judge summary and omits the act-list path. The result also carries the optional `overridden` list that `judge-pass` returned and the optional `questions[]` (`{ fingerprint, summary }` for each question finding the round disposes `defer`, ADR 0345). The dev-loop coordinator reports each `questions[]` entry in its hand-back as an operator decision (`defer` or `reject:` by fingerprint in the operator focus file) and does not stop the lane for it. Reviewer and judge outputs stay in the gate coordinator's context and never propagate
-to the dev-loop coordinator. The gate coordinator materializes and binds the round's evidence
-through the context builder's `requiredReads` and emits compact work orders; it never relays bulk
-evidence into a reviewer's task. The gate coordinator never posts the verdict comment, flips ready, pushes, or
+to the dev-loop coordinator. The gate coordinator never posts the verdict comment, flips ready, pushes, or
 merges; these reserved lifecycle writes stay with the dev-loop coordinator. A clean cap-round result is not complete until the dev-loop coordinator has posted its `draft_gate` verdict at the current head: `ready-for-review.mjs` refuses without it. On a head change, a
 dispatch failure that `GATE-EXEC-DISPATCH-RETRY-BACKOFF` does not recover, or a fan-in failure,
 the gate coordinator stops and returns a typed observation instead of choosing the next step. If
@@ -44,32 +33,9 @@ a typed observation. The Phase 4 fixer and each Phase 5 repeat
 are dispatched by the dev-loop coordinator, and each repeat round runs in a new gate coordinator.
 If a harness cannot fan out at the gate coordinator's depth, the round fails closed with
 `FANOUT_UNAVAILABLE_MESSAGE` ([below](gate-coordinator-fanout-contract.md#fail-closed-fan-out-unavailable--route-to-conductor))
-and never degrades to inline review. Step 0 of the round checks the gate coordinator's own tool
-surface for the dispatch tool (`Agent` on Claude Code, `subagent` on Pi), before
-`gate resolve-validation`, `write-gate-context.mjs`, the carry-forward resolver and
-`emit-fanout-dispatch.mjs`. When the dispatch tool is absent, the gate coordinator returns the
-`FANOUT_UNAVAILABLE_MESSAGE` result at once: no validation, no context, no carry-forward, no
-emitter call, no round id. Immediately before the Phase 2 fan-out the gate coordinator MUST re-read current-head CI with `wait-pr-checks.mjs --timeout 0` (the rate-limit-aware wait), and it MUST pass that result to `emit-fanout-dispatch.mjs --ci-file` (required for `draft_gate` unless `gates.draft.requireCi` is false, optional for other gates), which stops with the typed observation `ci_not_green` (`nextAction` `wait_for_ci` for pending CI, `fix_ci_failure` for red CI) when CI is no longer settled green. A round that fans out on unsettled CI loses its verdict, because `gate upsert-verdict` refuses to post on red current-head CI. On Claude Code the gate coordinator MUST run at a depth that keeps the
+and never degrades to inline review. On Claude Code the gate coordinator MUST run at a depth that keeps the
 `Agent` tool, so the agent that acts as the dev-loop coordinator dispatches the gate coordinator
 as its direct child and never routes the round through a further nested driver.
-
-Dispatch guidance. A reviewer or judge dispatch is exactly the emitted `dispatchPrompt`. Its pulled
-work order carries the spec pointer, and its role template cites the rules it needs. The developer, docs and quality worker dispatch uses
-`scripts/loop/emit-worker-work-order.mjs` to resolve the issue, the PR body on the `pr_body` path or the plan file. Dispatch its exact `dispatchPayload`
-and accept the hand-back only after `scripts/loop/verify-worker-handback.mjs` verifies both of its pull receipts.
-Relay the fixer's `dispatchPayload` unchanged from `scripts/loop/emit-fixer-work-order.mjs`. Its pull line carries the execution identity. The dispatch never restates issue-specific spec.
-It cites rules by rule ID, never by copied text, and it cites each rule only to the roles that
-need it:
-
-- agents that dispatch children, such as the gate coordinator: `GATE-EXEC-HARNESS-JOIN`;
-- editing workers (developer, docs, quality): `WORKTREE-NONINTERACTIVE-FILE-OPS` and
-  `OPS-NO-INLINE-INTERPRETER` (a fixer, reviewer and judge all get both through their role template);
-- editing workers and fixers: `OPS-EDITOR-TOOL-WRITES`, through the role template;
-- script runners (any role that runs repo scripts; a reviewer, judge or fixer gets it through its role template):
-  `WORKTREE-SCRIPT-LAUNCHER-CWD`.
-
-A worker, reviewer, judge or fixer dispatches no children and receives no join rule.
-
 The standalone `review` gate is outside this rule's scope, with one exception. On the dev-loop
 `--review` route, a `gate-coordinator` agent runs the review round's Phases 1 to 3 through fan-in
 and the ledger write. The gate-coordinator runs no judge phase, so the typed result omits the act-list path,
@@ -77,6 +43,33 @@ the spec-authority identity path and the judge summary. The dev-loop
 coordinator then runs Phase 3.5 (`REVIEW-GATE-JUDGE-PHASE`) before it posts the verdict (`--submit pending`, or
 `--submit comment --auto` on an `--auto` run) and, on an interactive run, hands back the review URL, the opener path and the submit command with `nextAction: phase4_submit_choice`.
 The interactive submit choice stays with the main session, which dispatched the coordinator. `skills/review/SKILL.md` states the mechanics.
+
+<!-- rule: GATE-EXEC-GATE-COORDINATOR-ROUND -->
+`GATE-EXEC-GATE-COORDINATOR-ROUND`: The gate coordinator runs every in-round step of `GATE-EXEC-GATE-COORDINATOR` itself: the step 0 dispatch-tool check, gate validation, the Phase 1 context,
+Phase 1.2 carry-forward, the Phase 2 wave dispatch of `review` agents, the
+Phase 3 fan-in, the Phase 3.5 judge, `judge-pass`, and the durable ledger write. The gate coordinator derives the prior heads with `gate prior-heads`
+(the distinct heads of the closed-round ledgers, oldest first) and reads the prior rounds' ledgers,
+judge verdicts, and prior-approvals record for this gate from their deterministic on-disk paths,
+keyed by those prior heads (a prior
+judge verdict path comes from that head's `judge-emit-plan.json` `workOrder.outputRefs`, see
+Phase 3.5 Dispatch), so
+`GATE-EXEC-JUDGE-NOT-FRESH` inputs and `judge-pass`'s `--prior-approvals` survive the fresh
+context. It materializes and binds the round's evidence
+through the context builder's `requiredReads` and emits compact work orders; it never relays bulk
+evidence into a reviewer's task. Step 0 of the round checks the gate coordinator's own tool
+surface for the dispatch tool (`Agent` on Claude Code, `subagent` on Pi), before
+`gate resolve-validation`, `write-gate-context.mjs`, the carry-forward resolver and
+`emit-fanout-dispatch.mjs`. When the dispatch tool is absent, the gate coordinator returns the
+`FANOUT_UNAVAILABLE_MESSAGE` result at once: no validation, no context, no carry-forward, no
+emitter call, no round id. Immediately before the Phase 2 fan-out the gate coordinator MUST re-read current-head CI with `wait-pr-checks.mjs --timeout 0` (the rate-limit-aware wait), and it MUST pass that result to `emit-fanout-dispatch.mjs --ci-file` (required for `draft_gate` unless `gates.draft.requireCi` is false, optional for other gates), which stops with the typed observation `ci_not_green` (`nextAction` `wait_for_ci` for pending CI, `fix_ci_failure` for red CI) when CI is no longer settled green. A round that fans out on unsettled CI loses its verdict, because `gate upsert-verdict` refuses to post on red current-head CI. A dispatch cites rules by rule ID, never by copied text, and it cites each rule only to the roles that
+need it:
+
+- agents that dispatch children: `GATE-EXEC-HARNESS-JOIN`, and `GATE-EXEC-WAVE-JOIN` for the gate coordinator;
+- editing workers (developer, docs, quality): `WORKTREE-NONINTERACTIVE-FILE-OPS` and
+  `OPS-NO-INLINE-INTERPRETER` (a fixer, reviewer and judge all get both through their role template);
+- editing workers and fixers: `OPS-EDITOR-TOOL-WRITES`, through the role template;
+- script runners (any role that runs repo scripts; a reviewer, judge or fixer gets it through its role template):
+  `WORKTREE-SCRIPT-LAUNCHER-CWD`.
 
 ### Base refresh before a gate round
 

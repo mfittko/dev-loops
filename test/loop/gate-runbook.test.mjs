@@ -277,8 +277,8 @@ test("the runbook keeps the carry set on a stopped round and resumes a round wit
   assert.match(runbook, /set `CARRIED` from it and add `--carried-angles "\$CARRIED"` here/);
   const step = runbook.slice(runbook.indexOf("\n7. Emit."), runbook.indexOf("\n8. "));
   assert.match(step, /With `\$G\/\$GATE-\$H\.emit-plan\.json` or its `\.prior` sidecar and no findings log \(`\$T\/gate-findings\/\$SLUG\/pr-\$N\/\$GATE-\$H\.json`\), add `--pending`, never a full emission; its all-finished refusal runs fan-in \(step 10\) without `--expected-dispatch-units`\. After a carry-forward/);
-  assert.match(step, /Else emit in full: a head with a findings log keeps its posted-verdict refusal and `GATE-COMMENT-BLOCKED-BY` exception/);
-  assert.match(step, /An `operator:` retirement needs an approved question/);
+  assert.match(step, /Else emit in full: a head with a findings log keeps its posted-verdict refusal\. `GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION` \(Stop conditions\) owns the `operator:` retirement\./);
+  assert.doesNotMatch(step, /approved question|GATE-COMMENT-BLOCKED-BY/);
   assert.doesNotMatch(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
 });
 
@@ -385,7 +385,7 @@ test("AC6: Pi, Claude Code and Codex read the same round brief through the agent
 test("issue 3884: a refused fan-in runs one --pending --retry-pending replacement pass, and a second refusal stops as units_stalled", () => {
   const step = runbook.split(/^10\. /m)[1].split(/^11\. /m)[0];
   assert.match(step, /The first non-zero exit of a round starts one replacement pass/);
-  assert.match(step, /starts one replacement pass \(GATE-EXEC-HARNESS-JOIN\)/);
+  assert.match(step, /starts one replacement pass \(GATE-EXEC-WAVE-JOIN\)/);
   assert.match(step, /A non-zero exit of that emission stops with `units_stalled`, the first refusal, `missing` empty\./);
   assert.match(step, /A second refusal stops with `units_stalled`; `missing` names each stdout unit of the replacement emission/);
   assert.match(step, /at most once per round: step 7 with `--pending --retry-pending`, steps 8 and 9 for its stdout `units`, then fan-in again with its `count`/);
