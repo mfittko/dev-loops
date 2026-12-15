@@ -4,6 +4,7 @@ import { Writable } from "node:stream";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { userPayload, existingProject, statusField, fieldsResponse, issueSideItemsResponse } from "./_fixtures.mjs";
 import { main, parseCliArgs, parseItemNumber, runCli } from "../../scripts/projects/sync-item-status.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -387,6 +388,36 @@ describe("sync-item-status", () => {
       assert.match(stdout.text(), /dev-loops project sync-status/);
       assert.equal(process.exitCode, 0);
       process.exitCode = prevExitCode;
+    });
+  });
+
+  describe("QUEUE-NEXT-UP-OWNERSHIP (sync-status to Next Up)", () => {
+    it("refuses another human's issue with ASSIGNED_TO_OTHER and writes nothing to the board", async () => {
+      const refinedBody = "## AC / DoD matrix\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n- none";
+      const node = { id: "PVTI_1", fieldValues: { nodes: [{ field: { id: "PVTSSF_status", name: "Status" }, name: "Backlog" }] }, content: { __typename: "Issue", number: 10, repository: { nameWithOwner: "mfittko/dev-loops" } } };
+      const graphql = [
+        userPayload(),
+        { data: { user: { projectsV2: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [existingProject()] } } } },
+        fieldsResponse([statusField()]),
+        issueSideItemsResponse([node]),
+        { body: refinedBody },
+      ];
+      const calls = [];
+      const runChild = async (_cmd, args) => {
+        calls.push(args);
+        if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees: [{ login: "alice" }] }), stderr: "" };
+        if (args[0] === "api" && args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "viewerlogin" }), stderr: "" };
+        return { code: 0, stdout: JSON.stringify(graphql.shift()), stderr: "" };
+      };
+      await withBoardConfig(async (cwd) => {
+        const result = await main({ repo: "mfittko/dev-loops", item: "10", toColumn: "Next Up" }, { runChild, cwd, env: {} });
+        assert.equal(result.ok, true);
+        assert.equal(result.skipped, true);
+        assert.equal(result.code, "ASSIGNED_TO_OTHER", JSON.stringify(result));
+        assert.match(result.reason, /alice/u);
+      }, { devloops: "version: 1\ntracker:\n  board:\n    number: 1\n" });
+      assert.equal(calls.some((a) => a[0] === "issue" && a[1] === "edit"), false);
+      assert.equal(calls.some((a) => a.some((x) => typeof x === "string" && /mutation/u.test(x))), false);
     });
   });
 });
