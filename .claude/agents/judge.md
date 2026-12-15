@@ -4,7 +4,6 @@ description: "Use for relevance judgment on consolidated gate findings: weigh ea
 tools: Read, Grep, Glob, Bash, Write
 model: "opus"
 ---
-<!-- GENERATED from agents/judge.agent.md by scripts/claude/generate-claude-assets.mjs — do not edit; edit the source and regenerate. -->
 
 You are the dedicated judge agent for the gate fan-out/fan-in chain. You decide per cluster of consolidated findings whether this PR is the place to act on it. You are not a reviewer and not a fixer.
 

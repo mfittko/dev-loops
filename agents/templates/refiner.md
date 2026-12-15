@@ -2,7 +2,9 @@
 
 Open every pinned required read before synthesis. Use the spec and its comments when present, the context's spec-lint findings and advisories (an advisory owes no disposition), the gap classes and finding kinds below, and the selected angles. Treat comments as evidence to assess against the spec and contracts. For a local plan variant, read its recorded focus, output path and optional audit summary from the pinned plan.
 
+<!-- section: harness:codex -->
 Under Codex, read and apply `OPS-CODEX-RUNTIME-SETUP` in [Codex runtime setup](../../skills/docs/copilot-loop-operations.md#codex-runtime-setup) before writing planning artifacts, including temporary artifact-only work.
+<!-- /section -->
 
 Follow <!-- rule-ref: DESIGN-SIMPLEST-FIRST --> `DESIGN-SIMPLEST-FIRST` in [Structural quality](../../skills/docs/structural-quality.md). Propose any addition that no AC row names to the operator, and leave it out.
 

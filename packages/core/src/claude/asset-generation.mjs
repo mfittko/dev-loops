@@ -288,7 +288,6 @@ export function transformAgent({ source, raw, config = {} }) {
     }
   }
   lines.push("---");
-  lines.push(GENERATED_NOTE(source));
   lines.push("");
   return `${lines.join("\n")}\n${body}`;
 }
