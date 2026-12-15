@@ -861,6 +861,45 @@ test("create-pr --allow-empty-body lets a null body through and is not forwarded
   }
 });
 
+const WENT_WRONG_ENTRY = { stdout: "", stderr: "GraphQL: Something went wrong while executing your query.\n", exitCode: 1 };
+const WENT_WRONG_ARGS = ["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "Add feature", "--body", "x"];
+
+test("create-pr reads back after a 'Something went wrong' error and treats a landed create as success with one create call", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-landed-"));
+  try {
+    await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    execFileSync("git", ["branch", "feature"], { cwd: tempDir });
+    const { env, ghLogPath } = await writeGhStub(tempDir, [WENT_WRONG_ENTRY, { stdout: JSON.stringify([{ number: 7, url: "https://github.com/owner/repo/pull/7" }]) }]);
+    const result = await runNode(WENT_WRONG_ARGS, { env, cwd: tempDir });
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /https:\/\/github\.com\/owner\/repo\/pull\/7/);
+    assert.match(result.stderr, /Something went wrong/);
+    assert.match(result.stderr, /\[create-pr\] read-back:/);
+    const calls = await readGhCalls(ghLogPath);
+    assert.equal(calls.filter((c) => c[0] === "pr" && c[1] === "create").length, 1);
+    const list = calls.find((c) => c[0] === "pr" && c[1] === "list");
+    assert.deepEqual(list.slice(list.indexOf("--head"), list.indexOf("--head") + 2), ["--head", "feature"]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr exits non-zero with a recovery field after a 'Something went wrong' error and no open PR", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-lost-"));
+  try {
+    await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    execFileSync("git", ["branch", "feature"], { cwd: tempDir });
+    const { env } = await writeGhStub(tempDir, [WENT_WRONG_ENTRY, { stdout: "[]" }]);
+    const result = await runNode(WENT_WRONG_ARGS, { env, cwd: tempDir });
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /Something went wrong/);
+    const payload = JSON.parse(result.stderr.trim().split("\n").at(-1));
+    assert.match(payload.recovery, /view-pr\.mjs/);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 // --- arg-building tests ---
 
 test("buildCreatePrArgs injects --draft when absent", () => {

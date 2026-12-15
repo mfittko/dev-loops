@@ -89,6 +89,40 @@ test("editPr: throws when gh fails", async () => {
   );
 });
 
+const WENT_WRONG = { code: 1, stderr: "GraphQL: Something went wrong while executing your query." };
+
+test("editPr: a 'Something went wrong' error after a landed body edit returns success with readBack", async () => {
+  const { run, calls } = makeGhStub([WENT_WRONG, { stdout: JSON.stringify({ body: "Body\r\n\n" }) }]);
+  const result = await editPr({ repo: "o/n", pr: 17, body: "Body", addAssignees: [], removeAssignees: [] }, { run });
+  assert.deepEqual(result, { ok: true, repo: "o/n", pr: 17, edited: ["body"], readBack: true });
+  assert.deepEqual(calls[1], ["pr", "view", "17", "--repo", "o/n", "--json", "body"]);
+});
+
+test("editPr: a 'Something went wrong' error after a lost body edit throws with a recovery", async () => {
+  const { run } = makeGhStub([WENT_WRONG, { stdout: JSON.stringify({ body: "old" }) }]);
+  await assert.rejects(
+    () => editPr({ repo: "o/n", pr: 17, body: "Body", addAssignees: [], removeAssignees: [] }, { run }),
+    (error) => /Something went wrong/.test(error.message) && /view-pr\.mjs/.test(error.recovery),
+  );
+});
+
+test("editPr: a 'Something went wrong' error on a non-body edit throws with a recovery and reads nothing back", async () => {
+  const { run, calls } = makeGhStub([WENT_WRONG]);
+  await assert.rejects(
+    () => editPr({ repo: "o/n", pr: 17, title: "New", addAssignees: [], removeAssignees: [] }, { run }),
+    (error) => /view-pr\.mjs/.test(error.recovery),
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("runCli: a 'Something went wrong' error prints the recovery field", async () => {
+  const { run } = makeGhStub([WENT_WRONG]);
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--pr", "17", "--title", "New"], { run, stdout: captureStream(), stderr });
+  assert.equal(code, 1);
+  assert.match(JSON.parse(stderr.get()).recovery, /view-pr\.mjs/);
+});
+
 test("runCli: --jq extracts an edited field; --silent maps to exit code", async () => {
   const { run } = stubGh();
   const stdout = captureStream();

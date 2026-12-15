@@ -90,6 +90,7 @@ Behavior:
   - refuses with \`changelog_incomplete_before_pr\` (LIFECYCLE-CHANGELOG-COMPLETENESS) against the fetched base when the selected head equals checkout HEAD; skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
   - after a successful create, prints one JSON line \`{"adrTripwire":...,"sizeBudget":...}\` (ADR-TRIPWIRE-EARLY-SURFACE);
     a block or unknown outcome is advisory and never refuses the already-created PR
+  - after a \`Something went wrong\` gh error, lists the open PRs for the head once: one PR found prints its URL and exits 0 (a \`[create-pr] read-back:\` note on stderr); none found exits 1 with a \`recovery\` field
 Examples:
   node scripts/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
   node <resolved-skill-scripts>/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
@@ -441,18 +442,24 @@ export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = 
     // that waits for stdin to end.
     const child = spawnRecorded(ghCommand, ghArgs, {
       env,
-      stdio: captureStdout ? ["ignore", "pipe", "inherit"] : "inherit",
+      stdio: captureStdout ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "pipe"],
     });
     let stdout = "";
+    let stderr = "";
     if (captureStdout) {
       child.stdout.on("data", (chunk) => {
         stdout += chunk;
         process.stdout.write(chunk);
       });
     }
+    // Tee stderr: the caller still sees it unchanged, and main keeps a copy to spot the GraphQL error.
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      process.stderr.write(chunk);
+    });
     child.on("error", reject);
     child.on("close", (code) => {
-      resolve({ code: typeof code === "number" ? code : 1, stdout });
+      resolve({ code: typeof code === "number" ? code : 1, stdout, stderr });
     });
   }));
 }
@@ -815,7 +822,28 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   }
   // Emit the skip notice only after every later wrapper check passed, so a refusal keeps stderr JSON-only.
   for (const line of skipNotices) process.stderr.write(`[create-pr] ${line}\n`);
-  const { code, stdout } = await spawnCreatePr(ghArgs, runtime, { captureStdout: issueLess });
+  let { code, stdout, stderr } = await spawnCreatePr(ghArgs, runtime, { captureStdout: issueLess });
+  // GitHub can land the create and still return "Something went wrong": read the open PRs for the head once
+  // before reporting a failure, so the caller never blind-retries into a duplicate PR.
+  if (code !== 0 && stderr.includes("Something went wrong")) {
+    const branch = sources.head?.trim().replace(/^[^:]*:/u, "") || resolveCurrentBranch({ cwd: runtime.cwd ?? process.cwd(), env: runtime.env ?? process.env });
+    const repo = getFlagValue(forwardedArgv, REPO_FLAG_PATTERN);
+    let found = [];
+    try {
+      const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch ?? "", "--state", "open", "--json", "number,url"], runtime.env ?? process.env);
+      if (list.code === 0) found = JSON.parse(list.stdout);
+    } catch { /* an unreadable list is reported as a lost create */ }
+    if (Array.isArray(found) && found.length === 1 && typeof found[0].url === "string") {
+      process.stderr.write(`[create-pr] read-back: gh reported an error, but PR #${found[0].number} exists for ${branch}; treating the create as landed.\n`);
+      stdout = `${found[0].url}\n`;
+      process.stdout.write(stdout);
+      code = 0;
+    } else {
+      throw Object.assign(parseError(`gh pr create failed with "Something went wrong" and no open PR was found for ${branch}`), {
+        recovery: `Read the PRs for ${branch} with view-pr.mjs and rerun pr create only when no PR exists.`,
+      });
+    }
+  }
   // ADR-TRIPWIRE-EARLY-SURFACE: report the tripwire and size budget once the PR
   // exists. Advisory only: a block never refuses creation.
   if (code === 0 && typeof baseForDiff === "string" && baseForDiff.trim().length > 0) {
