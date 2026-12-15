@@ -17,11 +17,12 @@ in order, threading each result JSON into the next; there is no chaining helper.
 
 The two browser-driving stages (`ui-review-drive`, and the `visual-grill-capture`
 stage the loop-grill uses) launch headless WebKit through Playwright, an
-optional peer dependency. Install it once where a UI review runs:
-`npm install --save-dev @playwright/test`, then
+optional peer dependency. Both stages load `@playwright/test` from the reviewed
+worktree (`--repo-root`), never from the dev-loops install. Install it in that
+worktree: `npm install --save-dev @playwright/test`, then
 `npx playwright install webkit`. When the package or the browser binary is
 missing, both stages stop with those instructions as the stop reason and carry no
-failure entries. Thread `failures` onward, even on stopped results: runner-unavailable has none, while a missing recipe carries a `must-fix`. Diagnose never drops a failure; a setup gap must not become a PR defect.
+failure entries. Thread `failures` onward, even on stopped results: runner-unavailable has none, while a missing recipe carries a `must-fix`. Diagnose never drops a failure; a setup gap must not become a PR defect. A drive that ran 0 steps (a stop, or a recipe that selects no flow) is incomplete: diagnose emits `driveIncomplete` with `ok: false`, and the report writes `UI drive incomplete: <reason>` as the first summary line with verdict `COMMENT`, never a clean `APPROVE`.
 
 `@axe-core/playwright` is a separate opt-in
 (`npm install --save-dev @axe-core/playwright`) for the computed-a11y artifact.

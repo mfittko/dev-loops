@@ -169,7 +169,7 @@ function nonAnchorableBodyMessage(finding) {
  *
  * @param {{findings?: object[], headSha?: string|null, hosting?: object, hostedUrl?: string}} input
  */
-export function buildReviewInput({ findings = [], headSha = null, hosting = null, hostedUrl = null } = {}) {
+export function buildReviewInput({ findings = [], headSha = null, hosting = null, hostedUrl = null, driveIncomplete = null } = {}) {
   const list = Array.isArray(findings) ? findings : [];
   const anchorable = list.filter(hasValidAnchor);
   const nonAnchorable = list.filter((f) => !hasValidAnchor(f));
@@ -185,12 +185,15 @@ export function buildReviewInput({ findings = [], headSha = null, hosting = null
   }));
 
   const summaryFindings = [
+    ...(driveIncomplete
+      ? [{ message: sanitizeCopilotSummonTokens(`UI drive incomplete: ${driveIncomplete}. This review is not a clean result.`), severity: "note" }]
+      : []),
     { message: sanitizeCopilotSummonTokens(artifactBodyLine({ hosting, hostedUrl })), severity: "note" },
     ...nonAnchorable.map((f) => ({ message: sanitizeCopilotSummonTokens(nonAnchorableBodyMessage(f)), severity: f.severity ?? "note" })),
   ];
 
   const blocking = list.some(isBlockingFinding);
-  const verdict = list.length === 0 ? "APPROVE" : (blocking ? "REQUEST_CHANGES" : "COMMENT");
+  const verdict = blocking ? "REQUEST_CHANGES" : (list.length === 0 && !driveIncomplete ? "APPROVE" : "COMMENT");
 
   return {
     headSha: trimmedOrNull(headSha),
