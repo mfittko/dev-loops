@@ -69,7 +69,7 @@ flowchart LR
 
 Type: `flowchart`
 
-Shows the control flow of `pre-tool-use-bash-gate.mjs`. The hook has no pre-check list: every command reaches `decideBashGate`. The repo-identity lookup (`git rev-parse` and the origin slug) runs first for every command, because the gh-api predicates need the managed slug. In a managed checkout the whole-command token rule (`segmentWriteKind`) classifies the command once as a comment write, a body write or neither. A `gh pr ready` or `gh pr merge` with a PR number gets the gate evidence probe, then `decideBashGate`. That seam decider runs the unresolve owner check, the judge boundary and the fixer pull boundary before it delegates to `decideBashGateDeny`. A decider deny exits first. For a comment write, a generic raw-write deny gets the OPERATOR-OWNED-LINE comment reason instead. The token rule verdict applies last. It denies a raw comment or body write even behind a wrapper such as `timeout` or `sudo`. The insight: the managed-repo test is a `.devloops` config file at the repo root (bare, `.yaml`, `.yml` or `.json`), so the same guards apply in any consumer repo. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs` and `.claude/hooks/_bash-command-classify.mjs`.
+Shows the control flow of `pre-tool-use-bash-gate.mjs`. The hook has no pre-check list: every command reaches `decideBashGate`. The repo-identity lookup (`git rev-parse` and the origin slug) runs first for every command, because the gh-api predicates need the managed slug. In a managed checkout the whole-command token rule (`segmentWriteKind`) classifies the command once as a comment write, a body write or neither. A `gh pr ready` or `gh pr merge` with a PR number gets the gate evidence probe, then `decideBashGate`. That seam decider runs the judge boundary and the fixer pull boundary before it delegates to `decideBashGateDeny`. A decider deny exits first. For a comment write, a generic raw-write deny gets the OPERATOR-OWNED-LINE comment reason instead. The token rule verdict applies last. It denies a raw comment or body write even behind a wrapper such as `timeout` or `sudo`. The insight: the managed-repo test is a `.devloops` config file at the repo root (bare, `.yaml`, `.yml` or `.json`), so the same guards apply in any consumer repo. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs` and `.claude/hooks/_bash-command-classify.mjs`.
 
 ```mermaid
 flowchart TD
@@ -87,7 +87,7 @@ flowchart TD
   PROBE -- yes --> GATE["run gate script via dev-loops-run"]
   PROBE -- no --> DEC
   GATE --> DEC["decideBashGate(facts)"]
-  DEC --> SEAM{"unresolve, judge or fixer-pull deny?"}
+  DEC --> SEAM{"judge or fixer-pull deny?"}
   SEAM -- yes --> DENY(["emitDeny(reason, or comment reason for a comment write)"])
   SEAM -- no --> SH{"decideBashGateDeny returns a deny?"}
   SH -- yes --> DENY
@@ -104,16 +104,14 @@ flowchart TD
 
 Type: `flowchart`
 
-Shows the fixed order in which `decideBashGate` and then `decideBashGateDeny` check their rules. The first match wins. The three seam checks (unresolve owner, judge boundary, fixer pull boundary) run in `_hook-decisions.mjs` before the shared set, which runs the unresolve check again as its own first rule. `BASH_GATE_RULES` holds 13 registered rule IDs (count from `sed -n '/BASH_GATE_RULES = Object.freeze/,/]);/p' .claude/hooks/_bash-gate-decisions.mjs | grep -c '^  "'`). Five denies carry `ruleId: null` (count from `grep -cE '^ +ruleId: null,$' .claude/hooks/_bash-gate-decisions.mjs`): the missing-facts refusal, the unresolve owner allowlist, the subagent merge-pr deny, the `timeout` wrapper deny and the subagent external-write deny. The insight: an omitted or mistyped fact is refused before any rule runs, so a default cannot switch a deny off. The wait-tool deny also runs before the lifecycle verbs, so `gh pr create ... && probe &` cannot reach an allow path first. Derived from `.claude/hooks/_bash-gate-decisions.mjs` (generated from `packages/core/src/loop/bash-gate-decisions.mjs`).
+Shows the fixed order in which `decideBashGate` and then `decideBashGateDeny` check their rules. The first match wins. The two seam checks (judge boundary, fixer pull boundary) run in `_hook-decisions.mjs` before the shared set. `BASH_GATE_RULES` holds 13 registered rule IDs (count from `sed -n '/BASH_GATE_RULES = Object.freeze/,/]);/p' .claude/hooks/_bash-gate-decisions.mjs | grep -c '^  "'`). Four denies carry `ruleId: null` (count from `grep -cE '^ +ruleId: null,$' .claude/hooks/_bash-gate-decisions.mjs`): the missing-facts refusal, the subagent merge-pr deny, the `timeout` wrapper deny and the subagent external-write deny. The insight: an omitted or mistyped fact is refused before any rule runs, so a default cannot switch a deny off. The wait-tool deny also runs before the lifecycle verbs, so `gh pr create ... && probe &` cannot reach an allow path first. Derived from `.claude/hooks/_bash-gate-decisions.mjs` (generated from `packages/core/src/loop/bash-gate-decisions.mjs`).
 
 ```mermaid
 flowchart TD
-  S0["seam: unresolve owner"] --> S1["seam: judge boundary"]
-  S1 --> S2["seam: fixer pull boundary"]
+  S1["seam: judge boundary"] --> S2["seam: fixer pull boundary"]
   S2 --> F
   F["facts valid?"] -- no --> X0["deny: missing facts"]
-  F -- yes --> R0["unresolve owner allowlist"]
-  R0 --> RM["subagent merge-pr deny"]
+  F -- yes --> RM["subagent merge-pr deny"]
   RM --> R1["COORDINATOR-VERIFY-BOUNDARY"]
   R1 --> R2["OPS-NO-INLINE-INTERPRETER"]
   R2 --> R3["COPILOT-FOLLOWUP-WAIT-TOOLS"]
@@ -133,7 +131,7 @@ flowchart TD
   R13 --> R14["GATE-COMMENT-DRAFT-REQUIREMENTS"]
   R14 --> OK
   classDef inline stroke-dasharray: 5 5
-  class X0,R0,RM,R4,R10,S0,S1,S2 inline
+  class X0,RM,R4,R10,S1,S2 inline
 ```
 
 <a id="d116"></a>
@@ -161,9 +159,9 @@ sequenceDiagram
   H->>H: .devloops exists, managed
   H->>H: segmentWriteKind null
   H->>S: facts with agentType and slugs
-  S->>S: unresolve, judge, fixer checks pass
+  S->>S: judge and fixer checks pass
   S->>D: facts with role and readyGate
-  D->>D: facts valid, unresolve, merge-pr and verify pass
+  D->>D: facts valid, merge-pr and verify pass
   D->>C: commandContainsInlineInterpreter
   C-->>D: true
   D-->>S: ruleId OPS-NO-INLINE-INTERPRETER
@@ -436,7 +434,6 @@ classDiagram
   class BashGateDecisions["loop/bash-gate-decisions.mjs"] {
     +BASH_GATE_RULES
     +decideBashGateDeny(facts)
-    +decideUnresolveOwnerDeny()
     +isCoordinatorRole(role)
     +normalizeAgentType(t)
   }

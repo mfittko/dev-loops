@@ -663,7 +663,6 @@ const DENY_BRANCHES = {
   "raw merge bypass": ["gh pr merge 5 --squash", undefined, undefined, { humanMergeOnly: false }],
   "graphql resolveReviewThread": ["gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"x\"}){clientMutationId}}'"],
   "human-merge-only merge": ["gh pr merge 5 --squash"],
-  "unresolve owner allowlist": ["dev-loops-run scripts/github/unresolve-review-thread.mjs --pr 5", "developer"],
 };
 for (const [branch, [command, agentType, extraEnv, { humanMergeOnly = branch === "human-merge-only merge" } = {}]] of Object.entries(DENY_BRANCHES)) {
   test(`decideBashGate deny branch is reachable from the hook: ${branch}`, async () => {

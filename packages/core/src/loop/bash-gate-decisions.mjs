@@ -103,9 +103,6 @@ export function normalizeAgentType(agentType) {
 // The interpreter may carry a path prefix and follow a backtick; the script path itself also matches as a command head.
 // `optionalExt` also matches the extensionless run form (`bun scripts/github/<stem>`); a `.test.mjs` path or a name with a suffix after the stem still fails the end lookahead.
 const scriptInvocationRe = (stem, optionalExt = false) => new RegExp(String.raw`(?:(?:^|[\s;&|(\`])(?:[^\s;&|()\`]*\/)?(?:node\s+(?:(?!(?:--check|-c)\s)[^\s;&|()\`]+\s+)*?|(?:dev-loops-run|bun)\s+(?:[^\s;&|()\`]+\s+)*?)|(?:^|[\n;&|(\`])\s*)[^\s;&|()\`]*${stem}${optionalExt ? String.raw`(?:\.mjs)?` : String.raw`\.mjs`}(?=$|[\s;&|)\`<>"'}])`);
-const UNRESOLVE_INVOCATION = scriptInvocationRe("unresolve-review-thread");
-/** True when the command runs scripts/github/unresolve-review-thread.mjs (issue 2577). */
-export const isUnresolveInvocation = (command) => typeof command === "string" && UNRESOLVE_INVOCATION.test(command);
 
 /**
  * Whether the command string also invokes an evidence-writing script (findings-log ledger or
@@ -124,8 +121,8 @@ function commandContainsEvidenceWrite(command) {
  * fixture — and `packages/core/test/bash-gate-decisions.test.mjs` asserts this exact list and each
  * rule's exact reason literal, so a reordered or reworded rule fails.
  *
- * Three denies below are inline denials with no registered rule ID — the unresolve owner allowlist,
- * the subagent ad-hoc external-write deny and the subagent merge-pr deny — so they
+ * Two denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
+ * deny and the subagent merge-pr deny — so they
  * return `ruleId: null` and stay out of this list: listing them would mint rule IDs the rule registry
  * does not own.
  */
@@ -210,7 +207,6 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
  * The key set is disjoint from `POLICY_HOOK_COMPLIANT_FORMS`.
  */
 export const TERMINAL_STOP_REASONS = Object.freeze({
-  UNRESOLVE_OWNER: { class: "escalate", reason: "authority: only the orchestrator or the dev-loop coordinator unresolves a review thread." },
   "STOP-HUMAN-MERGE-001": { class: "escalate", reason: "authority: a human merges this repo's pull requests." },
   "RAW-GH-PR-MERGE-BYPASS": { class: "escalate", reason: "authority: a merge runs only through the orchestrator's merge-pr wrapper." },
   "WORKTREE-SUBAGENT-PUSH-GUARD": { class: "escalate", reason: "authority: a history rewrite, a remote ref deletion, a hook bypass or a default-branch override on push is the orchestrator's." },
@@ -271,39 +267,10 @@ const ADAPTER_FACTS = Object.freeze([
 ]);
 
 /**
- * The unresolve owner allowlist (issue 2577) as its own rule: reopening a resolved review thread is
- * owned by the main agent (no role) and the dev-loop coordinator, so any other subagent context is
- * denied the script. The discriminator is the ROLE name alone, which every role-resolving adapter
- * supplies, so this is a harness-neutral rule and not a Claude-only one.
- *
- * Exported because `decideBashGateDeny` runs it FIRST among its rules while a caller that keeps its
- * own role branches ahead of the shared set — the Claude seam, whose judge boundary precedes the
- * shared deny — must reach the SAME body at that earlier point instead of keeping a second copy.
- * @param {Object} params
- * @param {string} params.command - The Bash command string.
- * @param {string|null|undefined} params.role - Calling agent; null is the main agent / operator.
- * @returns {{ruleId: string|null, reason: string}|null} The deny decision, or null when allowed.
- */
-export function decideUnresolveOwnerDeny({ command, role }) {
-  const actor = normalizeAgentType(role);
-  if (actor != null && actor !== DEV_LOOP_AGENT_TYPE && isUnresolveInvocation(command)) {
-    // Inline deny with no registered rule ID (see BASH_GATE_RULES).
-    // ponytail: token match only. Quote splitting, globs or variable expansion bypass it; this is a guardrail for cooperative agents.
-    return {
-      ruleId: null,
-      reason: withHookMarker("UNRESOLVE_OWNER",
-        `The ${String(actor).replace(/\s+/g, " ")} agent may not unresolve review threads: scripts/github/unresolve-review-thread.mjs ` +
-        "is owned by the orchestrator (main agent) and the dev-loop coordinator. Report the wrongly resolved thread in your hand-back and let the owner run it."),
-    };
-  }
-  return null;
-}
-
-/**
  * Merge ownership (issue 2500, `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): `merge-pr.mjs` is orchestrator-owned, so any subagent role is denied a Bash command whose text names it, `--check`, shell reads and heredocs included.
  * The match is the plain name check `commandNamesMergeScript`, with or without the `.mjs` extension, after each backslash-newline is deleted and quotes, backslashes and a `$` before a quote are removed (`merge-""pr`, `merge\-pr`). It denies when either view matches: the plain text, or the text with each `$'...'` span decoded first (`merge$'\x2d'pr`). It parses no shell grammar and has no exemption.
  * A `merge-pr` test-file path (`test/github/merge-pr.test.mjs`) is allowed (ADR 0297). The compliant form is the Read tool.
- * The top-level session (role null) keeps every form. Keys on the role name alone, like the unresolve allowlist.
+ * The top-level session (role null) keeps every form. Keys on the role name alone.
  * ponytail: ceiling: a name assembled at run time by a variable, a command substitution, a glob or a brace expansion (`m=merge; ...$m-pr`, `merge-pr.m*`, `merge-pr.{mjs,}`) is not caught; the orchestrator is the only actor allowed to run the script.
  * @param {{command: string, role: string|null|undefined}} params
  * @returns {{ruleId: null, reason: string}|null}
@@ -339,7 +306,7 @@ export function decideMergePrOwnerDeny({ command, role }) {
  *     comment or review text (`--comments` or `-c` on a view verb, or a `--json` list with `comments`, `reviews` or `latestReviews`).
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
- *     writes, `git stash`), the coordinator verify boundary, and the unresolve owner allowlist.
+ *     writes, `git stash`) and the coordinator verify boundary.
  *
  * @param {Object} params
  * @param {string} params.command - The Bash command string.
@@ -451,13 +418,6 @@ function decideBashGateDenyUnmarked(facts) {
     if (denied) return denied;
   }
 
-  // Unresolve ownership (issue 2577) is the FIRST rule, so this shared set reproduces the Claude
-  // seam's evaluation order exactly (there the owner allowlist is checked before the judge and fixer
-  // boundaries, which is why a `judge` attempt on the script reports the owner-allowlist reason).
-  const unresolve = decideUnresolveOwnerDeny({ command, role });
-  if (unresolve) {
-    return unresolve;
-  }
   const mergeOwner = decideMergePrOwnerDeny({ command, role });
   if (mergeOwner) {
     return mergeOwner;
