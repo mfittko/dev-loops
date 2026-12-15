@@ -22,9 +22,11 @@ import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mj
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
+import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile } from "./_operator-focus.mjs";
 
-const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>]]
-       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>]
+const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>] [--operator-focus-file <path>]]
+       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>] [--operator-focus-file <path>]
+--operator-focus-file <path> (every entry, with --harness) validates the orchestrator's focus file (GATE-EXEC-OPERATOR-FOCUS), writes a normalized copy next to the unit and stores operatorFocus { path, round?, items? } in the order. The focus bytes change the digest and so the unit; a malformed file refuses before materialization.
 Derives the coordinator work order from the resolved handoff envelope. The order names no file allowlist.
 A fresh entry (--entry fresh) has no startup output: its context holds the target, the route flags (--review, --ui-review, --lightweight, --auto) and the start values as the typed startup field and no handoff, and the role template tells the coordinator to run loop startup itself with those flags. The start is exactly one of --issue, --pr, --spike, --plan-file or an issue-less --lightweight, the same exclusions as loop startup. A --spike or --plan-file start carries its path (resolved against the working directory) as startup.spike or startup.planFile. An issue-less --lightweight start needs --lightweight-text <text>, an input of this emitter only because loop startup takes no text: the context carries it as startup.lightweightText, the task of the coordinator, and the text is required and refused anywhere else. The unit of such a start is keyed by spike-, plan- or light- and 16 hex of the sha256 of the path or the trimmed text, in place of the number: the same start emitted again supersedes the earlier unit and another path or text is another unit. Every refusal carries a recovery.
 The order pins each handoff required read (kind, path, sha256, bytes) and, when materialized, its role template, stored under <tmp-root>/role-templates/ (ADR 2482).
@@ -190,7 +192,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   let values;
   const options = {
     input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" },
-    harness: { type: "string" }, entry: { type: "string" }, "tmp-root": { type: "string" },
+    harness: { type: "string" }, entry: { type: "string" }, "tmp-root": { type: "string" }, "operator-focus-file": { type: "string" },
     review: { type: "boolean" }, "ui-review": { type: "boolean" }, lightweight: { type: "boolean" }, auto: { type: "boolean" },
     spike: { type: "string" }, "plan-file": { type: "string" }, "lightweight-text": { type: "string" },
     help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
@@ -217,6 +219,13 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (!fresh && FRESH_ONLY_OPTIONS.some((option) => values[option] !== undefined)) return fail("--issue, --pr, --spike, --plan-file, --review, --ui-review, --lightweight, --lightweight-text and --auto apply only to --entry fresh", USAGE, undefined, undefined, HELP_RECOVERY);
     if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE, undefined, undefined, HELP_RECOVERY);
     if (values.harness) assertDispatchAdapter("coordinator", values.harness); // refuse before input consumption or materialization
+    if (values["operator-focus-file"] === "") return fail("--operator-focus-file must not be an empty value", USAGE, undefined, undefined, "pass the path of the operator focus file, or omit the flag");
+    if (values["operator-focus-file"] !== undefined && !values.harness) return fail("--operator-focus-file needs --harness and --entry: the focus rides the materialized order", USAGE, undefined, undefined, HELP_RECOVERY);
+    // A malformed focus file refuses here, before any materialization.
+    const focus = await readOperatorFocusFile(values["operator-focus-file"] && path.resolve(cwd, values["operator-focus-file"])).catch((error) => {
+      if (!(error instanceof OperatorFocusRefusal)) throw error;
+      throw new WorkOrderRefusal("invalid_operator_focus", error.message, false, `run \`dev-loops-run cli/index.mjs gate check-operator-focus --operator-focus-file ${values["operator-focus-file"]}\`, fix the file, then emit again`);
+    });
     if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`, false, `operator: rerun the emitter with --entry ${ENTRIES.join(", ")} (one of them)`);
     const dispatchConfig = values.harness === "codex" || values.harness === "claude"
       ? assertConfigLoaded(await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })) : null;
@@ -248,6 +257,16 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
       const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`];
       workOrder = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot, keys }) };
+      // The normalized copy is named by its own bytes, so the path never depends on the digest that pins `round` and `items`.
+      if (focus) {
+        const text = `${JSON.stringify(focus)}\n`;
+        const focusPath = path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(workOrder.target.repo), unitKey(workOrder), `operator-focus-${materializationHash(text).slice(7, 23)}.json`);
+        await mkdir(path.dirname(focusPath), { recursive: true });
+        const tempPath = `${focusPath}.tmp-${randomBytes(4).toString("hex")}`;
+        await writeFile(tempPath, text);
+        await rename(tempPath, focusPath);
+        workOrder = { ...workOrder, operatorFocus: { path: focusPath, ...focus }, ...operatorFocusDigestEntry(focus) };
+      }
       assertContextReads("coordinator", { requiredReads: workOrder.handoff?.requiredReads ?? [], suggestedReads: workOrder.suggestedReads }, resolveRepoRoot(cwd));
       workOrderDigest = digestWorkOrder(workOrder);
       const unit = await materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry: values.entry, tmpRoot });

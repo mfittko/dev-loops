@@ -705,7 +705,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
         env: diffEnv,
       });
       if (commentDiscipline.outcome === "block") {
-        throw parseError(`comment discipline blocked before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}`);
+        throw parseError(`comment discipline blocked before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}. Recovery: emit a developer order with \`emit-worker-work-order.mjs --role developer --instruction-file <path>\` whose correction names the flagged lines, and dispatch its pointer`);
       }
       const oid = (ref) => execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
