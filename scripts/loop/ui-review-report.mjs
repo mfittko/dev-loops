@@ -270,6 +270,7 @@ export async function runCli(
     headSha: diagnosedHeadSha,
     hosting,
     hostedUrl,
+    driveIncomplete: diagnose.driveIncomplete ?? null,
   });
   const reviewFile = options.reviewFile
     ? path.resolve(options.reviewFile)

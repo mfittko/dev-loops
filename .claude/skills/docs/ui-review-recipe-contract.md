@@ -8,7 +8,7 @@ Every value shown is a **generic example**. Replace it with your project's own. 
 
 ## Prerequisites — install the browser runner
 
-Playwright is an **optional peer dependency** of `dev-loops`, so nothing installs it for you.
+Playwright is an **optional peer dependency** of `dev-loops`, so nothing installs it for you. Install it in the reviewed worktree: the stages load `@playwright/test` from `--repo-root`, never from the dev-loops install.
 
 ```
 npm install --save-dev @playwright/test
@@ -20,6 +20,8 @@ launch headless WebKit through it. With either the package or the browser binary
 missing, both stages **stop with the install command as their stated reason** and
 report no failures — a setup gap on your machine is never charged to the PR under
 review.
+
+A drive that ran 0 steps never exercised the UI. It yields an incomplete, non-clean review: the diagnose result carries `driveIncomplete` with `ok: false`, and the posted review states `UI drive incomplete: <reason>` first and uses verdict `COMMENT`, never `APPROVE`.
 
 `@axe-core/playwright` is a separate opt-in, only needed for the
 computed-accessibility artifact:
