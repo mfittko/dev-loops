@@ -119,7 +119,8 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     }
     assertContextReads(ROLE, { requiredReads }, checkout);
     const configResult = await loadDevLoopConfigStrict({ repoRoot: checkout });
-    const roleTemplate = await pinRoleTemplate({ role: ROLE, tmpRoot, config: configResult.config });
+    // The template keys its gate-specific steps by `gate:<gate>`: the round pulls only its own gate's steps.
+    const roleTemplate = await pinRoleTemplate({ role: ROLE, tmpRoot, config: configResult.config, keys: [`gate:${values.gate}`] });
     // The round's literal directories and agent types: the Bash gate resolves a redirect target only from a literal path.
     const slug = repoSlugFor(repo);
     const round = {
