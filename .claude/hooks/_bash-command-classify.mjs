@@ -226,7 +226,7 @@ export function firstShellSegment(command) {
 }
 
 /** Split a compound shell command into its individual segments. */
-function shellSegments(command) {
+export function shellSegments(command) {
   return command.trim().split(SHELL_SEGMENT_SEPARATOR).map((s) => s.trim()).filter(Boolean);
 }
 
