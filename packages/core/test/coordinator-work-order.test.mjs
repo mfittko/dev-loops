@@ -6,9 +6,9 @@ import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder, CoordinatorW
 import { INTERNAL_DEV_LOOP_STRATEGY } from "../src/loop/public-dev-loop-routing-contract.mjs";
 
 const artifact = (kind, fields) => ({ kind, branch: null, phase: null, ...fields });
-function envelopeFor(activeArtifact, { repoRoot = "/checkout-a", requiredReads, now } = {}) {
+function envelopeFor(activeArtifact, { repoRoot = "/checkout-a", requiredReads, now, strategy = INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP } = {}) {
   const resolved = { bundle: {
-    selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP,
+    selectedStrategy: strategy,
     executionMode: "bounded_handoff",
     nextAction: "Follow up on the PR.",
     requiredReads: requiredReads ?? ["skills/docs/b.md", "skills/docs/a.md"],
@@ -67,6 +67,14 @@ test("C1 a needs_reconcile envelope keeps its stop-rule order and still validate
   assert.equal(validateHandoffEnvelope(workOrder.handoff).ok, true);
 });
 
+test("C1 an issue-less needs_reconcile PR envelope stays refused", () => {
+  const envelope = buildDevLoopHandoffEnvelope(
+    { bundleKind: "needs_reconcile", selectedStrategy: "none", bundle: { bundleKind: "needs_reconcile", selectedStrategy: null, routeKind: "needs_reconcile", selectedGate: "fail_closed_reconcile", executionMode: "bounded_handoff", nextAction: "Reconcile the canonical state before routing.", requiredReads: [], activeArtifact: artifact("pr", { pr: 2900, issue: null }) } },
+    { workflow: { humanMergeOnly: true } }, { currentHeadSha: "a".repeat(40) }, { repoSlug: "o/r", repoRoot: "/checkout-a" },
+  );
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope }), CoordinatorWorkOrderRefusal);
+});
+
 test("C1 a free-form brief, appended instructions, payload JSON or summary file is refused", () => {
   const envelope = issueEnvelope();
   for (const extra of [{ brief: "do X" }, { instructions: "also Y" }, { payload: {} }, { summaryFile: "s.md" }, { overrides: { mergeAuthorized: true } }]) {
@@ -110,6 +118,12 @@ test("C2 changing a semantic input changes the digest", () => {
 // C19
 test("C19 a lightweight unit without an issue still builds", () => {
   assert.doesNotThrow(() => buildCoordinatorWorkOrder({ envelope: { ...prEnvelope(), specSource: "pr_body" } }));
+});
+
+test("C19 a stateless review route for an issue-less PR builds", () => {
+  const envelope = prEnvelope({ strategy: INTERNAL_DEV_LOOP_STRATEGY.REVIEW });
+  assert.equal(envelope.unitBoundaries, undefined);
+  assert.equal(buildCoordinatorWorkOrder({ envelope }).workOrder.role, "coordinator");
 });
 
 test("C19 a non-lightweight PR target without an issue is refused with a recovery", () => {
