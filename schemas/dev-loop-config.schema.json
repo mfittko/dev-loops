@@ -2224,6 +2224,18 @@
       },
       "additionalProperties": false,
       "description": "Changelog completeness opt-in. Only `required: true` enables the check; file presence never does. Only the `.devloops` family file is read; the key has no effect in `.pi/dev-loop/defaults.*` or the extension defaults."
+    },
+    "ci": {
+      "type": "object",
+      "properties": {
+        "headsNeverCheckless": {
+          "default": false,
+          "description": "`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. Default `false`: a check-less head settles success after the two-poll grace.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "description": "CI watcher facts about this repository."
     }
   },
   "required": [
