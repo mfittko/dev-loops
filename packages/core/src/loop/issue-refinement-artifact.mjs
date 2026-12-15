@@ -1542,13 +1542,7 @@ export function extractPrBodyUncheckedChecklistItems({ body = "" } = {}) {
 // duplicate section is the same box).
 function collectPrBodyChecklistItems(body, patterns, keep) {
   if (typeof body !== "string" || body.length === 0) return [];
-  const sections = parseMarkdownSections(body);
-  const matched = findAllSectionsByPatterns(sections, patterns);
-  const items = [];
-  for (let i = 0; i < sections.length; i += 1) {
-    if (!matched.includes(sections[i])) continue;
-    items.push(...parseChecklistItems(flattenSectionDeep(sections, i)).filter(keep).map((item) => item.text));
-  }
+  const items = parseChecklistItemsDeep(parseMarkdownSections(body), patterns).filter(keep).map((item) => item.text);
   return [...new Set(items)];
 }
 

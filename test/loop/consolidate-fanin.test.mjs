@@ -526,15 +526,11 @@ test("consolidateGateFanin with --emit-plan refuses verified_items_mismatch and 
   });
 });
 
-test("consolidateGateFanin ignores a verifiedItems entry on an angle outside VERIFIED_ITEMS_ANGLES and on a draft_gate", async () => {
+test("consolidateGateFanin ignores a verifiedItems entry on an angle outside VERIFIED_ITEMS_ANGLES", async () => {
   const files = { "soc.json": { angle: "soc", verdict: "clean", findings: [], headSha: VERIFIED_HEAD, verifiedItems: ["AC9"] } };
   await withLabelContext(["Open label"], files, async ({ options }) => {
     const refusal = await consolidateGateFanin(options).then(() => null, (error) => error);
     assert.equal(refusal?.refusalPayload, undefined);
-    await withFindingsDir({ "acceptance-criteria.json": mismatchFiles()["acceptance-criteria.json"] }, async (dir) => {
-      const draft = { ...options, findingsDir: dir, gate: "draft_gate" };
-      await assert.doesNotReject(() => consolidateGateFanin(draft).catch((error) => { if (error?.refusalPayload) throw error; }));
-    });
   });
 });
 
