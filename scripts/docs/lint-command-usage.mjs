@@ -24,6 +24,7 @@ export const LIBRARY_MODULES = Object.freeze([
   "scripts/loop/check-shell-slug-injection.mjs",
   "scripts/loop/docs-grill-contract.mjs",
   "scripts/loop/early-surface-checks.mjs",
+  "scripts/loop/gate-runbook.mjs",
   "scripts/loop/implementation-brief.mjs",
   "scripts/loop/resolve-human-merge-only.mjs",
   "scripts/loop/sanctioned-commands.mjs",
