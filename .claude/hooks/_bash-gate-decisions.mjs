@@ -100,11 +100,6 @@ export function normalizeAgentType(agentType) {
   return idx === -1 ? agentType : agentType.slice(idx + 1);
 }
 
-// Intermediate tokens exclude shell separators so a compound command that only names the file is not an invocation.
-// The interpreter may carry a path prefix and follow a backtick; the script path itself also matches as a command head.
-// `optionalExt` also matches the extensionless run form (`bun scripts/github/<stem>`); a `.test.mjs` path or a name with a suffix after the stem still fails the end lookahead.
-const scriptInvocationRe = (stem, optionalExt = false) => new RegExp(String.raw`(?:(?:^|[\s;&|(\`])(?:[^\s;&|()\`]*\/)?(?:node\s+(?:(?!(?:--check|-c)\s)[^\s;&|()\`]+\s+)*?|(?:dev-loops-run|bun)\s+(?:[^\s;&|()\`]+\s+)*?)|(?:^|[\n;&|(\`])\s*)[^\s;&|()\`]*${stem}${optionalExt ? String.raw`(?:\.mjs)?` : String.raw`\.mjs`}(?=$|[\s;&|)\`<>"'}])`);
-
 /**
  * Whether the command string also invokes an evidence-writing script (findings-log ledger or
  * checkpoint-verdict upsert). Used only to enrich the merge-block message — a compound
@@ -548,7 +543,7 @@ function decideBashGateDenyUnmarked(facts) {
         "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER: ad-hoc thread-reply mutations are blocked. Resolve review " +
         "threads via scripts/github/reply-resolve-review-thread.mjs (one thread) or " +
         "reply-resolve-review-threads.mjs (multiple threads, --message-map), not raw gh api/graphql. " +
-        "To reopen a wrongly resolved thread, the orchestrator or dev-loop coordinator runs " +
+        "To reopen a wrongly resolved thread, any actor except a read-only role runs " +
         "scripts/github/unresolve-review-thread.mjs (never raw unresolveReviewThread).",
     };
   }
