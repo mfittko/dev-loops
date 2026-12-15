@@ -58,7 +58,7 @@ export function parseWaitUntilArgs(argv) {
 
 /**
  * Runs one probe in its own process group and kills the whole group (launcher and its script) at `options.timeout` or when the probe closes.
- * Resolves `{ status, error? }` like spawnSync: `status` is null after the kill.
+ * Resolves `{ status, error? }` like spawnSync: `status` is null after the deadline kill.
  */
 export function runProbe(command, args, options) {
   return new Promise((resolve) => {
@@ -73,7 +73,7 @@ export function runProbe(command, args, options) {
     child.on("close", (status) => {
       clearTimeout(timer);
       // A descendant may outlive the probe; kill the group (a gone group raises nothing).
-      try { process.kill(-child.pid, options.killSignal); } catch { /* the group already exited */ }
+      if (child.pid) { try { process.kill(-child.pid, options.killSignal); } catch { /* the group already exited */ } }
       resolve(timedOut ? { status: null, error: Object.assign(new Error("probe timed out"), { code: "ETIMEDOUT" }) } : { status });
     });
   });
