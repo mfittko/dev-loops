@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { detectScope } from "../../scripts/loop/detect-change-scope.mjs";
+import { detectScope, detectVersionOnlyManifests } from "../../scripts/loop/detect-change-scope.mjs";
 
 // GATE-EXEC-PROPORTIONALITY: detectScope feeds the gate coordinator's light-mode size
 // cap (resolve-gate-dispatch.mjs) and MUST diff the `cwd` repo regardless of
@@ -81,6 +81,84 @@ test("detectScope ignores an ambient GIT_DIR/GIT_WORK_TREE pointing at a DIFFERE
     if (savedGitWorkTree === undefined) delete process.env.GIT_WORK_TREE; else process.env.GIT_WORK_TREE = savedGitWorkTree;
     await rm(realRepo, { recursive: true, force: true });
     await rm(poisonRepo, { recursive: true, force: true });
+  }
+});
+
+const manifestText = (version, over = {}) => `${JSON.stringify({ name: "x", version, scripts: { test: "t" }, dependencies: { "@dev-loops/core": `^${version}` }, ...over }, null, 2)}\n`;
+
+// Builds base and head commits from `{ path: text|null }` maps (null removes the file).
+async function commitPair(dir, baseFiles, headFiles) {
+  const rev = () => execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+  const commitFiles = async (files) => {
+    for (const [rel, text] of Object.entries(files)) {
+      const abs = path.join(dir, rel);
+      await mkdir(path.dirname(abs), { recursive: true });
+      await rm(abs, { force: true });
+      if (text !== null) await writeFile(abs, text, "utf8");
+    }
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "c", "--allow-empty");
+  };
+  await commitFiles(baseFiles);
+  const base = rev();
+  await commitFiles(headFiles);
+  return { base, head: rev() };
+}
+
+test("detectVersionOnlyManifests exempts only modified regular manifests whose change is version and first-party pins", async () => {
+  const dir = await makeRepo();
+  try {
+    const { base, head } = await commitPair(
+      dir,
+      { "package.json": manifestText("1.0.0"), "packages/core/package.json": manifestText("1.0.0"), "other/package.json": manifestText("1.0.0"), "gone/package.json": manifestText("1.0.0") },
+      { "package.json": manifestText("1.1.0"), "packages/core/package.json": manifestText("1.1.0", { scripts: { test: "changed" } }), "other/package.json": "{not json", "gone/package.json": null, "added/package.json": manifestText("1.1.0") },
+    );
+    assert.deepEqual(detectVersionOnlyManifests({ base, head, cwd: dir }), ["package.json"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("detectVersionOnlyManifests gives no exemption without a head or on a failed diff", async () => {
+  const dir = await makeRepo();
+  try {
+    const { base, head } = await commitPair(dir, { "package.json": manifestText("1.0.0") }, { "package.json": manifestText("1.1.0") });
+    assert.deepEqual(detectVersionOnlyManifests({ base, head, cwd: dir }), ["package.json"]);
+    assert.deepEqual(detectVersionOnlyManifests({ base, cwd: dir }), []);
+    assert.deepEqual(detectVersionOnlyManifests({ head, cwd: dir }), []);
+    assert.deepEqual(detectVersionOnlyManifests({ base: "no-such-ref", head, cwd: dir }), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("detectVersionOnlyManifests gives no exemption for a symlinked manifest", async () => {
+  const dir = await makeRepo();
+  try {
+    // A symlink blob holds its target text; JSON targets differing only in version make the mode check the sole rejecter.
+    execFileSync("ln", ["-s", '{"version":"1.0.0"}', "package.json"], { cwd: dir });
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "base");
+    const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+    await rm(path.join(dir, "package.json"));
+    execFileSync("ln", ["-s", '{"version":"1.1.0"}', "package.json"], { cwd: dir });
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "head");
+    assert.deepEqual(detectVersionOnlyManifests({ base, head: "HEAD", cwd: dir }), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("detectVersionOnlyManifests gives no exemption when a blob read fails", async () => {
+  const dir = await makeRepo();
+  try {
+    const { base, head } = await commitPair(dir, { "package.json": manifestText("1.0.0") }, { "package.json": manifestText("1.1.0") });
+    const sha = execFileSync("git", ["rev-parse", `${head}:package.json`], { cwd: dir, encoding: "utf8" }).trim();
+    await rm(path.join(dir, ".git", "objects", sha.slice(0, 2), sha.slice(2)), { force: true });
+    assert.deepEqual(detectVersionOnlyManifests({ base, head, cwd: dir }), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
