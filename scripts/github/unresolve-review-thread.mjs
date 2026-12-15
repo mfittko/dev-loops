@@ -11,8 +11,8 @@ import { formatCliError } from "../_core-helpers.mjs";
 
 const USAGE = `Usage: dev-loops-run scripts/github/unresolve-review-thread.mjs --repo <owner/name> --pr <n> --thread-id <id>
 
-Reopen a resolved review thread (undo of a wrong or premature resolve). Orchestrator and
-dev-loop coordinator only; the Claude Code Bash hook denies every other agent type, including fixer, review and judge. Pi does not restrict non-read-only roles.
+Reopen a resolved review thread (undo of a wrong or premature resolve). Any actor except the
+judge may run it; the judge stays denied through the read-only judge boundary of the Claude Code Bash hook.
 
 Refuses with a named reason: thread_not_resolved, thread_not_on_pr, pr_closed_or_merged,
 thread_author_not_reviewer (the thread's first comment is neither Copilot nor a gate review).
