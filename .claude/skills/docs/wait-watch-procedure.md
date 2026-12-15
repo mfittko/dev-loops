@@ -94,8 +94,8 @@ The probe must be a `dev-loops-run --repo-root <checkout> <script>` call; any
 other program is refused before it runs. It runs the probe argv without a shell every 2 seconds until the probe exits 0
 (`outcome: "met"`) or the timeout ends (`outcome: "timeout"`, exit 2). One call
 waits at most about 170 seconds; on `outcome: "pending"` run the returned
-`reissue` command unchanged. The deadline kills only the dev-loops-run launcher, so the
-probe script itself must be a single short check that exits on its own. Guidance, not a refusal: PR, CI and Copilot waits
+`reissue` command unchanged. The probe runs in its own process group, and the deadline
+kills the whole group, so no probe process outlives the call. Guidance, not a refusal: PR, CI and Copilot waits
 keep their capped probes (`probe-copilot-review.mjs`, `wait-pr-checks.mjs`,
 `loop watch-ci`), and `loop wait-until` is not their substitute.
 

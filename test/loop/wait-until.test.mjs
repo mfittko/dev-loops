@@ -1,7 +1,7 @@
 // loop wait-until: a bounded foreground wait on a local condition (the probe argv runs without a shell).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,6 +85,21 @@ test("each probe spawn runs without a shell and is killed when the remaining tim
   assert.equal(seen[0][2].killSignal, "SIGKILL");
 });
 
+test("the deadline kills the probe's whole process group, so a grandchild does not outlive the call", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wait-until-group-"));
+  const marker = join(dir, "grandchild-ran");
+  const grandchild = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`;
+  const script = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(`setTimeout(() => { ${grandchild} }, 1500)`)}], { stdio: "ignore" }); setTimeout(() => {}, 30000)`;
+  try {
+    const result = await waitUntil({ probe: [NODE, "-e", script], timeoutMs: 400 });
+    assert.equal(result.outcome, "timeout");
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    assert.equal(existsSync(marker), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a probe that cannot start is an error with a recovery, not a timeout", async () => {
   await assert.rejects(
     waitUntil({ probe: ["definitely-not-a-command-3258"], timeoutMs: 0 }),
@@ -163,8 +178,8 @@ test("the equals form of --timeout parses and --help prints the usage", () => {
   const cli = spawnSync(NODE, [SCRIPT, "--help"], { encoding: "utf8", timeout: 30_000 });
   assert.equal(cli.status, 0);
   assert.match(cli.stdout, /^Usage: wait-until\.mjs --timeout <seconds> -- <command>/u);
-  assert.match(cli.stdout, /kills only the dev-loops-run launcher, so the probe script itself must be a single short check that exits on its own/u);
-  assert.match(readFileSync(fileURLToPath(new URL("../../skills/docs/wait-watch-procedure.md", import.meta.url)), "utf8"), /kills only the dev-loops-run launcher, so the\s+probe script itself must be a single short check that exits on its own/u);
+  assert.match(cli.stdout, /process group, and the deadline kills the whole group, so no probe process outlives the call/u);
+  assert.match(readFileSync(fileURLToPath(new URL("../../skills/docs/wait-watch-procedure.md", import.meta.url)), "utf8"), /process group, and the deadline\s+kills the whole group, so no probe process outlives the call/u);
 });
 
 test("the final check with 1 ms left still gets the one-second minimum probe time", async () => {

@@ -1901,7 +1901,14 @@ test("slice 2: a sleep loop in an executed heredoc (written script run later, gr
     `cat > tmp/x <<EOF\n$(${LOOP})\nEOF`,
     `tee >(sh) <<'EOF'\n${LOOP}\nEOF`,
     `cat > tmp/l.sh <<'EOF'\n${LOOP}\nEOF\nbash tmp/l.sh`,
+    // `>|` and `>&` are write operators; the written file run by path stays denied
+    `cat >| x.sh <<'EOF'\n${LOOP}\nEOF\n./x.sh`,
+    `cat >|x.sh <<'EOF'\n${LOOP}\nEOF\n./x.sh`,
+    `cat >&x.sh <<'EOF'\n${LOOP}\nEOF\n./x.sh`,
+    `cat >| /tmp/x.sh <<'EOF'\n${LOOP}\nEOF\n/tmp/x.sh`,
   ]) assert.equal(commandContainsDetachedWaitTool(c), true, c);
+  // `>&2` duplicates a descriptor and writes no file, so the heredoc stays data
+  assert.equal(commandContainsDetachedWaitTool(`cat >&2 <<'EOF'\n${LOOP}\nEOF\n./x.sh`), false);
   for (const c of ["while ! gh pr view 5; do sleep 5; done", "while [ ! -f tmp/done ]; do sleep 2; done"]) assert.equal(commandContainsDetachedWaitTool(`cat > f.md <<'EOF'\n${c}\nEOF`), false, c);
   for (const c of INLINE_DENY_ROWS) assert.equal(commandContainsInlineInterpreter(c), true, c);
 });
