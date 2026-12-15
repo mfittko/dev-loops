@@ -321,7 +321,7 @@ const RECOVERY_ROW_RES = [
 export function lintStateRecoveryRows(body) {
   const matrix = detectAcDodMatrix(body);
   if (!matrix.found || !matrix.valid) return [];
-  const criteria = matrix.rows.map((row) => row.criterion);
+  const criteria = matrix.rows.map((row) => row.criterion || row.evidence);
   const text = criteria.join("\n");
   const missing = [
     ...(criteria.some((c) => STATE_RE.test(c)) ? RECOVERY_ROW_RES.filter(([, re]) => !re.test(text)).map(([name]) => name) : []),
