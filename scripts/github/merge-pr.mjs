@@ -51,9 +51,10 @@ import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 import { promisify } from "node:util";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
-import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
-import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
-import { closingRefs } from "../loop/_slice-linkage.mjs";
+import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
+import { commentIssue as coreCommentIssue, createIssue as coreCreateIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
+import { enqueueBoardItem } from "./create-pr.mjs";
+import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mjs";
 import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
@@ -148,9 +149,11 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   human_approver, mergeable, ci_green, title_markers, gate_evidence,
   copilot_convergence, size_budget_human_approval, merge_approval, adr_tripwire,
   secret_scan, deferral_target_closing (a same-repository closing issue holds a
-  trusted deferral comment from this PR; ADR 3892: replace a body closing reference
+  trusted deferral comment from this PR and the PR body has a Non-goals reopen line
+  naming that issue, a non-last slice; ADR 3892, ADR 4122: replace a body closing reference
   with "Refs #N [slice: <id>]" through edit-pr.mjs, or remove a manual issue link,
-  then run merge-pr again), spike_pr (the PR body carries the ADR 0293 spike no-merge marker),
+  then run merge-pr again; a last slice with no reopen line passes and files a
+  follow-up issue after the merge), spike_pr (the PR body carries the ADR 0293 spike no-merge marker),
   retrospective_checkpoint (only when workflow.requireRetrospective is true),
   base_not_integrated (one base + PR-head fetch with an explicit refspec runs at
   the top; after the ADR step, origin/<base> must be an ancestor of the PR head,
@@ -210,17 +213,21 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   { source, sourceReviewId, sourceHeadSha, bodyDisposition }; else null
   copilotBodyDisposition: the copilot-body-disposition record that cleared a
   current-head body finding; else null
-  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason }, board: { ok, results: [{ target, ok, skipped, reason?, result? }], reason? }, actions }, the
+  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason }, deferralFollowUp: { ok, issue, board, reason, recovery }, board: { ok, results: [{ target, ok, skipped, reason?, result? }], reason? }, actions }, the
   results of the post-merge steps run after a confirmed MERGED state, in order:
   fast-forward the main checkout's main to origin/main (a not_on_main result
   carries its diagnostic message), remove the linked worktree under
   tmp/worktrees/dev-loops/ that has the PR's head branch checked out at the
-  merged head SHA, move the board card of each same-repo closing issue (the PR
+  merged head SHA, file one follow-up issue (assigned to @me, next open milestone,
+  Backlog board item) that holds the trusted deferral bullets on the closing issue
+  since its last follow-up link comment and post the link comment there (ADR 4122;
+  skips when no bullet remains; a failure carries a manual recovery),
+  move the board card of each same-repo closing issue (the PR
   when it closes none) to the Done column when a board is configured (a board
   failure is a skipped entry with its reason), and run the repo's
   postMerge.actions. Each step is
   fail-soft and independent; none changes ok, merged, or the exit code. All
-  four steps skip with a reason when the main checkout's origin remote is not
+  five steps skip with a reason when the main checkout's origin remote is not
   --repo. The cleanup skips when the merge's cwd or this script file is inside
   the worktree. After a successful merge the command waits for these steps, so
   it can run for up to the postMerge.actions time budget.
@@ -635,9 +642,83 @@ async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env, ru
   return { ok: true, results };
 }
 
+const FOLLOW_UP_LINK_MARKER = "<!-- dev-loops:deferral-follow-up-link -->";
+const FOLLOW_UP_MARKER = "<!-- dev-loops:deferral-follow-up -->";
+const semverOf = (title) => {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(title ?? "").trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+};
+const semverCompare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+// The open milestone whose version sorts directly after `current`; null when `current` is not a version or none sorts later.
+function nextMilestoneTitle(current, openTitles) {
+  const from = semverOf(current);
+  if (from === null) return null;
+  const later = openTitles.map((title) => ({ title, v: semverOf(title) })).filter((m) => m.v !== null && semverCompare(m.v, from) > 0);
+  later.sort((a, b) => semverCompare(a.v, b.v));
+  return later[0]?.title ?? null;
+}
+
+// ADR 4122: the last slice PR closes its issue at merge, so the deferred gate findings that sit on that issue move to one follow-up issue.
+// Issue N is the closing issue holding a trusted deferral comment from this PR. The bullets are the trusted deferral bullets on N posted after the newest trusted link comment, deduplicated by fingerprint.
+// The link comment on N is the replacement record: it ends the bullet window, so a reopened issue that closes again files no duplicate. A step failure leaves the created follow-up issue in place (its body names N and the PR) and reports the manual recovery.
+export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssues, env, ghCommand = "gh", runChild, ghJson }, { enqueueBoard = enqueueBoardItem } = {}) {
+  const skipped = (reason) => ({ ok: true, issue: null, board: null, reason: `skipped: ${reason}`, recovery: null });
+  let created = null;
+  let issue = null;
+  let milestone;
+  try {
+    const bullets = [];
+    for (const candidate of closingIssues) {
+      const comments = flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${candidate}/comments?per_page=100`], { env, ghCommand, runChild }));
+      const isTrusted = await resolveTrustedEvidencePredicate(comments, { env, ghCommand, runChild });
+      const trusted = comments.filter((comment) => isTrusted(comment) && typeof comment?.body === "string");
+      if (!trusted.some((comment) => isDeferralCommentFromPr(comment.body, { repo, pr }))) continue;
+      issue = candidate;
+      const cutoff = Math.max(0, ...trusted.filter((comment) => comment.body.startsWith(FOLLOW_UP_LINK_MARKER)).map((comment) => Date.parse(comment.created_at) || 0));
+      const seen = new Set();
+      for (const comment of trusted.filter((c) => c.body.startsWith(DEFERRED_SUMMARY_MARKER) && (Date.parse(c.created_at) || 0) > cutoff)) {
+        for (const match of comment.body.matchAll(LISTED_FINGERPRINT_RE)) {
+          if (!seen.has(match[1])) { seen.add(match[1]); bullets.push(match[0]); }
+        }
+      }
+      break;
+    }
+    if (issue === null) return skipped("no closing issue holds a trusted deferral comment from this PR");
+    if (bullets.length === 0) return skipped(`no deferred finding on issue ${issue} is newer than its last follow-up link comment`);
+
+    const issueView = await ghJson(["api", `repos/${repo}/issues/${issue}`], { env, ghCommand, runChild });
+    const current = issueView?.milestone?.title;
+    if (typeof current === "string" && current.length > 0) {
+      const open = flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/milestones?state=open&per_page=100`], { env, ghCommand, runChild }));
+      milestone = nextMilestoneTitle(current, open.map((m) => m?.title)) ?? undefined;
+    }
+    const prUrl = `https://github.com/${repo}/pull/${pr}`;
+    const issueUrl = `https://github.com/${repo}/issues/${issue}`;
+    created = await coreCreateIssue({
+      repo,
+      title: `Follow up the deferred gate findings of PR ${pr}`,
+      body: [FOLLOW_UP_MARKER, `Deferred gate findings from ${prUrl}, which closed ${issueUrl}:`, "", ...bullets].join("\n"),
+      assignees: ["@me"],
+      ...(milestone === undefined ? {} : { milestone }),
+    }, { env, ghCommand, run: runChild });
+    const board = await Promise.resolve(enqueueBoard({ repo, itemNumber: created.issueNumber, column: "Backlog", cwd: mainCheckout, env, runChild }))
+      .catch((error) => ({ enqueued: false, reason: `enqueue-error: ${error instanceof Error ? error.message : String(error)}` }));
+    await coreCommentIssue({ repo, issue, body: `${FOLLOW_UP_LINK_MARKER}\nDeferred gate findings moved to ${created.url} when ${prUrl} closed this issue.` }, { env, ghCommand, run: runChild });
+    return { ok: true, issue: created.issueNumber, board, reason: null, recovery: null };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const recovery = created === null
+      ? `create the follow-up issue with scripts/github/create-issue.mjs --assignee @me --milestone <next milestone> from the deferral comments on issue ${issue ?? "<closing issue>"}, then post the link comment on that issue`
+      : `the follow-up issue ${created.url} exists; post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER})`;
+    return { ok: false, issue: created?.issueNumber ?? null, board: null, reason, recovery };
+  }
+}
+
 const DEFAULT_POST_MERGE_STEPS = {
   fastForward: defaultFastForward,
   worktreeCleanup: defaultWorktreeCleanup,
+  deferralFollowUp: (context) => runDeferralFollowUp(context),
   board: defaultBoardMove,
   actions: defaultPostMergeActions,
 };
@@ -646,6 +727,7 @@ const DEFAULT_POST_MERGE_STEPS = {
 const STEP_RESULT = {
   fastForward: (reason) => ({ status: "skipped", reason }),
   worktreeCleanup: (reason, ok) => ({ ok, removed: null, reason }),
+  deferralFollowUp: (reason, ok) => ({ ok, issue: null, board: null, reason, recovery: null }),
   board: (reason, ok) => ({ ok, results: [], reason }),
   actions: (reason, ok) => ({ ok, results: [], reason }),
 };
@@ -677,9 +759,10 @@ function testModeSkipReason(mainCheckout) {
 }
 
 // Post-merge steps, in the harness hooks' order: fast-forward the main
-// checkout, remove the merged branch's linked worktree, move the board card to
+// checkout, remove the merged branch's linked worktree, file the deferral
+// follow-up issue (ADR 4122), move the board card to
 // Done, run the repo's postMerge.actions. Each step receives { mainCheckout, cwd,
-// repo, pr, branch, headSha, closingIssues, env, runChild } and resolves its own result; a thrown step is recorded as a
+// repo, pr, branch, headSha, closingIssues, env, ghCommand, ghJson, runChild } and resolves its own result; a thrown step is recorded as a
 // failed result, so every step is fail-soft and independent of the others.
 // No step runs when the main checkout's origin is not --repo. In test mode a
 // default (non-injected) step also refuses a main checkout outside the tmp dir.
@@ -688,7 +771,7 @@ async function runPostMergeSteps(context, injected = {}) {
   const originSkip = originMismatchReason(context);
   const testModeSkip = testModeSkipReason(context.mainCheckout);
   const result = {};
-  for (const name of ["fastForward", "worktreeCleanup", "board", "actions"]) {
+  for (const name of ["fastForward", "worktreeCleanup", "deferralFollowUp", "board", "actions"]) {
     const skip = originSkip ?? (name in injected ? null : testModeSkip);
     if (skip !== null) {
       result[name] = STEP_RESULT[name](skip, true);
@@ -804,11 +887,13 @@ function gateEvidenceRunRecovery(refusal, { repo, pr, statusState }) {
   return `run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${repo} --pr ${pr}\` (it re-fires the run when the evidence is satisfied; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again`;
 }
 
-// ADR 3892, merge-preconditions.md item 17: a same-repository closing issue that holds a trusted deferral comment from this PR would close with the merge.
+// ADR 3892 as amended by ADR 4122, merge-preconditions.md item 17: a same-repository closing issue that holds a trusted deferral comment from this PR, while the PR body has a Non-goals reopen line naming it (a non-last slice that must not close it).
+// A last slice (no reopen line) keeps its closing reference; the post-merge deferralFollowUp step moves the deferred findings.
 // Returns the refusal reason, or null.
 async function resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson }) {
   const issues = (keepSameRepoClosingRefs(prView, options.repo).closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
   for (const issue of issues) {
+    if (!prBodyReopensIssue(prView?.body, issue)) continue;
     const comments = flattenPaginatedSlurp(await ghJson(
       ["api", "--paginate", "--slurp", `repos/${options.repo}/issues/${issue}/comments?per_page=100`],
       { env, ghCommand, runChild },
@@ -1300,7 +1385,7 @@ export async function mergePr(options, runtime = {}) {
   const headRefName = typeof prView?.headRefName === "string" && prView.headRefName.trim().length > 0 ? prView.headRefName.trim() : null;
   const closingIssues = (keepSameRepoClosingRefs(prView, options.repo)?.closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
   const postMerge = await runPostMergeSteps(
-    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, runChild },
+    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, ghCommand, ghJson, runChild },
     postMergeSteps,
   );
 

@@ -262,7 +262,8 @@ function releaseEntries(target, { listed = [], posted = true } = {}) {
         return `${JSON.stringify(trustCommentFixtures([...listed, ...(posted && body ? [{ body }] : [])]))}\n`;
       },
     },
-    prViewEntry([target], `Refs #${target} [slice: s1]`),
+    // ADR 4122: the Non-goals reopen line marks a non-last slice, the only kind the release applies to.
+    prViewEntry([target], `## Non-goals\n\n- Reopens #${target} for the next slice.\n\nRefs #${target} [slice: s1]`),
     prViewEntry([]),
   ];
 }

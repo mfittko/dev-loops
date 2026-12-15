@@ -43,7 +43,7 @@ import {
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { prBodyReopensIssue, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -1273,10 +1273,12 @@ function deferralEntries() {
 // The fake is stateful like GitHub: a posted comment joins the list, a `pr edit` replaces the body and, unless
 // `stickyClosing` keeps the link (a manual issue link), drops the closing relationship. `body` is the PR body;
 // `concurrentEdit` is appended to it just before the second `pr view` (a body edit that lands between the two reads).
-function fakeGh({ closing = [], listedComments = [], body = "", stickyClosing = false, concurrentEdit = "", ignoreEdit = false } = {}) {
+// ADR 4122: the release applies to a non-last slice, whose body holds a Non-goals reopen line naming the issue; `reopen: false` is a last slice.
+const REOPEN_PREFIX = "## Non-goals\n\n- Reopens #77 and #3884 for the next slice.\n\n";
+function fakeGh({ closing = [], listedComments = [], body = "", stickyClosing = false, concurrentEdit = "", ignoreEdit = false, reopen = true } = {}) {
   const calls = [];
   const posted = [...listedComments];
-  const state = { closing, body, views: 0 };
+  const state = { closing, body: typeof body === "string" && reopen ? REOPEN_PREFIX + body : body, views: 0 };
   const run = async (_cmd, args) => {
     calls.push(args);
     if (args[0] === "pr" && args[1] === "view") {
@@ -1453,13 +1455,37 @@ test("commentDeferredFindings rejects an empty entries array", async () => {
 
 // ADR 3892: a target that came from the closing relationship is released after the comment.
 const runDefer = (gh, { pr = 42, trackerProvider } = {}, deps = {}) => commentDeferredFindings({ repo: "o/r", pr, entries: deferralEntries(), trackerProvider }, { run: gh.run, ...deps });
-const writtenBody = (gh) => { const [args] = editCalls(gh.calls); return args[args.indexOf("--body") + 1]; };
+const writtenBody = (gh) => { const [args] = editCalls(gh.calls); return args[args.indexOf("--body") + 1].replace(REOPEN_PREFIX, ""); };
 const resolvesToIssue = (body, issue) => {
   assert.equal(selectPrClosingIssue({ closingIssuesReferences: [], body }), issue);
   assert.equal(extractClosingIssueNumbers(body).includes(issue), false);
   assert.deepEqual(resolveLinkedIssuesFromPr({ closingIssuesReferences: [], body }), [issue]);
   assert.ok(validateTrackerBackedPrBodySpec({ body }).closesIssues.includes(issue));
 };
+
+test("prBodyReopensIssue: true only for a Non-goals reopen line that names the issue", () => {
+  assert.equal(prBodyReopensIssue("## Non-goals\n\n- Reopens #77 for the next slice.\n\nCloses #77", 77), true);
+  assert.equal(prBodyReopensIssue("## Non-goals\n\n- Reopens #78 for the next slice.\n\nCloses #77", 77), false);
+  assert.equal(prBodyReopensIssue("## Non-goals\n\n- Do not reopen #77.\n\nCloses #77", 77), false);
+  assert.equal(prBodyReopensIssue("Closes #77", 77), false);
+  assert.equal(prBodyReopensIssue(null, 77), false);
+});
+
+test("commentDeferredFindings release: a last slice (no Non-goals reopen line names the issue) keeps its closing reference, posts the comment and writes no body", async () => {
+  for (const body of ["Closes #77", "## Non-goals\n\n- Reopens #78 for the next slice.\n\nCloses #77"]) {
+    const gh = fakeGh({ closing: [sameRepo(77)], body, reopen: false });
+    const result = await runDefer(gh);
+    assert.equal(editCalls(gh.calls).length, 0);
+    assert.equal(commentCalls(gh.calls).length, 1);
+    assert.equal(gh.state.body, body);
+    assert.deepEqual(result.closingRelationship, {
+      issue: 77,
+      released: false,
+      reason: "the PR is the last slice of issue 77 (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr moves the deferred findings to a follow-up issue",
+      recovery: null,
+    });
+  }
+});
 
 test("commentDeferredFindings release: a closing keyword, colon and reference form each become `Refs #N` plus one appended slice line", async () => {
   for (const keyword of ["close", "Closes", "CLOSED", "fix", "fixes", "Fixed", "resolve", "resolves", "RESOLVED"]) {

@@ -15,6 +15,8 @@ export const reopenIssueNumbers = (nonGoals) => [...new Set(reopenLines(nonGoals
 
 // The Non-goals of a PR body; the reopen line lives there when the spec comes from the linked issue.
 const prBodyNonGoals = (body) => resolvePrDescriptionSpec(String(body ?? "")).spec?.nonGoals;
+// True when a Non-goals reopen line in the PR body names `issue`: the PR is a non-last slice of it. The gate release and merge-pr share this test (ADR 4122).
+export const prBodyReopensIssue = (body, issue) => reopenIssueNumbers(prBodyNonGoals(body)).includes(issue);
 
 const KW = String.raw`(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)`;
 // An issue reference: N, #N, owner/repo#N or an issue URL; the number is capture group 1 of its pattern.

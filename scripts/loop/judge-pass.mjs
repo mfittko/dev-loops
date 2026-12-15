@@ -120,8 +120,11 @@ Inputs:
                                stamped thread by its thread marker plus resolving reply). This tool never
                                creates an issue. A re-run does not append a fingerprint
                                the target already lists. A target that came from the
-                               closing relationship is released after its comment: the PR
-                               body stops closing it (ADR 3892) and the result carries
+                               closing relationship is released after its comment when a
+                               Non-goals reopen line in the PR body names it (a non-last
+                               slice): the PR body stops closing it (ADR 3892). A last
+                               slice keeps its closing reference (ADR 4122; merge-pr files
+                               a follow-up issue after the merge). The result carries
                                closingRelationship { issue, released, reason, recovery }.
   --tmp-root <path>            Ledger root for the round count and prior-round reads; pass the
                                ledger writer's --tmp-root. Default: the main checkout's tmp/.
