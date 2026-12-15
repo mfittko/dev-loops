@@ -1037,6 +1037,10 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
   // re-validates with the same function rather than assuming a hand-edited
   // or shadow ledger is honest.
   const provenance = parsed.provenance !== undefined ? parsed.provenance : null;
+  // The inline reason the poster reads when --inline-reason is absent. Optional; a non-string value fails closed.
+  if (parsed.inlineReason !== undefined && typeof parsed.inlineReason !== "string") {
+    throw fail(`Gate findings ledger "${ledgerPath}" "inlineReason" must be a string`);
+  }
   // The reviewer-verified AC/DoD labels the pre_approval_gate poster ticks.
   // Optional; a malformed value fails closed so a typo can never tick a label.
   const verifiedItems = parsed.verifiedItems;

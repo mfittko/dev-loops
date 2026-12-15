@@ -144,7 +144,9 @@ test("AC1: the inline path prints its prerequisites, escalation check and a writ
   for (const flag of ["--verdict", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
   assert.ok(step.indexOf("do steps 3 and 4") < step.indexOf("inline-findings.json") && step.indexOf("--inline-severities") < step.indexOf(write), "the inline prerequisites and escalation check precede the write");
   assert.match(step, /\{ "findings": \[\.\.\.\], "verifiedItems": \[\.\.\.\] \}/);
-  assert.match(step, /Set `REASON` to the resolver's `reason` first/);
+  assert.ok(step.indexOf('REASON="$(jq -r .reason "$F/dispatch.json")"') < step.indexOf(write), "REASON is set before the write uses it");
+  assert.match(commandOf("resolve-gate-dispatch").span, /> "\$F\/dispatch\.json"/);
+  assert.match(runbook, /\nREASON=<resolver reason>\n/);
 });
 
 test("AC1: a resolver fallback continues with full dispatch, CI opt-out continues, and the zero count omits the flag", () => {

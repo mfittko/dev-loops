@@ -2367,6 +2367,8 @@ test("--inline-reason records inlineReason on an inline ledger, is dropped on fa
   const argv = (...extra) => ["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--head-sha", "a1".repeat(20), "--verdict", "clean", "--findings", "[]", ...extra];
   assert.equal(parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "  small   diff ")).inlineReason, "small diff");
   assert.throws(() => parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "   ")), /--inline-reason must be a non-empty string/);
+  assert.throws(() => parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "x".repeat(2001))), /--inline-reason must be at most 2000 characters/);
+  assert.equal(parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "x".repeat(2000))).inlineReason.length, 2000);
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-inline-reason-"));
   try {
     const base = { repo: "o/n", pr: 7, headSha: "a1".repeat(20), verdict: "clean", findings: "[]", tmpRoot: tmpDir, inlineReason: "small diff" };

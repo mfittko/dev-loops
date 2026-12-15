@@ -684,6 +684,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
     if (token.name === "inline-reason") {
       const reason = requireTokenValue(token, parseError).replace(/\s+/g, " ").trim();
       if (reason.length === 0) throw parseError("--inline-reason must be a non-empty string");
+      if (reason.length > 2000) throw parseError("--inline-reason must be at most 2000 characters");
       options.inlineReason = reason;
       continue;
     }

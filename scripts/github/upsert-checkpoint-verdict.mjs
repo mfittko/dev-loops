@@ -403,6 +403,7 @@ Optional:
                                             write-gate-findings-log.mjs ledger
                                             ({ repo, pr, gate, headSha, verdict,
                                             findings[], executionMode?,
+                                            inlineReason?, overallVerdict?,
                                             verifiedItems? }): the durable
                                             findings log under the main checkout's
                                             tmp/gate-findings/<owner-name>/pr-<N>/
@@ -608,6 +609,17 @@ Optional:
                                             errors, except that with --findings-ledger
                                             the ledger's executionMode decides. Optional and ignored (dropped)
                                             for --execution-mode fanout_fanin.
+                                            With --findings-ledger and no flag, an inline
+                                            ledger's non-blank inlineReason is used; an
+                                            explicit flag wins. An inline ledger written
+                                            by write-gate-findings-log carries both the
+                                            reason and overallVerdict, so
+                                            --findings-ledger alone suffices. A pre_approval_gate
+                                            post ticks the ledger's verifiedItems when the
+                                            ledger and the posted mode are both
+                                            inline_single_agent (no provenance needed);
+                                            a fan-out ledger needs a fresh
+                                            acceptance-criteria or pr-checklist review.
   --allowed-refs <csv>                      Comma-separated numeric issue/PR ids to
                                             allow as deliberate cross-references in
                                             the posted verdict body and any inline/
@@ -2632,10 +2644,11 @@ export function collectPreApprovalGateBlockers(gate, refinementArtifact) {
 // A ledger's verifiedItems are trusted to tick only when its provenance is
 // consistent and records a fresh (not carried) acceptance-criteria or
 // pr-checklist review for this head. An inline ledger has no provenance and is
-// trusted on its mode alone; the tick runs after enforcePostTimeFanoutMode, so
-// only an admissible inline verdict ticks.
-function ledgerVerifiesChecklist(ledger) {
-  if (ledger?.executionMode === "inline_single_agent") return true;
+// trusted on its mode alone when the posted mode is inline too (an explicit
+// fan-out mode keeps the provenance rule); the tick runs after
+// enforcePostTimeFanoutMode, so only an admissible inline verdict ticks.
+function ledgerVerifiesChecklist(ledger, postedMode) {
+  if (ledger?.executionMode === "inline_single_agent" && postedMode === "inline_single_agent") return true;
   if (provenanceConsistencyError(ledger?.provenance ?? null)) return false;
   return freshAngleNames(ledger.provenance.perAngle)
     .some((angle) => ["acceptance-criteria", "pr-checklist"].includes(baseAngleName(angle)));
@@ -3762,7 +3775,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const tickCoverageOk = (options.executionMode ?? DEFAULT_EXECUTION_MODE) !== "fanout_fanin"
     || (ledgerPassesAngleCoverage(preloadedFindingsLedger, config, options.gate)
       && (!structuredFindings || (anglesPassCoverage(rawFindingsInput, config, options.gate) && anglesPassCoverage(structuredFindings, config, options.gate))));
-  if (options.gate === "pre_approval_gate" && preloadedFindingsLedger?.verifiedItems?.length > 0 && ledgerVerifiesChecklist(preloadedFindingsLedger) && tickCoverageOk) {
+  if (options.gate === "pre_approval_gate" && preloadedFindingsLedger?.verifiedItems?.length > 0 && ledgerVerifiesChecklist(preloadedFindingsLedger, options.executionMode ?? DEFAULT_EXECUTION_MODE) && tickCoverageOk) {
     // Dry run: the composition and clean guards read the would-be ticked artifact; the edits run after the last refusal (pendingTickWrites).
     // An open act item names a row by its label text or by a spec id (`ac:<n>` / `dod:<n>`); see tickReviewerVerifiedItems.
     // An evidence_only act item also holds its row: its remedy is evidence, but the judge still says the row is unproven.
