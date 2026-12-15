@@ -47,12 +47,13 @@ to the index and to this section.
 `MAIN-AGENT-FILING-BLOCKER-ONLY`: The orchestrator files a new issue from a runner finding only
 when the finding blocks a merge or deadlocks a PR. The operator may also instruct filing a high-value fix through the approval question.
 Gate deferrals belong in the judge pass's batched deferral comment on the target issue
-(`GATE-EXEC-DEFERRAL-RECORD` in the [Gate review sub-loop contract](gate-review-sub-loop-contract.md)).
+(`GATE-EXEC-DEFERRAL-RECORD` in [gate-fixer-contract.md](gate-fixer-contract.md)).
+The one exception is the follow-up issue that `merge-pr.mjs` files after it merges the last slice of an issue (ADR 4122).
 Post other findings on the existing target issue or epic via `scripts/github/comment-issue.mjs`.
 The combined release retrospective decides whether to file, fold or drop each follow-up.
 Before creating an issue, including a retro follow-up, ask the operator with the title, milestone and
 priority and Yes/No options. Use the ask tool or a direct question if that tool is unavailable.
-The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runbook.md) have standing authorization.
+The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runbook.md) have standing authorization. So does the `merge-pr.mjs` last-slice follow-up issue, which runs under the operator's merge approval (ADR 4122).
 
 ## Questions to the operator
 
