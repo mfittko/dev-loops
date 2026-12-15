@@ -182,7 +182,8 @@ export async function runCli(
   }
   const livePr = await ghJson(["api", `repos/${repo}/pulls/${options.pr}`], gh);
   const liveHead = livePr?.head?.sha;
-  const freshReport = `Run \`loop ui-review-report --pr ${options.pr}\` again at the current head, then rerun ui-review-submit with the new reviewId and head.`;
+  const restage = `rerun the drive, diagnose and report stages (\`loop ui-review-report\` with its --diagnose-result and --html-output) at the current head, then rerun ui-review-submit with the new reviewId and head`;
+  const freshReport = `Open ${reviewUrl} and discard the stale pending review (GitHub allows one pending review per user per PR), ${restage}.`;
   if (liveHead !== options.head) {
     throw refuse("head_mismatch", `Live PR head (${liveHead ?? "unknown"}) differs from --head (${options.head}).`, freshReport, { liveHead: liveHead ?? null });
   }
@@ -202,7 +203,7 @@ export async function runCli(
   };
   guard(summary, "Remove the refused line or id from the summary file, then rerun without --confirmed-preview.");
   const body = composeBody(summary, typeof review.body === "string" ? review.body : "");
-  guard(body, `The summary is clean, so the refused line comes from the original report body of review ${options.reviewId}. Open ${reviewUrl}, then restage the report with \`loop ui-review-report --pr ${options.pr}\`.`);
+  guard(body, `The summary is clean, so the refused line comes from the original report body of review ${options.reviewId}. Open ${reviewUrl} and discard the stale pending review, then ${restage}.`);
   const previewSha256 = previewHash({ reviewId: options.reviewId, head: options.head, body });
   const base = { ok: true, pr: options.pr, reviewId: options.reviewId, reviewUrl };
 

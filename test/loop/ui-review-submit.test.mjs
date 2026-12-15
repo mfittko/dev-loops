@@ -148,6 +148,7 @@ test("ui-review-submit refuses a live PR head that differs from --head", async (
   assert.equal(error.reason, "head_mismatch");
   assert.equal(error.observed.liveHead, "b".repeat(40));
   assert.match(error.recovery, /loop ui-review-report/u);
+  assert.ok(error.recovery.includes(REVIEW_URL) && /discard the stale pending review/u.test(error.recovery));
   assert.equal(stub.posts().length, 0);
 });
 
@@ -156,6 +157,7 @@ test("ui-review-submit refuses a review commit_id that differs from --head", asy
   const error = await refusal(baseArgs(), stub);
   assert.equal(error.reason, "review_head_mismatch");
   assert.match(error.recovery, /loop ui-review-report/u);
+  assert.ok(error.recovery.includes(REVIEW_URL) && /discard the stale pending review/u.test(error.recovery));
   assert.equal(stub.posts().length, 0);
 });
 
@@ -227,6 +229,7 @@ test("ui-review-submit names the original report body when only the composed bod
   const error = await refusal(baseArgs(), stub);
   assert.equal(error.reason, "body_refused");
   assert.match(error.recovery, /original report body/u);
+  assert.ok(error.recovery.includes(REVIEW_URL) && /discard the stale pending review/u.test(error.recovery));
   assert.equal(stub.posts().length, 0);
 });
 
