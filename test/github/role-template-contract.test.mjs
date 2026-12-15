@@ -426,11 +426,11 @@ test("every role template cites DESIGN-SIMPLEST-FIRST, OPS-POLICY-HOOK-DENIAL-RE
 // A2: the bytes a bound template pull prints for a mode selection are committed per role, up to the Rules heading. The inlined
 // rule bodies are not committed: the rule-ID checks below read them from the built text, so an edit of a rule in skills/docs/
 // leaves the fixtures untouched. A missing fixture fails the test; the file read below throws.
-const KEYED_SELECTIONS = { review: ["mode:full-pr"], judge: ["harness:codex"], fixer: ["mode:gate-fix"], coordinator: ["entry:fresh", "harness:pi"] };
+const KEYED_SELECTIONS = { review: ["mode:full-pr"], judge: ["harness:codex"], fixer: ["mode:gate-fix"], coordinator: ["entry:fresh", "harness:pi"], "gate-coordinator": ["gate:draft_gate"] };
 const beforeRules = (text) => text.split("\n## Rules\n")[0];
 test("the keyed-section selection of each role template prints bytes identical to its committed fixture (A2)", () => {
-  // The gate-coordinator template inlines no rule and is its source file under the worker rules, so a fixture would copy the source; its per-gate keyed rendering has its own test below (R25).
-  assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).filter((role) => !EMITTED_WORKER_ROLES.includes(role) && role !== "gate-coordinator").sort());
+  // The gate-coordinator template inlines no rule, so its fixture holds the whole print; the other gates' renderings have their own test below (R25).
+  assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).filter((role) => !EMITTED_WORKER_ROLES.includes(role)).sort());
   const dir = path.join(REPO_ROOT, "test/fixtures/role-templates");
   for (const [role, keys] of Object.entries(KEYED_SELECTIONS)) {
     const built = roleTemplateBuilder(role)().text;
@@ -460,12 +460,15 @@ test("the same-head retirement exception has one owner rule, cited by the coordi
   assert.ok(gate.includes(`(\`${ID}\`)`), "the gate-coordinator stop rule cites the rule ID");
   const owner = readFileSync(path.join(REPO_ROOT, "skills/docs/gate-review-sub-loop-contract.md"), "utf8");
   assert.ok(owner.includes(`<!-- rule: ${ID} -->`) && owner.includes(sentence), "the rule block lives in the sub-loop contract");
+  const ownerBody = owner.split(`\`${ID}\` (parent: \`RECOVERY-COMMAND-REQUIRED\`): `)[1]?.split("\n")[0] ?? "";
+  assert.ok(ownerBody.startsWith(sentence), "the owner rule body is found");
+  assert.ok(gate.includes(ownerBody), "the gate-coordinator copy equals the owner rule body, so the two cannot drift");
 });
 
 test("each gate's pinned rendering of the gate-coordinator template keeps step 0, the head check and the steps its gate runs (R25)", () => {
   const built = roleTemplateBuilder("gate-coordinator")().text;
   const step = (n) => `\n${n}. `;
-  const common = ["0", "1", "3", "7", "8", "9", "10", "14"];
+  const common = ["0", "1", "2", "3", "7", "8", "9", "10", "14"];
   const judged = ["2b", "4", "5", "6", "11", "12", "13"];
   for (const gate of ["draft_gate", "pre_approval_gate", "review"]) {
     const printed = `\n${filterTemplateSections(built, [`gate:${gate}`])}`;

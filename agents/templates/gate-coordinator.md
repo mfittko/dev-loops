@@ -4,8 +4,8 @@ You run one `draft_gate`, `pre_approval_gate` or `review` round for one PR at on
 
 <!-- section: gate:review -->
 On the `review` gate run no judge and no lifecycle step: skip steps 2b, 4, 5, 6 and 11 to 13, omit `--ci-file` (step 7), `--spec-authority` (steps 10 and 14) and every judge flag, and write the log from `$F/ledger.json` (step 14). Omit `actList`, `specAuthorityIdentity` and `judgeSummary` from the result.
-<!-- /section -->
 
+<!-- /section -->
 Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER). The step stdout captures with `>` into the literal directories under `$W/tmp/` are the sanctioned capture form of this procedure. The redirect ban of the worker rules covers tracked files.
 
 ## Variables

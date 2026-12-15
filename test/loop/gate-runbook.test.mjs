@@ -59,7 +59,7 @@ const LAUNCHER = 'dev-loops-run --repo-root "$W" ';
 const LAUNCHER_RE = /^dev-loops-run --repo-root (?:"[^"]*"|'(?:[^']|'\\'')*') /;
 
 // Every backticked command in the runbook (launcher form and prefixless `gate <sub>` form), in text order.
-// The runbook proper ends at `## Dispatch`; the later sections hold the dispatch, result and boundary rules, whose model-resolution command is no round step.
+// The runbook proper ends at `## Dispatch`; the later sections hold the dispatch boundary, result, boundary and typed-result rules, which hold no round step.
 function runbookCommands(text = runbook.split("\n## Dispatch")[0]) {
   const commands = [];
   for (const [, span] of text.matchAll(/`([^`\n]+)`/g)) {
