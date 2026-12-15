@@ -99,9 +99,6 @@ For a signed owner decision blocked in Codex, follow the [handoff and bounded ob
 <!-- rule: MAIN-AGENT-DISPATCH-CLOSES-ISSUE -->
 `MAIN-AGENT-DISPATCH-CLOSES-ISSUE`: Each new coordinator dispatch targets an issue that closes in one PR (`Closes #N`), and the orchestrator cuts no new slices unless a lane is blocked now (operator, 2026-11-17). A recurring issue may close the small folded issues listed under it. The PR keeps one `Closes #N` line for the recurring issue, and the orchestrator closes each folded issue with a fix comment after the merge.
 
-<!-- rule: MAIN-AGENT-OPERATOR-ROUND-SCRIPT -->
-`MAIN-AGENT-OPERATOR-ROUND-SCRIPT`: The orchestrator hands each operator commit round over as one prepared bash script under `tmp/` (operator, 2026-12-08). The operator runs it with one `bash <path>` command, or `! bash <path>` under Claude Code. The script stops at the first failed step and never pushes. It refuses to stage when `git status --porcelain` differs from the expected changed-file list, and it prints the differing paths. After that refusal, the orchestrator corrects the file list or the lane output and hands over a new script.
-
 ## Refiner dispatch
 
 For issue, PR-body and local-plan synthesis, including artifact-only refiners, run `dev-loops-run --repo-root <checkout> scripts/loop/emit-worker-work-order.mjs --role refiner --harness <claude|pi|codex> --repo <owner/name> (--issue <n> | --pr <n> | --plan-file <path>)` and dispatch its exact `dispatchPayload`. The refiner pulls the context and its bound template, then reads the pinned inputs before synthesis. Verify both pulls at hand-back with `dev-loops-run --repo-root <checkout> scripts/loop/verify-worker-handback.mjs --role refiner <executionIdentity>`. The dispatcher retains writeback authority.
