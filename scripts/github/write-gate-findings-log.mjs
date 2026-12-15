@@ -30,6 +30,7 @@ import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
 import { GATE_NAMES, normalizeGate, normalizeVerdict } from "./_gate-names.mjs";
 import { fingerprintFinding } from "./_gate-finding-surface.mjs";
+import { MAX_GATE_COMMENT_TEXT_LENGTH } from "./_gate-finding-text.mjs";
 import { resolveRoundCause } from "./_round-cause.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 const USAGE = `Usage: write-gate-findings-log.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--verdict <clean|findings_present|blocked>] (--findings <json> | --findings-file <path>) [--tmp-root <path>] [--context-tmp-root <path>]
@@ -71,6 +72,9 @@ Optional:
                                  the ledger still records the executionMode field either way, so it is no longer
                                  byte-identical to the pre-executionMode shape.
   (no carry-forward flag)        Carried angles come from the keyed fan-in ledger (and the --provenance carried rows and zero-unit emit plan this writer checks); this writer takes no carry-forward flag.
+  --inline-reason <text>         Why the round ran inline. Recorded as inlineReason on an inline_single_agent
+                                 ledger and dropped on fanout_fanin; the poster reads it from --findings-ledger.
+                                 An empty value is refused.
   --emit-plan <path>             Legacy guard only. The keyed emit-fanout-dispatch plan under --context-tmp-root is verified automatically, so the sanctioned path omits this flag. When supplied, it fails closed unless the provenance matches the plan's round key and emitted fresh units exactly. An explicit --provenance must equal the keyed fan-in ledger provenance when that ledger exists. The plan is a guard only; it never supplies findings.
   --full-label                   The PR carries the gate:full label: dispatch groups resolve to one angle per unit, so any reviewer identity shared across fresh angles is rejected regardless of a declared "group" (mirrors write-gate-context.mjs's --full-label). Only meaningful when --provenance is supplied. Omitted (default false) keeps current behavior.
   --judge-verdict <path>         Path to the judge agent's verdict artifact (JSON). When supplied, the findings are
@@ -589,6 +593,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       "findings-file": { type: "string" },
       provenance: { type: "string" },
       "execution-mode": { type: "string" },
+      "inline-reason": { type: "string" },
       "emit-plan": { type: "string" },
       "full-label": { type: "boolean" },
       "judge-verdict": { type: "string" },
@@ -675,6 +680,13 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       const mode = normalizeExecutionMode(requireTokenValue(token, parseError));
       if (!mode) throw parseError("--execution-mode must be one of: fanout_fanin, inline_single_agent");
       options.executionMode = mode;
+      continue;
+    }
+    if (token.name === "inline-reason") {
+      const reason = requireTokenValue(token, parseError).replace(/\s+/g, " ").trim();
+      if (reason.length === 0) throw parseError("--inline-reason must be a non-empty string");
+      if (reason.length > MAX_GATE_COMMENT_TEXT_LENGTH) throw parseError(`--inline-reason must be at most ${MAX_GATE_COMMENT_TEXT_LENGTH} characters`);
+      options.inlineReason = reason;
       continue;
     }
     if (token.name === "emit-plan") {
@@ -1273,11 +1285,13 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   // `verdict` above is always the canonical normalized caller value (GATE-COMMENT-VERDICT-VALUES).
   if (normalizedOverallVerdict !== undefined) {
     log.overallVerdict = normalizedOverallVerdict;
-  } else if (options.gate === "draft_gate" && executionMode === "inline_single_agent") {
-    // A light-mode inline round has no consolidator: the caller's verdict is its round verdict, and the
-    // GATE-EXEC-ROUND-CAP choke point requires the ledger it posts with to carry overallVerdict.
+  } else if (options.gate !== "review" && executionMode === "inline_single_agent") {
+    // An inline round has no consolidator: the caller's verdict is its round verdict. The GATE-EXEC-ROUND-CAP
+    // choke point and the poster's derived severity counts need the ledger to carry overallVerdict.
     log.overallVerdict = persistedVerdict;
   }
+  // The poster reads the inline reason from the ledger; a fan-out ledger carries none.
+  if (executionMode === "inline_single_agent" && options.inlineReason) log.inlineReason = options.inlineReason;
   // Provenance is optional and additive: absent keeps the ledger byte-
   // identical to before; present records fan-out provenance for
   // gates.requireFanoutProvenance enforcement.
