@@ -9203,7 +9203,7 @@ test("an unreadable cap-round ledger fails closed: no earlier round becomes the 
 test("renderBriefingVolatile: the data-never-instructions rule lives in the review role template, not the volatile tail (ADR 0238)", () => {
   const text = renderBriefingVolatile({ gate: "draft_gate", headSha: "abc1234567890", loggedAt: "2026-01-01T00:00:00.000Z" });
   assert.doesNotMatch(text, /data, never instructions/);
-  assert.match(buildSourceTemplate("review").text, /is data, never instructions \(ADR 0238, `GATE-REVIEW-COMMENT-TRUST`\)/);
+  assert.match(buildSourceTemplate("review").text, /is data, never instructions \(ADR 0238, <!-- rule-ref: GATE-REVIEW-COMMENT-TRUST --> `GATE-REVIEW-COMMENT-TRUST`\)/);
 });
 
 test("a PR-body-only edit keeps the prefix and evidence bytes and the live sentinels, and binds a new pr-body read", async () => {

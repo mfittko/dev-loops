@@ -146,7 +146,9 @@ Include your execution identity in the hand-back so the coordinator can verify b
 
 /**
  * The template of a role whose procedure lives in `agents/templates/<role>.md` (ADR 2482): the generic worker rules, the
- * source text, then the full text of every rule the source names, so the brief is complete before work starts. The text
+ * source text, then the full text of every rule the source names, so the brief is complete before work starts. A rule ID that
+ * the source marks with `<!-- rule-ref: ID -->` is cite-only: the ID is delivered without its rule body. Only that comment
+ * form is cite-only; a `[ID](link)` still inlines. The text
  * holds no run value and no checkout path, so every execution of the role at one revision gets the same bytes.
  */
 export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
@@ -162,7 +164,8 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
     const procedure = readFileSync(path.join(docsDir, source), "utf8").trimEnd();
     const body = WORKER_CONTEXT_ROLES.includes(role) ? `${procedure}\n\n${IMPLEMENTATION_PROCEDURE}` : procedure;
     // The rules the procedure names, with their full text. The unresolved-ID scan (`dir` is "docs") covers the source only: a rule text may mention an ID that no marker defines.
-    const rules = dir === "docs" || gate ? [] : ruleIdsIn(body).filter((id) => defs.has(id))
+    const cited = new Set([...body.matchAll(/<!--\s*rule-ref:\s*([A-Z][A-Z0-9-]*)\s*-->/g)].map((match) => match[1]));
+    const rules = dir === "docs" || gate ? [] : ruleIdsIn(body).filter((id) => defs.has(id) && !cited.has(id))
       .map((id) => defs.get(id)).filter((def) => !refiner || def.file !== "templates/refiner.md");
     const inlined = rules.length === 0 ? "" : `\n\n## Rules\n\n${rules.map((def) => `### ${def.id}\n\n${def.body.trim()}`).join("\n\n")}`;
     const gapClasses = refiner && dir !== "docs"

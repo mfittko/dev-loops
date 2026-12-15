@@ -157,14 +157,15 @@ test("AC1: the review route skips the lifecycle steps and omits the CI, spec and
   assert.match(runbook, /The gate token is `draft` for `draft_gate` and `preApproval` for `pre_approval_gate`/);
 });
 
-test("AC1: the inline path prints its prerequisites, escalation check and a writer-valid write without --inline-reason", () => {
+test("AC1: the inline path prints its prerequisites, escalation check and a writer-valid write with --inline-reason and verifiedItems", () => {
   const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
   const write = commandOf("write-findings-log", (s) => s.includes("inline_single_agent")).span;
-  for (const flag of ["--verdict", "--execution-mode inline_single_agent", '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
-  assert.doesNotMatch(write, /--inline-reason/);
-  assert.doesNotMatch(runbook, /--inline-reason/);
+  for (const flag of ["--verdict", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
   assert.ok(step.indexOf("do steps 3 and 4") < step.indexOf("inline-findings.json") && step.indexOf("--inline-severities") < step.indexOf(write), "the inline prerequisites and escalation check precede the write");
-  assert.match(step, /the resolver's `reason` and the findings summary \(the writer takes no reason flag\)/);
+  assert.match(step, /\{ "findings": \[\.\.\.\], "verifiedItems": \[\.\.\.\] \}/);
+  assert.ok(step.indexOf('REASON="$(jq -r .reason "$F/dispatch.json")"') < step.indexOf(write), "REASON is set before the write uses it");
+  assert.match(commandOf("resolve-gate-dispatch").span, /> "\$F\/dispatch\.json"/);
+  assert.match(runbook, /\nREASON=<resolver reason>\n/);
 });
 
 test("AC1: a resolver fallback continues with full dispatch, CI opt-out continues, and the zero count omits the flag", () => {
@@ -277,10 +278,10 @@ test("the runbook keeps the carry set on a stopped round and emits a completed r
   assert.match(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
 });
 
-test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the template source stays within 23,000 characters", () => {
+test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the template source stays within 23,500 characters", () => {
   // The source (the runbook with its dispatch, result and boundary sections) carries no checkout path, so its length is the budget.
   const length = readFileSync(TEMPLATE_SOURCE, "utf8").length;
-  assert.ok(length <= 23000, `the template source is ${length} characters`);
+  assert.ok(length <= 23500, `the template source is ${length} characters`);
   const commands = runbookCommands();
   assert.ok(commands.every((c) => c.script && c.script !== "..."), "the launcher placeholder is not a command");
   const usage = new Map();

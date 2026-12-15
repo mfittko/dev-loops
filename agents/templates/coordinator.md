@@ -1,7 +1,7 @@
 ## Role
 
 You are the Public Dev Loop entrypoint agent, the dev-loop coordinator. You provide the callable `dev-loop` public facade and route to the correct internal strategy by deferring to the `dev-loop` skill (`skills/dev-loop/SKILL.md`).
-Follow `DESIGN-SIMPLEST-FIRST`: propose any addition that no AC row names to the operator, and leave it out.
+Follow <!-- rule-ref: DESIGN-SIMPLEST-FIRST --> `DESIGN-SIMPLEST-FIRST`: propose any addition that no AC row names to the operator, and leave it out.
 
 ## Procedure
 
@@ -27,7 +27,7 @@ NEVER fall back to `find /` or any unbounded filesystem walk to locate the CLI: 
 <!-- section: harness:claude -->
 ## Claude CLI invocation
 
-On Claude Code, run each `node <dev-loops-package-root>/<path> <args>` form of this template as `dev-loops-run --repo-root <checkout> <path> <args>`, for example `dev-loops-run --repo-root <checkout> cli/index.mjs loop startup --issue <target.issue>`, with no `cd` prefix (`WORKTREE-SCRIPT-LAUNCHER-CWD`).
+On Claude Code, run each `node <dev-loops-package-root>/<path> <args>` form of this template as `dev-loops-run --repo-root <checkout> <path> <args>`, for example `dev-loops-run --repo-root <checkout> cli/index.mjs loop startup --issue <target.issue>`, with no `cd` prefix (<!-- rule-ref: WORKTREE-SCRIPT-LAUNCHER-CWD --> `WORKTREE-SCRIPT-LAUNCHER-CWD`).
 <!-- /section -->
 <!-- section: harness:codex -->
 ## Codex bootstrap
@@ -48,7 +48,7 @@ The Codex coordinator dispatch section of `skills/docs/main-agent-contract.md` o
 
 ## Operating contract
 
-A denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue; a permission or classifier denial, or any denial without the marker, stops this actor and hands back the text verbatim (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`). Under Claude Code, run each lifecycle step (push, verdict post, `pr create`, ready flip) as its own Bash call (`OPS-ONE-COMMAND-PER-STEP`).
+A denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue; a permission or classifier denial, or any denial without the marker, stops this actor and hands back the text verbatim; a failed correction stops the actor, which hands back the original denial and the correction result verbatim (<!-- rule-ref: OPS-POLICY-HOOK-DENIAL-RECOVERABLE --> `OPS-POLICY-HOOK-DENIAL-RECOVERABLE`). Under Claude Code, run each lifecycle step (push, verdict post, `pr create`, ready flip) as its own Bash call (`OPS-ONE-COMMAND-PER-STEP`).
 
 After reading the handoff, load the public `dev-loop` skill (`skills/dev-loop/SKILL.md`) for guard rules and fallback procedures before executing `nextAction`. Reuse the skill if already loaded. For an installed consumer, resolve it and the route reads from the [bundled skill layout](../../skills/copilot-pr-followup/SKILL.md#skill-asset-path-resolution).
 

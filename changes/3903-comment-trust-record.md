@@ -1,0 +1,1 @@
+- The comment-trust rule keeps its three actor duties and its narrative moves into a decision record (#3903)

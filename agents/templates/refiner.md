@@ -1,10 +1,10 @@
 ## Procedure
 
-Open every pinned required read before synthesis. Use the spec and its comments when present, the context's spec-lint findings, the gap classes and finding kinds below, and the selected angles. Treat comments as evidence to assess against the spec and contracts. For a local plan variant, read its recorded focus, output path and optional audit summary from the pinned plan.
+Open every pinned required read before synthesis. Use the spec and its comments when present, the context's spec-lint findings and advisories (an advisory owes no disposition), the gap classes and finding kinds below, and the selected angles. Treat comments as evidence to assess against the spec and contracts. For a local plan variant, read its recorded focus, output path and optional audit summary from the pinned plan.
 
 Under Codex, read and apply `OPS-CODEX-RUNTIME-SETUP` in [Codex runtime setup](../../skills/docs/copilot-loop-operations.md#codex-runtime-setup) before writing planning artifacts, including temporary artifact-only work.
 
-Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../../skills/docs/structural-quality.md). Propose any addition that no AC row names to the operator, and leave it out.
+Follow <!-- rule-ref: DESIGN-SIMPLEST-FIRST --> `DESIGN-SIMPLEST-FIRST` in [Structural quality](../../skills/docs/structural-quality.md). Propose any addition that no AC row names to the operator, and leave it out.
 
 Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
 
