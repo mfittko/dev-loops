@@ -24,6 +24,9 @@ import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mj
 import { buildGateArtifactPath, buildGateContextPath, buildLogPath } from "../github/_gate-artifact-paths.mjs";
 import { PR_BODY_ABSENT_SENTINEL, isInRoundRewrite, listPriorActItems, renderPrBodyRead } from "../github/write-gate-context.mjs";
 import { viewPr } from "../github/view-pr.mjs";
+import { viewIssue } from "../github/view-issue.mjs";
+import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
+import { latestResultsBody } from "@dev-loops/core/loop/refinement-grill-state";
 import { copilotBodyJudgePath } from "../github/_copilot-body-disposition.mjs";
 import { findRetirementAfter } from "../github/pull-work-order.mjs";
 import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
@@ -54,6 +57,7 @@ renders as a bounded, sanitized "Operator focus" section and is pinned by the di
 It accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries "sliceLinkage" and "sliceLinkageIssues" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.
 The work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.
 The pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.
+When the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted "🔬 Grill / refinement results" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue.
 Exit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).`;
 
 // ref = judge:<owner/repo>#<pr>:<gate>:<headSha>:<roundId>; executionIdentity = roundId.
@@ -83,6 +87,8 @@ ${rules.map((rule) => `| \`${rule.id}\` | ${rule.doc} | ${rule.text.replaceAll("
 `;
 
 const livePrBody = async ({ repo, pr }) => (await viewPr({ repo, pr, fields: "body" })).pr.body;
+
+const liveIssueComments = async ({ repo, issue }) => (await viewIssue({ repo, issue, fields: "comments" })).issue.comments ?? [];
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const judgeDir = ({ repo, pr, gate, headSha, tmpRoot }) => buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-judge" });
@@ -122,7 +128,7 @@ ${JSON.stringify(workOrder, null, 2)}
  * Emit one judge work order. Returns the plan record written beside it. Throws
  * Refusal on a missing or inconsistent source. `roundId` is injectable for tests.
  */
-export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile, specFile, identityFile, priorVerdicts = [], round = null, harness, operatorFocusFile, env = process.env, cwd = process.cwd(), tmpRoot, fetchLivePrBody = livePrBody, roundId = `j${Date.now()}-${randomBytes(4).toString("hex")}` }) {
+export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile, specFile, identityFile, priorVerdicts = [], round = null, harness, operatorFocusFile, env = process.env, cwd = process.cwd(), tmpRoot, fetchLivePrBody = livePrBody, fetchIssueComments = liveIssueComments, roundId = `j${Date.now()}-${randomBytes(4).toString("hex")}` }) {
   if (!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) throw new Refusal(`--head-sha must be a full 40- or 64-char lowercase SHA, got ${headSha}`);
   harness ??= resolveRuntimeHarness(env);
   if (!["claude", "pi", "codex"].includes(harness)) throw Object.assign(new Refusal(`--harness must be claude, pi or codex, got ${harness}`), { refusal: "invalid_harness" });
@@ -217,6 +223,25 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
       nextStep: "Dispatch no judge, run no judge-pass, and write the findings log without --judge-verdict.",
     };
   }
+  // The grill decisions of the single same-repository linked issue (`#<n>` only). A grill decision has authority, so a configured trust.reviewers login never sources it (ADR 0290).
+  let grillResults = null;
+  const linkedIssue = /^#(\d+)$/.exec(String(context?.scope?.acceptanceCriteria ?? ""))?.[1];
+  if (linkedIssue) {
+    let comments;
+    try {
+      comments = await fetchIssueComments({ repo, issue: Number(linkedIssue) });
+    } catch (err) {
+      throw Object.assign(new Refusal(`the comments of linked issue #${linkedIssue} could not be read (${err.message}); rerun the emitter at the same head once GitHub is reachable, or, for a deleted, transferred or inaccessible issue, rebuild the round context with write-gate-context.mjs`), { refusal: "grill_results_unreadable" });
+    }
+    const body = latestResultsBody(comments.filter((comment) => comment?.viewerDidAuthor === true || isTrustedAssociation(comment?.authorAssociation)));
+    if (body !== null) {
+      // Per-roundId file: a crashed emission leaves no plan that pins it, and a rebuild never rewrites an earlier file.
+      const grillFile = path.join(dir, roundId, "grill-results.md");
+      await mkdir(path.dirname(grillFile), { recursive: true });
+      await writeFile(grillFile, body);
+      grillResults = await readSource("grill-results", grillFile);
+    }
+  }
   // Slice linkage arms from the sha-verified pr-body read. An empty body is the absence sentinel line and arms nothing.
   const prBodyText = prBody.bytes.toString("utf8").replace(/\n$/, "");
   const linkageIssues = sliceLinkageIssues(parseSource(spec).nonGoals, prBodyText === PR_BODY_ABSENT_SENTINEL ? "" : prBodyText, repo);
@@ -257,7 +282,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     },
     contracts,
     citedRules: await citedRulesFor(findingsRead),
-    requiredReads: [findings.read, spec.read, identitySource.read, evidence.read, prBody.read, ...priors.map((prior) => prior.read), ...priorSpecVerdicts.map((prior) => prior.read), ...(copilotBody ? [copilotBody.read] : [])],
+    requiredReads: [findings.read, spec.read, identitySource.read, evidence.read, prBody.read, ...priors.map((prior) => prior.read), ...priorSpecVerdicts.map((prior) => prior.read), ...(copilotBody ? [copilotBody.read] : []), ...(grillResults ? [grillResults.read] : [])],
     // Per-round paths: a superseded round's late verdict never lands where this round's is read.
     outputRefs: [path.join(dir, roundId, "judge-verdict.json"), path.join(dir, roundId, "spec-authority-verdict.json")],
     outputSchemas: {
