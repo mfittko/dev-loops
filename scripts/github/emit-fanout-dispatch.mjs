@@ -726,6 +726,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (angles.length === 0) continue;
       pendingScopes.add(entry.scope);
       // The resumed unit above keeps entry.scope, so a re-added remainder gets its own name and scope.
+      // expandDispatchUnits renames a one-angle unit to its angle, so `<name>-rest` is printed only for a multi-angle remainder.
       units.push({ name: doneIndexes.length > 0 ? `${entry.name}-rest` : entry.name, angles, group: entry.group ?? null });
       for (const angle of angles) heldAngles.add(angle);
     }
@@ -1119,7 +1120,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     return unit.angles.length === 1 && typeof unit.group === "string" && !validTail ? {...unit, group: null } : unit;
   });
   const groupByScope = new Map(persistedUnits.map((unit) => [unit.scope, unit.group]));
-  for (const unit of emitted) unit.group = groupByScope.get(unit.scope) ?? unit.group;
+  for (const unit of emitted) if (groupByScope.has(unit.scope)) unit.group = groupByScope.get(unit.scope);
   const persistedPayload = persistedUnits.length > emitted.length ? { ...payload, units: persistedUnits, count: persistedUnits.length } : payload;
   try {
     await mkdir(path.dirname(planPath), { recursive: true });

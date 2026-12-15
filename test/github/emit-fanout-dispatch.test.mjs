@@ -3529,6 +3529,7 @@ test("issue 3884: a 3-angle group with one delivered angle keeps a distinct resu
     const resumed = plan.units.find((unit) => unit.resumed === true);
     assert.deepEqual(resumed.angles, ["srp"]);
     assert.equal(resumed.group ?? null, null, "a one-angle resumed remainder drops its group");
+    assert.deepEqual(plan.units.filter((unit) => unit.resumed !== true).map((unit) => unit.group ?? null), units.map((unit) => unit.group ?? null), "the stdout groups match the plan");
     assert.deepEqual(resumed.workOrder.assignedAngles, ["srp"]);
     assert.notEqual(units[0].scope, resumed.scope, "the re-added unit does not share the resumed unit's scope");
     assert.equal(new Set(plan.units.map((unit) => unit.workOrderRef)).size, plan.units.length);
@@ -3539,6 +3540,26 @@ test("issue 3884: a 3-angle group with one delivered angle keeps a distinct resu
     for (const angle of ["soc", "pr-description"]) await round.writeArtifact(angle);
     const fanin = await consolidateGateFanin({ repo: REPO, pr: Number(PR), repoRoot, tmpRoot: round.tmpRoot, findingsDir: round.findingsDir, gate: round.id.gate, headSha: HEAD_SHA, emitPlan: planPath, resolvedAngles: ["srp", "soc", "pr-description"] });
     assert.equal(fanin.overallVerdict, "clean", "the delivered angle's receipt is still checked and passes");
+  });
+});
+
+test("issue 3884: a re-added one-angle unit with no resumed unit in the plan loses its group in stdout and the plan, and the plan passes provenance", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["soc"], [{ name: "pair", angles: ["srp", "soc"] }, { name: "pr-description", angles: ["pr-description"] }]);
+    // The rebuilt context repacks srp as a pending singleton; soc holds a terminal artifact but no pull receipt.
+    await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: ["srp", "soc", "pr-description"].map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
+    await rebuildThreeAngleContext(repoRoot, round.id);
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    const units = JSON.parse(pending.stdout).units;
+    assert.deepEqual(units.flatMap((unit) => unit.angles).sort(), ["pr-description", "soc", "srp"]);
+    assert.equal(units.find((unit) => unit.angles[0] === "soc").group ?? null, null, "the stdout unit has no group");
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    assert.equal(plan.units.some((unit) => unit.resumed === true), false, "the plan holds no resumed unit");
+    assert.equal(plan.units.find((unit) => unit.angles[0] === "soc").group ?? null, null, "the plan unit has no group");
+    const rows = ["srp", "soc", "pr-description"].map((angle) => ({ angle, reviewer: `r-${angle}`, model: "m" }));
+    await verifyEmitPlanProvenance(planPath, { distinctReviewers: 3, perAngle: rows }, { repo: REPO, pr: Number(PR), gate: round.id.gate, headSha: HEAD_SHA }, { repoRoot });
   });
 });
 
