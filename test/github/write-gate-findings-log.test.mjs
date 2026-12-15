@@ -2363,6 +2363,38 @@ test("#1616: writeGateFindingsLog persists overallVerdict from the {overallVerdi
   }
 });
 
+test("--inline-reason records inlineReason on an inline ledger, is dropped on fanout_fanin and refuses an empty value", async () => {
+  const argv = (...extra) => ["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--head-sha", "a1".repeat(20), "--verdict", "clean", "--findings", "[]", ...extra];
+  assert.equal(parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "  small   diff ")).inlineReason, "small diff");
+  assert.throws(() => parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "   ")), /--inline-reason must be a non-empty string/);
+  assert.throws(() => parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "x".repeat(2001))), /--inline-reason must be at most 2000 characters/);
+  assert.equal(parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "x".repeat(2000))).inlineReason.length, 2000);
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-inline-reason-"));
+  try {
+    const base = { repo: "o/n", pr: 7, headSha: "a1".repeat(20), verdict: "clean", findings: "[]", tmpRoot: tmpDir, inlineReason: "small diff" };
+    const read = async (opts) => JSON.parse(await readFile((await writeGateFindingsLog({ ...base, ...opts })).path, "utf8"));
+    assert.equal((await read({ gate: "draft_gate", executionMode: "inline_single_agent" })).inlineReason, "small diff");
+    assert.equal("inlineReason" in await read({ gate: "review", executionMode: "fanout_fanin" }), false);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("an inline draft_gate and pre_approval_gate ledger records overallVerdict and an inline review ledger does not", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-inline-verdict-"));
+  try {
+    const base = { repo: "o/n", pr: 7, headSha: "a1".repeat(20), verdict: "clean", findings: "[]", tmpRoot: tmpDir, executionMode: "inline_single_agent" };
+    for (const gate of ["draft_gate", "pre_approval_gate"]) {
+      const parsed = JSON.parse(await readFile((await writeGateFindingsLog({ ...base, gate })).path, "utf8"));
+      assert.equal(parsed.overallVerdict, "clean", gate);
+    }
+    const review = JSON.parse(await readFile((await writeGateFindingsLog({ ...base, gate: "review" })).path, "utf8"));
+    assert.equal("overallVerdict" in review, false);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("writeGateFindingsLog persists the wrapper's verifiedItems union in the durable ledger and refuses a malformed one", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-verified-"));
   try {
@@ -2660,7 +2692,7 @@ test("writeGateFindingsLog canonicalizes a non-canonical caller --verdict on a b
     const result = await writeGateFindingsLog({
       repo: "o/n",
       pr: 7,
-      gate: "pre_approval_gate",
+      gate: "review",
       headSha: "a1".repeat(20),
       verdict: " Clean ",
       findings: "[]",
@@ -2729,7 +2761,7 @@ test("#1616: writeGateFindingsLog omits overallVerdict for a bare-array input (l
     const result = await writeGateFindingsLog({
       repo: "o/n",
       pr: 7,
-      gate: "pre_approval_gate",
+      gate: "review",
       headSha: "a1".repeat(20),
       verdict: "clean",
       findings: JSON.stringify([]),
@@ -3053,7 +3085,8 @@ test("writeGateFindingsLog persists the caller verdict as overallVerdict on a dr
       repo: "owner/repo", pr: 42, gate, headSha: head, verdict: "clean", findings: "[]", executionMode, tmpRoot: tmpDir,
     }, { repoRoot: tmpDir }).then(() => readFile(path.join(tmpDir, "gate-findings", "owner-repo", "pr-42", `${gate}-${head}.json`), "utf8")).then(JSON.parse);
     assert.equal((await write("draft_gate", "inline_single_agent")).overallVerdict, "clean");
-    assert.equal((await write("pre_approval_gate", "inline_single_agent")).overallVerdict, undefined);
+    assert.equal((await write("pre_approval_gate", "inline_single_agent")).overallVerdict, "clean");
+    assert.equal((await write("review", "inline_single_agent")).overallVerdict, undefined);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
