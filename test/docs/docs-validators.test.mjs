@@ -14,6 +14,10 @@ test("the command-usage lint is registered in DOCS_VALIDATORS", () => {
   assert.ok(DOCS_VALIDATORS.some((v) => v.id === "command-usage"));
 });
 
+test("the command-catalog check is registered in DOCS_VALIDATORS", () => {
+  assert.ok(DOCS_VALIDATORS.some((v) => v.id === "command-catalog"));
+});
+
 test("the rule-ownership entry prints the standalone CLI report, including the runtime-enforcement line", async () => {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const [result] = await runDocsValidators({ root, ids: ["rule-ownership"] });

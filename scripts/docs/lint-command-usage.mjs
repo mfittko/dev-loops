@@ -83,19 +83,18 @@ function checkScript({ root, rel, ghStub, ghLog, timeoutMs }) {
   }
   if (readFileSync(ghLog, "utf8").trim()) failures.push(["gh-call", "--help called `gh`"]);
   if (gitStatus(root) !== before) failures.push(["git-status", "--help changed `git status --porcelain`"]);
-  return failures;
+  return { stdout: result.stdout ?? "", failures };
 }
 
 /**
- * @param {{ root: string, out: { write(text: string): void }, libraries?: readonly string[], timeoutMs?: number }} options
- * @returns {number} the exit code
+ * Sweeps `--help` over every CLI script. `lines` holds one failure line per stale library entry or failed check.
+ * @returns {{ lines: string[], results: Array<{ rel: string, stdout: string, failures: Array<[string, string]> }> }}
  */
-export function run({ root, out, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function sweepHelp({ root, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const lines = [];
   for (const entry of libraries) {
     if (!existsSync(path.join(root, entry))) lines.push(`${entry}: stale library entry, the file does not exist. Recovery: remove the entry from LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.`);
   }
-  const scripts = listHelpScripts({ root, libraries });
   const tmp = mkdtempSync(path.join(os.tmpdir(), "command-usage-"));
   try {
     const ghStub = path.join(tmp, "bin");
@@ -103,14 +102,24 @@ export function run({ root, out, libraries = LIBRARY_MODULES, timeoutMs = DEFAUL
     mkdirSync(ghStub);
     writeFileSync(path.join(ghStub, "gh"), '#!/bin/sh\necho "gh $*" >> "$GH_STUB_LOG"\nexit 1\n');
     chmodSync(path.join(ghStub, "gh"), 0o755);
-    for (const rel of scripts) {
-      for (const [check, detail] of checkScript({ root, rel, ghStub, ghLog, timeoutMs })) lines.push(`${rel}: ${check}: ${detail}. ${RECOVERY}`);
+    const results = listHelpScripts({ root, libraries }).map((rel) => ({ rel, ...checkScript({ root, rel, ghStub, ghLog, timeoutMs }) }));
+    for (const { rel, failures } of results) {
+      for (const [check, detail] of failures) lines.push(`${rel}: ${check}: ${detail}. ${RECOVERY}`);
     }
+    return { lines, results };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/**
+ * @param {{ root: string, out: { write(text: string): void }, libraries?: readonly string[], timeoutMs?: number }} options
+ * @returns {number} the exit code
+ */
+export function run({ root, out, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  const { lines, results } = sweepHelp({ root, libraries, timeoutMs });
   if (lines.length) out.write(`Command usage lint failed:\n${lines.join("\n")}\n`);
-  else out.write(`Command usage lint passed: ${scripts.length} scripts answer --help with a Usage: line.\n`);
+  else out.write(`Command usage lint passed: ${results.length} scripts answer --help with a Usage: line.\n`);
   return lines.length ? 1 : 0;
 }
 

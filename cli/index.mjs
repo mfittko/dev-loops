@@ -408,7 +408,7 @@ const EXTRA_SUBCOMMAND_HELP = {
 
 const TOP_LEVEL_HELP_CATEGORY_ORDER = ["gate", "loop", "pr", "decision", "issue", "queue", "project", "inspect", "refine"];
 
-const SUBCOMMAND_DESCRIPTIONS = {
+export const SUBCOMMAND_DESCRIPTIONS = {
   gate: {
     "upsert-verdict": "Post/update gate review comment",
     "detect-evidence": "Check merge preconditions",
