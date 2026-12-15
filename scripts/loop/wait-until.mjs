@@ -17,7 +17,7 @@ const EXIT = { met: 0, timeout: 2, pending: 2 };
 
 const USAGE_LINE = "wait-until.mjs --timeout <seconds> -- <command> [args...]";
 const USAGE = `Usage: ${USAGE_LINE}
-Wait in the foreground until <command> exits 0, or the timeout ends. The command runs without a shell, every ${RECHECK_INTERVAL_MS / 1000} seconds.
+Wait in the foreground until <command> exits 0, or the timeout ends. <command> must be a \`dev-loops-run --repo-root <checkout> <script>\` call; any other program is refused before it runs. It runs without a shell, every ${RECHECK_INTERVAL_MS / 1000} seconds.
 One call waits at most ${WAIT_CAP_MS / 1000} seconds: a longer --timeout returns pending (exit 2) with a \`reissue\` command that carries the remaining --timeout; run it.
 The deadline kills only the probe process, so the probe must be a single short check that forks no long-lived child.
 For a local condition only. PR, CI and Copilot waits keep their capped probes.
@@ -43,11 +43,17 @@ export function parseWaitUntilArgs(argv) {
   const timeoutFlags = flags.filter((flag) => flag === "--timeout" || flag.startsWith("--timeout="));
   if (timeoutFlags.length !== 1 || flags.length !== (timeoutFlags[0] === "--timeout" ? 2 : 1)) throw new UsageError("pass exactly one `--timeout <seconds>` before `--`");
   const value = timeoutFlags[0] === "--timeout" ? flags[1] : timeoutFlags[0].slice("--timeout=".length);
+  let timeoutMs;
   try {
-    return { timeoutMs: resolveTimeoutMs({ timeout: value }), probe };
+    timeoutMs = resolveTimeoutMs({ timeout: value });
   } catch (error) {
     throw new UsageError(error.message);
   }
+  // The outer call runs under the `dev-loops-run` allow rule, so the probe must be a `dev-loops-run` call too.
+  if (probe[0] !== "dev-loops-run") {
+    throw Object.assign(new Error(`the probe must be a \`dev-loops-run\` call, not \`${probe[0]}\``), { code: "wait_until_probe_refused", recovery: "Pass the probe as `dev-loops-run --repo-root <checkout> <script> [args...]` after `--`." });
+  }
+  return { timeoutMs, probe };
 }
 
 export async function waitUntil({ probe, timeoutMs, now = Date.now, delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), spawn = spawnSync }) {

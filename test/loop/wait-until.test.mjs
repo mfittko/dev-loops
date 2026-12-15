@@ -28,20 +28,30 @@ test("loop wait-until is routed from the loop namespace", () => {
   assert.equal(SUBCOMMAND_ROUTES.loop["wait-until"], "scripts/loop/wait-until.mjs");
 });
 
-test("exits 0 with outcome met and the attempt count when the probe exits 0", () => {
-  const { status, json } = run("--timeout", "5", "--", NODE, "-e", "process.exit(0)");
-  assert.equal(status, 0);
-  assert.equal(json.ok, true);
-  assert.equal(json.outcome, "met");
-  assert.equal(json.attempts, 1);
+test("a probe that is not a dev-loops-run call is refused before it runs, with a recovery that names the dev-loops-run form", () => {
+  for (const probe of [["node", "-e", "1"], ["bash", "-c", "true"], ["test", "-f", "x"], ["curl", "https://example.invalid"], ["/usr/bin/dev-loops-run", "x"]]) {
+    const { status, json } = run("--timeout", "0", "--", ...probe);
+    assert.equal(status, 1, probe.join(" "));
+    assert.equal(json.ok, false, probe.join(" "));
+    assert.equal(json.code, "wait_until_probe_refused", probe.join(" "));
+    assert.match(json.recovery, /`dev-loops-run --repo-root <checkout> <script>/u, probe.join(" "));
+  }
 });
 
-test("--timeout 0 runs one immediate check and exits 2 with the last probe exit code", () => {
-  const { status, json } = run("--timeout", "0", "--", NODE, "-e", "process.exit(3)");
-  assert.equal(status, 2);
-  assert.equal(json.outcome, "timeout");
-  assert.equal(json.attempts, 1);
-  assert.equal(json.lastExitCode, 3);
+test("a dev-loops-run probe is accepted and runs", async () => {
+  const accepted = ["dev-loops-run", "--repo-root", "/repo", "scripts/loop/wait-until.mjs", "--help"];
+  assert.deepEqual(parseWaitUntilArgs(["--timeout", "0", "--", ...accepted]), { timeoutMs: 0, probe: accepted });
+  const seen = [];
+  const result = await waitUntil({ probe: accepted, timeoutMs: 0, spawn: (...args) => { seen.push(args); return { status: 0 }; } });
+  assert.equal(result.outcome, "met");
+  assert.deepEqual([seen[0][0], seen[0][1]], ["dev-loops-run", accepted.slice(1)]);
+});
+
+test("waitUntil is met when the probe exits 0 and times out with the last probe exit code after one immediate check", async () => {
+  const met = await waitUntil({ probe: [NODE, "-e", "process.exit(0)"], timeoutMs: 5000 });
+  assert.deepEqual({ outcome: met.outcome, attempts: met.attempts }, { outcome: "met", attempts: 1 });
+  const late = await waitUntil({ probe: [NODE, "-e", "process.exit(3)"], timeoutMs: 0 });
+  assert.deepEqual({ outcome: late.outcome, attempts: late.attempts, lastExitCode: late.lastExitCode }, { outcome: "timeout", attempts: 1, lastExitCode: 3 });
 });
 
 test("a probe that starts failing then passes is met on a later attempt", async () => {
@@ -59,10 +69,9 @@ test("the timeout ends a wait whose probe never passes", async () => {
   assert.equal(result.attempts, 4);
 });
 
-test("each probe spawn runs without a shell and is killed when the remaining time ends", () => {
+test("each probe spawn runs without a shell and is killed when the remaining time ends", async () => {
   const started = Date.now();
-  const { status, json } = run("--timeout", "0.3", "--", NODE, "-e", "setTimeout(() => {}, 30000)");
-  assert.equal(status, 2);
+  const json = await waitUntil({ probe: [NODE, "-e", "setTimeout(() => {}, 30000)"], timeoutMs: 300 });
   assert.equal(json.outcome, "timeout");
   assert.equal(json.lastExitCode, null);
   assert.ok(Date.now() - started < 10_000);
@@ -74,12 +83,11 @@ test("each probe spawn runs without a shell and is killed when the remaining tim
   assert.equal(seen[0][2].killSignal, "SIGKILL");
 });
 
-test("a probe that cannot start is an error with a recovery, not a timeout", () => {
-  const { status, json } = run("--timeout", "0", "--", "definitely-not-a-command-3258");
-  assert.equal(status, 1);
-  assert.equal(json.ok, false);
-  assert.equal(json.code, "wait_until_probe_failed");
-  assert.match(json.recovery, /definitely-not-a-command-3258/);
+test("a probe that cannot start is an error with a recovery, not a timeout", async () => {
+  await assert.rejects(
+    waitUntil({ probe: ["definitely-not-a-command-3258"], timeoutMs: 0 }),
+    (error) => error.code === "wait_until_probe_failed" && /definitely-not-a-command-3258/.test(error.recovery),
+  );
 });
 
 test("a --timeout above 170 s returns pending with a reissue that carries the remaining timeout and the probe", async () => {
@@ -87,7 +95,7 @@ test("a --timeout above 170 s returns pending with a reissue that carries the re
   const write = process.stdout.write;
   process.stdout.write = (chunk) => { chunks.push(String(chunk)); return true; };
   try {
-    await main(["--timeout", "200", "--", "test", "-f", "a b"], { wait: async ({ timeoutMs }) => ({ ok: true, outcome: "timeout", attempts: 2, lastExitCode: 1, elapsedMs: timeoutMs }) });
+    await main(["--timeout", "200", "--", "dev-loops-run", "--repo-root", "a b"], { wait: async ({ timeoutMs }) => ({ ok: true, outcome: "timeout", attempts: 2, lastExitCode: 1, elapsedMs: timeoutMs }) });
   } finally {
     process.stdout.write = write;
   }
@@ -97,7 +105,7 @@ test("a --timeout above 170 s returns pending with a reissue that carries the re
   assert.equal(code, 2);
   assert.equal(json.outcome, "pending");
   assert.equal(json.remainingTimeoutSeconds, 30);
-  assert.match(json.reissue, /scripts\/loop\/wait-until\.mjs --timeout 30 -- test -f 'a b'$/u);
+  assert.match(json.reissue, /scripts\/loop\/wait-until\.mjs --timeout 30 -- dev-loops-run --repo-root 'a b'$/u);
 });
 
 test("malformed arguments exit 1 with ok false, an error code and a recovery that shows the usage", () => {
@@ -121,7 +129,7 @@ test("malformed arguments exit 1 with ok false, an error code and a recovery tha
 });
 
 test("the equals form of --timeout parses and --help prints the usage", () => {
-  assert.deepEqual(parseWaitUntilArgs(["--timeout=1.5", "--", "true", "x"]), { timeoutMs: 1500, probe: ["true", "x"] });
+  assert.deepEqual(parseWaitUntilArgs(["--timeout=1.5", "--", "dev-loops-run", "x"]), { timeoutMs: 1500, probe: ["dev-loops-run", "x"] });
   const cli = spawnSync(NODE, [SCRIPT, "--help"], { encoding: "utf8", timeout: 30_000 });
   assert.equal(cli.status, 0);
   assert.match(cli.stdout, /^Usage: wait-until\.mjs --timeout <seconds> -- <command>/u);

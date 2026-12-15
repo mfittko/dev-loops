@@ -90,7 +90,8 @@ watchers, or transcript-tailing automation.
 
 For a local, non-GitHub condition (a file, a local process, a row in a local
 database), wait with `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`.
-It runs the probe argv without a shell every 2 seconds until the probe exits 0
+The probe must be a `dev-loops-run --repo-root <checkout> <script>` call; any
+other program is refused before it runs. It runs the probe argv without a shell every 2 seconds until the probe exits 0
 (`outcome: "met"`) or the timeout ends (`outcome: "timeout"`, exit 2). One call
 waits at most about 170 seconds; on `outcome: "pending"` run the returned
 `reissue` command unchanged. The deadline kills only the probe process, so the
