@@ -679,11 +679,13 @@ export async function resolveViewerLogin({ env, runChild }) {
  * QUEUE-NEXT-UP-OWNERSHIP: read an issue's assignees before it enters the
  * pickup column. Throws `ASSIGNED_TO_OTHER` when another human is assigned
  * (alone or alongside the viewer); otherwise returns the ownership state so
- * the caller can claim an `unassigned` issue.
+ * the caller can claim an `unassigned` issue. A `copilot-swe-agent` assignee
+ * classifies the issue as Copilot-owned also when a human is co-assigned, as
+ * in the startup ownership gate: no refusal and no viewer login read.
  */
 export async function assertIssuePromotable({ issueNumber, repo, env, runChild }) {
   const assignees = await fetchAssignees({ kind: "issue", number: issueNumber }, repo, { env, runChild });
-  if (assignees.length > 0 && !assignees.some((a) => typeof a?.login === "string" && a.login.length > 0)) {
+  if (assignees.some((a) => typeof a?.login !== "string" || a.login.length === 0)) {
     throw new Error(`QUEUE-NEXT-UP-OWNERSHIP: issue #${issueNumber} has assignees without a login; cannot verify ownership — fail closed.`);
   }
   const viewerLogin = ownershipNeedsViewerLogin(assignees) ? await resolveViewerLogin({ env, runChild }) : null;

@@ -1264,7 +1264,7 @@ describe("move-queue-item", () => {
 
     it("refuses with no write when the assignee payload is malformed", async () => {
       await withCwd(async (cwd) => {
-        for (const opts of [{ rawAssignees: "{}" }, { assignees: [{}, { login: "" }, null] }]) {
+        for (const opts of [{ rawAssignees: "{}" }, { assignees: [{}, { login: "" }, null] }, { assignees: [{ login: "viewerlogin" }, {}], viewer: "viewerlogin" }]) {
           const calls = [];
           await assert.rejects(
             () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { ...opts, calls }) }),
