@@ -33,7 +33,8 @@ Exit codes:
   2 — GitHub API error / invalid --jq filter
   3 — project, field, column, or item not found
   4 — issue targets the pickup column without a refinement artifact, or whose
-      spec changed after its latest grill (spec_changed_since_grill)
+      spec changed after its latest grill (spec_changed_since_grill), or is
+      assigned to another human (ASSIGNED_TO_OTHER)
 `.trim();
 
 function parseCliArgs(argv) {
