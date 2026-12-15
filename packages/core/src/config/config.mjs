@@ -2603,8 +2603,9 @@ const PIN_VERSION_RE = /^\^?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+
  * Pure predicate: do two `package.json` texts differ only in `version` and in
  * the `dependencies` ranges of the first-party packages (`dev-loops`,
  * `@dev-loops/core`)? Fails CLOSED (false) on unparseable or non-object text, on
- * any other differing key, on a first-party entry added or removed, and on a
- * changed pin that is not `^?<semver>`.
+ * any other differing key, on a first-party entry added or removed, on a
+ * changed pin that is not `^?<semver>`, on a changed `version` that is not a
+ * plain (caret-free) semver string, and on an unchanged non-primitive `version`.
  * @param {string} baseText
  * @param {string} headText
  * @returns {boolean}
@@ -2619,6 +2620,8 @@ export function isVersionOnlyManifestChange(baseText, headText) {
     return false;
   }
   if (!isPlainObject(base) || !isPlainObject(head)) return false;
+  // A changed version must be a plain semver string; parsed objects never compare `===`, so an unchanged object version is also refused.
+  if (base.version !== head.version && !(typeof head.version === "string" && !head.version.startsWith("^") && PIN_VERSION_RE.test(head.version))) return false;
   const strip = (manifest) => {
     const clone = structuredClone(manifest);
     delete clone.version;
