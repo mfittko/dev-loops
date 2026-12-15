@@ -877,25 +877,30 @@ export function bindHeadDeclaredKeys(keys, keysSha, currentHeadSha) {
 // here only guards against a runaway/corrupt blob, never a real config.
 const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 
+// An inherited GIT_DIR or GIT_WORK_TREE would point the reads at another repository.
+const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined });
+
 /**
- * Read the PR head commit's committed `.devloops` (bare, then `.yaml`/`.yml`/
+ * Read a commit-ish's committed `.devloops` (bare, then `.yaml`/`.yml`/
  * `.json`, matching loadDevLoopConfig's own disk precedence) via `git show`.
+ * The ref is any commit-ish: a PR head SHA or `origin/<base>`.
  * Git worktrees of the same repo share one object store, so this succeeds
  * from ANY checkout as long as the head commit was fetched into ANY of
  * them — no need to loop over `resolveLedgerCheckouts` the way ledger BYTE
  * reads do (those are gitignored tmp/ files, not git objects).
  * @returns {{ ok: true, raw: string|null, path: string } | { ok: false }}
- *   `ok: false` means either the head COMMIT itself isn't resolvable locally
+ *   `ok: false` means either the COMMIT itself isn't resolvable locally
  *   (never fetched anywhere sharing this .git) OR a `.devloops` that DOES
  *   exist at this ref failed to read for some other reason (oversized blob,
- *   object-store error) — either way the caller must fall back to the
- *   invoking checkout's config, never silently take head DEFAULTS in place of
+ *   object-store error) — either way the caller decides: the checkpoint
+ *   detector falls back to the invoking checkout's config, and merge-pr
+ *   refuses with `configError`. Never silently take DEFAULTS in place of
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
  *   this ref — a legitimate "PR head has no primary override" state, not a
  *   failure.
  */
-function readHeadDevloopsSource(repoRoot, headSha) {
+export function readHeadDevloopsSource(repoRoot, headSha) {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
     const relPath = `.devloops${ext}`;
     const ref = `${headSha}:${relPath}`;
@@ -903,14 +908,14 @@ function readHeadDevloopsSource(repoRoot, headSha) {
       // Existence probe FIRST, separate from the content read below, so a
       // read failure on a path that genuinely exists is never confused with
       // the path simply not existing at this extension/ref.
-      execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, stdio: ["ignore", "ignore", "ignore"] });
+      execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
       // Genuinely absent at this extension for this ref — try the next.
       continue;
     }
     try {
       const raw = execFileSync("git", ["show", ref], {
-        cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+        cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
         maxBuffer: HEAD_DEVLOOPS_MAX_BUFFER_BYTES,
       });
       return { ok: true, raw, path: relPath };
@@ -926,7 +931,7 @@ function readHeadDevloopsSource(repoRoot, headSha) {
   }
   try {
     execFileSync("git", ["cat-file", "-e", `${headSha}^{commit}`], {
-      cwd: repoRoot, stdio: ["ignore", "ignore", "ignore"],
+      cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"],
     });
     return { ok: true, raw: null, path: ".devloops" };
   } catch {
