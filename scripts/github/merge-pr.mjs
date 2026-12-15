@@ -872,7 +872,7 @@ export async function mergePr(options, runtime = {}) {
     const baseSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`);
     if (!baseSource?.ok) {
       const error = new Error(`merge refused: the base .devloops could not be read from origin/${baseName} — run \`git fetch origin ${baseName}\` or fix the base .devloops, then call merge-pr again`);
-      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true };
+      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true, recovery: `git fetch origin ${baseName}` };
       throw error;
     }
     configLoad = await loadConfig({ repoRoot: repoRootForConfig, devloopsOverride: { raw: baseSource.raw, path: baseSource.path } });
