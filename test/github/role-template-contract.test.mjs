@@ -391,6 +391,13 @@ test("the keyed-section selection of each role template prints bytes identical t
   assert.match(ruleBody("judge", "REFINE-STATE-RECOVERY-ROWS"), /^`REFINE-STATE-RECOVERY-ROWS`: a spec/, "the refiner rule is its own bullet");
 });
 
+test("the configured-angle pass lines of the review template print only in mode:full-pr (R23)", () => {
+  const built = roleTemplateBuilder("review")().text;
+  const marker = "Default pre-approval gate contract:";
+  assert.ok(filterTemplateSections(built, ["mode:full-pr"]).includes(marker), "the full-PR template keeps the lines");
+  assert.equal(filterTemplateSections(built, ["angle:dry"]).includes(marker), false, "an angle-unit template omits them");
+});
+
 test("one adapter table serves claude, pi and codex for every role with an agent definition; any other pair refuses with unsupported_adapter (A10)", () => {
   const pointer = "pointer";
   for (const [prefix, role] of Object.entries(IDENTITY_ROLES)) {
