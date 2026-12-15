@@ -118,7 +118,8 @@ Every command of this route runs with the round's checkout as the launcher root 
       `spec-context.mjs` failure in (a) or (b) (a `code: "RATE_LIMITED"` envelope, a
       fetch error, an unreadable `--content-file`) never falls through: post the
       review unjudged with `--judge-spec-source unavailable --judge-unavailable-reason
-      judge_failed`, never aborted.
+      judge_failed`, never aborted. A `spec-context.mjs` call waits up to 540 s for a GraphQL
+      rate-limit reset in one call, outside the capped waits of `GATE-EXEC-BOUNDED-WAIT-CAP`.
    3. When `specSource` is `none` (no usable PR scope), do not run the judge. Post
       with `--judge-spec-source none`.
    4. Otherwise run the lifecycle judge path with `--gate review`:

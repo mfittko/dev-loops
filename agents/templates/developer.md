@@ -9,7 +9,6 @@ Under Codex, read and apply `OPS-CODEX-RUNTIME-SETUP` in [Codex runtime setup](.
 - When the execution context holds `instruction`, apply `instruction.correction` inside the spec and the order's paths, run each `instruction.commands` entry as written and report each pass or fail outcome in the hand-back. The instruction widens no path, role or validation authority.
 - Use search forms your role permits. To avoid tooling internals, use the public CLI, `--help` and `skills/docs/` per [Anti-patterns](../../skills/docs/anti-patterns.md#core-anti-patterns).
 - Stop on a permission or classifier denial. Apply <!-- rule-ref: OPS-POLICY-HOOK-DENIAL-RECOVERABLE --> `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for the one permitted correction after a marked policy denial.
-- Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../../skills/docs/github-prose.md). Give any delegated author its resolved path.
 
 ## Before hand-back
 

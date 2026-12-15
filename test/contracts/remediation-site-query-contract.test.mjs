@@ -33,7 +33,10 @@ test("the judge and fixer role templates name the rule and their halves of it", 
   for (const needle of ["siteQuery", "defectClass", "acceptedForms[]", "rejectedForms[]", "statedSurfaces[]", "required-rules.json"]) assert.ok(judge.includes(needle), `judge names ${needle}`);
   const fixer = readRepo("agents/templates/fixer.md");
   assert.ok(fixer.includes("GATE-EXEC-REMEDIATION-SITE-QUERY"));
-  for (const needle of ["one test per form", "returnedSites[]", "skip reason", "ruleCitations[]", "residue"]) assert.ok(fixer.includes(needle), `fixer names ${needle}`);
+  for (const needle of ["returnedSites[]", "residue", "never close it with a rationale alone"]) assert.ok(fixer.includes(needle), `fixer names ${needle}`);
+  // The rule block under Rules carries the shared half (the template points to it).
+  const rule = ruleText(GATE_CONTRACT, "GATE-EXEC-REMEDIATION-SITE-QUERY");
+  for (const needle of ["one test per form", "skip reason", "ruleCitations"]) assert.ok(rule.includes(needle), `rule names ${needle}`);
 });
 
 test("the spec-authority conflict-evidence rule names the remedy fields", () => {
