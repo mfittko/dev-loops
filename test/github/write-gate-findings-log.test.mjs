@@ -2440,7 +2440,7 @@ test("writeGateFindingsLog refuses verified_items_mismatch for an inline round w
       ok: false,
       refusal: "verified_items_mismatch",
       error: refusal?.message,
-      recovery: "Rewrite verifiedItems in the --findings-file with entries copied from `labels`, then re-run this same write-gate-findings-log.mjs command",
+      recovery: "Rewrite verifiedItems in the --findings or --findings-file input with entries copied from `labels`, then re-run this same write-gate-findings-log.mjs command",
       entries: ["AC9", "DoD4"],
       labels: ["Checked label", "Open label"],
     });

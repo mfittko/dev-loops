@@ -928,7 +928,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     if (entries.length > 0) {
       throw verifiedItemsMismatchError(
         `verified_items_mismatch: verifiedItems entries are not AC/DoD checklist labels of the pr-body read (${entries.map((entry) => JSON.stringify(entry)).join(", ")}); the verdict post would tick nothing for them. Copy each entry from \`labels\`, never write a row id such as AC1 or ac:1`,
-        "Rewrite verifiedItems in the --findings-file with entries copied from `labels`, then re-run this same write-gate-findings-log.mjs command",
+        "Rewrite verifiedItems in the --findings or --findings-file input with entries copied from `labels`, then re-run this same write-gate-findings-log.mjs command",
         { entries, labels },
       );
     }

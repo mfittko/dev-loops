@@ -473,7 +473,7 @@ test("consolidateGateFanin refuses verified_items_mismatch for a row id or ac:<n
       ok: false,
       refusal: "verified_items_mismatch",
       error: refusal?.message,
-      recovery: `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo owner/repo --pr 42 --gate pre_approval_gate --head-sha ${VERIFIED_HEAD} --pending --retry-pending`,
+      recovery: `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo owner/repo --pr 42 --gate pre_approval_gate --head-sha ${VERIFIED_HEAD} --pending --retry-pending --tmp-root ${options.tmpRoot}`,
       angles: [{ angle: "acceptance-criteria", entries: ["AC9"] }, { angle: "pr-checklist", entries: ["ac:11"] }],
     });
     assert.equal(existsSync(ledgerOut), false);

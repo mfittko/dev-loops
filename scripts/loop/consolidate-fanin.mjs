@@ -1050,7 +1050,7 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   const detail = angles.map(({ angle, entries }) => `${angle}: ${entries.map((entry) => JSON.stringify(entry)).join(", ")}`).join("; ");
   throw verifiedItemsMismatchError(
     `verified_items_mismatch: verifiedItems entries are not AC/DoD checklist labels of the pr-body read (${detail}); the verdict post would tick nothing for them. Each reviewer copies an entry from its checklist line and never writes a row id such as AC1 or ac:1`,
-    `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${options.headSha} --pending --retry-pending`,
+    `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${options.headSha} --pending --retry-pending${options.tmpRoot ? ` --tmp-root ${options.tmpRoot}` : ""}`,
     { angles },
   );
 }

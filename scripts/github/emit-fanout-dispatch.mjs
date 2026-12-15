@@ -104,7 +104,9 @@ Optional:
                                check (verifyPullReceipt and verifyPulledResult: a matching pull
                                receipt and a post-pull result per angle). A unit with no prior
                                plan entry, no matching receipt or no post-pull result stays
-                               pending. When every pending unit is dropped the
+                               pending. An acceptance-criteria or pr-checklist artifact whose
+                               verifiedItems entry is outside the context's verifiedItemLabels
+                               does not count as finished, so its unit stays pending. When every pending unit is dropped the
                                run refuses and its recovery names consolidate-fanin.mjs.
   --retry-crashed <unit>       Repeatable, only with --pending. <unit> is the "name" field of an emitted
                                stdout unit. The unit's
