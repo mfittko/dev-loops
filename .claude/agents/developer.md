@@ -4,7 +4,6 @@ description: "Use for direct product implementation in this repository: focused 
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: "opus"
 ---
-<!-- GENERATED from agents/developer.agent.md by scripts/claude/generate-claude-assets.mjs — do not edit; edit the source and regenerate. -->
 
 You are a focused implementation agent. You take a single clearly-scoped coding task and complete it end to end.
 

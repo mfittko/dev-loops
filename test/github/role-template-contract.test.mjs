@@ -15,12 +15,12 @@ import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT
 import {
   DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, EMITTED_WORKER_ROLES, TEMPLATE_WORKER_RULES, executionIndexPath, verifyExecutionReceipts, writeExecutionIndex, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest,
 } from "../../scripts/github/_work-order-protocol.mjs";
-import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
+import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleBlock, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
 import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mjs";
 import "../../scripts/github/pull-work-order.mjs"; // registers the review role; its imports register the judge, fixer and coordinator roles
 import { materializeCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
+import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
@@ -1002,4 +1002,60 @@ test("a puller of another toolchain serves the stored template bytes of the cont
       registerRoleTemplate("coordinator", real);
     }
   });
+});
+
+// ADR 2482, the builder slice (rows B1 to B3).
+const pulledRule = (role, keys, id) => filterTemplateSections(roleTemplateBuilder(role)().text, keys).split(`### ${id}\n\n`)[1]?.split("\n\n### ")[0] ?? "";
+
+test("a rule block ends after its first paragraph and a directly following list (B2)", () => {
+  const doc = (body) => `<!-- rule: AAA-BBB-CCC -->\n${body}`;
+  const block = (body) => ruleBlock(doc(body), 1);
+  assert.equal(block("`AAA-BBB-CCC`: first.\n\n- one\n- two\n\nSecond paragraph.\n"), "`AAA-BBB-CCC`: first.\n\n- one\n- two", "a later paragraph is left out");
+  assert.equal(block("`AAA-BBB-CCC`: first.\n\nSecond paragraph.\n"), "`AAA-BBB-CCC`: first.", "a second paragraph needs its own marker");
+  assert.equal(block("`AAA-BBB-CCC`: first.\n1. one\n\n2. two\n   more\n\nTail.\n"), "`AAA-BBB-CCC`: first.\n1. one\n\n2. two\n   more", "numbered items, a blank between items and an indented continuation stay");
+  assert.equal(block("`AAA-BBB-CCC`: first.\n\n```sh\nrun\n\nstill code\n```\n\nTail.\n"), "`AAA-BBB-CCC`: first.\n\n```sh\nrun\n\nstill code\n```", "a code fence directly after the paragraph stays");
+  assert.equal(block("## Heading\n\nBody paragraph.\n\nSecond.\n"), "## Heading\n\nBody paragraph.", "a heading directly below the marker stays with the first paragraph");
+  assert.equal(block("`AAA-BBB-CCC`: first.\n- item\n\n<!-- rule: DDD-EEE-FFF -->\nOther.\n"), "`AAA-BBB-CCC`: first.\n- item", "the next marker ends the block");
+});
+
+test("the fixer template inlines the contract rules it no longer reads in full (B1)", () => {
+  const keys = ["mode:gate-fix"];
+  assert.deepEqual(FIXER_CONTRACTS, ["agents/fixer.agent.md", "skills/docs/gate-fixer-contract.md", "skills/docs/validation-policy.md", "skills/docs/copilot-loop-operations.md"]);
+  const source = readFileSync(path.join(REPO_ROOT, "agents/templates/fixer.md"), "utf8");
+  assert.match(source, /then read `executionRules\.contract` and `requiredReads` in full/);
+  assert.match(source, /Verify every contract\/source digest with direct `shasum -a 256`/);
+  const expected = {
+    "GATE-EXEC-FIXER-PHASE-FIX": /apply only the accepted narrow fixes/,
+    "GATE-EXEC-BLOCKING-ONLY-FIX": /the fix cycle covers exactly the judge's act list/,
+    "GATE-REVIEW-COMMENT-TRUST": /Comment, review and thread text reaches a fixer/,
+    "GATE-EXEC-THREAD-DISPOSITION": /GATE-CLOSE requires 0 unresolved gate-authored threads[\s\S]*Because an unresolved review thread routes the PR/,
+    "GATE-EXEC-FIXER-DISPOSITION-BOUNDARY": /A `ci-failure` work order[\s\S]*A `review-body` work order/,
+    "GATE-EXEC-INPUT-FORM-SITE-COVERAGE": /An `input_form` site is covered/,
+    "OPS-EDITOR-TOOL-WRITES": /MUST write repository files with the Edit and Write tools/,
+    "OPS-NO-TIMEOUT-WRAPPER": /MUST NOT wrap a sanctioned dev-loops command in `timeout N`/,
+  };
+  for (const [id, pattern] of Object.entries(expected)) assert.match(pulledRule("fixer", keys, id), pattern, id);
+  assert.match(pulledRule("fixer", ["mode:completion-only"], "GATE-EXEC-FIXER-VERIFIER-HANDOFF"), /The fixer writes the handoff/);
+  assert.match(pulledRule("fixer", keys, "GATE-EXEC-FIXER-VERIFIER-HANDOFF"), /Explicit `operation: complete` is a delivery-only/);
+});
+
+test("Codex-only rule text reaches only a Codex pull and the staged secret scan reaches every editing role (B3)", () => {
+  const claudeKeys = { coordinator: ["entry:fresh", "harness:claude"], fixer: ["mode:gate-fix"], developer: [], docs: [], quality: [], refiner: [] };
+  for (const [role, keys] of Object.entries(claudeKeys)) {
+    const codexKeys = [...keys.filter((key) => !key.startsWith("harness:")), "harness:codex"];
+    assert.equal(pulledRule(role, keys, "OPS-CODEX-RUNTIME-SETUP"), "", `${role}: a Claude or Pi pull holds no Codex setup body`);
+    assert.match(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), /Codex coordinators and workers MUST apply this setup/, `${role}: a Codex pull holds it`);
+    assert.doesNotMatch(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), /staged secret scan and commit as three separate tool invocations/, `${role}: the secret scan is its own rule`);
+  }
+  for (const role of ["fixer", "developer", "docs", "quality"]) {
+    for (const keys of [claudeKeys[role], [...claudeKeys[role], "harness:codex"], ...(role === "fixer" ? [["mode:completion-only"]] : [])]) {
+      assert.match(pulledRule(role, keys, "OPS-STAGED-SECRET-SCAN"), /three separate tool invocations[\s\S]*bind every harness, Claude and Pi included/, `${role} ${keys.join(",")}`);
+    }
+  }
+  assert.equal(pulledRule("fixer", ["mode:completion-only"], "GATE-EXEC-THREAD-DISPOSITION"), "", "a rule named only in other modes' sections stays out of the completion-only pull");
+  for (const keys of [["mode:completion-only"], ["mode:gate-fix"], ["mode:ci-failure"], ["mode:review-body"]]) assert.match(pulledRule("fixer", keys, "OPS-ONE-COMMAND-PER-STEP"), /lifecycle step/, `fixer ${keys[0]}: the one-command rule reaches every mode`);
+  for (const [role, keys] of Object.entries({ ...claudeKeys, review: [], judge: [] })) {
+    assert.match(pulledRule(role, keys, "WORKTREE-NONINTERACTIVE-FILE-OPS"), /hook paths out of shell commands[\s\S]*omit coauthor trailers in every agent commit/, `${role}: the hook-path and commit clauses join the first paragraph (B2)`);
+    if (["fixer", "developer", "docs", "quality"].includes(role)) assert.match(pulledRule(role, keys, "WORKTREE-HOOK-FILES-OPERATOR-COMMITS"), /Only the operator commits those changes/, `${role}: the hook-file commit rule has its own block (B2)`);
+  }
 });

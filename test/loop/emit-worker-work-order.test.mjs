@@ -347,6 +347,22 @@ test("late context and template pulls cannot replace the next execution's receip
   });
 });
 
+test.each([["codex", true], ["claude", false]])("a %s developer emission pins the harness key and Codex setup only for Codex", async (harness, isCodex) => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd);
+    await writeFile(path.join(cwd, "plan.md"), spec);
+    const emitted = await runNode(emitter, ["--role", "developer", "--repo", "o/r", "--harness", harness, "--plan-file", "plan.md"], { cwd });
+    assert.equal(emitted.code, 0, emitted.stderr || emitted.stdout);
+    const { executionIdentity } = JSON.parse(emitted.stdout);
+    const context = await runNode(puller, [executionIdentity], { cwd });
+    assert.equal(context.code, 0, context.stderr || context.stdout);
+    assert.equal(context.stdout.includes('"harness:codex"'), isCodex, "the template keys carry harness:codex only for Codex");
+    const template = await runNode(puller, ["--role", "developer", executionIdentity], { cwd });
+    assert.equal(template.code, 0, template.stderr || template.stdout);
+    assert.equal(template.stdout.includes("### OPS-CODEX-RUNTIME-SETUP"), isCodex, "the bound template holds the Codex setup rule only for Codex");
+  });
+});
+
 test("the context pull uses the stored projection even if the brief builder throws", async () => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd);
