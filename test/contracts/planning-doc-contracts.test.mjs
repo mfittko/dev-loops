@@ -66,7 +66,7 @@ test("refiner agent defines the AC/DoD/Non-goal coverage-matrix contract", async
 
   assertMatchesAll(content, [
     /AC\/DoD\/Non-goal coverage matrix/i,
-    /a condition that gate coordination enforces \(such as a designer review record\) satisfies goes on the line `Merge conditions, outside the checklist: <conditions>\.` after the matrix, never in a row/,
+    /condition that only the operator's merge-time approval or the gate verdict satisfies, a condition that gate coordination enforces \(such as a designer review record\) and a condition evidenced only by a PR comment go on the line `Merge conditions, outside the checklist: <conditions>\.` after the matrix, never in a row/,
     /multi-slice matrix has a `Slice` column/,
     /\| Item \| Type \(AC\/DoD\/Non-goal\) \| Status \(Met\/Partial\/Unmet\/Unverified\) \| Evidence \| Notes \|/i,
     /Use exact wording from the source issue\(s\); when the governing input is a phase doc or other spec instead of an issue, use that source wording exactly for every explicit item/i,

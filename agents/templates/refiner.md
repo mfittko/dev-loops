@@ -31,7 +31,7 @@ For the active phase, require and produce:
   |---|---|---|---|---|
   | <exact item text> | AC | Unverified | <reference> | |
 
-  A condition that only the operator's merge-time approval, the gate verdict, a PR comment or a condition that gate coordination enforces (such as a designer review record) satisfies goes on the line `Merge conditions, outside the checklist: <conditions>.` after the matrix, never in a row. A multi-slice matrix has a `Slice` column with the slice id of each row and an empty cell for a whole-issue row.
+  A condition that only the operator's merge-time approval or the gate verdict satisfies, a condition that gate coordination enforces (such as a designer review record) and a condition evidenced only by a PR comment go on the line `Merge conditions, outside the checklist: <conditions>.` after the matrix, never in a row. A multi-slice matrix has a `Slice` column with the slice id of each row and an empty cell for a whole-issue row.
 
 - use exact wording from the source issue(s); when the governing input is a phase doc or other spec instead of an issue, use that source wording exactly for every explicit item in the matrix
 - include every explicit acceptance criterion, definition-of-done item, and non-goal; do not skip items

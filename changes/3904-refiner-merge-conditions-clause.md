@@ -1,1 +1,1 @@
-- The refiner template names the gate-coordination class in its merge-conditions clause and drops restated lines (#3904)
+- The refiner template carries the merge-conditions and Slice column clauses itself, cites the spec-lint rule instead of inlining it, and drops restated and fan-out lines (#3904)
