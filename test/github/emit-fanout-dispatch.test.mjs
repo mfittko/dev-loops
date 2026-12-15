@@ -3484,6 +3484,44 @@ test("issue 3884: after a same-head rebuild --pending emits each undelivered ang
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     const emitted = JSON.parse(pending.stdout).units.flatMap((unit) => unit.angles);
     assert.deepEqual([...emitted].sort(), ["pr-description", "soc"], "each undelivered angle appears once and delivered srp is not named");
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.filter((unit) => unit.resumed === true).map((unit) => unit.angles), [["srp"]], "the delivered angle stays in the persisted plan as a resumed unit");
+    assert.deepEqual(plan.units.filter((unit) => unit.resumed !== true).flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"]);
+  });
+});
+
+test("issue 3884: --pending keeps the delivered angle of a prior unit as resumed when only its other angle is re-added, and trims its output refs", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["soc"], [{ name: "pair", angles: ["srp", "soc"] }, { name: "pr-description", angles: ["pr-description"] }]);
+    // The soc artifact predates the pull, so its pulled result fails the post-pull check.
+    const past = new Date(Date.now() - 120_000);
+    await utimes(path.join(round.findingsDir, "soc.json"), past, past);
+    await pullFinished(round, repoRoot, ["srp"]);
+    const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
+    assert.deepEqual(rebuilt.artifact.fanout.pendingGroups.flatMap((unit) => unit.angles), ["pr-description"], "srp and soc both hold a terminal artifact");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"]);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot }), "utf8"));
+    const resumed = plan.units.filter((unit) => unit.resumed === true);
+    assert.deepEqual(resumed.map((unit) => unit.angles), [["srp"]]);
+    assert.equal((resumed[0].workOrder?.outputRefs ?? resumed[0].outputRefs).length, 1, "the output refs follow the kept angle");
+    assert.deepEqual(plan.units.filter((unit) => unit.resumed !== true).flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"]);
+  });
+});
+
+test("issue 3884: --pending counts a prior entry with a non-string work order reference as undelivered and does not throw", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+    await pullFinished(round, repoRoot, ["srp"]);
+    await rebuildThreeAngleContext(repoRoot, round.id);
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    plan.units[0] = { ...plan.units[0], workOrderRef: 7, workOrderDigest: null };
+    await writeFile(planPath, JSON.stringify(plan), "utf8");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.ok(JSON.parse(pending.stdout).units.some((unit) => unit.angles.includes("srp")), "the malformed entry is undelivered, so srp is emitted again");
   });
 });
 

@@ -658,6 +658,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // re-emit the full set the caller explicitly did not ask for.
   let units;
   let liveCompleted = new Set();
+  // scope -> prior entry reduced to its delivered angles (--pending re-add loop), kept in the persisted plan as resumed.
+  const deliveredPrior = new Map();
   const carried = new Set(Array.isArray(fanout.preflight?.carriedAngles)
     ? fanout.preflight.carriedAngles.filter((angle) => typeof angle === "string").map((angle) => angle.trim().toLowerCase()) : []);
   if (pendingOnly && fanout.pendingGroups !== undefined) {
@@ -671,13 +673,17 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     liveCompleted = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, newerThanMs: (await stat(contextPath)).mtimeMs, verifiedItemLabels: artifact.verifiedItemLabels }, { repoRoot: process.cwd(), config }));
     const receiptTmpRoot = resolveGateArtifactTmpRoot(path.dirname(path.resolve(tmpRoot)));
     const priorEntries = priorPlan?.gate === gate && priorPlan.headSha === headSha && Array.isArray(priorPlan.units) ? priorPlan.units.filter((entry) => entry !== null && typeof entry === "object") : [];
-    const entryDelivered = async (entry) => {
+    // The angles of a prior entry with a matching pull receipt and a passing pulled result; a malformed entry delivers none.
+    const deliveredAngles = async (entry) => {
       const query = { receiptTmpRoot, role: "review", workOrderRef: entry.workOrderRef, workOrderDigest: entry.workOrderDigest, executionIdentity: entry.executionIdentity };
       const refs = entry.workOrder?.outputRefs ?? entry.outputRefs;
-      const entryAngles = Array.isArray(entry.angles) ? entry.angles : [];
-      if (!Array.isArray(refs) || refs.length !== entryAngles.length || !(await verifyPullReceipt(query)).ok) return false;
-      return (await Promise.all(refs.map((resultPath) => verifyPulledResult({ resultPath, ...query })))).every((result) => result.ok);
+      const entryAngles = normalizeUnitAngles(entry);
+      if (![query.workOrderRef, query.workOrderDigest, query.executionIdentity].every((value) => typeof value === "string")
+        || !Array.isArray(refs) || refs.length !== entryAngles.length || !(await verifyPullReceipt(query)).ok) return [];
+      const results = await Promise.all(refs.map((resultPath) => verifyPulledResult({ resultPath, ...query })));
+      return entryAngles.filter((_, index) => results[index].ok);
     };
+    const entryDelivered = async (entry) => (await deliveredAngles(entry)).length === normalizeUnitAngles(entry).length;
     const kept = [];
     for (const unit of units) {
       const unitAngles = normalizeUnitAngles(unit);
@@ -689,8 +695,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     }
     units = kept;
     // A prior entry whose delivery check fails stays pending even when the context no longer lists it (a same-head rebuild or a full emission
-    // leaves a receipt-less or blocked terminal unit out of pendingGroups). It is delivered only with a clean or findings artifact per angle at the head now
-    // (a blocked artifact is no delivery) and a passing entryDelivered check. It bypasses the drop rule above, since its check already failed; carried angles are not its to rerun.
+    // leaves a receipt-less or blocked terminal unit out of pendingGroups). An angle of it is delivered only with a clean or findings artifact at the head now
+    // (a blocked artifact is no delivery) and a passing deliveredAngles check. It bypasses the drop rule above, since its check already failed; carried angles are not its to rerun.
     const pendingScopes = new Set(fanout.pendingGroups.map((unit) => dispatchUnitScope(gate, unit)));
     const terminalNow = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, verifiedItemLabels: artifact.verifiedItemLabels }, { repoRoot: process.cwd(), config }));
     // An angle a kept pendingGroups unit holds, or one delivered at the head (terminal artifact now, pull receipt and a passing pulled result), is not re-added: each undelivered angle is emitted once.
@@ -699,16 +705,23 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (typeof entry.name !== "string" || typeof entry.scope !== "string" || pendingScopes.has(entry.scope)) continue;
       const refs = entry.workOrder?.outputRefs ?? entry.outputRefs;
       const entryAngles = normalizeUnitAngles(entry);
-      const query = { receiptTmpRoot, role: "review", workOrderRef: entry.workOrderRef, workOrderDigest: entry.workOrderDigest, executionIdentity: entry.executionIdentity };
-      const receiptOk = Array.isArray(refs) && refs.length === entryAngles.length && (await verifyPullReceipt(query)).ok;
+      const delivered = new Set(await deliveredAngles(entry));
       const angles = [];
+      const doneIndexes = [];
       for (const [index, angle] of entryAngles.entries()) {
         if (carried.has(angle.toLowerCase()) || heldAngles.has(angle)) continue;
-        if (!(receiptOk && terminalNow.has(angle) && (await verifyPulledResult({ resultPath: refs[index], ...query })).ok)) angles.push(angle);
+        if (delivered.has(angle) && terminalNow.has(angle)) doneIndexes.push(index);
+        else angles.push(angle);
+      }
+      // The delivered angles stay in the persisted plan as a resumed unit, so fan-in still checks their receipt (see isResumed below).
+      if (doneIndexes.length > 0) {
+        const pick = (list) => doneIndexes.map((index) => list[index]);
+        deliveredPrior.set(entry.scope, { ...entry, angles: pick(entryAngles), ...(entry.workOrder?.outputRefs ? { workOrder: { ...entry.workOrder, outputRefs: pick(refs) } } : { outputRefs: pick(refs) }), resumed: true });
       }
       if (angles.length === 0) continue;
       pendingScopes.add(entry.scope);
       units.push({ name: entry.name, angles, group: entry.group ?? null });
+      for (const angle of angles) heldAngles.add(angle);
     }
   } else {
     units = fanout.groups;
@@ -1091,7 +1104,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     && unit.angles.every((angle) => (completedAngles.has(angle) || (bodyOnlyRetired !== null && !bodyOnlyRetired.includes(unit.scope))) && !emittedAngles.has(angle));
   // The prior unit order stays: the findings-log sibling check needs split-group parts adjacent and in order.
   const emittedByScope = new Map(emitted.map((unit) => [unit.scope, unit]));
-  const mergedUnits = priorUnits.flatMap((unit) => (isResumed(unit) ? [{ ...unit, resumed: true }] : emittedByScope.has(unit.scope) ? [emittedByScope.get(unit.scope)] : []));
+  const mergedUnits = priorUnits.flatMap((unit) => (isResumed(unit) ? [{ ...unit, resumed: true }] : emittedByScope.has(unit.scope) ? [emittedByScope.get(unit.scope)] : deliveredPrior.has(unit.scope) ? [deliveredPrior.get(unit.scope)] : []));
   const placed = new Set(mergedUnits.map((unit) => unit.scope));
   const persistedUnits = [...mergedUnits, ...emitted.filter((unit) => !placed.has(unit.scope))];
   const persistedPayload = persistedUnits.length > emitted.length ? { ...payload, units: persistedUnits, count: persistedUnits.length } : payload;
