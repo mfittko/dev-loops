@@ -8,9 +8,9 @@
  * code — re-introducing the CI-wait stall every PR (e.g. #1531's fix was invisible
  * until the main checkout caught up).
  *
- * This module owns the shared, dependency-free step-wise flow both harness hooks
- * (Pi `post-merge-update`, Claude `post-tool-use-merge`) run after a successful
- * merge. It is best-effort and NON-BLOCKING: `--ff-only` refuses a diverged `main`
+ * This module owns the shared, dependency-free step-wise flow that `merge-pr.mjs`
+ * and the Pi `post-merge-update` hook run after a successful merge
+ * (`cleanup-worktree.mjs` reuses only its timeout constant). It is best-effort and NON-BLOCKING: `--ff-only` refuses a diverged `main`
  * without rewriting history, so a diverged checkout fails the merge step cleanly and
  * the caller treats that as warn-and-continue (never a hard failure, never a force
  * push). `mainCheckout` is POSIX single-quoted so consumer checkout paths containing
@@ -21,9 +21,6 @@
  * and reported as an action-required diagnostic instead of fast-forwarding the wrong
  * branch. No `git switch`/`checkout`/`reset` command is ever submitted for a non-main
  * checkout — only read-only inspection commands run.
- *
- * No imports so this file vendors into the `.claude/hooks/` bundle unchanged
- * (vendored modules may only import `node:` builtins or relative paths).
  */
 import path from "node:path";
 
@@ -258,9 +255,9 @@ export const POST_MERGE_ACTIONS_TIMEOUT_MS = 900_000;
 
 /**
  * Build the best-effort `postMerge.actions` runner command (#1457): the shared,
- * dependency-free command string both harness hooks (Pi `post-merge-update`,
- * Claude `post-tool-use-merge`) run after a successful merge, for the repo that
- * merged. Existence-guarded (a checkout without the runner script is a silent
+ * dependency-free command string that the Pi `post-merge-update` hook runs
+ * after a successful merge (its only caller is `extension/post-merge-update.ts`),
+ * for the repo that merged. Existence-guarded (a checkout without the runner script is a silent
  * no-op) and non-fatal (`|| true` — a runner failure must never break a
  * merge-completion flow; the runner itself reports per-action failures in its
  * own JSON result). `mainCheckout` and the script path are POSIX

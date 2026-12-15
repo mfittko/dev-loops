@@ -68,7 +68,7 @@ Both gates run the identical phases with their own review angles.
 
 | Actor | Actor docs | Read-set source | Line budget |
 | --- | --- | --- | --- |
-| gate coordinator | [`gate-coordinator-contract.md`](gate-coordinator-contract.md), [`gate-coordinator-fanout-contract.md`](gate-coordinator-fanout-contract.md) | `agents/gate-coordinator.agent.md` plus the rendered `gate runbook` output | 200 |
+| gate coordinator | [`gate-coordinator-contract.md`](gate-coordinator-contract.md), [`gate-coordinator-fanout-contract.md`](gate-coordinator-fanout-contract.md) | `agents/gate-coordinator.agent.md` plus the pulled gate-coordinator role template | 200 |
 | judge | [`gate-judge-contract.md`](gate-judge-contract.md) | `JUDGE_CONTRACTS` in `scripts/loop/emit-judge-work-order.mjs` | 300 |
 | fixer | [`gate-fixer-contract.md`](gate-fixer-contract.md) | `FIXER_CONTRACTS` in `scripts/loop/emit-fixer-work-order.mjs` | 750 |
 

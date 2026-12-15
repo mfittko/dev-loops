@@ -7,7 +7,7 @@
  * ambient process cwd. `--repo-root` is only a starting point: this CLI
  * re-derives the actual main checkout via `git worktree list` +
  * `parseMainWorktreePath` (the same resolver `ui-review-provision.mjs` and
- * both harness post-merge hooks use), so an invocation from inside a worktree
+ * the Pi post-merge hook uses), so an invocation from inside a worktree
  * still lands on the checkout the config/actions apply to.
  *
  * Changed-file scoping (`onlyIfChanged`) resolves the merged PR's changed

@@ -5,7 +5,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { FIXER_CONTRACTS } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { JUDGE_CONTRACTS } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { GATE_DOCS, buildGateRunbook } from "../../scripts/loop/gate-runbook.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const read = (rel) => readFileSync(path.join(root, rel), "utf8");
@@ -45,10 +46,10 @@ test("every top-level skills/docs markdown file has at most 600 lines", () => {
 
 test("each gate actor read set stays within its line budget", () => {
   const budgets = parseBudgets(read(CORE));
-  const runbook = buildGateRunbook();
-  assert.equal(runbook.ok, true);
+  const template = buildSourceTemplate("gate-coordinator");
+  assert.equal(template.ok, true);
   const counts = {
-    "gate coordinator": lines(read("agents/gate-coordinator.agent.md")) + lines(runbook.runbook),
+    "gate coordinator": lines(read("agents/gate-coordinator.agent.md")) + lines(template.text),
     judge: JUDGE_CONTRACTS.reduce((sum, rel) => sum + lines(read(rel)), 0),
     fixer: FIXER_CONTRACTS.reduce((sum, rel) => sum + lines(read(rel)), 0),
   };
