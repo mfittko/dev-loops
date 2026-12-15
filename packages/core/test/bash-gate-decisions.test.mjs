@@ -648,6 +648,8 @@ test("RAW-GH-WRAPPER-ONLY lets a raw issue or PR read through when it prints no 
     "gh pr status -c",
     "gh issue status --json comments",
     "gh issue list -c",
+    "gh pr view 5 --json headRefOid & gh issue list",
+    "gh issue list & gh pr view 5 --json headRefOid",
   ];
   for (const role of [null, "developer", "fixer", "dev-loop"]) {
     for (const command of reads) {
@@ -675,6 +677,8 @@ test("RAW-GH-WRAPPER-ONLY denies a raw issue or PR read that prints comment or r
     ["gh pr view 3603 --json=comments", "scripts/github/view-pr.mjs --json <fields>"],
     ["gh pr view 5 -c", "scripts/github/view-pr.mjs --json <fields>"],
     ["gh pr view 5 --repo other/repo --comments", "scripts/github/view-pr.mjs --json <fields>"],
+    ["gh pr view 5 --comments & gh issue list", "scripts/github/view-pr.mjs --json <fields>"],
+    ["gh issue list & gh issue view 3906 -c", "scripts/github/view-issue.mjs --json comments"],
   ];
   for (const [command, form] of cases) {
     for (const role of [null, "developer"]) {
