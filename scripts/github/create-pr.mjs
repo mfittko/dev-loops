@@ -90,7 +90,7 @@ Behavior:
   - refuses with \`changelog_incomplete_before_pr\` (LIFECYCLE-CHANGELOG-COMPLETENESS) against the fetched base when the selected head equals checkout HEAD; skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
   - after a successful create, prints one JSON line \`{"adrTripwire":...,"sizeBudget":...}\` (ADR-TRIPWIRE-EARLY-SURFACE);
     a block or unknown outcome is advisory and never refuses the already-created PR
-  - after a \`Something went wrong\` gh error, lists the open PRs for the head once: one PR found prints its URL and exits 0 (a \`[create-pr] read-back:\` note on stderr); none found exits 1 with a \`recovery\` field
+  - after a \`Something went wrong\` gh error, lists the open PRs for the head and base once: exactly one found prints its URL and exits 0 (a \`[create-pr] read-back:\` note on stderr); otherwise exits 1 with a \`recovery\` field
 Examples:
   node scripts/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
   node <resolved-skill-scripts>/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
@@ -828,19 +828,27 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   if (code !== 0 && stderr.includes("Something went wrong")) {
     const branch = sources.head?.trim().replace(/^[^:]*:/u, "") || resolveCurrentBranch({ cwd: runtime.cwd ?? process.cwd(), env: runtime.env ?? process.env });
     const repo = getFlagValue(forwardedArgv, REPO_FLAG_PATTERN);
+    const wantBase = typeof baseForDiff === "string" ? baseForDiff.trim().replace(/^origin\//u, "") : "";
     let found = [];
-    try {
-      const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch ?? "", "--state", "open", "--json", "number,url"], runtime.env ?? process.env);
-      if (list.code === 0) found = JSON.parse(list.stdout);
-    } catch { /* an unreadable list is reported as a lost create */ }
-    if (Array.isArray(found) && found.length === 1 && typeof found[0].url === "string") {
+    let cause = branch ? "" : "the head branch could not be derived";
+    if (branch) {
+      try {
+        const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch, "--state", "open", "--json", "number,url,baseRefName"], runtime.env ?? process.env);
+        if (list.code !== 0) cause = "the open PR list could not be read";
+        else {
+          found = JSON.parse(list.stdout).filter((pr) => !wantBase || pr.baseRefName === wantBase);
+          if (found.length !== 1) cause = found.length === 0 ? "no open PR was found" : `found ${found.length} open PRs`;
+        }
+      } catch { cause = "the open PR list could not be read"; }
+    }
+    if (!cause && typeof found[0].url === "string") {
       process.stderr.write(`[create-pr] read-back: gh reported an error, but PR #${found[0].number} exists for ${branch}; treating the create as landed.\n`);
       stdout = `${found[0].url}\n`;
       process.stdout.write(stdout);
       code = 0;
     } else {
-      throw Object.assign(parseError(`gh pr create failed with "Something went wrong" and no open PR was found for ${branch}`), {
-        recovery: `Read the PRs for ${branch} with view-pr.mjs and rerun pr create only when no PR exists.`,
+      throw Object.assign(new Error(`gh pr create failed with "Something went wrong"; ${cause || "the found PR has no url"} for ${branch ?? "the current branch"}`), {
+        recovery: `Read the PRs for ${branch ?? "the current branch"} with view-pr.mjs and rerun pr create only when no PR exists.`,
       });
     }
   }
