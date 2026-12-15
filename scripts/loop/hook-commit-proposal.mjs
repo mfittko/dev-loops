@@ -20,8 +20,9 @@ ${SCRIPT_ROUTE}
 
 ${JQ_OUTPUT_USAGE}`;
 
-// no_hook_changes means resume the lane and scanner_missing has its own operator recovery (the --commit route runs the same scan); every other refusal also names the no-dialog route (R12).
-const withRoute = (code, recovery) => (code === "no_hook_changes" || code === "scanner_missing" ? recovery : `${recovery} ${SCRIPT_ROUTE}`);
+// no_hook_changes means resume the lane, scanner_missing has its own operator recovery (the --commit route runs the same scan) and index_sync_failed follows a commit that already exists (only the git reset remains); every other refusal also names the no-dialog route (R12).
+const ROUTELESS_CODES = new Set(["no_hook_changes", "scanner_missing", "index_sync_failed"]);
+const withRoute = (code, recovery) => (ROUTELESS_CODES.has(code) ? recovery : `${recovery} ${SCRIPT_ROUTE}`);
 
 const refuse = (stdout, code, message, recovery) => {
   stdout.write(`${JSON.stringify({ ok: false, code, message, recovery: withRoute(code, recovery) })}\n`);

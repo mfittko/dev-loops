@@ -514,3 +514,18 @@ test("--commit refuses with the operator git commit recovery when the scanner is
   assert.match(refused.json.recovery, /^operator: review the --lane diff.*plain `git commit`/u);
   assert.ok(!refused.json.recovery.includes("--commit <digest>"));
 });
+
+test("--commit with an index that cannot sync after the commit names the git reset step and no --commit route", async () => {
+  const f = fixture();
+  editHooks(f);
+  write(f.root, "scripts/security/scan-staged-diff.mjs", "process.exit(0);\n");
+  const cli = cliRunner(f);
+  const { digest } = (await cli(["--lane", "issue-1"])).json;
+  fs.writeFileSync(path.join(run(f.lane, "rev-parse", "--absolute-git-dir"), "index.lock"), "");
+  const refused = await cli(["--lane", "issue-1", "--commit", digest]);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.json.code, "index_sync_failed");
+  assert.match(refused.json.recovery, /git reset -q -- \.claude\/hooks/u);
+  assert.ok(!refused.json.recovery.includes("--commit <digest>"));
+  assert.notEqual(run(f.lane, "rev-parse", "HEAD"), run(f.lane, "rev-parse", "HEAD~1"));
+});
