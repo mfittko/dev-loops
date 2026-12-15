@@ -895,7 +895,7 @@ const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
  *   this ref — a legitimate "PR head has no primary override" state, not a
  *   failure.
  */
-function readHeadDevloopsSource(repoRoot, headSha) {
+export function readHeadDevloopsSource(repoRoot, headSha) {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
     const relPath = `.devloops${ext}`;
     const ref = `${headSha}:${relPath}`;

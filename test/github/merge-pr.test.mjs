@@ -130,6 +130,7 @@ function makeRuntime({
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
       detectInternalOnlyPr: async () => (prFilesCode ? { ok: false, error: "files read failed" } : { ok: true, internalOnly: detectorInternalOnly, files: prFiles }),
+      readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
       loadConfig: async () => ({ config: { autonomy: { humanMergeOnly }, refinement: { maxCopilotRounds }, ...configExtra }, errors: [] }),
       cwd: process.cwd(),
       // Recording no-op post-merge steps: the real ones would fast-forward and
@@ -351,6 +352,43 @@ test("a config load/validation error fails closed (cannot verify humanMergeOnly 
   assert.ok(threw);
   assert.equal(threw.mergePrFailure.configError, true);
   assert.equal(calls.runChild.length, 0, "no merge when config is unverifiable");
+});
+
+// The head checkout's own config (the stubbed disk read) relaxes the policy; the base source holds the real one.
+function baseConfigRuntime(baseConfig, overrides) {
+  const made = makeRuntime(overrides);
+  const refs = [];
+  made.runtime.readDevloopsSource = (_root, ref) => { refs.push(ref); return { ok: true, raw: JSON.stringify(baseConfig), path: ".devloops.json" }; };
+  const headConfig = { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 } };
+  made.runtime.loadConfig = async ({ devloopsOverride }) => ({ config: devloopsOverride ? JSON.parse(devloopsOverride.raw) : headConfig, errors: [] });
+  return { ...made, refs };
+}
+
+test("merge reads the base .devloops, so a head that sets maxCopilotRounds 0 still needs the Copilot review", async () => {
+  const { runtime, refs } = baseConfigRuntime({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 3 } });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.deepEqual(threw?.mergePrFailure.failures?.map((f) => f.precondition), ["copilot_convergence"]);
+  assert.notEqual(threw.mergePrFailure.copilotDisposition, "copilot_gate_disabled");
+  assert.deepEqual([...new Set(refs)], ["origin/main"]);
+});
+
+test("a head that clears autonomy.humanMergeOnly over a base value of true still refuses the merge", async () => {
+  const { runtime, calls } = baseConfigRuntime({ autonomy: { humanMergeOnly: true } });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.equal(threw?.mergePrFailure.humanMergeOnly, true);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("an unreadable base .devloops refuses with configError and names the fetch recovery", async () => {
+  const { runtime, calls } = makeRuntime();
+  runtime.readDevloopsSource = () => ({ ok: false });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.equal(threw?.mergePrFailure.configError, true);
+  assert.match(threw.message, /git fetch origin main/);
+  assert.equal(mergeCalls(calls).length, 0);
 });
 
 test("fully-satisfied standing-authorized drain merge succeeds, stamps the approver, head-pins the merge", async () => {

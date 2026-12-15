@@ -40,6 +40,7 @@ import { readRequestNotObservable } from "../loop/_unobservable-review-request-r
 import { resolveNamedContextState, LOOP_DERIVED_CI_CHECK_NAME } from "@dev-loops/core/loop/copilot-ci-status";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
+import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mjs";
 import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } from "../loop/resolve-dev-loop-startup.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
@@ -812,6 +813,7 @@ export async function mergePr(options, runtime = {}) {
     runChild = defaultRunChild,
     detectEvidence = defaultDetectEvidence,
     loadConfig = loadDevLoopConfig,
+    readDevloopsSource = readHeadDevloopsSource,
     detectInternalOnlyPr = detectInternalOnly,
     resolvePendingRetrospectives = defaultResolvePendingRetrospectives,
     postMergeSteps = {},
@@ -864,7 +866,16 @@ export async function mergePr(options, runtime = {}) {
   let configLoad;
   let humanMergeOnly;
   const loadAndCheckConfig = async () => {
-    configLoad = await loadConfig({ repoRoot: resolveRepoRoot(cwd) });
+    // The `.devloops` layer comes from the base branch, never from the PR head checkout, so a PR cannot relax its own merge policy (issue 3950).
+    const baseName = typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "";
+    const repoRootForConfig = resolveRepoRoot(cwd);
+    const baseSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`);
+    if (!baseSource?.ok) {
+      const error = new Error(`merge refused: the base .devloops could not be read from origin/${baseName} — run \`git fetch origin ${baseName}\` or fix the base .devloops, then call merge-pr again`);
+      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true };
+      throw error;
+    }
+    configLoad = await loadConfig({ repoRoot: repoRootForConfig, devloopsOverride: { raw: baseSource.raw, path: baseSource.path } });
 
     // Fail closed on a config load/validation error: an unreadable `.devloops` is
     // the very file that would declare humanMergeOnly and drive fan-out-evidence
@@ -908,8 +919,6 @@ export async function mergePr(options, runtime = {}) {
     const spikeAfterRead = spikeResult();
     if (spikeAfterRead !== null) return spikeAfterRead;
   }
-  // The first run read can last minutes without a wait, so the policy reloads once after the run-list resolution ends.
-  await loadAndCheckConfig();
   const gateEvidenceStatus = resolveNamedContextState(prView?.statusCheckRollup, LOOP_DERIVED_CI_CHECK_NAME);
   // A failed run does not refuse while the head's `gate-evidence` commit status is `success` (reconcile reports already-success).
   if (gateRefusal?.kind === "failed" && gateEvidenceStatus === "success") gateRefusal = null;
@@ -949,6 +958,8 @@ export async function mergePr(options, runtime = {}) {
 
   // The only base + PR-head fetch of the merge; the ADR tripwire, the secret scan and the ancestry check reuse it.
   const fetchReason = resolveBaseFetchRefusal({ options, baseRefName, headSha: currentHeadSha, repoRoot, fetchPrHead, detectOriginSlug });
+  // The policy reloads once here, after the run-list resolution and the base fetch, so it reads the base the fetch just updated (ADR 0234 keeps the gate-evidence head read separate).
+  await loadAndCheckConfig();
   // A patch-id approval marker counts only when the head contains the base tip (ADR 0279); any error leaves head-only matching.
   let currentPatchId = null;
   if (fetchReason === null) {
