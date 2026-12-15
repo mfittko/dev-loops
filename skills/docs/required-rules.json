@@ -366,6 +366,18 @@
       "id": "GATE-EXEC-BLOCKING-ONLY-FIX"
     },
     {
+      "id": "GATE-EXEC-FIXER-PHASE-FIX",
+      "enforcement": "doc"
+    },
+    {
+      "id": "GATE-EXEC-FIXER-VERIFIER-HANDOFF",
+      "enforcement": "doc"
+    },
+    {
+      "id": "GATE-EXEC-INPUT-FORM-SITE-COVERAGE",
+      "enforcement": "doc"
+    },
+    {
       "id": "GATE-EXEC-BODY-ONLY-RERUN",
       "enforcement": "runtime",
       "enforcementNote": "Enforced by writeGateContext and readCompletedAnglesForHead in write-gate-context.mjs (pr-body read, body-unit retirement, in-flight refusal) and emitJudgeWorkOrder in emit-judge-work-order.mjs (stale pinned pr-body refusal); the rule body in gate-coordinator-fanout-contract.md owns the clauses"
@@ -861,6 +873,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "OPS-STAGED-SECRET-SCAN",
+      "enforcement": "doc"
+    },
+    {
       "id": "OPS-WRITABLE-TOOL-CACHE"
     },
     {
@@ -961,6 +977,10 @@
     },
     {
       "id": "QUEUE-NEXT-UP-OWNERSHIP",
+      "enforcement": "runtime"
+    },
+    {
+      "id": "QUEUE-NEXT-UP-PRIORITY-ORDER",
       "enforcement": "runtime"
     },
     {
@@ -1307,6 +1327,10 @@
     },
     {
       "id": "WORKTREE-NONINTERACTIVE-FILE-OPS",
+      "enforcement": "doc"
+    },
+    {
+      "id": "WORKTREE-HOOK-FILES-OPERATOR-COMMITS",
       "enforcement": "doc"
     },
     {

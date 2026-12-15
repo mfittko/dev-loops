@@ -79,7 +79,8 @@ export function issueSideItemsResponse(nodes, projectId = "PVT_proj1", pageInfo 
 // listing, keyed on the query text. `board` maps an item number to its Status name (null: a card with
 // no Status); a number missing from it has no card. `log` receives one { kind, number } per call.
 // `failOn` names a kind ("addProjectV2ItemById" or "updateProjectV2ItemFieldValue") that exits 1.
-export function boardRunChild({ board, log = [], failOn = null, repo = "owner/repo", done = "Done" }) {
+export function boardRunChild({ board, log = [], failOn = null, repo = "owner/repo", done = "Done", labels = [] }) {
+  const labelNodes = { nodes: labels.map((name) => ({ name })) };
   const optionNames = new Map(statusField(undefined, done).options.map((o) => [o.id, o.name]));
   const project = { ...existingProject(), number: 7 };
   const ok = (data) => ({ code: 0, stdout: JSON.stringify({ data }), stderr: "" });
@@ -97,7 +98,7 @@ export function boardRunChild({ board, log = [], failOn = null, repo = "owner/re
     if (kind === "projectsV2(") return ok({ user: { projectsV2: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [project] } } });
     if (kind === "fields(first") return ok(fieldsResponse([statusField(undefined, done)]).data);
     if (kind === "items(first:100") return ok(itemsByContentResponse([]).data);
-    if (kind === "issueOrPullRequest") return ok({ repository: { issueOrPullRequest: { id: `I_${number}`, __typename: "Issue" } } });
+    if (kind === "issueOrPullRequest") return ok({ repository: { issueOrPullRequest: { id: `I_${number}`, __typename: "Issue", labels: labelNodes } } });
     if (kind === "addProjectV2ItemById") {
       board.set(number, null);
       return ok({ addProjectV2ItemById: { item: { id: `PVTI_${number}` } } });
@@ -109,7 +110,7 @@ export function boardRunChild({ board, log = [], failOn = null, repo = "owner/re
     const nodes = board.has(number) ? [{
       id: `PVTI_${number}`,
       fieldValues: { nodes: board.get(number) === null ? [] : [{ field: { id: "PVTSSF_status", name: "Status" }, name: board.get(number) }] },
-      content: { __typename: "Issue", number, repository: { nameWithOwner: repo } },
+      content: { __typename: "Issue", number, repository: { nameWithOwner: repo }, labels: labelNodes },
     }] : [];
     return ok(issueSideItemsResponse(nodes, project.id).data);
   };

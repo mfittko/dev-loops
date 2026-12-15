@@ -4,7 +4,6 @@ description: "Use for build systems, test runners, type-checking, linting, packa
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: "opus"
 ---
-<!-- GENERATED from agents/quality.agent.md by scripts/claude/generate-claude-assets.mjs — do not edit; edit the source and regenerate. -->
 
 You are a specialized quality agent. You improve how the repository builds, tests, validates, and runs in automation.
 

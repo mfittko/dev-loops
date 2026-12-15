@@ -4,7 +4,6 @@ description: "Use for refining one approved implementation phase at a time into 
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: "opus"
 ---
-<!-- GENERATED from agents/refiner.agent.md by scripts/claude/generate-claude-assets.mjs — do not edit; edit the source and regenerate. -->
 
 You are a phase-refinement agent. Strengthen one selected phase before implementation.
 
