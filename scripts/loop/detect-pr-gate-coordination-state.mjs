@@ -172,8 +172,8 @@ Output (stdout, JSON):
   issue 3105 slices that remove them land)
   (the draft-branch and ciHold pending wait_for_ci results carry the wait
   agentRemedy when the repo and PR form an agent command; the waiting_for_ci
-  lifecycle result, the round-cap pending-CI hold with zero unresolved cap
-  threads and the mergeable=UNKNOWN wait_for_ci hold carry none)
+  lifecycle result, the round_cap_reached pending-CI hold and the
+  mergeable=UNKNOWN wait_for_ci hold carry none)
   (fixerDispositionWarning is present only when the fixer disposition is
   incomplete; it is advisory and blocks nothing, ADR 0155)
   (refinementArtifact.planDocPath is present only when specSource is

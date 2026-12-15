@@ -117,7 +117,7 @@ export const rerunCommand = ({ repo, pr, headSha, jobs = [], reason, checkStateM
 
 const USAGE = `Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--run-id <id>] [--job <failed job name> ... --reason <text>] [--check-state-mismatch]
 Sanctioned re-run of the failed jobs of a PR head's completed CI run
-(gh run rerun --failed). Recovery for a timed-out smoke job (issue 3251).
+(gh run rerun --failed), or of the whole completed green run with --check-state-mismatch. Recovery for a timed-out smoke job (issue 3251).
 The run is the head's not-green newest run across all workflows, or the run named by --run-id (it must belong to the head).
 Two or more not-green workflows at the head refuse ambiguous_run; repeat the command with --run-id.
 Waits up to ${WAIT_BUDGET_MS / 1000}s for an in-progress run to complete (a red head does not end that run).
