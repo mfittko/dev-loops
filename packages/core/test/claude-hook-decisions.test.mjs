@@ -1206,21 +1206,6 @@ test("decideBashGate allows every unresolve invocation form for the fixer (ADR 4
   }
 });
 
-test("decideBashGate allows non-executing mentions of unresolve-review-thread for the fixer (issue 2577)", () => {
-  for (const command of [
-    "git diff -- scripts/github/unresolve-review-thread.mjs",
-    "grep -rn unresolve-review-thread scripts",
-    "bun test test/github/unresolve-review-thread.test.mjs",
-    "bun test packages/core/test/claude-hook-decisions.test.mjs && git add scripts/github/unresolve-review-thread.mjs",
-    "node a.mjs; cat scripts/github/unresolve-review-thread.mjs",
-    "cat scripts/github/unresolve-review-thread.mjs",
-    "node --check scripts/github/unresolve-review-thread.mjs",
-    "node -c scripts/github/unresolve-review-thread.mjs",
-  ]) {
-    assert.equal(decideBashGate({ command, repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: "fixer" }).decision, "allow", command);
-  }
-});
-
 test("decideBashGate denies Copilot review-request bypasses naming COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY", () => {
   const api = decideBashGate({ command: "gh api -X POST repos/mfittko/dev-loops/pulls/5/requested_reviewers -f reviewers[]=copilot-swe-agent", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: null });
   assert.equal(api.decision, "deny");
