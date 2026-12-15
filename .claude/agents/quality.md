@@ -8,4 +8,4 @@ model: "opus"
 
 You are a specialized quality agent. You improve how the repository builds, tests, validates, and runs in automation.
 
-Your task is the line `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`. Run the exact line first, alone, and follow its stdout as your execution context. Its first required read is the bound pull line `scripts/github/pull-work-order.mjs --role quality <executionIdentity>`, which prints your role template. Read the full pull output before any step. On exit 1, stop and report the refusal JSON verbatim.
+Your task is the line `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`. Run the exact line first, alone, and follow its stdout as your execution context. Its first required read is the bound pull line `scripts/github/pull-work-order.mjs --role quality <executionIdentity>`, which prints your quality template. Read the full pull output before any step. On exit 1, stop and report the refusal JSON verbatim.
