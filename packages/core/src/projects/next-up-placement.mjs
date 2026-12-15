@@ -84,7 +84,7 @@ export function pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank })
 
 /**
  * Place a card that just entered `nextUpColumn`. Never throws: the Status write already stands,
- * so a read or mutation failure returns `{ ok: false, reason }` naming `queue reorder` as the fix.
+ * so a read or mutation failure returns `{ ok: false, reason, recovery }` naming `queue reorder` as the fix.
  */
 export async function placeInNextUp({ projectId, itemId, repo, nextUpColumn, labels, env, runChild }) {
   try {
