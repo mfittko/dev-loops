@@ -403,6 +403,12 @@ test("a rule-ref marker makes a rule ID cite-only, and a marker for an undefined
     assert.equal(missing.ok, false);
     assert.equal(missing.reason, "rule_unresolved");
     assert.ok(missing.recovery.length > 0, "the refusal names a recovery");
+    await writeFile(path.join(root, "skills/docs/rules.md"), `${stubs([])}\n<!-- rule: TEST-ROLE-RULE-EMPTY -->\n`);
+    await writeFile(path.join(root, "agents/templates/review.md"), "Apply `TEST-ROLE-RULE-ONE` and `TEST-ROLE-RULE-EMPTY`.\n");
+    const empty = buildSourceTemplate("review", { docsDir: path.join(root, "skills/docs") });
+    assert.equal(empty.reason, "rule_body_empty");
+    assert.match(empty.error, /TEST-ROLE-RULE-EMPTY/);
+    assert.ok(empty.recovery.length > 0, "the refusal names a recovery");
   });
 });
 
@@ -1053,8 +1059,9 @@ test("Codex-only rule text reaches only a Codex pull and the staged secret scan 
     }
   }
   assert.equal(pulledRule("fixer", ["mode:completion-only"], "GATE-EXEC-THREAD-DISPOSITION"), "", "a rule named only in other modes' sections stays out of the completion-only pull");
-  for (const role of ["fixer", "developer", "docs", "quality"]) {
-    assert.match(pulledRule(role, claudeKeys[role], "WORKTREE-NONINTERACTIVE-FILE-OPS"), /hook paths out of shell commands/, `${role}: the hook-path clause joins the first paragraph (B2)`);
-    assert.match(pulledRule(role, claudeKeys[role], "WORKTREE-HOOK-FILES-OPERATOR-COMMITS"), /Only the operator commits those changes/, `${role}: the hook-file commit rule has its own block (B2)`);
+  for (const keys of [["mode:completion-only"], ["mode:gate-fix"], ["mode:ci-failure"], ["mode:review-body"]]) assert.match(pulledRule("fixer", keys, "OPS-ONE-COMMAND-PER-STEP"), /lifecycle step/, `fixer ${keys[0]}: the one-command rule reaches every mode`);
+  for (const [role, keys] of Object.entries({ ...claudeKeys, review: [], judge: [] })) {
+    assert.match(pulledRule(role, keys, "WORKTREE-NONINTERACTIVE-FILE-OPS"), /hook paths out of shell commands[\s\S]*omit coauthor trailers in every agent commit/, `${role}: the hook-path and commit clauses join the first paragraph (B2)`);
+    if (["fixer", "developer", "docs", "quality"].includes(role)) assert.match(pulledRule(role, keys, "WORKTREE-HOOK-FILES-OPERATOR-COMMITS"), /Only the operator commits those changes/, `${role}: the hook-file commit rule has its own block (B2)`);
   }
 });

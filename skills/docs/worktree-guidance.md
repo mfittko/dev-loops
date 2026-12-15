@@ -293,7 +293,7 @@ guard has documented no-op paths; addressing the tree explicitly does not.
 ## Agent shell commands
 
 <!-- rule: WORKTREE-NONINTERACTIVE-FILE-OPS -->
-`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`. All agents must keep hook paths out of shell commands, including searches and staging. Subagents must also keep the PR merge helper out of shell commands, including preflight and shell reads. Inspect these files only through permitted native read tools. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial.
+`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`. All agents must keep hook paths out of shell commands, including searches and staging. Subagents must also keep the PR merge helper out of shell commands, including preflight and shell reads. Inspect these files only through permitted native read tools. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial. Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
 
 An operator shell may alias `cp`, `mv` and `rm` to their interactive `-i`
 forms. An interactive prompt hangs an agent shell. The `command` prefix skips
@@ -302,8 +302,6 @@ this rule by ID.
 
 <!-- rule: WORKTREE-HOOK-FILES-OPERATOR-COMMITS -->
 `WORKTREE-HOOK-FILES-OPERATOR-COMMITS`: Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. Under Claude Code the operator commits through the ask dialog (`HOOK-COMMIT-ASK-APPROVAL`): the orchestrator runs `loop hook-commit-proposal --lane <kind>-<n>` and asks the printed question, and the hook commits the approved diff. Under Pi, Codex or a missing dialog, the operator reviews the `--lane` output and runs `loop hook-commit-proposal --lane <kind>-<n> --commit <digest>` in a terminal. No agent runs `--commit`.
-
-Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
 
 <!-- rule: WORKTREE-SCRIPT-LAUNCHER-CWD -->
 `WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295).

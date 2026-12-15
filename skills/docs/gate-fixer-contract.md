@@ -150,7 +150,7 @@ After a clean draft verdict at the current head, `loop gate-coordination` return
 Distinctness differs by what closed the thread. The lifecycle fixed-act close reply names the round, fingerprint, severity, angle, the finding summary and the review head whose round did not raise the finding again (the carried head for a carried angle), and names no commit. An ANSWER reply names the answer (and, when it promotes the finding, the new severity and follow-up thread). A DEFERRAL reply is distinct by construction through the marker fields it stamps (fingerprint, severity, angle, round) and states the judge-defer reason (`dispositionMessage` in `close-gate-findings.mjs`). A nit member of a judge-deferred mixed cluster closes with the cluster rationale in a `Closed at gate close` reply, with no stamp and no filing. A shared body across multiple threads is permitted only when one named shared root cause genuinely closed them all.
 
 <!-- rule: GATE-EXEC-FIXER-DISPOSITION-BOUNDARY -->
-`GATE-EXEC-FIXER-DISPOSITION-BOUNDARY` (advisory; ADR 0155): After every fixer push, each review thread marked
+`GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`: The disposition boundary below is advisory (ADR 0155). After every fixer push, each review thread marked
 `disposition: "tackled"` in its handoff should, in order, have a recorded `threadId` and
 fixing commit SHA, verified containment by the observed PR head, a reply evidencing that
 commit, resolution, and a live re-read confirming resolution. A finding fingerprint may
