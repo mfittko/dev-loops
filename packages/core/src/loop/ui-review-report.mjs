@@ -167,7 +167,7 @@ function nonAnchorableBodyMessage(finding) {
  * comments on their exact {path,line,side:RIGHT} anchors; the artifact line and
  * every non-anchorable finding are retained as summary (body) findings.
  *
- * @param {{findings?: object[], headSha?: string|null, hosting?: object, hostedUrl?: string}} input
+ * @param {{findings?: object[], headSha?: string|null, hosting?: object, hostedUrl?: string, driveIncomplete?: string|null}} input
  */
 export function buildReviewInput({ findings = [], headSha = null, hosting = null, hostedUrl = null, driveIncomplete = null } = {}) {
   const list = Array.isArray(findings) ? findings : [];

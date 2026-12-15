@@ -50,7 +50,9 @@ export function toStopReason(err) {
   // Keyed on the wrapper's own identity, not on the cause's wording: matching
   // "playwright install" as a substring would also swallow the host-deps remedy
   // (`playwright install-deps`), which is precisely what launchWebkit preserves.
-  const cause = err?.cause?.message;
+  // First non-empty line only: a multi-line cause (Node's `Require stack:`) would
+  // lose its closing parenthesis to the line filter below.
+  const cause = String(err?.cause?.message ?? "").split("\n").map((line) => line.trim()).find(Boolean);
   const combined = cause && detail !== WEBKIT_MISSING_MESSAGE ? `${detail} (${cause})` : detail;
 
   // Keep the headline plus any remedy lines, rather than every line: Playwright

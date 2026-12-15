@@ -538,6 +538,17 @@ test('toStopReason appends the cause for the missing-package wrapper — the pat
   assert.match(reason, /Cannot find package/, 'the underlying cause is kept, not discarded');
 });
 
+test('toStopReason closes the parenthesis for a multi-line MODULE_NOT_FOUND cause', () => {
+  const reason = toStopReason(
+    new Error(PLAYWRIGHT_MISSING_MESSAGE, {
+      cause: new Error("Cannot find module '@playwright/test'\nRequire stack:\n- /wt/noop.js"),
+    }),
+  );
+  assert.match(reason, /\(Cannot find module '@playwright\/test'\)$/);
+  assert.match(reason, /npm install --save-dev @playwright\/test/);
+  assert.match(reason, /npx playwright install webkit/);
+});
+
 test('toStopReason keeps remedy lines but drops page-derived call-log noise', () => {
   // The collapse exists for remedies on later lines; it must not become a
   // channel for selectors and element markup from the app under test.
