@@ -4570,6 +4570,56 @@ test("upsert-checkpoint-verdict self-heals a ready PR via draft transition, pres
   }, { prefix: "dev-loops-upsert-self-heal-transition-" });
 });
 
+for (const [name, ledgerInlineReason] of [["accepts the ledger's inline reason", "small change"], ["refuses a ledger with no inline reason before the PR is converted to draft", undefined]]) {
+  test(`upsert-checkpoint-verdict's draft-transition path with an inline --findings-ledger ${name} (#3948)`, async () => {
+    await withTempDir(async (tempDir) => {
+      const headSha = "abc1234000000000000000000000000000000000";
+      const cleanPreApprovalComment = {
+        id: 501,
+        body: ["### Gate review: `pre_approval_gate`", "", `**Reviewed head SHA:** \`${headSha}\``, "**Verdict:** clean", "**Execution mode:** fanout_fanin", "", "**Findings summary:** no issues found", "", "**Next action:** await final human approval"].join("\n"),
+        html_url: "https://github.com/owner/repo/pull/17#issuecomment-501",
+        updated_at: "2026-05-30T17:00:00Z",
+      };
+      const prFacts = (isDraft) => JSON.stringify({
+        number: 17, state: "OPEN", isDraft, headRefOid: headSha, body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [],
+        statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+        reviews: [{ id: 1, author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", submittedAt: "2026-05-30T16:00:00Z", commit: { oid: headSha } }],
+      }) + "\n";
+      const coordination = (isDraft) => [
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"], stdout: prFacts(isDraft) },
+        { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
+        { assertArgs: ["api", "graphql", "pr=17"], stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n' },
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"], stdout: `{"headRefOid":"${headSha}"}\n` },
+        { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: JSON.stringify([[cleanPreApprovalComment]]) + "\n" },
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: "src/index.ts\n" },
+      ];
+      const ghEntries = ledgerInlineReason === undefined ? coordination(false) : [
+        ...coordination(false),
+        { assertArgs: ["api", "graphql", "name=repo", "number=17"], stdout: '{"data":{"repository":{"pullRequest":{"id":"PR_node","isDraft":false}}}}\n' },
+        { assertArgs: ["api", "graphql", "pullRequestId=PR_node"], stdout: '{"data":{"convertPullRequestToDraft":{"pullRequest":{"id":"PR_node","isDraft":true}}}}\n' },
+        ...coordination(true),
+        // The ledger round's own reads are not stubbed: the recursive post stops there, which restores ready.
+        { assertArgs: ["pr", "ready", "17", "--repo", "owner/repo"], stdout: "{}\n" },
+      ];
+      const { runChild, calls } = makeGhMock(ghEntries, { matchMode: "claims" });
+      await writeFile(path.join(tempDir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");
+      const ledgerPath = await writeVerdictLedger(tempDir, { overallVerdict: "clean", gate: "draft_gate", ledgerExecutionMode: "inline_single_agent", ledgerInlineReason });
+      const post = () => upsertCheckpointVerdict({
+        repo: "owner/repo", pr: 17, gate: "draft_gate", headSha, findingsLedger: ledgerPath, nextAction: "mark ready for review",
+      }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), repoRoot: tempDir, runChild });
+      if (ledgerInlineReason === undefined) {
+        await assert.rejects(post, /write-gate-findings-log --inline-reason, or pass --inline-reason here/);
+        assert.equal(JSON.stringify(calls.map(({ args }) => args)).includes("convertPullRequestToDraft"), false);
+        return;
+      }
+      // Reaching the conversion proves the ledger reason satisfied the inline-reason refusal before the transition.
+      await assert.rejects(post, /no unclaimed gh fixture matched: api user/);
+      const ghLog = JSON.stringify(calls.map(({ args }) => args));
+      assert.ok(ghLog.includes("convertPullRequestToDraft"), "the PR was converted to draft");
+    }, { prefix: "dev-loops-upsert-inline-ledger-transition-" });
+  });
+}
+
 test("upsert-checkpoint-verdict's draft-transition restore-failed error advises `dev-loops pr restore-ready` only after a CLEAN post (#2355)", async () => {
   // Same self-heal shape as the #891 test above, but `markPrReady` fails after
   // a successful post. `dev-loops pr restore-ready` requires a clean
@@ -10198,7 +10248,7 @@ test("normalizeStructuredFindings aliases the legacy severity so no posted body 
 
 const VERDICT_LEDGER_HEAD = "abc1234000000000000000000000000000000000";
 
-async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority }) {
+async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority, ledgerExecutionMode, ledgerInlineReason }) {
   const ledgerPath = path.join(tempDir, "verdict-ledger.json");
   const log = {
     repo: "owner/repo",
@@ -10221,6 +10271,8 @@ async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings =
   if (specAuthority !== undefined) {
     log.specAuthority = specAuthority;
   }
+  if (ledgerExecutionMode !== undefined) log.executionMode = ledgerExecutionMode;
+  if (ledgerInlineReason !== undefined) log.inlineReason = ledgerInlineReason;
   await writeFile(ledgerPath, JSON.stringify(log), "utf8");
   return ledgerPath;
 }
@@ -10558,7 +10610,7 @@ function makeAcRunChild({
 // Stage a repoRoot whose .devloops mirrors the real config with
 // requireFanoutEvidence flipped to the requested value (true for the
 // gate:full-label test, false otherwise).
-async function stageConfigRepoRoot(requireFanoutEvidence) {
+async function stageConfigRepoRoot(requireFanoutEvidence, { lightMode = true } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-1621-cfg-"));
   const real = await readFile(path.resolve(".devloops"), "utf8");
   // Patch the gates.requireFanoutEvidence value regardless of the literal's
@@ -10567,7 +10619,12 @@ async function stageConfigRepoRoot(requireFanoutEvidence) {
   // fails loudly instead of leaking the real (fan-out-on) config into a test
   // that expects fan-out off.
   const want = `requireFanoutEvidence: ${requireFanoutEvidence}`;
-  const patched = real.replace(/requireFanoutEvidence:\s*(true|false)\b/, want);
+  let patched = real.replace(/requireFanoutEvidence:\s*(true|false)\b/, want);
+  // The inline carve-out under requireFanoutEvidence needs lightMode; a test can switch it off.
+  if (!lightMode) {
+    patched = patched.replace(/(lightMode:\s*\n\s*enabled:\s*)true/, "$1false");
+    assert.match(patched, /lightMode:\s*\n\s*enabled:\s*false/, "patched .devloops must carry lightMode enabled: false");
+  }
   // Fails loudly if the key is absent (no patch landed) instead of silently
   // leaking the real (fan-out-on) config into a fan-out-off test.
   assert.ok(patched.includes(want), `patched .devloops must carry ${want}`);
@@ -11402,10 +11459,10 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
 // fresh acceptance-criteria (or pr-checklist) review.
 const TICK_PROVENANCE = { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] };
 
-async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority }, fn) {
-  const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence);
+async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode }, fn) {
+  const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence, { lightMode });
   try {
-    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority });
+    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
     const ledgerBefore = await readFile(ledgerPath, "utf8");
     const { runChild, calls, editedBodies, control } = gate === "draft_gate"
       ? makeAcRunChild({ isDraft: true, prBody })
@@ -11810,8 +11867,8 @@ test("tick: a failed post-tick issue re-fetch cannot drop the unverified issue A
 test("clean guards give the ledger path (rerun the gate for verifiedItems) and the ledger-less path (tick with the CLI before posting)", async () => {
   const guidance = (message) => {
     assert.match(message, /verifiedItems of the acceptance-criteria and pr-checklist review angles/);
-    assert.match(message, /When the ledger carries trusted verifiedItems from a fan-out round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate/);
-    assert.match(message, /Otherwise \(no ledger, an inline round, or a ledger without a fresh acceptance-criteria or pr-checklist review\), tick the verified items with scripts\/github\/tick-verified-checkboxes\.mjs before posting/);
+    assert.match(message, /When the ledger carries trusted verifiedItems from a fan-out round or an admissible inline round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate/);
+    assert.match(message, /Otherwise \(no ledger, or a ledger without a fresh acceptance-criteria or pr-checklist review\), tick the verified items with scripts\/github\/tick-verified-checkboxes\.mjs before posting/);
     assert.match(message, /step 5 of skills\/docs\/acceptance-criteria-verification\.md/);
     assert.doesNotMatch(message, /Tick the satisfied ACs in the tracker issue|Tick the verified boxes via/);
     return true;
@@ -11865,6 +11922,88 @@ for (const [name, provenance] of [
     });
   });
 }
+
+// An inline post carries only --findings-ledger: the ledger supplies mode, reason, verdict and verified items.
+const LEDGER_ONLY = { executionMode: undefined, inlineReason: undefined, findingsSummary: undefined, nextAction: undefined };
+
+test("inline ledger: a pre_approval_gate post with only --findings-ledger ticks its verifiedItems and posts clean", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "  small   change " }, async ({ post, postedBody, editedBodies }) => {
+    const result = await post(LEDGER_ONLY);
+    assert.equal(result.action, "created");
+    assert.equal(editedBodies.length, 1);
+    for (const item of TICK_ITEMS) assert.match(editedBodies[0].body, new RegExp(`^- \\[x\\] ${item}$`, "m"));
+    assert.match(postedBody(), /\*\*Verdict:\*\* clean/);
+    assert.match(postedBody(), /inline_single_agent — small change/);
+  });
+});
+
+test("inline ledger: a draft_gate post with only --findings-ledger succeeds", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: DEFAULT_TEST_PR_BODY, gate: "draft_gate", ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "small change" }, async ({ post, postedBody }) => {
+    assert.equal((await post(LEDGER_ONLY)).action, "created");
+    assert.match(postedBody(), /\*\*Verdict:\*\* clean/);
+  });
+});
+
+for (const [name, ledgerInlineReason] of [["no inlineReason", undefined], ["a blank inlineReason", "   "]]) {
+  test(`inline ledger: a post with ${name} and no --inline-reason is refused with both recoveries`, async () => {
+    await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason }, async ({ post, calls }) => {
+      await assert.rejects(() => post(LEDGER_ONLY), /write-gate-findings-log --inline-reason, or pass --inline-reason here/);
+      assert.equal(bodyEdited(calls), false);
+      assert.equal(reviewPosted(calls), false);
+    });
+  });
+}
+
+test("inline ledger: an explicit --inline-reason wins over the ledger value", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "ledger reason" }, async ({ post, postedBody }) => {
+    await post({ ...LEDGER_ONLY, inlineReason: "explicit reason" });
+    assert.match(postedBody(), /inline_single_agent — explicit reason/);
+    assert.doesNotMatch(postedBody(), /ledger reason/);
+  });
+});
+
+test("inline ledger: a fan-out ledger without a fresh acceptance-criteria or pr-checklist review is refused and ticks nothing", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "fanout_fanin" }, async ({ post, calls }) => {
+    await assert.rejects(() => post({ executionMode: "fanout_fanin", inlineReason: undefined, findingsSeverityCounts: CLEAN_COUNTS }), /fan-?out|provenance/i);
+    assert.equal(bodyEdited(calls), false);
+  });
+});
+
+test("inline ledger: an inline ledger the fan-out enforcement refuses ticks nothing", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, requireFanoutEvidence: true, lightMode: false, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "small change" }, async ({ post, calls }) => {
+    await assert.rejects(() => post(LEDGER_ONLY), /fan-?out/i);
+    assert.equal(bodyEdited(calls), false);
+    assert.equal(reviewPosted(calls), false);
+  });
+});
+
+test("inline ledger: an explicit fanout_fanin mode over an inline ledger keeps the provenance rule and ticks nothing", async () => {
+  // Every mandatory angle is present, but the acceptance-criteria and pr-checklist reviews are carried, so only the posted-mode guard of ledgerVerifiesChecklist separates this ledger from a ticking inline ledger.
+  const carriedProvenance = {
+    distinctReviewers: 5,
+    perAngle: ["pr-checklist", "acceptance-criteria", "kiss", "contradiction-lens", "holistic"]
+      .map((angle) => ({ angle, reviewer: `reviewer-${angle}`, ...(["pr-checklist", "acceptance-criteria"].includes(angle) ? { carriedFromHead: "1".repeat(40) } : {}) })),
+  };
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: carriedProvenance, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "small change" }, async ({ post, postedBody, calls }) => {
+    await post({ ...LEDGER_ONLY, executionMode: "fanout_fanin", findingsSeverityCounts: CLEAN_COUNTS });
+    assert.equal(bodyEdited(calls), false);
+    assert.match(postedBody(), /\*\*Verdict:\*\* blocked/);
+  });
+});
+
+test("inline ledger: a ledger inlineReason over 2000 characters is refused", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "x".repeat(2001) }, async ({ post, calls }) => {
+    await assert.rejects(() => post(LEDGER_ONLY), /--inline-reason/);
+    assert.equal(bodyEdited(calls), false);
+  });
+});
+
+test("inline ledger: a non-string ledger inlineReason fails closed", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: 42 }, async ({ post, calls }) => {
+    await assert.rejects(() => post(LEDGER_ONLY), /"inlineReason" must be a string/);
+    assert.equal(bodyEdited(calls), false);
+  });
+});
 
 test("tick: a fanout_fanin ledger whose provenance misses a mandatory angle is refused before any body edit", async () => {
   await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS }, async ({ post, calls }) => {
