@@ -56,7 +56,7 @@ function codeSpan(text) {
 function render(results, routed, libraries) {
   const entries = results.map(({ rel, stdout }) => {
     const route = routed.get(rel);
-    const via = route ? ` (\`${route.name}\`${route.description ? `: ${route.description}` : ""})` : "";
+    const via = route ? ` (\`${route.name}\`${route.description ? `: ${route.description.replaceAll("<", "&lt;")}` : ""})` : "";
     return `- \`${rel}\`${via}: ${codeSpan(synopsis(stdout))}`;
   });
   return [

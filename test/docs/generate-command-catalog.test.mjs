@@ -98,6 +98,13 @@ test("a routed script without a description renders its name with no trailing co
   assert.match(text, /\(`x y`\): ` Usage: b\.mjs/);
 });
 
+test("a routed description escapes an angle-bracket placeholder", () => {
+  const root = fixture(FILES);
+  generate(root, { descriptions: { gate: { go: "requires --after <file>" } } });
+  const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
+  assert.match(text, /requires --after &lt;file>\)/);
+});
+
 test("lists the library modules", () => {
   const root = fixture({ ...FILES, "scripts/loop/lib.mjs": "export const x = 1;\n" });
   generate(root, { libraries: ["scripts/loop/lib.mjs"] });
