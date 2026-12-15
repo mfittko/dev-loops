@@ -1837,11 +1837,7 @@ export function commandIsSleepLoop(command) {
   // In a multi-segment command `dataHeredocs` finds no data, so a closed cat/tee heredoc (not piped onward, no process-substitution word, quoted or substitution-free) is data on its own unless a segment heads a shell, `source`, `.` or `eval` that could run what it wrote, or heads the very path a cat/tee heredoc segment wrote (run by path).
   // A segment head that names the file a cat/tee heredoc segment writes (`/tmp/x.sh`, `./x.sh`) runs that script too.
   const unDot = (p) => p.replace(/^.*\//, ""); // heads lose their path prefix, so compare basenames (shortcut: two scripts of one name in different dirs)
-  const writtenFiles = segments.filter((seg) => seg.heredocs.length && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg))).flatMap((seg) => {
-    const ws = seg.words.map((w) => w.value);
-    const redirected = ws.flatMap((w, i) => { const m = /^(?:\d*|&)>>?(.*)$/.exec(w); return m ? [m[1] || ws[i + 1]] : []; });
-    return [...redirected, ...(/tee$/.test(ws[0]) ? ws.slice(1).filter((w) => !/^-|<</.test(w)) : [])].filter(Boolean).map(unDot);
-  });
+  const writtenFiles = segments.filter((seg) => seg.heredocs.length && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg))).flatMap((seg) => writeTargets(seg).map(unDot));
   const runnerHeads = heads.some((h) => SLEEP_LOOP_SHELLS.has(base(h ?? "")) || /^(?:source|\.|eval)$/.test(h ?? "") || writtenFiles.includes(unDot(h ?? "")));
   const segmentData = (seg, h) => !runnerHeads && !seg.pipedOut && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg)) && !seg.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw) || /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))
     && h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
