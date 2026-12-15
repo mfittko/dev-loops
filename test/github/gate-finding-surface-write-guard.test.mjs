@@ -29,9 +29,9 @@ async function withFakeGh(fn) {
       { assertArgs: ["pr", "view"], stdout: view([999]) },
       { assertArgs: ["api"], stdout: "[]\n" },
       { assertArgs: ["issue", "comment", "999"], stdout: "https://github.com/owner/repo/issues/999#issuecomment-1\n" },
-      // ADR 3892: the reread lists the posted comment, then the release reads a body that already holds its Refs slice line and rereads the link.
+      // ADR 3892 and 4122: the reread lists the posted comment, then the release reads a body whose Non-goals reopen line names the issue (a non-last slice, so the release path runs, not the last-slice keep), writes nothing and rereads the link.
       { assertArgs: ["api"], stdout: `${JSON.stringify(trustCommentFixtures([[{ body: listed }]]))}\n` },
-      { assertArgs: ["pr", "view"], stdout: view([999], "Refs #999 [slice: s1]") },
+      { assertArgs: ["pr", "view"], stdout: view([999], "## Non-goals\n\n- Reopens #999 for the next slice.\n\nRefs #999 [slice: s1]") },
       { assertArgs: ["pr", "view"], stdout: view([]) },
     ]);
     return await fn({ env, ghPath });
