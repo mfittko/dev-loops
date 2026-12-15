@@ -229,12 +229,12 @@ const REF = `fixer:${REPO}#${PR}:${HEAD_SHA}:f1-0000abcd`;
 // receipt under <repoRoot>/tmp, and the disposition handoff at the plan's outputRef.
 async function deliver(repoRoot, dispositions, {
   handoffHead = HEAD_SHA, orderHead = HEAD_SHA, phase = "full", receipt = {}, writeReceipt = true, writeHandoff = true, pulledAt = new Date(Date.now() - 1000).toISOString(),
-  receiptMtime = null, handoffText = null, actList = null, editActListAfter = false, threads = null, review = null, operatorFocus = null, source = null, reviewShaPrefix = "", templateReceipt = {},
+  receiptMtime = null, handoffText = null, actList = null, editActListAfter = false, threads = null, review = null, operatorFocus = null, source = null, reviewShaPrefix = "", templateReceipt = {}, gate = null,
 } = {}) {
   const dir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", `pr-${PR}`);
   const outputRef = path.join(dir, "f1-0000abcd", "fixer-disposition.json");
   const actListPath = path.join(dir, "act-list.json");
-  const workOrder = { role: "fixer", phase, target: { repo: REPO, pr: PR }, headSha: orderHead, mutationAuthority: { branch: "issue-1" }, outputRefs: [outputRef], ...(source ? { source } : {}), ...(operatorFocus ? { operatorFocus, ...operatorFocusDigestEntry(operatorFocus) } : {}), ...(actList ? { requiredReads: [{ kind: "act-list", path: actListPath, sha256: createHash("sha256").update(JSON.stringify(actList)).digest("hex") }] } : {}) };
+  const workOrder = { role: "fixer", phase, target: { repo: REPO, pr: PR }, headSha: orderHead, mutationAuthority: { branch: "issue-1" }, outputRefs: [outputRef], ...(gate ? { gate } : {}), ...(source ? { source } : {}), ...(operatorFocus ? { operatorFocus, ...operatorFocusDigestEntry(operatorFocus) } : {}), ...(actList ? { requiredReads: [{ kind: "act-list", path: actListPath, sha256: createHash("sha256").update(JSON.stringify(actList)).digest("hex") }] } : {}) };
   const plan = { workOrderRef: REF, workOrderDigest: workOrderDigest(workOrder), executionIdentity: "f1-0000abcd", workOrder };
   if (threads) {
     const threadsSource = path.join(dir, "threads.json");
@@ -1431,6 +1431,24 @@ test("deferred/foreign/newly-arrived threads are never replied to or resolved", 
     assert.equal(result.complete, true);
     // Only the read-only calls (live head + threads capture + one compare) — T2/T3 never touched.
     assert.equal(calls.length, 3);
+  });
+});
+
+test("a stated-surface coverage gap refuses with a recovery that names the next gate round", async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const actList = [{ fingerprint: "fp1", severity: "high", summary: "s", file: "skills/docs/x.md", judgeDisposition: "act", remedyKind: "doc_lag", siteQuery: "git grep -n x", statedSurfaces: ["skills/docs/x.md Resumed units bullet"] }];
+    const dispositions = [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["skills/docs/x.md:132"], sites: [{ site: "skills/docs/x.md:132", status: "fixed" }] }];
+    const fixerPlan = await deliver(repoRoot, dispositions, { actList, gate: "draft_gate" });
+    const { deps, calls } = runtime([], repoRoot);
+    await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp", check: true }, deps), (error) => {
+      assert.match(error.message, /GATE-EXEC-REMEDIATION-SITE-QUERY/);
+      assert.match(error.message, /recovery: .*loop gate-coordination --repo owner\/repo --pr 1975/);
+      assert.match(error.message, /draft_gate/);
+      assert.match(error.message, /do not re-dispatch/);
+      return true;
+    });
+    assert.equal(calls.length, 0);
+    assert.equal(existsSync(path.join(repoRoot, "tmp", "gate-findings")), false);
   });
 });
 
