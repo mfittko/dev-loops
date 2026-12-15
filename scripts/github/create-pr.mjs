@@ -89,7 +89,7 @@ Behavior:
   - fetches only \`origin <base>\` before the changelog check; refuses with \`base_fetch_failed_before_pr\` on fetch failure
   - validates \`--base\` as a non-empty literal branch name before that fetch: refuses empty values, options, refspecs and revision syntax; valid branch names remain supported
   - warns on stderr (\`[create-pr] warning: LIFECYCLE-CHANGELOG-COMPLETENESS\`) and still creates the PR when the changelog check fails against the fetched base and the selected head equals checkout HEAD (CI test:docs stays the fail-closed check); skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
-  - warns on stderr, and still creates the PR, when the added lines carry a flagged comment (LOCAL-COMMENT-DISCIPLINE) or a tracker-backed body fails the PR-description contract; \`ready-for-review\` and the raw \`gh pr ready\` hook path refuse on both, each with a \`recovery\`
+  - warns on stderr, and still creates the PR, when the added lines carry a flagged comment (LOCAL-COMMENT-DISCIPLINE) or a tracker-backed body fails the PR-description contract; \`ready-for-review\` and the raw \`gh pr ready\` hook path refuse on both; \`ready-for-review\` and the \`pre-pr-ready-gate\` JSON result name the \`recovery\`
   - after a successful create, prints one JSON line \`{"adrTripwire":...,"sizeBudget":...}\` (ADR-TRIPWIRE-EARLY-SURFACE);
     a block or unknown outcome is advisory and never refuses the already-created PR
   - after a \`Something went wrong\` gh error, lists the open PRs for the head and base once: exactly one found prints its URL and exits 0 (a \`[create-pr] read-back:\` note on stderr); otherwise exits 1 with a \`recovery\` field
@@ -737,7 +737,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
           code = 1;
         }
         if (code !== 0) {
-          warnings.push(`LIFECYCLE-CHANGELOG-COMPLETENESS: ${diagnostics.join("; ")}. CI (test:docs) stays the fail-closed check; add a changes/<slug>.md fragment before the ready flip`);
+          warnings.push(`LIFECYCLE-CHANGELOG-COMPLETENESS: ${diagnostics.join("; ")}. CI (test:docs) stays the fail-closed check; fix the changelog note named above (see changes/README.md) before the ready flip`);
         }
         for (const line of diagnostics) if (line.startsWith("changelog completeness check skipped")) skipNotices.push(line);
       }
