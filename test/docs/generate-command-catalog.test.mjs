@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
 import { CATALOG_PATH, run } from "../../scripts/docs/generate-command-catalog.mjs";
@@ -10,6 +12,7 @@ import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const usage = (line) => `process.stdout.write(${JSON.stringify(`${line}\n`)});\n`;
 const roots = [];
+const CATALOG_FILE = fileURLToPath(new URL(`../../${CATALOG_PATH}`, import.meta.url));
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -52,16 +55,39 @@ test("writes one list item per script sorted by path, with the routed name and t
   const a = text.indexOf("- `scripts/github/a.mjs`");
   const b = text.indexOf("- `scripts/loop/b.mjs`");
   assert.ok(a > 0 && b > a);
-  assert.match(text.slice(a, b), /^- `scripts\/github\/a\.mjs`: Usage: a\.mjs\n/);
+  assert.match(text.slice(a, b), /^- `scripts\/github\/a\.mjs`: ` Usage: a\.mjs `\n/);
   assert.doesNotMatch(text.slice(a, b), /\(`|more help text/);
-  assert.match(text.slice(b), /^- `scripts\/loop\/b\.mjs` \(`gate go`: Do the thing\): Usage: b\.mjs --x <n>\n/);
+  assert.match(text.slice(b), /^- `scripts\/loop\/b\.mjs` \(`gate go`: Do the thing\): ` Usage: b\.mjs --x <n> `\n/);
+});
+
+test("wraps a synopsis with a backtick in a longer fence, so placeholders stay visible", () => {
+  const root = fixture({ ...FILES, "scripts/github/d.mjs": usage("Usage: d.mjs `<n>`") });
+  generate(root);
+  const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
+  assert.match(text, /^- `scripts\/github\/d\.mjs`: `` Usage: d\.mjs `<n>` ``$/m);
+});
+
+test("states the Usage normalizations and the launcher in the header", () => {
+  const root = fixture(FILES);
+  generate(root);
+  const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
+  assert.match(text, /prefix of a `<ns> <sub>` form is dropped.*joined with ` \| `.*node <dev-loops-package-root>\/cli\/index\.mjs <ns> <sub>/);
+});
+
+test("refuses an unknown argument with exit 2 and a Usage line, leaving the catalog unchanged", () => {
+  const script = fileURLToPath(new URL("../../scripts/docs/generate-command-catalog.mjs", import.meta.url));
+  const before = readFileSync(CATALOG_FILE);
+  const result = spawnSync(process.execPath, [script, "--bogus"], { encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /^Usage: /);
+  assert.deepEqual(readFileSync(CATALOG_FILE), before);
 });
 
 test("joins the indented synopsis lines under a bare Usage: and drops the description", () => {
   const root = fixture({ ...FILES, "scripts/github/c.mjs": 'process.stdout.write("Usage:\\n  x.mjs --a\\n  x.mjs --b\\nDescription\\n");\n' });
   assert.equal(generate(root).code, 0);
   const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
-  assert.match(text, /^- `scripts\/github\/c\.mjs`: Usage: x\.mjs --a \| x\.mjs --b$/m);
+  assert.match(text, /^- `scripts\/github\/c\.mjs`: ` Usage: x\.mjs --a \| x\.mjs --b `$/m);
   assert.doesNotMatch(text, /Description/);
 });
 
@@ -69,7 +95,7 @@ test("a routed script without a description renders its name with no trailing co
   const root = fixture(FILES);
   generate(root, { routes: { x: { y: "scripts/loop/b.mjs" } }, descriptions: {} });
   const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
-  assert.match(text, /\(`x y`\): Usage: b\.mjs/);
+  assert.match(text, /\(`x y`\): ` Usage: b\.mjs/);
 });
 
 test("lists the library modules", () => {

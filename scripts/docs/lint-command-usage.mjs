@@ -60,7 +60,7 @@ function gitStatus(root) {
 }
 
 /**
- * Runs `--help` for one script and returns the failed checks as `[check, detail]` pairs.
+ * Runs `--help` for one script and returns `{ stdout, failures }`, where `failures` holds the failed checks as `[check, detail]` pairs.
  * `ghStub` is a directory whose `gh` records each call in the file named by GH_STUB_LOG.
  */
 function checkScript({ root, rel, ghStub, ghLog, timeoutMs }) {
