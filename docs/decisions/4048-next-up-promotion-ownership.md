@@ -19,8 +19,9 @@ The operator decided on 2026-12-14 in the v1.2.0 orchestration session:
 1. Promoting an issue into Next Up assigns the operator (`@me`) in the same step when the issue has no assignee. The assignee write runs before the Status mutation.
 2. An issue assigned to another human, alone or alongside the viewer, is never changed by the loop at the promotion seam. The refusal has code `ASSIGNED_TO_OTHER` and exit code 4, names every other assignee, and names the read-only review route as the recovery. It makes no assignee, board, label or body write and no park-column divert.
 3. The check sits directly after the refinement gate in `add-queue-item.mjs` and in the core move. The grill results comment and `queue reconcile` reach it through those two sites. `queue reconcile` reports a refusal as one `ok: false` row and continues.
-4. A `copilot-swe-agent` assignee classifies the issue as Copilot-owned also when a human is co-assigned, as in the startup ownership gate. That issue moves with no assignee write and no viewer login read.
-5. The scope is the promotion seam only. Issue 4049 covers grill rewrites and label or body edits.
+4. The scope is the promotion seam only. Issue 4049 covers grill rewrites and label or body edits.
+
+A `copilot-swe-agent` assignee classifies the issue as Copilot-owned also when a human is co-assigned, because the promotion check reuses the shared classifier of ADR 0033. That issue moves with no assignee write and no viewer login read.
 
 The rule is `QUEUE-NEXT-UP-OWNERSHIP` in `skills/docs/projects-queue-contract.md`. Answers to the three questions of `PURPOSE-GUIDANCE-FIRST` for the refusal:
 
