@@ -89,7 +89,7 @@ const manifestText = (version, over = {}) => `${JSON.stringify({ name: "x", vers
 // Builds base and head commits from `{ path: text|null }` maps (null removes the file).
 async function commitPair(dir, baseFiles, headFiles) {
   const rev = () => execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
-  for (const files of [baseFiles, headFiles]) {
+  const commitFiles = async (files) => {
     for (const [rel, text] of Object.entries(files)) {
       const abs = path.join(dir, rel);
       await mkdir(path.dirname(abs), { recursive: true });
@@ -98,8 +98,10 @@ async function commitPair(dir, baseFiles, headFiles) {
     }
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", "c", "--allow-empty");
-    if (files === baseFiles) var base = rev();
-  }
+  };
+  await commitFiles(baseFiles);
+  const base = rev();
+  await commitFiles(headFiles);
   return { base, head: rev() };
 }
 
