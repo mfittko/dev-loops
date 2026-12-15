@@ -861,6 +861,141 @@ test("create-pr --allow-empty-body lets a null body through and is not forwarded
   }
 });
 
+const WENT_WRONG_ENTRY = { stdout: "", stderr: "GraphQL: Something went wrong while executing your query.\n", exitCode: 1 };
+const WENT_WRONG_ARGS = ["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "Add feature", "--body", "x"];
+
+const listed = (...prs) => ({ stdout: JSON.stringify(prs.map((n) => ({ number: n, url: `https://github.com/owner/repo/pull/${n}`, baseRefName: "main", headRepositoryOwner: { login: "owner" }, isCrossRepository: false }))) });
+
+// Runs create-pr against a stub whose create fails with createEntry, then answers the read-back list with listEntry.
+async function runWentWrong(listEntry, { args = WENT_WRONG_ARGS, createEntry = WENT_WRONG_ENTRY, branch = "feature" } = {}) {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-"));
+  try {
+    await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    execFileSync("git", ["checkout", "-b", branch], { cwd: tempDir });
+    const { env, ghLogPath } = await writeGhStub(tempDir, [createEntry, listEntry]);
+    const result = await runNode(args, { env, cwd: tempDir });
+    return { result, calls: await readGhCalls(ghLogPath) };
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+const isCall = (verb) => (c) => c[0] === "pr" && c[1] === verb;
+const lastJson = (result) => JSON.parse(result.stderr.trim().split("\n").at(-1));
+const headOf = (calls) => {
+  const list = calls.find(isCall("list"));
+  return list[list.indexOf("--head") + 1];
+};
+
+test("create-pr reads back after a 'Something went wrong' error and treats a landed create as success with one create call", async () => {
+  const { result, calls } = await runWentWrong(listed(7));
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /https:\/\/github\.com\/owner\/repo\/pull\/7/);
+  assert.match(result.stderr, /Something went wrong/);
+  assert.match(result.stderr, /\[create-pr\] read-back:/);
+  assert.equal(calls.filter(isCall("create")).length, 1);
+  assert.equal(headOf(calls), "feature");
+});
+
+test("create-pr strips an owner: prefix from --head before the read-back list", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-owner-"));
+  const stdoutWrite = process.stdout.write;
+  try {
+    await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    execFileSync("git", ["branch", "feature"], { cwd: tempDir });
+    const { env } = await writeGhStub(tempDir, [WENT_WRONG_ENTRY]);
+    const listCalls = [];
+    process.stdout.write = () => true;
+    const code = await createPrMain(WENT_WRONG_ARGS.map((a) => (a === "feature" ? "owner:feature" : a)), {
+      cwd: tempDir,
+      env,
+      evaluateEarlySurface: async () => ({}),
+      validatePrePrReview: async () => ({ ok: true }),
+      runChild: async (cmd, args) => {
+        if (args[1] !== "list") return { code: 0, stdout: "", stderr: "" };
+        listCalls.push(args);
+        return { code: 0, stdout: listed(7).stdout, stderr: "" };
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(listCalls.length, 1);
+    assert.equal(listCalls[0][listCalls[0].indexOf("--head") + 1], "feature");
+  } finally {
+    process.stdout.write = stdoutWrite;
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr without --head reads back the current branch", async () => {
+  const args = WENT_WRONG_ARGS.filter((a, i) => a !== "--head" && WENT_WRONG_ARGS[i - 1] !== "--head");
+  const { result, calls } = await runWentWrong(listed(7), { args, branch: "current-br" });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(headOf(calls), "current-br");
+});
+
+test("create-pr exits non-zero with a recovery field after a 'Something went wrong' error and no open PR", async () => {
+  const { result } = await runWentWrong({ stdout: "[]" });
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /no open PR was found/);
+  assert.match(lastJson(result).recovery, /found no open PR.*view-pr\.mjs --pr <number>/);
+});
+
+test("create-pr exits non-zero with a recovery field when the read-back finds two open PRs", async () => {
+  const { result } = await runWentWrong(listed(7, 8));
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /found 2 open PRs/);
+  assert.match(lastJson(result).recovery, /Read PR #7 and PR #8 with view-pr\.mjs --pr <number>/);
+});
+
+test("create-pr exits non-zero with a recovery field when the read-back list fails", async () => {
+  const { result } = await runWentWrong({ stdout: "", stderr: "boom\n", exitCode: 1 });
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /could not be read/);
+  assert.match(lastJson(result).recovery, /view-pr\.mjs/);
+});
+
+test("create-pr does not treat an open PR on another base as a landed create", async () => {
+  const other = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "develop", headRepositoryOwner: { login: "owner" }, isCrossRepository: false }]) };
+  const { result } = await runWentWrong(other);
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /no open PR was found/);
+});
+
+test("create-pr does not treat an open PR from another fork with the same branch and base as a landed create", async () => {
+  const fork = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "main", headRepositoryOwner: { login: "alice" }, isCrossRepository: true }]) };
+  const { result } = await runWentWrong(fork);
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /no open PR was found/);
+  assert.match(lastJson(result).recovery, /view-pr\.mjs/);
+});
+
+test("create-pr rejects a read-back PR whose head owner differs from the --head owner: prefix", async () => {
+  const fork = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "main", headRepositoryOwner: { login: "alice" }, isCrossRepository: true }]) };
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-fork-"));
+  const stdoutWrite = process.stdout.write;
+  try {
+    await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    execFileSync("git", ["branch", "feature"], { cwd: tempDir });
+    const { env } = await writeGhStub(tempDir, [WENT_WRONG_ENTRY]);
+    process.stdout.write = () => true;
+    await assert.rejects(createPrMain(WENT_WRONG_ARGS.map((a) => (a === "feature" ? "bob:feature" : a)), {
+      cwd: tempDir,
+      env,
+      evaluateEarlySurface: async () => ({}),
+      validatePrePrReview: async () => ({ ok: true }),
+      runChild: async (cmd, args) => (args[1] === "list" ? { code: 0, stdout: fork.stdout, stderr: "" } : { code: 0, stdout: "", stderr: "" }),
+    }), /no open PR was found/);
+  } finally {
+    process.stdout.write = stdoutWrite;
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr makes no read-back list call for a gh failure without the GraphQL text and keeps its exit code", async () => {
+  const { result, calls } = await runWentWrong(listed(7), { createEntry: { stdout: "", stderr: "a pull request already exists\n", exitCode: 1 } });
+  assert.notEqual(result.code, 0);
+  assert.equal(calls.filter(isCall("list")).length, 0);
+});
+
 // --- arg-building tests ---
 
 test("buildCreatePrArgs injects --draft when absent", () => {
