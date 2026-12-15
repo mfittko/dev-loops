@@ -1,10 +1,10 @@
-# 4121. Any actor except the judge may unresolve a review thread
+# 4121. Any actor except a read-only role may unresolve a review thread
 
 ## Status
 
 Accepted, 2026-12-15 ([issue 3906](https://github.com/mfittko/dev-loops/issues/3906), slice r46).
 
-Amends [0231](0231-sanctioned-unresolve-and-cap-round-thread-route.md) (the record is numbered by its PR, because issue 3906 already owns a record): the Claude Code Bash hook no longer denies `scripts/github/unresolve-review-thread.mjs` to a subagent.
+Amends [0231](0231-sanctioned-unresolve-and-cap-round-thread-route.md) and [0245](0245-one-shared-bash-gate-deny-decision.md) (the record is numbered by its PR, because issue 3906 already owns a record): the Claude Code Bash hook no longer denies `scripts/github/unresolve-review-thread.mjs` to a subagent.
 
 ## Context
 
@@ -19,7 +19,7 @@ Operator decision 2026-12-15: the orchestrator approved slice r46 under the oper
 ## Decision
 
 1. The Bash gate no longer denies the unresolve script by role. `decideUnresolveOwnerDeny`, `isUnresolveInvocation` and the stop class for that deny are deleted, together with the Claude seam call and its re-export.
-2. The judge keeps its read-only boundary. A judge unresolve stays denied through `JUDGE_READ_BOUNDARY`.
+2. Read-only roles keep their boundary. A judge unresolve stays denied on Claude Code through `JUDGE_READ_BOUNDARY`. On Pi, `BASH_RESTRICTED_ROLES` denies the judge, the review role and an unresolved role.
 3. The ownership sentence in `skills/copilot-pr-followup/SKILL.md` stays as guidance: the orchestrator or the dev-loop coordinator owns the reopen.
 4. The raw `unresolveReviewThread` mutation stays denied through `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`.
 

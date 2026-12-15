@@ -491,14 +491,14 @@ xychart-beta
 
 Type: `pie`
 
-Shows where deny decisions are produced, counted per rule (a rule such as GATE-COMMENT-DRAFT-REQUIREMENTS has several return sites). There are 13 registered Bash rules (`BASH_GATE_RULES`) and 5 `ruleId: null` Bash denies (`grep -cE '^ +ruleId: null,$' .claude/hooks/_bash-gate-decisions.mjs`). `grep -c 'decision: "deny"' .claude/hooks/_hook-decisions.mjs` reports 13 deny returns in the Claude seam deciders. Two of them only relay a shared-set deny (the unresolve relay and the `decideBashGateDeny` wrapper in `decideBashGate`), so the seam owns 11: judge Bash, fixer pull, main-agent write, coordinator write, judge write, worktree checkout, fixer write and four dispatch denies. The SubagentStop `block` and the two ask-approval guard denies are not counted. The insight: the Bash gate owns the largest share of the policy, and most of it is shared and harness-neutral. Derived from `.claude/hooks/_bash-gate-decisions.mjs` and `.claude/hooks/_hook-decisions.mjs`.
+Shows where deny decisions are produced, counted per rule (a rule such as GATE-COMMENT-DRAFT-REQUIREMENTS has several return sites). There are 13 registered Bash rules (`BASH_GATE_RULES`) and 3 `ruleId: null` Bash denies (`grep -cE '^ +ruleId: null,$' .claude/hooks/_bash-gate-decisions.mjs`). `grep -c 'decision: "deny"' .claude/hooks/_hook-decisions.mjs` reports 17 deny returns in the Claude seam deciders. One of them only relays a shared-set deny (the `decideBashGateDeny` wrapper in `decideBashGate`), so the seam owns 16, among them: judge Bash, fixer pull, main-agent write, coordinator write, judge write, worktree checkout, fixer write and four dispatch denies. The SubagentStop `block` and the two ask-approval guard denies are not counted. The insight: the Bash gate owns the largest share of the policy, and most of it is shared and harness-neutral. Derived from `.claude/hooks/_bash-gate-decisions.mjs` and `.claude/hooks/_hook-decisions.mjs`.
 
 ```mermaid
 pie showData
   title Deny rules by source
   "Registered Bash rules" : 13
-  "Inline Bash denies" : 5
-  "Claude seam-owned denies" : 11
+  "Inline Bash denies" : 3
+  "Claude seam-owned denies" : 16
 ```
 
 <a id="d128"></a>
