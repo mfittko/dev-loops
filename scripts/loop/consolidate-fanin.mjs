@@ -63,7 +63,7 @@ import { verifyPullReceipt, verifyPulledResult } from "../github/_work-order-pro
 import { resolveGateArtifactTmpRoot, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkResolvedAngleEvidence, consolidateFanin, countDistinctReviewers, normalizeSeverity, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
+import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkResolvedAngleEvidence, consolidateFanin, countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
 import { clusterFindings } from "@dev-loops/core/loop/finding-cluster";
 import { enforceCacheTelemetryEvidence } from "@dev-loops/core/loop/cache-telemetry-evidence";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
@@ -1038,11 +1038,12 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   const pr = emitPlan?.pr ?? options.pr;
   if (options.headSha === undefined || typeof options.gate !== "string" || repo === undefined || pr === undefined) return;
   const gate = options.gate.trim().toLowerCase();
+  if (gate !== "pre_approval_gate") return;
   const context = await readGateContext({ repo, pr, gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
   const labels = context?.verifiedItemLabels;
   if (!Array.isArray(labels)) return;
   const angles = rawArtifacts
-    .filter((artifact) => normalizeHeadShaValue(artifact.headSha) === options.headSha)
+    .filter((artifact) => normalizeHeadShaValue(artifact.headSha) === options.headSha && VERIFIED_ITEMS_ANGLES.has(baseAngleName(artifact.angle.trim())))
     .map((artifact) => ({ angle: artifact.angle.trim(), entries: findUnknownVerifiedItems(artifact.verifiedItems, labels) }))
     .filter(({ entries }) => entries.length > 0);
   if (angles.length === 0) return;

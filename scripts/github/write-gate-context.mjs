@@ -606,7 +606,7 @@ export async function readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpR
       if (typeof parsed.angle !== "string" || parsed.angle.length === 0) continue;
       if (bodyChanged && readsPrBody(parsed.angle, config)) continue;
       // A verifiedItems entry outside the context's labels ticks nothing, so the unit re-runs (the fan-in refuses the same artifact).
-      if (Array.isArray(verifiedItemLabels) && findUnknownVerifiedItems(parsed.verifiedItems, verifiedItemLabels).length > 0) continue;
+      if (Array.isArray(verifiedItemLabels) && VERIFIED_ITEMS_ANGLES.has(baseAngleName(parsed.angle.trim())) && findUnknownVerifiedItems(parsed.verifiedItems, verifiedItemLabels).length > 0) continue;
       completed.push(parsed.angle);
     }
   }

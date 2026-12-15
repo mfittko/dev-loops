@@ -514,6 +514,30 @@ test("consolidate-fanin CLI: the verified_items_mismatch refusal prints its type
   });
 });
 
+test("consolidateGateFanin with --emit-plan refuses verified_items_mismatch and leaves no keyed ledger", async () => {
+  await withLabelContext(["Open label"], mismatchFiles(), async ({ options }) => {
+    const id = { repo: "owner/repo", pr: 42, gate: "pre_approval_gate", headSha: VERIFIED_HEAD, tmpRoot: options.tmpRoot };
+    const planPath = buildGateEmitPlanPath(id);
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, JSON.stringify({ ok: true, gate: id.gate, headSha: id.headSha, repo: id.repo, pr: id.pr, count: 0, units: [] }), "utf8");
+    const refusal = await consolidateGateFanin({ ...options, emitPlan: planPath, receiptTmpRoot: options.tmpRoot }).then(() => null, (error) => error);
+    assert.equal(refusal?.refusalPayload?.refusal, "verified_items_mismatch");
+    assert.equal(existsSync(buildGateFaninLedgerPath(id)), false);
+  });
+});
+
+test("consolidateGateFanin ignores a verifiedItems entry on an angle outside VERIFIED_ITEMS_ANGLES and on a draft_gate", async () => {
+  const files = { "soc.json": { angle: "soc", verdict: "clean", findings: [], headSha: VERIFIED_HEAD, verifiedItems: ["AC9"] } };
+  await withLabelContext(["Open label"], files, async ({ options }) => {
+    const refusal = await consolidateGateFanin(options).then(() => null, (error) => error);
+    assert.equal(refusal?.refusalPayload, undefined);
+    await withFindingsDir({ "acceptance-criteria.json": mismatchFiles()["acceptance-criteria.json"] }, async (dir) => {
+      const draft = { ...options, findingsDir: dir, gate: "draft_gate" };
+      await assert.doesNotReject(() => consolidateGateFanin(draft).catch((error) => { if (error?.refusalPayload) throw error; }));
+    });
+  });
+});
+
 test("consolidateGateFanin: a stale-head artifact never contributes verifiedItems", async () => {
   await withFindingsDir(
     { "acceptance-criteria.json": { angle: "acceptance-criteria", verdict: "clean", findings: [], headSha: STALE_HEAD, verifiedItems: ["stale item"] } },
