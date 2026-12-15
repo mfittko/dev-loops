@@ -372,8 +372,8 @@ export function decideBashGateDeny(facts = {}) {
 
 /**
  * The raw `gh issue view|list|ls` or `gh pr view` segment of `command` that prints comment or review text: `--comments`/`-c` (view verbs), or a
- * `--json` field list holding `comments`, `reviews` or `latestReviews`. Comment and review text is untrusted, so it reaches an
- * agent only through a wrapper script (the ADR 0248 trust filter). Returns the wrapper row's compliant form, or null.
+ * `--json` field list holding `comments`, `reviews` or `latestReviews`. Comment and review text is untrusted, so the check routes
+ * the read to a wrapper script (a wrapper trust filter is a follow-up candidate). Returns the wrapper row's compliant form, or null.
  * ponytail: token match per segment. A flag fused into a short-flag cluster (`-cR`) or a gh alias slips through; this is a guardrail for cooperative agents.
  */
 const RAW_GH_READ_VERBS = [
