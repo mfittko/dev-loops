@@ -17,7 +17,7 @@ A read that prints a head SHA or a state exposes no untrusted text. Comment and 
 ## Decision
 
 1. `RAW_GH_WRAPPERS` drops the `gh issue view`, `gh issue list` and `gh pr view` rows. A raw read of these forms that prints no comment or review text passes for every actor.
-2. `RAW-GH-WRAPPER-ONLY` gains one read-side check. A raw `gh issue view` or `gh pr view` is denied when it carries `--comments` or `-c`, or a `--json` field list that holds `comments`, `reviews` or `latestReviews`. `latestReviews` is the sibling field that prints review bodies. The deny reuses the rule ID and its `policy-hook:` line and names `view-issue.mjs --json comments` or `view-pr.mjs --json <fields>` as the compliant form.
+2. `RAW-GH-WRAPPER-ONLY` gains one read-side check. A raw `gh issue view|list|ls|status` or `gh pr view|list|ls|status` is denied when it carries `--comments` or `-c` (a value form such as `--comments=true` or `-c=true` included), or a `--json` field list (`--json x` or `--json=x`) that holds `comments`, `reviews` or `latestReviews`. `latestReviews` is the sibling field that prints review bodies. The deny reuses the rule ID and its `policy-hook:` line and names `view-issue.mjs --json comments`, `list-issues.mjs --json <fields>` or `view-pr.mjs --json <fields>` as the compliant form.
 3. The write rows and the other rows stay unchanged: `gh issue create|edit|close|reopen`, `gh label create` and, for a subagent, `gh run rerun`.
 
 Protections that remain: every write row, and the comment and review text reaching an agent only through a wrapper. Raw `gh api` comment reads stay outside the check.
@@ -31,5 +31,7 @@ Protections that remain: every write row, and the comment and review text reachi
 ## Consequences
 
 The read check routes comment and review reads to the wrappers. `view-issue.mjs --json comments` and `view-pr.mjs --json comments` return the same unfiltered text today, so the check closes no exposure until a wrapper trust filter lands. That filter is a follow-up candidate and out of scope here. The check is a token match per shell segment: a flag fused into a short-flag cluster passes.
+
+Accepted gaps, from the gap list at [ADR 3761](3761-raw-gh-wrapper-only-bash-gate-rule.md) line 25: `$'--comments'`, `bash -c`, `xargs`, `eval`, `$(...)`, `gh issue -R o/r view` and a `GH_FORCE_TTY` preview. The check is a guardrail for cooperative agents.
 
 Rollback: `git revert` of the slice PR, which restores the three rows. Trigger: a v1.2.0 combined-retro finding that untrusted comment text reached an agent through a raw read, or that raw-read denials rose.

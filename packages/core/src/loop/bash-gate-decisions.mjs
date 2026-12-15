@@ -369,18 +369,23 @@ export function decideBashGateDeny(facts = {}) {
 }
 
 /**
- * The raw `gh issue view` or `gh pr view` segment of `command` that prints comment or review text: `--comments`/`-c`, or a
+ * The raw `gh issue|pr view|list|ls|status` segment of `command` that prints comment or review text: `--comments`/`-c`, or a
  * `--json` field list holding `comments`, `reviews` or `latestReviews`. Comment and review text is untrusted, so it reaches an
  * agent only through a wrapper script (the ADR 0248 trust filter). Returns the wrapper row's compliant form, or null.
  * ponytail: token match per segment. A flag fused into a short-flag cluster (`-cR`) or a gh alias slips through; this is a guardrail for cooperative agents.
  */
+const RAW_GH_READ_VERBS = [
+  ["issue", "view", "view-issue"], ["issue", "status", "view-issue"], ["issue", "list", "list-issues"], ["issue", "ls", "list-issues"],
+  ["pr", "view", "view-pr"], ["pr", "status", "view-pr"], ["pr", "list", "view-pr"], ["pr", "ls", "view-pr"],
+];
+
 function rawGhCommentReadForm(command) {
   for (const segment of command.split(/&&|\|\||[;|\n]/)) {
-    const wrapper = commandContainsGhSubcmdVerb(segment, "issue", "view") ? "view-issue" : commandContainsGhSubcmdVerb(segment, "pr", "view") ? "view-pr" : null;
+    const wrapper = RAW_GH_READ_VERBS.find(([subcmd, verb]) => commandContainsGhSubcmdVerb(segment, subcmd, verb))?.[2];
     if (!wrapper) continue;
     const words = segment.trim().split(/\s+/).map((word) => word.replace(/^["']|["']$/g, ""));
     const fields = words.flatMap((word, i) => (word === "--json" ? [words[i + 1] ?? ""] : word.startsWith("--json=") ? [word.slice(7)] : []));
-    if (words.some((word) => word === "--comments" || word === "-c") || fields.some((list) => list.split(",").some((field) => /^(?:comments|reviews|latestReviews)$/i.test(field.replace(/^["']|["']$/g, ""))))) {
+    if (words.some((word) => /^(?:--comments|-c)(?:=|$)/.test(word)) || fields.some((list) => list.split(",").some((field) => /^(?:comments|reviews|latestReviews)$/i.test(field.replace(/^["']|["']$/g, ""))))) {
       return `dev-loops-run scripts/github/${wrapper}.mjs --json ${wrapper === "view-issue" ? "comments" : "<fields>"}`;
     }
   }
