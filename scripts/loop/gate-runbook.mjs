@@ -73,6 +73,7 @@ CONTRACT="${path.join(docsDir, CONTRACT_FILE)}"; D="$(dirname "$CONTRACT")"
 SLUG="$(echo "$R" | tr / -)"; G="$W/tmp/gate-context/$SLUG/pr-$N"; F="$W/tmp/gate-fanin/$SLUG/pr-$N/$GATE-$H"
 A="$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-$H"
 FOCUS=<operator focus file from the round arguments, else unset>
+REASON=<resolver reason>
 \`\`\`
 
 Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3: not \`review\`.
@@ -82,15 +83,13 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 0. Recheck tools after preflight: \`Agent\` (Claude), \`subagent\` (Pi), \`collaboration.spawn_agent\` (Codex). Absent: return \`FANOUT_UNAVAILABLE_MESSAGE\` (\`FANOUT_UNAVAILABLE\`) naming the tool; stop. Head or route may have changed.
 1. Head check. \`git -C "$W" rev-parse HEAD\` must equal $H. Else stop with \`head_changed\`. Then:
    \`mkdir -p "$F" "$A"\`
-2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An \`incomplete\` status is valid evidence; continue. A \`not_configured\` status (validation not performed) is valid, nonblocking evidence; continue. \`--profile auto\` selects the profile and suites from the changed paths and takes no \`--suite\`. A same-head rerun keeps an unchanged non-incomplete validation file byte-identical.
-   \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"\`
+2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An \`incomplete\` status is valid evidence; continue. A \`not_configured\` status (validation not performed) is valid, nonblocking evidence; continue. \`--profile auto\` selects the profile and suites from the changed paths and takes no \`--suite\`.   \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"\`
 2b. Dispatch mode (GATE-EXEC-PROPORTIONALITY, GATE-EXEC-LIGHT-ESCALATION). Skip on \`review\`. The gate token is \`draft\` for \`draft_gate\` and \`preApproval\` for \`pre_approval_gate\`.
-   \`dev-loops-run --repo-root "$W" scripts/loop/resolve-gate-dispatch.mjs --gate <draft|preApproval> --base "origin/$BASE" --head "$H" --repo "$R" --pr "$N"\`
-   On \`mode: "full_fanout"\` continue. On the inline mode run no fan-out and no judge: do steps 3 and 4, review the diff in one pass, write the findings (severity, disposition, angle, summary) as a JSON array to \`$F/inline-findings.json\` and set \`VERDICT\` to \`clean\` or \`findings_present\`. A blocking-severity finding escalates first: rerun this step with \`--inline-severities <csv>\` and continue at step 3 on \`full_fanout\`. Otherwise write the log:
-   \`dev-loops-run --repo-root "$W" cli/index.mjs gate write-findings-log --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --verdict "$VERDICT" --execution-mode inline_single_agent --findings-file "$F/inline-findings.json" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/findings-log.json"\`
-   Return \`executionMode: inline_single_agent\`, the resolver's \`reason\` and the findings summary (the writer takes no reason flag).
-3. Context (Phase 1; GATE-EXEC-BUILD-ONCE-SEED). Build ONE bundle for every reviewer. No \`FOCUS\`: omit it. Add \`--available-reviewers <n>\` or omit it. Read \`jq -c '{ok, path}' "$F/wgc.json"\`, then \`jq -c '.artifact.fanout.preflight' <path>\` (GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT). When \`.rejudge\` below is absent and the preflight says \`dispatch: false\`, spawn zero reviewers, record no verdict and stop with \`budget_shortfall\`, never \`inline_single_agent\`. Resume at this head with a new budget.
-   \`dev-loops-run --repo-root "$W" scripts/github/write-gate-context.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --harness "$HARNESS" --base "$BASE" --validation-results "$G/$GATE-$H.validation.json" --operator-focus-file "$FOCUS" > "$F/wgc.json"\`
+   \`dev-loops-run --repo-root "$W" scripts/loop/resolve-gate-dispatch.mjs --gate <draft|preApproval> --base "origin/$BASE" --head "$H" --repo "$R" --pr "$N" > "$F/dispatch.json"\`
+   On \`mode: "full_fanout"\` in \`$F/dispatch.json\` continue. On the inline mode run no fan-out or judge: do steps 3 and 4, review the diff in one pass, write the findings (severity, disposition, angle, summary) to \`$F/inline-findings.json\` as \`{ "findings": [...], "verifiedItems": [...] }\` (\`verifiedItems\`: \`pre_approval_gate\` only; AC/DoD labels in \`$G/$GATE-$H.spec.json\`) and set \`VERDICT\` (\`clean\` or \`findings_present\`). A blocking-severity finding escalates first: rerun this step with \`--inline-severities <csv>\` and continue at step 3 on \`full_fanout\`. Else write the log, setting \`REASON="$(jq -r .reason "$F/dispatch.json")"\` first:
+   \`dev-loops-run --repo-root "$W" cli/index.mjs gate write-findings-log --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --verdict "$VERDICT" --execution-mode inline_single_agent --inline-reason "$REASON" --findings-file "$F/inline-findings.json" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/findings-log.json"\`
+   Return \`executionMode: inline_single_agent\`, \`$REASON\` and the summary.
+3. Context (Phase 1; GATE-EXEC-BUILD-ONCE-SEED). Build ONE bundle for every reviewer. No \`FOCUS\`: omit it. Add \`--available-reviewers <n>\` or omit it. Read \`jq -c '{ok, path}' "$F/wgc.json"\`, then \`jq -c '.artifact.fanout.preflight' <path>\` (GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT). When \`.rejudge\` below is absent and the preflight says \`dispatch: false\`, spawn zero reviewers, record no verdict and stop with \`budget_shortfall\`, never \`inline_single_agent\`.   \`dev-loops-run --repo-root "$W" scripts/github/write-gate-context.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --harness "$HARNESS" --base "$BASE" --validation-results "$G/$GATE-$H.validation.json" --operator-focus-file "$FOCUS" > "$F/wgc.json"\`
    With an existing \`$F/carry.json\`, set \`CARRIED\` from it and add \`--carried-angles "$CARRIED"\` here.
    Read \`jq -c '.rejudge // empty' "$F/wgc.json"\`. On an object the rebuild kept a round that stopped at a human spec decision (GATE-EXEC-ROUND-RETIREMENT): run step 4, skip steps 5 to 10 and continue at step 11 with the existing \`$F/ledger.json\`.
 4. Spec identity, before the resolver and dispatch (GATE-EXEC-JUDGE-PHASE). Skip on \`review\`. Take the spec source from the routed authority, \`--issue <n>\` for the single issue the gate context links, \`--pr "$N"\` only for \`pr_body\` authority. With no source or several issues, stop and hand back the ambiguity. Keep the printed \`sha256:...\` as \`DIGEST\`.
@@ -105,8 +104,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    Read \`jq -c '{count, maxConcurrent}' "$F/emit.json"\` and \`jq -r '.units[] | .scope, .dispatchPrompt' "$F/emit.json"\`. A \`count\` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
 8. Waves (GATE-EXEC-FANOUT-CAPACITY, GATE-EXEC-FIRST-WAVE-RELEASE). Split the emitted units into waves of at most \`maxConcurrent\` units (\`gates.fanout.sequential: true\` means 1, GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK). Release the first wave at once. Run step 9 per wave and join it before the next.
 9. Dispatch and join one wave.
-   Models (MAIN-CLAUDE-DISPATCH-MODEL): \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-role --gate "$GATE" --angle <angle> --harness "$HARNESS"\` per angle of the unit. Use the common model, else the \`review\` role model (\`gate resolve-role --role review --harness "$HARNESS"\`). On Pi use \`resolveRoleModel\`, non-null.
-   Dispatch (GATE-EXEC-FANOUT-DISPATCH-EMIT): every unit of the wave in ONE message, one \`Agent\` call per unit with \`subagent_type: "dev-loops:review"\` and \`prompt\` = that unit's \`dispatchPrompt\` byte for byte, with no added prose. On Pi send the wave as ONE \`subagent\` call with one \`runs.all\` and a unique key per unit.
+   Models (MAIN-CLAUDE-DISPATCH-MODEL): \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-role --gate "$GATE" --angle <angle> --harness "$HARNESS"\` per angle of the unit. Use the common model, else the \`review\` role model (\`gate resolve-role --role review --harness "$HARNESS"\`).   Dispatch (GATE-EXEC-FANOUT-DISPATCH-EMIT): every unit of the wave in ONE message, one \`Agent\` call per unit with \`subagent_type: "dev-loops:review"\` and \`prompt\` = that unit's \`dispatchPrompt\` byte for byte. On Pi send the wave as ONE \`subagent\` call with one \`runs.all\` and a unique key per unit.
    Collect (GATE-EXEC-COLLECTABLE-DISPATCH): reviewers write \`tmp/gate-reviews/$SLUG/pr-$N/$GATE-$H/<angle>.json\`.
    Join (GATE-EXEC-HARNESS-JOIN) in the same turn, in the foreground, with an explicit \`--timeout\` and one \`--unit <scope>\` per unit of the wave:
    \`dev-loops-run --repo-root "$W" cli/index.mjs gate wait-for-units --emit-plan "$G/$GATE-$H.emit-plan.json" --unit <scope> --timeout 540\`
@@ -137,7 +135,7 @@ Return the typed observation, not the result, when: step 0 finds no dispatch too
 No verdict comment, no ready flip, no push, no merge, no fixer dispatch, no tracked-file edit. Write only under \`$W/tmp/\` and the ledger root. Telemetry: GATE-EXEC-EXECUTION-RECORD.
 ## Typed round result
 
-Return once, after step 14 or at a stop condition. Never hand back an interim result while a dispatched unit is pending (GATE-EXEC-HARNESS-JOIN).
+Return once, after step 14 or at a stop condition, never while a dispatched unit is pending (GATE-EXEC-HARNESS-JOIN).
 
 \`\`\`
 verdict: <persisted verdict from the log in step 14>

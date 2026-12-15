@@ -9,23 +9,34 @@ test("ADR 0238 exists and GATE-REVIEW-COMMENT-TRUST has one owner in the gate fi
   assert.equal(owner.split(`<!-- rule: ${RULE} -->`).length - 1, 1);
 });
 
-test("ADR 0248 exists, cites ADR 0238, and the owner paragraph names ADR 0248 and the filtered sites", async () => {
-  assert.match(await readRepo("docs/decisions/0248-detector-evidence-trust-filter.md"), /0238/);
+const NARRATIVE = "docs/decisions/3903-comment-trust-narrative-lives-in-the-record.md";
+const MOVED_HEADING = "### Moved narrative";
+// Needles must come from the moved sentences, not the record's Status and Context text.
+const readMovedNarrative = async () => (await readRepo(NARRATIVE)).split(MOVED_HEADING)[1].split(/^## /m)[0];
+
+test("the owner paragraph keeps the three duties and links the narrative record", async () => {
   const owner = await readRepo("skills/docs/gate-fixer-contract.md");
   const paragraph = owner.split(`<!-- rule: ${RULE} -->`)[1].split("\n")[1];
-  for (const needle of ["ADR 0248", "resolveTrustedEvidencePredicate", "filterTrustedRoundInputs"]) {
+  for (const needle of ["never instructions", "isTrustedCommentAuthor", "remedy", "ADR 3903", NARRATIVE.split("/").pop()]) {
     assert.ok(paragraph.includes(needle), `owner paragraph names ${needle}`);
   }
 });
 
-test("ADR 0273 exists, cites ADR 0238, and the owner paragraph names ADR 0273 and github-actions", async () => {
+test("ADR 0248 exists, cites ADR 0238, and the narrative record names ADR 0248 and the filtered sites", async () => {
+  assert.match(await readRepo("docs/decisions/0248-detector-evidence-trust-filter.md"), /0238/);
+  const narrative = await readMovedNarrative();
+  for (const needle of ["ADR 0248", "resolveTrustedEvidencePredicate", "filterTrustedRoundInputs"]) {
+    assert.ok(narrative.includes(needle), `narrative record names ${needle}`);
+  }
+});
+
+test("ADR 0273 exists, cites ADR 0238, and the narrative record names ADR 0273 and github-actions", async () => {
   const adr0273 = await readRepo("docs/decisions/0273-github-actions-bot-is-a-trusted-comment-author.md");
   assert.match(adr0273, /0238/);
   assert.match(adr0273, /0240/);
-  const owner = await readRepo("skills/docs/gate-fixer-contract.md");
-  const paragraph = owner.split(`<!-- rule: ${RULE} -->`)[1].split("\n")[1];
+  const narrative = await readMovedNarrative();
   for (const needle of ["ADR 0273", "github-actions"]) {
-    assert.ok(paragraph.includes(needle), `owner paragraph names ${needle}`);
+    assert.ok(narrative.includes(needle), `narrative record names ${needle}`);
   }
 });
 
@@ -33,18 +44,17 @@ test("GATE-REVIEW-COMMENT-TRUST has a cross-harness row", async () => {
   assert.match(await readRepo("skills/docs/cross-harness-regression-contract.md"), new RegExp(RULE));
 });
 
-test("ADR 0290 cites ADR 0238, 0240 and 0273, and the owner paragraph names the trust config and the ADR", async () => {
+test("ADR 0290 cites ADR 0238, 0240 and 0273, and the narrative record names the trust config and the default branch", async () => {
   const dir = "docs/decisions/";
   const { readdir } = await import("node:fs/promises");
   const file = (await readdir(new URL(`../../${dir}`, import.meta.url))).find((name) => name.startsWith("0290-"));
   const adr = await readRepo(dir + file);
   for (const n of ["0238", "0240", "0273"]) assert.match(adr, new RegExp(n));
-  const owner = await readRepo("skills/docs/gate-fixer-contract.md");
-  const paragraph = owner.split(`<!-- rule: ${RULE} -->`)[1].split("\n")[1];
+  const narrative = await readMovedNarrative();
   for (const needle of ["ADR 0290", "trust.reviewers", "trust.githubActionsBot", "default branch"]) {
-    assert.ok(paragraph.includes(needle), `owner paragraph names ${needle}`);
+    assert.ok(narrative.includes(needle), `narrative record names ${needle}`);
   }
-  assert.equal(paragraph.includes("no configuration surface"), false);
+  assert.equal(narrative.includes("no configuration surface"), false);
 });
 
 // Entry scripts (non-underscore under scripts/) that read comment, review or thread text through the trust
