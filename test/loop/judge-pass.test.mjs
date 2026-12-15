@@ -879,7 +879,8 @@ test("judgePassCli: GitHub tracker + one closing reference — one batched comme
 const prEdits = (runCalls) => runCalls.filter((args) => args[0] === "pr" && args[1] === "edit");
 
 test("judgePassCli: a deferral to a closing issue releases it, prints closingRelationship, and a rerun records the issue through the slice line (ADR 3892)", async () => {
-  const stub = stubDeferralDeps({ closing: [2425], body: "Closes #2425" });
+  // The Non-goals reopen line marks a non-last slice, the only kind the release applies to (ADR 4122).
+  const stub = stubDeferralDeps({ closing: [2425], body: "## Non-goals\n\n- Reopens #2425 for the next slice.\n\nCloses #2425" });
   const round = () => runDeferRound({
     findings: [finding({ summary: "defer this", severity: "medium" }), finding({ summary: "defer that too", severity: "low" })],
     dispositions: [{ index: 0, ...DEFER }, { index: 1, ...DEFER }],
