@@ -3019,6 +3019,43 @@ test("issue 3981: a plan that pins a role template still needs its template rece
   });
 });
 
+test("issue 3983: --completion-only delivers a pulled plan that pins no role template and pins the completion-only template", async () => {
+  await withFixture(async (fx) => {
+    const old = await pulledFull(fx, "ACT");
+    const bytes = await makePreS1(old, fx.root);
+    const unit = await reenter(fx, "ACT");
+    assert.equal(unit.workOrder.operation, "complete");
+    assert.deepEqual(unit.workOrder.roleTemplate.keys, ["mode:completion-only"]);
+    assert.equal(unit.workOrder.completesExecution.executionIdentity, old.executionIdentity);
+    assert.deepEqual(await readFile(path.join(path.dirname(unit.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), bytes);
+  });
+});
+
+test("issue 3983: --completion-only refuses a pin-less plan whose receipt carries a wrong digest", async () => {
+  await withFixture(async (fx) => {
+    const old = await pulledFull(fx, "ACT");
+    const bytes = await makePreS1(old, fx.root, { workOrderDigest: `sha256:${"0".repeat(64)}` });
+    await assert.rejects(reenter(fx, "ACT"), /original pull receipt failed: digest_mismatch/);
+    assert.deepEqual(await readFile(old.planPath), bytes);
+  });
+});
+
+test("issue 3983: --completion-only on a plan that pins a role template needs its template receipt and names the operator recovery", async () => {
+  await withFixture(async (fx) => {
+    const old = await pulledFull(fx, "ACT");
+    await rm(templateReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef));
+    const bytes = await readFile(old.planPath);
+    const live = fx.tip();
+    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", live, "--phase", "full", "--completion-only", "--act-list-file", fx.files.actList, "--gate", "draft_gate", "--harness", "claude", "--tmp-root", path.join(fx.root, "tmp")], { cwd: fx.wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }) });
+    const body = JSON.parse(stdout);
+    assert.equal(code, 1);
+    assert.equal(body.refusal, "original_receipt_invalid");
+    assert.match(body.error, /template_receipt_missing/);
+    assert.match(body.recovery, /^operator: /);
+    assert.deepEqual(await readFile(old.planPath), bytes);
+  });
+});
+
 test("issue 3981: a refused original receipt names the operator recovery, and following it unblocks the emission", async () => {
   await withFixture(async ({ root, wt, head, files, emit }) => {
     const old = await emit({ phase: "full" });
