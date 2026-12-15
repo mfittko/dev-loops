@@ -717,13 +717,16 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (doneIndexes.length > 0) {
         const pick = (list) => doneIndexes.map((index) => list[index]);
         const assigned = entry.workOrder?.assignedAngles;
-        // A one-angle remainder of a multi-angle unit drops its group (gate-fanin.mjs: a one-angle unit keeps it only as a full-cap tail).
-        deliveredPrior.set(entry.scope, { ...entry, angles: pick(entryAngles), ...(doneIndexes.length === 1 && entryAngles.length > 1 ? { group: null } : {}), ...(entry.workOrder?.outputRefs ? { workOrder: { ...entry.workOrder, outputRefs: pick(refs), ...(Array.isArray(assigned) && assigned.length === entryAngles.length ? { assignedAngles: pick(assigned) } : {}) } } : { outputRefs: pick(refs) }), resumed: true });
+        // The group of a one-angle unit is normalized once over the persisted plan (persistedUnits below).
+        const trimmedWorkOrder = entry.workOrder?.outputRefs
+          ? { workOrder: { ...entry.workOrder, outputRefs: pick(refs), ...(Array.isArray(assigned) && assigned.length === entryAngles.length ? { assignedAngles: pick(assigned) } : {}) } }
+          : { outputRefs: pick(refs) };
+        deliveredPrior.set(entry.scope, { ...entry, angles: pick(entryAngles), ...trimmedWorkOrder, resumed: true });
       }
       if (angles.length === 0) continue;
       pendingScopes.add(entry.scope);
       // The resumed unit above keeps entry.scope, so a re-added remainder gets its own name and scope.
-      units.push({ name: doneIndexes.length > 0 ? `${entry.name}-rest` : entry.name, angles, group: angles.length === 1 && entryAngles.length > 1 ? null : entry.group ?? null });
+      units.push({ name: doneIndexes.length > 0 ? `${entry.name}-rest` : entry.name, angles, group: entry.group ?? null });
       for (const angle of angles) heldAngles.add(angle);
     }
   } else {
@@ -1109,7 +1112,14 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const emittedByScope = new Map(emitted.map((unit) => [unit.scope, unit]));
   const mergedUnits = priorUnits.flatMap((unit) => (isResumed(unit) ? [{ ...unit, resumed: true }] : emittedByScope.has(unit.scope) ? [emittedByScope.get(unit.scope)] : deliveredPrior.has(unit.scope) ? [deliveredPrior.get(unit.scope)] : []));
   const placed = new Set(mergedUnits.map((unit) => unit.scope));
-  const persistedUnits = [...mergedUnits, ...emitted.filter((unit) => !placed.has(unit.scope))];
+  // A one-angle unit keeps its group only as the tail of a full-cap same-group unit (the validTail rule of gate-fanin.mjs and the ledger writer); a trimmed or re-added unit can lose that predecessor.
+  const persistedUnits = [...mergedUnits, ...emitted.filter((unit) => !placed.has(unit.scope))].map((unit, index, all) => {
+    const prev = all[index - 1];
+    const validTail = prev?.angles.length === unitBound && prev.group === unit.group;
+    return unit.angles.length === 1 && typeof unit.group === "string" && !validTail ? {...unit, group: null } : unit;
+  });
+  const groupByScope = new Map(persistedUnits.map((unit) => [unit.scope, unit.group]));
+  for (const unit of emitted) unit.group = groupByScope.get(unit.scope) ?? unit.group;
   const persistedPayload = persistedUnits.length > emitted.length ? { ...payload, units: persistedUnits, count: persistedUnits.length } : payload;
   try {
     await mkdir(path.dirname(planPath), { recursive: true });
