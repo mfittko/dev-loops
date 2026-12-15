@@ -120,7 +120,7 @@ test("the Claude mirror of the main-agent contract carries both rules", async ()
 
 test("the gate coordinator role template cites the forced hand-back exception", async () => {
   const f = "agents/templates/gate-coordinator.md";
-  assert.match(await readRepo(f), /except the forced hand-back that `GATE-EXEC-HARNESS-JOIN` allows/, f);
+  assert.match(await readRepo(f), /except the forced hand-back that `GATE-EXEC-WAVE-JOIN` allows/, f);
 });
 
 test("the canonical run-ending list names the interim hand-back as the one other hand-back", async () => {
