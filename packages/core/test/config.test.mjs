@@ -198,6 +198,12 @@ test("Codex maps merge fields and validate aliases against final layers", async 
 // ============================================================================
 
 describe("schema validation", () => {
+  test("ci.headsNeverCheckless defaults to false when unset and rejects a non-boolean", () => {
+    assert.equal(DevLoopConfigSchema.parse({ version: 1, ci: {} }).ci.headsNeverCheckless, false);
+    assert.equal(DevLoopConfigSchema.parse({ version: 1, ci: { headsNeverCheckless: true } }).ci.headsNeverCheckless, true);
+    assert.equal(DevLoopConfigSchema.safeParse({ version: 1, ci: { headsNeverCheckless: "yes" } }).success, false);
+  });
+
   test("S1: full valid config parses successfully", () => {
     const input = {
       version: 1,

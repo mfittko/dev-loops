@@ -47,6 +47,9 @@ import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check
 import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
+import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch-head-declared-keys.mjs";
+import { ghAsync } from "@dev-loops/core/github/gh-call-log";
+import { promisify } from "node:util";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
 import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
@@ -54,6 +57,16 @@ import { closingRefs } from "../loop/_slice-linkage.mjs";
 import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
+
+const HEAD_KEYS_FETCH_TIMEOUT_MS = 60_000;
+const execFileAsync = promisify(execFile);
+
+// A timeout kills the child and throws; the fetcher turns that into [] (fail closed).
+export const boundedHeadKeysExec = async (file, args, timeout = HEAD_KEYS_FETCH_TIMEOUT_MS) => {
+  const options = { encoding: "buffer", maxBuffer: 1024 * 1024, timeout };
+  return (await (file === "gh" ? ghAsync(args, options) : execFileAsync(file, args, options))).stdout;
+};
+const defaultFetchHeadDeclaredKeys = (opts) => unboundedFetchHeadDeclaredKeys({ ...opts, exec: boundedHeadKeysExec });
 
 // A boolean flag token: bare (`--flag`) is true; an explicit inline value
 // (`--flag=false`/`=0`/`=no`) is honored so an explicit disable is never read as
@@ -285,14 +298,18 @@ export function parseMergePrCliArgs(argv) {
 // current-head pre_approval_gate verdicts, unresolved threads, the runner lock,
 // and fan-out provenance — reused wholesale (non-goal: do not re-derive the set).
 const DETECT_EVIDENCE_PATH = fileURLToPath(new URL("./detect-checkpoint-evidence.mjs", import.meta.url));
-export function buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId }) {
-  return [DETECT_EVIDENCE_PATH, "--repo", repo, "--pr", String(pr), ...(baseRefName ? ["--base-ref-name", baseRefName] : []), ...(readOnly ? ["--read-only"] : []), ...(patchId ? ["--patch-id", patchId] : [])];
+export function buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha }) {
+  // ADR 0234: head-declared keys are untrusted data; the detector binds them to the head SHA and only widens what the trusted schema tolerates.
+  const keys = Array.isArray(headDeclaredKeys) && headDeclaredKeys.length > 0 && headDeclaredKeysSha
+    ? [`--head-declared-keys=${JSON.stringify({ declaredKeys: headDeclaredKeys })}`, `--head-declared-keys-sha=${headDeclaredKeysSha}`]
+    : [];
+  return [DETECT_EVIDENCE_PATH, "--repo", repo, "--pr", String(pr), ...(baseRefName ? ["--base-ref-name", baseRefName] : []), ...(readOnly ? ["--read-only"] : []), ...(patchId ? ["--patch-id", patchId] : []), ...keys];
 }
-function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patchId }) {
+function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha }) {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId }),
+      buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha }),
       { env, cwd, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         let parsed = null;
@@ -812,6 +829,7 @@ export async function mergePr(options, runtime = {}) {
     ghJson = defaultGhJson,
     runChild = defaultRunChild,
     detectEvidence = defaultDetectEvidence,
+    fetchHeadDeclaredKeys = defaultFetchHeadDeclaredKeys,
     loadConfig = loadDevLoopConfig,
     readDevloopsSource = readHeadDevloopsSource,
     detectInternalOnlyPr = detectInternalOnly,
@@ -975,7 +993,13 @@ export async function mergePr(options, runtime = {}) {
     } catch { currentPatchId = null; }
   }
 
-  const evidence = await detectEvidence({ repo: options.repo, pr: options.pr, env, cwd, baseRefName, readOnly: options.check === true, patchId: currentPatchId });
+  // The artifact is untrusted data bound to this head; a missing, expired or mismatched one yields [] and keeps the fail-closed result.
+  const headDeclaredKeys = await fetchHeadDeclaredKeys({ repo: options.repo, pr: options.pr, headSha: currentHeadSha });
+  const evidence = await detectEvidence({ repo: options.repo, pr: options.pr, env, cwd, baseRefName, readOnly: options.check === true, patchId: currentPatchId, headDeclaredKeys, headDeclaredKeysSha: currentHeadSha });
+  if (!headDeclaredKeys?.length && Array.isArray(evidence.failures)) {
+    const recovery = "recovery: when the head schema declares the key, rerun the head's pull_request Gate evidence run (gh run rerun <run-id>) or push a new commit, then call merge-pr again; otherwise remove the key from .devloops";
+    evidence.failures = evidence.failures.map((f) => (String(f).includes("config_load_failed") ? `${f}; ${recovery}` : f));
+  }
 
   // A standing authorization is NOT established by config alone
   // (autonomy.humanMergeOnly:false authorizes nothing). The orchestrator asserts

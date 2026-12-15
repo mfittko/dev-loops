@@ -78,6 +78,8 @@ Spike no-merge marker (ADR 0293): a body that removes the
 body that adds it to a PR without it. Only \`pr create --spike-file\` binds it.
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "pr": 17, "edited": ["title", "body", ...] }
+  After a \`Something went wrong\` gh error, a body-only edit is read back once; a landed body returns the same result plus "readBack": true.
+  A lost body, or any other edited field, fails with a \`recovery\` field (read the PR with view-pr.mjs; rerun only when the change is missing).
 Error output (stderr, JSON):
   ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
@@ -86,6 +88,7 @@ Exit codes:
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
+const WENT_WRONG = "Something went wrong";
 
 export function parseEditPrCliArgs(argv) {
   const { tokens } = parseArgs({
@@ -465,7 +468,20 @@ export async function editPr(
   const result = await run(ghCommand, args, env);
   if (result.code !== 0) {
     const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh pr edit failed: ${detail}`);
+    if (!detail.includes(WENT_WRONG)) throw new Error(`gh pr edit failed: ${detail}`);
+    // GitHub can land the write and still return this error: read a body-only edit back once before reporting a failure.
+    if (edited.length === 1 && edited[0] === "body") {
+      const view = await run(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body"], env).catch(() => null);
+      let live;
+      try { live = view?.code === 0 ? JSON.parse(view.stdout).body : undefined; } catch { live = undefined; }
+      const normalize = (text) => text.replace(/\r\n/gu, "\n").trimEnd();
+      if (typeof live === "string" && normalize(live) === normalize(guardBody)) {
+        return { ok: true, repo: options.repo, pr: options.pr, edited, readBack: true };
+      }
+    }
+    throw Object.assign(new Error(`gh pr edit failed: ${detail}`), {
+      recovery: `Read PR #${options.pr} with view-pr.mjs and rerun edit-pr only when the change is missing.`,
+    });
   }
   return { ok: true, repo: options.repo, pr: options.pr, edited };
 }
@@ -489,7 +505,7 @@ export async function runCli(
   try {
     result = await editPr(options, { env, ghCommand, run });
   } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) })}\n`);
     return 1;
   }
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });

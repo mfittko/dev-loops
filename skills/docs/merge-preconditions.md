@@ -262,7 +262,10 @@ When the head commit is not resolvable locally, resolution falls back to the inv
 checkout's own config, never to a looser or skipped check. When the head `.devloops` fails
 to parse/validate, `detect-checkpoint-evidence` fails closed with `config_load_failed`
 (`CONFIG-LOAD-FAIL-CLOSED`) and `merge-pr` refuses through its `gate_evidence` precondition
-with a refusal message that names `config_load_failed`. Neither uses a fallback. A non-conformant
+with a refusal message that names `config_load_failed`. Neither uses a fallback. `merge-pr` fetches the
+`head-declared-keys-<sha>` artifact for the current head through `fetch-head-declared-keys.mjs` and passes the
+keys with the head SHA to the detector (ADR 0234), so a head key that the head schema declares passes; an empty
+set keeps the `config_load_failed` refusal, which then names its recovery. A non-conformant
 fan-out fails closed under either config.
 
 ### Evidence writes and `gh pr merge` MUST be separate tool calls (#1172)

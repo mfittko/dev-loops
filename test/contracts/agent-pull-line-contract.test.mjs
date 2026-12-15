@@ -30,5 +30,5 @@ for (const [agent, asset, template] of ROLES) {
 }
 
 test("the dev-loop agent names the hand-back validator with its --execution flag (A8)", () => {
-  assert.match(read("agents/dev-loop.agent.md"), /validate-coordinator-handback\.mjs --packet <path> --execution <executionIdentity>/);
+  assert.match(read("agents/dev-loop.agent.md"), /dev-loops-run --repo-root <checkout> scripts\/loop\/validate-coordinator-handback\.mjs --packet <path> --execution <executionIdentity>/);
 });

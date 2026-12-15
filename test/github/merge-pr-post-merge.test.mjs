@@ -90,6 +90,7 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
       ? { stdout: "", stderr: mergeCode ? "merge blocked" : "", code: mergeCode }
       : { stdout: "", stderr: "", code: 0 }),
     detectEvidence: async () => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], currentHeadSha: head }),
+    fetchHeadDeclaredKeys: async () => [],
     fetchPrHead: () => {},
     isAncestor: () => true,
     detectOriginSlug: () => "mfittko/dev-loops",
