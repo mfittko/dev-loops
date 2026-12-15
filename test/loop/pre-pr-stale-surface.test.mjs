@@ -64,11 +64,17 @@ test("record accepts a branch whose hits stay unaddressed (advisory only, ADR 40
   assert.equal((await run(dir, ["--scan", "--base", "main"])).out.staleSurfaceHits.length > 0, true);
   const written = await run(dir, record);
   assert.equal(written.code, 0);
+  assert.equal(written.out.staleSurfaceHits.length > 0, true);
+  assert.equal(written.out.staleSurfaceTruncated, false);
   assert.equal((await validatePrePrReview({ cwd: dir })).ok, true);
 }));
 
 test("record mode no longer takes --skips-file", withRepo(async (dir) => {
-  assert.equal((await run(dir, [...record, "--skips-file", "skips.json"])).code, 1);
+  const skips = path.join(dir, "skips.json");
+  writeFileSync(skips, "[]");
+  const refused = await run(dir, [...record, "--skips-file", skips]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.err.error, /skips-file/);
   assert.equal((await validatePrePrReview({ cwd: dir })).ok, false);
 }));
 

@@ -4,13 +4,13 @@
 
 Accepted, 2026-12-15 ([issue 3906](https://github.com/mfittko/dev-loops/issues/3906), slice r44).
 
-Amends [ADR 0159](./0159-pre-pr-review-runs-stale-surface-sweep.md): the record writer no longer refuses on unaddressed hits.
+Amends [ADR 0159](./0159-pre-pr-review-runs-stale-surface-sweep.md): the record writer no longer refuses on unaddressed hits. Amends [ADR 0141](./0141-delta-review-changed-line-lens-and-stale-surface-check.md): the stale-surface check it introduced no longer blocks any record.
 
 ## Context
 
 The pre-PR record writer refused with `pre_pr_stale_surface_unaddressed` while a stale-surface hit was neither fixed nor skipped with a reason in `--skips-file`. The reviewer already receives the hits through `loop pre-pr-review --scan`. The skip file added a second disposition step for a signal that is often a false positive (a removed sentence quoted in a changelog or an ADR).
 
-Observed in the v1.1.0 combined retro of issue 3753. Estimate, not measured: most skip reasons restated that the hit was historical text.
+Observed in the v1.1.0 combined retro of issue 3753. Observed: 21 skips on PR 3887 (retro record L232). Estimate, not measured: most skip reasons restated that the hit was historical text.
 
 ## Decision
 

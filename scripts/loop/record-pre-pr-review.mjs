@@ -19,7 +19,7 @@ pre-PR review and its fixes are committed. It reads the head from git (no head a
 writes <main-tmp-root>/pre-pr-review/<head>.json. \`pr create\` refuses with
 pre_pr_review_missing when no valid record covers the branch head.
 Before writing, it rescans base...HEAD (PRE-PR-STALE-SURFACE-SWEEP). A stale-surface hit is
-advisory and never blocks the record; a git error or an empty range still refuses.
+advisory and never blocks the record; a git error or an empty range refuses.
 Required:
   --verdict <v>        Reviewer verdict: ${PRE_PR_REVIEW_VERDICTS.join(" | ")}
   --disposition <d>    Act-list disposition: ${PRE_PR_REVIEW_DISPOSITIONS.join(" | ")}
@@ -83,7 +83,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const scan = await scanPrePrStaleSurface({ cwd, base, head, bodyFile: values["body-file"], issue, ...(readIssueBody ? { readIssueBody } : {}) });
     if (values.scan) return emitResult(scan, output);
     const { record, file } = writePrePrReviewRecord({ cwd, verdict: values.verdict, disposition: values.disposition, rationale, expectedHead: head });
-    return emitResult({ ok: true, head: record.head, verdict: record.verdict, disposition: record.disposition, file }, output);
+    return emitResult({ ok: true, head: record.head, verdict: record.verdict, disposition: record.disposition, file, staleSurfaceHits: scan.staleSurfaceHits, staleSurfaceTruncated: scan.staleSurfaceTruncated }, output);
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n`);
     return 1;
