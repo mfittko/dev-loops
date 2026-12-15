@@ -8256,7 +8256,7 @@ describe("version-only manifest exemption (GATE-EXEC-PROPORTIONALITY)", () => {
     }
   });
 
-  test("a changed head version that is absent, non-string or not plain semver is rejected", () => {
+  test("a changed head version must be plain semver, an unchanged object version is rejected, and a prerelease semver is accepted",() => {
     const { version: _omitted, ...noVersion } = JSON.parse(base);
     assert.equal(isVersionOnlyManifestChange(base, JSON.stringify(noVersion)), false, "deleted");
     for (const version of [2, { v: "1.1.0" }, "next", "^1.1.0", null]) {
