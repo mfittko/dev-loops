@@ -302,7 +302,7 @@ this rule by ID.
 
 All agents must keep hook paths out of shell commands, including searches and staging. Subagents must also keep the PR merge helper out of shell commands, including preflight and shell reads. Inspect these files only through permitted native read tools. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial.
 
-Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. The operator runs a scoped script that compares the complete changed-file set, including staged, unstaged and untracked paths, with the intended paths. The script stops on any mismatch before staging or committing and commits only the verified scope.
+Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. Under Claude Code the operator commits through the ask dialog (`HOOK-COMMIT-ASK-APPROVAL`): the orchestrator runs `loop hook-commit-proposal --lane <kind>-<n>` and asks the printed question, and the hook commits the approved diff. Under Pi, Codex or a missing dialog, the operator reviews the `--lane` output and runs `loop hook-commit-proposal --lane <kind>-<n> --commit <digest>` in a terminal. No agent runs `--commit`.
 
 Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
 
