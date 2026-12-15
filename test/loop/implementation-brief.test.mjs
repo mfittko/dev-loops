@@ -778,10 +778,14 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
   }
   // The rule-ownership validator lists agent docs as contract files to parse for
   // rule markers; it is the brief's own import and no gate input.
+  const BRIEF_NAMERS = new Set([path.join("scripts", "docs", "lint-command-usage.mjs")]);
   const AGENT_DOC_LISTERS = new Set([path.join("scripts", "docs", "validate-rule-ownership.mjs")]);
   for (const file of surfaces) {
     const content = await readFile(file, "utf8");
-    assert.ok(!content.includes("implementation-brief"), `${path.relative(repoRoot, file)} must not consume the brief`);
+    // The help-safety lint only names the brief module as a non-CLI library to skip.
+    if (!BRIEF_NAMERS.has(path.relative(repoRoot, file))) {
+      assert.ok(!content.includes("implementation-brief"), `${path.relative(repoRoot, file)} must not consume the brief`);
+    }
     // The brief's instruction lives in the developer agent doc, so a surface that
     // reads that doc also consumes the brief indirectly.
     if (AGENT_DOC_LISTERS.has(path.relative(repoRoot, file))) continue;
@@ -792,8 +796,8 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
 test("the developer's agent source and generated mirror both require the two pulls", async () => {
   for (const file of ["agents/developer.agent.md", ".claude/agents/developer.md"]) {
     const doc = await readFile(path.join(repoRoot, file), "utf8");
-    assert.match(doc, /context pull from your dispatch pointer/u);
-    assert.match(doc, /bound role-template pull/u);
+    assert.match(doc, /dev-loops-run scripts\/github\/pull-work-order\.mjs <executionIdentity>/u);
+    assert.match(doc, /pull-work-order\.mjs --role developer <executionIdentity>/u);
     assert.doesNotMatch(doc, /implementation-brief/u);
   }
   const template = await readFile(path.join(repoRoot, "agents/templates/developer.md"), "utf8");

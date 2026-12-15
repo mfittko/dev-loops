@@ -21,6 +21,7 @@ import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGa
 import "../loop/emit-judge-work-order.mjs"; // registers the judge role adapter
 import "../loop/emit-coordinator-work-order.mjs"; // registers the coordinator role adapter
 import "../loop/emit-worker-work-order.mjs"; // registers implementation and refinement worker adapters
+import "../loop/emit-gate-coordinator-work-order.mjs"; // registers the gate-coordinator role adapter
 
 const USAGE = `Usage: pull-work-order.mjs <executionIdentity> [--tmp-root <path>]
        pull-work-order.mjs --role <role> <executionIdentity> [--tmp-root <path>]

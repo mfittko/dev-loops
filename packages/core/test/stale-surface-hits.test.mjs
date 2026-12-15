@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import {
-  STALE_SURFACE_TRUNCATED_SITE,
   collectStaleSurface,
-  staleSurfaceTruncatedHit,
-  unaddressedStaleSurfaceHits,
 } from "../src/loop/stale-surface-hits.mjs";
 
 const RULE_DIFF = [
@@ -91,50 +88,6 @@ test("collectStaleSurface flags truncation and lists test and doc hits before so
   assert.equal(out.hits.length, 20);
   assert.equal(out.hits[0].file, "test/pin.test.mjs");
   assert.equal(collectStaleSurface({ diffText: hunk("skills/docs/a.md", ["-The removed sentence is long enough to count here."]), grep: () => many.slice(0, 2) }).truncated, false);
-});
-
-test("a skipped site addresses a stale-surface hit only with a non-empty reason", () => {
-  const hit = { kind: "sentence", needle: "n", file: "a/b.mjs", line: 1, site: "a/b.mjs:1" };
-  const coverage = (reason) => [{ fingerprint: "f", returnedSites: [], sites: [{ site: "a/b.mjs:1", status: "skipped", ...(reason === undefined ? {} : { reason }) }] }];
-  assert.equal(unaddressedStaleSurfaceHits([hit], { siteCoverage: coverage("kept") }).length, 0);
-  assert.equal(unaddressedStaleSurfaceHits([hit], { siteCoverage: coverage("  ") }).length, 1);
-  assert.equal(unaddressedStaleSurfaceHits([hit], { siteCoverage: coverage() }).length, 1);
-});
-
-test("a new finding names the hit file and addresses it", () => {
-  const hit = { kind: "sentence", needle: "n", file: "test/contracts/style.test.mjs", line: 23, site: "test/contracts/style.test.mjs:23" };
-  assert.equal(unaddressedStaleSurfaceHits([hit], {}).length, 1);
-  assert.equal(unaddressedStaleSurfaceHits([hit], { newFindings: [{ summary: "pin stale", evidence: ["test/contracts/style.test.mjs:23 still pins it"] }] }).length, 0);
-});
-
-test("a hit file is addressed only as a whole path token, never as a path suffix or substring", () => {
-  const hit = (file) => ({ kind: "sentence", needle: "n", file, line: 1, site: `${file}:1` });
-  const byFinding = (summary) => unaddressedStaleSurfaceHits([hit("skills/dev-loop/SKILL.md")], { newFindings: [{ summary, evidence: [] }] }).length;
-  assert.equal(byFinding("stale line at skills/dev-loop/SKILL.md:12"), 0);
-  assert.equal(byFinding("see `skills/dev-loop/SKILL.md` for the pin"), 0);
-  assert.equal(byFinding("stale line at .claude/skills/dev-loop/SKILL.md:12"), 1);
-  const readme = (summary) => unaddressedStaleSurfaceHits([hit("README.md")], { newFindings: [{ summary, evidence: [] }] }).length;
-  assert.equal(readme("`README.md` still pins the sentence"), 0);
-  assert.equal(readme("stale line in README.md"), 0);
-  assert.equal(readme("stale line in docs/README.md"), 1);
-  assert.equal(readme("naming skills/dev-loop/README.md here"), 1);
-  const skipped = (site) => unaddressedStaleSurfaceHits([hit("README.md")], { siteCoverage: [{ fingerprint: "f", returnedSites: [], sites: [{ site, status: "skipped", reason: "kept" }] }] }).length;
-  assert.equal(skipped("README.md"), 0);
-  assert.equal(skipped("README.md:1"), 0);
-  assert.equal(skipped("docs/README.md:1"), 1);
-});
-
-test("a skipped site with a line suffix addresses only a hit on that line", () => {
-  const hit = { kind: "sentence", needle: "n", file: "skills/docs/x.md", line: 200, site: "skills/docs/x.md:200" };
-  const open = (site, reason = "kept") => unaddressedStaleSurfaceHits([hit], { siteCoverage: [{ fingerprint: "f", returnedSites: [], sites: [{ site, status: "skipped", reason }] }] }).length;
-  assert.equal(open("skills/docs/x.md"), 0);
-  assert.equal(open("skills/docs/x.md:200"), 0);
-  assert.equal(open("skills/docs/x.md:190-210"), 0);
-  assert.equal(open("skills/docs/x.md:10"), 1);
-  assert.equal(open("skills/docs/x.md:10-20"), 1);
-  assert.equal(open("skills/docs/x.md:200", ""), 1);
-  const truncated = staleSurfaceTruncatedHit();
-  assert.equal(unaddressedStaleSurfaceHits([truncated], { siteCoverage: [{ fingerprint: "f", returnedSites: [], sites: [{ site: STALE_SURFACE_TRUNCATED_SITE, status: "skipped", reason: "kept" }] }] }).length, 0);
 });
 
 test("a re-wrapped Markdown paragraph is no removal, and dropped too-common identifiers are named", () => {

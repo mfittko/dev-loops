@@ -2,6 +2,9 @@
   "env": {
     "DEVLOOPS_COORDINATOR_READONLY": "1"
   },
+  "enabledPlugins": {
+    "dev-loops@dev-loops": false
+  },
   "sandbox": {
     "filesystem": {
       "denyRead": ["~/.config/dev-loops/merge-approvals"]
@@ -80,13 +83,15 @@
             "command": "node ${CLAUDE_PROJECT_DIR}/.claude/hooks/post-tool-use-ask-approval.mjs"
           }
         ]
-      },
+      }
+    ],
+    "SubagentStop": [
       {
-        "matcher": "Bash",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
-            "command": "node ${CLAUDE_PROJECT_DIR}/.claude/hooks/post-tool-use-merge.mjs"
+            "command": "node ${CLAUDE_PROJECT_DIR}/.claude/hooks/subagent-stop-uncommitted-guard.mjs"
           }
         ]
       }

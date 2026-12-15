@@ -40,7 +40,7 @@ import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.
 import { isCommitContainedByHead } from "../github/_commit-containment.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
-import { findHeadCiRun, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun } from "../github/rerun-failed-ci.mjs";
+import { SMOKE_JOB_NAMES, failedCauseJobs, findHeadCiRun, isGreen, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun, rerunCommand } from "../github/rerun-failed-ci.mjs";
 import { readPrViewOnce } from "../github/_pr-view-memo.mjs";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mjs";
 
@@ -53,7 +53,7 @@ read live from the PR and pinned as review-body.json; it refuses a bot other tha
 and takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus
 "failure", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:
 its handoff is { headSha } (with the declined array when an act-list order declines an item) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
-When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub: it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
+When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
 --completion-only (--phase full, one --act-list-file or --threads-file source; no --operator-focus-file, the plan pins it) re-enters the incomplete full plan on disk for delivery only: it applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
 The fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item), and the next gate round judges the fix at the pushed head. The mutation authority is
 the PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always ["."]). A PR head other than --head-sha refuses.
@@ -100,7 +100,6 @@ export function buildFixerDir({ repo, pr, tmpRoot }) {
 }
 
 // emitFixerWorkOrder renders the message for the target harness before it rethrows.
-const rerunRecovery = (repo, pr, headSha) => `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}`;
 async function readSource(kind, filePath, capture, recovery) {
   const bytes = await capture.read(filePath);
   if (bytes === null) throw new Refusal(`required fixer source ${kind} is missing or unreadable: ${filePath}`, undefined, recovery);
@@ -237,10 +236,12 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
     const unpulled = await verifyPulledResult({ resultPath: prior.outputRefs?.[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity });
     if (unpulled.reason === "receipt_missing") refuse(`the completion order ${original.workOrderRef} was emitted and never pulled; pull ${original.workOrderRef} and run its steps instead`);
   }
-  try { await authenticateOriginalPlan({ plan: original, canonical: planPath, emissionTmpRoot: path.resolve(tmpRoot), receiptTmpRoot, requireReceipt: true, read }); }
-  catch (error) { refuse(`the plan or its pull receipt does not authenticate (${error.message})`); }
+  // A plan emitted before template pinning has no template receipt; a plan that pins one needs it.
+  const requireTemplate = prior.roleTemplate !== undefined;
+  try { await authenticateOriginalPlan({ plan: original, canonical: planPath, emissionTmpRoot: path.resolve(tmpRoot), receiptTmpRoot, requireReceipt: true, requireTemplate, read }); }
+  catch (error) { throw new Refusal(`--completion-only refused: the plan or its pull receipt does not authenticate (${error.message})`, error.refusal, error.recovery); }
   if (prior.outputRefs?.length !== 1 || prior.outputRefs[0] !== path.join(dir, original.executionIdentity, "fixer-disposition.json")) refuse("the plan's output is not execution-derived");
-  const pulled = await verifyPulledResult({ resultPath: prior.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity });
+  const pulled = await verifyPulledResult({ resultPath: prior.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity, requireTemplate });
   if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; run the verifier steps of that order instead`);
   if (!["result_missing", "result_predates_pull"].includes(pulled.reason)) refuse(`the plan's pull receipt is not valid (${pulled.reason})`);
   const pinned = prior.requiredReads.filter((entry) => entry.kind === sourceKind);
@@ -364,11 +365,16 @@ async function emitPlan({
       const runtime = { env, ghCommand, runChild };
       const headRun = await findHeadCiRun({ repo, headSha }, runtime).catch(() => null);
       // A re-run already started (or the run is otherwise unsettled): emit nothing until CI settles, as the re-run script's run_in_progress refusal does.
-      if (headRun && headRun.status !== "completed") throw new Refusal(`CI run ${headRun.databaseId} attempt ${headRun.attempt} is ${headRun.status}, not completed; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, which waits for the run to complete (wait-pr-checks.mjs returns at once on a red head), then emit again`, undefined, rerunRecovery(repo, pr, headSha));
+      if (headRun && headRun.status !== "completed") throw new Refusal(`CI run ${headRun.databaseId} attempt ${headRun.attempt} is ${headRun.status}, not completed; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, which waits for the runs to complete (wait-pr-checks.mjs returns at once on a red head), then emit again`, undefined, rerunCommand({ repo, pr, headSha }));
       // A completed green run makes the red ci file stale: a fixer order would fix a head that has nothing to fix.
-      if (headRun?.conclusion === "success") throw new Refusal(`CI run ${headRun.databaseId} completed green, so ci file ${ciFile} is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
-      const run = headRun && isRerunnableAttempt(headRun.attempt) && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId }, runtime).catch(() => false) ? headRun : null;
-      if (run) throw new Refusal(`every failed job of CI run ${run.databaseId} attempt ${run.attempt} is a timed-out smoke job: a hang, not a code defect, so emit no fixer; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, then wait for CI again`, undefined, rerunRecovery(repo, pr, headSha));
+      if (headRun && isGreen(headRun)) throw new Refusal(`CI run ${headRun.databaseId} completed green, so ci file ${ciFile} is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
+      // One jobs read serves the stale check and the timeout test; a failed read keeps the fixer route.
+      const causes = headRun ? await failedCauseJobs({ repo, runId: headRun.databaseId }, runtime).catch(() => null) : null;
+      // The candidate may be another workflow's red run while the CI run is green: when none of its failed jobs is a ci-file check or a smoke job, the ci file is stale.
+      const ciNames = new Set([...ci.failedChecks.map((check) => check?.name), ...SMOKE_JOB_NAMES]);
+      if (causes?.length > 0 && !causes.some((job) => ciNames.has(job.name))) throw new Refusal(`CI run ${headRun.databaseId} has no failed job named in ci file ${ciFile}, so the file is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
+      const run = causes && isRerunnableAttempt(headRun.attempt) && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId, causes }, runtime).catch(() => false) ? headRun : null;
+      if (run) throw new Refusal(`every failed job of CI run ${run.databaseId} attempt ${run.attempt} is a timed-out smoke job: a hang, not a code defect, so emit no fixer; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha} --run-id ${run.databaseId}, then wait for CI again`, undefined, rerunCommand({ repo, pr, headSha }, run.databaseId));
     }
     },
     readCiActList: () => readSource("act-list", abs(ciActFile), capture, CI_ACT_RETRY),

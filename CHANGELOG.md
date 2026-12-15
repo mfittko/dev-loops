@@ -2,6 +2,89 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.2.0-pre.2
+
+### Added
+
+- `skills/docs/command-catalog.md` lists every CLI script with its routed name and `Usage:` line, and `test:docs` checks it (#2569)
+- Codex reports copyable signed approval handoffs and can watch for evidence or an externally completed PR transition before rechecking the gates (#3996)
+- `loop ui-review-submit` submits a pending UI review as a Comment with an adjudicated summary, after a preview hash check (#4000)
+- `loop hook-commit-proposal` prints a hook diff proposal, and a Yes to its ask question commits the approved diff (#4002)
+- `emit-worker-work-order.mjs --instruction-file` sends a developer or quality worker one bounded correction or declared validation command (#4045)
+- `emit-coordinator-work-order.mjs --operator-focus-file` carries the operator focus into a coordinator order (#4045)
+
+### Changed
+
+- The gate coordinator pulls its round brief: a context from `emit-gate-coordinator-work-order.mjs` and the role template `agents/templates/gate-coordinator.md` (#2482)
+- A prose `gate-coordinator` dispatch is denied, and `gate runbook` is removed (#2482)
+- Refiner dispatches now pull a pinned spec, comments where available, lint findings and review criteria before synthesis (#2482)
+- Developer, docs, quality and fixer briefs include the review angles and criteria selected by the gates (#2482)
+- Developer, docs and quality workers pull their spec and role template through the shared work-order command (#2482)
+- `write-gate-context.mjs` refuses an explicit `--tmp-root` that resolves outside the review worktree, before any read or write, and names the expected `<worktree>/tmp` root and a recovery (#3275)
+- `loop startup` adds a started lane's item to the board and moves it to In Progress; a board failure writes one stderr line and never blocks the lane (#3380)
+- `merge-pr` moves the merged item's card to Done and reports it under `postMerge.board`; `ready-for-review` makes no board call (#3380)
+- A blocked item moves to On hold, or to Backlog on a board without that column (#3380)
+- A card with no Status gets one: `queue add` sets it on a present card, and `queue reconcile` and the startup reconcile park an open card with none in the non-success column (#3380)
+- A grill results comment moves a grill-clean `prio:0` or `prio:1` issue to Next Up, and a `prio:0` issue to the top; a board failure never fails the comment (#3380)
+- `loop-queue-status` prints a `Refill due` line when Next Up holds 2 or fewer items (#3380)
+- The ADR tripwire no longer triggers on a `skills/docs/*-contract.md` edit: a contract-doc edit needs no waiver and no decision record (#3782)
+- Breaking: `standingAuthorizations.adrTripwireWaiver` is removed from the `.devloops` schema. A `.devloops` that still sets it fails config load naming the key. Recovery: delete the key (#3782)
+- A leftover `adr-tripwire:allow standing-authorization` PR body line never waives. The recovery is a decision record, or the operator deletes the line in the GitHub UI (#3782)
+- The `pr waive-adr-tripwire` command and its merge-time re-issue are deleted. Refusal texts for an `adr-tripwire:allow` line name a decision record and the operator's GitHub UI edit (#3782)
+- Gate coordination, spec-lint and the pre-PR scan no longer check that the AC / DoD matrix names each changed contract doc, and a stale spec digest no longer reroutes a draft PR (#3782)
+- The dev-loops repository uses the combined release retrospective and disables its per-merge retrospective checkpoint (#3785)
+- `edit-pr` refuses new Acceptance criteria and Definition of done ticks. The pre-approval verdict poster and manual tick command apply verified ticks (#3785)
+- Gate rounds N+1 and N+2 are scoped and go to the fixer; a round past N+2 is refused; a focus file that decides each open act allows one more scoped round (#3793)
+- Past the cap round only a `high` from `threat-model` or a security angle stops for the operator; every other high goes to the fixer (#3793)
+- An operator accepts growth once per PR by raising the forecast line of the linked issue; the growth brake stops again only above twice that value (#3793)
+- The cap fix budget, `cap_fix_over_budget` and the once-per-set clear are deleted; `gates.capFixMaxLines` still loads and has no effect (#3793)
+- Gate caps use recorded causes for closed rounds and check Git only for the current head. New base merges spend no round even when they conflict (#3793)
+- The Claude PostToolUse merge hook is removed; `merge-pr.mjs` already runs the post-merge steps after every sanctioned merge (#3794)
+- A Pi-only compliant form now lives in the Pi extension, so adding one needs no operator commit of a mirrored hook file (#3895)
+- The `review` agent declares the neutral `search` tool again, so reviewers search natively on Claude Code and Pi, reversing the #1659 removal of `search` from the review agent (#3897)
+- The reviewer and judge role templates cite six comment-trust, briefing, head-stamp, layout and round-cap rule IDs without inlining their bodies (#3903)
+- The comment-trust rule keeps its three actor duties and its narrative moves into a decision record (#3903)
+- The judge template drops duplicate lines and the judge work order prints cited rules as id and doc only (#3903)
+- Shortened developer, docs, quality and fixer instructions and clarified which CI fix and hand-back steps apply to each fixer mode (#3904)
+- A low-severity finding that the gate judge keeps as `act` now reaches the fixer in every round, including at the pre-approval gate (#3906)
+- Breaking: `loop pre-pr-review` records unaddressed stale-surface hits and drops `--skips-file`; core stale-surface-hits lost three exports (#4077)
+- A size-budget `escalate` no longer stops the dev-loop coordinator after the ready flip; a `block` still stops it and `merge-pr` still needs the head-pinned size approval (#3906)
+- `loop spec-lint` lists a decision record that names only a forecast file path in a separate `advisories` list with no disposition duty (#3906)
+- A coordinator runs the base refresh itself at `resolve_merge_conflicts` and hands back only when the resolver fails closed (#4033)
+- The judge receives the grill results comment of the linked issue as a pinned input of its round (#4051)
+- Gate checklist lines I2, C4 and A4 now cover shell-parser semantics, one test per named recovery trigger, and adversarial replay with argv rebuild of generated commands (#4052)
+- A role template can cite a rule ID with a rule-ref comment, and the pulled template then names the ID without the rule text (#4053)
+
+### Fixed
+
+- Every script under `scripts/github` and `scripts/loop` answers `--help` with a `Usage:` line, and `test:docs` lints it (#2569)
+- A resumed coordinator order no longer carries a file allowlist, so a source or test fix is never blocked by coordinator file authority (#2952)
+- A pre-approval verdict blocked only by unticked PR-body rows now names a gate rerun as its next step, and reviewers report unmet rows as findings (#3057)
+- `queue reconcile` returns an empty result without contacting GitHub when no board is configured and no project is supplied (#3380)
+- A main-session `fixer` dispatch without an emitted pointer is denied at dispatch time and names the coordinator recovery (#3645)
+- The GitHub body-write guard allows quoted examples, data heredocs and unrelated API endpoints while still blocking executable PR and issue body writes (#3782)
+- The ADR tripwire ignores angle prompts, developer checklists and comments in extension defaults. It now checks review thresholds in Pi defaults (#3782)
+- Spec lint skips config files when matching forecast paths to decision records and still checks cited rule IDs (#3782)
+- Route fileless code findings to the fixer and give CI recovery instructions for applying explicit PR-body remedies. (#3785)
+- Codex coordinators join their workers, and issue startup resumes committed work at pre-PR review (#3891)
+- Pi coordinator startup verifies the linked checkout's Git directory before selecting its toolchain, and coordinator work orders give shorter startup and hand-back guidance (#3902)
+- An inline gate round records its reason and verified items, so one `--findings-ledger` post succeeds and ticks the PR checklist (#3948)
+- A fixer whose work order pull went stale after its pushed fix can still write its `outputRef`, so `gate wait-for-units` completes; the stale pull grants no repository path (#3961)
+- The fixer write hook deny text names each dropped grant and its reason (#3961)
+- A fixer bound by its dispatched context pull gets its grant for a work order that pins no template, and `FIXER_NO_GRANT` names the template pull only when the printed work order names one (#3978)
+- UI review loads `@playwright/test` from the reviewed worktree and names the worktree when it is missing (#3979)
+- A UI review whose drive ran 0 steps posts a `COMMENT` review marked incomplete instead of a clean `APPROVE` (#3979)
+- A fixer `--completion-only` re-entry delivers a plan emitted before template pinning, and its receipt refusal names a recovery (#3983)
+- `rerun-failed-ci.mjs` finds the failed run in any workflow at the head, and takes `--run-id` when two workflows fail (#3992)
+- Explain missing signed-approval capabilities when Codex encounters a policy draft or post-ready approval requirement, and identify what the operator must verify before seeking fresh consent (#3996)
+- Ask asynchronous operator questions immediately and keep independent lanes moving while awaiting an answer (#3997)
+- Draft PRs can verify and close fixed pre-approval findings before returning to ready for review (#3998)
+- `dev-loops queue move` and `dev-loops queue sync-status` now accept all-numeric GitHub Projects status option IDs (#4004)
+- `loop ensure-worktree --pr <n>` checks out the PR head branch, and direct-entry review accepts a PR that closes no issue (#4024)
+- The dev-loops source checkout disables the dev-loops plugin and registers the SubagentStop guard itself, so one hook source runs per session (#4036)
+- A merge approval question that misses the exact template now gets immediate feedback with the template (#4037)
+- A typed issue matrix (`Item`, `Type`, `Evidence` columns) renders its AC and DoD rows in the PR body and gate spec, and no non-goal (#4040)
+
 ## 1.2.0-pre.1
 
 ### Changed

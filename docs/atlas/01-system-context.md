@@ -108,7 +108,7 @@ block-beta
 
 Type: `flowchart`
 
-Import and generation edges between the top-level directories. The insight: `.claude/` is a generated tree. `scripts/claude/generate-claude-assets.mjs` writes it from `agents/`, `skills/`, `commands/` and nine vendored core modules, and `--check` fails on drift. Core has zero imports from `scripts/` (`grep -rlE "from ['\"]\.\./(\.\./)?scripts" packages/core/src | wc -l` gives 0). Only 2 of the 6 non-test skill scripts import core, `log-bash-exit-1.mjs` and `phase-files.mjs` (`grep -lE "@dev-loops/core" skills/dev-loop/scripts/*.mjs`); `post-gate-verdict-fallback.mjs` stays zero-dependency on purpose. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `scripts/claude/generate-claude-assets.mjs` and `test/core-runtime-boundary.test.mjs`.
+Import and generation edges between the top-level directories. The insight: `.claude/` is a generated tree. `scripts/claude/generate-claude-assets.mjs` writes it from `agents/`, `skills/`, `commands/` and eight vendored core modules, and `--check` fails on drift. Core has zero imports from `scripts/` (`grep -rlE "from ['\"]\.\./(\.\./)?scripts" packages/core/src | wc -l` gives 0). Only 2 of the 6 non-test skill scripts import core, `log-bash-exit-1.mjs` and `phase-files.mjs` (`grep -lE "@dev-loops/core" skills/dev-loop/scripts/*.mjs`); `post-gate-verdict-fallback.mjs` stays zero-dependency on purpose. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `scripts/claude/generate-claude-assets.mjs` and `test/core-runtime-boundary.test.mjs`.
 
 ```mermaid
 flowchart LR
@@ -125,7 +125,7 @@ flowchart LR
   agentsDir --> gen
   skillsDir --> gen
   cmdDir --> gen
-  core -. "9 hook modules vendored" .-> gen
+  core -. "8 hook modules vendored" .-> gen
   gen --> claudeDir
   claudeDir -->|"dev-loops-run"| cli
   ext --> lib
@@ -435,7 +435,7 @@ classDiagram
 
 Type: `flowchart`
 
-The eight Claude Code hook entry files, the event that triggers each one, and the local modules each imports. The insight: every hook entry reaches core policy only through `_`-prefixed sibling files, and 9 of those are generated copies of core modules (the `HOOK_BUNDLE` list). `_hook-io.mjs` and `_fixer-grants.mjs` are hand-authored. The count 9 comes from reading the `HOOK_BUNDLE` array in `generate-claude-assets.mjs` (9 `source` entries). The edges come from `grep -oE "from \"\./_[a-z-]+\.mjs\""` per hook file. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/*.mjs` and `scripts/claude/generate-claude-assets.mjs`.
+The seven Claude Code hook entry files, the event that triggers each one, and the local modules each imports. The insight: every hook entry reaches core policy only through `_`-prefixed sibling files, and 8 of those are generated copies of core modules (the `HOOK_BUNDLE` list). `_hook-io.mjs` and `_fixer-grants.mjs` are hand-authored. The count 8 comes from reading the `HOOK_BUNDLE` array in `generate-claude-assets.mjs` (8 `source` entries). The edges come from `grep -oE "from \"\./_[a-z-]+\.mjs\""` per hook file. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/*.mjs` and `scripts/claude/generate-claude-assets.mjs`.
 
 ```mermaid
 flowchart LR
@@ -446,7 +446,6 @@ flowchart LR
     eWrite["PreToolUse Edit or Write"]
     eAgent["PreToolUse Agent or Task"]
     ePostAsk["PostToolUse AskUserQuestion"]
-    ePost["PostToolUse Bash"]
     eStop["SubagentStop"]
   end
   subgraph entries["hook entry files"]
@@ -456,7 +455,6 @@ flowchart LR
     writeGuard["write-guard"]
     agentGuard["agent-guard"]
     askApproval["post-tool-use-ask-approval"]
-    merge["post-tool-use-merge"]
     stopGuard["uncommitted-guard"]
   end
   subgraph hand["hand-authored"]
@@ -469,7 +467,6 @@ flowchart LR
     gateDec["_bash-gate-decisions"]
     runCtx["_run-context"]
     wtGuard["_worktree-guard"]
-    ff["_main-checkout-ff"]
     digest["_work-order-digest"]
     retire["_gate-round-retirement"]
     askMerge["_ask-merge-approval"]
@@ -480,9 +477,8 @@ flowchart LR
   eWrite --> writeGuard
   eAgent --> agentGuard
   ePostAsk --> askApproval
-  ePost --> merge
   eStop --> stopGuard
-  entries -->|"all 8"| io
+  entries -->|"all 7"| io
   approvalGuard --> askMerge
   askAnswers --> askMerge
   askApproval --> askMerge
@@ -494,9 +490,6 @@ flowchart LR
   writeGuard --> wtGuard
   agentGuard --> decisions
   agentGuard --> grants
-  merge --> classify
-  merge --> ff
-  merge --> wtGuard
   stopGuard --> decisions
   decisions --> gateDec
   decisions --> runCtx

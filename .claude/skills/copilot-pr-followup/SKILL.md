@@ -330,28 +330,13 @@ dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs \
   [--operator-focus-file <FOCUS file, when the round has one>]
 ```
 
-The poster derives the findings summary, the severity counts on a clean round and the next action from the ledger's verdict and findings, and reads the execution mode from the ledger, so `--findings-ledger` alone suffices on every gate. An explicit `--verdict`, `--findings-summary`, `--next-action` or `--execution-mode` keeps its meaning and checks, and a `--verdict` that contradicts the ledger is refused.
+The poster derives the findings summary, the severity counts on a clean round and the next action from the ledger's verdict and findings, and reads the execution mode and an inline reason from the ledger, so `--findings-ledger` alone suffices on every gate. An explicit `--verdict`, `--findings-summary`, `--next-action` or `--execution-mode` keeps its meaning and checks, and a `--verdict` that contradicts the ledger is refused.
 
 Pass `--findings-ledger` on EVERY round: use the durable log path returned by `write-gate-findings-log.mjs` (`tmp/gate-findings/<owner-name>/pr-<N>/<gate>-<headSha>.json`), NOT the flat `consolidate-fanin --ledger-out` file, which lacks the required repo/pr/gate/headSha identity. Without it there is no finding surface or finding threads.
 
 `--findings-json` stays an optional addition on `pre_approval_gate` and with `maxReviewRounds` 0; `GATE-EXEC-ROUND-CAP` refuses it on a `draft_gate` while `gates.draft.maxReviewRounds` is above 0. `--findings-json` accepts per-angle results (`[{angle, verdict?, findings:[{severity, summary, file?, line?, disposition?}]}]`) or flat findings (`[{severity, summary, angle?, ...}]`, grouped by angle); unrecognized non-empty input fails closed. Use the sanctioned fan-in `--out`. If a withheld round removed or never wrote it, DO NOT substitute the unbudgeted `--ledger-out` file: that can exceed the render budget. Omit `--findings-json` and pass the durable `--findings-ledger <findings-log-path>`. [Phase 3 — Consolidation](../docs/gate-coordinator-contract.md#phase-3--consolidation-fan-in-synthesis-and-disposition-ledger) owns provenance-based mandatory-angle proof and refusal when neither proof artifact is supplied.
 
-For an inline round without structured results:
-
-```sh
-dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs \
-  --repo <owner/name> \
-  --pr <number> \
-  --gate <draft_gate|pre_approval_gate> \
-  --head-sha <current_head_sha> \
-  --verdict <clean|findings_present|blocked> \
-  --findings-summary "<summary>" \
-  --findings-ledger <findings-log-path> \
-  --next-action "<next action>" --findings-severity-counts '<true severity counts tallied for this round>' \
-  --execution-mode inline_single_agent --inline-reason "<why>"
-```
-
-Use the inline round's actually tallied counts, never an all-zero placeholder; see `--help` for when counts are required. Always pass `--execution-mode` explicitly. Inline requires `--execution-mode inline_single_agent --inline-reason "<why>"` with a non-empty reason and emits a warning. The mode defaults to inline, so omitting both flags fails. `detect-checkpoint-evidence.mjs` exposes the recorded mode; `gates.requireFanoutEvidence` governs its admissibility.
+An inline round posts with the same command. `write-gate-findings-log.mjs --inline-reason "<why>"` records a non-empty reason in the inline ledger, and the poster reads it from `--findings-ledger`. An explicit `--inline-reason` on the post wins over the ledger value. An inline post emits a warning. A ledger with no reason, or a blank one, is refused until you rewrite it with `--inline-reason` or pass `--inline-reason`. `detect-checkpoint-evidence.mjs` exposes the recorded mode; `gates.requireFanoutEvidence` governs its admissibility.
 
 `--force --force-reason` on `upsert-checkpoint-verdict.mjs` is a narrow operator-authorized CI override for the helper itself, not the default gate path. Use it only when the helper refuses gate entry solely because the current head is `blocked_needs_user_decision` with `ciStatus="failure"`, and only after the user explicitly authorizes ignoring that current-head CI failure for this one gate-comment upsert. It does **not** bypass stale-head checks, unresolved-thread / unsettled-review refusal, non-draft `draft_gate` refusal, merge conflicts, or other legality checks.
 
@@ -574,7 +559,7 @@ the `|| true` guard. Its failure blocks neither merge nor retrospective.
 
 `dev-loops-run cli/index.mjs queue reconcile` (idempotent, run best-effort at loop startup) is the fallback when the Done move reports a skip: it re-derives every item's column from live GitHub state.
 
-The post-merge hook also fast-forwards the main checkout's local `main` to `origin/main` (#1596) so read-only gate scripts run current code; see [Merge Preconditions](../docs/merge-preconditions.md) "Post-merge" for the canonical step. Best-effort and non-blocking (`--ff-only` refuses a diverged main without rewriting history).
+`merge-pr.mjs` (and the Pi `post-merge-update` hook) also fast-forwards the main checkout's local `main` to `origin/main` (#1596) so read-only gate scripts run current code; see [Merge Preconditions](../docs/merge-preconditions.md) "Post-merge" for the canonical step. Best-effort and non-blocking (`--ff-only` refuses a diverged main without rewriting history).
 
 ## Validation policy
 

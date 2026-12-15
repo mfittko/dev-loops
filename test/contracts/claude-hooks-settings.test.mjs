@@ -65,41 +65,58 @@ test(".claude/settings.json enables DEVLOOPS_COORDINATOR_READONLY — the only t
   assert.equal(settings.env?.DEVLOOPS_COORDINATOR_READONLY, "1", "DEVLOOPS_COORDINATOR_READONLY must be set to \"1\" in this repo's own .claude/settings.json env");
 });
 
-test(".claude/settings.json is valid JSON and wires the three dev-loop hook registrations", () => {
+test(".claude/settings.json is valid JSON and every hook command uses the ${CLAUDE_PROJECT_DIR}/.claude/hooks/ prefix", () => {
   const raw = fs.readFileSync(path.join(repoRoot, ".claude", "settings.json"), "utf8");
   const settings = JSON.parse(raw);
-  const pre = settings.hooks.PreToolUse;
-  const post = settings.hooks.PostToolUse;
-
-  const bashGate = pre.find((h) => h.matcher === "Bash");
-  const writeGuard = pre.find((h) => h.matcher === "Edit|Write");
-  const postMerge = post.find((h) => h.matcher === "Bash");
-
   // Project hooks reference the scripts under .claude/hooks via ${CLAUDE_PROJECT_DIR} (#824).
-  assert.match(bashGate.hooks[0].command, /\$\{CLAUDE_PROJECT_DIR\}\/\.claude\/hooks\/pre-tool-use-bash-gate\.mjs/);
-  assert.match(writeGuard.hooks[0].command, /\$\{CLAUDE_PROJECT_DIR\}\/\.claude\/hooks\/pre-tool-use-write-guard\.mjs/);
-  assert.match(postMerge.hooks[0].command, /\$\{CLAUDE_PROJECT_DIR\}\/\.claude\/hooks\/post-tool-use-merge\.mjs/);
-  // The SubagentStop guard is registered once, in hooks.json (#3792): both files fire when the plugin is enabled.
-  assert.equal(settings.hooks.SubagentStop, undefined, "SubagentStop must not be registered in settings.json");
+  for (const command of hookEntries(settings.hooks).map((e) => e.command)) {
+    assert.match(command, /^node \$\{CLAUDE_PROJECT_DIR\}\/\.claude\/hooks\//);
+  }
+});
+
+// Each entry is "event|matcher|script". Both files name the same scripts under different prefixes.
+function hookEntries(hooks) {
+  return Object.entries(hooks).flatMap(([event, groups]) =>
+    groups.flatMap((g) => g.hooks.map((h) => ({
+      key: `${event}|${g.matcher}|${h.command.match(/([\w-]+\.mjs)/)[1]}`,
+      command: h.command,
+    }))));
+}
+
+test("the checkout disables the dev-loops plugin so one hook source runs per session (#4036)", () => {
+  const settings = JSON.parse(fs.readFileSync(path.join(repoRoot, ".claude", "settings.json"), "utf8"));
+  assert.equal(settings.enabledPlugins?.["dev-loops@dev-loops"], false);
+});
+
+test(".claude/settings.json and .claude/hooks/hooks.json register the same (event, matcher, script) set (#4036)", () => {
+  const keys = (file) => hookEntries(JSON.parse(fs.readFileSync(path.join(repoRoot, ".claude", ...file), "utf8")).hooks).map((e) => e.key).sort();
+  const project = keys(["settings.json"]);
+  assert.ok(project.some((k) => k.startsWith("SubagentStop|*|")), "settings.json must register SubagentStop");
+  assert.deepEqual(project, keys(["hooks", "hooks.json"]));
 });
 
 test(".claude/hooks/hooks.json wires the plugin hooks via ${CLAUDE_PLUGIN_ROOT} (#824)", () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(repoRoot, ".claude", "hooks", "hooks.json"), "utf8")).hooks;
   const bashGate = hooks.PreToolUse.find((h) => h.matcher === "Bash");
   const writeGuard = hooks.PreToolUse.find((h) => h.matcher === "Edit|Write");
-  const postMerge = hooks.PostToolUse.find((h) => h.matcher === "Bash");
   const subagentStop = hooks.SubagentStop?.find((h) => h.matcher === "*");
   assert.match(bashGate.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-bash-gate\.mjs/);
   assert.match(writeGuard.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-write-guard\.mjs/);
-  assert.match(postMerge.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/post-tool-use-merge\.mjs/);
   assert.ok(subagentStop, "SubagentStop matcher must be registered in hooks.json");
   assert.equal(hooks.SubagentStop.length, 1);
   assert.match(subagentStop.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/subagent-stop-uncommitted-guard\.mjs/);
 });
 
-test("the three hook scripts (+ _hook-io, _fixer-grants) exist under the plugin root", () => {
-  for (const script of ["_hook-io.mjs", "_fixer-grants.mjs", "pre-tool-use-bash-gate.mjs", "pre-tool-use-write-guard.mjs", "post-tool-use-merge.mjs"]) {
+test("the two hook scripts (+ _hook-io, _fixer-grants) exist under the plugin root", () => {
+  for (const script of ["_hook-io.mjs", "_fixer-grants.mjs", "pre-tool-use-bash-gate.mjs", "pre-tool-use-write-guard.mjs"]) {
     assert.ok(fs.existsSync(path.join(hooksDir, script)), `missing hook script ${script}`);
+  }
+});
+
+test("neither hook registration file registers a PostToolUse Bash entry (ADR 3794)", () => {
+  for (const file of [["settings.json"], ["hooks", "hooks.json"]]) {
+    const { hooks } = JSON.parse(fs.readFileSync(path.join(repoRoot, ".claude", ...file), "utf8"));
+    assert.equal(hooks.PostToolUse.some((g) => g.matcher === "Bash"), false, file.join("/"));
   }
 });
 

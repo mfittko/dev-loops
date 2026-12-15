@@ -59,11 +59,11 @@ test("AGENTS.md cites the post-release rule as a standing instruction", () => {
   assert.ok(agents.includes("`RELEASE-POST-RELEASE-RECURRING-STEPS`"));
 });
 
-test("combined release retro reads adr_required_read findings before it names a fold mechanism", () => {
+test("combined release retro has no spec-lint step, which only path matches justified (r42)", () => {
   const body = doc.slice(doc.indexOf("`RELEASE-COMBINED-RETRO`:"));
-  for (const term of ["Before the retro names a fold mechanism, it runs `loop spec-lint`", "`## Size forecast` line", "`- forecast: slice=1 wloc=<n> files=<path>,<path>`", "A draft with no forecast line, or a `size_forecast_malformed` finding, must be fixed first", "reads only the `adr_required_read` findings", "cites each listed record in its decision or states why the record does not apply"]) {
-    assert.ok(body.includes(term), term);
-  }
+  const rule = body.slice(0, body.indexOf("\n"));
+  assert.ok(!rule.includes("spec-lint"));
+  assert.ok(!rule.includes("adr_required_read"));
 });
 
 test("combined release retro names inputs, required metrics and the skipped link-back", () => {

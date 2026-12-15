@@ -452,7 +452,6 @@ flowchart LR
   D0 --> DEC
   DEC -- yes --> DENY["emitDeny with reason"]
   DEC -- no --> ALLOW["emitAllow"]
-  AG -. "after Bash" .-> POST["PostToolUse merge hook"]
   AG -. "after AskUserQuestion" .-> POSTA["PostToolUse approval-answer hook"]
   AG -. "subagent stop" .-> STOP["Uncommitted-work guard"]
 ```

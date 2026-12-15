@@ -1735,6 +1735,7 @@ test("create-pr refuses before gh when the diff adds an issue-citing runtime com
     const stderrPayload = JSON.parse(result.stderr);
     assert.match(stderrPayload.error, /LOCAL-COMMENT-DISCIPLINE/);
     assert.match(stderrPayload.error, /scripts\/sample\.mjs/);
+    assert.match(stderrPayload.error, /Recovery: emit a developer order with `emit-worker-work-order\.mjs --role developer --instruction-file <path>` whose correction names the flagged lines/);
     assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {

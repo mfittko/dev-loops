@@ -56,7 +56,7 @@ The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runb
 
 ## Questions to the operator
 
-When the operator relays a gate decision or round note, only the orchestrator writes the focus file under `GATE-EXEC-OPERATOR-FOCUS`. Validate it through that rule's existing check before dispatch and pass the same path to the coordinator. All receiving roles consume it read-only. [Gate coordinator rules](gate-coordinator-contract.md)
+When the operator relays a gate decision or round note, only the orchestrator writes the focus file under `GATE-EXEC-OPERATOR-FOCUS`. Validate it through that rule's existing check before dispatch and pass the same path to the coordinator emitter as `emit-coordinator-work-order.mjs --operator-focus-file <path>`. All receiving roles consume it read-only. [Gate coordinator rules](gate-coordinator-contract.md)
 
 <!-- rule: MAIN-AGENT-OPERATOR-QUESTION-SCOPE -->
 `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`: Parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`. The orchestrator asks the
@@ -106,10 +106,10 @@ For issue, PR-body and local-plan synthesis, including artifact-only refiners, r
 
 ## Generic Codex dispatch
 
-Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
+Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer, gate-coordinator and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
 Preserve the mandatory initial startup/envelope and exact pull-first protocols.
 
-For dispatches without a work-order emitter (gate-coordinator and
+For dispatches without a work-order emitter (the
 pre-push-reviewer), run `dev-loops-run cli/index.mjs gate resolve-role --role <name> --harness codex`
 from the target repository. Only exit 0 permits dispatch; exit 1 (config refusal)
 and exit 2 (argument or runtime error) stop it. Pass the returned `nativeOverrides`
@@ -325,8 +325,8 @@ The rule binds the coordinator on every harness, so it stays outside the section
 `dev-loops-run cli/index.mjs gate resolve-role --role <name> --harness claude`, which prints
 `{ok, role, harness: "claude", model, configErrors}`, and passes `model` as the Agent `model` parameter
 **only when non-null**. Only exit 0 permits dispatch; exit 1 or 2 stops the dispatch and reports the `configErrors`. The main session does this for the initial `dev-loops:dev-loop` dispatch (`gate resolve-role --role dev-loop --harness claude`). The main session dispatches the `dev-loop` coordinator only as the printed `dispatchPayload` of `scripts/loop/emit-coordinator-work-order.mjs`, unchanged (ADR 2482): a fresh entry runs `--entry fresh --harness claude --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]`, and a resumed entry runs `--entry queue or direct --input <startup-output path>`. A `dev-loop` dispatch with a prose brief is denied with the emitter command to run. The fixer and coordinator (`dev-loop`) emitters add it to the printed
-`dispatchPayload`. The worker emitter also passes the resolved role model in its printed `dispatchPayload` for `developer`, `docs`, `quality` and `refiner`. Every other Claude dispatch (
-`gate-coordinator`, `review`, `judge`, the pre-push reviewer) passes it from the dispatching
+`dispatchPayload`. The worker emitter also passes the resolved role model in its printed `dispatchPayload` for `developer`, `docs`, `quality` and `refiner`. The gate-coordinator emitter (`scripts/loop/emit-gate-coordinator-work-order.mjs`) passes it in its printed `dispatchPayload` as well. Every other Claude dispatch (
+`review`, `judge`, the pre-push reviewer) passes it from the dispatching
 agent: the `dev-loop` agent for its own sub-delegates, the `gate-coordinator` for its review and
 judge dispatches. A review dispatch uses its angles' resolved model
 (`gate resolve-role --gate <operation> --angle <angle> --harness claude`, default: the repo's `models.roles.review` or `models.roleTiers.review`, else the high tier); a unit whose angles resolve to different models uses the `review` role model (`gate resolve-role --role review --harness claude`), per ADR 0278. A consumer's `.devloops` tiers therefore apply with no change to installed

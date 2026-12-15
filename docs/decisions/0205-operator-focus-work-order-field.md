@@ -6,6 +6,8 @@ Accepted — 2026-10-28 ([issue 2635](https://github.com/mfittko/dev-loops/issue
 
 Extended by ADR 0291
 
+Amended by [ADR 4045](./4045-worker-instruction-and-coordinator-focus.md): a coordinator order carries the operator focus as `operatorFocus`.
+
 Amended by [ADR 3544](./3544-operator-focus-directive-channel.md): the fixer binds an operator focus item to any finding of the act list's round ledger, and a `check-operator-focus` command checks the file.
 
 ## Context
