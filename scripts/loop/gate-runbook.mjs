@@ -32,4 +32,5 @@ export const CONTRACT_PINS = [
   ["re-runs the judge at the current head", "rerun steps 11 to 13 once at the same head"],
   ["foreground one-at-a-time dispatch", "foreground one-at-a-time dispatch"],
   ["fallback: true","`fallback` is true"],
+  ["resumes through `--pending` and fan-in and never through a full emission", "add `--pending`, never a full emission"],
 ];

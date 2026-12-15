@@ -655,6 +655,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // re-emit the full set the caller explicitly did not ask for.
   let units;
   let liveCompleted = new Set();
+  const carried = new Set(Array.isArray(fanout.preflight?.carriedAngles)
+    ? fanout.preflight.carriedAngles.filter((angle) => typeof angle === "string").map((angle) => angle.trim().toLowerCase()) : []);
   if (pendingOnly && fanout.pendingGroups !== undefined) {
     if (!Array.isArray(fanout.pendingGroups)) {
       return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — fanout.pendingGroups is present but not an array (malformed plan); re-run write-gate-context.mjs` }, false);
@@ -683,14 +685,24 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (!finished) kept.push(unit);
     }
     units = kept;
+    // A prior entry whose delivery check fails stays pending even when the context no longer lists it (a same-head rebuild or a full emission
+    // leaves a receipt-less or blocked terminal unit out of pendingGroups). It is delivered only with a clean or findings artifact per angle at the head now
+    // (a blocked artifact is no delivery) and a passing entryDelivered check. It bypasses the drop rule above, since its check already failed; carried angles are not its to rerun.
+    const pendingScopes = new Set(fanout.pendingGroups.map((unit) => dispatchUnitScope(gate, unit)));
+    const terminalNow = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: process.cwd(), config }));
+    for (const entry of priorEntries) {
+      const angles = normalizeUnitAngles(entry).filter((angle) => !carried.has(angle.toLowerCase()));
+      if (typeof entry.name !== "string" || typeof entry.scope !== "string" || pendingScopes.has(entry.scope) || angles.length === 0
+        || (angles.every((angle) => terminalNow.has(angle)) && await entryDelivered(entry))) continue;
+      pendingScopes.add(entry.scope);
+      units.push({ name: entry.name, angles, group: entry.group ?? null });
+    }
   } else {
     units = fanout.groups;
   }
   // A zero-unit pending plan is valid only when every original angle was
   // carried. Completed-only resumes and malformed empty plans still refuse;
   // fan-in independently verifies the carry proof before accepting findings.
-  const carried = new Set(Array.isArray(fanout.preflight?.carriedAngles)
-    ? fanout.preflight.carriedAngles.filter((angle) => typeof angle === "string").map((angle) => angle.trim().toLowerCase()) : []);
   // A context built at or before the latest quarantine may carry angles from a log that no longer counts
   // (GATE-EXEC-FINDINGS-LOG-QUARANTINE): refuse so it is rebuilt with every angle fresh.
   if (LIFECYCLE_GATES.includes(gate) && carried.size > 0) {
@@ -702,7 +714,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const allCarried = pendingOnly && Array.isArray(fanout.groups) && fanout.groups.length > 0
     && fanout.groups.every((unit) => normalizeUnitAngles(unit).length > 0
       && normalizeUnitAngles(unit).every((angle) => carried.has(angle.trim().toLowerCase())));
-  if (liveCompleted.size > 0 && Array.isArray(units) && units.length === 0 && !allCarried && priorText !== null) {
+  if (Array.isArray(units) && pendingOnly && units.length === 0 && !allCarried && priorPlan?.units?.length > 0) {
+    // Every unit is delivered, also on a context rebuilt after the artifacts (liveCompleted is then empty).
     // The start-of-flow rm deleted the keyed plan: restore it so fan-in still finds the round's units.
     try {
       await persistPlan(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }), priorText, "utf8");
