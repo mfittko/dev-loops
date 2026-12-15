@@ -66,12 +66,12 @@ export function toStopReason(err) {
 // broken package (bad native binding, a throw during module evaluation) must
 // keep its own error: telling someone to install what they already have hides
 // the real cause.
-// Both are reachable from a dynamic import of a bare specifier: the package is
-// absent (ERR_MODULE_NOT_FOUND), or present with an exports map that has no "."
-// entry (ERR_PACKAGE_PATH_NOT_EXPORTED — verified against Node). The CJS
-// MODULE_NOT_FOUND is deliberately absent: it only arises from a require() deeper
-// in a package that DID resolve, which is a transitive failure this must rethrow.
-const MODULE_ABSENT_CODES = new Set(["ERR_MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED"]);
+// The package is absent (ERR_MODULE_NOT_FOUND from an import, MODULE_NOT_FOUND
+// from the worktree-rooted require the default loader uses), or present with an
+// exports map that has no "." entry (ERR_PACKAGE_PATH_NOT_EXPORTED). A
+// MODULE_NOT_FOUND also arises from a require() deeper in a package that DID
+// resolve; the specifier check below tells that transitive failure apart.
+const MODULE_ABSENT_CODES = new Set(["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED"]);
 
 // Node names the UNRESOLVED specifier first: "Cannot find package 'X' imported
 // from <importer>". Anchor on that specifier — a bare substring test also
@@ -92,13 +92,18 @@ function isPlaywrightItselfAbsent(err) {
 // No headless option: every caller launches headless, and a knob for a value
 // that never varies is one more thing to keep tested. Add it when a headed
 // caller exists.
-export async function launchWebkit({ importPlaywright = () => import("@playwright/test") } = {}) {
+// @playwright/test loads from the reviewed worktree, never from the dev-loops
+// install (same root defaultRunAxe uses for @axe-core/playwright).
+export async function launchWebkit({
+  repoRoot = process.cwd(),
+  importPlaywright = () => createRequire(path.resolve(repoRoot, "package.json"))("@playwright/test"),
+} = {}) {
   let playwright;
   try {
     playwright = await importPlaywright();
   } catch (err) {
     if (!isPlaywrightItselfAbsent(err)) throw err;
-    throw new Error(PLAYWRIGHT_MISSING_MESSAGE, { cause: err });
+    throw new Error(`${PLAYWRIGHT_MISSING_MESSAGE} (in ${path.resolve(repoRoot)})`, { cause: err });
   }
   const webkit = playwright?.webkit;
   // A resolvable module with no usable `webkit` export means version skew or a
