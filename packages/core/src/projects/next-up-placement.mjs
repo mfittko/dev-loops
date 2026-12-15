@@ -84,7 +84,7 @@ export function pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank })
 
 /**
  * Place a card that just entered `nextUpColumn`. Never throws: the Status write already stands,
- * so a read or mutation failure returns `{ ok: false, reason, recovery }` naming `queue reorder` as the fix.
+ * so a read or mutation failure returns `{ ok: false, reason, recovery }`; `recovery` is an `operator:` action naming `queue reorder`, not a runnable command.
  */
 export async function placeInNextUp({ projectId, itemId, repo, nextUpColumn, labels, env, runChild }) {
   try {
@@ -96,6 +96,6 @@ export async function placeInNextUp({ projectId, itemId, repo, nextUpColumn, lab
     return { ok: true, afterId: anchor };
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason: `Next Up placement failed (${cause}); the Status write stands. Place the card with \`queue reorder\`.`, recovery: "queue reorder" };
+    return { ok: false, reason: `Next Up placement failed (${cause}); the Status write stands. Place the card with \`queue reorder\`.`, recovery: "operator: run queue reorder move-to-top, move-after or order to place the card in Next Up by its priority label" };
   }
 }

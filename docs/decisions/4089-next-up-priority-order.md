@@ -16,7 +16,7 @@ ADR 3380 moved a grill-clean `prio:0` card to the top of Next Up and left the or
 2. The card lands after the last other same-repository Next Up card of the same or a higher rank. When no such card exists it goes to the top. Arrival order therefore holds inside a priority.
 3. The placement lives in one helper, `packages/core/src/projects/next-up-placement.mjs`. `queue add` and the core move call it after the Status write. The grill results comment, `queue sync-status`, `queue reconcile` and the tracker adapter reach it through those two sites, and the comment makes no separate `move-to-top` call.
 4. A write that leaves the Status unchanged, and a write into any other column, makes no position mutation.
-5. The placement is best effort. A board read or position failure keeps the Status write, does not fail the command and returns `placement: { ok: false, reason, recovery }`. The reason names `queue reorder` as the manual fix.
+5. The placement is best effort. A board read or position failure keeps the Status write, does not fail the command and reports `placement: { ok: false, reason, recovery }` on the `queue add` result and the core move result. The grill results comment reports the reason on stderr. `queue reconcile` and the tracker adapter do not surface it. The `recovery` value is an `operator:` action that names `queue reorder`, and the reason names `queue reorder` as the manual fix.
 6. A label change after promotion does not reposition a card, and `queue reconcile` does not repair a misordered Next Up.
 
 The rule is `QUEUE-NEXT-UP-PRIORITY-ORDER` in `skills/docs/projects-queue-contract.md`.

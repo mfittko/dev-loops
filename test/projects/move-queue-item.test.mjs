@@ -1371,6 +1371,7 @@ describe("move-queue-item", () => {
           assert.equal(result.placement.ok, false);
           assert.match(result.placement.reason, /simulated (read|mutation) failure/u);
           assert.match(result.placement.reason, /queue reorder/u);
+          assert.match(result.placement.recovery, /^operator/u);
         });
       });
     }
