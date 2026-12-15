@@ -1753,7 +1753,8 @@ test("CLI without --base and without --angles: static fallback pool + CLI/API pa
 test("writeDraftDevLoops honors an excludeAngles override (emitted excludeAngles matches draft, not hard-coded [])", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-exclude-angles-"));
   try {
-    await writeDraftDevLoops(repoRoot, { excludeAngles: ["coverage"] });
+    // dry is excluded (not coverage): without coverage the shipped groups leave a 23-angle round that does not pack into one wave.
+    await writeDraftDevLoops(repoRoot, { excludeAngles: ["dry"] });
     await main([
       "--repo", "owner/repo", "--pr", "63", "--gate", "draft_gate",
       "--head-sha", "abc1234567890",
@@ -1764,8 +1765,8 @@ test("writeDraftDevLoops honors an excludeAngles override (emitted excludeAngles
     }, { repoRoot });
 
     // diff=null -> static fallback pool. If excludeAngles were still ignored in
-    // the emitted .devloops YAML, "coverage" would leak into resolvedAngles.
-    assert.ok(!cliArtifact.resolvedAngles.includes("coverage"), "excludeAngles override must be honored by the loaded config");
+    // the emitted .devloops YAML, "dry" would leak into resolvedAngles.
+    assert.ok(!cliArtifact.resolvedAngles.includes("dry"), "excludeAngles override must be honored by the loaded config");
     for (const a of ["gate-evidence", "scope", "correctness", "docs", "link-check", "config-drift"]) {
       assert.ok(cliArtifact.resolvedAngles.includes(a), `${a} present in the static fallback pool`);
     }

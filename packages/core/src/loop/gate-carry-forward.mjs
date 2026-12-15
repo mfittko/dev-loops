@@ -104,7 +104,8 @@ const CARRY_ONLY_SURFACE_KINDS = {
 /**
  * angle -> Set<surface kind>: an angle's review surface is the set of file kinds
  * whose change could implicate it, inverted from CATEGORY_ANGLE_MAP via
- * KIND_TO_CATEGORIES. Built once at module load. ALWAYS_INCLUDE angles are NOT
+ * KIND_TO_CATEGORIES; angles with no derived surface take their kinds from
+ * CARRY_ONLY_SURFACE_KINDS. Built once at module load. ALWAYS_INCLUDE angles are NOT
  * given a kinds surface here — they always re-run (handled in angleReviewSurface).
  *
  * @type {Map<string, Set<string>>}

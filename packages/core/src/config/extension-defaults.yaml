@@ -303,20 +303,22 @@ gates:
     # gate too. It stays an auto-chunk leftover in both gates.
     # Carry-forward keeps a base unit whole, so code angles (scope, coverage,
     # threat-model) sit in groups with other code angles and not with the
-    # always-run and mandatory process angles or the leftover pool. ci-guard,
-    # packaging-runtime, no-op and deslop join groups so the 24-angle gate:full
-    # round packs into 5 units of 5 angles (GATE-EXEC-FANOUT-CAPACITY).
+    # always-run and mandatory process angles or the leftover pool: process
+    # holds [pr-description, gate-evidence, pr-checklist] and correctness-input
+    # holds [correctness, input-validation, scope, threat-model, coverage].
+    # The 24-angle gate:full round packs into one wave of at most 5 units
+    # (GATE-EXEC-FANOUT-CAPACITY).
     groups:
       - name: docs-surface
         angles: [docs, link-check, config-drift, contract-surface]
       - name: process
         angles: [pr-description, gate-evidence, pr-checklist]
       - name: correctness-input
-        angles: [correctness, input-validation, scope, threat-model, ci-guard]
+        angles: [correctness, input-validation, scope, threat-model, coverage]
       - name: determinism-state
-        angles: [determinism, state-concurrency, coverage, packaging-runtime, no-op]
+        angles: [determinism, state-concurrency]
       - name: design-simplicity
-        angles: [dry, kiss, yagni, deep, deslop]
+        angles: [dry, kiss, yagni, deep]
       - name: design-solid
         angles: [srp, soc, ocp, lsp, isp, dip]
       - name: finalization

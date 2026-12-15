@@ -641,7 +641,7 @@ test("CLI forces the RENAME_ONLY angles to re-run when the delta contains a rena
     perAngle: [
       { angle: "scope", reviewer: "review-a" },
       { angle: "correctness", reviewer: "review-b" },
-      { angle: "coverage", reviewer: "review-c" },
+      { angle: "determinism", reviewer: "review-c" },
     ],
     mutate: async (root) => {
       git(root, ["mv", "docs/guide.md", "docs/handbook.md"]);
@@ -657,8 +657,8 @@ test("CLI forces the RENAME_ONLY angles to re-run when the delta contains a rena
     // RENAME_ONLY-mapped angles present in the prior log must re-run.
     assert.ok(rerun.includes("scope"), "rename forces scope");
     assert.ok(rerun.includes("correctness"), "rename forces correctness");
-    // coverage is not RENAME_ONLY-mapped and its surface (test/code) is untouched → carries.
-    assert.ok(carried.includes("coverage"), "coverage carries (not a rename angle, surface untouched)");
+    // determinism is not RENAME_ONLY-mapped, shares no base unit with scope or correctness, and its surface is untouched → carries.
+    assert.ok(carried.includes("determinism"), "determinism carries (not a rename angle, surface untouched)");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -942,7 +942,8 @@ test("CLI fails closed (exit 1, prior gate findings-log not found) on a first ro
 });
 
 test("--rerun-angle forces the named angle to re-run (operator_rerun), carries the rest, and records the reason in the plan (#2895 AC1, AC3)", async () => {
-  const perAngle = cleanLog.provenance.perAngle;
+  // coverage shares the correctness-input base unit with correctness, so a clean determinism row is the carried one.
+  const perAngle = [...cleanLog.provenance.perAngle, { angle: "determinism", reviewer: "review-d" }];
   const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
     perAngle,
     mutate: (root) => writeFile(path.join(root, "docs/guide.md"), "# Guide\nmore\n", "utf8"),
@@ -951,7 +952,7 @@ test("--rerun-angle forces the named angle to re-run (operator_rerun), carries t
     const argv = ["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha, "--tmp-root", "tmp"];
     const result = await runMain([...argv, "--rerun-angle", "correctness"], { repoRoot });
     assert.deepEqual(result.mustRerun.filter((m) => m.reason === "operator_rerun"), [{ angle: "correctness", reason: "operator_rerun" }]);
-    assert.deepEqual(result.carried.map((c) => c.angle), ["coverage"]);
+    assert.deepEqual(result.carried.map((c) => c.angle), ["determinism"]);
     const planPath = path.join(repoRoot, buildCarryForwardPlanPath({ repo: "o/n", pr: 7, gate: "draft_gate", headSha, tmpRoot: "tmp" }));
     assert.ok(JSON.parse(await readFile(planPath, "utf8")).mustRerun.some((m) => m.angle === "correctness" && m.reason === "operator_rerun"));
 
@@ -1202,7 +1203,7 @@ test("CLI re-runs a findings-present code angle on a narrow doc-only delta and c
     mandatoryAngles: [],
     perAngle: [
       { angle: "correctness", reviewer: "review-a" },
-      { angle: "coverage", reviewer: "review-b" },
+      { angle: "determinism", reviewer: "review-b" },
       { angle: "docs", reviewer: "review-c" },
     ],
     verdict: "findings_present",
@@ -1216,7 +1217,7 @@ test("CLI re-runs a findings-present code angle on a narrow doc-only delta and c
     assert.equal(result.ok, true);
     assert.ok(!result.carried.some((c) => c.angle === "correctness"), "a findings_present angle never carries");
     assert.ok(result.mustRerun.some((m) => m.angle === "correctness"), "correctness re-runs and re-checks its finding");
-    assert.ok(result.carried.some((c) => c.angle === "coverage"), "a clean angle of the same round still carries");
+    assert.ok(result.carried.some((c) => c.angle === "determinism"), "a clean angle of the same round still carries");
     assert.ok(result.mustRerun.some((m) => m.angle === "docs"), "docs surface touched -> re-runs");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
