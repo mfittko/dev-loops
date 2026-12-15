@@ -62,12 +62,17 @@ export const isGreen = (run) => run.status === "completed" && ["success", "skipp
  * With runId: that run, which must belong to the head. Without: the newest run of each workflow; the one not-green run,
  * or the newest run when all are green. Two or more not-green runs refuse ambiguous_run.
  */
+// --check-state-mismatch requires --run-id, so its recovery is a fresh wait read, not the run-id-less rerun command.
+const noRun = (what, options) => options.checkStateMismatch
+  ? refuse(`no_run: ${what}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options))
+  : refuse(`no_run: ${what}; drop --run-id to look the run up from the head`, rerunCommand(options));
+
 export async function findHeadCiRun(options, runtime = {}) {
   const { repo, headSha, runId } = options;
   if (runId) {
     const run = await ghJson(["run", "view", String(runId), "--repo", repo, "--json", RUN_FIELDS], runtime, `CI run ${runId}`)
-      .catch((error) => { throw /HTTP 404/.test(error.message) ? refuse(`no_run: CI run ${runId} does not exist in ${repo}; drop --run-id to look the run up from the head`, rerunCommand(options)) : error; });
-    if (run?.headSha !== headSha) throw refuse(`no_run: CI run ${runId} belongs to head ${run?.headSha}, not ${headSha}; drop --run-id to look the run up from the head`, rerunCommand(options));
+      .catch((error) => { throw /HTTP 404/.test(error.message) ? noRun(`CI run ${runId} does not exist in ${repo}`, options) : error; });
+    if (run?.headSha !== headSha) throw noRun(`CI run ${runId} belongs to head ${run?.headSha}, not ${headSha}`, options);
     return run;
   }
   const runs = await ghJson(["run", "list", "--repo", repo, "--commit", headSha, "--limit", "100", "--json", RUN_FIELDS], runtime, `CI runs for ${headSha}`) ?? [];
@@ -182,7 +187,8 @@ async function rerunCheckStateMismatch(options, run, runtime) {
   if (!isGreen(run)) throw refuse(`run_not_green: CI run ${run.databaseId} concluded ${run.conclusion}, so no check is stuck; run wait-pr-checks.mjs for a fresh read and take the fixer route for a red head`, waitRecovery(options));
   if (!isRerunnableAttempt(run.attempt)) throw refuse(`attempt_cap: CI run ${run.databaseId} is at attempt ${run.attempt} of ${DEFAULT_MAX_ATTEMPTS}; the mismatch persists after re-runs`, `operator: re-run CI run ${run.databaseId} in the GitHub UI after checking the stuck check`);
   const { checkRuns } = await observeHeadCiSignals({ repo: options.repo, headSha: options.headSha }, { env, ghCommand, runChild });
-  const names = checkRuns.ok ? checkRuns.checkStateMismatches.filter((entry) => entry.runId === run.databaseId).map((entry) => entry.name) : [];
+  if (!checkRuns.ok) throw refuse(`no_check_state_mismatch: the check-run read of head ${options.headSha} failed, so no mismatch for CI run ${run.databaseId} is confirmed; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options));
+  const names = checkRuns.checkStateMismatches.filter((entry) => entry.runId === run.databaseId).map((entry) => entry.name);
   if (names.length === 0) throw refuse(`no_check_state_mismatch: a fresh read of head ${options.headSha} shows no in_progress check with a success conclusion in CI run ${run.databaseId}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options));
   const rerun = await runChild(ghCommand, ["run", "rerun", String(run.databaseId), "--repo", options.repo], env);
   if (rerun.code !== 0) throw new Error(`Failed to re-run CI run ${run.databaseId}: ${rerun.stderr.trim() || `exit code ${rerun.code}`}`);

@@ -269,7 +269,14 @@ test("--check-state-mismatch re-runs the whole green run once a fresh read still
 
 test("--check-state-mismatch refuses a run of another head with no_run and no rerun call", async () => {
   const { call, calls } = await run([mismatchRun({ headSha: "b".repeat(40) })], MISMATCH);
-  await assert.rejects(call(), (error) => /^no_run/.test(error.message) && error.recovery.includes("rerun-failed-ci.mjs"));
+  await assert.rejects(call(), (error) => /^no_run/.test(error.message) && !/drop --run-id/.test(error.message) && error.recovery === waitRecovery);
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch refuses when the check-run read fails and says so", async () => {
+  const badRead = { assertArgContains: ["check-runs"], matchByClaims: true, stdout: JSON.stringify({ check_runs: "bad" }) };
+  const { call, calls } = await run([mismatchRun(), badRead, mismatchRead()[1]], MISMATCH);
+  await assert.rejects(call(), (error) => /^no_check_state_mismatch: the check-run read .* failed/.test(error.message) && error.recovery === waitRecovery);
   assert.equal(reran(calls), false);
 });
 

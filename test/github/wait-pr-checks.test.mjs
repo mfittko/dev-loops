@@ -127,6 +127,22 @@ test("wait-pr-checks names the rerun recovery for a mismatch owned by an Actions
   assert.match(help.stdout, /carries both "reissue" and "recovery", run the\s+"recovery" first/);
 });
 
+test("wait-pr-checks carries no recovery when a mismatch sits next to a failed check", async () => {
+  const owned = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: "https://github.com/o/r/actions/runs/123/job/456" };
+  await withPollingGh([
+    { stdout: prView("sha-a", ["image", "lint"]) },
+    { stdout: checkRuns([owned, { name: "lint", status: "completed", conclusion: "failure" }]) },
+    { stdout: statuses([]) },
+  ], async (runChild) => {
+    const stdout = makeStream();
+    const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
+    const result = JSON.parse(stdout.text());
+    assert.equal(code, 1);
+    assert.equal(result.status, "failure");
+    assert.ok(!Object.hasOwn(result, "recovery"));
+  });
+});
+
 test("wait-pr-checks carries no recovery on a settled or changed result", async () => {
   const owned = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: "https://github.com/o/r/actions/runs/123/job/456" };
   let views = 0;
