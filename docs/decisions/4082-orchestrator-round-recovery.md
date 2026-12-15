@@ -1,8 +1,8 @@
-# 4065. A bound retirement, undelivered units that stay pending and a structured ask for operator recoveries
+# 4082. A bound retirement, undelivered units that stay pending and a structured ask for operator recoveries
 
 ## Status
 
-Accepted — 2026-12-15 (https://github.com/mfittko/dev-loops/pull/4065)
+Accepted — 2026-12-15 (https://github.com/mfittko/dev-loops/pull/4082)
 
 Amends [3909](./3909-same-round-unit-recovery.md): orchestrator recovery and the structured ask for an `operator:` recovery, which that record left to slice 2b, are decided here. Amends [3531](./3531-spec-decision-stop-rejudges-on-the-same-fan-in.md) for a crash re-entry without a findings log.
 
