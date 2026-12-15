@@ -33,7 +33,7 @@ const baseArgs = (extra = {}) => {
 const pending = (over = {}) => ({ id: 99, state: "PENDING", commit_id: HEAD, user: { login: "me" }, body: REVIEW_BODY, html_url: REVIEW_URL, ...over });
 
 /** Strict gh stub: routes by endpoint, records every call and fails on an unexpected one. */
-function makeStub({ review = pending(), afterReview, live = HEAD, login = "me", comments = [[{ id: 1 }, { id: 2 }]], afterComments } = {}) {
+function makeStub({ review = pending(), afterReview, live = HEAD, login = "me", comments = [[{ id: 1 }, { id: 2 }]], afterComments, postFails = false } = {}) {
   const calls = [];
   let posted = false;
   const respond = (value) => ({ code: 0, stdout: JSON.stringify(value), stderr: "" });
@@ -42,7 +42,12 @@ function makeStub({ review = pending(), afterReview, live = HEAD, login = "me", 
     assert.equal(command, "gh");
     assert.ok(opts?.timeoutMs > 0, "every gh child carries a timeout");
     const endpoint = args.find((a) => a.startsWith("repos/") || a === "user");
-    if (args.includes("POST")) { posted = true; return respond({ id: 99, html_url: REVIEW_URL }); }
+    if (args.includes("POST")) {
+      if (endpoint !== `repos/${REPO}/pulls/7/reviews/99/events`) throw new Error(`unexpected POST: ${args.join(" ")}`);
+      if (postFails) return { code: 1, stdout: "", stderr: "boom" };
+      posted = true;
+      return respond({ id: 99, html_url: REVIEW_URL });
+    }
     if (endpoint === "user") return respond({ login });
     if (endpoint === `repos/${REPO}/pulls/7`) return respond({ head: { sha: live } });
     if (endpoint === `repos/${REPO}/pulls/7/reviews/99`) return respond(posted && afterReview ? afterReview : review);
@@ -60,13 +65,15 @@ const run = async (args, stub) => {
   return JSON.parse(out);
 };
 
+const NO_REFUSAL = new Error("expected a refusal");
+
 const refusal = async (args, stub) => {
   try {
     await run(args, stub);
   } catch (error) {
     return error;
   }
-  throw new Error("expected a refusal");
+  throw NO_REFUSAL;
 };
 
 test("ui-review-submit rejects bad arguments before any gh call", async () => {
@@ -89,8 +96,8 @@ test("ui-review-submit rejects bad arguments before any gh call", async () => {
   ];
   for (const [name, args] of cases) {
     const stub = makeStub();
-    const error = await refusal(args, stub).catch((e) => e);
-    assert.ok(error instanceof Error, name);
+    const error = await refusal(args, stub);
+    assert.notEqual(error, NO_REFUSAL, name);
     assert.equal(stub.calls.length, 0, `${name}: no gh call`);
   }
 });
@@ -139,6 +146,7 @@ test("ui-review-submit refuses a live PR head that differs from --head", async (
   const stub = makeStub({ live: "b".repeat(40) });
   const error = await refusal(baseArgs(), stub);
   assert.equal(error.reason, "head_mismatch");
+  assert.equal(error.observed.liveHead, "b".repeat(40));
   assert.match(error.recovery, /loop ui-review-report/u);
   assert.equal(stub.posts().length, 0);
 });
@@ -190,9 +198,43 @@ test("ui-review-submit refuses a review that is not PENDING, a COMMENTED one inc
     const stub = makeStub({ review: pending({ state }) });
     const error = await refusal(baseArgs(), stub);
     assert.equal(error.reason, "not_pending");
-    assert.ok(error.recovery.includes(REVIEW_URL) && /already submitted/u.test(error.recovery));
+    assert.ok(error.recovery.includes(REVIEW_URL) && /already submitted/u.test(error.recovery) && /--review-id/u.test(error.recovery));
+    assert.deepEqual(error.observed, { state, reviewAuthor: "me" });
     assert.equal(stub.posts().length, 0);
   }
+});
+
+test("ui-review-submit points at the review URL when the POST fails", async () => {
+  const sha = previewHash({ reviewId: 99, head: HEAD, body: BODY });
+  const stub = makeStub({ postFails: true });
+  const error = await refusal(baseArgs({ "--confirmed-preview": sha }), stub);
+  assert.notEqual(error, NO_REFUSAL);
+  assert.ok(error.recovery.includes(REVIEW_URL) && /may have succeeded/u.test(error.recovery));
+});
+
+test("ui-review-submit names the original report body when only the composed body is refused", async () => {
+  const stub = makeStub({ review: pending({ body: "See #123 for the baseline." }) });
+  const error = await refusal(baseArgs(), stub);
+  assert.equal(error.reason, "body_refused");
+  assert.match(error.recovery, /original report body/u);
+  assert.equal(stub.posts().length, 0);
+});
+
+test("ui-review-submit treats a null review body as empty and verifies a CRLF round trip", async () => {
+  const emptyBody = composeBody("Adjudicated: the diagnostic is explained.", "");
+  const preview = await run(baseArgs(), makeStub({ review: pending({ body: null }) }));
+  assert.equal(preview.previewBody, emptyBody);
+  const sha = previewHash({ reviewId: 99, head: HEAD, body: BODY });
+  const crlf = BODY.replace(/\n/gu, "\r\n");
+  const result = await run(baseArgs({ "--confirmed-preview": sha }), makeStub({ afterReview: pending({ state: "COMMENTED", body: crlf }) }));
+  assert.equal(result.verified.bodyMatches, true);
+});
+
+test("ui-review-submit refuses a comments response that is not a list of pages", async () => {
+  const stub = makeStub({ comments: { message: "oops" } });
+  const error = await refusal(baseArgs(), stub);
+  assert.equal(error.reason, "comments_unreadable");
+  assert.ok(error.recovery.includes(REVIEW_URL));
 });
 
 test("ui-review-submit refuses an operator-owned line in the summary before any write", async () => {

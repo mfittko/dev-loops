@@ -117,6 +117,8 @@ export function renderError(error) {
   return JSON.stringify(payload);
 }
 
+const lf = (text) => text.replace(/\r\n/gu, "\n");
+
 export function composeBody(summary, reviewBody) {
   return `${summary.trim()}\n\n<details><summary>UI review report</summary>\n\n${reviewBody}\n\n</details>`;
 }
@@ -145,12 +147,17 @@ export async function runCli(
 
   // Every gh child, including the ones the shared helpers spawn, runs under one timeout.
   const run = (command, args, childEnv, stdin, opts) => runChild(command, args, childEnv, stdin, { ...opts, timeoutMs: GH_TIMEOUT_MS });
-  const gh = { env, ghCommand: "gh", runChild: run };
+  const gh = { env, ghCommand: "gh", runChild: run, timeoutMs: GH_TIMEOUT_MS };
   const reviewPath = `repos/${repo}/pulls/${options.pr}/reviews/${options.reviewId}`;
-  const readReview = async () => ({
-    review: await ghJson(["api", reviewPath], gh),
-    comments: flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `${reviewPath}/comments?per_page=100`], gh)),
-  });
+  const readReview = async () => {
+    const review = await ghJson(["api", reviewPath], gh);
+    const raw = await ghJson(["api", "--paginate", "--slurp", `${reviewPath}/comments?per_page=100`], gh);
+    if (!Array.isArray(raw)) {
+      throw refuse("comments_unreadable", `The inline comments of review ${options.reviewId} came back as ${typeof raw}, not a list of pages.`,
+        `Open ${review?.html_url ?? `https://github.com/${repo}/pull/${options.pr}`} and check the review, then rerun the same command.`);
+    }
+    return { review, comments: flattenPaginatedSlurp(raw) };
+  };
 
   const { review, comments } = await readReview();
   const reviewUrl = typeof review?.html_url === "string" && review.html_url.length > 0 ? review.html_url : `https://github.com/${repo}/pull/${options.pr}`;
@@ -158,13 +165,14 @@ export async function runCli(
   // A submit moves the review out of PENDING, so a rerun after a submit lands here and needs no receipt.
   if (review?.state !== "PENDING") {
     throw refuse("not_pending", `Review ${options.reviewId} is ${review?.state ?? "in an unknown state"}, not PENDING.`,
-      `Open ${reviewUrl}: the review is already submitted, so do not rerun ui-review-submit.`);
+      `Open ${reviewUrl}. If this is your review, it is already submitted and must not be rerun. Otherwise check --review-id.`,
+      { state: review?.state ?? null, reviewAuthor: review?.user?.login ?? null });
   }
   const livePr = await ghJson(["api", `repos/${repo}/pulls/${options.pr}`], gh);
   const liveHead = livePr?.head?.sha;
   const freshReport = `Run \`loop ui-review-report --pr ${options.pr}\` again at the current head, then rerun ui-review-submit with the new reviewId and head.`;
   if (liveHead !== options.head) {
-    throw refuse("head_mismatch", `Live PR head (${liveHead ?? "unknown"}) differs from --head (${options.head}).`, freshReport, { liveHead });
+    throw refuse("head_mismatch", `Live PR head (${liveHead ?? "unknown"}) differs from --head (${options.head}).`, freshReport, { liveHead: liveHead ?? null });
   }
   if (review.commit_id !== options.head) {
     throw refuse("review_head_mismatch", `Review commit_id (${review.commit_id ?? "unknown"}) differs from --head (${options.head}).`, freshReport, { reviewCommitId: review.commit_id ?? null });
@@ -178,12 +186,16 @@ export async function runCli(
     throw refuse("author_mismatch", `Authenticated login (${login}) differs from --author (${options.author}).`, ownSession, { authenticatedLogin: login });
   }
 
+  const guard = (text, recovery) => {
+    try {
+      guardCommentBodyNoIssuePrIds(text, { ref: "ui review submit body" });
+    } catch (error) {
+      throw Object.assign(error, { reason: "body_refused", recovery });
+    }
+  };
+  guard(summary, "Remove the refused line or id from the summary file, then rerun without --confirmed-preview.");
   const body = composeBody(summary, typeof review.body === "string" ? review.body : "");
-  try {
-    guardCommentBodyNoIssuePrIds(body, { ref: "ui review submit body" });
-  } catch (error) {
-    throw Object.assign(error, { reason: "body_refused", recovery: "Remove the refused line or id from the summary file, then rerun without --confirmed-preview." });
-  }
+  guard(body, `The summary is clean, so the refused line comes from the original report body of review ${options.reviewId}. Open ${reviewUrl}, then restage the report with \`loop ui-review-report --pr ${options.pr}\`.`);
   const previewSha256 = previewHash({ reviewId: options.reviewId, head: options.head, body });
   const base = { ok: true, pr: options.pr, reviewId: options.reviewId, reviewUrl };
 
@@ -195,12 +207,16 @@ export async function runCli(
       throw refuse("preview_mismatch", "--confirmed-preview does not match the body composed from the live review.",
         "Rerun the same command without --confirmed-preview, read the new previewBody and use its previewSha256.", { previewSha256 });
     }
-    await submitPendingReview({ repo, pr: options.pr, reviewId: options.reviewId, event: "COMMENT", body }, gh);
+    try {
+      await submitPendingReview({ repo, pr: options.pr, reviewId: options.reviewId, event: "COMMENT", body }, gh);
+    } catch (error) {
+      throw Object.assign(error, { recovery: `The submit may have succeeded before it failed. Open ${reviewUrl} and check the review state before any rerun.` });
+    }
     const after = await readReview();
     const observed = {
       state: after.review?.state ?? null,
       commitId: after.review?.commit_id ?? null,
-      bodyMatches: (after.review?.body ?? "").trim() === body.trim(),
+      bodyMatches: lf(after.review?.body ?? "").trim() === lf(body).trim(),
       inlineComments: after.comments.length,
     };
     if (observed.state !== "COMMENTED" || observed.commitId !== options.head || !observed.bodyMatches || observed.inlineComments !== comments.length) {
