@@ -366,6 +366,51 @@ test("a template holds no run value; a changed source or rule text changes its d
   }))));
 });
 
+test("a rule-ref marker makes a rule ID cite-only, and a marker for an undefined rule refuses with rule_unresolved", async () => {
+  const stubs = (extra) => [...ruleIdsIn(TEMPLATE_WORKER_RULES).map((id) => `<!-- rule: ${id} -->\n\`${id}\`: stub text.\n`), "<!-- rule: TEST-ROLE-RULE-ONE -->\n`TEST-ROLE-RULE-ONE`: one.\n", "<!-- rule: TEST-ROLE-RULE-CITED -->\n`TEST-ROLE-RULE-CITED`: cited.\n", ...extra].join("\n");
+  const buildWith = async (root, procedure) => {
+    await mkdir(path.join(root, "skills/docs"), { recursive: true });
+    await mkdir(path.join(root, "agents/templates"), { recursive: true });
+    await writeFile(path.join(root, "skills/docs/rules.md"), stubs([]));
+    await writeFile(path.join(root, "agents/templates/review.md"), procedure);
+    return buildSourceTemplate("review", { docsDir: path.join(root, "skills/docs") });
+  };
+  await withRoot(async (root) => {
+    const cited = await buildWith(root, "Apply `TEST-ROLE-RULE-ONE` and <!-- rule-ref: TEST-ROLE-RULE-CITED --> `TEST-ROLE-RULE-CITED`.\n");
+    assert.equal(cited.ok, true, JSON.stringify(cited));
+    assert.ok(cited.text.includes("### TEST-ROLE-RULE-ONE"), "a plain mention inlines the rule");
+    assert.ok(cited.text.includes("`TEST-ROLE-RULE-CITED`"), "the cited ID stays as provenance");
+    assert.equal(cited.text.includes("### TEST-ROLE-RULE-CITED"), false, "a cited ID delivers no rule body");
+    const linked = await buildWith(root, "Apply [TEST-ROLE-RULE-CITED](rules.md).\n");
+    assert.ok(linked.text.includes("### TEST-ROLE-RULE-CITED"), "a link mention without the marker still inlines");
+    const tight = await buildWith(root, "Apply <!--rule-ref: TEST-ROLE-RULE-CITED--> `TEST-ROLE-RULE-CITED`.\n");
+    assert.equal(tight.text.includes("### TEST-ROLE-RULE-CITED"), false, "a no-space marker is cite-only like the validator accepts");
+    const bare = await buildWith(root, "Apply rule-ref: TEST-ROLE-RULE-CITED.\n");
+    assert.ok(bare.text.includes("### TEST-ROLE-RULE-CITED"), "bare rule-ref text without a comment still inlines");
+    const missing = await buildWith(root, "Apply <!-- rule-ref: TEST-ROLE-RULE-MISSING -->.\n");
+    assert.equal(missing.ok, false);
+    assert.equal(missing.reason, "rule_unresolved");
+    assert.ok(missing.recovery.length > 0, "the refusal names a recovery");
+  });
+});
+
+test("every role template cites DESIGN-SIMPLEST-FIRST, OPS-POLICY-HOOK-DENIAL-RECOVERABLE and WORKTREE-SCRIPT-LAUNCHER-CWD without their bodies", () => {
+  const CITED = ["DESIGN-SIMPLEST-FIRST", "OPS-POLICY-HOOK-DENIAL-RECOVERABLE", "WORKTREE-SCRIPT-LAUNCHER-CWD"];
+  const clause = "a failed correction stops the actor, which hands back the original denial and the correction result verbatim";
+  for (const role of ["coordinator", "fixer", "review", "judge", "developer", "docs", "quality", "refiner"]) {
+    const source = readFileSync(path.join(REPO_ROOT, `agents/templates/${role}.md`), "utf8");
+    const { text } = roleTemplateBuilder(role)();
+    for (const id of CITED) {
+      assert.equal(text.includes(`### ${id}`), false, `${role}: ${id} body is not inlined`);
+      if (source.includes(id)) assert.ok(text.includes(id), `${role}: ${id} stays named`);
+    }
+    assert.equal(text.includes("### PURPOSE-GUIDANCE-FIRST"), false, `${role}: PURPOSE-GUIDANCE-FIRST body is not inlined`);
+    if (["review", "coordinator"].includes(role)) assert.ok(text.includes(clause), `${role}: failed-correction clause`);
+    if (["review", "judge", "fixer"].includes(role)) assert.ok(text.includes("answer the three questions of"), `${role}: PURPOSE-GUIDANCE-FIRST sentence`);
+    if (["developer", "docs", "quality"].includes(role)) assert.ok(text.includes("<toolchainRoot>/skills/docs/structural-quality.md"), `${role}: structural-quality read`);
+  }
+});
+
 // A2: the bytes a bound template pull prints for a mode selection are committed per role, up to the Rules heading. The inlined
 // rule bodies are not committed: the rule-ID checks below read them from the built text, so an edit of a rule in skills/docs/
 // leaves the fixtures untouched. A missing fixture fails the test; the file read below throws.
