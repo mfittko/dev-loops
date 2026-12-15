@@ -72,7 +72,7 @@ Output filtering:
 - `scripts/github/reply-resolve-review-threads.mjs` (`gate reply-resolve`: Reply and resolve review threads): ` Usage: reply-resolve-review-threads.mjs --repo <owner/name> --pr <number> [--author <login>] (((--message <text> | stdin) --disposition <fixed|deferred|rejected>) | --message-map <path>) [--resolve] `
 - `scripts/github/report-head-declared-keys.mjs`: ` Usage: report-head-declared-keys.mjs --head-root <path> `
 - `scripts/github/request-copilot-review.mjs` (`gate request-copilot`: Request Copilot review): ` Usage: request-copilot-review.mjs --repo <owner/name> --pr <number> `
-- `scripts/github/rerun-failed-ci.mjs`: ` Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--run-id <id>] [--job <failed job name> ... --reason <text>] `
+- `scripts/github/rerun-failed-ci.mjs`: ` Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--run-id <id>] [--job <failed job name> ... --reason <text>] [--check-state-mismatch] `
 - `scripts/github/resolve-angle-carry-forward.mjs`: ` Usage: resolve-angle-carry-forward.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate> --prev-head <sha> --head-sha <sha> [--tmp-root <path>] [--rerun-angle <angle>]... `
 - `scripts/github/resolve-handoff-candidates.mjs`: ` Usage: resolve-handoff-candidates.mjs --repo <owner/name> --pr <number> [--changed-files <a,b,c>] [--pr-author <login>] `
 - `scripts/github/resolve-tracker-local-spec.mjs`: ` Usage: resolve-tracker-local-spec.mjs (--repo <owner/name> --issue <number> | --issue-url <github-issue-url>) `
@@ -130,7 +130,7 @@ Output filtering:
 - `scripts/loop/gate-finding-classes.mjs` (`gate finding-classes`: Report the most frequent act-judged finding angles of each PR first draft_gate round (offline)): ` Usage: gate finding-classes [--repo <owner/name>] [--top <n>] [--tmp-root <path>] [--copilot-file <path>] `
 - `scripts/loop/gate-prior-heads.mjs` (`gate prior-heads`: List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)): ` Usage: gate prior-heads --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> [--tmp-root <path>] `
 - `scripts/loop/gh-calls.mjs` (`loop gh-calls`: Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)): ` Usage: loop gh-calls [--log <path>] `
-- `scripts/loop/hook-commit-proposal.mjs` (`loop hook-commit-proposal`: Print the read-only hook diff proposal and the exact ask question for a lane (HOOK-COMMIT-ASK-APPROVAL)): ` Usage: hook-commit-proposal.mjs --lane <kind>-<n> [--jq <filter>] [--silent] `
+- `scripts/loop/hook-commit-proposal.mjs` (`loop hook-commit-proposal`: Print the hook diff proposal and the exact ask question for a lane, read-only; --commit &lt;digest> is the operator-only commit route (HOOK-COMMIT-ASK-APPROVAL)): ` Usage: hook-commit-proposal.mjs --lane <kind>-<n> [--commit <digest>] [--jq <filter>] [--silent] `
 - `scripts/loop/info.mjs` (`loop info`: Show read-only issue/PR state summary): ` Usage: loop info --issue <number> | loop info --pr <number> `
 - `scripts/loop/inspect-run-viewer-ci-changes.mjs`: ` Usage: inspect-run-viewer-ci-changes.mjs <changed-files-path> `
 - `scripts/loop/inspect-run-viewer.mjs` (`inspect viewer`: Start inspection viewer): ` Usage: inspect-run-viewer.mjs [--repo <owner/name>] `

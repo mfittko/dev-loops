@@ -70,6 +70,8 @@ A gate-script recovery that names `operator:` is a `destructive_action` decision
 
 Merge approval by question (`MERGE-ASK-APPROVAL`, owned by [merge preconditions](./merge-preconditions.md), ADR 0315). Under Claude Code, the orchestrator obtains the per-merge approval of an escalated or stable-release merge by asking one question: `Approve merge of <owner/name> PR #<n> at head <40-hex> with patch-id <40-hex>?` The orchestrator fills in the current head SHA and patch-id (it leaves out ` with patch-id <40-hex>` when the merge check prints none), offers the options exactly `Yes` (description exactly `Approve this merge`) and `No` (description exactly `Do not merge`) with no other field such as a preview, and sets single select. Only the answer exactly `Yes` counts. A yes answer is the approval. The PostToolUse hook records it and posts the `approve merge` line. The orchestrator and every subagent never post that line and never read or write the record directory. After a head change, the orchestrator asks the question again only when the patch-id also changed, or when the approved question or the current `merge-pr.mjs --check` output carries no patch-id. On a machine that holds the hook key, `merge-pr.mjs` refuses a hand-typed line, so the question (or an APPROVED review on the current head) is the only path. A reader without the key (Pi, the CI gate-evidence runner) treats a hook-marked comment as a plain line. Under Pi, without the key, the operator keeps posting the comment line by hand. A Pi session on a machine that also holds the key is refused; its recovery is an APPROVED review on the current head, or running the merge under Claude Code.
 
+When a worker hands back a pending hook diff, the orchestrator follows `HOOK-COMMIT-ASK-APPROVAL` in [merge preconditions](./merge-preconditions.md) and does not improvise the handoff.
+
 <!-- rule: MAIN-AGENT-ASK-NOT-BLOCK-LANES -->
 `MAIN-AGENT-ASK-NOT-BLOCK-LANES`: The orchestrator uses the available question tool's interaction mode for decisions under `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`.
 
@@ -98,9 +100,6 @@ For a signed owner decision blocked in Codex, follow the [handoff and bounded ob
 
 <!-- rule: MAIN-AGENT-DISPATCH-CLOSES-ISSUE -->
 `MAIN-AGENT-DISPATCH-CLOSES-ISSUE`: Each new coordinator dispatch targets an issue that closes in one PR (`Closes #N`), and the orchestrator cuts no new slices unless a lane is blocked now (operator, 2026-11-17). A recurring issue may close the small folded issues listed under it. The PR keeps one `Closes #N` line for the recurring issue, and the orchestrator closes each folded issue with a fix comment after the merge.
-
-<!-- rule: MAIN-AGENT-OPERATOR-ROUND-SCRIPT -->
-`MAIN-AGENT-OPERATOR-ROUND-SCRIPT`: The orchestrator hands each operator commit round over as one prepared bash script under `tmp/` (operator, 2026-12-08). The operator runs it with one `bash <path>` command, or `! bash <path>` under Claude Code. The script stops at the first failed step and never pushes. It refuses to stage when `git status --porcelain` differs from the expected changed-file list, and it prints the differing paths. After that refusal, the orchestrator corrects the file list or the lane output and hands over a new script.
 
 ## Refiner dispatch
 

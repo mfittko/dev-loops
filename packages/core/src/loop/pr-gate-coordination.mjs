@@ -148,9 +148,12 @@ function ciAgentRemedy(input, ciStatus) {
   }
   return remedyOrOperator(input, (repo, pr) => ({
     command: `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 600`,
-    summary: "Wait for the head checks to confirm CI, then re-run gate coordination.",
+    summary: "Wait for the head checks to confirm CI, then re-run gate coordination. When the wait result lists `checkStateMismatches` and carries a `recovery` (rerun-failed-ci.mjs --check-state-mismatch), run that `recovery` once for the head, then wait again; hand back when the mismatch recurs after that rerun.",
   }));
 }
+
+// A wait_for_ci result keeps the remedy command, never the operator-decision fallback of a missing repo or PR.
+const waitRemedy = (remedy) => (remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
 
 // Issue 3105: strip the merge-blocking markers (see pr-title-markers.mjs) and name the title edit.
 function titleMarkerAgentRemedy(input) {
@@ -1527,6 +1530,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
           loopDisposition: DISPOSITION.PENDING,
           gateBoundary: PR_CHECKPOINT.DRAFT_REVIEW,
           nextAction: PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
+          ...waitRemedy(ciAgentRemedy(input, ciStatus)),
           reason: draftGateCarried ? "The draft_gate verdict is carried from an earlier head, and this repo requires green current-head CI before `mark-ready`, so wait for CI to settle green before marking ready for review." : "The PR is still draft, and this repo requires green current-head CI before entering `draft_gate`, so wait for CI to settle green before running the draft gate.",
         });
       }
@@ -1712,6 +1716,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         loopDisposition: DISPOSITION.PENDING,
         gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
         nextAction: PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
+        ...waitRemedy(ciAgentRemedy(input, ciStatus)),
         reason: waitReason,
       });
     }
