@@ -23,7 +23,7 @@ Accepted residuals, joined to the ceiling of ADR 0295 and ADR 0344:
 - `git --config-env=alias.y=X y` with the command in an environment variable.
 - A git alias stored by `git config alias.x '!...'` and run by a later command.
 - A shell-built word such as `node $E`.
-- The short exec flags `git rebase -x`, `git clone -u`, `git ls-remote -u` and `git grep -O`.
+- The short exec flags `git rebase -x`, `git clone -u`, `git ls-remote -u`, `git grep -O` and `git difftool -x`.
 - The `find` exec actions `-exec`, `-execdir`, `-ok` and `-okdir`.
 - The GNU `sed` `e` command and `s///e` flag.
 

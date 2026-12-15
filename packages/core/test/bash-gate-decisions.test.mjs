@@ -1289,6 +1289,7 @@ test("read-only commands that name or quote the recorder are allowed for every a
     `git rebase -x 'node ${R}' HEAD~1`,
     `git clone -u 'node cli/index.mjs decision record --repo o/n' . x`,
     `git grep -O'node cli/index.mjs decision record' x`,
+    `git difftool -x 'node ${R}' HEAD~1`,
   ]) {
     for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${command} (role ${role})`);
   }
