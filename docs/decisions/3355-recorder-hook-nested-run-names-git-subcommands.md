@@ -14,7 +14,7 @@ The bypass list from PR 3307 holds forms a text-only hook cannot judge. ADR 0295
 
 ## Decision
 
-The nested-run check is case-sensitive. Each long option (`--exec`, `--pre`, `--extcmd`, `--ext-diff`, `--open-files-in-pager`, `--*-cmd`, `--upload-pack`, `--receive-pack`) matches as a whole word, so `--pre-glob` and `--exec-path` pass. The `--*-filter` atom becomes `filter-branch`. The short flags `-x`, `-u` and `-O` leave the check. `sed` and `find` join the file-command list.
+The nested-run check matches flags case-sensitively and git subcommand names (`bisect run`, `submodule foreach`, `filter-branch`) case-insensitively, because a case-insensitive filesystem dispatches `git SUBMODULE foreach`. Each long option (`--exec`, `--pre`, `--extcmd`, `--ext-diff`, `--open-files-in-pager`, `--*-cmd`, `--upload-pack`, `--receive-pack`) matches as a whole word, so `--pre-glob` and `--exec-path` pass. The `--*-filter` atom becomes `filter-branch`. The short flags `-x`, `-u` and `-O` leave the check. `sed` and `find` join the file-command list.
 
 Still denied: command and process substitution, `--exec`, `bisect run`, `-c key=value`, `alias.x=!`, `--pre`, `--extcmd`, `--ext-diff`, `git submodule foreach`, `git filter-branch`, `--open-files-in-pager`, `--*-cmd`, `--upload-pack`, `--receive-pack` and a `GIT_*=` or `*PAGER=` env prefix.
 
