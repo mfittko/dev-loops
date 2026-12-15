@@ -636,7 +636,7 @@ test("ensure: --pr (no --branch) derives pr-<n> and tracks an existing origin/pr
   }
 });
 
-// runCli --pr resolves the PR head branch (issue 4024); the library default above stays pr-<n>.
+// runCli --pr resolves the PR head branch; the library default above stays pr-<n>.
 async function runCliJson(argv, lookupPrHead) {
   let out = "";
   const io = { write: (chunk) => { out += chunk; return true; } };
@@ -687,6 +687,24 @@ test("runCli: a PR lookup failure refuses with the recovery and creates no workt
     // The default lookup, against an origin that names no GitHub repository.
     await assert.rejects(runCliJson(["--repo-root", root, "--pr", "4024"], undefined), /PR 4024.*no GitHub repository.*--branch <head branch>/);
     assert.equal(existsSync(wt), false);
+  } finally {
+    origin.cleanup();
+  }
+});
+
+test("runCli: a PR head name that branch normalization rewrites refuses; plain and slashed heads pass", async () => {
+  const origin = makeOriginRepo();
+  try {
+    publishBranch(origin.originGit, "fix/x", "slashed work");
+    const { root, git } = cloneRepo(origin.tmp, origin.originDir);
+    git("remote", "add", "upstream", origin.originDir);
+    const wt = path.join(root, "tmp", "worktrees", "dev-loops", "pr-4024");
+    for (const head of ["origin/feature-x", "refs/heads/feature-x", "refs/remotes/origin/feature-x", "upstream/fix-x"]) {
+      await assert.rejects(runCliJson(["--repo-root", root, "--pr", "4024"], async () => head), /PR 4024.*cannot be checked out by name/);
+      assert.equal(existsSync(wt), false);
+    }
+    const ok = await runCliJson(["--repo-root", root, "--pr", "4024"], async () => "fix/x");
+    assert.equal(ok.branchOrigin, "tracked-remote");
   } finally {
     origin.cleanup();
   }

@@ -859,6 +859,10 @@ export async function runCli(
     } catch (err) {
       throw new Error(`cannot read the head branch of PR ${options.pr}: ${err.message}. Re-run with --branch <head branch>.`);
     }
+    // ensureWorktree rewrites a --branch value through resolveRemoteAndBranch; a head name it would change lands on another branch.
+    if (resolveRemoteAndBranch("git", path.resolve(options.repoRoot), options.branch.trim()).branch !== options.branch.trim()) {
+      throw new Error(`the head branch "${options.branch}" of PR ${options.pr} starts with a remote or refs prefix, so it cannot be checked out by name.`);
+    }
   }
   const result = await ensureWorktree(options);
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });

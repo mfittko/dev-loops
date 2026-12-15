@@ -67,6 +67,14 @@ test("C1 a needs_reconcile envelope keeps its stop-rule order and still validate
   assert.equal(validateHandoffEnvelope(workOrder.handoff).ok, true);
 });
 
+test("C1 an issue-less needs_reconcile PR envelope stays refused", () => {
+  const envelope = buildDevLoopHandoffEnvelope(
+    { bundleKind: "needs_reconcile", selectedStrategy: "none", bundle: { bundleKind: "needs_reconcile", selectedStrategy: null, routeKind: "needs_reconcile", selectedGate: "fail_closed_reconcile", executionMode: "bounded_handoff", nextAction: "Reconcile the canonical state before routing.", requiredReads: [], activeArtifact: artifact("pr", { pr: 2900, issue: null }) } },
+    { workflow: { humanMergeOnly: true } }, { currentHeadSha: "a".repeat(40) }, { repoSlug: "o/r", repoRoot: "/checkout-a" },
+  );
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope }), CoordinatorWorkOrderRefusal);
+});
+
 test("C1 a free-form brief, appended instructions, payload JSON or summary file is refused", () => {
   const envelope = issueEnvelope();
   for (const extra of [{ brief: "do X" }, { instructions: "also Y" }, { payload: {} }, { summaryFile: "s.md" }, { overrides: { mergeAuthorized: true } }]) {
