@@ -228,7 +228,9 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     repoRoot,
   });
   if (adrTripwire.outcome === "block") {
-    throw new Error(`PR #${options.pr} blocked by the ADR tripwire: ${adrTripwire.reasons.join("; ")}`);
+    const blocked = new Error(`PR #${options.pr} blocked by the ADR tripwire: ${adrTripwire.reasons.join("; ")}`);
+    blocked.recovery = "Apply ADR-OVER-WAIVER in skills/docs/decision-record-contract.md: add a decision record to the PR, or ask the operator for an adr-tripwire:allow line only for a deliberate no-ADR case.";
+    throw blocked;
   }
   // A PR that changes the .devloops standingAuthorizations block also needs a
   // fresh head-pinned human approval, even with its decision record present.

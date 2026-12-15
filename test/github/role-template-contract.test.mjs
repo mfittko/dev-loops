@@ -458,6 +458,33 @@ test("the keyed-section selection of each role template prints bytes identical t
   assert.match(ruleBody("judge", "REFINE-STATE-RECOVERY-ROWS"), /^`REFINE-STATE-RECOVERY-ROWS`: a spec/, "the refiner rule is its own bullet");
 });
 
+test("the coordinator template inlines the coordinator-scoped dev-loop skill rules and none of the main-session text (D1)", () => {
+  const text = roleTemplateBuilder("coordinator")().text;
+  const kept = {
+    "DEV-LOOP-STARTUP-CLAIM": "Queue pickup, `info`, review routes",
+    "DEV-LOOP-PREFLIGHT-PR-GATE": "Run `node <dev-loops-package-root>/cli/index.mjs loop gate-coordination",
+    "DEV-LOOP-WORKTREE-CWD": "Always run `git fetch origin` before creating or reusing any worktree.",
+    "DEV-LOOP-RESUME-CHECKPOINT": "6. The outer-loop checkpoint".replace("6", "5"),
+    "DEV-LOOP-FALLBACK-GATE-POSTER": "6. When `@dev-loops/core` is available again",
+    "DEV-LOOP-WRAPPER-READS": "5. **NEVER `| python3`",
+    "DEV-LOOP-FIXER-JOIN": "The next gate round judges the fix at the pushed head.",
+    "DEV-LOOP-BOUNDED-WATCH": "the PreToolUse Bash-gate denies it.",
+    "DEV-LOOP-PROBE-TIMEOUT-CEILING": "Run `reissue` unchanged in the foreground until the wait settles.",
+    "DEV-LOOP-FOREGROUND-PROBE": "Run the probe in the foreground.",
+    "DEV-LOOP-BOUNDED-EXHAUSTIVE": "An unbounded blocking watch is never sanctioned.",
+    "DEV-LOOP-RUNNER-STOP-CONDITIONS": "quotes the denial text verbatim in its report and stops.",
+    "DEV-LOOP-NO-GATE-EXEMPTIONS": "All PRs must pass the full gate pipeline before merge.",
+    "DEV-LOOP-AUTHORITY-BOUNDARY": "Stop and ask rather than guessing when facts don't agree.",
+  };
+  for (const [id, tail] of Object.entries(kept)) {
+    const body = text.split(`### ${id}\n\n`)[1]?.split("\n\n### ")[0] ?? "";
+    assert.ok(body.includes(tail), `${id} is inlined in full, through "${tail}"`);
+  }
+  for (const gone of ["Handoff envelope precedence", "Pending retrospective:", "Agent-level stall", "Stale-installed-CLI", "Headless auto-refine", "Shorthand issue-based auto trigger", "Judge between fan-in and the fixer", "Spec authority is engaged by default"]) {
+    assert.equal(text.includes(gone), false, `the coordinator template holds no "${gone}" text`);
+  }
+});
+
 test("the same-head retirement exception has one owner rule, cited by the coordinator template and stated once in the gate-coordinator template (R31)", () => {
   const ID = "GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION";
   const sentence = "when a posted-verdict retirement refusal names `operator`";

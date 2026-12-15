@@ -85,7 +85,7 @@ test("Codex MAIN supervises native joins and reports blockers without claiming u
 });
 
 test("the initial Codex coordinator dispatch uses the fresh emitter on all public instruction surfaces", async () => {
-  for (const file of ["skills/docs/main-agent-contract.md", "skills/docs/public-dev-loop-contract.md", "skills/dev-loop/SKILL.md"]) {
+  for (const file of ["skills/docs/main-agent-contract.md", "skills/dev-loop/SKILL.md"]) {
     const body = await readRepo(file);
     assert.match(body, /emit-coordinator-work-order\.mjs --entry fresh --harness codex`.*dispatch(?:es)? its `dispatchPayload` unchanged/s, file);
     assert.doesNotMatch(body, /gate resolve-role --conductor --harness codex/, file);

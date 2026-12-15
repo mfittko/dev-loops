@@ -53,6 +53,7 @@ The combined release retrospective decides whether to file, fold or drop each fo
 Before creating an issue, including a retro follow-up, ask the operator with the title, milestone and
 priority and Yes/No options. Use the ask tool or a direct question if that tool is unavailable.
 The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runbook.md) have standing authorization.
+When creating GitHub issues via `dev-loops-run --repo-root <checkout> scripts/github/create-issue.mjs`, always include `--assignee @me`.
 
 ## Questions to the operator
 

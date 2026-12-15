@@ -207,11 +207,59 @@
       "enforcement": "doc"
     },
     {
+      "id": "DEV-LOOP-AUTHORITY-BOUNDARY",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-BOUNDED-EXHAUSTIVE",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-BOUNDED-WATCH",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-FALLBACK-GATE-POSTER",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-FIXER-JOIN",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-FOREGROUND-PROBE",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-NO-GATE-EXEMPTIONS",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-PREFLIGHT-PR-GATE",
+      "enforcement": "doc"
+    },
+    {
       "id": "DEV-LOOP-PROBE-TIMEOUT-CEILING",
       "enforcement": "doc"
     },
     {
+      "id": "DEV-LOOP-RESUME-CHECKPOINT",
+      "enforcement": "doc"
+    },
+    {
       "id": "DEV-LOOP-RUNNER-STOP-CONDITIONS",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-STARTUP-CLAIM",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-WORKTREE-CWD",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-WRAPPER-READS",
       "enforcement": "doc"
     },
     {

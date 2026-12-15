@@ -440,10 +440,8 @@ test("buildResolveDevLoopStartupResult maps linked Copilot follow-up to the PR f
   assert.equal(result.selectedStrategy, "copilot_pr_followup");
   assert.deepEqual(result.requiredReads, [
     "skills/docs/public-dev-loop-contract.md",
-    "skills/docs/retrospective-checkpoint-contract.md",
     "skills/copilot-pr-followup/SKILL.md",
     "skills/docs/copilot-loop-operations.md",
-    "skills/docs/decision-record-contract.md",
   ]);
   assert.equal(result.canonicalStateSummary.target.kind, "pr");
   assert.equal(result.canonicalStateSummary.target.pr, 92);
@@ -3664,7 +3662,7 @@ test("wait_watch narrows initial reading and fresh re-entry restores destination
     assert.deepEqual(next.requiredReads, refreshed.requiredReads);
     assert.equal(next.requiredReads.includes("skills/docs/wait-watch-procedure.md"), false);
     assert.ok(next.requiredReads.includes("skills/copilot-pr-followup/SKILL.md"));
-    assert.ok(next.requiredReads.includes("skills/docs/retrospective-checkpoint-contract.md"));
+    assert.equal(next.requiredReads.includes("skills/docs/retrospective-checkpoint-contract.md"), false);
   }
 });
 

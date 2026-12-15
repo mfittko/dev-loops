@@ -970,6 +970,28 @@ test("the Codex policy-ready refusal carries a handoff for ready and leaves the 
   }
 });
 
+test("the ADR tripwire refusal names ADR-OVER-WAIVER and the decision-record contract in its recovery", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-tripwire-"));
+  try {
+    const { env } = await preReadyGhStub(tempDir, { headSha: "a".repeat(40), baseSha: "b".repeat(40) });
+    await assert.rejects(
+      () => readyForReview({ repo: "owner/repo", pr: 17 }, {
+        env, repoRoot: tempDir, runChild: env[GH_RUNNER],
+        evaluatePrSizeBudget: passingSizeBudget,
+        evaluateAdrTripwire: () => ({ ...passingAdrTripwire(), outcome: "block", reasons: ["no record"] }),
+      }),
+      (error) => {
+        assert.match(error.message, /blocked by the ADR tripwire: no record/);
+        assert.match(error.recovery, /ADR-OVER-WAIVER/);
+        assert.match(error.recovery, /skills\/docs\/decision-record-contract\.md/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("a standingAuthorizations change is marked ready with an approve merge <headSha> comment from the repo owner", async () => {
   const result = await readyWithPolicyChange([{ user: { login: "owner", type: "User" }, body: "approve merge abc123def456" }]);
   assert.equal(result.ok, true);

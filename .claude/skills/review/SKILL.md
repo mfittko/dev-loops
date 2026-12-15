@@ -18,7 +18,7 @@ lifecycle transition, waits on CI, auto-resolves, or satisfies lifecycle evidenc
 board move, or assignee claim. Enter either from the interactive review-intent
 shortcut or deterministically via `loop startup --pr <n> --review`; neither path
 consults the single-contributor ownership gate. Read the
-[ownership boundary](../docs/public-dev-loop-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup)
+[ownership boundary](../docs/public-dev-loop-maintainer-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup)
 when distinguishing this route from write-capable follow-up, which stays gated.
 
 ## Interface
