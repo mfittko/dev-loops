@@ -18,7 +18,7 @@ import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-hel
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
-import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
+import { closingRefs, prBodyReopensIssue, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 import { editPr as coreEditPr } from "./edit-pr.mjs";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
@@ -324,7 +324,7 @@ function formatDeferredFindingEntry({ fingerprint, severity, angle, summary, ref
   return `- \`${sanitizeCodeSpan(fingerprint)}\` **${sanitizeInline(normalizeSeverity(severity))}** (\`${safeAngle}\`): ${detail}`;
 }
 
-const DEFERRED_SUMMARY_MARKER = "<!-- dev-loops:deferred-summary -->";
+export const DEFERRED_SUMMARY_MARKER = "<!-- dev-loops:deferred-summary -->";
 
 // The one definition of the second line: the builder writes it and isDeferralCommentFromPr matches it.
 const deferralSourceLine = (repo, pr) => `Gate findings deferred from https://github.com/${repo}/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):`;
@@ -381,7 +381,7 @@ const releaseRecovery = (issue, bodyCloses) => (bodyCloses
   : `remove the manual issue link from the PR, then run the same gate command again`);
 
 /**
- * Release the PR's closing reference to the deferral target (ADR 3892): rewrite the body read just now so it no
+ * Release the PR's closing reference to the deferral target (ADR 3892; a last slice keeps it, ADR 4122): rewrite the body read just now so it no
  * longer closes `issue`, then reread GitHub's closing relationship. Returns `closingRelationship`
  * `{ issue, released, reason, recovery }`; it writes nothing when the rewritten body would not resolve to `issue`
  * through the selectPrClosingIssue rule.
@@ -393,6 +393,10 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
     return { issue, released: false, reason: `the PR body could not be read for pull request ${pr}`, recovery: releaseRecovery(issue, true) };
   }
   const body = before.body;
+  // ADR 4122: a PR with no Non-goals reopen line naming the issue is its last slice; it keeps its closing reference and merge-pr files the follow-up.
+  if (!prBodyReopensIssue(body, issue)) {
+    return { issue, released: false, reason: `the PR is the last slice of issue ${issue} (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr moves the deferred findings to a follow-up issue`, recovery: null };
+  }
   const next = releaseClosingRefs(body, { ownRepo: repo, issue, pr });
   if (next !== body) {
     const left = closingRefs(next, repo);
@@ -431,7 +435,8 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
 // otherwise be misread as an already-listed fingerprint and silently drop a
 // deferred finding. Tightening the match can at worst list a duplicate
 // (harmless dup entry), never drop one.
-const LISTED_FINGERPRINT_RE = /^- `([0-9a-f]{16})`/gm;
+// Group 1 is the fingerprint; the whole match is the bullet line (merge-pr copies it into the follow-up issue, ADR 4122).
+export const LISTED_FINGERPRINT_RE = /^- `([0-9a-f]{16})`.*$/gm;
 
 /**
  * Read the fingerprints already listed in the comment target's existing
@@ -476,7 +481,9 @@ async function fetchDeferralRecord(
  * already lists are skipped; nothing is posted when none remain. Returns
  * `{ issueNumber, appendedFingerprints, closingRelationship? }` where `issueNumber` is the target's
  * number (an issue or the PR). A target that came from the closing relationship is released after the
- * comment: the PR body stops closing it and `closingRelationship` reports the reread (ADR 3892). Dependencies are injectable for tests;
+ * comment only when a Non-goals reopen line in the PR body names it: the PR body then stops closing it and `closingRelationship`
+ * reports the reread (ADR 3892). Otherwise the PR keeps its closing reference and `closingRelationship` reports released false
+ * with the last-slice reason (ADR 4122). Dependencies are injectable for tests;
  * `commentIssue` defaults to the sanctioned core wrapper, never a raw `gh`.
  */
 export async function commentDeferredFindings(

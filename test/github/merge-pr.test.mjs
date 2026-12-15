@@ -179,6 +179,8 @@ test("adr_tripwire fails closed when the evaluator throws", async () => {
 // ADR 3892, merge-preconditions.md item 17 (deferral_target_closing): a closing issue that holds a trusted deferral comment from this PR refuses the merge.
 const DEFERRAL_COMMENT = (pr = 5) => `<!-- dev-loops:deferred-summary -->\nGate findings deferred from https://github.com/mfittko/dev-loops/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):\n\n- \`1111111111111111\` **low** (\`naming\`): casing nit`;
 const TRUSTED = (body) => ({ body, author_association: "OWNER", user: { login: "mfittko", type: "User" } });
+// ADR 4122: only a PR body with a Non-goals reopen line naming the issue (a non-last slice) refuses.
+const REOPEN_2425 = "## Non-goals\n\n- Reopens #2425 for the next slice.\n\n";
 const CLOSES_2425 = [{ number: 2425, repository: { name: "dev-loops", owner: { login: "mfittko" } } }];
 function deferralTarget({ body, closing = CLOSES_2425, issueComments = [TRUSTED(DEFERRAL_COMMENT())], prView = {} }) {
   const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body, closingIssuesReferences: closing, ...prView } });
@@ -188,7 +190,7 @@ function deferralTarget({ body, closing = CLOSES_2425, issueComments = [TRUSTED(
 }
 
 test("deferral_target_closing refuses a body that closes the issue holding this PR's deferral comment, naming the source and the recovery", async () => {
-  const { runtime, calls } = deferralTarget({ body: "Closes #2425" });
+  const { runtime, calls } = deferralTarget({ body: `${REOPEN_2425}Closes #2425` });
   const error = await mergePr(baseOptions(), runtime).catch((e) => e);
   assert.match(error.message, /deferral_target_closing \(issue 2425 still closes with this PR and holds a deferral comment from it \(source: the PR body\); recovery: replace the closing reference with "Refs #2425 \[slice: <id>\]" through edit-pr\.mjs, then run merge-pr again\)/);
   assert.equal(error.mergePrFailure.failures[0].precondition, "deferral_target_closing");
@@ -196,23 +198,46 @@ test("deferral_target_closing refuses a body that closes the issue holding this 
 });
 
 test("deferral_target_closing refuses a manual issue link and names its recovery", async () => {
-  const { runtime, calls } = deferralTarget({ body: "Refs #2425 [slice: s1]" });
+  const { runtime, calls } = deferralTarget({ body: `${REOPEN_2425}Refs #2425 [slice: s1]` });
   const error = await mergePr(baseOptions(), runtime).catch((e) => e);
   assert.match(error.message, /deferral_target_closing \(issue 2425 .*\(source: a manual issue link\); recovery: remove the manual issue link, then run merge-pr again\)/);
   assert.equal(mergeCalls(calls).length, 0);
 });
 
+test("deferral_target_closing passes a plain Refs slice body with a manual issue link (no reopen line, so the last slice)", async () => {
+  const { runtime } = deferralTarget({ body: "Refs #2425 [slice: s1]" });
+  assert.equal((await mergePr(baseOptions(), runtime)).merged, true);
+});
+
 test("deferral_target_closing passes a Refs slice body, a deferral comment from another PR and one from an untrusted author", async () => {
-  const slice = deferralTarget({ body: "Refs #2425 [slice: s1]", closing: [] });
+  const slice = deferralTarget({ body: `${REOPEN_2425}Refs #2425 [slice: s1]`, closing: [] });
   assert.equal((await mergePr(baseOptions(), slice.runtime)).merged, true);
-  const otherPr = deferralTarget({ body: "Closes #2425", issueComments: [TRUSTED(DEFERRAL_COMMENT(6))] });
+  const otherPr = deferralTarget({ body: `${REOPEN_2425}Closes #2425`, issueComments: [TRUSTED(DEFERRAL_COMMENT(6))] });
   assert.equal((await mergePr(baseOptions(), otherPr.runtime)).merged, true);
-  const stranger = deferralTarget({ body: "Closes #2425", issueComments: [{ body: DEFERRAL_COMMENT(), author_association: "NONE", user: { login: "stranger", type: "User" } }] });
+  const stranger = deferralTarget({ body: `${REOPEN_2425}Closes #2425`, issueComments: [{ body: DEFERRAL_COMMENT(), author_association: "NONE", user: { login: "stranger", type: "User" } }] });
   assert.equal((await mergePr(baseOptions(), stranger.runtime)).merged, true);
 });
 
+test("deferral_target_closing passes a last slice (no reopen line names the issue) that closes the issue holding this PR's deferral comment, and --check lists no failure for it", async () => {
+  for (const body of ["Closes #2425", "## Non-goals\n\n- Reopens #2426 for the next slice.\n\nCloses #2425"]) {
+    const last = deferralTarget({ body });
+    assert.equal((await mergePr(baseOptions(), last.runtime)).merged, true, body);
+    const checked = await mergePr(baseOptions({ check: true }), deferralTarget({ body }).runtime);
+    assert.equal((checked.failures ?? []).some((f) => f.precondition === "deferral_target_closing"), false, body);
+  }
+});
+
+test("a same-head rerun on an already merged PR refuses before any post-merge step, so no second follow-up issue is filed", async () => {
+  const { runtime, calls } = deferralTarget({ body: "Closes #2425", prView: { state: "MERGED", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" } });
+  runtime.postMergeSteps.deferralFollowUp = async () => { calls.postMerge.push("deferralFollowUp"); return { ok: true }; };
+  await assert.rejects(() => mergePr(baseOptions(), runtime), /mergeable/);
+  assert.equal(mergeCalls(calls).length, 0);
+  assert.deepEqual(calls.postMerge, []);
+  assert.equal(calls.runChild.some((c) => c.args[0] === "issue" && c.args[1] === "create"), false);
+});
+
 test("deferral_target_closing: --check lists it with the other failures", async () => {
-  const { runtime, calls } = deferralTarget({ body: "Closes #2425", prView: { mergeable: "CONFLICTING" } });
+  const { runtime, calls } = deferralTarget({ body: `${REOPEN_2425}Closes #2425`, prView: { mergeable: "CONFLICTING" } });
   const result = await mergePr(baseOptions({ check: true }), runtime);
   assert.equal(result.ok, false);
   const names = result.failures.map((f) => f.precondition);
