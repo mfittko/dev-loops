@@ -659,7 +659,7 @@ test("wait-pr-checks keeps the no-checks grace floor when the reset consumes the
   let code;
   try {
     code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "170"], {
-      stdout, stderr: makeStream(), env: {}, runChild,
+      stdout, stderr: makeStream(), env: {}, runChild, headsNeverCheckless: false,
       delayImpl: async (ms) => { clock += ms; },
       now: () => clock,
       ensureOwnershipImpl: async () => ({ ok: true }),
@@ -682,7 +682,7 @@ test("wait-pr-checks returns pending when a 300 s reset is past the 170 s cap of
   let code;
   try {
     code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "300"], {
-      stdout, stderr: makeStream(), env: {}, runChild,
+      stdout, stderr: makeStream(), env: {}, runChild, headsNeverCheckless: false,
       delayImpl: async (ms) => { clock += ms; },
       now: () => clock,
       ensureOwnershipImpl: async () => ({ ok: true }),

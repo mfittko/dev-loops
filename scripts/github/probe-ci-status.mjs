@@ -84,6 +84,9 @@ No-checks rule (grace, race-safe):
   grace settle and no --timeout 0 settle).
   (--timeout 0 single check has no waiting budget, so a clean no-checks head
   settles immediately.)
+  Exception: with ci.headsNeverCheckless: true in .devloops, a check-less head
+  never settles success; the watch runs to timeout and a --timeout 0 check stays
+  unsettled.
 Diagnostic output (stderr):
   { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }
   ${JQ_OUTPUT_ERROR_ENVELOPE}

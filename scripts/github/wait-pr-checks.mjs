@@ -49,7 +49,8 @@ Not-yet-registered-check race guard:
   check-less. A repo with no CI at all still settles after that grace instead
   of hanging to timeout. Exception: when the GraphQL head read is rate limited,
   the head is read over REST, expected checks are unknown, and a check-less head
-  stays pending (no grace settle).
+  stays pending (no grace settle). Exception: with ci.headsNeverCheckless: true
+  in .devloops, a check-less head never settles and the wait ends in timeout (exit 2).
 Output (stdout, JSON, the final per-check summary):
   { "ok": true, "status": "success"|"failure"|"pending"|"timeout"|"changed"|"stuck",
     "settled": bool, "ciStatus": "success"|"failure"|"pending"|"none",
