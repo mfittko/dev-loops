@@ -13,8 +13,8 @@ The human-mode body listed one line per body-only finding. Inline comments alrea
 ## Decision
 
 1. `renderHumanReviewPart` groups the findings of each list ("A few more things", "Later, not for this PR") by integer `clusterId`, else by finding fingerprint. The split into the two lists runs first, so the moved-question rule of ADR 3918 stays per member.
-2. Each group renders one item. The highest-severity member is primary, and the first member wins a tie. The item text is the primary member's `judgeTitle`, else its summary. The label, the question rule, the first-sentence cut and the location link are unchanged.
-3. A cluster that has an inline comment renders no item. The caller drops the body-list members whose `clusterId` matches a locatable finding. Fingerprint-keyed findings are not matched to inline comments.
+2. Each group renders one item. The highest-severity member is primary, and the first member wins a tie. The item text is the primary member's `judgeTitle`, else its summary. A question item keeps that whole text. The label, the question rule, the first-sentence cut and the location link are unchanged.
+3. A cluster that has an inline comment in this round renders no item. The caller drops the body-list members whose `clusterId` matches a locatable finding. Fingerprint-keyed findings are not matched to inline comments.
 
 ## Consequences
 

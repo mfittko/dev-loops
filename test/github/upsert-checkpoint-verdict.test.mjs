@@ -14568,6 +14568,31 @@ test("human mode: each act cluster renders one item with its judgeTitle and its 
   }, { prefix: "dev-loops-upsert-human-cluster-" });
 });
 
+test("human mode: a tie of equal severity takes the first member, and a question member is primary over a medium one", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", ...extra });
+    const findings = [
+      act({ clusterId: 0, summary: "First of the tie." }),
+      act({ clusterId: 0, summary: "Second of the tie." }),
+      act({ clusterId: 1, summary: "A medium wording." }),
+      act({ clusterId: 1, severity: "question", summary: "Is this wording right?" }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const visible = humanVisiblePart(body);
+    const items = visible.split("\n").filter((line) => line.startsWith("- "));
+    assert.deepEqual(items, ["- 🟠 **Medium:** First of the tie.", "- 🔵 **Question:** Is this wording right?"], visible);
+  }, { prefix: "dev-loops-upsert-human-cluster-primary-" });
+});
+
+test("human mode: a non-integer clusterId groups by fingerprint, not by cluster", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", clusterId: 1.5, ...extra });
+    const { body } = await humanRound(tempDir, [act({ summary: "Alpha text." }), act({ summary: "Beta text." }), act({ angle: "scope", summary: "Beta text." })], { judgeSpecSource: "issue" });
+    const items = humanVisiblePart(body).split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 2, items.join("\n"));
+  }, { prefix: "dev-loops-upsert-human-cluster-fraction-" });
+});
+
 test("human mode: a cluster with an inline comment renders no body item", async () => {
   await withTempDir(async (tempDir) => {
     const findings = [
