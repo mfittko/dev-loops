@@ -63,8 +63,7 @@ Any conflict that would materially change artifact identity, ownership truth, or
 
 The bounded allow-list is exported from `packages/core/src/loop/public-dev-loop-routing.mjs` as `DEV_LOOP_VARIATION_PARAMETER_CONTRACT`.
 
-`issueReadiness` and `issueAssignmentState` are **not** part of that bounded variation-parameter allow-list. They are authoritative issue-state facts used for the Copilot-first unassigned-issue seam during startup/status/routing resolution. `issueReadinessReason` additionally stops `loop startup` on every target preference (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`, `GRILL-SUBLOOP-SIMPLICITY-REVIEW`).
-
+`issueReadiness` and `issueAssignmentState` are **not** part of that bounded variation-parameter allow-list. They are authoritative issue-state facts used for the Copilot-first unassigned-issue seam during startup/status/routing resolution.
 The `GRILL-SUBLOOP-SIMPLICITY-REVIEW` pickup check stays in the [Public dev-loop contract](public-dev-loop-contract.md#bounded-variation-and-the-grill-pickup-check).
 
 ### Explicit non-parameters for this slice
