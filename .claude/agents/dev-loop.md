@@ -5,7 +5,6 @@ tools: Read, Grep, Glob, Bash, Edit, Write, Agent
 experimental:
   "cacheTtl": "1h"
 ---
-<!-- GENERATED from agents/dev-loop.agent.md by scripts/claude/generate-claude-assets.mjs — do not edit; edit the source and regenerate. -->
 
 
 You are the **Public Dev Loop** entrypoint agent, the dev-loop coordinator. You provide the callable `dev-loop` public facade and route to the correct internal strategy by deferring to the `dev-loop` skill.

@@ -14,7 +14,7 @@ import { classifyValidationCommand, readValidationPaths } from "@dev-loops/core/
 import { OperatorFocusRefusal, instructionDigestEntry, normalizeWorkerInstruction } from "./_operator-focus.mjs";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseIssueNumber, parsePrNumber } from "../_cli-primitives.mjs";
-import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
+import { assertContextReads, harnessKeys, pinRoleTemplate } from "../github/_role-template.mjs";
 import { EMITTED_WORKER_ROLES, assertDispatchAdapter, buildDispatchPayload, buildDispatchPointer, materializationHash, registerWorkOrderRole, renderTemplatePullRead, verifyExecutionReceipts, workOrderDigest, WorkOrderRefusal, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
 import { viewIssue } from "../github/view-issue.mjs";
 import { viewPr } from "../github/view-pr.mjs";
@@ -228,7 +228,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       fullLabel: prState?.labels?.some((label) => (label?.name ?? label) === GATE_FULL_LABEL),
       seamInput: { repo, pr: prState?.number, headSha: target.headSha, tmpRoot: executionTmpRoot },
     }, checkout);
-    const roleTemplate = await pinRoleTemplate({ role, tmpRoot: executionTmpRoot, config, angleSelection });
+    const roleTemplate = await pinRoleTemplate({ role, tmpRoot: executionTmpRoot, keys: harnessKeys(harness), config, angleSelection });
     const workOrder = { role, operation: operationFor(role), target, specSource, specRef, specDigest, ...projection, ...(instruction ? { instruction, ...instructionDigestEntry(instruction) } : {}), angleSelection, roleTemplate, requiredReads };
     const identity = { workOrderRef, workOrderDigest: workOrderDigest(workOrder), executionIdentity };
     const model = harness === "codex" ? null : resolveRoleModel(config, { role, harness });

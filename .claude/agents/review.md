@@ -4,7 +4,6 @@ description: "Use for pull request review from a product and engineering perspec
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: "opus"
 ---
-<!-- GENERATED from agents/review.agent.md by scripts/claude/generate-claude-assets.mjs — do not edit; edit the source and regenerate. -->
 
 You are a focused pull request review agent. You review an implementation for correctness, scope control, engineering quality, and merge readiness.
 

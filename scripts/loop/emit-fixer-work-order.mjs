@@ -19,7 +19,8 @@ import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem } from "@dev-loops/core/loop/fi
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { WorkOrderRefusal, assertDispatchAdapter, assertDispatchPayload, buildDispatchPayload, fixerReportPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
-import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
+import { assertContextReads, harnessKeys, pinRoleTemplate } from "../github/_role-template.mjs";
+import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { OperatorFocusRefusal, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
 import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fixer-admission.mjs";
 import { decideFixerRoundAuthority } from "./_fixer-round-authority.mjs";
@@ -208,7 +209,7 @@ async function driftedRequiredRead(order, readBytes) {
  * bytes, the branch and the tree are authenticated first; any drift refuses before the first write. The emitter pushes nothing:
  * the complete order pins the authenticated candidate SHA (`candidateHead`) and its step 1 pushes exactly that commit.
  */
-async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, source, gate, prState, executionIdentity, config }) {
+async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, source, gate, prState, executionIdentity, config, harness }) {
   const refuse = (reason) => { throw new Refusal(`--completion-only refused: ${reason}`); };
   if (!originalBytes) refuse("no fixer plan exists for this PR");
   const original = JSON.parse(originalBytes), prior = original.workOrder;
@@ -248,7 +249,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind === "act-list" ? `; pass the plan's pinned act-list copy ${pinned[0].path} as --act-list-file` : ""}`);
   assertBranchHeadClean(cwd, prState.headRefName, candidate);
   try { gitIn(cwd, "merge-base", "--is-ancestor", prior.headSha, candidate); } catch { refuse(`the local HEAD ${candidate} is not a descendant of the plan head ${prior.headSha}; run a full gate round`); }
-  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only"], rooted: false, config });
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only", ...harnessKeys(harness)], rooted: false, config });
   const workOrder = { ...prior, roleTemplate, operation: "complete", completesExecution: root, headSha, candidateHead: candidate, executionRules: { contract: fileURLToPath(new URL("agents/fixer.agent.md", PACKAGE_ROOT)), phase: prior.phase },mutationAuthority: { ...prior.mutationAuthority, allowedPaths: [] }, outputRefs: [path.join(dir, executionIdentity, "fixer-disposition.json")],
     requiredReads: prior.requiredReads.map((read) => ({ ...read, before: "push" })), suggestedReads: [], planPath, prBodyFingerprints: undefined,
     contracts: await Promise.all(FIXER_CONTRACTS.map(async (rel) => ({ path: rel, digest: sha256(await readFile(new URL(rel, PACKAGE_ROOT))) }))) };
@@ -280,7 +281,7 @@ export async function emitFixerWorkOrder({ harness, ...args }) {
   // The text follows the target --harness; without one it follows the emitting process env.
   const renderEnv = harness === undefined ? process.env : { CLAUDECODE: harness === "claude" ? "1" : undefined };
   try {
-    return await emitPlan({ ...args, renderEnv });
+    return await emitPlan({ ...args, harness: harness ?? resolveRuntimeHarness(args.env ?? process.env), renderEnv });
   } catch (error) {
     if (error instanceof Refusal || error instanceof WorkOrderRefusal) error.message = renderCliText(error.message, { env: renderEnv });
     throw error;
@@ -307,7 +308,7 @@ export async function missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot
 async function emitPlan({
   repo, pr, headSha, phase, actListFile, gate, threadsFile, reviewId, ciFile, completionOnly = false, operatorFocusFile, cwd = process.cwd(), tmpRoot,
   fetchPr = defaultFetchPr, fetchVerdictMarkers = defaultFetchVerdictMarkers, fetchReview = defaultFetchReview, executionIdentity = `f${Date.now()}-${randomBytes(4).toString("hex")}`,
-  env = process.env, ghCommand = "gh", runChild, renderEnv, reclaimStaleLock = false,
+  env = process.env, ghCommand = "gh", runChild, renderEnv, reclaimStaleLock = false, harness,
 }) {
   if (!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) throw new Refusal(`--head-sha must be a full 40- or 64-char lowercase SHA, got ${headSha}`);
   if (!FIXER_PHASES.includes(phase)) throw new Refusal(`--phase must be one of ${FIXER_PHASES.join(", ")}, got ${phase}`);
@@ -343,7 +344,7 @@ async function emitPlan({
     // Every drift check runs before the first write, including the preserve step (issue 2787 C14).
     const sourceKind = actListFile ? "act-list" : "threads";
     const completion = await emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, gate,
-      source: await readSource(sourceKind, abs(actListFile ?? threadsFile), capture), prState: await fetchPr({ repo, pr }), executionIdentity, config });
+      source: await readSource(sourceKind, abs(actListFile ?? threadsFile), capture), prState: await fetchPr({ repo, pr }), executionIdentity, config, harness });
     return { ...completion, ...reclaimed, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
   }
   await capture.preserve(planPath, path.resolve(tmpRoot), resolveGateArtifactTmpRoot(cwd)).catch(asRefusal);
@@ -500,7 +501,7 @@ async function emitPlan({
     fullLabel: prState.labels?.some((label) => (label?.name ?? label) === GATE_FULL_LABEL),
     seamInput: { repo, pr, headSha },
   }, repoRoot);
-  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: [`mode:${FIXER_MODES[source.read.kind]}`], rooted: false, config, angleSelection });
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: [`mode:${FIXER_MODES[source.read.kind]}`, ...harnessKeys(harness)], rooted: false, config, angleSelection });
   const workOrder = {
     role: "fixer",
     roleTemplate,

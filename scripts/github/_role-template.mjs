@@ -78,9 +78,11 @@ export const unregisterRoleTemplate = (role) => ROLE_TEMPLATES.delete(role);
 /**
  * The own block of the rule marked at 1-based `line`. A marker with text after it on its line (a list item or table row)
  * owns that text only. A marker alone on its line owns the lines below it, a heading directly below it included, up to the
- * next rule marker, a later heading or a non-blank line indented less than the marker, outside a fence.
+ * next rule marker, a later heading or a non-blank line indented less than the marker, outside a fence. The block
+ * also ends at the first prose paragraph that follows the first paragraph and its directly following list or code fence
+ * (a later paragraph needs its own marker), so a role inlines only the text its template names.
  */
-function ruleBlock(content, line) {
+export function ruleBlock(content, line) {
   const lines = content.split(/\r?\n/);
   const marker = lines[line - 1];
   const inline = marker.replace(/^.*?<!--\s*rule:[^>]*-->/, "").replace(/<!--[\s\S]*?-->/g, "").trim();
@@ -89,13 +91,29 @@ function ruleBlock(content, line) {
   const out = [];
   let fence = "";
   let started = false;
+  let headed = false;
+  let listy = false; // the block holds a list or code fence, so only an indented line continues it after a blank
+  let gap = false;
   for (const text of lines.slice(line)) {
-    const mark = text.trim().match(/^(```|~~~)/)?.[1];
-    if (mark) fence = fence === "" ? mark : fence === mark ? "" : fence;
-    else if (fence === "" && text.trim() !== "") {
-      const heading = /^#{1,6}\s/.test(text.trim());
-      if ((heading && started) || /<!--\s*rule:/.test(text) || text.length - text.trimStart().length < indent) break;
-      started = true;
+    const trimmed = text.trim();
+    const mark = trimmed.match(/^(```|~~~)/)?.[1];
+    if (fence !== "") {
+      if (mark === fence) fence = "";
+    } else if (mark) {
+      fence = mark;
+      started = listy = true;
+      gap = false;
+    } else if (trimmed === "") gap = true;
+    else {
+      const heading = /^#{1,6}\s/.test(trimmed);
+      const leading = text.length - text.trimStart().length;
+      const item = /^(?:[-*+]|\d+[.)])\s/.test(trimmed);
+      if ((heading && (started || headed)) || /<!--\s*rule:/.test(text) || leading < indent) break;
+      if (started && gap && !heading && !item && !(listy && leading > indent)) break;
+      if (heading) headed = true;
+      else started = true;
+      if (item) listy = true;
+      gap = false;
     }
     out.push(text);
   }
@@ -165,9 +183,14 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
     const body = WORKER_CONTEXT_ROLES.includes(role) ? `${procedure}\n\n${IMPLEMENTATION_PROCEDURE}` : procedure;
     // The rules the procedure names, with their full text. The unresolved-ID scan (`dir` is "docs") covers the source only: a rule text may mention an ID that no marker defines.
     const cited = new Set([...body.matchAll(/<!--\s*rule-ref:\s*([A-Z][A-Z0-9-]*)\s*-->/g)].map((match) => match[1]));
+    // A rule that the source names only inside keyed sections is inlined inside those sections, so a pull prints it only for those keys.
+    const sectionRe = new RegExp(`${SECTION_OPEN}([\\s\\S]*?)${SECTION_CLOSE}\\n?`, "g");
+    const unkeyed = new Set(ruleIdsIn(body.replace(sectionRe, "")));
+    const keysOf = (id) => [...new Set([...body.matchAll(sectionRe)].filter((match) => ruleIdsIn(match[2]).includes(id)).flatMap((match) => match[1].split("|")))].sort().join("|");
     const rules = dir === "docs" || gate ? [] : ruleIdsIn(body).filter((id) => defs.has(id) && !cited.has(id))
       .map((id) => defs.get(id)).filter((def) => !refiner || def.file !== "templates/refiner.md");
-    const inlined = rules.length === 0 ? "" : `\n\n## Rules\n\n${rules.map((def) => `### ${def.id}\n\n${def.body.trim()}`).join("\n\n")}`;
+    const entry = (def) => `### ${def.id}\n\n${def.body.trim()}`;
+    const inlined = rules.length === 0 ? "" : `\n\n## Rules${rules.map((def) => `\n\n${unkeyed.has(def.id) ? entry(def) : `<!-- section: ${keysOf(def.id)} -->\n${entry(def)}\n<!-- /section -->`}`).join("")}`;
     const gapClasses = refiner && dir !== "docs"
       ? extractSection(readFileSync(path.join(docsDir, grill), "utf8"), grillHeading).split(/\r?\n/).filter((line) => line.startsWith("|")).join("\n")
       : "";
@@ -250,6 +273,9 @@ registerRoleTemplate("review", ({ config } = {}) => {
   const built = buildSourceTemplate("review");
   return built.ok ? { ...built, text: built.text + reviewAngleSections(config).join("") } : built;
 });
+
+/** The keyed section a harness adds to a pull: only Codex has harness-specific rule text, so Claude and Pi select none. */
+export const harnessKeys = (harness) => (harness === "codex" ? ["harness:codex"] : []);
 
 /** The named steps of each role: the values a required read's `before` takes (ADR 2482, item 6). */
 export const ROLE_STEPS = Object.freeze({

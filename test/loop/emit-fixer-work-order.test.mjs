@@ -490,7 +490,10 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     const canonical = await readFile(path.join(REPO_ROOT, "agents/templates/fixer.md"), "utf8");
     const setup = (body) => body.slice(body.indexOf("## Procedure"), body.indexOf("## Validation and regeneration"));
     const operations = await readFile(path.join(REPO_ROOT, "skills/docs/copilot-loop-operations.md"), "utf8");
-    for (const delivery of [rule, setup(canonical)]) {
+    // Codex-only text reaches only a Codex pull (ADR 2482, builder slice); a Claude or Pi pull holds none of it.
+    assert.doesNotMatch(rule, /OPS-CODEX-RUNTIME-SETUP/);
+    const codexRule = await templateOf((await emit({ harness: "codex" })).workOrder);
+    for (const delivery of [codexRule, setup(canonical)]) {
       assert.match(delivery, /OPS-CODEX-RUNTIME-SETUP/);
       assert.match(delivery, /after.*(?:pinned|verified).*read/i);
     }
@@ -699,7 +702,8 @@ test("an act-list source and a threads source emit a full-phase order with no de
       assert.match(text, /Post no thread reply and resolve no thread/);
       assert.match(text, /add a `declined` array to the handoff, one `\{ "id": "<id>", "reason": "<text>" \}` per declined item: the id is the thread id for a `threads` source and the fingerprint for an `act-list` source/);
       assert.match(text, /4\. Only when CI is green, write the handoff/);
-      assert.doesNotMatch(text, /reply-resolve-review-thread/);
+      // The inlined GATE-EXEC-THREAD-DISPOSITION rule names the closing sweep's script; only the fixer's own steps must not.
+      assert.doesNotMatch(text.split("\n## Rules\n")[0], /reply-resolve-review-thread/);
     }
   });
 });
@@ -2653,7 +2657,7 @@ test("AC1b: --completion-only after a crash before the push emits at the plan he
     const old = await pulledFull(fx, "ACT");
     const planHead = old.workOrder.headSha, candidate = fx.tip();
     assert.notEqual(candidate, planHead);
-    const unit = await reenter(fx, "ACT", { headSha: planHead, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: planHead }) });
+    const unit = await reenter(fx, "ACT", { headSha: planHead, harness: "codex", fetchPr: async () => ({ headRefName: "issue-1", headRefOid: planHead }) });
     assert.equal(unit.workOrder.operation, "complete");
     assert.equal(unit.workOrder.headSha, planHead);
     assert.equal(unit.workOrder.candidateHead, candidate);

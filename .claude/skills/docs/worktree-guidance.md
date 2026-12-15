@@ -293,16 +293,15 @@ guard has documented no-op paths; addressing the tree explicitly does not.
 ## Agent shell commands
 
 <!-- rule: WORKTREE-NONINTERACTIVE-FILE-OPS -->
-`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`.
+`WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`. All agents must keep hook paths out of shell commands, including searches and staging. Subagents must also keep the PR merge helper out of shell commands, including preflight and shell reads. Inspect these files only through permitted native read tools. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial.
 
 An operator shell may alias `cp`, `mv` and `rm` to their interactive `-i`
 forms. An interactive prompt hangs an agent shell. The `command` prefix skips
 the alias, and `-f` skips the prompt. A dispatch to an editing worker cites
 this rule by ID.
 
-All agents must keep hook paths out of shell commands, including searches and staging. Subagents must also keep the PR merge helper out of shell commands, including preflight and shell reads. Inspect these files only through permitted native read tools. For other searches, use the tool and form permitted by the active role and harness. Follow `OPS-POLICY-HOOK-DENIAL-RECOVERABLE` for a marked policy denial.
-
-Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. Under Claude Code the operator commits through the ask dialog (`HOOK-COMMIT-ASK-APPROVAL`): the orchestrator runs `loop hook-commit-proposal --lane <kind>-<n>` and asks the printed question, and the hook commits the approved diff. Under Pi, Codex or a missing dialog, the operator reviews the `--lane` output and runs `loop hook-commit-proposal --lane <kind>-<n> --commit <digest>` in a terminal. No agent runs `--commit`.
+<!-- rule: WORKTREE-HOOK-FILES-OPERATOR-COMMITS -->
+`WORKTREE-HOOK-FILES-OPERATOR-COMMITS`: Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. Under Claude Code the operator commits through the ask dialog (`HOOK-COMMIT-ASK-APPROVAL`): the orchestrator runs `loop hook-commit-proposal --lane <kind>-<n>` and asks the printed question, and the hook commits the approved diff. Under Pi, Codex or a missing dialog, the operator reviews the `--lane` output and runs `loop hook-commit-proposal --lane <kind>-<n> --commit <digest>` in a terminal. No agent runs `--commit`.
 
 Use a scoped commit subject and omit coauthor trailers in every agent commit. Agents never force-push.
 
