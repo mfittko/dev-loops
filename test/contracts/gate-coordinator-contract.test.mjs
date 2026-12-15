@@ -210,7 +210,7 @@ test("the gate-coordinator agent pulls its brief, and its role template names th
   assert.match(body, /GATE-EXEC-GATE-COORDINATOR/);
   // The template cites the rule for the typed result; the contract owns the field list (asserted against the rule above).
   assertClaims(body, [
-    ["relay", "`dispatchPrompt`", "byte for byte"],
+    ["`dispatchPrompt`", "byte for byte"],
     ["typed round result", "`GATE-EXEC-GATE-COORDINATOR`"],
   ], "gate-coordinator template");
   const boundary = body.slice(body.indexOf("## Boundary"));
@@ -291,15 +291,13 @@ test("the coordinator template reads only the gate coordinator's typed round res
   assert.match(content, /The coordinator reads only the gate coordinator's typed round result, as `GATE-EXEC-GATE-COORDINATOR` lists it\./);
 });
 
-test("the gate-coordinator Dispatch model rule is scoped to Claude Code in the role template", async () => {
+test("the gate-coordinator step 9 model rule resolves per angle and per harness in the role template", async () => {
   const rendered = await readRepo(GATE_COORDINATOR_TEMPLATE);
-  const rule = rendered.split("\n").filter((line) => line.includes("--harness claude"));
+  const rule = rendered.split("\n").filter((line) => line.startsWith("   Models (MAIN-CLAUDE-DISPATCH-MODEL)"));
   assert.equal(rule.length, 1);
-  assert.match(rule[0], /^- On Claude Code, /);
-  assert.match(rule[0], /Use the common model when every angle in the unit resolves to the same one, and the `review` role model otherwise/);
-  assert.match(rule[0], /On Pi, resolve each model with `resolveRoleModel\(config, \{ role, harness: "pi" \}\)`/);
-  assert.match(rule[0], /`kind: "angle"`/);
-  assert.match(rule[0], /only when non-null/);
+  assert.match(rule[0], /`dev-loops-run --repo-root "\$W" cli\/index\.mjs gate resolve-role --gate "\$GATE" --angle <angle> --harness "\$HARNESS"` per angle of the unit/);
+  assert.match(rule[0], /Use the common model, else the `review` role model \(`gate resolve-role --role review --harness "\$HARNESS"`\)/);
+  assert.match(rule[0], /On Pi use `resolveRoleModel`, non-null/);
 });
 
 // Issue 2505: the gate coordinator checks its own dispatch tool before any round work.
@@ -346,12 +344,11 @@ test("the contract rule and the dev-loop agent pin the Claude Code gate topology
 
 test("the gate-coordinator role template states the step 0 check", async () => {
   for (const file of [GATE_COORDINATOR_TEMPLATE]) {
-    const dispatch = collapse((await readRepo(file)).split("## Dispatch")[1].split("## Result")[0]);
-    assert.match(dispatch, STEP0, file);
-    assert.match(dispatch, /`Agent` on Claude Code, `subagent` on Pi/, file);
-    assert.match(dispatch, /FANOUT_UNAVAILABLE/, file);
-    assert.match(dispatch, /no emitter call/, file);
-    assert.match(dispatch, /no round id/, file);
+    const text = collapse(await readRepo(file));
+    const step0 = text.split("0. Recheck tools after preflight: ")[1].split(" 1. Head check.")[0];
+    assert.match(step0, /`Agent` \(Claude\), `subagent` \(Pi\), `collaboration\.spawn_agent` \(Codex\)/, file);
+    assert.match(step0, /Absent: return `FANOUT_UNAVAILABLE_MESSAGE` \(`FANOUT_UNAVAILABLE`\) naming the tool; stop\./, file);
+    assert.match(text.split("## Stop conditions")[1].split("## ")[0], new RegExp(`${STEP0.source}.*finds no dispatch tool \\(\`FANOUT_UNAVAILABLE\`\\)`, "i"), file);
   }
 });
 

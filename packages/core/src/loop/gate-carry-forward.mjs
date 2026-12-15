@@ -84,9 +84,28 @@ export const RENAME_ONLY_ANGLES = (CATEGORY_ANGLE_MAP.RENAME_ONLY ?? []).filter(
 );
 
 /**
+ * Carry-only surfaces for angles that get no kind through KIND_TO_CATEGORIES. The
+ * SOLID entries stay out of CATEGORY_ANGLE_MAP so dynamic resolution does not
+ * select them. threat-model also covers config and ci files that can route credentials to
+ * workflow output.
+ *
+ * @type {Record<string, string[]>}
+ */
+const CARRY_ONLY_SURFACE_KINDS = {
+  "threat-model": ["code", "config", "ci"],
+  srp: ["code", "test"],
+  soc: ["code", "test"],
+  ocp: ["code", "test"],
+  lsp: ["code", "test"],
+  isp: ["code", "test"],
+  dip: ["code", "test"],
+};
+
+/**
  * angle -> Set<surface kind>: an angle's review surface is the set of file kinds
  * whose change could implicate it, inverted from CATEGORY_ANGLE_MAP via
- * KIND_TO_CATEGORIES. Built once at module load. ALWAYS_INCLUDE angles are NOT
+ * KIND_TO_CATEGORIES; angles with no derived surface take their kinds from
+ * CARRY_ONLY_SURFACE_KINDS. Built once at module load. ALWAYS_INCLUDE angles are NOT
  * given a kinds surface here — they always re-run (handled in angleReviewSurface).
  *
  * @type {Map<string, Set<string>>}
@@ -101,6 +120,9 @@ const ANGLE_SURFACE_KINDS = (() => {
         map.get(angle).add(kind);
       }
     }
+  }
+  for (const [angle, kinds] of Object.entries(CARRY_ONLY_SURFACE_KINDS)) {
+    if (!map.has(angle)) map.set(angle, new Set(kinds));
   }
   return map;
 })();

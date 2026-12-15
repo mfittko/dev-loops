@@ -31,6 +31,26 @@ describe("angleReviewSurface — the pure angle -> surface mapping", () => {
     assert.deepEqual([...surface.kinds], ["code"]);
   });
 
+  test("threat-model reviews exactly code, config and ci; a workflow-file delta re-runs a clean verdict", () => {
+    const surface = angleReviewSurface("threat-model");
+    assert.equal(surface.kind, "kinds");
+    assert.deepEqual([...surface.kinds].sort(), ["ci", "code", "config"]);
+    const run = (file) => resolveAngleCarryForward({ angle: "threat-model", changedFiles: [file], prevVerdict: "clean" });
+    assert.equal(run(".github/workflows/ci.yml").carryForward, false);
+    assert.equal(run("skills/docs/gate-review-comment-contract.md").carryForward, true);
+  });
+
+  for (const angle of ["srp", "soc", "ocp", "lsp", "isp", "dip"]) {
+    test(`${angle} reviews code and test, carries on a docs delta, re-runs on code and test deltas, and stays out of CATEGORY_ANGLE_MAP`, () => {
+      assert.deepEqual([...angleReviewSurface(angle).kinds].sort(), ["code", "test"]);
+      const run = (file) => resolveAngleCarryForward({ angle, changedFiles: [file], prevVerdict: "clean" });
+      assert.equal(run("docs/guide.md").carryForward, true);
+      assert.equal(run("packages/core/src/loop/gate-carry-forward.mjs").carryForward, false);
+      assert.equal(run("packages/core/test/gate-carry-forward.test.mjs").carryForward, false);
+      assert.ok(!Object.values(CATEGORY_ANGLE_MAP).some((angles) => angles.includes(angle)));
+    });
+  }
+
   test("explicit alwaysRerun angle -> always", () => {
     assert.equal(angleReviewSurface("scope", { alwaysRerun: ["scope"] }).kind, "always");
   });
