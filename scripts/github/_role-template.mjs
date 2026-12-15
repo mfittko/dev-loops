@@ -61,13 +61,7 @@ export function buildRoleTemplate({ docsDir, docs, pinDocs, pins, render, subjec
   if (drifted.length > 0) {
     return refuse("contract_drift", `The ${subject} docs no longer hold pinned phrases the ${artifact} projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update ${source} to the current contract text for ${drifted[0]}, ${rerun}`);
   }
-  const rendered = render(docsDir);
-  // A marker whose block holds no text (for example a bare marker above a heading) would pull as a heading with no rule.
-  const empty = [...rendered.matchAll(/^### ([A-Z][A-Z0-9-]*)\n+(?=### [A-Z][A-Z0-9-]*\n|## |<!-- \/?section|(?![\s\S]))/gm)].map((match) => match[1]);
-  if (empty.length > 0) {
-    return refuse("rule_body_empty", `The ${artifact} inlines rules whose marker block holds no text in ${docsDir}: ${empty.join(", ")}`, `operator: reinstall the dev-loops package, or fix the source: put the rule text of ${empty[0]} under its marker in ${docsDir}, ${rerun}`);
-  }
-  return { ok: true, text: rendered };
+  return { ok: true, text: render(docsDir) };
 }
 
 const ROLE_TEMPLATES = new Map();

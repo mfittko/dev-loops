@@ -20,7 +20,6 @@ import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "..
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { WorkOrderRefusal, assertDispatchAdapter, assertDispatchPayload, buildDispatchPayload, fixerReportPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { assertContextReads, harnessKeys, pinRoleTemplate } from "../github/_role-template.mjs";
-import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { OperatorFocusRefusal, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
 import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fixer-admission.mjs";
 import { decideFixerRoundAuthority } from "./_fixer-round-authority.mjs";
@@ -281,7 +280,7 @@ export async function emitFixerWorkOrder({ harness, ...args }) {
   // The text follows the target --harness; without one it follows the emitting process env.
   const renderEnv = harness === undefined ? process.env : { CLAUDECODE: harness === "claude" ? "1" : undefined };
   try {
-    return await emitPlan({ ...args, harness: harness ?? resolveRuntimeHarness(args.env ?? process.env), renderEnv });
+    return await emitPlan({ ...args, harness, renderEnv });
   } catch (error) {
     if (error instanceof Refusal || error instanceof WorkOrderRefusal) error.message = renderCliText(error.message, { env: renderEnv });
     throw error;

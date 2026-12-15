@@ -491,7 +491,7 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     const setup = (body) => body.slice(body.indexOf("## Procedure"), body.indexOf("## Validation and regeneration"));
     const operations = await readFile(path.join(REPO_ROOT, "skills/docs/copilot-loop-operations.md"), "utf8");
     // Codex-only text reaches only a Codex pull (ADR 2482, builder slice); a Claude or Pi pull holds none of it.
-    assert.doesNotMatch(rule, /OPS-CODEX-RUNTIME-SETUP/);
+    assert.doesNotMatch(await templateOf((await emit({ harness: "claude" })).workOrder), /OPS-CODEX-RUNTIME-SETUP/);
     const codexRule = await templateOf((await emit({ harness: "codex" })).workOrder);
     for (const delivery of [codexRule, setup(canonical)]) {
       assert.match(delivery, /OPS-CODEX-RUNTIME-SETUP/);

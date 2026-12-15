@@ -403,12 +403,6 @@ test("a rule-ref marker makes a rule ID cite-only, and a marker for an undefined
     assert.equal(missing.ok, false);
     assert.equal(missing.reason, "rule_unresolved");
     assert.ok(missing.recovery.length > 0, "the refusal names a recovery");
-    await writeFile(path.join(root, "skills/docs/rules.md"), `${stubs([])}\n<!-- rule: TEST-ROLE-RULE-EMPTY -->\n`);
-    await writeFile(path.join(root, "agents/templates/review.md"), "Apply `TEST-ROLE-RULE-ONE` and `TEST-ROLE-RULE-EMPTY`.\n");
-    const empty = buildSourceTemplate("review", { docsDir: path.join(root, "skills/docs") });
-    assert.equal(empty.reason, "rule_body_empty");
-    assert.match(empty.error, /TEST-ROLE-RULE-EMPTY/);
-    assert.ok(empty.recovery.length > 0, "the refusal names a recovery");
   });
 });
 
