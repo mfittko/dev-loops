@@ -43,6 +43,9 @@ const withPackage = (fn, { docs = true } = {}) => {
     rmSync(base, { recursive: true, force: true });
   }
 };
+test("the gate-coordinator runbook cites the round rule", () => {
+  assert.match(runbook, /GATE-EXEC-GATE-COORDINATOR-ROUND/);
+});
 test("Codex retains a final tool recheck after the pre-claim capability check", () => {
   assert.match(runbook, /Recheck tools after preflight:.*collaboration\.spawn_agent/);
   assert.match(runbook, /Head or route may have changed/);

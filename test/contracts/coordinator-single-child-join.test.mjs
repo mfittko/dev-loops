@@ -46,7 +46,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
   assert.match(contract, /except that a full-phase fixer follows `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK` after one `timeout`/);
   assert.match(contract, /A full-phase fixer that exits before step 6 publishes the report/);
   const antiPattern = read("skills/docs/anti-patterns.md");
-  assert.ok(antiPattern.includes("`GATE-EXEC-HARNESS-JOIN`") && antiPattern.includes(`\`${FALLBACK}\``));
+  assert.ok(!antiPattern.includes("GATE-EXEC-WAVE-JOIN") && antiPattern.includes(`\`${FALLBACK}\``));
   assert.doesNotMatch(antiPattern, /The one Claude Code exception/);
   assert.match(read("skills/dev-loop/SKILL.md"), new RegExp(`do not end the turn to await it, except the single turn end that \`${FALLBACK}\` sanctions`));
   assert.ok(JSON.parse(read("skills/docs/required-rules.json")).requiredRules.some((rule) => rule.id === FALLBACK));
