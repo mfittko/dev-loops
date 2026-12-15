@@ -249,3 +249,68 @@ test("--run-id must be a positive integer", () => {
   assert.equal(parseRerunFailedCiCliArgs([...base, "--run-id", "12"]).runId, "12");
   for (const bad of ["0", "-1", "abc", "1.5"]) assert.throws(() => parseRerunFailedCiCliArgs([...base, "--run-id", bad]), /--run-id must be a positive integer/, bad);
 });
+
+// --check-state-mismatch: a green run whose check run GitHub still reports in_progress.
+const mismatchRun = (over = {}) => ({ assertArgs: ["view", "99"], matchByClaims: true, stdout: JSON.stringify(wf(99, 1, "ci", { conclusion: "success", ...over })) });
+const mismatchRead = (runId = 99) => [
+  { assertArgContains: ["check-runs"], matchByClaims: true, stdout: JSON.stringify({ check_runs: [{ name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: `https://github.com/owner/repo/actions/runs/${runId}/job/456` }] }) },
+  { assertArgContains: ["/status"], matchByClaims: true, stdout: JSON.stringify({ statuses: [] }) },
+];
+const mismatchRerun = { assertArgs: ["rerun", "99"], assertArgNotContains: ["--failed"], matchByClaims: true, stdout: "" };
+const MISMATCH = { runId: "99", checkStateMismatch: true };
+const mismatchCommand = `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha} --run-id 99 --check-state-mismatch`;
+const reran = (calls) => calls.some((call) => call.args.includes("rerun"));
+
+test("--check-state-mismatch re-runs the whole green run once a fresh read still shows its mismatch", async () => {
+  const { call, calls } = await run([mismatchRun(), ...mismatchRead(), mismatchRerun], MISMATCH);
+  assert.deepEqual(await call(), { ok: true, action: "rerun", runId: 99, attempt: 2, checkStateMismatches: ["image"] });
+  assert.deepEqual(calls.at(-1).args, ["run", "rerun", "99", "--repo", "owner/repo"]);
+});
+
+test("--check-state-mismatch refuses a run of another head with no_run and no rerun call", async () => {
+  const { call, calls } = await run([mismatchRun({ headSha: "b".repeat(40) })], MISMATCH);
+  await assert.rejects(call(), (error) => /^no_run/.test(error.message) && !/drop --run-id/.test(error.message) && error.recovery === waitRecovery);
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch refuses when the check-run read fails and says so", async () => {
+  const badRead = { assertArgContains: ["check-runs"], matchByClaims: true, stdout: JSON.stringify({ check_runs: "bad" }) };
+  const { call, calls } = await run([mismatchRun(), badRead, mismatchRead()[1]], MISMATCH);
+  await assert.rejects(call(), (error) => /^no_check_state_mismatch: the check-run read .* failed/.test(error.message) && error.recovery === waitRecovery);
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch refuses a run still in progress after the wait with the wait recovery and no rerun call", async () => {
+  const { call, calls } = await run([mismatchRun({ status: "in_progress" }), mismatchRun({ status: "in_progress" })], MISMATCH);
+  await assert.rejects(call(), (error) => /^run_in_progress/.test(error.message) && error.recovery === waitRecovery);
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch refuses a red run with run_not_green and the wait recovery, so the fixer route stays open", async () => {
+  const { call, calls } = await run([mismatchRun({ conclusion: "failure" })], MISMATCH);
+  await assert.rejects(call(), (error) => /^run_not_green/.test(error.message) && error.recovery === waitRecovery);
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch refuses when the fresh read shows no mismatch for the run, and for another run's mismatch", async () => {
+  for (const reads of [[{ assertArgContains: ["check-runs"], matchByClaims: true, stdout: JSON.stringify({ check_runs: [] }) }, mismatchRead()[1]], mismatchRead(98)]) {
+    const { call, calls } = await run([mismatchRun(), ...reads], MISMATCH);
+    await assert.rejects(call(), (error) => /^no_check_state_mismatch/.test(error.message) && error.recovery === waitRecovery);
+    assert.equal(reran(calls), false);
+  }
+});
+
+test("--check-state-mismatch refuses a run at attempt 3 with the operator recovery and no rerun call", async () => {
+  const { call, calls } = await run([mismatchRun({ attempt: 3 })], MISMATCH);
+  await assert.rejects(call(), (error) => /^attempt_cap/.test(error.message) && error.recovery === "operator: re-run CI run 99 in the GitHub UI after checking the stuck check");
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch needs --run-id and excludes --job and --reason; the recovery command round-trips through the parser", () => {
+  const base = ["--repo", "o/r", "--pr", "7", "--head-sha", opts.headSha];
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--check-state-mismatch"]), /needs --run-id/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--run-id", "9", "--check-state-mismatch", "--job", "a", "--reason", "x"]), /excludes --job and --reason/);
+  assert.equal(parseRerunFailedCiCliArgs([...base, "--run-id", "9", "--check-state-mismatch"]).checkStateMismatch, true);
+  const parsed = parseRerunFailedCiCliArgs(mismatchCommand.split(" ").slice(2));
+  assert.deepEqual([parsed.runId, parsed.checkStateMismatch, parsed.repo], ["99", true, "owner/repo"]);
+});
