@@ -78,7 +78,7 @@ import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
 import { closeGateFindings } from "./close-gate-findings.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
-import { PROBLEM_CAP, firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
+import { MAX_GATE_COMMENT_TEXT_LENGTH, PROBLEM_CAP, firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
@@ -243,7 +243,6 @@ function applySizeBudgetFields(options, sizeBudget, sourceLabel) {
   options.sizeTouchesT1 = t1SliceLoc > 0;
 }
 const DEFAULT_EXECUTION_MODE = "inline_single_agent";
-const MAX_GATE_COMMENT_TEXT_LENGTH = 2000;
 const MAX_GATE_COMMENT_EXCERPT_LENGTH = 120;
 const REMOVED_FLAGS = new Map([
   ["--force", "Force bypass requires separate operator authorization. Omit the flag."],
@@ -403,6 +402,7 @@ Optional:
                                             write-gate-findings-log.mjs ledger
                                             ({ repo, pr, gate, headSha, verdict,
                                             findings[], executionMode?,
+                                            inlineReason?, overallVerdict?,
                                             verifiedItems? }): the durable
                                             findings log under the main checkout's
                                             tmp/gate-findings/<owner-name>/pr-<N>/
@@ -608,6 +608,17 @@ Optional:
                                             errors, except that with --findings-ledger
                                             the ledger's executionMode decides. Optional and ignored (dropped)
                                             for --execution-mode fanout_fanin.
+                                            With --findings-ledger and no flag, an inline
+                                            ledger's non-blank inlineReason is used; an
+                                            explicit flag wins. An inline ledger written
+                                            by write-gate-findings-log carries both the
+                                            reason and overallVerdict, so
+                                            --findings-ledger alone suffices. A pre_approval_gate
+                                            post ticks the ledger's verifiedItems when the
+                                            ledger and the posted mode are both
+                                            inline_single_agent (no provenance needed);
+                                            a fan-out ledger needs a fresh
+                                            acceptance-criteria or pr-checklist review.
   --allowed-refs <csv>                      Comma-separated numeric issue/PR ids to
                                             allow as deliberate cross-references in
                                             the posted verdict body and any inline/
@@ -2461,7 +2472,7 @@ function enforceForeignAngles(foreignAngles, { sourceLabel, gate, gateKey, confi
     process.stderr.write(`WARNING: ${message} (gates.rejectForeignAngles is false; recorded as a warning)\n`);
   }
 }
-const INLINE_REASON_REQUIRED_MESSAGE = "--inline-reason is required for executionMode inline_single_agent (the default). Pass --execution-mode fanout_fanin for fan-out/fan-in runs, or --inline-reason \"<why>\" to record why the gate ran inline.";
+const INLINE_REASON_REQUIRED_MESSAGE = "--inline-reason is required for executionMode inline_single_agent (the default). Pass --execution-mode fanout_fanin for fan-out/fan-in runs, or --inline-reason \"<why>\" to record why the gate ran inline. An inline --findings-ledger with no inlineReason (or a blank one) also needs it: rewrite the ledger with write-gate-findings-log --inline-reason, or pass --inline-reason here.";
 function unjudgedLedgerMessage(options, headSha, count) {
   return `--findings-ledger "${options.findingsLedger}" for ${options.gate} @ ${headSha} has ${count} finding(s) with no judgeDisposition, so the judge act list is unknown (GATE-COMMENT-VERDICT-VALUES, ADR 0089). Re-write the log with write-gate-findings-log --judge-verdict after the judge pass (its input is the enriched judge-pass --ledger-out file; the durable output path of that write is the --findings-ledger value), or also pass a --findings-json with the full per-angle input (every finding with its judgeDisposition, covering every mandatory angle under fanout_fanin).`;
 }
@@ -2470,10 +2481,17 @@ function unjudgedLedgerMessage(options, headSha, count) {
 // resolver below and the withheld-tier mandatory-angle-coverage check, so
 // both trust the ledger only after the identical cross-check.
 // A ledger-declared fan-out becomes the execution mode; the inline reason is dropped as the parser does.
+// An inline ledger supplies its recorded reason when --inline-reason is absent; a blank ledger value counts as absent.
 function promoteLedgerFanout(options, ledger) {
-  if (ledger.executionMode !== "fanout_fanin") return;
-  options.executionMode = "fanout_fanin";
-  options.inlineReason = undefined;
+  if (ledger.executionMode === "fanout_fanin") {
+    options.executionMode = "fanout_fanin";
+    options.inlineReason = undefined;
+    return;
+  }
+  const reason = typeof ledger.inlineReason === "string" ? collapseWhitespace(ledger.inlineReason) : "";
+  if (options.inlineReason === undefined && reason.length > 0 && (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "inline_single_agent") {
+    options.inlineReason = wrapOperatorOwnedPhrases(enforcePostedCommentLimit(reason, MAX_GATE_COMMENT_TEXT_LENGTH, "--inline-reason"));
+  }
 }
 
 // Severity counts of the findings a clean floor reads: every unjudged finding plus every open act item.
@@ -2624,8 +2642,12 @@ export function collectPreApprovalGateBlockers(gate, refinementArtifact) {
 
 // A ledger's verifiedItems are trusted to tick only when its provenance is
 // consistent and records a fresh (not carried) acceptance-criteria or
-// pr-checklist review for this head.
-function ledgerVerifiesChecklist(ledger) {
+// pr-checklist review for this head. An inline ledger has no provenance and is
+// trusted on its mode alone when the posted mode is inline too (an explicit
+// fan-out mode keeps the provenance rule); the tick runs after
+// enforcePostTimeFanoutMode, so only an admissible inline verdict ticks.
+function ledgerVerifiesChecklist(ledger, postedMode) {
+  if (ledger?.executionMode === "inline_single_agent" && postedMode === "inline_single_agent") return true;
   if (provenanceConsistencyError(ledger?.provenance ?? null)) return false;
   return freshAngleNames(ledger.provenance.perAngle)
     .some((angle) => ["acceptance-criteria", "pr-checklist"].includes(baseAngleName(angle)));
@@ -3752,7 +3774,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const tickCoverageOk = (options.executionMode ?? DEFAULT_EXECUTION_MODE) !== "fanout_fanin"
     || (ledgerPassesAngleCoverage(preloadedFindingsLedger, config, options.gate)
       && (!structuredFindings || (anglesPassCoverage(rawFindingsInput, config, options.gate) && anglesPassCoverage(structuredFindings, config, options.gate))));
-  if (options.gate === "pre_approval_gate" && preloadedFindingsLedger?.verifiedItems?.length > 0 && ledgerVerifiesChecklist(preloadedFindingsLedger) && tickCoverageOk) {
+  if (options.gate === "pre_approval_gate" && preloadedFindingsLedger?.verifiedItems?.length > 0 && ledgerVerifiesChecklist(preloadedFindingsLedger, options.executionMode ?? DEFAULT_EXECUTION_MODE) && tickCoverageOk) {
     // Dry run: the composition and clean guards read the would-be ticked artifact; the edits run after the last refusal (pendingTickWrites).
     // An open act item names a row by its label text or by a spec id (`ac:<n>` / `dod:<n>`); see tickReviewerVerifiedItems.
     // An evidence_only act item also holds its row: its remedy is evidence, but the judge still says the row is unproven.
@@ -3894,7 +3916,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const acArtifact = coordinationContext.refinementArtifact;
     const items = acArtifact.uncheckedAcItems;
     throw new Error(
-      `Cannot set verdict "clean" for ${options.gate} @ ${canonicalHeadSha}: the spec-of-record (linked issue(s) ${(acArtifact.linkedIssues ?? []).map((n) => `#${n}`).join(", ") || "?"}) still has ${items.length} unticked Acceptance criteria item(s): ${items.slice(0, 3).map((t) => `\`${t}\``).join(", ")}${items.length > 3 ? ", …" : ""}. The gate ticks an item only when it appears in the verifiedItems of the acceptance-criteria and pr-checklist review angles. When the ledger carries trusted verifiedItems from a fan-out round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate. Otherwise (no ledger, an inline round, or a ledger without a fresh acceptance-criteria or pr-checklist review), tick the verified items with scripts/github/tick-verified-checkboxes.mjs before posting (never blanket-check); see step 5 of skills/docs/acceptance-criteria-verification.md. ACCEPT-CRITERIA-VERIFY-AND-REFLECT (skills/docs/acceptance-criteria-verification.md): a clean pre_approval_gate must not rely on a spec-of-record with unticked acceptance criteria.`,
+      `Cannot set verdict "clean" for ${options.gate} @ ${canonicalHeadSha}: the spec-of-record (linked issue(s) ${(acArtifact.linkedIssues ?? []).map((n) => `#${n}`).join(", ") || "?"}) still has ${items.length} unticked Acceptance criteria item(s): ${items.slice(0, 3).map((t) => `\`${t}\``).join(", ")}${items.length > 3 ? ", …" : ""}. The gate ticks an item only when it appears in the verifiedItems of the acceptance-criteria and pr-checklist review angles. When the ledger carries trusted verifiedItems from a fan-out round or an admissible inline round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate. Otherwise (no ledger, or a ledger without a fresh acceptance-criteria or pr-checklist review), tick the verified items with scripts/github/tick-verified-checkboxes.mjs before posting (never blanket-check); see step 5 of skills/docs/acceptance-criteria-verification.md. ACCEPT-CRITERIA-VERIFY-AND-REFLECT (skills/docs/acceptance-criteria-verification.md): a clean pre_approval_gate must not rely on a spec-of-record with unticked acceptance criteria.`,
     );
   }
   // Deterministic pre-approval block: ANY unchecked `- [ ]` in the PR
@@ -3918,7 +3940,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         parts.push(`${uncheckedDod.length} unchecked Definition-of-done box(es): ${uncheckedDod.slice(0, 3).map((t) => `\`${t}\``).join(", ")}${uncheckedDod.length > 3 ? ", …" : ""}`);
       }
       throw new Error(
-        `Cannot set verdict "clean" for ${options.gate} @ ${canonicalHeadSha}: the PR body's own AC/DoD checklist still has ${parts.join("; ")}. Every acceptance criterion must be complete before approval — the deterministic pre-approval block (#1877) fails closed on any unchecked box. The gate ticks a box only when it appears in the verifiedItems of the acceptance-criteria and pr-checklist review angles. When the ledger carries trusted verifiedItems from a fan-out round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate. Otherwise (no ledger, an inline round, or a ledger without a fresh acceptance-criteria or pr-checklist review), tick the verified items with scripts/github/tick-verified-checkboxes.mjs before posting (never blanket-check); see step 5 of skills/docs/acceptance-criteria-verification.md. A box no reviewer verified stays unchecked and therefore blocks. This check enforces completeness, not truthfulness: verifying each [x] is real remains the reviewer's responsibility (skills/docs/acceptance-criteria-verification.md).`,
+        `Cannot set verdict "clean" for ${options.gate} @ ${canonicalHeadSha}: the PR body's own AC/DoD checklist still has ${parts.join("; ")}. Every acceptance criterion must be complete before approval — the deterministic pre-approval block (#1877) fails closed on any unchecked box. The gate ticks a box only when it appears in the verifiedItems of the acceptance-criteria and pr-checklist review angles. When the ledger carries trusted verifiedItems from a fan-out round or an admissible inline round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate. Otherwise (no ledger, or a ledger without a fresh acceptance-criteria or pr-checklist review), tick the verified items with scripts/github/tick-verified-checkboxes.mjs before posting (never blanket-check); see step 5 of skills/docs/acceptance-criteria-verification.md. A box no reviewer verified stays unchecked and therefore blocks. This check enforces completeness, not truthfulness: verifying each [x] is real remains the reviewer's responsibility (skills/docs/acceptance-criteria-verification.md).`,
       );
     }
   }
