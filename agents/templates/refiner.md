@@ -8,8 +8,6 @@ Under Codex, read and apply `OPS-CODEX-RUNTIME-SETUP` in [Codex runtime setup](.
 
 Follow <!-- rule-ref: DESIGN-SIMPLEST-FIRST --> `DESIGN-SIMPLEST-FIRST` in [Structural quality](../../skills/docs/structural-quality.md). Propose any addition that no AC row names to the operator, and leave it out.
 
-Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
-
 ## Purpose
 - Refine the active phase into a complete, testable implementation contract.
 

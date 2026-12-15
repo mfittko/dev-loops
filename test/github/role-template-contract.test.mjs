@@ -419,7 +419,11 @@ test("every role template cites DESIGN-SIMPLEST-FIRST, OPS-POLICY-HOOK-DENIAL-RE
     assert.equal(text.includes("### PURPOSE-GUIDANCE-FIRST"), false, `${role}: PURPOSE-GUIDANCE-FIRST body is not inlined`);
     if (["review", "coordinator", "judge"].includes(role)) assert.ok(text.includes(clause), `${role}: failed-correction clause`);
     if (["review", "judge", "fixer"].includes(role)) assert.ok(text.includes("answer the three questions of"), `${role}: PURPOSE-GUIDANCE-FIRST sentence`);
-    if (["developer", "docs", "quality"].includes(role)) assert.ok(text.includes("<toolchainRoot>/skills/docs/structural-quality.md"), `${role}: structural-quality read`);
+    if (["developer", "docs", "quality"].includes(role)) {
+      assert.ok(text.includes("<toolchainRoot>/skills/docs/structural-quality.md"), `${role}: structural-quality read`);
+      assert.ok(text.includes("When the target repository holds `changes/README.md`, read it before writing a fragment."), `${role}: conditional changes/README.md read`);
+      assert.equal(text.includes("<toolchainRoot>/changes/README.md"), false, `${role}: no unconditional changes/README.md read`);
+    }
   }
 });
 

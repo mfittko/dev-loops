@@ -141,7 +141,8 @@ const IMPLEMENTATION_PROCEDURE = `## Required reads
 Use the execution context's \`target.checkout\` and \`target.branch\` for the work. Open the pinned spec, then read the following before the first edit.
 
 - \`<toolchainRoot>/skills/docs/structural-quality.md\`
-- \`<toolchainRoot>/changes/README.md\`
+
+When the target repository holds \`changes/README.md\`, read it before writing a fragment.
 
 Run targeted tests with \`dev-loops-run --repo-root <checkout> scripts/run-bun-test.mjs <file>\`.
 
