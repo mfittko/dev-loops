@@ -301,15 +301,18 @@ gates:
     # is deliberately NOT grouped here because it is also a draft-gate angle, and
     # a global group naming it would peel it into a finalization unit in the draft
     # gate too. It stays an auto-chunk leftover in both gates.
+    # Carry-forward keeps a base unit whole, so code angles (scope, coverage,
+    # threat-model) sit in groups with other code angles and not with the
+    # always-run and mandatory process angles or the leftover pool.
     groups:
       - name: docs-surface
         angles: [docs, link-check, config-drift, contract-surface]
       - name: process
-        angles: [scope, pr-description, gate-evidence, pr-checklist]
+        angles: [pr-description, gate-evidence, pr-checklist]
       - name: correctness-input
-        angles: [correctness, input-validation]
+        angles: [correctness, input-validation, scope, threat-model]
       - name: determinism-state
-        angles: [determinism, state-concurrency]
+        angles: [determinism, state-concurrency, coverage]
       - name: design-simplicity
         angles: [dry, kiss, yagni, deep]
       - name: design-solid

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
-import { loadDevLoopConfigStrict, resolveFanoutGroups } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/config";
 import { orderAnglesByCatalog } from "@dev-loops/core/loop/gate-fanin";
 
 import {
@@ -350,6 +350,30 @@ test("planOverWriterUnits derives the units over the writer's angle set: a touch
   assert.deepEqual([...carried].sort(), pool.slice(1).sort());
   // The writer sees the resolved angles plus the carried ones; every unit over that set is wholly carried, so no dispatch unit splits one.
   for (const unit of deriveUnits([...fixedAngles, ...carried])) assert.ok(unit.every((a) => carried.has(a)), `unit ${unit} is split`);
+});
+
+// The shipped groups keep code angles out of base units with always-run and mandatory angles, so a doc-only delta carries them whole (issue 2332).
+test("a contract-doc-only delta carries the code angles and re-runs the doc and always-run angles under the shipped groups", async () => {
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: path.resolve(import.meta.dirname, "../..") });
+  const { pool, mandatoryAngles } = resolveGateAngleContract(config, "draft");
+  const codeAngles = ["scope", "correctness", "input-validation", "coverage", "determinism", "state-concurrency", "threat-model"];
+  const rerunAngles = ["docs", "link-check", "contract-surface", "dry", "holistic", "kiss", "yagni", "pr-description", "gate-evidence"];
+  const head = pool.filter((a) => [...codeAngles, ...rerunAngles].includes(a));
+  assert.ok(codeAngles.every((a) => head.includes(a)), "the head resolves every code angle");
+  const log = { headSha: "aaaaaaa", verdict: "clean", provenance: { distinctReviewers: head.length, perAngle: head.map((angle) => ({ angle, reviewer: `r-${angle}` })) } };
+  const deriveUnits = (angles) => resolveFanoutGroups(config, "draft", orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
+  const plan = (changedFiles) => planOverWriterUnits({
+    priorAngles: head, fixedAngles: [...mandatoryAngles, "pr-description", "gate-evidence"], deriveUnits,
+    buildPlan: (baseUnits) => buildCarryForwardPlan({ log, changedFiles, deltaComplete: true, alwaysRerun: mandatoryAngles, baseUnits, freshAngles: [] }),
+  });
+  const docOnly = plan(["skills/docs/gate-review-comment-contract.md"]);
+  assert.deepEqual(docOnly.carried.map((c) => c.angle).sort(), codeAngles.sort());
+  assert.deepEqual(docOnly.mustRerun.map((m) => m.angle).sort(), head.filter((a) => !codeAngles.includes(a)).sort());
+  assert.ok(docOnly.mustRerun.every((m) => m.reason !== "base_unit_rerun" || !codeAngles.includes(m.angle)));
+  // A code-file delta re-runs every code angle.
+  const codeDelta = plan(["packages/core/src/loop/gate-carry-forward.mjs"]);
+  assert.deepEqual(codeDelta.carried.map((c) => c.angle).filter((a) => codeAngles.includes(a)), []);
+  assert.ok(codeAngles.every((a) => codeDelta.mustRerun.some((m) => m.angle === a)));
 });
 
 test("CLI label read: a labelled, an unlabelled and a failing gh read each resolve through the injected runner", async () => {
