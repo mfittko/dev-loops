@@ -403,7 +403,7 @@ test("a ledger-less head resolves its raw round with no PR base, so a base-only 
 // low_floor (GATE-EXEC-LOW-ROUND-FLOOR)
 
 const LOW_NIT = { lowNitOnly: true, actSeverities: ["nit"], guardParsed: [withFp({ ...BASE, severity: "nit", summary: "rename the local" })] };
-const LOW_FLOOR = (where) => `low_floor (GATE-EXEC-LOW-ROUND-FLOOR): act list act.json holds only low or nit items ${where}; low and nit findings no longer reach the fixer`;
+const LOW_FLOOR = (where) => `low_floor (GATE-EXEC-LOW-ROUND-FLOOR): act list act.json holds only nit items ${where}; nit findings no longer reach the fixer`;
 
 test("a nit-only act list below the cap is fixed in draft round 1 and refused in any later round", async () => {
   for (const severity of ["nit", " nit", " nit "]) {
@@ -426,14 +426,15 @@ test("a low act item, a mixed list and an empty severity list are not refused by
   assert.deepEqual(await decideFixerRoundAuthority(args({ lowNitOnly: false, actSeverities: ["nit"] }), makeIo({ rounds: 2, round: 2, cap: 4 })), { capRoundHead: HEAD }, "the floor reads only a low-or-nit-only list");
 });
 
-test("a low-fix-capped round refuses a low or nit list with the pre_approval_gate wording, and only for a low-or-nit-only list", async () => {
-  const capped = (over) => makeIo({ rounds: 1, cap: 4, resolve: () => ({ lowFixCapped: true, round: 1, cap: 4 }), ...over });
-  for (const [gate, severity] of [["pre_approval_gate", "low"], ["pre_approval_gate", "nit"], ["draft_gate", "low"]]) {
-    const error = await catches(decideFixerRoundAuthority(args({ ...LOW_NIT, gate, actSeverities: [severity] }), capped()));
-    assert.equal(error.refusal, "low_floor");
-    assert.equal(error.message, LOW_FLOOR("at pre_approval_gate"));
+// ADR 4082: replays PR 2945 round 5 and L166 (a judge-kept low reaches the fixer at pre_approval_gate, where the resolver counts round 0 and lowFixCapped is true).
+test("a pre_approval_gate act list holding a low reaches the fixer, and a nit-only list is refused", async () => {
+  const capped = (over) => makeIo({ rounds: 1, cap: 4, resolve: () => ({ lowFixCapped: true, round: 0, cap: 4 }), ...over });
+  for (const actSeverities of [["low"], ["low", "nit"], ["medium"]]) {
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...LOW_NIT, gate: "pre_approval_gate", actSeverities }), capped()), { capRoundHead: HEAD }, JSON.stringify(actSeverities));
   }
-  assert.deepEqual(await decideFixerRoundAuthority(args({ gate: "pre_approval_gate", actSeverities: ["medium"] }), capped()), { capRoundHead: HEAD });
+  const error = await catches(decideFixerRoundAuthority(args({ ...LOW_NIT, gate: "pre_approval_gate", actSeverities: ["nit"] }), capped()));
+  assert.equal(error.refusal, "low_floor");
+  assert.equal(error.message, LOW_FLOOR("outside draft_gate round 1"));
 });
 
 test("a nit-only act list at the cap round is refused outside round 1 and a low list reaches the fixer", async () => {

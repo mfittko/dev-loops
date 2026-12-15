@@ -555,7 +555,7 @@ test("judgePassCli accepts a clean low-only ledger whose failOpen act is promote
   assert.equal(JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8"))[0].severity, "medium");
 });
 
-test("runJudgePass keeps an unstamped [nit, low] duplicate act on both in round 1 and floors both at reject in round 2 (GATE-EXEC-LOW-ROUND-FLOOR)", () => {
+test("runJudgePass keeps an unstamped [nit, low] duplicate act on both in round 1 and round 2 (ADR 4082)", () => {
   const findings = ledger(
     locatedFinding({ severity: "nit", angle: "correctness", summary: "null deref (nit report)" }),
     locatedFinding({ severity: "low", angle: "security", summary: "null deref (low report)" }),
@@ -563,10 +563,10 @@ test("runJudgePass keeps an unstamped [nit, low] duplicate act on both in round 
   const act = { disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "in scope" };
   const run = (round) => runJudgePass(findings, verdict({ dispositions: [{ index: 0, ...act }, { index: 1, ...act }] }), HEAD, { pastCap: false, round }).enriched.map((f) => f.judgeDisposition);
   assert.deepEqual(run(1), ["act", "act"]);
-  assert.deepEqual(run(2), ["reject", "reject"]);
+  assert.deepEqual(run(2), ["act", "act"]);
 });
 
-// ADR 0339: from draft_gate round 2 on, a low cluster floors at reject at every round, unless the judge names an exception.
+// ADR 0339, ADR 4082: from draft_gate round 2 on, a defer on a low cluster floors at reject, unless the judge names an exception. An act on a low stays act.
 const lowFloorDispose = (disposition, options, extra = {}, severities = ["low"]) => {
   const findings = ledger(...severities.map((severity, i) => locatedFinding({ severity, angle: `angle-${i}`, summary: `null deref (${severity} report ${i})`, clusterId: 0 })));
   const base = disposition === "act" ? {} : { reason: "out of scope", followUpDraft: { title: "t", body: "b" } };
@@ -578,12 +578,10 @@ test("a low act stays act in draft round 1 (ADR 0339)", () => {
   assert.deepEqual(lowFloorDispose("act", { round: 1 }), [["act", undefined]]);
 });
 
-test("a low act floors at reject in draft round 2, below the cap (ADR 0339)", () => {
-  assert.deepEqual(lowFloorDispose("act", { round: 2 }), [["reject", "low_floor"]]);
-});
-
-test("a low act and a low defer floor at reject past the cap round (ADR 0339)", () => {
-  assert.deepEqual(lowFloorDispose("act", { round: 4 }), [["reject", "low_floor"]]);
+test("a low act stays act in draft round 2 and past the cap round, and a low defer floors at reject (ADR 0339, ADR 4082)", () => {
+  assert.deepEqual(lowFloorDispose("act", { round: 2 }), [["act", undefined]]);
+  assert.deepEqual(lowFloorDispose("act", { round: 4 }), [["act", undefined]]);
+  assert.deepEqual(lowFloorDispose("defer", { round: 2 }), [["reject", "low_floor"]]);
   assert.deepEqual(lowFloorDispose("defer", { round: 4 }), [["reject", "low_floor"]]);
 });
 
@@ -597,9 +595,10 @@ for (const lowException of ["unmet_ac", "regression", "security"]) test(`a low m
   assert.deepEqual(lowFloorDispose("defer", { round: 5 }, { lowException }), [["defer", "out"]]);
 });
 
-test("a [nit, low] cluster floors at reject in round 2 and keeps act with an exception (ADR 0339)", () => {
-  assert.deepEqual(lowFloorDispose("act", { round: 2 }, {}, ["nit", "low"]), [["reject", "low_floor"], ["reject", "low_floor"]]);
-  assert.deepEqual(lowFloorDispose("act", { round: 2 }, { lowException: "regression" }, ["nit", "low"]).map((r) => r[0]), ["act", "act"]);
+test("a [nit, low] cluster keeps act in round 2, and a defer on it floors at reject unless an exception names it (ADR 0339, ADR 4082)", () => {
+  assert.deepEqual(lowFloorDispose("act", { round: 2 }, {}, ["nit", "low"]), [["act", undefined], ["act", undefined]]);
+  assert.deepEqual(lowFloorDispose("defer", { round: 2 }, {}, ["nit", "low"]), [["reject", "low_floor"], ["reject", "low_floor"]]);
+  assert.deepEqual(lowFloorDispose("defer", { round: 2 }, { lowException: "regression" }, ["nit", "low"]).map((r) => r[0]), ["defer", "defer"]);
 });
 
 test("a failOpen low keeps its medium act in round 2 (ADR 0188)", () => {
@@ -904,11 +903,11 @@ test("judgePassCli: the review gate posts no deferral comment and makes no PR bo
   assert.equal(payload.closingRelationship, undefined);
 });
 
-test("judgePassCli: the merged PR 3888 shape (a lone Refs slice line for issue 3884) keeps a pre_approval_gate low_floor defer as defer, with no body write", async () => {
+test("judgePassCli: the merged PR 3888 shape (a lone Refs slice line for issue 3884) keeps a pre_approval_gate low defer as defer, with no body write", async () => {
   const stub = stubDeferralDeps({ closing: [], body: "## Summary\n\nRefs #3884 [slice: s1]\n" });
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-3888-"));
   await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "clean", findings: [finding({ severity: "low", summary: "low one" })] }));
-  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "tempting to fix" }] })));
+  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: [{ index: 0, disposition: "defer", title: "t", detail: "d", fix: "f", reason: "r", rationale: "out of scope", followUpDraft: { title: "t", body: "b" } }] })));
   await judgePassCli(
     { repo: "mfittko/dev-loops", pr: "3888", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", out: "./act.json", ledgerOut: "./enriched.json" },
     { repoRoot: tmpDir, ...stub.deps },
@@ -2278,14 +2277,14 @@ test("pre_approval_gate resolves the low/nit coercion state with no round count"
   assert.deepEqual(state, { pastCap: false, round: 0, cap: 0, lowFixCapped: true });
 });
 
-test("PR 2945 round 5 replay: a low-only pre_approval_gate round has no act item", () => {
+test("PR 2945 round 5 replay: a judge-kept low at pre_approval_gate stays an act item (ADR 4082)", () => {
   const result = runJudgePass([PR2945_ROUND5_LOW], pre2945Verdict(), HEAD, { pastCap: true, round: 0 });
-  assert.deepEqual(result.act, []);
-  assert.equal(result.enriched[0].judgeDisposition, "defer");
-  assert.match(result.enriched[0].judgeReason, /^low_floor /);
+  assert.equal(result.act.length, 1);
+  assert.equal(result.enriched[0].judgeDisposition, "act");
+  assert.equal(result.enriched[0].judgeReason, undefined);
 });
 
-test("judgePassCli at pre_approval_gate defers a low-only act verdict with low_floor (#2724 wiring)", async () => {
+test("judgePassCli at pre_approval_gate keeps a low-only act verdict as act with no override (#2724 wiring, ADR 4082)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-pre-approval-"));
   await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "clean", findings: [finding({ severity: "low", summary: "low one" })] }));
   await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "tempting to fix" }] })));
@@ -2294,20 +2293,16 @@ test("judgePassCli at pre_approval_gate defers a low-only act verdict with low_f
     { repoRoot: tmpDir, ...stubDeferralDeps({ closing: [99] }).deps },
   );
   assert.equal(payload.ok, true);
-  assert.equal(payload.actCount, 0);
+  assert.equal(payload.actCount, 1);
   const enriched = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8")).findings[0];
-  assert.equal(enriched.judgeDisposition, "defer");
-  assert.equal(enriched.followUpIssueNumber, 99);
-  assert.match(enriched.judgeReason, /^low_floor /);
-  assert.equal(payload.overridden.length, 1);
-  assert.equal(payload.overridden[0].index, 0);
-  assert.equal(payload.overridden[0].applied, "defer");
-  assert.match(payload.overridden[0].reason, /^low_floor /);
+  assert.equal(enriched.judgeDisposition, "act");
+  assert.equal(enriched.followUpIssueNumber, undefined);
+  assert.equal(payload.overridden, undefined);
 });
 
-test("judgePassCli names the stamped cluster index of an overridden low among two stamped findings", async () => {
+test("judgePassCli names the stamped cluster index of an overridden nit among two stamped findings", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-stamped-override-"));
-  const findings = [finding({ severity: "medium", summary: "med one", clusterId: 0 }), finding({ severity: "low", summary: "low one", clusterId: 1 })];
+  const findings = [finding({ severity: "medium", summary: "med one", clusterId: 0 }), finding({ severity: "nit", summary: "nit one", clusterId: 1 })];
   await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings }));
   const act = (index) => ({ index, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "real" });
   await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: [act(0), act(1)] })));
@@ -2317,7 +2312,7 @@ test("judgePassCli names the stamped cluster index of an overridden low among tw
   );
   assert.equal(payload.overridden.length, 1);
   assert.equal(payload.overridden[0].index, 1);
-  assert.equal(payload.overridden[0].applied, "defer");
+  assert.equal(payload.overridden[0].applied, "reject");
 });
 
 test("judgePassCli reports no overridden field when a medium act stays act", async () => {
@@ -2370,52 +2365,24 @@ test("judgePassCli names a draft round 2 low defer that floors to reject as over
   assert.match(payload.overridden[0].reason, /^low_floor /);
 });
 
-test("judgePassCli at pre_approval_gate rejects a coerced low defer when the only target is the PR itself", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-pre-approval-"));
-  await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "clean", findings: [finding({ severity: "low", summary: "low one" })] }));
-  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "tempting to fix" }] })));
-  const payload = await judgePassCli(
-    { repo: "mfittko/dev-loops", pr: "2724", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", out: "./act.json", ledgerOut: "./enriched.json" },
-    { repoRoot: tmpDir, ...stubDeferralDeps().deps },
-  );
-  assert.equal(payload.actCount, 0);
-  assert.deepEqual(payload.counts, { act: 0, defer: 0, reject: 1 });
-  assert.equal(payload.overridden[0].applied, "reject");
-  const enriched = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8")).findings[0];
-  assert.equal(enriched.judgeDisposition, "reject");
-  assert.equal(enriched.followUpIssueNumber, undefined);
-});
-
-test("judgePassCli at pre_approval_gate rewrites the durable log entry to reject when the only target is the PR itself", async () => {
-  const { durableLog } = await runDeferRound({
-    findings: [finding({ severity: "low", summary: "low one" })],
-    dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "tempting to fix" }],
-    deps: stubDeferralDeps().deps, pr: "2724", gate: "pre_approval_gate",
-    durable: [finding({ severity: "low", summary: "low one", judgeDisposition: "defer", followUpDraft: { title: "t", body: "d" } })],
-  });
-  assert.equal(durableLog.findings[0].judgeDisposition, "defer", "judge-pass leaves the durable log to the writer");
-});
-
-test("judgePassCli at pre_approval_gate rejects every member of a mixed low+nit cluster when the only target is the PR itself", async () => {
+test("judgePassCli at pre_approval_gate keeps every member of a mixed low+nit cluster act when the only deferral target is the PR itself (ADR 4082)", async () => {
   const low = finding({ severity: "low", summary: "low member", clusterId: 0 });
   const nit = finding({ severity: "nit", summary: "nit member", clusterId: 0 });
-  const { enriched, durableLog } = await runDeferRound({
+  const { enriched } = await runDeferRound({
     findings: [low, nit],
-    dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "tempting to fix" }],
+    dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "real defect" }],
     deps: stubDeferralDeps().deps, pr: "2724", gate: "pre_approval_gate",
-    durable: [{ ...low, judgeDisposition: "defer", followUpDraft: { title: "t", body: "d" } }, { ...nit, judgeDisposition: "defer", followUpDraft: { title: "t", body: "d" } }],
   });
-  assert.deepEqual(enriched.findings.map((f) => f.judgeDisposition), ["reject", "reject"]);
-  assert.deepEqual(durableLog.findings.map((f) => f.judgeDisposition), ["defer", "defer"], "judge-pass leaves the durable log to the writer");
+  assert.deepEqual(enriched.findings.map((f) => f.judgeDisposition), ["act", "act"]);
 });
 
-test("pre_approval_gate: failOpen low stays a medium act, mixed medium and low keeps the medium act, a question stays open", () => {
+test("pre_approval_gate: failOpen low stays a medium act, mixed medium and low keeps both as act, a question stays open", () => {
   const failOpen = runJudgePass([PR2945_ROUND5_LOW], pre2945Verdict({ failOpen: true }), HEAD, { pastCap: true });
   assert.deepEqual(failOpen.act.map((f) => f.severity), ["medium"]);
   const mixed = runJudgePass([{ ...PR2945_ROUND5_LOW, severity: "medium", clusterId: 0 }, { ...PR2945_ROUND5_LOW, clusterId: 1, summary: "other" }], {
     ...pre2945Verdict(), dispositions: [0, 1].map((index) => ({ ...pre2945Verdict().dispositions[0], index })),
   }, HEAD, { pastCap: true });
-  assert.deepEqual(mixed.enriched.map((f) => [f.severity, f.judgeDisposition]), [["medium", "act"], ["low", "defer"]]);
+  assert.deepEqual(mixed.enriched.map((f) => [f.severity, f.judgeDisposition]), [["medium", "act"], ["low", "act"]]);
   const question = runJudgePass([{ ...PR2945_ROUND5_LOW, severity: "question" }], pre2945Verdict(), HEAD, { pastCap: true });
   assert.equal(question.act.length, 0);
   assert.equal(question.enriched[0].judgeDisposition, "defer");

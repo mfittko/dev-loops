@@ -2880,7 +2880,7 @@ test("writeGateFindingsLog counts rounds from the custom --tmp-root it persists 
   }
 });
 
-test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with low_floor (#2724 wiring)", async () => {
+test("writeGateFindingsLog at pre_approval_gate keeps a judge-acted low as act (#2724 wiring, ADR 4082)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-pre-approval-"));
   try {
     const judgeVerdict = path.join(tmpDir, "judge-verdict.json");
@@ -2894,8 +2894,8 @@ test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with lo
       findings: JSON.stringify([{ severity: "low", angle: "docs", summary: "tidy wording" }]), judgeVerdict, tmpRoot: tmpDir,
     }, { repoRoot: tmpDir });
     const [finding] = JSON.parse(await readFile(path.join(tmpDir, "gate-findings", "owner-repo", "pr-42", `pre_approval_gate-${CAP_HEAD}.json`), "utf8")).findings;
-    assert.equal(finding.judgeDisposition, "defer");
-    assert.match(finding.judgeReason, /^low_floor/);
+    assert.equal(finding.judgeDisposition, "act");
+    assert.equal(finding.judgeReason, "r");
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }

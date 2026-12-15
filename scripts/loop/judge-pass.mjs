@@ -520,7 +520,7 @@ function validateFindingsArray(parsed, flagLabel) {
  * already the judge-pass's own fresh copy from `applyJudgeDispositions`). A
  * re-run does not append a fingerprint the target already lists.
  */
-async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider, operatorDeferred = [] }, deps) {
+async function applyDeferralComment(enriched, { repo, pr, trackerProvider, operatorDeferred = [] }, deps) {
   for (const f of enriched) {
     f.fingerprint = fingerprintFinding(f);
   }
@@ -537,15 +537,6 @@ async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider,
   })).filter((entry) => !seen.has(entry.fingerprint) && seen.add(entry.fingerprint));
   const { issueNumber, closingRelationship } = await commentDeferredFindings({ repo, pr, entries, trackerProvider }, deps);
   for (const f of deferred) f.followUpIssueNumber = issueNumber;
-  // GATE-EXEC-LOW-ROUND-FLOOR: a pre_approval_gate low_floor defer needs a target other than the PR itself; with none the whole cluster (nit members included) is a reject.
-  if (gate === "pre_approval_gate" && issueNumber === pr) {
-    for (const f of enriched) {
-      if (f.judgeDisposition !== "defer" || !f.judgeReason?.startsWith("low_floor ")) continue;
-      f.judgeDisposition = "reject";
-      delete f.followUpDraft;
-      delete f.followUpIssueNumber;
-    }
-  }
   return closingRelationship;
 }
 
@@ -992,7 +983,7 @@ export async function judgePassCli(
   } else {
     closingRelationship = await applyDeferralComment(
       result.enriched,
-      { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
+      { repo: options.repo, pr: Number(options.pr), trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
       { env, ghCommand, run, commentIssue },
     );
     result.counts = countByDisposition(result.enriched);

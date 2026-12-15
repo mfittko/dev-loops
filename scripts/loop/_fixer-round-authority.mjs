@@ -77,11 +77,11 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
   if (guardFile && (gate === "draft_gate" || lowNitOnly)) {
     // A ledger-less head counts the current round provisionally: the block below reads a base-only merge of the cap round as round cap+1.
     const roundBase = io.ledgerFileExists(io.ledgerPath(headSha)) ? await io.readBaseRefName() : undefined;
-    let { lowFixCapped, round, cap } = await io.resolveDraftRoundCap({ head: headSha, prBase: roundBase ?? null });
+    let { round, cap } = await io.resolveDraftRoundCap({ head: headSha, prBase: roundBase ?? null });
     // When the carry seam accepts, the act list belongs to the origin head's round, so the round and cap are counted there, not one round late at the ledger-less head.
     let seamCounted = false; // the round is already counted at the origin head, so the base-only rewrite below must not reinterpret it
     if (gate === "draft_gate" && !io.ledgerFileExists(io.ledgerPath(headSha)) && await io.carryOriginHead()) {
-      ({ lowFixCapped, round, cap } = await io.resolveDraftRoundCap({ head: await io.carryOriginHead(), readPrBase: async () => await io.readBaseRefName() ?? null }));
+      ({ round, cap } = await io.resolveDraftRoundCap({ head: await io.carryOriginHead(), readPrBase: async () => await io.readBaseRefName() ?? null }));
       seamCounted = true;
     }
     // A base-only merge after the cap round neither counts as a round nor consumes the closure round. The head with no ledger of its own,
@@ -113,9 +113,9 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
         throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the cap round (cap ${cap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
       }
     }
-    if (lowNitOnly && actSeverities.length > 0 && (lowFixCapped || (actSeverities.every((s) => normalizeSeverity(s) === "nit") && round !== 1))) {
-      const where = lowFixCapped ? "at pre_approval_gate" : "outside draft_gate round 1";
-      throw new WorkOrderRefusal("low_floor", `low_floor (GATE-EXEC-LOW-ROUND-FLOOR): act list ${guardFile} holds only low or nit items ${where}; low and nit findings no longer reach the fixer`);
+    // ADR 4082: a low reaches the fixer in every round; only an all-nit list is refused outside draft round 1 (pre_approval_gate counts round 0).
+    if (lowNitOnly && actSeverities.length > 0 && actSeverities.every((s) => normalizeSeverity(s) === "nit") && round !== 1) {
+      throw new WorkOrderRefusal("low_floor", `low_floor (GATE-EXEC-LOW-ROUND-FLOOR): act list ${guardFile} holds only nit items outside draft_gate round 1; nit findings no longer reach the fixer`);
     }
   }
   return { capRoundHead };
