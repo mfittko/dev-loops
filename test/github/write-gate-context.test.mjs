@@ -662,6 +662,27 @@ test("buildGateContextArtifact records angles + rationale + scope", () => {
   });
 });
 
+const LABEL_PR_BODY = "## Acceptance criteria\n\n- [x] Ticked AC row\n\n### Edge cases\n\n- [ ] Unticked AC under a sub-heading\n\n## Definition of done\n\n- [ ] DoD row\n";
+const labelOptions = (extra) => ({ repo: "a/b", pr: 5, gate: "pre_approval_gate", headSha: "abc1234", angles: ["scope"], prBody: LABEL_PR_BODY, ...extra });
+
+test("buildGateContextArtifact records verifiedItemLabels for a pre_approval_gate: the checked and unchecked PR rows", () => {
+  assert.deepEqual(buildGateContextArtifact(labelOptions()).verifiedItemLabels, ["Ticked AC row", "Unticked AC under a sub-heading", "DoD row"]);
+});
+
+test("buildGateContextArtifact adds each read linked issue's AC labels, from issueBody or issueSections, and skips the absent-body sentinel", () => {
+  const issue = (label) => `## Acceptance criteria\n\n- [ ] ${label}\n`;
+  assert.deepEqual(buildGateContextArtifact(labelOptions({ prBody: "no checklist", issueBody: issue("Issue AC") })).verifiedItemLabels, ["Issue AC"]);
+  const sections = [{ label: "#1", body: issue("First AC") }, { label: "#2", body: issue("Second AC") }];
+  assert.deepEqual(buildGateContextArtifact(labelOptions({ prBody: "no checklist", issueBody: issue("Ignored"), issueSections: sections })).verifiedItemLabels, ["First AC", "Second AC"]);
+  assert.deepEqual(buildGateContextArtifact(labelOptions({ prBody: "no checklist", issueBody: ISSUE_BODY_ABSENT_SENTINEL })).verifiedItemLabels, []);
+});
+
+test("buildGateContextArtifact records no verifiedItemLabels for a draft_gate, a review, a --prefix-file build or a build without a PR body", () => {
+  for (const extra of [{ gate: "draft_gate" }, { gate: "review" }, { prefixFile: "tmp/prefix.txt" }, { prBody: null }]) {
+    assert.equal("verifiedItemLabels" in buildGateContextArtifact(labelOptions(extra)), false, JSON.stringify(extra));
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Write / read round-trip
 // ---------------------------------------------------------------------------
@@ -6802,6 +6823,22 @@ test("readCompletedAnglesForHead: missing gate-reviews directory yields []", asy
   try {
     const completed = await readCompletedAnglesForHead({ repo: "owner/repo", pr: 60, gate: "draft_gate", headSha: "abc1234", tmpRoot: path.join(repoRoot, "tmp") });
     assert.deepEqual(completed, []);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("readCompletedAnglesForHead: an artifact with a verifiedItems entry outside the given labels is not complete; exact labels and no list count", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
+  try {
+    const tmpRoot = path.join(repoRoot, "tmp");
+    const key = { repo: "owner/repo", pr: 62, gate: "pre_approval_gate", headSha: "abc1234", tmpRoot };
+    const dir = buildGateReviewsDir(key);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "acceptance-criteria.json"), JSON.stringify({ angle: "acceptance-criteria", verdict: "clean", headSha: "abc1234", findings: [], verifiedItems: ["AC9"] }), "utf8");
+    await writeFile(path.join(dir, "pr-checklist.json"), JSON.stringify({ angle: "pr-checklist", verdict: "clean", headSha: "abc1234", findings: [], verifiedItems: [" Exact label "] }), "utf8");
+    assert.deepEqual((await readCompletedAnglesForHead({ ...key, verifiedItemLabels: ["Exact label"] })).sort(), ["pr-checklist"]);
+    assert.deepEqual((await readCompletedAnglesForHead(key)).sort(), ["acceptance-criteria", "pr-checklist"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
