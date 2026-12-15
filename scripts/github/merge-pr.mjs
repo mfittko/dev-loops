@@ -866,7 +866,7 @@ export async function mergePr(options, runtime = {}) {
   let configLoad;
   let humanMergeOnly;
   const loadAndCheckConfig = async () => {
-    // The `.devloops` layer comes from the base branch, never from the PR head checkout, so a PR cannot relax its own merge policy (issue 3950).
+    // The `.devloops` layer comes from the base branch, never from the PR head checkout, so a PR cannot relax its own merge policy.
     const baseName = typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "";
     const repoRootForConfig = resolveRepoRoot(cwd);
     const baseSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`);
