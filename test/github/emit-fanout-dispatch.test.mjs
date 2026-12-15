@@ -2585,7 +2585,10 @@ test("a pending emit marks no unit resumed for another head or gate, a malformed
     const readPlan = async () => JSON.parse(await readFile(planPath, "utf8"));
     const seedRound = async () => {
       await build("Original");
-      assert.equal(runEmitCli(emitArgs(), { cwd: repoRoot }).status, 0);
+      const seeded = runEmitCli(emitArgs(), { cwd: repoRoot });
+      assert.equal(seeded.status, 0);
+      // A delivered unit has a pull receipt and a result newer than it; an undelivered one is pending again.
+      for (const unit of JSON.parse(seeded.stdout).units) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
       await mkdir(findingsDir, { recursive: true });
       for (const angle of angles) await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
       await build("Edited");
@@ -2658,7 +2661,8 @@ test("a pending emit keeps the prior plan's unit order when only the tail of a s
     await build("Original");
     const full = emit(false);
     assert.equal(full.units.length, 2, "5 + 1 split");
-    const findingsDir = buildGateReviewsDir({ ...id, tmpRoot: path.join(repoRoot, "tmp") });
+    for (const unit of full.units) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
+    const findingsDir =buildGateReviewsDir({ ...id, tmpRoot: path.join(repoRoot, "tmp") });
     await mkdir(findingsDir, { recursive: true });
     for (const angle of angles) await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
     await build("Edited");
@@ -3386,6 +3390,71 @@ test("issue 3884: --pending --retry-pending emits each pending unit with --same-
     const usage = runEmitCli([...emitArgs, "--retry-pending"], { cwd: repoRoot });
     assert.equal(usage.status, 2);
     assert.match(usage.stderr, /--retry-pending applies only to a --pending emission/);
+  });
+});
+
+// A same-head rebuild: the context lists as pending only the angles with no terminal artifact at the head.
+async function rebuildThreeAngleContext(repoRoot, id) {
+  const angles = ["srp", "soc", "pr-description"];
+  const { config } = await loadDevLoopConfig({ repoRoot });
+  const completedAngles = await readCompletedAnglesForHead({ ...id, tmpRoot: "tmp", prBodySha256: createHash("sha256").update(renderPrBodyRead("Body")).digest("hex") }, { repoRoot, config });
+  const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", id.gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles), "--pr-body", "Body"]);
+  return writeGateContext({ ...options, config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { completedAngles, maxAnglesPerGroup: 6 }) }, { repoRoot });
+}
+
+test("issue 3884: after a same-head rebuild --pending still emits a receipt-less clean unit, and --retry-pending emits it with --same-head-retry", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    await pullFinished(round, repoRoot, ["srp"]);
+    const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
+    assert.deepEqual(rebuilt.artifact.fanout.pendingGroups.map((unit) => unit.angles), [["pr-description"]], "the receipt-less unit is no longer in the context's pending groups");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
+    const retry = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    const units = JSON.parse(retry.stdout).units;
+    assert.deepEqual(units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
+    for (const unit of units) assert.equal(await promptHasSameHeadRetry(unit), true);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.map((unit) => unit.resumed === true), [true, false, false], "the delivered sibling stays resumed");
+  });
+});
+
+test("issue 3884: after a full emission from a rebuilt context --pending --retry-pending re-emits the unit that ended blocked, and the delivered siblings stay resumed", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot);
+    const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
+    assert.deepEqual(rebuilt.artifact.fanout.pendingGroups, [], "every angle has a terminal artifact, so the context lists nothing as pending");
+    const full = runEmitCli(round.emitArgs, { cwd: repoRoot });
+    assert.equal(full.status, 0, full.stderr || full.stdout);
+    const wave = JSON.parse(full.stdout).units;
+    assert.equal(wave.length, 3);
+    for (const unit of wave) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
+    await mkdir(round.findingsDir, { recursive: true });
+    for (const angle of ["srp", "soc"]) await round.writeArtifact(angle);
+    await writeFile(path.join(round.findingsDir, "pr-description.json"), JSON.stringify({ angle: "pr-description", verdict: "blocked", headSha: HEAD_SHA, findings: [] }), "utf8");
+    const retry = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    const units = JSON.parse(retry.stdout).units;
+    assert.deepEqual(units.map((unit) => unit.angles), [["pr-description"]]);
+    assert.equal(await promptHasSameHeadRetry(units[0]), true);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.map((unit) => [unit.angles[0], unit.resumed === true]), [["srp", true], ["soc", true], ["pr-description", false]]);
+  });
+});
+
+test("issue 3884: --pending adds no prior unit whose angles the context carried", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, []);
+    const contextPath = round.contextPath;
+    const artifact = JSON.parse(await readFile(contextPath, "utf8"));
+    artifact.fanout.preflight = { ...artifact.fanout.preflight, carriedAngles: ["soc"] };
+    artifact.fanout.pendingGroups = [];
+    await writeFile(contextPath, JSON.stringify(artifact), "utf8");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["srp"]], "the carried angle is not re-added");
   });
 });
 

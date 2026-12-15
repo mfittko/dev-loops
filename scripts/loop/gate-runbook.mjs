@@ -51,6 +51,7 @@ export const CONTRACT_PINS = [
   ["re-runs the judge at the current head", "rerun steps 11 to 13 once at the same head"],
   ["foreground one-at-a-time dispatch", "foreground one-at-a-time dispatch"],
   ["fallback: true","`fallback` is true"],
+  ["resumes through `--pending` and fan-in and never through a full emission", "add `--pending`, never a full emission"],
 ];
 
 const renderRunbook = (docsDir) => String.raw`# Gate round runbook
@@ -99,7 +100,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    Keep \`PLAN\` = \`jq -r .carryForwardPlanPath "$F/carry.json"\` and \`CARRIED\` = \`jq -c '[.carried[].angle]' "$F/carry.json"\`. After each resolver run, rerun step 3 (add \`--carried-angles "$CARRIED"\` if \`CARRIED\` is not empty). On a non-zero exit run \`jq -e --arg p "$PREV" '.fallback == true and .prevHead == $p' "$G/$GATE-$H.carry-forward-plan.json"\`: when the plan of this head records \`fallback\` is true, carry nothing and continue with the full dispatch. On any other non-zero exit stop and hand back the refusal.
 6. CI check. Skip on \`review\`. Step 7 refuses a non-green head with \`ci_not_green\` unless the gate's \`requireCi\` is false (\`gates.draft\` or \`gates.preApproval\`): stop on that refusal, and continue when \`requireCi\` is false.
    \`dev-loops-run --repo-root "$W" scripts/github/wait-pr-checks.mjs --repo "$R" --pr "$N" --timeout 0 > "$F/ci.json"\`
-7. Emit. Round 1: no \`--pending\`. After a carry-forward with \`CARRIED\`, or on resume with a reviewer unit still unfinished, add \`--pending\` (\`--retry-crashed <unit>\` for a crashed unit: its stdout \`name\`; \`--carry-forward-plan-file "$PLAN"\` with carried angles). With every angle completed and no \`.rejudge\`, emit without \`--pending\` (the full emission retires the round). Pass \`--ci-file\` on \`draft_gate\` and \`pre_approval_gate\`. No \`FOCUS\`: omit it.
+7. Emit. With \`$G/$GATE-$H.emit-plan.json\` or its \`.prior\` sidecar and no findings log at the head, add \`--pending\`, never a full emission; its all-finished refusal runs fan-in (step 10). After a carry-forward with \`CARRIED\`, or on resume with a reviewer unit still unfinished, add \`--pending\` (\`--retry-crashed <unit>\` for a crashed unit: its stdout \`name\`; \`--carry-forward-plan-file "$PLAN"\` with carried angles). Else emit in full: a head with a findings log keeps its posted-verdict refusal and \`GATE-COMMENT-BLOCKED-BY\` exception. An \`operator:\` retirement needs an approved question. Pass \`--ci-file\` on \`draft_gate\` and \`pre_approval_gate\`. No \`FOCUS\`: omit it.
    \`dev-loops-run --repo-root "$W" scripts/github/emit-fanout-dispatch.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --ci-file "$F/ci.json" --operator-focus-file "$FOCUS" > "$F/emit.json"\`
    Read \`jq -c '{count, maxConcurrent}' "$F/emit.json"\` and \`jq -r '.units[] | .scope, .dispatchPrompt' "$F/emit.json"\`. A \`count\` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
 8. Waves (GATE-EXEC-FANOUT-CAPACITY, GATE-EXEC-FIRST-WAVE-RELEASE). Split the emitted units into waves of at most \`maxConcurrent\` units (\`gates.fanout.sequential: true\` means 1, GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK). Release the first wave at once. Run step 9 per wave and join it before the next.
