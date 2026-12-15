@@ -96,6 +96,6 @@ export async function placeInNextUp({ projectId, itemId, repo, nextUpColumn, lab
     return { ok: true, afterId: anchor };
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason: `Next Up placement failed (${cause}); the Status write stands. Place the card with \`queue reorder\`.` };
+    return { ok: false, reason: `Next Up placement failed (${cause}); the Status write stands. Place the card with \`queue reorder\`.`, recovery: "queue reorder" };
   }
 }
