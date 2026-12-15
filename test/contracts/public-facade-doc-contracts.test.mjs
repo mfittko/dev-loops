@@ -252,7 +252,7 @@ test("copilot-pr-followup mandates upsert helper command for gate comments", asy
   assert.match(copilotFollowupSkill, /COPILOT-FOLLOWUP-GATE-COMMENT-CANONICAL/);
   assert.match(copilotFollowupSkill, /node\s+<resolved-skill-scripts>\/github\/upsert-checkpoint-verdict\.mjs/i);
   assert.match(copilotFollowupSkill, /--head-sha\s+<current_head_sha>/);
-  assert.match(copilotFollowupSkill, /--verdict\s+<clean\|findings_present\|blocked>/);
+  assert.match(copilotFollowupSkill, /--findings-ledger\s+<findings-log-path>/);
   assert.match(copilotFollowupSkill, /--gate\s+<draft_gate\|pre_approval_gate>/);
   // The owner above defines helper-only posting. Command/flag wiring is
   // structural evidence; word order cannot prove the agent obeys the ban.
