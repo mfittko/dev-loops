@@ -3472,6 +3472,152 @@ test("issue 3884: after a full emission from a rebuilt context --pending --retry
   });
 });
 
+test("issue 3884: after a same-head rebuild --pending emits each undelivered angle of a partly delivered prior unit once and names no delivered angle", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp"], [{ name: "pair", angles: ["srp", "soc"] }, { name: "pr-description", angles: ["pr-description"] }]);
+    await pullFinished(round, repoRoot, ["srp"]);
+    // The rebuilt context repacks the angles as singletons, so the prior pair entry no longer matches any pending scope.
+    await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: ["srp", "soc", "pr-description"].map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
+    const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
+    assert.deepEqual(rebuilt.artifact.fanout.pendingGroups.flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"], "the context repacks the undelivered angles");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    const emitted = JSON.parse(pending.stdout).units.flatMap((unit) => unit.angles);
+    assert.deepEqual([...emitted].sort(), ["pr-description", "soc"], "each undelivered angle appears once and delivered srp is not named");
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.filter((unit) => unit.resumed === true).map((unit) => unit.angles), [["srp"]], "the delivered angle stays in the persisted plan as a resumed unit");
+    assert.deepEqual(plan.units.filter((unit) => unit.resumed !== true).flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"]);
+  });
+});
+
+test("issue 3884: --pending keeps the delivered angle of a prior unit as resumed when only its other angle is re-added, and trims its output refs", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["soc"], [{ name: "pair", angles: ["srp", "soc"] }, { name: "pr-description", angles: ["pr-description"] }]);
+    // The soc artifact predates the pull, so its pulled result fails the post-pull check.
+    const past = new Date(Date.now() - 120_000);
+    await utimes(path.join(round.findingsDir, "soc.json"), past, past);
+    await pullFinished(round, repoRoot, ["srp"]);
+    const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
+    assert.deepEqual(rebuilt.artifact.fanout.pendingGroups.flatMap((unit) => unit.angles), ["pr-description"], "srp and soc both hold a terminal artifact");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"]);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot }), "utf8"));
+    const resumed = plan.units.filter((unit) => unit.resumed === true);
+    assert.deepEqual(resumed.map((unit) => unit.angles), [["srp"]]);
+    assert.equal((resumed[0].workOrder?.outputRefs ?? resumed[0].outputRefs).length, 1, "the output refs follow the kept angle");
+    assert.deepEqual(plan.units.filter((unit) => unit.resumed !== true).flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"]);
+  });
+});
+
+test("issue 3884: a 3-angle group with one delivered angle keeps a distinct resumed unit and re-adds the other two, and the plan passes provenance and fan-in", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const trio = [{ name: "trio", angles: ["srp", "soc", "pr-description"] }];
+    const round = await setupThreeAngleRound(repoRoot, ["soc", "pr-description"], trio);
+    // The soc and pr-description artifacts predate the pull, so their pulled results fail the post-pull check.
+    const past = new Date(Date.now() - 120_000);
+    for (const angle of ["soc", "pr-description"]) await utimes(path.join(round.findingsDir, `${angle}.json`), past, past);
+    await pullFinished({ ...round, wave1: round.wave1.map((unit) => ({ ...unit, angles: ["srp"] })) }, repoRoot, ["srp"]);
+    const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
+    assert.deepEqual(rebuilt.artifact.fanout.pendingGroups, [], "every angle holds a terminal artifact");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    const units = JSON.parse(pending.stdout).units;
+    assert.deepEqual(units.map((unit) => unit.angles), [["soc", "pr-description"]]);
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    const resumed = plan.units.find((unit) => unit.resumed === true);
+    assert.deepEqual(resumed.angles, ["srp"]);
+    assert.equal(resumed.group ?? null, null, "a one-angle resumed remainder drops its group");
+    assert.deepEqual(plan.units.filter((unit) => unit.resumed !== true).map((unit) => unit.group ?? null), units.map((unit) => unit.group ?? null), "the stdout groups match the plan");
+    assert.deepEqual(resumed.workOrder.assignedAngles, ["srp"]);
+    assert.notEqual(units[0].scope, resumed.scope, "the re-added unit does not share the resumed unit's scope");
+    assert.equal(new Set(plan.units.map((unit) => unit.workOrderRef)).size, plan.units.length);
+    // The provenance check refuses a grouped singleton without a full-cap sibling; this plan has none.
+    const rows = [{ angle: "srp", reviewer: "r-srp", model: "m" }, ...["soc", "pr-description"].map((angle) => ({ angle, reviewer: "r-rest", model: "m", group: "trio" }))];
+    await verifyEmitPlanProvenance(planPath, { distinctReviewers: 2, perAngle: rows }, { repo: REPO, pr: Number(PR), gate: round.id.gate, headSha: HEAD_SHA }, { repoRoot });
+    assert.equal(runPullCli(units[0], { cwd: repoRoot }).status, 0);
+    for (const angle of ["soc", "pr-description"]) await round.writeArtifact(angle);
+    const fanin = await consolidateGateFanin({ repo: REPO, pr: Number(PR), repoRoot, tmpRoot: round.tmpRoot, findingsDir: round.findingsDir, gate: round.id.gate, headSha: HEAD_SHA, emitPlan: planPath, resolvedAngles: ["srp", "soc", "pr-description"] });
+    assert.equal(fanin.overallVerdict, "clean", "the delivered angle's receipt is still checked and passes");
+  });
+});
+
+test("issue 3884: a re-added one-angle unit with no resumed unit in the plan loses its group in stdout and the plan, and the plan passes provenance", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["soc"], [{ name: "pair", angles: ["srp", "soc"] }, { name: "pr-description", angles: ["pr-description"] }]);
+    // The rebuilt context repacks srp as a pending singleton; soc holds a terminal artifact but no pull receipt.
+    await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: ["srp", "soc", "pr-description"].map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
+    await rebuildThreeAngleContext(repoRoot, round.id);
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    const units = JSON.parse(pending.stdout).units;
+    assert.deepEqual(units.flatMap((unit) => unit.angles).sort(), ["pr-description", "soc", "srp"]);
+    assert.equal(units.find((unit) => unit.angles[0] === "soc").group ?? null, null, "the stdout unit has no group");
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    assert.equal(plan.units.some((unit) => unit.resumed === true), false, "the plan holds no resumed unit");
+    assert.equal(plan.units.find((unit) => unit.angles[0] === "soc").group ?? null, null, "the plan unit has no group");
+    const rows = ["srp", "soc", "pr-description"].map((angle) => ({ angle, reviewer: `r-${angle}`, model: "m" }));
+    await verifyEmitPlanProvenance(planPath, { distinctReviewers: 3, perAngle: rows }, { repo: REPO, pr: Number(PR), gate: round.id.gate, headSha: HEAD_SHA }, { repoRoot });
+  });
+});
+
+test("issue 3884: trimming a full-cap split part keeps the one-angle same-group tail valid under verifyEmitPlanProvenance", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const angles = ["srp", "soc", "ocp", "lsp", "isp", "dip"];
+    await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: [{ name: "big", angles }], maxAnglesPerGroup: 6 } } }), "utf8");
+    const { config } = await loadDevLoopConfig({ repoRoot });
+    const id = { repo: REPO, pr: Number(PR), gate: "draft_gate", headSha: HEAD_SHA };
+    const tmpRoot = path.join(repoRoot, "tmp");
+    const contextArgs = ["--repo", REPO, "--pr", PR, "--gate", id.gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles), "--pr-body", "Body"];
+    await writeGateContext({ ...parseWriteGateContextCliArgs(contextArgs), config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { maxAnglesPerGroup: 6 }) }, { repoRoot });
+    const emitArgs = ["--repo", REPO, "--pr", PR, "--gate", id.gate, "--head-sha", HEAD_SHA];
+    const full = runEmitCli(emitArgs, { cwd: repoRoot });
+    assert.equal(full.status, 0, full.stderr || full.stdout);
+    const wave1 = JSON.parse(full.stdout).units;
+    assert.deepEqual(wave1.map((unit) => [unit.angles.length, unit.group]), [[5, "big"], [1, "big"]], "a full-cap part and its one-angle tail");
+    const findingsDir = buildGateReviewsDir({ ...id, tmpRoot });
+    await mkdir(findingsDir, { recursive: true });
+    const writeArtifact = (angle) => writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+    // lsp and isp predate the pulls, so their pulled results fail the post-pull check and the part is delivered only in part.
+    const past = new Date(Date.now() - 120_000);
+    for (const angle of ["lsp", "isp"]) {
+      await writeArtifact(angle);
+      await utimes(path.join(findingsDir, `${angle}.json`), past, past);
+    }
+    for (const unit of wave1) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
+    for (const angle of ["srp", "soc", "ocp", "dip"]) await writeArtifact(angle);
+    const completedAngles = await readCompletedAnglesForHead({ ...id, tmpRoot: "tmp", prBodySha256: createHash("sha256").update(renderPrBodyRead("Body")).digest("hex") }, { repoRoot, config });
+    await writeGateContext({ ...parseWriteGateContextCliArgs(contextArgs), config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { completedAngles, maxAnglesPerGroup: 6 }) }, { repoRoot });
+    const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    const units = JSON.parse(pending.stdout).units;
+    assert.deepEqual(units.map((unit) => unit.angles), [["lsp", "isp"]]);
+    assert.match(units[0].name, /-rest$/);
+    const planPath = buildGateEmitPlanPath({ ...id, tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    assert.deepEqual(plan.units.map((unit) => [unit.angles.length, unit.group ?? null]), [[3, "big"], [1, null], [2, "big"]], "the tail loses its group once its predecessor is no longer full-cap");
+    const rows = plan.units.flatMap((unit, index) => unit.angles.map((angle) => ({ angle, reviewer: `r${index}`, model: "m", ...(unit.group ? { group: unit.group } : {}) })));
+    await verifyEmitPlanProvenance(planPath, { distinctReviewers: 3, perAngle: rows }, { repo: REPO, pr: Number(PR), gate: id.gate, headSha: HEAD_SHA }, { repoRoot });
+  });
+});
+
+test("issue 3884: --pending counts a prior entry with a non-string work order reference as undelivered and does not throw", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+    await pullFinished(round, repoRoot, ["srp"]);
+    await rebuildThreeAngleContext(repoRoot, round.id);
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    plan.units[0] = { ...plan.units[0], workOrderRef: 7, workOrderDigest: null };
+    await writeFile(planPath, JSON.stringify(plan), "utf8");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.ok(JSON.parse(pending.stdout).units.some((unit) => unit.angles.includes("srp")), "the malformed entry is undelivered, so srp is emitted again");
+  });
+});
+
 test("issue 3884: --pending after a same-head rebuild with every unit delivered restores the keyed plan and returns the fan-in recovery", async () => {
   await withTmpDir(async (repoRoot) => {
     const round = await setupThreeAngleRound(repoRoot, []);
