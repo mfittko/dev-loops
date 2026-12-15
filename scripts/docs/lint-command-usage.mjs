@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+/**
+ * Help-safety lint: runs every CLI script under scripts/github and scripts/loop with `--help`.
+ * Each run must exit 0, print a first stdout line that starts with `Usage:`, call no `gh`,
+ * leave `git status --porcelain` unchanged and finish within the timeout.
+ */
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { isDirectCliRun } from "../_core-helpers.mjs";
+
+export const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop"]);
+
+/** Non-`_` files that are library modules with no CLI. */
+export const LIBRARY_MODULES = Object.freeze([
+  "scripts/github/build-adjacent-bundle.mjs",
+  "scripts/github/head-declared-keys-schema.mjs",
+  "scripts/github/observe-head-ci.mjs",
+  "scripts/github/record-dispatch-prompt-layout.mjs",
+  "scripts/loop/adr-waiver-markers.mjs",
+  "scripts/loop/check-shell-slug-injection.mjs",
+  "scripts/loop/docs-grill-contract.mjs",
+  "scripts/loop/early-surface-checks.mjs",
+  "scripts/loop/implementation-brief.mjs",
+  "scripts/loop/resolve-human-merge-only.mjs",
+  "scripts/loop/sanctioned-commands.mjs",
+  "scripts/loop/standing-authorization.mjs",
+  "scripts/loop/ui-designer-review-contract.mjs",
+  "scripts/loop/ui-review-capture.mjs",
+]);
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const RECOVERY = "Recovery: add an early `--help` branch that prints `USAGE` and exits 0, or add a library module to LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.";
+
+/** Lists the CLI candidates (non-`_` `.mjs` files, not libraries) in the script dirs, sorted by path. */
+export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
+  const listed = new Set(libraries);
+  const found = [];
+  for (const dir of SCRIPT_DIRS) {
+    const abs = path.join(root, dir);
+    if (!existsSync(abs)) continue;
+    for (const entry of readdirSync(abs, { withFileTypes: true })) {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isFile() && entry.name.endsWith(".mjs") && !entry.name.startsWith("_") && !listed.has(rel)) found.push(rel);
+    }
+  }
+  return found.sort();
+}
+
+function gitStatus(root) {
+  const result = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8", timeout: DEFAULT_TIMEOUT_MS });
+  if (result.status !== 0) throw new Error(`git status --porcelain failed in ${root}: ${result.error?.message ?? result.stderr.trim()}`);
+  return result.stdout;
+}
+
+/**
+ * Runs `--help` for one script and returns the failed checks as `[check, detail]` pairs.
+ * `ghStub` is a directory whose `gh` records each call in the file named by GH_STUB_LOG.
+ */
+function checkScript({ root, rel, ghStub, ghLog, timeoutMs }) {
+  writeFileSync(ghLog, "");
+  const before = gitStatus(root);
+  const result = spawnSync(process.execPath, [path.join(root, rel), "--help"], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
+    env: { ...process.env, PATH: `${ghStub}${path.delimiter}${process.env.PATH ?? ""}`, GH_STUB_LOG: ghLog },
+  });
+  const failures = [];
+  if (result.error?.code === "ETIMEDOUT") {
+    failures.push(["timeout", `--help did not finish within ${timeoutMs} ms`]);
+  } else {
+    if (result.error || result.status !== 0) failures.push(["help-exit", `--help exited ${result.error?.message ?? result.status ?? result.signal}`]);
+    else if (!(result.stdout.split("\n")[0] ?? "").startsWith("Usage:")) failures.push(["usage-line", "the first stdout line does not start with `Usage:`"]);
+  }
+  if (readFileSync(ghLog, "utf8").trim()) failures.push(["gh-call", "--help called `gh`"]);
+  if (gitStatus(root) !== before) failures.push(["git-status", "--help changed `git status --porcelain`"]);
+  return failures;
+}
+
+/**
+ * @param {{ root: string, out: { write(text: string): void }, libraries?: readonly string[], timeoutMs?: number }} options
+ * @returns {number} the exit code
+ */
+export function run({ root, out, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  const lines = [];
+  for (const entry of libraries) {
+    if (!existsSync(path.join(root, entry))) lines.push(`${entry}: stale library entry, the file does not exist. Recovery: remove the entry from LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.`);
+  }
+  const scripts = listHelpScripts({ root, libraries });
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "command-usage-"));
+  try {
+    const ghStub = path.join(tmp, "bin");
+    const ghLog = path.join(tmp, "gh.log");
+    mkdirSync(ghStub);
+    writeFileSync(path.join(ghStub, "gh"), '#!/bin/sh\necho "$@" >> "$GH_STUB_LOG"\nexit 1\n');
+    chmodSync(path.join(ghStub, "gh"), 0o755);
+    for (const rel of scripts) {
+      for (const [check, detail] of checkScript({ root, rel, ghStub, ghLog, timeoutMs })) lines.push(`${rel}: ${check}: ${detail}. ${RECOVERY}`);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  if (lines.length) out.write(`Command usage lint failed:\n${lines.join("\n")}\n`);
+  else out.write(`Command usage lint passed: ${scripts.length} scripts answer --help with a Usage: line.\n`);
+  return lines.length ? 1 : 0;
+}
+
+if (isDirectCliRun(import.meta.url)) {
+  process.exitCode = run({ root: fileURLToPath(new URL("../../", import.meta.url)), out: process.stdout });
+}
