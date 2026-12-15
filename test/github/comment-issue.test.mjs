@@ -337,6 +337,7 @@ test("runCli: a board failure writes one stderr line and the post still exits 0 
 for (const [name, opts, pattern] of [
   ["a move failure on a present card", { labels: ["prio:1"], board: new Map([[7, "Backlog"]]), failOn: "updateProjectV2ItemFieldValue" }, /simulated board failure/],
   ["a reorder failure after a successful move", { labels: ["prio:0"], board: new Map([[7, "Backlog"]]), failReorder: true }, /simulated reorder failure/],
+  ["a placement failure on a missing card (queue reorder)", { labels: ["prio:0"], failReorder: true }, /queue reorder/],
   ["a failed labels read", { labels: ["prio:0"], failLabels: true }, /simulated labels failure/],
 ]) {
   test(`runCli: ${name} writes one stderr line and exits 0`, async () => {

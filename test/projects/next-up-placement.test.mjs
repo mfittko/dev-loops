@@ -26,6 +26,12 @@ describe("pickPlacementAnchor", () => {
     assert.equal(anchor([card("a", "Backlog", ["prio:0"])], ["prio:0"]), null);
   });
 
+  it("matches the repository case-insensitively and still ignores another repository", () => {
+    const items = [card("a", "Next Up", ["prio:0"], "O/N"), card("b", "Next Up", ["prio:0"], "o/other"), card("c", "Next Up", ["prio:0"], "other/n")];
+    assert.equal(pickPlacementAnchor({ items, repo: "O/n", itemId: "PVTI_new", nextUpColumn: "Next Up", rank: 0 }), "a");
+    assert.equal(pickPlacementAnchor({ items: items.slice(1), repo: "o/n", itemId: "PVTI_new", nextUpColumn: "Next Up", rank: 0 }), null);
+  });
+
   it("places a new prio:0 card below existing prio:0 cards", () => {
     const items = [card("a", "Next Up", ["prio:0"]), card("b", "Next Up", ["prio:0"]), card("c", "Next Up", ["prio:1"])];
     assert.equal(anchor(items, ["prio:0"]), "b");

@@ -75,7 +75,7 @@ export const contentLabelNames = (item) => (item.content?.labels?.nodes ?? []).m
 export function pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank }) {
   let anchor = null;
   for (const item of items) {
-    if (!item || item.id === itemId || item.content?.repository?.nameWithOwner !== repo) continue;
+    if (!item || item.id === itemId || item.content?.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) continue;
     if (extractStatus(item) !== nextUpColumn) continue;
     if (priorityRank(contentLabelNames(item)) <= rank) anchor = item.id;
   }
@@ -96,6 +96,6 @@ export async function placeInNextUp({ projectId, itemId, repo, nextUpColumn, lab
     return { ok: true, afterId: anchor };
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason: `Next Up placement failed (${cause}); the Status write stands. Place the card with \`queue reorder\`.`, recovery: "queue reorder" };
+    return { ok: false, reason: `Next Up placement failed (${cause}); the Status write stands. Place the card with \`queue reorder\`.` };
   }
 }
