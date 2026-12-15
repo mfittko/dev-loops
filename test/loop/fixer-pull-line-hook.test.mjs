@@ -48,13 +48,13 @@ test("the exact short pull line from a fixer is allowed and records the binding 
   });
 });
 
-test("the real Bash hook denies unresolve-review-thread for fixer, review, developer and gate-coordinator (issue 2577)", async () => {
+test("the real Bash hook allows unresolve-review-thread for every actor but the judge (ADR 4121)", async () => {
   await withRepo(async (root) => {
     const command = "dev-loops-run scripts/github/unresolve-review-thread.mjs --repo o/r --pr 5 --thread-id T1";
-    for (const agentType of ["fixer", "review", "developer", "gate-coordinator"]) {
-      assert.equal(bash(root, command, agentType).decision, "deny", agentType);
+    for (const agentType of ["fixer", "review", "developer", "gate-coordinator", "dev-loop"]) {
+      assert.equal(bash(root, command, agentType).decision, "allow", agentType);
     }
-    assert.equal(bash(root, command, "dev-loop").decision, "allow");
+    assert.equal(bash(root, command, "judge").decision, "deny");
   });
 });
 
