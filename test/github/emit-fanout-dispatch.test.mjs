@@ -3393,6 +3393,34 @@ test("issue 3884: --pending --retry-pending emits each pending unit with --same-
   });
 });
 
+test("--pending --retry-pending emits only the delivered unit whose verifiedItems entry is outside the context's verifiedItemLabels, and keeps its siblings resumed", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const angles = ["srp", "acceptance-criteria", "pr-description"];
+    const round = await setupThreeAngleRound(repoRoot, angles, null, angles);
+    const { contextPath, findingsDir, id, tmpRoot } = round;
+    const context = JSON.parse(await readFile(contextPath, "utf8"));
+    await writeFile(contextPath, JSON.stringify({ ...context, verifiedItemLabels: ["Open label"] }), "utf8");
+    const past = new Date(Date.now() - 120_000);
+    await utimes(contextPath, past, past);
+    await pullFinished(round, repoRoot, angles);
+    const verified = (verifiedItems) => writeFile(path.join(findingsDir, "acceptance-criteria.json"), JSON.stringify({ angle: "acceptance-criteria", verdict: "clean", headSha: HEAD_SHA, findings: [], verifiedItems }), "utf8");
+    await verified(["Open label"]);
+    const finished = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    assert.equal(finished.status, 1, "exact labels leave every unit finished, so nothing is emitted");
+    await verified(["AC9"]);
+    const retry = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["acceptance-criteria"]]);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.map((unit) => unit.resumed === true), [true, false, true]);
+  });
+});
+
+test("agents/templates/review.md tells the reviewer once to copy each verifiedItems entry from the pr-body checklist line and never to write a row id", () => {
+  const sentence = "Copy each `verifiedItems` entry from its checklist line in the `pr-body` read, and never write a row id such as `AC1`, `DoD2` or `ac:1` as an entry.";
+  assert.equal(REVIEW_TEMPLATE.split(sentence).length - 1, 1);
+});
+
 // A same-head rebuild: the context lists as pending only the angles with no terminal artifact at the head.
 async function rebuildThreeAngleContext(repoRoot, id) {
   const angles = ["srp", "soc", "pr-description"];
@@ -3517,10 +3545,11 @@ async function pullFinished({ wave1, writeArtifact }, repoRoot, angles) {
 }
 
 // Builds the three-angle round, emits wave 1 and writes a clean artifact for each finished angle.
-async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-description"], groups = null) {
+async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-description"], groups = null, angles = ["srp", "soc", "pr-description"]) {
   const gate = "draft_gate";
-  const angles = ["srp", "soc", "pr-description"];
-  await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: groups ?? angles.map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
+  // acceptance-criteria ships only for the pre-approval gate, so a draft round gives it a prompt through the repo layer.
+  const preApproval = angles.includes("acceptance-criteria") ? { angles: [{ name: "acceptance-criteria", persona: "review", prompt: "Review the acceptance-criteria angle." }] } : undefined;
+  await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { ...(preApproval ? { preApproval } : {}), fanout: { groups: groups ?? angles.map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
   const { config } = await loadDevLoopConfig({ repoRoot });
   const id = { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA };
   const tmpRoot = path.join(repoRoot, "tmp");

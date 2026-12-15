@@ -17,7 +17,7 @@ import {
 } from "../../scripts/loop/consolidate-fanin.mjs";
 import { execFileSync } from "node:child_process";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath, parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
@@ -442,6 +442,106 @@ test("consolidateGateFanin writes the deduplicated, trimmed verifiedItems union 
       assert.equal("verifiedItems" in await consolidateLedger(dir, {}), false);
     },
   );
+});
+
+// A pre_approval_gate round whose context holds verifiedItemLabels; `labels` undefined writes a context without the field.
+async function withLabelContext(labels, files, fn) {
+  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-labels-"));
+  try {
+    const round = { repo: "owner/repo", pr: 42, gate: "pre_approval_gate", headSha: VERIFIED_HEAD };
+    const contextPath = buildGateContextPath({ ...round, tmpRoot });
+    await mkdir(path.dirname(contextPath), { recursive: true });
+    await writeFile(contextPath, JSON.stringify(labels === undefined ? { resolvedAngles: [] } : { verifiedItemLabels: labels }), "utf8");
+    await withFindingsDir(files, async (dir) => {
+      const ledgerOut = path.join(dir, "out", "ledger.json");
+      await fn({ options: { ...round, findingsDir: dir, tmpRoot, ledgerOut, out: path.join(dir, "out", "findings.json") }, ledgerOut, dir });
+    });
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+const mismatchFiles = () => ({
+  "acceptance-criteria.json": { angle: "acceptance-criteria", verdict: "clean", findings: [], headSha: VERIFIED_HEAD, verifiedItems: ["AC9", "Checked label"] },
+  "pr-checklist.json": { angle: "pr-checklist", verdict: "clean", findings: [], headSha: VERIFIED_HEAD, verifiedItems: ["ac:11", "Open label"] },
+});
+
+test("consolidateGateFanin refuses verified_items_mismatch for a row id or ac:<n> entry, lists each angle, names the replacement pass and writes nothing", async () => {
+  await withLabelContext(["Checked label", "Open label"], mismatchFiles(), async ({ options, ledgerOut }) => {
+    const refusal = await consolidateGateFanin(options).then(() => null, (error) => error);
+    assert.deepEqual(refusal?.refusalPayload, {
+      ok: false,
+      refusal: "verified_items_mismatch",
+      error: refusal?.message,
+      recovery: `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo owner/repo --pr 42 --gate pre_approval_gate --head-sha ${VERIFIED_HEAD} --pending --retry-pending --tmp-root ${options.tmpRoot}`,
+      angles: [{ angle: "acceptance-criteria", entries: ["AC9"] }, { angle: "pr-checklist", entries: ["ac:11"] }],
+    });
+    assert.equal(existsSync(ledgerOut), false);
+    assert.equal(existsSync(options.out), false);
+  });
+});
+
+test("consolidateGateFanin quotes a --tmp-root with a space in the verified_items_mismatch recovery", async () => {
+  await withLabelContext(["Checked label", "Open label"], mismatchFiles(), async ({ options }) => {
+    const spaced = path.join(options.tmpRoot, "with space", "tmp");
+    await mkdir(path.dirname(buildGateContextPath({ ...options, tmpRoot: spaced })), { recursive: true });
+    await writeFile(buildGateContextPath({ ...options, tmpRoot: spaced }), JSON.stringify({ verifiedItemLabels: ["Checked label", "Open label"] }), "utf8");
+    const refusal = await consolidateGateFanin({ ...options, tmpRoot: spaced }).then(() => null, (error) => error);
+    assert.ok(refusal?.refusalPayload?.recovery.endsWith(` --tmp-root '${spaced}'`));
+  });
+});
+
+test("consolidateGateFanin writes the ledger when every verifiedItems entry is an exact label, a checked one included", async () => {
+  const files = {
+    "acceptance-criteria.json": { angle: "acceptance-criteria", verdict: "clean", findings: [], headSha: VERIFIED_HEAD, verifiedItems: [" Checked label "] },
+    "pr-checklist.json": { angle: "pr-checklist", verdict: "clean", findings: [], headSha: VERIFIED_HEAD, verifiedItems: ["Open label"] },
+  };
+  await withLabelContext(["Checked label", "Open label"], files, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    assert.deepEqual(JSON.parse(await readFile(ledgerOut, "utf8")).verifiedItems, ["Checked label", "Open label"]);
+  });
+});
+
+test("consolidateGateFanin keeps today's behavior when the context holds no verifiedItemLabels or no context exists", async () => {
+  await withLabelContext(undefined, mismatchFiles(), async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    assert.deepEqual(JSON.parse(await readFile(ledgerOut, "utf8")).verifiedItems, ["AC9", "Checked label", "ac:11", "Open label"]);
+    await consolidateGateFanin({ ...options, pr: 43 });
+  });
+});
+
+test("consolidate-fanin CLI: the verified_items_mismatch refusal prints its typed JSON on stderr and exits 1", async () => {
+  await withLabelContext(["Open label"], mismatchFiles(), async ({ options }) => {
+    const cliResult = await runNode(
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      ["--findings-dir", options.findingsDir, "--gate", options.gate, "--head-sha", options.headSha, "--repo", options.repo, "--pr", String(options.pr), "--tmp-root", options.tmpRoot, "--ledger-out", options.ledgerOut],
+    );
+    assert.equal(cliResult.code, 1);
+    const payload = JSON.parse(cliResult.stderr);
+    assert.equal(payload.refusal, "verified_items_mismatch");
+    assert.match(payload.recovery, /emit-fanout-dispatch\.mjs .*--pending --retry-pending/);
+    assert.deepEqual(payload.angles.map((entry) => entry.angle), ["acceptance-criteria", "pr-checklist"]);
+  });
+});
+
+test("consolidateGateFanin with --emit-plan refuses verified_items_mismatch and leaves no keyed ledger", async () => {
+  await withLabelContext(["Open label"], mismatchFiles(), async ({ options }) => {
+    const id = { repo: "owner/repo", pr: 42, gate: "pre_approval_gate", headSha: VERIFIED_HEAD, tmpRoot: options.tmpRoot };
+    const planPath = buildGateEmitPlanPath(id);
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, JSON.stringify({ ok: true, gate: id.gate, headSha: id.headSha, repo: id.repo, pr: id.pr, count: 0, units: [] }), "utf8");
+    const refusal = await consolidateGateFanin({ ...options, emitPlan: planPath, receiptTmpRoot: options.tmpRoot }).then(() => null, (error) => error);
+    assert.equal(refusal?.refusalPayload?.refusal, "verified_items_mismatch");
+    assert.equal(existsSync(buildGateFaninLedgerPath(id)), false);
+  });
+});
+
+test("consolidateGateFanin ignores a verifiedItems entry on an angle outside VERIFIED_ITEMS_ANGLES", async () => {
+  const files = { "soc.json": { angle: "soc", verdict: "clean", findings: [], headSha: VERIFIED_HEAD, verifiedItems: ["AC9"] } };
+  await withLabelContext(["Open label"], files, async ({ options }) => {
+    const refusal = await consolidateGateFanin(options).then(() => null, (error) => error);
+    assert.equal(refusal?.refusalPayload, undefined);
+  });
 });
 
 test("consolidateGateFanin: a stale-head artifact never contributes verifiedItems", async () => {
