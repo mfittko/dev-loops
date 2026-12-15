@@ -19,6 +19,7 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
 import { submitPendingReview } from "../github/_gate-finding-surface.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const GH_TIMEOUT_MS = 60_000;
@@ -229,6 +230,7 @@ export async function runCli(
 }
 
 if (isDirectCliRun(import.meta.url)) {
+  loadCommentTrustConfigOrExit(undefined, () => parseUiReviewSubmitCliArgs(process.argv.slice(2)).help);
   runCli().catch((error) => {
     process.stderr.write(`${renderError(error)}\n`);
     process.exitCode = 1;
