@@ -538,6 +538,17 @@ test('toStopReason appends the cause for the missing-package wrapper — the pat
   assert.match(reason, /Cannot find package/, 'the underlying cause is kept, not discarded');
 });
 
+test('toStopReason closes the parenthesis for a multi-line MODULE_NOT_FOUND cause', () => {
+  const reason = toStopReason(
+    new Error(PLAYWRIGHT_MISSING_MESSAGE, {
+      cause: new Error("Cannot find module '@playwright/test'\nRequire stack:\n- /wt/noop.js"),
+    }),
+  );
+  assert.match(reason, /\(Cannot find module '@playwright\/test'\)$/);
+  assert.match(reason, /npm install --save-dev @playwright\/test/);
+  assert.match(reason, /npx playwright install webkit/);
+});
+
 test('toStopReason keeps remedy lines but drops page-derived call-log noise', () => {
   // The collapse exists for remedies on later lines; it must not become a
   // channel for selectors and element markup from the app under test.
@@ -586,11 +597,62 @@ test('launchWebkit reports a missing @playwright/test package with install instr
     await assert.rejects(
       () => launchWebkit({ importPlaywright: () => Promise.reject(absent) }),
       (err) => {
-        assert.equal(err.message, PLAYWRIGHT_MISSING_MESSAGE, `code ${code} should report the package as missing`);
+        assert.equal(err.message, `${PLAYWRIGHT_MISSING_MESSAGE} (in ${path.resolve(process.cwd())})`, `code ${code} should report the package as missing`);
         assert.equal(err.cause, absent, 'the original resolution error is preserved as cause');
         return true;
       },
     );
+  }
+});
+
+async function stubRepoRoot(files) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'launch-webkit-root-'));
+  for (const [rel, body] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(root, rel)), { recursive: true });
+    await writeFile(path.join(root, rel), body);
+  }
+  return root;
+}
+
+test('launchWebkit loads @playwright/test from the repoRoot node_modules by default', async () => {
+  const root = await stubRepoRoot({
+    'node_modules/@playwright/test/package.json': JSON.stringify({ name: '@playwright/test', main: 'index.js' }),
+    'node_modules/@playwright/test/index.js': "module.exports = { webkit: { launch: async () => ({ id: 'worktree-browser' }) } };",
+  });
+  try {
+    assert.deepEqual(await launchWebkit({ repoRoot: root }), { id: 'worktree-browser' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('launchWebkit names @playwright/test, the worktree path and the install command when repoRoot lacks it', async () => {
+  const root = await stubRepoRoot({ 'package.json': '{}' });
+  try {
+    await assert.rejects(() => launchWebkit({ repoRoot: root }), (err) => {
+      assert.match(err.message, /@playwright\/test/);
+      assert.ok(err.message.includes(root), 'the worktree path is named');
+      assert.match(err.message, /npm install --save-dev @playwright\/test/);
+      return true;
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('launchWebkit keeps the own error of a resolvable @playwright/test whose dependency is missing', async () => {
+  const root = await stubRepoRoot({
+    'node_modules/@playwright/test/package.json': JSON.stringify({ name: '@playwright/test', main: 'index.js' }),
+    'node_modules/@playwright/test/index.js': "require('playwright-core-not-installed');",
+  });
+  try {
+    await assert.rejects(() => launchWebkit({ repoRoot: root }), (err) => {
+      assert.equal(err.code, 'MODULE_NOT_FOUND');
+      assert.match(err.message, /playwright-core-not-installed/);
+      return true;
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
