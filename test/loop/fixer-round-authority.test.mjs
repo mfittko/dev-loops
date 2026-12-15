@@ -1,6 +1,7 @@
 // Fixer emitter round authority, decided in memory: every fact arrives through a fake reader that logs its call, no process starts and no repository is built.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { BLOCKED_BY_OPERATOR_STEPS } from "@dev-loops/core/loop/gate-fanin";
 import { decideFixerRoundAuthority } from "../../scripts/loop/_fixer-round-authority.mjs";
 import { Refusal } from "../../scripts/loop/_fixer-admission.mjs";
 import { WorkOrderRefusal } from "../../scripts/github/_work-order-protocol.mjs";
@@ -101,6 +102,21 @@ test("a posted verdict blocked with no findings cause refuses blocked_without_fi
     assert.equal(error.recovery, steps);
     assert.doesNotMatch(error.message, /\btick\b/i);
     assert.ok(!io.ev.some((e) => e.startsWith("count")), "the refusal comes before any round count");
+  }
+});
+
+test("a --ci-file order after a verdict blocked only by ci is admitted, and the ci step names the ci_red fixer route", async () => {
+  for (const gate of ["draft_gate", "pre_approval_gate"]) {
+    const io = makeIo({ markers: { [gate]: { blockedBy: ["ci"] } }, cap: 0 });
+    assert.deepEqual(await decideFixerRoundAuthority(args({ gate, ciActFile: "act.json" }), io), { capRoundHead: HEAD });
+  }
+  assert.match(BLOCKED_BY_OPERATOR_STEPS.ci, /fix_ci_failure/);
+});
+
+test("a --ci-file order still refuses blocked_without_findings when ci is mixed with another no-findings cause or the cause is not ci", async () => {
+  for (const blockedBy of [["ci", "size_budget"], ["unticked_checkboxes", "ci"], ["size_budget"], ["unticked_checkboxes"]]) {
+    const error = await catches(decideFixerRoundAuthority(args({ ciActFile: "act.json" }), makeIo({ markers: { draft_gate: { blockedBy } } })));
+    assert.equal(error?.refusal, "blocked_without_findings", blockedBy.join(","));
   }
 });
 
