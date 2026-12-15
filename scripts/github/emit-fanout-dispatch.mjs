@@ -693,10 +693,20 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     // (a blocked artifact is no delivery) and a passing entryDelivered check. It bypasses the drop rule above, since its check already failed; carried angles are not its to rerun.
     const pendingScopes = new Set(fanout.pendingGroups.map((unit) => dispatchUnitScope(gate, unit)));
     const terminalNow = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, verifiedItemLabels: artifact.verifiedItemLabels }, { repoRoot: process.cwd(), config }));
+    // An angle a kept pendingGroups unit holds, or one delivered at the head (terminal artifact now, pull receipt and a passing pulled result), is not re-added: each undelivered angle is emitted once.
+    const heldAngles = new Set(units.flatMap((unit) => normalizeUnitAngles(unit)));
     for (const entry of priorEntries) {
-      const angles = normalizeUnitAngles(entry).filter((angle) => !carried.has(angle.toLowerCase()));
-      if (typeof entry.name !== "string" || typeof entry.scope !== "string" || pendingScopes.has(entry.scope) || angles.length === 0
-        || (angles.every((angle) => terminalNow.has(angle)) && await entryDelivered(entry))) continue;
+      if (typeof entry.name !== "string" || typeof entry.scope !== "string" || pendingScopes.has(entry.scope)) continue;
+      const refs = entry.workOrder?.outputRefs ?? entry.outputRefs;
+      const entryAngles = normalizeUnitAngles(entry);
+      const query = { receiptTmpRoot, role: "review", workOrderRef: entry.workOrderRef, workOrderDigest: entry.workOrderDigest, executionIdentity: entry.executionIdentity };
+      const receiptOk = Array.isArray(refs) && refs.length === entryAngles.length && (await verifyPullReceipt(query)).ok;
+      const angles = [];
+      for (const [index, angle] of entryAngles.entries()) {
+        if (carried.has(angle.toLowerCase()) || heldAngles.has(angle)) continue;
+        if (!(receiptOk && terminalNow.has(angle) && (await verifyPulledResult({ resultPath: refs[index], ...query })).ok)) angles.push(angle);
+      }
+      if (angles.length === 0) continue;
       pendingScopes.add(entry.scope);
       units.push({ name: entry.name, angles, group: entry.group ?? null });
     }

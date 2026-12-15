@@ -3472,6 +3472,21 @@ test("issue 3884: after a full emission from a rebuilt context --pending --retry
   });
 });
 
+test("issue 3884: after a same-head rebuild --pending emits each undelivered angle of a partly delivered prior unit once and names no delivered angle", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp"], [{ name: "pair", angles: ["srp", "soc"] }, { name: "pr-description", angles: ["pr-description"] }]);
+    await pullFinished(round, repoRoot, ["srp"]);
+    // The rebuilt context repacks the angles as singletons, so the prior pair entry no longer matches any pending scope.
+    await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: ["srp", "soc", "pr-description"].map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
+    const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
+    assert.deepEqual(rebuilt.artifact.fanout.pendingGroups.flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"], "the context repacks the undelivered angles");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    const emitted = JSON.parse(pending.stdout).units.flatMap((unit) => unit.angles);
+    assert.deepEqual([...emitted].sort(), ["pr-description", "soc"], "each undelivered angle appears once and delivered srp is not named");
+  });
+});
+
 test("issue 3884: --pending after a same-head rebuild with every unit delivered restores the keyed plan and returns the fan-in recovery", async () => {
   await withTmpDir(async (repoRoot) => {
     const round = await setupThreeAngleRound(repoRoot, []);
