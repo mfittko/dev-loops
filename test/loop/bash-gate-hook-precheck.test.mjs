@@ -600,11 +600,11 @@ test("sanctioned comment writers and reads stay allowed; an unmanaged repo is un
     for (const command of [
       "dev-loops-run scripts/github/comment-issue.mjs --repo o/r --issue 5 --body-file x.md",
       "node scripts/github/edit-comment.mjs --repo o/r --comment-id 9 --body-file x.md",
-      "gh pr list --json comments",
+      "gh pr list --json number",
       'sh -c "gh search issues x"',
       "bash -c 'gh search issues x'",
       "/bin/bash -c 'gh search issues x'",
-      'bash -c "gh pr list --json comments"',
+      'bash -c "gh pr list --json number"',
       "gh pr checks 5",
       "x=$(tr $'\\n' ' ' < f)",
       "echo $(printf $'\\t') `tr $'\\n' ' ' < f`",
