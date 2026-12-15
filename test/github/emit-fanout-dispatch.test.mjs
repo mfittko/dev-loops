@@ -3444,6 +3444,23 @@ test("issue 3884: after a full emission from a rebuilt context --pending --retry
   });
 });
 
+test("issue 3884: --pending after a same-head rebuild with every unit delivered restores the keyed plan and returns the fan-in recovery", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, []);
+    await pullFinished(round, repoRoot, ["srp", "soc", "pr-description"]);
+    const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
+    assert.deepEqual(rebuilt.artifact.fanout.pendingGroups, [], "every angle has a terminal artifact, so the context lists nothing as pending");
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const before = await readFile(planPath, "utf8");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 1, pending.stderr || pending.stdout);
+    const refusal = JSON.parse(pending.stdout);
+    assert.match(refusal.error, /already finished at this head/);
+    assert.match(refusal.recovery, /consolidate-fanin/);
+    assert.equal(await readFile(planPath, "utf8"), before, "the keyed plan is restored byte for byte");
+  });
+});
+
 test("issue 3884: --pending adds no prior unit whose angles the context carried", async () => {
   await withTmpDir(async (repoRoot) => {
     const round = await setupThreeAngleRound(repoRoot, []);
@@ -3627,7 +3644,8 @@ test("a --pending emit whose keyed-plan restore fails returns the structured ref
 });
 
 // Review thread PRRT_kwDOScHU786_37ek: after a crash between judge re-emission and the findings-log write, the rebuild reports no `rejudge` and every angle has a completed artifact.
-// Runbook step 7 emits that round without --pending (the full emission retires it); --pending resolves zero pending units and refuses.
+// With no keyed emit plan, runbook step 7 emits that round without --pending (the full emission retires it) and --pending resolves zero pending units and refuses.
+// With a keyed plan and no findings log, step 7 adds --pending, which restores the plan and returns the fan-in recovery.
 test("emitter re-entry at a head where every angle is completed and no rejudge is reported: the full emission succeeds, --pending refuses with zero units", async () => {
   await withTmpDir(async (repoRoot) => {
     const gate = "draft_gate";

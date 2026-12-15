@@ -71,7 +71,7 @@ test("a round with a posted verdict at the head is refused with a recovery and l
   });
 });
 
-// The operator: recoveries bind their retire command to the round the keyed emit plan records (row R-2b-2).
+// The operator: recoveries bind their retire command to the round the keyed emit plan records.
 async function writeRoundPlan(root, roundId) {
   const planPath = buildGateEmitPlanPath({ ...KEY, tmpRoot: root });
   await mkdir(path.dirname(planPath), { recursive: true });
