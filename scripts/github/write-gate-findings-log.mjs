@@ -1072,14 +1072,13 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
       // judge-pass validates the spec-authority verdict over the findings read only, so validate the same prefix and re-attach the appended Copilot cluster.
       findings = [...(await applySiblingSpecAuthorityVerdict(findings.slice(0, prefixLength), judgePath, specAuthorityIdentity, judgePlan?.workOrder)), ...findings.slice(prefixLength)];
     }
-    // A judge-pass --ledger-out input carries the bridge's coercions, but the file has no digest binding: take from it only a rejection the writer can re-derive (an act the pinned slice-linkage rule rejects, or a low_floor defer), and a validated follow-up target. Every other field keeps the re-derived value, and a tail-length mismatch keeps the re-derived findings.
+    // A judge-pass --ledger-out input carries the bridge's coercions, but the file has no digest binding: take from it only a rejection the writer can re-derive (an act the pinned slice-linkage rule rejects), and a validated follow-up target. Every other field keeps the re-derived value, and a tail-length mismatch keeps the re-derived findings.
     if (rawFindings.length === findings.length && rawFindings.every((f) => typeof f?.judgeDisposition === "string")) {
       const linkageRejected = findings.map((f) => ({ ...f }));
       rejectClosingRefRemoval(linkageRejected, judgePlan?.workOrder?.sliceLinkageIssues);
       findings = findings.map((f, i) => {
         const raw = rawFindings[i];
-        const derivable = (f.judgeDisposition === "act" && linkageRejected[i].judgeDisposition === "reject")
-          || (f.judgeDisposition === "defer" && options.gate === "pre_approval_gate" && f.judgeReason?.startsWith("low_floor ") && raw.judgeReason?.startsWith("low_floor "));
+        const derivable = f.judgeDisposition === "act" && linkageRejected[i].judgeDisposition === "reject";
         if (raw.judgeDisposition === "reject" && derivable) {
           const { followUpDraft: _draft, followUpIssueNumber: _target, ...rest } = f;
           return { ...rest, judgeDisposition: "reject", ...(raw.judgeReason !== undefined ? { judgeReason: raw.judgeReason } : {}) };

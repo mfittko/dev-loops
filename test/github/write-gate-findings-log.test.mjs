@@ -2880,7 +2880,7 @@ test("writeGateFindingsLog counts rounds from the custom --tmp-root it persists 
   }
 });
 
-test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with low_floor (#2724 wiring)", async () => {
+test("writeGateFindingsLog at pre_approval_gate keeps a judge-acted low as act (#2724 wiring, ADR 4083)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-pre-approval-"));
   try {
     const judgeVerdict = path.join(tmpDir, "judge-verdict.json");
@@ -2894,8 +2894,8 @@ test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with lo
       findings: JSON.stringify([{ severity: "low", angle: "docs", summary: "tidy wording" }]), judgeVerdict, tmpRoot: tmpDir,
     }, { repoRoot: tmpDir });
     const [finding] = JSON.parse(await readFile(path.join(tmpDir, "gate-findings", "owner-repo", "pr-42", `pre_approval_gate-${CAP_HEAD}.json`), "utf8")).findings;
-    assert.equal(finding.judgeDisposition, "defer");
-    assert.match(finding.judgeReason, /^low_floor/);
+    assert.equal(finding.judgeDisposition, "act");
+    assert.equal(finding.judgeReason, "r");
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
@@ -4404,6 +4404,23 @@ test("after an in-place re-judge at the cap round the all-pr_body act list takes
     await write(REJUDGE_HEAD, [rejudgeFinding("one", { remedyKind: "pr_body" })], { rejudgeSameRound: true });
     const after = await resolveDraftOpenActList(context, { repoRoot: dir, cap: 4 });
     assert.equal(after.bodyOnly, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a pre_approval_gate ledger with one open low act item yields a fixer act list, and an all-nit list yields null (ADR 4083)", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-preapproval-low-"));
+  try {
+    const write = (pr, list) => writeGateFindingsLog({
+      repo: "a/b", pr, gate: "pre_approval_gate", headSha: REJUDGE_HEAD, verdict: "findings_present", findings: JSON.stringify(list), tmpRoot: path.join(dir, "tmp"),
+    });
+    await write(1, [rejudgeFinding("one")]);
+    const low = await resolveDraftOpenActList({ repo: "a/b", pr: 1, currentHeadSha: REJUDGE_HEAD }, { repoRoot: dir, cap: 4, gate: "pre_approval_gate" });
+    assert.equal(low?.openActCount, 1);
+    await write(2, [rejudgeFinding("one", { severity: "nit" })]);
+    const nit = await resolveDraftOpenActList({ repo: "a/b", pr: 2, currentHeadSha: REJUDGE_HEAD }, { repoRoot: dir, cap: 4, gate: "pre_approval_gate" });
+    assert.equal(nit, null);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
