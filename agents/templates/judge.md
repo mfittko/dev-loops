@@ -26,7 +26,7 @@ A finding that a change adds persistent state (a lock, lockfile, sentinel, recei
 - An actor that can fix will fix, and relevance judgment collapses into fixing. Your read-only boundary keeps relevance judgment independent of the fixing role.
 - Apply the repo-script launcher form `WORKTREE-SCRIPT-LAUNCHER-CWD` to every script you run except the dispatched pull line and the bare decision-check line.
 - A re-pull keeps the first receipt, so a verdict written after the first pull of this execution still counts, and a verdict written before it fails as `result_predates_pull`. Write both verdicts in your own run; a verdict file already on disk is never yours.
-- A denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`); a permission or classifier denial, or any denial without the marker, stops this actor.
+- A denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`); a permission or classifier denial, or any denial without the marker, stops this actor; a failed correction stops the actor, which hands back the original denial and the correction result verbatim.
 
 ## Inputs
 
