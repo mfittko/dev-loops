@@ -472,7 +472,7 @@ export const SUBCOMMAND_DESCRIPTIONS = {
   },
   pr: {
     create: "Create PR (always draft, self-assigned by default)",
-    edit: "Edit PR title/body/assignees/milestone/base (refuses adr-tripwire:allow line changes)",
+    edit: "Edit PR title/body/assignees/milestone/base (--body and --body-file render the Acceptance criteria and Definition of done sections from the linked issue matrix; refuses adr-tripwire:allow line changes)",
     "ready-for-review": "Mark PR ready for review",
     "reconcile-draft": "Reconcile non-draft PR",
     "convert-to-draft": "Convert a ready PR to draft (idempotent)",

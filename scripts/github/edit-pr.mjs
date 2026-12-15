@@ -279,11 +279,11 @@ export function parseEditPrCliArgs(argv) {
   return options;
 }
 
+const SLICE_RECOVERY = "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr` (a `pr-<N>` slice id renders every row)";
+
 // Fail closed on an empty / whitespace-only file so a blank --body-file cannot
 // silently clear the PR body unless --allow-empty-body (USAGE promises
 // --body/--title reject empties). allowStdin: `--body-file -` reads stdin (fd 0).
-const SLICE_RECOVERY = "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr` (a `pr-<N>` slice id renders every row)";
-
 const resolveBody = (options) => resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
 
 // PR-only (ADR 0293): the spike no-merge marker must not change. editIssue never calls this.
