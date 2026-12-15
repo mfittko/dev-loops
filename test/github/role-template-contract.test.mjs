@@ -125,7 +125,7 @@ const CONTEXT_KEYS = {
     "entry", "startup", "handoff", // the findings or mode key: the entry, its flags and the handoff envelope
     "ruleReferences"], // run values: the rule references of the entry
 };
-for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", role === "refiner" ? "findings" : "brief", "angleSelection"];
+for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", ...(role === "refiner" ? ["findings", "advisories"] : ["brief"]), "angleSelection"];
 
 // The line `## First required read` names (ADR 2482), as an argument list for the pull script.
 const firstReadLine = (context) => {
