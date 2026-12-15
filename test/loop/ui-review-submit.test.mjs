@@ -157,7 +157,8 @@ test("ui-review-submit tells the operator to fix --head when the review is alrea
   const error = await refusal(baseArgs({ "--head": "c".repeat(40) }), stub);
   assert.equal(error.reason, "head_mismatch");
   assert.ok(error.recovery.includes(`--head ${HEAD}`));
-  assert.ok(!/discard/u.test(error.recovery));
+  assert.ok(error.recovery.indexOf(`--head ${HEAD}`) < error.recovery.indexOf("loop ui-review-report"));
+  assert.ok(error.recovery.includes("loop ui-review-report"));
   assert.equal(stub.posts().length, 0);
 });
 

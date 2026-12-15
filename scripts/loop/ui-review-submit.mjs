@@ -186,7 +186,7 @@ export async function runCli(
   const freshReport = `Open ${reviewUrl} and discard the stale pending review (GitHub allows one pending review per user per PR), ${restage}.`;
   if (liveHead !== options.head) {
     const atLiveHead = liveHead && review.commit_id === liveHead;
-    const recovery = atLiveHead ? `The pending review ${reviewUrl} is already at the live head, so keep it and rerun ui-review-submit with --head ${liveHead}.` : freshReport;
+    const recovery = atLiveHead ? `The pending review ${reviewUrl} is already at the live head, so keep it and rerun ui-review-submit with --head ${liveHead}. To submit a new report in place of the staged one, ${freshReport[0].toLowerCase()}${freshReport.slice(1)}` : freshReport;
     throw refuse("head_mismatch", `Live PR head (${liveHead ?? "unknown"}) differs from --head (${options.head}).`, recovery, { liveHead: liveHead ?? null });
   }
   if (review.commit_id !== options.head) {
