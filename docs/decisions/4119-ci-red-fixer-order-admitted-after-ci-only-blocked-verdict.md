@@ -1,10 +1,10 @@
-# 4115. A --ci-file fixer order is admitted after a verdict blocked only by ci
+# 4119. A --ci-file fixer order is admitted after a verdict blocked only by ci
 
 ## Status
 
 Accepted, 2026-12-15 ([issue 3906](https://github.com/mfittko/dev-loops/issues/3906), slice x1).
 
-Amends [3057](3057-blocked-by-next-steps-and-unmet-row-findings.md): the `blocked_without_findings` refusal no longer applies to a `--ci-file` order whose posted verdict is blocked by `ci` alone.
+Amends [3057](3057-blocked-by-next-steps-and-unmet-row-findings.md) (the record is numbered by its PR, because issue 3906 already owns a record): the `blocked_without_findings` refusal no longer applies to a `--ci-file` order whose posted verdict is blocked by `ci` alone.
 
 ## Context
 
@@ -28,5 +28,7 @@ Observed: the dead end exists by reading the code path only. The retro records h
 ## Consequences
 
 The round caps and the `verdict_not_posted` read check still run on the admitted order.
+
+The admitted act list holds only items the poster counted closed (deferred or declined), so the fixer fixes the CI failure. The `ci` cause most likely comes from CI pending at post time. The mixed-cause refusal stays. This departs from the spec wording "holds `ci`" by using exactly `["ci"]`, because a mixed cause has no fixer step.
 
 Rollback: `git revert` of the slice PR. Trigger: a retro finding that a `--ci-file` order after a ci-only blocked verdict looped without CI progress.
