@@ -1325,7 +1325,7 @@ test("judgePassCli re-judges the unchanged fan-in ledger against an amended spec
   assert.notEqual(rejudged.specDigest, stopped.specDigest);
 });
 
-test("judgePassCli names runbook step 3 and rejudge when the verdict pins a stale spec digest", async () => {
+test("judgePassCli names role template step 3 and rejudge when the verdict pins a stale spec digest", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-stale-spec-"));
   await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [finding()] }));
   await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict()));
@@ -1335,7 +1335,7 @@ test("judgePassCli names runbook step 3 and rejudge when the verdict pins a stal
   await writeFile(path.join(tmpDir, "spec-authority.json"), stale.body);
   await assert.rejects(
     judgePassCli({ repo: "mfittko/dev-loops", pr: "2000", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", specFile: "./spec.json", contentDigest: stale.contentDigest, specAuthorityVerdict: "./spec-authority.json" }, { repoRoot: tmpDir }),
-    /does not match the current spec digest.*runbook step 3.*rejudge/s,
+    /does not match the current spec digest.*role template step 3.*rejudge/s,
   );
 });
 
