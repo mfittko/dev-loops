@@ -80,7 +80,10 @@ export async function findHeadCiRun(options, runtime = {}) {
   // gh lists newest first, so the first run seen per workflow is its newest. A run without workflow fields shares one key.
   const newest = new Map();
   for (const run of runs) { const key = run.workflowDatabaseId ?? run.workflowName; if (!newest.has(key)) newest.set(key, run); }
-  const open = [...newest.values()].filter((run) => !isGreen(run));
+  const notGreen = [...newest.values()].filter((run) => !isGreen(run));
+  // One non-cancelled run beside cancelled ones (a concurrency-cancelled Gate evidence run) is the candidate; cancelled stays a candidate otherwise.
+  const notCancelled = notGreen.filter((run) => run.conclusion !== "cancelled");
+  const open = notCancelled.length === 1 ? notCancelled : notGreen;
   // An unsettled run is returned first so the bounded wait runs before the ambiguity count; it carries the not-green
   // runs so rerunFailedCi can count them when the wait ends with the run still unsettled.
   const unsettled = open.find((run) => run.status !== "completed");
