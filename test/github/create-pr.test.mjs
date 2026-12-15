@@ -954,7 +954,7 @@ test("create-pr exits non-zero with a recovery field when the read-back list fai
 });
 
 test("create-pr does not treat an open PR on another base as a landed create", async () => {
-  const other = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "develop" }]) };
+  const other = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "develop", headRepositoryOwner: { login: "owner" }, isCrossRepository: false }]) };
   const { result } = await runWentWrong(other);
   assert.notEqual(result.code, 0);
   assert.match(lastJson(result).error, /no open PR was found/);
