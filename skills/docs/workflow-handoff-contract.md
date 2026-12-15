@@ -257,7 +257,7 @@ interface HandoffEnvelope {
     lifecycle: Record<string, string>;
     forbidden: string[];                   // raw `gh pr checks/edit`, `node -e`, `python -c`, transcript tailing, sleep-poll loops
     orchestratorOwned: string[];           // pr merge via merge-pr.mjs (raw `gh pr merge` forbidden), board status transitions — never done by a subagent
-    rawGh: Array<{ subcmd; verb; aliases?; subagentOnly?; wrapper; flags }>; // raw `gh` forms the Bash gate denies (a subagentOnly row only for a subagent), and the wrapper that replaces each
+    rawGh: Array<{ subcmd; verb; aliases?; subagentOnly?; wrapper; flags }>; // raw `gh` forms the Bash gate denies (a subagentOnly row only for a subagent), and the wrapper that replaces each. The gate also denies raw `gh issue view`, `gh issue list` and `gh pr view` comment and review reads, which carry no row and route to `view-issue.mjs` or `view-pr.mjs`
   };
 
   // copied from the resolved bundle when the resolver sets it (empty array = none pending).
