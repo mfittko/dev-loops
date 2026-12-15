@@ -83,7 +83,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const scan = await scanPrePrStaleSurface({ cwd, base, head, bodyFile: values["body-file"], issue, ...(readIssueBody ? { readIssueBody } : {}) });
     if (values.scan) return emitResult(scan, output);
     const { record, file } = writePrePrReviewRecord({ cwd, verdict: values.verdict, disposition: values.disposition, rationale, expectedHead: head });
-    return emitResult({ ok: true, head: record.head, verdict: record.verdict, disposition: record.disposition, file, staleSurfaceHits: scan.staleSurfaceHits, staleSurfaceTruncated: scan.staleSurfaceTruncated }, output);
+    return emitResult({ ok: true, head: record.head, verdict: record.verdict, disposition: record.disposition, file }, output);
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n`);
     return 1;

@@ -64,8 +64,6 @@ test("record accepts a branch whose hits stay unaddressed (advisory only, ADR 40
   assert.equal((await run(dir, ["--scan", "--base", "main"])).out.staleSurfaceHits.length > 0, true);
   const written = await run(dir, record);
   assert.equal(written.code, 0);
-  assert.equal(written.out.staleSurfaceHits.length > 0, true);
-  assert.equal(written.out.staleSurfaceTruncated, false);
   assert.equal((await validatePrePrReview({ cwd: dir })).ok, true);
 }));
 
