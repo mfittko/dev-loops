@@ -1,3 +1,3 @@
 ### Changed
 
-- A docs-only head bump now carries the clean code angles of a draft gate (scope, coverage, threat-model and the design angles), so fewer reviewers re-run (#2332)
+- A docs-only head bump now carries the clean code angles of a draft gate (scope, coverage and threat-model), so fewer reviewers re-run. The SOLID design angles carry on a docs-only delta when they run in the pre-approval gate (#2332)

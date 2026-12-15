@@ -1753,7 +1753,7 @@ test("CLI without --base and without --angles: static fallback pool + CLI/API pa
 test("writeDraftDevLoops honors an excludeAngles override (emitted excludeAngles matches draft, not hard-coded [])", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-exclude-angles-"));
   try {
-    // dry is excluded (not coverage): without coverage the shipped groups leave a 23-angle round that does not pack into one wave.
+    // The fixture adds docs to the shipped 24-angle pool, so excluding dry leaves a 24-angle set with a 4-angle docs-surface unit that does not pack into one wave.
     await writeDraftDevLoops(repoRoot, { excludeAngles: ["dry"] });
     await main([
       "--repo", "owner/repo", "--pr", "63", "--gate", "draft_gate",

@@ -84,9 +84,9 @@ export const RENAME_ONLY_ANGLES = (CATEGORY_ANGLE_MAP.RENAME_ONLY ?? []).filter(
 );
 
 /**
- * Carry-only surfaces for angles that no CATEGORY_ANGLE_MAP entry selects. They
- * stay out of CATEGORY_ANGLE_MAP so dynamic resolution does not select them.
- * threat-model also covers config and ci files that can route credentials to
+ * Carry-only surfaces for angles that get no kind through KIND_TO_CATEGORIES. The
+ * SOLID entries stay out of CATEGORY_ANGLE_MAP so dynamic resolution does not
+ * select them. threat-model also covers config and ci files that can route credentials to
  * workflow output.
  *
  * @type {Record<string, string[]>}
