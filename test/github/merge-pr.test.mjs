@@ -1623,12 +1623,12 @@ test("an empty fetched key set keeps the config_load_failed gate_evidence failur
   runtime.detectEvidence = async (opts) => { seen.push(opts.headDeclaredKeys); return detect(opts); };
   await assert.rejects(
     () => mergePr(baseOptions({ standingAuthorization: false }), runtime),
-    /gate_evidence.*config_load_failed.*rerun the head's pull_request Gate evidence run or push a new commit, then call merge-pr again; otherwise remove the key from \.devloops/s,
+    /gate_evidence.*config_load_failed: unknown key ci\.headsNeverCheckless; recovery: when the head schema declares the key, rerun the head's pull_request Gate evidence run \(gh run rerun <run-id>\) or push a new commit, then call merge-pr again; otherwise remove the key from \.devloops/s,
   );
   assert.deepEqual(seen, [[]]);
 });
 
-const ESCALATED_EVIDENCE ={ ok: true, sizeOutcome: "escalate", touchesT1: false, failures: [] };
+const ESCALATED_EVIDENCE = { ok: true, sizeOutcome: "escalate", touchesT1: false, failures: [] };
 
 test("parse: --check makes --human-approved-by optional", () => {
   const o = parseMergePrCliArgs(["--repo", "o/r", "--pr", "5", "--check"]);

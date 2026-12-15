@@ -968,8 +968,9 @@ export async function mergePr(options, runtime = {}) {
   // The artifact is untrusted data bound to this head; a missing, expired or mismatched one yields [] and keeps the fail-closed result.
   const headDeclaredKeys = await fetchHeadDeclaredKeys({ repo: options.repo, pr: options.pr, headSha: currentHeadSha });
   const evidence = await detectEvidence({ repo: options.repo, pr: options.pr, env, cwd, baseRefName, readOnly: options.check === true, patchId: currentPatchId, headDeclaredKeys, headDeclaredKeysSha: currentHeadSha });
-  if (headDeclaredKeys.length === 0 && Array.isArray(evidence.failures) && evidence.failures.some((f) => String(f).includes("config_load_failed"))) {
-    evidence.failures = [...evidence.failures, "recovery: when the head schema declares the key, rerun the head's pull_request Gate evidence run or push a new commit, then call merge-pr again; otherwise remove the key from .devloops"];
+  if (!headDeclaredKeys?.length && Array.isArray(evidence.failures)) {
+    const recovery = "recovery: when the head schema declares the key, rerun the head's pull_request Gate evidence run (gh run rerun <run-id>) or push a new commit, then call merge-pr again; otherwise remove the key from .devloops";
+    evidence.failures = evidence.failures.map((f) => (String(f).includes("config_load_failed") ? `${f}; ${recovery}` : f));
   }
 
   // A standing authorization is NOT established by config alone
