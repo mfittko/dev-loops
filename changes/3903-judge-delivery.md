@@ -1,1 +1,0 @@
-- The judge template drops duplicate lines and the judge work order prints cited rules as id and doc only (#3903)
