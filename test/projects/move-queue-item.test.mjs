@@ -624,7 +624,7 @@ describe("move-queue-item", () => {
     it("moves by number an item the listing omits but projectItems returns", async () => {
       const calls = [];
       const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: "2392", toColumn: "Next Up" },
+        { repo: "mfittko/dev-loops", project: "1", item: "2392", toColumn: "In Progress" },
         {
           env: {},
           runChild: recordingRunChild(
@@ -737,7 +737,7 @@ describe("move-queue-item", () => {
     it("moves by node ID an item the listing omits", async () => {
       const calls = [];
       const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: "PVTI_new", toColumn: "Next Up" },
+        { repo: "mfittko/dev-loops", project: "1", item: "PVTI_new", toColumn: "In Progress" },
         {
           env: {},
           runChild: recordingRunChild(
@@ -1341,6 +1341,14 @@ describe("move-queue-item", () => {
         assert.equal(positions.length, 1);
         assert.ok(positions[0].includes("itemId=PVTI_1") && positions[0].includes("afterId=PVTI_b"));
       });
+    });
+
+    it("places the card when no cwd is supplied (default Next Up name, no refinement gate)", async () => {
+      const calls = [];
+      const board = itemsByContentResponse([listed("PVTI_a", 1, "Next Up", "prio:0")]);
+      const result = await main(ARGS, { env: {}, runChild: mockRunChild(responses({ pickup: false, tail: [{ payload: board }, positionResponse] }), { calls }) });
+      assert.deepEqual(result.placement, { ok: true, afterId: "PVTI_a" });
+      assert.equal(calls.filter(isPosition).length, 1);
     });
 
     it("moves a card into an empty Next Up to the top", async () => {

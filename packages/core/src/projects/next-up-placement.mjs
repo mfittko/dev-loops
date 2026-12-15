@@ -11,7 +11,7 @@ const GET_PROJECT_ITEMS_BY_CONTENT = [
   "query($projectId:ID!, $after:String) {",
   "  node(id:$projectId) {",
   "    ... on ProjectV2 {",
-  "      items(first:10, after:$after, orderBy:{field:POSITION, direction:ASC}) {",
+  "      items(first:100, after:$after, orderBy:{field:POSITION, direction:ASC}) {",
   "        pageInfo { hasNextPage endCursor }",
   "        nodes {",
   "          id",
@@ -24,8 +24,8 @@ const GET_PROJECT_ITEMS_BY_CONTENT = [
   "            }",
   "          }",
   "          content {",
-  "            ... on Issue { __typename number repository { nameWithOwner } labels(first:20) { nodes { name } } }",
-  "            ... on PullRequest { __typename number repository { nameWithOwner } labels(first:20) { nodes { name } } }",
+  "            ... on Issue { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
+  "            ... on PullRequest { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
   "          }",
   "        }",
   "      }",
@@ -75,7 +75,7 @@ export const contentLabelNames = (item) => (item.content?.labels?.nodes ?? []).m
 export function pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank }) {
   let anchor = null;
   for (const item of items) {
-    if (item.id === itemId || item.content?.repository?.nameWithOwner !== repo) continue;
+    if (!item || item.id === itemId || item.content?.repository?.nameWithOwner !== repo) continue;
     if (extractStatus(item) !== nextUpColumn) continue;
     if (priorityRank(contentLabelNames(item)) <= rank) anchor = item.id;
   }

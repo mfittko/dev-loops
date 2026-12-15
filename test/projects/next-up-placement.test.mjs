@@ -56,6 +56,10 @@ describe("pickPlacementAnchor", () => {
     assert.equal(anchor(items, ["prio:0"]), "a");
   });
 
+  it("skips a null node", () => {
+    assert.equal(anchor([null, card("a", "Next Up", ["prio:1"])], ["prio:1"]), "a");
+  });
+
   it("ignores cards in other columns", () => {
     const items = [card("a", "Next Up", ["prio:1"]), card("b", "In Progress", ["prio:1"])];
     assert.equal(anchor(items, ["prio:1"]), "a");

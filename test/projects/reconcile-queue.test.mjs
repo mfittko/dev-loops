@@ -582,7 +582,11 @@ describe("reconcile-queue main (#1069)", () => {
     assert.equal(result.reconciled.length, 2);
     assert.deepEqual({ ...result.reconciled[0], error: undefined }, { number: 1, from: "In Progress", to: "Next Up", ok: false, error: undefined });
     assert.match(result.reconciled[0].error, /QUEUE-NEXT-UP-OWNERSHIP.*alice/u);
-    assert.deepEqual(result.reconciled[1], { number: 2, from: "In Progress", to: "Next Up", ok: true });
+    // The mock has no board read left, so placement fails; the failure rides on the row.
+    const { placement, ...row } = result.reconciled[1];
+    assert.deepEqual(row, { number: 2, from: "In Progress", to: "Next Up", ok: true });
+    assert.equal(placement.ok, false);
+    assert.match(placement.reason, /queue reorder/u);
     assert.equal(calls.some((a) => a[0] === "issue" && a[1] === "edit"), false);
   });
 

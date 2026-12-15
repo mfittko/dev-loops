@@ -168,8 +168,8 @@ const RESOLVE_CONTENT_NODE_ID = [
   "query($owner:String!, $repo:String!, $number:Int!) {",
   "  repository(owner:$owner, name:$repo) {",
   "    issueOrPullRequest(number:$number) {",
-  "      ... on Issue { id __typename labels(first:20) { nodes { name } } }",
-  "      ... on PullRequest { id __typename labels(first:20) { nodes { name } } }",
+  "      ... on Issue { id __typename labels(first:50) { nodes { name } } }",
+  "      ... on PullRequest { id __typename labels(first:50) { nodes { name } } }",
   "    }",
   "  }",
   "}"

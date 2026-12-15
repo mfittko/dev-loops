@@ -1,6 +1,6 @@
 import { runChild as _runChild } from "../cli/primitives.mjs";
 import { runPickupRefinementGate } from "../loop/issue-refinement-artifact.mjs";
-import { loadStateColumnMap, LOGICAL_COLUMN } from "../loop/queue-board-sync.mjs";
+import { loadStateColumnMap, LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES } from "../loop/queue-board-sync.mjs";
 import { resolveProjectSelector, parseItemRef } from "./resolve-project.mjs";
 import { ghGraphql } from "../github/gh.mjs";
 import { assertIssuePromotable, editIssue } from "../github/issue-ops.mjs";
@@ -119,7 +119,9 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   }
 
   // QUEUE-NEXT-UP-PRIORITY-ORDER: place the card by priority. The Status write stands on failure.
-  const placement = pickupColumn && toColumn === pickupColumn
+  // Placement needs no cwd: without config the default Next Up name applies. Only the gates above need cwd.
+  const placementColumn = pickupColumn ?? DEFAULT_STATE_COLUMN_NAMES[LOGICAL_COLUMN.NEXT_UP];
+  const placement = toColumn === placementColumn
     ? await placeInNextUp({ projectId: project.id, itemId, repo, nextUpColumn: toColumn, labels: contentLabelNames(match), env, runChild: child })
     : null;
 
