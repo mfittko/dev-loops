@@ -121,9 +121,9 @@ const RULE_FIXTURES = [
   },
   {
     id: "RAW-GH-WRAPPER-ONLY",
-    facts: { ...BASE, command: "gh issue view 5" },
-    reason: "RAW-GH-WRAPPER-ONLY: raw `gh issue view` is blocked because `scripts/github/view-issue.mjs` is the sanctioned wrapper. Run it through `dev-loops-run`; it takes `--repo`.",
-    form: "dev-loops-run scripts/github/view-issue.mjs",
+    facts: { ...BASE, command: "gh issue close 5" },
+    reason: "RAW-GH-WRAPPER-ONLY: raw `gh issue close` is blocked because `scripts/github/edit-issue.mjs` is the sanctioned wrapper. Run it through `dev-loops-run`; it takes `--repo`.",
+    form: "dev-loops-run scripts/github/edit-issue.mjs --state closed --reason completed",
   },
   {
     id: "STOP-HUMAN-MERGE-001",
@@ -413,14 +413,14 @@ const ORDER_PAIRS = [
     earlier: "MAIN-AGENT-ORCHESTRATOR-PUSH",
     later: "RAW-GH-WRAPPER-ONLY",
     facts: { ...BASE, role: null },
-    command: "DEVLOOPS_ALLOW_MAIN=1 git push origin b && gh issue view 5",
-    laterOnly: "gh issue view 5",
+    command: "DEVLOOPS_ALLOW_MAIN=1 git push origin b && gh issue close 5",
+    laterOnly: "gh issue close 5",
   },
   {
     earlier: "RAW-GH-WRAPPER-ONLY",
     later: "STOP-HUMAN-MERGE-001",
     facts: { ...BASE, humanMergeOnly: true },
-    command: "gh issue view 5 && gh pr merge 5",
+    command: "gh issue close 5 && gh pr merge 5",
     laterOnly: "gh pr merge 5",
   },
   {
@@ -578,9 +578,6 @@ const RAW_GH_CASES = [
   ["gh issue edit 5 --body-file b.md", "scripts/github/edit-issue.mjs --body-file"],
   ["gh issue close 5", "scripts/github/edit-issue.mjs --state closed --reason completed"],
   ["gh issue reopen 5", "scripts/github/edit-issue.mjs --state open"],
-  ["gh issue view 5", "scripts/github/view-issue.mjs"],
-  ["gh issue list --state open", "scripts/github/list-issues.mjs"],
-  ["gh pr view 5 --json state", "scripts/github/view-pr.mjs"],
   ["gh label create rogue --color ff0000", "scripts/github/create-label.mjs --name"],
   ["gh run rerun 123 --failed", "scripts/github/rerun-failed-ci.mjs --pr <n> --head-sha <sha> --job <failed job> --reason <text>"],
 ];
@@ -631,10 +628,53 @@ test("RAW-GH-WRAPPER-ONLY denies every gh run rerun form for a subagent and lets
   }
 });
 
+test("RAW-GH-WRAPPER-ONLY lets a raw issue or PR read through when it prints no comment or review text (D24 replay)", () => {
+  const reads = [
+    "gh pr view 3603 --json headRefOid",
+    "gh pr view 3603",
+    "gh pr view 3603 --json body,state",
+    "gh issue view 3104 --json title,body,labels",
+    "gh issue view 3104",
+    "gh issue list --state open",
+    "gh issue ls --state open",
+    "gh pr view 3603 --json reviewDecision,reviewRequests",
+    "gh pr view 3603 --json state && echo --comments",
+  ];
+  for (const role of [null, "developer", "fixer", "dev-loop"]) {
+    for (const command of reads) {
+      assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${role} ${command}`);
+    }
+  }
+});
+
+test("RAW-GH-WRAPPER-ONLY denies a raw issue or PR read that prints comment or review text and names the wrapper", () => {
+  const cases = [
+    ["gh issue view 3906 --comments", "scripts/github/view-issue.mjs --json comments"],
+    ["gh issue view 3906 -c", "scripts/github/view-issue.mjs --json comments"],
+    ["gh issue view 3906 --json comments", "scripts/github/view-issue.mjs --json comments"],
+    ["gh issue view 3906 --json=title,Comments", "scripts/github/view-issue.mjs --json comments"],
+    ["gh issue view 3906 --json 'body,comments'", "scripts/github/view-issue.mjs --json comments"],
+    ["gh pr view 3603 --comments", "scripts/github/view-pr.mjs --json <fields>"],
+    ["gh pr view 3603 --json body,reviews", "scripts/github/view-pr.mjs --json <fields>"],
+    ["gh pr view 3603 --json latestReviews", "scripts/github/view-pr.mjs --json <fields>"],
+    ["echo ok && gh pr view 3603 --json reviews", "scripts/github/view-pr.mjs --json <fields>"],
+    ["GH_REPO=o/r gh pr view 3603 --comments", "scripts/github/view-pr.mjs --json <fields>"],
+  ];
+  for (const [command, form] of cases) {
+    for (const role of [null, "developer"]) {
+      const decision = decideBashGateDeny({ ...BASE, role, command });
+      assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", `${role} ${command}`);
+      assert.equal(decision.reason.split("\n").at(-1), `policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run ${form}`, command);
+    }
+    assert.equal(decideBashGateDeny({ ...BASE, inManagedContext: false, managedRepoSlug: null, command }), null, `unmanaged ${command}`);
+  }
+  assert.equal(decideBashGateDeny({ ...BASE, command: "gh pr view 3603 --comments --help" })?.ruleId, "RAW-GH-WRAPPER-ONLY", "a late --help is a flag value, not a help request");
+  assert.equal(decideBashGateDeny({ ...BASE, command: "gh pr view --help" }), null);
+});
+
 test("RAW-GH-WRAPPER-ONLY denies gh's built-in alias verbs and names the row's wrapper", () => {
   for (const [command, form] of [
     ["gh issue new --title x", "scripts/github/create-issue.mjs"],
-    ["gh issue ls --state open", "scripts/github/list-issues.mjs"],
   ]) {
     const decision = decideBashGateDeny({ ...BASE, role: null, command });
     assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", command);
