@@ -642,7 +642,12 @@ test("RAW-GH-WRAPPER-ONLY lets a raw issue or PR read through when it prints no 
     "gh issue list --json number,title",
     "dev-loops-run scripts/github/view-pr.mjs --pr 5 --json comments",
     "dev-loops-run scripts/github/view-issue.mjs --issue 5 --json comments",
-    "dev-loops-run scripts/github/list-issues.mjs --json comments",
+    "gh pr list --json comments",
+    "gh pr ls --json reviews",
+    "gh pr status --json latestReviews",
+    "gh pr status -c",
+    "gh issue status --json comments",
+    "gh issue list -c",
   ];
   for (const role of [null, "developer", "fixer", "dev-loop"]) {
     for (const command of reads) {
@@ -663,10 +668,8 @@ test("RAW-GH-WRAPPER-ONLY denies a raw issue or PR read that prints comment or r
     ["gh pr view 3603 --json latestReviews", "scripts/github/view-pr.mjs --json <fields>"],
     ["echo ok && gh pr view 3603 --json reviews", "scripts/github/view-pr.mjs --json <fields>"],
     ["GH_REPO=o/r gh pr view 3603 --comments", "scripts/github/view-pr.mjs --json <fields>"],
-    ["gh issue list --json number,comments", "scripts/github/list-issues.mjs --json <fields>"],
-    ["gh issue status --json comments", "scripts/github/view-issue.mjs --json comments"],
-    ["gh pr list --json reviews", "scripts/github/view-pr.mjs --json <fields>"],
-    ["gh pr status --json latestReviews", "scripts/github/view-pr.mjs --json <fields>"],
+    ["gh issue list --json number,comments", "scripts/github/view-issue.mjs --json comments"],
+    ["gh issue ls --json comments", "scripts/github/view-issue.mjs --json comments"],
     ["gh issue view 3906 --comments=true", "scripts/github/view-issue.mjs --json comments"],
     ["gh issue view 3906 -c=true", "scripts/github/view-issue.mjs --json comments"],
     ["gh pr view 3603 --json=comments", "scripts/github/view-pr.mjs --json <fields>"],
