@@ -1,3 +1,3 @@
 ### Fixed
 
-- The recorder hook no longer denies read-only `grep`, `rg`, `sed`, `find` or `git log` commands that name the recorder unless the command text also holds a nested-run atom such as `filter-branch` or `--exec`, quoted or not (an accepted over-deny), and it lists its accepted residuals (#3355)
+- The recorder hook allows read-only `grep`, `rg`, `sed`, `find` and `git log` on the recorder unless the text holds a nested-run atom such as `--exec`, quoted or not (accepted over-deny) (#3355)
