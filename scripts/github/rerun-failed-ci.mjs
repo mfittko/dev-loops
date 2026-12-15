@@ -91,8 +91,8 @@ export async function failedCauseJobs({ repo, runId }, runtime = {}) {
 }
 
 /** True when the run has failed jobs and every one is a smoke job carrying a GitHub timeout annotation. */
-export async function isSmokeTimeoutOnlyRun({ repo, runId }, runtime = {}) {
-  const causes = await failedCauseJobs({ repo, runId }, runtime);
+export async function isSmokeTimeoutOnlyRun({ repo, runId, causes: readCauses }, runtime = {}) {
+  const causes = readCauses ?? await failedCauseJobs({ repo, runId }, runtime);
   if (causes.length === 0 || !causes.every((job) => SMOKE_JOB_NAMES.includes(job.name))) return false;
   for (const job of causes) {
     const annotations = await ghJson(["api", `repos/${repo}/check-runs/${job.databaseId}/annotations?per_page=100`], runtime, `annotations of job ${job.databaseId}`) ?? [];
