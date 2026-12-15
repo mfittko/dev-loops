@@ -297,6 +297,7 @@ test("Claude mirrors keep the resolved-model dispatch instruction outside pi-onl
   for (const rel of ["skills/local-implementation/SKILL.md", "agents/templates/coordinator.md", "agents/templates/gate-coordinator.md"]) {
     const mirrored = stripPiOnlyBlocks(read(rel));
     assert.match(mirrored, /MAIN-CLAUDE-DISPATCH-MODEL/, rel);
-    assert.match(mirrored, /gate resolve-role --role [^\n]*--harness claude/, rel);
+    // The gate-coordinator step 9 resolves with its own harness variable.
+    assert.match(mirrored, rel.endsWith("gate-coordinator.md") ? /gate resolve-role --role [^\n]*--harness "\$HARNESS"/ : /gate resolve-role --role [^\n]*--harness claude/, rel);
   }
 });
