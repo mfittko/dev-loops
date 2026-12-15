@@ -61,6 +61,18 @@ test("create-pr keeps stderr JSON-only when a later check refuses after the chan
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test("create-pr keeps stderr JSON-only when a later check refuses with a pending changelog warning", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "create-changelog-on-refuse-"));
+  try {
+    await initSizeBudgetFixtureRepo(cwd, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    const { env } = await writeGhStub(cwd, [{}]);
+    const result = await runNode(["--base", "main", "--head", "feature", "--title", "chore: x", "--body", "Closes #5"], { cwd, env });
+    assert.equal(result.code, 1, result.stderr);
+    assert.doesNotThrow(() => JSON.parse(result.stderr), result.stderr);
+    assert.doesNotMatch(result.stderr, /\[create-pr\] warning:/);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test("create-pr with changelog.required creates the PR and warns for a code diff without a note", async () => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), "create-changelog-on-"));
   try {
