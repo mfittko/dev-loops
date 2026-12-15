@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { observeHeadCiSignals } from "./observe-head-ci.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 export const SMOKE_JOB_NAMES = Object.freeze(["viewer-smoke", "deck-smoke", "article-smoke"]);
@@ -106,9 +107,9 @@ const waitRecovery = ({ repo, pr }) => `dev-loops-run scripts/github/wait-pr-che
 const fixerRecovery = ({ repo, pr, headSha }) => `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo ${repo} --pr ${pr} --head-sha ${headSha} --phase full --ci-file <wait-pr-checks JSON path>`;
 const refuse = (message, recovery) => Object.assign(new Error(message), { recovery });
 /** This script's own command line for the caller's options; runId names the run to act on. */
-export const rerunCommand = ({ repo, pr, headSha, jobs = [], reason }, runId) => `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}${runId ? ` --run-id ${runId}` : ""}${jobs.map((job) => ` --job ${shellQuote(job)}`).join("")}${reason ? ` --reason ${shellQuote(reason)}` : ""}`;
+export const rerunCommand = ({ repo, pr, headSha, jobs = [], reason, checkStateMismatch }, runId) => `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}${runId ? ` --run-id ${runId}` : ""}${checkStateMismatch ? " --check-state-mismatch" : ""}${jobs.map((job) => ` --job ${shellQuote(job)}`).join("")}${reason ? ` --reason ${shellQuote(reason)}` : ""}`;
 
-const USAGE = `Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--run-id <id>] [--job <failed job name> ... --reason <text>]
+const USAGE = `Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--run-id <id>] [--job <failed job name> ... --reason <text>] [--check-state-mismatch]
 Sanctioned re-run of the failed jobs of a PR head's completed CI run
 (gh run rerun --failed). Recovery for a timed-out smoke job (issue 3251).
 The run is the head's not-green newest run across all workflows, or the run named by --run-id (it must belong to the head).
@@ -118,8 +119,13 @@ Refuses a run still in progress after the wait, without --job a run whose failed
 smoke jobs with a GitHub timeout annotation, and a run that has reached
 attempt ${DEFAULT_MAX_ATTEMPTS}; the attempt count is the run's own attempt number.
 With --job (repeatable) and --reason, a fixer that found no defect re-runs a non-smoke failure: the named jobs must equal the run's failed jobs, verify excepted.
+With --check-state-mismatch (needs --run-id, excludes --job and --reason; issue 4090), the wait-pr-checks "recovery" for a
+check GitHub reports in_progress with a success conclusion: the run must be completed green, a fresh read of the head's
+check runs must still show such a check owned by that run, and the whole run is re-run (gh run rerun, no --failed).
+Run it once per head, then wait again.
 Output (stdout, JSON): { "ok": true, "action": "rerun", "runId": N, "attempt": N, "jobs": [...], "reason": "..." } (jobs and reason only with --job)
-Refusals (stderr JSON, exit 1, each with a recovery command): no_run, ambiguous_run, run_in_progress, run_succeeded, attempt_cap, not_smoke_timeout, job_mismatch.
+  With --check-state-mismatch: { "ok": true, "action": "rerun", "runId": N, "attempt": N, "checkStateMismatches": ["<check name>", ...] }
+Refusals (stderr JSON, exit 1, each with a recovery command): no_run, ambiguous_run, run_in_progress, run_succeeded, attempt_cap, not_smoke_timeout, job_mismatch, run_not_green and no_check_state_mismatch (--check-state-mismatch only).
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Re-run requested
@@ -130,12 +136,12 @@ const parseError = buildParseError(USAGE);
 export function parseRerunFailedCiCliArgs(argv) {
   const { tokens } = parseArgs({
     args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, "head-sha": { type: "string" }, "run-id": { type: "string" }, job: { type: "string", multiple: true }, reason: { type: "string" },...JQ_OUTPUT_PARSE_OPTIONS },
+    options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, "head-sha": { type: "string" }, "run-id": { type: "string" }, "check-state-mismatch": { type: "boolean" }, job: { type: "string", multiple: true }, reason: { type: "string" },...JQ_OUTPUT_PARSE_OPTIONS },
     allowPositionals: true,
     strict: false,
     tokens: true,
   });
-  const options = { help: false, repo: undefined, pr: undefined, headSha: undefined, runId: undefined, jobs: [], reason: undefined };
+  const options = { help: false, repo: undefined, pr: undefined, headSha: undefined, runId: undefined, checkStateMismatch: false, jobs: [], reason: undefined };
   for (const token of tokens) {
     if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
     if (token.kind !== "option") continue;
@@ -144,6 +150,7 @@ export function parseRerunFailedCiCliArgs(argv) {
     if (token.name === "pr") { options.pr = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "head-sha") { options.headSha = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "run-id") { options.runId = requireTokenValue(token, parseError).trim(); continue; }
+    if (token.name === "check-state-mismatch") { options.checkStateMismatch = true; continue; }
     if (token.name === "job") {
       const job = requireTokenValue(token, parseError).trim();
       if (!job) throw parseError("--job and --reason need non-empty values");
@@ -161,11 +168,25 @@ export function parseRerunFailedCiCliArgs(argv) {
   }
   if (!options.repo || !options.pr || !options.headSha) throw parseError("rerun-failed-ci requires --repo, --pr and --head-sha");
   if ((options.jobs.length > 0) !== Boolean(options.reason)) throw parseError("--job and --reason go together");
+  if (options.checkStateMismatch && (options.runId === undefined || options.jobs.length > 0 || options.reason)) throw parseError("--check-state-mismatch needs --run-id and excludes --job and --reason");
   if (!/^[1-9]\d*$/.test(options.pr)) throw parseError("--pr must be a positive integer");
   if (!HEAD_SHA.test(options.headSha)) throw parseError("--head-sha must be a full 40-character lowercase hex commit SHA");
   if (options.runId !== undefined && !/^[1-9]\d*$/.test(options.runId)) throw parseError("--run-id must be a positive integer");
   parseRepoSlug(options.repo);
   return options;
+}
+
+// A green run whose check run GitHub still reports in_progress (issue 4090): re-read the head's check runs, then re-run the whole run.
+async function rerunCheckStateMismatch(options, run, runtime) {
+  const { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = runtime;
+  if (!isGreen(run)) throw refuse(`run_not_green: CI run ${run.databaseId} concluded ${run.conclusion}, so no check is stuck; run wait-pr-checks.mjs for a fresh read and take the fixer route for a red head`, waitRecovery(options));
+  if (!isRerunnableAttempt(run.attempt)) throw refuse(`attempt_cap: CI run ${run.databaseId} is at attempt ${run.attempt} of ${DEFAULT_MAX_ATTEMPTS}; the mismatch persists after re-runs`, `operator: re-run CI run ${run.databaseId} in the GitHub UI after checking the stuck check`);
+  const { checkRuns } = await observeHeadCiSignals({ repo: options.repo, headSha: options.headSha }, { env, ghCommand, runChild });
+  const names = checkRuns.ok ? checkRuns.checkStateMismatches.filter((entry) => entry.runId === run.databaseId).map((entry) => entry.name) : [];
+  if (names.length === 0) throw refuse(`no_check_state_mismatch: a fresh read of head ${options.headSha} shows no in_progress check with a success conclusion in CI run ${run.databaseId}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options));
+  const rerun = await runChild(ghCommand, ["run", "rerun", String(run.databaseId), "--repo", options.repo], env);
+  if (rerun.code !== 0) throw new Error(`Failed to re-run CI run ${run.databaseId}: ${rerun.stderr.trim() || `exit code ${rerun.code}`}`);
+  return { ok: true, action: "rerun", runId: run.databaseId, attempt: run.attempt + 1, checkStateMismatches: names };
 }
 
 export async function rerunFailedCi(options, runtime = {}) {
@@ -174,6 +195,7 @@ export async function rerunFailedCi(options, runtime = {}) {
   if (!run) throw refuse(`no_run: no CI run found for head ${options.headSha}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options));
   if (run.status !== "completed" && run.notGreen?.length > 1) throw ambiguousRun(options, run.notGreen);
   if (run.status !== "completed") throw refuse(`run_in_progress: CI run ${run.databaseId} is still ${run.status} after waiting up to ${(runtime.waitBudgetMs ?? WAIT_BUDGET_MS) / 1000}s; run wait-pr-checks.mjs once, then emit again`, waitRecovery(options));
+  if (options.checkStateMismatch) return rerunCheckStateMismatch(options, run, runtime);
   if (isGreen(run)) throw refuse(`run_succeeded: CI run ${run.databaseId} completed green with no failed job; run wait-pr-checks.mjs for a fresh read and do not emit a ci-failure fixer order`, waitRecovery(options));
   if (!isRerunnableAttempt(run.attempt)) throw refuse(`attempt_cap: CI run ${run.databaseId} is at attempt ${run.attempt} of ${DEFAULT_MAX_ATTEMPTS}; emit the ci-failure fixer order instead`, fixerRecovery(options));
   if (options.jobs?.length) {

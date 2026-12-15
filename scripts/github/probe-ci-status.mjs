@@ -18,6 +18,7 @@ import {
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { observeHeadCiSignals } from "./observe-head-ci.mjs";
+import { rerunCommand } from "./rerun-failed-ci.mjs";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mjs";
 const USAGE = `Usage: probe-ci-status.mjs --repo <owner/name> (--pr <number> | --commit <oid>) [--timeout <seconds>] [--poll-interval-ms <n>]
 Block-wait on a PR's combined CI check/status state (GitHub Actions + CircleCI +
@@ -44,7 +45,10 @@ Output (stdout, JSON):
   Optional PR field: "checkStateMismatches": [{ "name": "...", "status": "in_progress",
     "conclusion": "success", "completed_at": "...", "reason": "..." }].
   Present only for visible, non-loop-derived mixed check states. Diagnostic only:
-  GitHub still reports in_progress, so the check remains pending.
+  GitHub still reports in_progress, so the check remains pending. An entry carries
+  "runId" when its details_url names a GitHub Actions run. An unsettled "pending" or
+  "timeout" result with such an entry also carries "recovery": the rerun-failed-ci.mjs
+  --check-state-mismatch command for that run; run it once per head, then wait again.
   Commit-scoped (--commit): the COMBINED GitHub Actions workflow-run state for
   that commit (e.g. the post-merge "main jobs green" check) — any run failure
   is "failure", any run still queued/in_progress is "pending", otherwise "success".
@@ -348,7 +352,7 @@ function buildPollDelayMs(watchStartedAtMs, timeoutMs, pollIntervalMs, attempt, 
   return Math.max(0, scheduledAtMs - nowMs);
 }
 
-function settledResult(state, { settled, status }) {
+function settledResult(state, { settled, status, recovery }) {
   return {
     ok: true,
     status,
@@ -357,6 +361,7 @@ function settledResult(state, { settled, status }) {
     failedChecks: state.failedChecks,
     excludedFailureDetails: state.excludedFailureDetails ?? [],
     ...(state.checkStateMismatches?.length > 0 ? { checkStateMismatches: state.checkStateMismatches } : {}),
+    ...(recovery ? { recovery } : {}),
     headSha: state.headSha,
     attempts: state.attempts,
   };
@@ -515,9 +520,12 @@ export async function watchCiStatus(
   }
   // Budget exhausted while still pending: report the last poll. A zero-timeout
   // single check reports the live "pending" state; a real watch budget reports "timeout".
+  // A mismatch owned by an Actions run names one bounded recovery; the check itself stays pending (issue 3562).
+  const mismatchRunId = lastPoll.checkStateMismatches?.find((entry) => entry.runId)?.runId;
   return settledResult({ ...lastPoll, attempts: attemptBudget }, {
     settled: false,
     status: options.timeoutMs === 0 ? "pending" : "timeout",
+    ...(mismatchRunId ? { recovery: rerunCommand({ repo: options.repo, pr: options.pr, headSha: lastPoll.headSha, checkStateMismatch: true }, mismatchRunId) } : {}),
   });
 }
 

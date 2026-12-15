@@ -1575,6 +1575,31 @@ test("missing ciStatus fails closed to wait_for_ci instead of reopening gate pro
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
 });
 
+test("issue 4090: the draft and ready wait_for_ci results carry the wait remedy that names the mismatch recovery, the mergeability hold none", () => {
+  const draft = { pr: 266, repo: "o/r", currentHeadSha: "fedcba987654", prDraft: true, lifecycleState: STATE.PR_DRAFT, ciStatus: "pending", draftGate: gate({ visible: false }), draftGateMarker: gate({ visible: false }) };
+  const ready = {
+    pr: 266, repo: "o/r", currentHeadSha: "fedcba987654", prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.CLEAN_CONVERGED, sameHeadCleanConverged: true, ciStatus: "pending",
+    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }), draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
+    preApprovalGate: gate({ visible: false }), preApprovalGateMarker: gate({ visible: false }),
+  };
+  for (const input of [draft, ready]) {
+    const result = evaluatePrGateCoordination(input);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+    assert.match(result.agentRemedy.command, /wait-pr-checks\.mjs --repo o\/r --pr 266 --timeout 600$/);
+    assert.match(result.agentRemedy.summary, /`checkStateMismatches`.*`recovery`.*rerun-failed-ci\.mjs --check-state-mismatch/);
+    assert.equal(result.blockedOn, undefined);
+    // Without a repo slug the result keeps no remedy rather than the operator-decision fallback.
+    const bare = evaluatePrGateCoordination({ ...input, repo: undefined });
+    assert.equal(bare.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+    assert.equal(bare.agentRemedy, undefined);
+    assert.equal(bare.blockedOn, undefined);
+  }
+  const unknown = evaluatePrGateCoordination({ ...ready, mergeable: "UNKNOWN" });
+  assert.equal(unknown.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert.match(unknown.reason, /mergeable=UNKNOWN/i);
+  assert.equal(unknown.agentRemedy, undefined);
+});
+
 test("current-head clean pre-approval evidence advances to final approval boundary", () => {
   const result = evaluatePrGateCoordination({
     pr: 266,

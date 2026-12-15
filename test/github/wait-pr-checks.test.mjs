@@ -99,6 +99,48 @@ test("wait-pr-checks reports mixed check state on the current head without settl
   );
 });
 
+test("wait-pr-checks names the rerun recovery for a mismatch owned by an Actions run, and only then", async () => {
+  const mixed = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z" };
+  const owned = { ...mixed, details_url: "https://github.com/o/r/actions/runs/123/job/456" };
+  for (const [runs, recovery] of [
+    [[owned], "dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha sha-a --run-id 123 --check-state-mismatch"],
+    [[mixed], undefined],
+    [[{ ...mixed, details_url: "https://ci.example.com/builds/9" }], undefined],
+    [[{ name: "build", status: "in_progress", conclusion: null }], undefined],
+  ]) {
+    await withPollingGh([
+      { stdout: prView("sha-a", ["image", "build"]) },
+      { stdout: checkRuns(runs) },
+      { stdout: statuses([]) },
+    ], async (runChild) => {
+      const stdout = makeStream();
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
+      const result = JSON.parse(stdout.text());
+      assert.equal(code, 2);
+      assert.equal(result.settled, false);
+      assert.equal(result.ciStatus, "pending");
+      assert.equal(result.recovery, recovery);
+      assert.equal(Object.hasOwn(result, "recovery"), recovery !== undefined);
+    });
+  }
+  const help = await runNode(["--help"]);
+  assert.match(help.stdout, /carries both "reissue" and "recovery", run the\s+"recovery" first/);
+});
+
+test("wait-pr-checks carries no recovery on a settled or changed result", async () => {
+  const owned = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: "https://github.com/o/r/actions/runs/123/job/456" };
+  let views = 0;
+  const stdout = makeStream();
+  const runChild = async (_command, args) => {
+    const argv = args.join(" ");
+    if (argv.startsWith("pr view")) { views += 1; return { code: 0, stdout: prView(views === 1 ? "sha-a" : "sha-b", ["image"]), stderr: "" }; }
+    return { code: 0, stderr: "", stdout: argv.includes("check-runs") ? checkRuns([owned]) : statuses([]) };
+  };
+  await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
+  assert.equal(JSON.parse(stdout.text()).status, "changed");
+  assert.ok(!Object.hasOwn(JSON.parse(stdout.text()), "recovery"));
+});
+
 test("wait-pr-checks omits mixed-state diagnostics for active, completed, invalid-time and excluded checks", async () => {
   const mixed = { status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z" };
   for (const [run, expectedCode, expectedStatus] of [
