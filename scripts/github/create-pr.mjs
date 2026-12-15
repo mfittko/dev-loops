@@ -313,7 +313,7 @@ export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, run
   try {
     const result = await addQueueItemMain(args, { env, runChild, cwd });
     const { itemId, issueNumber, prNumber, status, alreadyPresent } = result.item;
-    return { enqueued: true, itemId, issueNumber, prNumber, status, alreadyPresent };
+    return { enqueued: true, itemId, issueNumber, prNumber, status, alreadyPresent, ...(result.placement ? { placement: result.placement } : {}) };
   } catch (err) {
     return { enqueued: false, reason: `enqueue-error: ${err instanceof Error ? err.message : String(err)}` };
   }

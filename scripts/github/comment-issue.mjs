@@ -8,8 +8,6 @@ import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "./create-pr.mjs";
-import { applyDevloopsBoard } from "../projects/_resolve-project.mjs";
-import { main as reorderQueueItem } from "../projects/reorder-queue-item.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
 import {
@@ -47,7 +45,7 @@ OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "issue": 17, "commentUrl": "https://github.com/owner/repo/issues/17#issuecomment-123" }
 Board: a grill results comment on a grill-clean \`prio:0\` or \`prio:1\` issue moves its card to Next Up
-(added when missing; \`prio:0\` then goes to the top). A repo with no board makes no board call. The
+(added when missing) and lands by its priority label. A repo with no board makes no board call. The
 step has a 20 s budget. A board failure writes one plaintext stderr line starting
 \`board: grill-clean promotion failed:\` and leaves exit 0 and the stdout JSON unchanged.
 Error output (stderr, JSON; the board line above is the one plaintext exception on exit 0):
@@ -171,7 +169,7 @@ export async function commentIssue(options, { env = process.env, ghCommand = "gh
 const GRILL_BOARD_BUDGET_MS = 20000;
 
 // Best-effort board step after a grill results comment: a grill-clean issue with `prio:0` or `prio:1`
-// moves to Next Up (added when missing); `prio:0` then goes to the top. A card in In Progress, Done
+// moves to Next Up (added when missing) and lands by its priority label. A card in In Progress, Done
 // or On hold stays. Returns the failure text, or null when it succeeded or had nothing to do.
 async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun, budgetMs }) {
   // Board config lives at the repo root, whatever subdirectory the command runs from.
@@ -200,8 +198,7 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run }) {
     const read = await run("gh", ["api", `repos/${repo}/issues/${issue}`, "--jq", "{pr: (.pull_request != null), labels: [.labels[].name]}"], env);
     if (read.code !== 0) throw new Error(read.stderr?.trim() || `gh exit code ${read.code}`);
     const { pr, labels } = JSON.parse(read.stdout);
-    const top = labels.includes("prio:0");
-    if (pr || !(top || labels.includes("prio:1"))) return null;
+    if (pr || !(labels.includes("prio:0") || labels.includes("prio:1"))) return null;
     const facts = await fetchSpecChangeFacts({ repo, number: issue, env, runChild: run });
     const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
       body: facts.body,
@@ -215,18 +212,13 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run }) {
     const nextUp = columnNames[LOGICAL_COLUMN.NEXT_UP];
     const board = await enqueueBoardItem({ repo, itemNumber: issue, column: nextUp, cwd, env, runChild: run });
     if (!board.enqueued) return board.reason;
-    let status = board.status;
-    if (board.alreadyPresent && status !== nextUp) {
-      if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], "On hold"].includes(status)) return null;
-      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: status });
+    // QUEUE-NEXT-UP-PRIORITY-ORDER: the add and the move place the card by its priority label.
+    if (board.placement?.ok === false) return board.placement.reason;
+    if (board.alreadyPresent && board.status !== nextUp) {
+      if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], "On hold"].includes(board.status)) return null;
+      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status });
       if (moved.skipped) return moved.reason;
-      if (moved.result.item.unchanged) return null;
-      status = moved.result?.item?.newColumn;
-    }
-    if (top && status === nextUp) {
-      const args = { repo, _subcommand: "move-to-top", _positional: [String(issue)] };
-      applyDevloopsBoard(args, cwd);
-      await reorderQueueItem(args, { env, runChild: run });
+      if (moved.result?.placement?.ok === false) return moved.result.placement.reason;
     }
     return null;
   } catch (error) {
