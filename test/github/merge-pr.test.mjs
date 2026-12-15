@@ -122,6 +122,7 @@ function makeRuntime({
         return { stdout: "", stderr: "", code: 0 };
       },
       detectEvidence: async () => ({ ...evidence, currentHeadSha: evidenceHead }),
+      fetchHeadDeclaredKeys: async () => [],
       fetchPrHead: () => {},
       postMergeComment: async (c) => { calls.comments.push(c); },
       isAncestor: () => true,
@@ -1594,7 +1595,40 @@ test("buildDetectEvidenceArgv adds --base-ref-name only for a non-empty base ref
   assert.equal(without.includes("--base-ref-name"), false);
 });
 
-const ESCALATED_EVIDENCE = { ok: true, sizeOutcome: "escalate", touchesT1: false, failures: [] };
+test("buildDetectEvidenceArgv adds the head-declared keys and their sha only for a non-empty key list", () => {
+  const sha = "d".repeat(40);
+  const argv = buildDetectEvidenceArgv({ repo: "o/r", pr: 5, headDeclaredKeys: ["ci.headsNeverCheckless"], headDeclaredKeysSha: sha });
+  assert.deepEqual(argv.slice(-2), ['--head-declared-keys={"declaredKeys":["ci.headsNeverCheckless"]}', `--head-declared-keys-sha=${sha}`]);
+  const empty = buildDetectEvidenceArgv({ repo: "o/r", pr: 5, headDeclaredKeys: [], headDeclaredKeysSha: sha });
+  assert.equal(empty.some((a) => a.startsWith("--head-declared-keys")), false);
+});
+
+test("mergePr passes the head-declared keys fetched for the current head to the evidence detector", async () => {
+  const { runtime } = makeRuntime({ evidence: ESCALATED_EVIDENCE, comments: [] });
+  const fetched = [];
+  const seen = [];
+  runtime.fetchHeadDeclaredKeys = async (opts) => { fetched.push(opts.headSha); return ["ci.headsNeverCheckless"]; };
+  const detect = runtime.detectEvidence;
+  runtime.detectEvidence = async (opts) => { seen.push([opts.headDeclaredKeys, opts.headDeclaredKeysSha]); return detect(opts); };
+  await mergePr(baseOptions({ standingAuthorization: false }), runtime).catch(() => {});
+  assert.deepEqual(fetched, [HEAD]);
+  assert.deepEqual(seen, [[["ci.headsNeverCheckless"], HEAD]]);
+});
+
+test("an empty fetched key set keeps the config_load_failed gate_evidence failure and names its recovery", async () => {
+  const evidence = { ok: false, sizeOutcome: null, touchesT1: null, failures: ["config_load_failed: unknown key ci.headsNeverCheckless"] };
+  const { runtime } = makeRuntime({ evidence, comments: [] });
+  const seen = [];
+  const detect = runtime.detectEvidence;
+  runtime.detectEvidence = async (opts) => { seen.push(opts.headDeclaredKeys); return detect(opts); };
+  await assert.rejects(
+    () => mergePr(baseOptions({ standingAuthorization: false }), runtime),
+    /gate_evidence.*config_load_failed.*rerun the head's pull_request Gate evidence run or push a new commit, then call merge-pr again; otherwise remove the key from \.devloops/s,
+  );
+  assert.deepEqual(seen, [[]]);
+});
+
+const ESCALATED_EVIDENCE ={ ok: true, sizeOutcome: "escalate", touchesT1: false, failures: [] };
 
 test("parse: --check makes --human-approved-by optional", () => {
   const o = parseMergePrCliArgs(["--repo", "o/r", "--pr", "5", "--check"]);
