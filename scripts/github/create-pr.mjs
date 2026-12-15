@@ -850,8 +850,13 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       process.stdout.write(stdout);
       code = 0;
     } else {
+      // view-pr.mjs reads by number only, so name the found PRs; with none found, the read-back saw no open PR for the branch.
+      const nums = found.filter((pr) => Number.isInteger(pr.number)).map((pr) => pr.number);
+      const read = nums.length > 0
+        ? `Read ${nums.map((n) => `PR #${n}`).join(" and ")} with view-pr.mjs --pr <number>`
+        : `The read-back found no open PR for ${branch ?? "the current branch"}; read a PR you already know with view-pr.mjs --pr <number>`;
       throw Object.assign(new Error(`gh pr create failed with "Something went wrong"; ${cause || "the found PR has no url"} for ${branch ?? "the current branch"}`), {
-        recovery: `Read the PRs for ${branch ?? "the current branch"} with view-pr.mjs and rerun pr create only when no PR exists.`,
+        recovery: `${read} and rerun pr create only when no PR exists.`,
       });
     }
   }

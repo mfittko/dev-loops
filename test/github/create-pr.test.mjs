@@ -936,14 +936,14 @@ test("create-pr exits non-zero with a recovery field after a 'Something went wro
   const { result } = await runWentWrong({ stdout: "[]" });
   assert.notEqual(result.code, 0);
   assert.match(lastJson(result).error, /no open PR was found/);
-  assert.match(lastJson(result).recovery, /view-pr\.mjs/);
+  assert.match(lastJson(result).recovery, /found no open PR.*view-pr\.mjs --pr <number>/);
 });
 
 test("create-pr exits non-zero with a recovery field when the read-back finds two open PRs", async () => {
   const { result } = await runWentWrong(listed(7, 8));
   assert.notEqual(result.code, 0);
   assert.match(lastJson(result).error, /found 2 open PRs/);
-  assert.match(lastJson(result).recovery, /view-pr\.mjs/);
+  assert.match(lastJson(result).recovery, /Read PR #7 and PR #8 with view-pr\.mjs --pr <number>/);
 });
 
 test("create-pr exits non-zero with a recovery field when the read-back list fails", async () => {
