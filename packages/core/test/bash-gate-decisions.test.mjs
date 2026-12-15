@@ -12,7 +12,6 @@ import {
   withHookMarker,
   decideBashGateDeny,
   decideMergePrOwnerDeny,
-  decideUnresolveOwnerDeny,
 } from "../src/loop/bash-gate-decisions.mjs";
 
 const TARGET = "mfittko/dev-loops";
@@ -92,7 +91,7 @@ const RULE_FIXTURES = [
   {
     id: "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER",
     facts: { ...BASE, command: "gh api graphql -f query='mutation { resolveReviewThread }'" },
-    reason: "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER: ad-hoc thread-reply mutations are blocked. Resolve review threads via scripts/github/reply-resolve-review-thread.mjs (one thread) or reply-resolve-review-threads.mjs (multiple threads, --message-map), not raw gh api/graphql. To reopen a wrongly resolved thread, the orchestrator or dev-loop coordinator runs scripts/github/unresolve-review-thread.mjs (never raw unresolveReviewThread).",
+    reason: "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER: ad-hoc thread-reply mutations are blocked. Resolve review threads via scripts/github/reply-resolve-review-thread.mjs (one thread) or reply-resolve-review-threads.mjs (multiple threads, --message-map), not raw gh api/graphql. To reopen a wrongly resolved thread, any actor except a read-only role runs scripts/github/unresolve-review-thread.mjs (never raw unresolveReviewThread).",
   },
   {
     id: "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY",
@@ -219,12 +218,6 @@ const RULE_FIXTURES = [
 
 /** The inline denies: real denials that carry no registered rule ID, so they stay out of the list. */
 const INLINE_FIXTURES = [
-  {
-    name: "unresolve owner allowlist",
-    denyId: "UNRESOLVE_OWNER",
-    facts: { ...BASE, role: "fixer", command: "dev-loops-run scripts/github/unresolve-review-thread.mjs --repo mfittko/dev-loops --pr 5 --thread-id T1" },
-    reason: "The fixer agent may not unresolve review threads: scripts/github/unresolve-review-thread.mjs is owned by the orchestrator (main agent) and the dev-loop coordinator. Report the wrongly resolved thread in your hand-back and let the owner run it.",
-  },
   {
     name: "coordinator shell write",
     denyId: "COORDINATOR_DELEGATION_BOUNDARY",
@@ -532,37 +525,12 @@ test("the inline denies keep their place inside the ordered body", () => {
   }
 });
 
-test("the unresolve owner allowlist is the shared set's FIRST rule", () => {
-  // Exported on its own because the Claude seam evaluates it ahead of its two Claude-only role
-  // boundaries, so the shared decision must reach the SAME body — and reach it first, which is why
-  // a `judge` attempt on the script reports this reason rather than the judge boundary's.
+test("every actor may run unresolve-review-thread, and a registered rule still applies to a chained command", () => {
   const command = "dev-loops-run scripts/github/unresolve-review-thread.mjs --repo mfittko/dev-loops --pr 5 --thread-id T1";
-  assert.equal(decideUnresolveOwnerDeny({ command, role: null }), null, "the main agent owns unresolve");
-  assert.equal(decideUnresolveOwnerDeny({ command, role: "dev-loop" }), null, "the dev-loop coordinator owns unresolve");
-  assert.equal(
-    decideBashGateDeny({ ...BASE, role: "judge", command }).reason,
-    decideUnresolveOwnerDeny({ command, role: "judge" }).reason,
-    "the shared decision must not reach the allowlist through another rule",
-  );
-  // A command that ALSO trips a registered rule must still report the allowlist: this pins the
-  // allowlist above the first registered rule this command also trips (`WORKTREE-NO-STASH`).
-  const combined = `${command} && git stash`;
-  const allowlist = decideUnresolveOwnerDeny({ command: combined, role: "fixer" });
-  assert.ok(allowlist, "the allowlist must deny this combined command");
-  const shared = decideBashGateDeny({ ...BASE, role: "fixer", command: combined });
-  assert.equal(shared.ruleId, null, "the allowlist carries no registered rule id");
-  assert.equal(shared.reason, allowlist.reason, "a registered rule must not outrank the allowlist block");
-  // The FIRST registered rule (COORDINATOR-VERIFY-BOUNDARY) needs `enforceCoordinator` plus a
-  // coordinator role, and `gate-coordinator` — unlike `dev-loop` — does NOT own unresolve, so an
-  // unresolve chained with a code-verification entrypoint trips BOTH bodies and must still report the
-  // allowlist. Swapping the allowlist with that first registered check would surface the coordinator
-  // reason here and fail.
-  const coordinatorCombined = `${command} && bun run verify`;
-  const coordinatorAllowlist = decideUnresolveOwnerDeny({ command: coordinatorCombined, role: "gate-coordinator" });
-  assert.ok(coordinatorAllowlist, "the allowlist must deny an unresolve run by the gate coordinator");
-  const coordinatorShared = decideBashGateDeny({ ...BASE, enforceCoordinator: true, role: "gate-coordinator", command: coordinatorCombined });
-  assert.equal(coordinatorShared.ruleId, null, "the allowlist carries no registered rule id");
-  assert.equal(coordinatorShared.reason, coordinatorAllowlist.reason, "COORDINATOR-VERIFY-BOUNDARY must not outrank the allowlist block");
+  for (const role of [null, "dev-loop", "developer", "fixer", "review", "gate-coordinator"]) {
+    assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${role ?? "main agent"} unresolves a thread`);
+  }
+  assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command: `${command} && git stash` }).ruleId, "WORKTREE-NO-STASH");
 });
 
 test("an unparsable lifecycle verb is attributed to the verb's own rule", () => {

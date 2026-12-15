@@ -19,7 +19,6 @@ import {
   GATE_COORDINATOR_AGENT_TYPE,
   POLICY_HOOK_COMPLIANT_FORMS,
   decideBashGateDeny,
-  decideUnresolveOwnerDeny,
   isCoordinatorRole,
   normalizeAgentType,
   withHookMarker,
@@ -28,10 +27,10 @@ import {
 // The harness-neutral Bash-gate deny rules and the agent-name helpers live in
 // ../loop/bash-gate-decisions.mjs, where a second adapter can reach the same bodies instead of
 // copying them. The seam keeps every name it previously exported and additionally re-exports the
-// moved decisions — BASH_GATE_RULES, decideBashGateDeny, decideUnresolveOwnerDeny — for callers that
+// moved decisions — BASH_GATE_RULES, decideBashGateDeny — for callers that
 // want them. The coordinator boundary stays a predicate (`isCoordinatorRole`), never the mutable Set
 // behind it.
-export { BASH_GATE_RULES, DEV_LOOP_AGENT_TYPE, GATE_COORDINATOR_AGENT_TYPE, decideBashGateDeny, decideUnresolveOwnerDeny, isUnresolveInvocation, normalizeAgentType } from "../loop/bash-gate-decisions.mjs";
+export { BASH_GATE_RULES, DEV_LOOP_AGENT_TYPE, GATE_COORDINATOR_AGENT_TYPE, decideBashGateDeny, normalizeAgentType } from "../loop/bash-gate-decisions.mjs";
 
 /**
  * @typedef {Object} HookDecision
@@ -224,16 +223,6 @@ export function decideBashGate({
   enforceCoordinator = false,
   shellWrites = [],
 }) {
-  // The unresolve owner allowlist (issue 2577) is checked FIRST, ahead of the two Claude-edge role
-  // boundaries below, because that is the order this seam has always evaluated it in: a `judge`
-  // attempt on the script reports the owner-allowlist reason, not the judge boundary's. The rule
-  // body itself moved into the shared deny set with the other harness-neutral rules — it keys on the
-  // role name alone, which any role-resolving adapter supplies — so `decideBashGateDeny` runs the
-  // same body as its own first rule and this call keeps that one ordering difference intact.
-  const unresolve = decideUnresolveOwnerDeny({ command, role: agentType });
-  if (unresolve) {
-    return { decision: "deny", reason: unresolve.reason };
-  }
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
     return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
       decision: "deny",

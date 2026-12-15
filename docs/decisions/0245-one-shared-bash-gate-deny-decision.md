@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-02 ([issue 3032](https://github.com/mfittko/dev-loops/issues/3032), slice 1 of [issue 2965](https://github.com/mfittko/dev-loops/issues/2965)).
 
+Amended by [ADR 4121](4121-any-actor-may-unresolve-a-review-thread.md): the unresolve owner allowlist is removed from the shared deny set.
+
 ## Context
 
 The Bash-gate deny rules — the coordinator verify boundary, the actor-independent guard rules, the human-merge invariant, the unresolve owner allowlist and the raw `gh pr create`/`gh pr ready`/`gh pr merge` refusals — were inline in `decideBashGate` in the Claude Code seam, `packages/core/src/claude/hook-decisions.mjs`. The seam is the Claude `PreToolUse` hook bundle, which cannot import `@dev-loops/core` and so is vendored into `.claude/hooks/_*.mjs` by `scripts/claude/generate-claude-assets.mjs`.
