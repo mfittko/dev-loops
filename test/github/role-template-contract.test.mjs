@@ -465,10 +465,10 @@ test("the same-head retirement exception has one owner rule, cited by the coordi
   assert.ok(gate.includes(ownerBody), "the gate-coordinator copy equals the owner rule body, so the two cannot drift");
 });
 
-test("the inline-mode verifiedItems clause names the exact checklist label or ac:n/dod:n id and cites ACCEPT-CRITERIA-VERIFY-AND-REFLECT", () => {
+test("the inline-mode verifiedItems clause names the exact PR-body checklist label, refuses ids and cites ACCEPT-CRITERIA-VERIFY-AND-REFLECT", () => {
   const gate = readFileSync(path.join(REPO_ROOT, "agents/templates/gate-coordinator.md"), "utf8");
-  assert.ok(gate.includes("each entry is the exact trimmed checklist label or the `ac:n`/`dod:n` id"), "the clause names the matchable forms");
-  assert.ok(gate.includes("never a bare `AC9` or `DoD4`, per `ACCEPT-CRITERIA-VERIFY-AND-REFLECT`"), "the clause refuses bare ids and cites the rule");
+  assert.ok(gate.includes("each entry is the exact trimmed PR-body Acceptance criteria or Definition of done checklist label, copied character for character"), "the clause names the matchable form");
+  assert.ok(gate.includes("never an `ac:<n>`/`dod:<n>` id and never a bare `AC9` or `DoD4`, per `ACCEPT-CRITERIA-VERIFY-AND-REFLECT`"), "the clause refuses ids and cites the rule");
 });
 
 test("each gate's pinned rendering of the gate-coordinator template keeps step 0, the head check and the steps its gate runs (R25)", () => {
