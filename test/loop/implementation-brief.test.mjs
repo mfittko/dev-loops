@@ -792,8 +792,8 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
 test("the developer's agent source and generated mirror both require the two pulls", async () => {
   for (const file of ["agents/developer.agent.md", ".claude/agents/developer.md"]) {
     const doc = await readFile(path.join(repoRoot, file), "utf8");
-    assert.match(doc, /context pull from your dispatch pointer/u);
-    assert.match(doc, /bound role-template pull/u);
+    assert.match(doc, /dev-loops-run scripts\/github\/pull-work-order\.mjs <executionIdentity>/u);
+    assert.match(doc, /pull-work-order\.mjs --role developer <executionIdentity>/u);
     assert.doesNotMatch(doc, /implementation-brief/u);
   }
   const template = await readFile(path.join(repoRoot, "agents/templates/developer.md"), "utf8");
