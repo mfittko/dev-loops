@@ -481,7 +481,9 @@ async function fetchDeferralRecord(
  * already lists are skipped; nothing is posted when none remain. Returns
  * `{ issueNumber, appendedFingerprints, closingRelationship? }` where `issueNumber` is the target's
  * number (an issue or the PR). A target that came from the closing relationship is released after the
- * comment: the PR body stops closing it and `closingRelationship` reports the reread (ADR 3892). Dependencies are injectable for tests;
+ * comment only when a Non-goals reopen line in the PR body names it: the PR body then stops closing it and `closingRelationship`
+ * reports the reread (ADR 3892). Otherwise the PR keeps its closing reference and `closingRelationship` reports released false
+ * with the last-slice reason (ADR 4122). Dependencies are injectable for tests;
  * `commentIssue` defaults to the sanctioned core wrapper, never a raw `gh`.
  */
 export async function commentDeferredFindings(

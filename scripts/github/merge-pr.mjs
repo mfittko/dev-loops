@@ -665,6 +665,7 @@ function nextMilestoneTitle(current, openTitles) {
 export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssues, env, ghCommand = "gh", runChild, ghJson }, { enqueueBoard = enqueueBoardItem } = {}) {
   const skipped = (reason) => ({ ok: true, issue: null, board: null, reason: `skipped: ${reason}`, recovery: null });
   let created = null;
+  let board = null;
   let issue = null;
   let milestone;
   try {
@@ -678,9 +679,13 @@ export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssue
       const cutoff = Math.max(0, ...trusted.filter((comment) => comment.body.startsWith(FOLLOW_UP_LINK_MARKER)).map((comment) => Date.parse(comment.created_at) || 0));
       const seen = new Set();
       for (const comment of trusted.filter((c) => c.body.startsWith(DEFERRED_SUMMARY_MARKER) && (Date.parse(c.created_at) || 0) > cutoff)) {
-        for (const match of comment.body.matchAll(LISTED_FINGERPRINT_RE)) {
-          if (!seen.has(match[1])) { seen.add(match[1]); bullets.push(match[0]); }
-        }
+        // A bullet runs from its fingerprint line to the next bullet or the end of the comment, so a multi-line summary stays whole.
+        const matches = [...comment.body.matchAll(LISTED_FINGERPRINT_RE)];
+        matches.forEach((match, i) => {
+          if (seen.has(match[1])) return;
+          seen.add(match[1]);
+          bullets.push(comment.body.slice(match.index, matches[i + 1]?.index).trimEnd());
+        });
       }
       break;
     }
@@ -702,7 +707,7 @@ export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssue
       assignees: ["@me"],
       ...(milestone === undefined ? {} : { milestone }),
     }, { env, ghCommand, run: runChild });
-    const board = await Promise.resolve(enqueueBoard({ repo, itemNumber: created.issueNumber, column: "Backlog", cwd: mainCheckout, env, runChild }))
+    board = await Promise.resolve(enqueueBoard({ repo, itemNumber: created.issueNumber, column: "Backlog", cwd: mainCheckout, env, runChild }))
       .catch((error) => ({ enqueued: false, reason: `enqueue-error: ${error instanceof Error ? error.message : String(error)}` }));
     await coreCommentIssue({ repo, issue, body: `${FOLLOW_UP_LINK_MARKER}\nDeferred gate findings moved to ${created.url} when ${prUrl} closed this issue.` }, { env, ghCommand, run: runChild });
     return { ok: true, issue: created.issueNumber, board, reason: null, recovery: null };
@@ -711,7 +716,7 @@ export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssue
     const recovery = created === null
       ? `create the follow-up issue with scripts/github/create-issue.mjs --assignee @me --milestone <next milestone> from the deferral comments on issue ${issue ?? "<closing issue>"}, then post the link comment on that issue`
       : `the follow-up issue ${created.url} exists; post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER})`;
-    return { ok: false, issue: created?.issueNumber ?? null, board: null, reason, recovery };
+    return { ok: false, issue: created?.issueNumber ?? null, board, reason, recovery };
   }
 }
 

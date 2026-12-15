@@ -550,8 +550,18 @@ test("followUp: a link comment failure after the create keeps the follow-up issu
   assert.equal(result.issue, 900);
   assert.match(result.reason, /comment failed/);
   assert.match(result.recovery, /issues\/900 exists; post the link comment on issue 41/);
+  assert.deepEqual(result.board, { enqueued: true, itemId: "I_1" });
   const body = arg(created(h.runs)[0], "--body");
   assert.ok(body.includes(`/pull/7`) && body.includes(`/issues/41`));
+});
+
+test("followUp: a multi-line bullet reaches the follow-up issue whole, followed by the next bullet once", async () => {
+  const multi = `${bullet("1", "Guard drops the timeout.")}\nThe retry loop then spins forever.`;
+  const h = followUp({ comments: [deferral(7, [multi, bullet("2", "second")], "2026-12-01T00:00:00Z")] });
+  assert.equal((await h.run()).ok, true);
+  const body = arg(created(h.runs)[0], "--body");
+  assert.ok(body.endsWith(`\n${multi}\n${bullet("2", "second")}`));
+  assert.equal(body.split(bullet("2", "second")).length, 2);
 });
 
 test("followUp: a merge through mergePr reports postMerge.deferralFollowUp and a failure keeps ok and merged true", withRepo({}, async (repo) => {
