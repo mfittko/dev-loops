@@ -2461,7 +2461,7 @@ function enforceForeignAngles(foreignAngles, { sourceLabel, gate, gateKey, confi
     process.stderr.write(`WARNING: ${message} (gates.rejectForeignAngles is false; recorded as a warning)\n`);
   }
 }
-const INLINE_REASON_REQUIRED_MESSAGE = "--inline-reason is required for executionMode inline_single_agent (the default). Pass --execution-mode fanout_fanin for fan-out/fan-in runs, or --inline-reason \"<why>\" to record why the gate ran inline.";
+const INLINE_REASON_REQUIRED_MESSAGE = "--inline-reason is required for executionMode inline_single_agent (the default). Pass --execution-mode fanout_fanin for fan-out/fan-in runs, or --inline-reason \"<why>\" to record why the gate ran inline. An inline --findings-ledger with no inlineReason (or a blank one) also needs it: rewrite the ledger with write-gate-findings-log --inline-reason, or pass --inline-reason here.";
 function unjudgedLedgerMessage(options, headSha, count) {
   return `--findings-ledger "${options.findingsLedger}" for ${options.gate} @ ${headSha} has ${count} finding(s) with no judgeDisposition, so the judge act list is unknown (GATE-COMMENT-VERDICT-VALUES, ADR 0089). Re-write the log with write-gate-findings-log --judge-verdict after the judge pass (its input is the enriched judge-pass --ledger-out file; the durable output path of that write is the --findings-ledger value), or also pass a --findings-json with the full per-angle input (every finding with its judgeDisposition, covering every mandatory angle under fanout_fanin).`;
 }
@@ -2470,10 +2470,17 @@ function unjudgedLedgerMessage(options, headSha, count) {
 // resolver below and the withheld-tier mandatory-angle-coverage check, so
 // both trust the ledger only after the identical cross-check.
 // A ledger-declared fan-out becomes the execution mode; the inline reason is dropped as the parser does.
+// An inline ledger supplies its recorded reason when --inline-reason is absent; a blank ledger value counts as absent.
 function promoteLedgerFanout(options, ledger) {
-  if (ledger.executionMode !== "fanout_fanin") return;
-  options.executionMode = "fanout_fanin";
-  options.inlineReason = undefined;
+  if (ledger.executionMode === "fanout_fanin") {
+    options.executionMode = "fanout_fanin";
+    options.inlineReason = undefined;
+    return;
+  }
+  const reason = typeof ledger.inlineReason === "string" ? collapseWhitespace(ledger.inlineReason) : "";
+  if (options.inlineReason === undefined && reason.length > 0 && (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "inline_single_agent") {
+    options.inlineReason = wrapOperatorOwnedPhrases(enforcePostedCommentLimit(reason, MAX_GATE_COMMENT_TEXT_LENGTH, "--inline-reason"));
+  }
 }
 
 // Severity counts of the findings a clean floor reads: every unjudged finding plus every open act item.
@@ -2624,8 +2631,11 @@ export function collectPreApprovalGateBlockers(gate, refinementArtifact) {
 
 // A ledger's verifiedItems are trusted to tick only when its provenance is
 // consistent and records a fresh (not carried) acceptance-criteria or
-// pr-checklist review for this head.
+// pr-checklist review for this head. An inline ledger has no provenance and is
+// trusted on its mode alone; the tick runs after enforcePostTimeFanoutMode, so
+// only an admissible inline verdict ticks.
 function ledgerVerifiesChecklist(ledger) {
+  if (ledger?.executionMode === "inline_single_agent") return true;
   if (provenanceConsistencyError(ledger?.provenance ?? null)) return false;
   return freshAngleNames(ledger.provenance.perAngle)
     .some((angle) => ["acceptance-criteria", "pr-checklist"].includes(baseAngleName(angle)));

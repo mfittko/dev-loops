@@ -1053,6 +1053,8 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
     ...(typeof parsed.loggedAt === "string" ? { loggedAt: parsed.loggedAt } : {}),
     overallVerdict: overallVerdictRaw !== undefined ? overallVerdictRaw : null,
     executionMode: parsed.executionMode,
+    // Unvalidated text: the poster collapses, wraps and length-checks it like the --inline-reason flag.
+    ...(typeof parsed.inlineReason === "string" ? { inlineReason: parsed.inlineReason } : {}),
     ...(requireSeal ? { roundIdentity: parsed.roundIdentity } : {}),
     verifiedItems: verifiedItems === undefined ? [] : verifiedItems.map((item) => item.trim()),
     prBodySha256: BODY_DIGEST_RE.test(parsed.prBodySha256) ? parsed.prBodySha256 : null,

@@ -10198,7 +10198,7 @@ test("normalizeStructuredFindings aliases the legacy severity so no posted body 
 
 const VERDICT_LEDGER_HEAD = "abc1234000000000000000000000000000000000";
 
-async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority }) {
+async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority, ledgerExecutionMode, ledgerInlineReason }) {
   const ledgerPath = path.join(tempDir, "verdict-ledger.json");
   const log = {
     repo: "owner/repo",
@@ -10221,6 +10221,8 @@ async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings =
   if (specAuthority !== undefined) {
     log.specAuthority = specAuthority;
   }
+  if (ledgerExecutionMode !== undefined) log.executionMode = ledgerExecutionMode;
+  if (ledgerInlineReason !== undefined) log.inlineReason = ledgerInlineReason;
   await writeFile(ledgerPath, JSON.stringify(log), "utf8");
   return ledgerPath;
 }
@@ -11402,10 +11404,10 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
 // fresh acceptance-criteria (or pr-checklist) review.
 const TICK_PROVENANCE = { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] };
 
-async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority }, fn) {
+async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason }, fn) {
   const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence);
   try {
-    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority });
+    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
     const ledgerBefore = await readFile(ledgerPath, "utf8");
     const { runChild, calls, editedBodies, control } = gate === "draft_gate"
       ? makeAcRunChild({ isDraft: true, prBody })
@@ -11865,6 +11867,52 @@ for (const [name, provenance] of [
     });
   });
 }
+
+// An inline post carries only --findings-ledger: the ledger supplies mode, reason, verdict and verified items.
+const LEDGER_ONLY = { executionMode: undefined, inlineReason: undefined, findingsSummary: undefined, nextAction: undefined };
+
+test("inline ledger: a pre_approval_gate post with only --findings-ledger ticks its verifiedItems and posts clean", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "  small   change " }, async ({ post, postedBody, editedBodies }) => {
+    const result = await post(LEDGER_ONLY);
+    assert.equal(result.action, "created");
+    assert.equal(editedBodies.length, 1);
+    for (const item of TICK_ITEMS) assert.match(editedBodies[0].body, new RegExp(`^- \\[x\\] ${item}$`, "m"));
+    assert.match(postedBody(), /\*\*Verdict:\*\* clean/);
+    assert.match(postedBody(), /inline_single_agent — small change/);
+  });
+});
+
+test("inline ledger: a draft_gate post with only --findings-ledger succeeds", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: DEFAULT_TEST_PR_BODY, gate: "draft_gate", ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "small change" }, async ({ post, postedBody }) => {
+    assert.equal((await post(LEDGER_ONLY)).action, "created");
+    assert.match(postedBody(), /\*\*Verdict:\*\* clean/);
+  });
+});
+
+for (const [name, ledgerInlineReason] of [["no inlineReason", undefined], ["a blank inlineReason", "   "]]) {
+  test(`inline ledger: a post with ${name} and no --inline-reason is refused with both recoveries`, async () => {
+    await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason }, async ({ post, calls }) => {
+      await assert.rejects(() => post(LEDGER_ONLY), /write-gate-findings-log --inline-reason, or pass --inline-reason here/);
+      assert.equal(bodyEdited(calls), false);
+      assert.equal(reviewPosted(calls), false);
+    });
+  });
+}
+
+test("inline ledger: an explicit --inline-reason wins over the ledger value", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "ledger reason" }, async ({ post, postedBody }) => {
+    await post({ ...LEDGER_ONLY, inlineReason: "explicit reason" });
+    assert.match(postedBody(), /inline_single_agent — explicit reason/);
+    assert.doesNotMatch(postedBody(), /ledger reason/);
+  });
+});
+
+test("inline ledger: a fan-out ledger without a fresh acceptance-criteria or pr-checklist review ticks nothing", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "fanout_fanin" }, async ({ post, calls }) => {
+    await assert.rejects(() => post({ executionMode: "fanout_fanin", inlineReason: undefined, findingsSeverityCounts: CLEAN_COUNTS }));
+    assert.equal(bodyEdited(calls), false);
+  });
+});
 
 test("tick: a fanout_fanin ledger whose provenance misses a mandatory angle is refused before any body edit", async () => {
   await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS }, async ({ post, calls }) => {
