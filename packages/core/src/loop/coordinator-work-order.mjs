@@ -79,10 +79,12 @@ export function buildCoordinatorWorkOrder(input) {
   const valid = validateHandoffEnvelope(envelope);
   if (!valid.ok) throw new CoordinatorWorkOrderRefusal(`handoff envelope is invalid: ${valid.errors.map((e) => e.field).join(", ")}`);
   if (envelope.overrides !== undefined) throw new CoordinatorWorkOrderRefusal("handoff envelope overrides are not a coordinator source; re-resolve without overrides");
-  // A unit needs an issue number; the PR number serves only a lightweight (specSource pr_body) unit.
-  const n = envelope.target?.issue ?? (envelope.specSource === "pr_body" ? envelope.target?.pr : undefined);
+  // A unit needs an issue number; the PR number serves a lightweight (specSource pr_body) unit or a stateless route
+  // (review, ui_review, wait_watch: no unitBoundaries and no routeKind), which is ownership-exempt.
+  const stateless = envelope.unitBoundaries === undefined && envelope.routeKind === undefined;
+  const n = envelope.target?.issue ?? (envelope.specSource === "pr_body" || stateless ? envelope.target?.pr : undefined);
   if (!Number.isInteger(n) || n < 1) {
-    throw new CoordinatorWorkOrderRefusal("coordinator target names no issue number (a PR number is accepted only for a lightweight pr_body unit)", "link a closing issue or a lone `Refs #N [slice: <id>]` line to the PR, or make the PR body a valid lightweight spec, then run `loop startup` again");
+    throw new CoordinatorWorkOrderRefusal("coordinator target names no issue number (a PR number is accepted only for a lightweight pr_body unit or a stateless route)", "link a closing issue or a lone `Refs #N [slice: <id>]` line to the PR, or make the PR body a valid lightweight spec, then run `loop startup` again");
   }
   // gateState.derivedAt is a collection timestamp, not semantic; every other envelope field is retained.
   const { gateState, ...handoff } = envelope;
