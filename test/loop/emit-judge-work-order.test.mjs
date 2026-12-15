@@ -10,6 +10,7 @@ import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderPrBodyRead } from "../../scripts/github/write-gate-context.mjs";
+import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mjs";
 import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { ensureTrustConfigCheckout, initGitFixture, withTempDir, writeGhStub } from "../_helpers.mjs";
@@ -1045,5 +1046,103 @@ test("issue 3093: the CLI refuses an explicit empty --harness value as invalid_h
       process.exitCode = previousExitCode;
     }
     assert.equal(JSON.parse(out.join("")).refusal, "invalid_harness");
+  });
+});
+
+// Grill results read: the linked issue's latest trusted results comment.
+const grillComment = (text, createdAt, over = {}) => ({ body: `## 🔬 Grill / refinement results\n\n${text}\n`, createdAt, authorAssociation: "OWNER", ...over });
+const withScope = async (root, sources, acceptanceCriteria) => {
+  const contextPath = path.join(root, buildGateContextPath(sources));
+  const context = JSON.parse(await readFile(contextPath, "utf8"));
+  await writeFile(contextPath, JSON.stringify({ ...context, scope: { acceptanceCriteria } }));
+};
+const grillRead = (plan) => plan.workOrder.requiredReads.find((read) => read.kind === "grill-results");
+
+test("grill-results: the newest trusted results comment is pinned, hash-bound, never an untrusted or reviewer-login one", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await withScope(root, sources, "#4051");
+    const comments = [
+      grillComment("old trusted", "2026-12-01T00:00:00Z"),
+      grillComment("newest trusted", "2026-12-02T00:00:00Z", { authorAssociation: "MEMBER" }),
+      grillComment("newer untrusted", "2026-12-03T00:00:00Z", { authorAssociation: "NONE" }),
+      grillComment("newer reviewer login", "2026-12-04T00:00:00Z", { authorAssociation: "CONTRIBUTOR", author: { login: "trusted-reviewer" } }),
+    ];
+    const seen = [];
+    // ADR 0290: the configured reviewer login is trusted by the predicate, so only the association filter keeps it out.
+    setCommentTrustConfig({ reviewers: ["trusted-reviewer"] });
+    let plan;
+    try {
+      plan = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async (args) => (seen.push(args), comments) });
+    } finally {
+      setCommentTrustConfig();
+    }
+    assert.deepEqual(seen, [{ repo: "o/r", issue: 4051 }]);
+    const read = grillRead(plan);
+    const bytes = await readFile(read.path);
+    assert.match(bytes.toString("utf8"), /newest trusted/);
+    assert.equal(read.sha256, createHash("sha256").update(bytes).digest("hex"));
+    assert.equal(read.path, path.join(path.dirname(plan.planPath), plan.roundId, "grill-results.md"));
+  });
+});
+
+test("grill-results: a viewer-authored comment with association NONE is pinned", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await withScope(root, sources, "#4051");
+    const comments = [grillComment("viewer note", "2026-12-01T00:00:00Z", { authorAssociation: "NONE", viewerDidAuthor: true })];
+    const plan = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => comments });
+    assert.match(await readFile(grillRead(plan).path, "utf8"), /viewer note/);
+  });
+});
+
+test("grill-results: no read and no comment fetch for a scope that is not exactly #<n>, nor on the zero-finding skip", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const never = async () => { throw new Error("comments must not be read"); };
+    for (const scope of [null, "#1, #2", "o/other#5", "#12 extra", ["#5"]]) {
+      await withScope(root, sources, scope);
+      assert.equal(grillRead(await emitJudgeWorkOrder({ ...sources, fetchIssueComments: never })), undefined, String(scope));
+    }
+    await withScope(root, sources, "#9");
+    await writeFile(path.join(root, sources.findingsFile), JSON.stringify({ overallVerdict: "clean", findings: [] }));
+    assert.ok((await emitJudgeWorkOrder({ ...sources, fetchIssueComments: never })).judgeSkipped);
+  });
+});
+
+test("grill-results: no trusted results comment emits without the read; unreadable comments refuse and write no plan", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await withScope(root, sources, "#9");
+    const plain = [{ body: "just a note", createdAt: "2026-12-01T00:00:00Z", authorAssociation: "OWNER" }, grillComment("untrusted only", "2026-12-02T00:00:00Z", { authorAssociation: "NONE" })];
+    const plan = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => plain });
+    assert.equal(grillRead(plan), undefined);
+    await rm(plan.planPath);
+    await assert.rejects(emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => { throw new Error("offline"); } }), (err) => {
+      assert.equal(err.refusal, "grill_results_unreadable");
+      assert.match(err.message, /rerun the emitter at the same head once GitHub is reachable/);
+      assert.match(err.message, /write-gate-context\.mjs/);
+      return true;
+    });
+    assert.equal(existsSync(plan.planPath), false);
+  });
+});
+
+test("grill-results: a same-head rebuild pins a new file, leaves the first intact, and an edited pin makes the pull stale", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await withScope(root, sources, "#9");
+    const first = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => [grillComment("first", "2026-12-01T00:00:00Z")] });
+    const firstRead = grillRead(first);
+    const firstBytes = await readFile(firstRead.path);
+    const second = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => [grillComment("first", "2026-12-01T00:00:00Z"), grillComment("later", "2026-12-02T00:00:00Z")] });
+    const secondRead = grillRead(second);
+    assert.notEqual(secondRead.path, firstRead.path);
+    assert.match(await readFile(secondRead.path, "utf8"), /later/);
+    assert.deepEqual(await readFile(firstRead.path), firstBytes);
+    await writeFile(secondRead.path, "edited");
+    const result = pull(second, root);
+    assert.equal(refusal(result), "stale_dispatch");
+    assert.match(JSON.parse(result.stdout).error, /grill-results/);
   });
 });
