@@ -464,7 +464,7 @@ test("the coordinator template inlines the coordinator-scoped dev-loop skill rul
     "DEV-LOOP-STARTUP-CLAIM": "Queue pickup, `info`, review routes",
     "DEV-LOOP-PREFLIGHT-PR-GATE": "Run `node <dev-loops-package-root>/cli/index.mjs loop gate-coordination",
     "DEV-LOOP-WORKTREE-CWD": "Always run `git fetch origin` before creating or reusing any worktree.",
-    "DEV-LOOP-RESUME-CHECKPOINT": "6. The outer-loop checkpoint".replace("6", "5"),
+    "DEV-LOOP-RESUME-CHECKPOINT": "5. The outer-loop checkpoint",
     "DEV-LOOP-FALLBACK-GATE-POSTER": "6. When `@dev-loops/core` is available again",
     "DEV-LOOP-WRAPPER-READS": "5. **NEVER `| python3`",
     "DEV-LOOP-FIXER-JOIN": "The next gate round judges the fix at the pushed head.",

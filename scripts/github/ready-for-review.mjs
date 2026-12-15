@@ -229,7 +229,7 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
   });
   if (adrTripwire.outcome === "block") {
     const blocked = new Error(`PR #${options.pr} blocked by the ADR tripwire: ${adrTripwire.reasons.join("; ")}`);
-    blocked.recovery = "Apply ADR-OVER-WAIVER in skills/docs/decision-record-contract.md: add a decision record to the PR, or ask the operator for an adr-tripwire:allow line only for a deliberate no-ADR case.";
+    blocked.recovery = `Per ADR-OVER-WAIVER (skills/docs/decision-record-contract.md), add a docs/decisions/NNNN-*.md record to the PR, or get an operator adr-tripwire:allow line for a deliberate no-ADR case; then run node <dev-loops-package-root>/cli/index.mjs pr ready-for-review --repo ${options.repo} --pr ${options.pr}`;
     throw blocked;
   }
   // A PR that changes the .devloops standingAuthorizations block also needs a

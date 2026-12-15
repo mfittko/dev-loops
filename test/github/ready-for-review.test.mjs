@@ -984,6 +984,7 @@ test("the ADR tripwire refusal names ADR-OVER-WAIVER and the decision-record con
         assert.match(error.message, /blocked by the ADR tripwire: no record/);
         assert.match(error.recovery, /ADR-OVER-WAIVER/);
         assert.match(error.recovery, /skills\/docs\/decision-record-contract\.md/);
+        assert.match(error.recovery, /then run node <dev-loops-package-root>\/cli\/index\.mjs pr ready-for-review --repo owner\/repo --pr 17$/);
         return true;
       },
     );
