@@ -15,7 +15,7 @@ import { isDirectCliRun } from "../_core-helpers.mjs";
 const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop"]);
 
 /** Non-`_` files that are library modules with no CLI. */
-const LIBRARY_MODULES = Object.freeze([
+export const LIBRARY_MODULES = Object.freeze([
   "scripts/github/build-adjacent-bundle.mjs",
   "scripts/github/head-declared-keys-schema.mjs",
   "scripts/github/observe-head-ci.mjs",

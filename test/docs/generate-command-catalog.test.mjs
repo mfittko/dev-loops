@@ -45,16 +45,38 @@ const FILES = {
   "scripts/github/a.mjs": `${usage("Usage: a.mjs")}process.stdout.write("\\nmore help text\\n");\n`,
 };
 
-test("writes one entry per script sorted by path, with the routed name and the verbatim Usage line", () => {
+test("writes one list item per script sorted by path, with the routed name and the verbatim Usage line", () => {
   const root = fixture(FILES);
   assert.equal(generate(root).code, 0);
   const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
-  const a = text.indexOf("### `scripts/github/a.mjs`");
-  const b = text.indexOf("### `scripts/loop/b.mjs`");
+  const a = text.indexOf("- `scripts/github/a.mjs`");
+  const b = text.indexOf("- `scripts/loop/b.mjs`");
   assert.ok(a > 0 && b > a);
-  assert.match(text.slice(a, b), /```text\nUsage: a\.mjs\n```/);
-  assert.doesNotMatch(text.slice(a, b), /Routed:|more help text/);
-  assert.match(text.slice(b), /Routed: `dev-loops gate go`: Do the thing\n\n```text\nUsage: b\.mjs --x <n>\n```/);
+  assert.match(text.slice(a, b), /^- `scripts\/github\/a\.mjs`: Usage: a\.mjs\n/);
+  assert.doesNotMatch(text.slice(a, b), /\(`|more help text/);
+  assert.match(text.slice(b), /^- `scripts\/loop\/b\.mjs` \(`gate go`: Do the thing\): Usage: b\.mjs --x <n>\n/);
+});
+
+test("joins the indented synopsis lines under a bare Usage: and drops the description", () => {
+  const root = fixture({ ...FILES, "scripts/github/c.mjs": 'process.stdout.write("Usage:\\n  x.mjs --a\\n  x.mjs --b\\nDescription\\n");\n' });
+  assert.equal(generate(root).code, 0);
+  const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
+  assert.match(text, /^- `scripts\/github\/c\.mjs`: Usage: x\.mjs --a \| x\.mjs --b$/m);
+  assert.doesNotMatch(text, /Description/);
+});
+
+test("a routed script without a description renders its name with no trailing colon", () => {
+  const root = fixture(FILES);
+  generate(root, { routes: { x: { y: "scripts/loop/b.mjs" } }, descriptions: {} });
+  const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
+  assert.match(text, /\(`x y`\): Usage: b\.mjs/);
+});
+
+test("lists the library modules", () => {
+  const root = fixture({ ...FILES, "scripts/loop/lib.mjs": "export const x = 1;\n" });
+  generate(root, { libraries: ["scripts/loop/lib.mjs"] });
+  const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
+  assert.match(text, /## Library modules \(no CLI\)\n\n- `scripts\/loop\/lib\.mjs`\n/);
 });
 
 test("two runs produce byte-identical output", () => {
@@ -95,7 +117,7 @@ test("--check exits 1 naming the script whose Usage line changed without a regen
   assert.equal(code, 1);
   assert.match(output, /scripts\/github\/a\.mjs: entry changed/);
   assert.doesNotMatch(output, /scripts\/loop\/b\.mjs/);
-  assert.match(output, /Recovery: run `node scripts\/docs\/generate-command-catalog\.mjs`/);
+  assert.match(output, /Recovery: run `node scripts\/docs\/generate-command-catalog\.mjs`.*generate-claude-assets\.mjs/);
 });
 
 test("--check exits 1 when the catalog file is missing", () => {
