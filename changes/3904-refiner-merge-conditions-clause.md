@@ -1,0 +1,1 @@
+- The refiner template names the gate-coordination class in its merge-conditions clause and drops restated lines (#3904)
