@@ -48,6 +48,7 @@ to the index and to this section.
 when the finding blocks a merge or deadlocks a PR. The operator may also instruct filing a high-value fix through the approval question.
 Gate deferrals belong in the judge pass's batched deferral comment on the target issue
 (`GATE-EXEC-DEFERRAL-RECORD` in the [Gate review sub-loop contract](gate-review-sub-loop-contract.md)).
+The one exception is the follow-up issue that `merge-pr.mjs` files after it merges the last slice of an issue (ADR 4122, `GATE-EXEC-DEFERRAL-RECORD` in [gate-fixer-contract.md](gate-fixer-contract.md)).
 Post other findings on the existing target issue or epic via `scripts/github/comment-issue.mjs`.
 The combined release retrospective decides whether to file, fold or drop each follow-up.
 Before creating an issue, including a retro follow-up, ask the operator with the title, milestone and

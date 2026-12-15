@@ -6,6 +6,8 @@ Accepted, 2026-12-15 ([issue 4122](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [ADR 3892](./3892-gate-deferral-releases-closing-reference.md) for decision 3 (the release) and decision 5 (`deferral_target_closing`) only. Every other decision of ADR 3892 stays in force. [ADR 3893](./3893-refs-slice-line-binds-target-issue.md) and [ADR 0257](./0257-body-reading-set-from-angle-config-and-sticky-baseline.md) stay in force.
 
+Narrows [ADR 0092](./0092-gate-tools-comment-only-blocker-only-filing.md) and `MAIN-AGENT-FILING-BLOCKER-ONLY`: the `merge-pr` post-merge follow-up issue of a last slice is the one exception to their rule that no tool files an issue for a deferred finding.
+
 ## Context
 
 ADR 3892 releases the closing reference when a lifecycle gate defers a finding to the PR's linked issue. The gate rewrites `Closes #N` to `Refs #N [slice: pr-<PR>]`, and `merge-pr` refuses `deferral_target_closing` while a closing issue holds a deferral comment from the PR. The last PR of an issue can therefore never close that issue once a gate defers a finding to it. After the merge nothing moves the issue. It stays open and In Progress with no remaining work. Issues 4085 and 3950 ended this way on 2026-12-15.
