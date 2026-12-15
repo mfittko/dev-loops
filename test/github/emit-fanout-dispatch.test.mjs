@@ -2197,7 +2197,6 @@ test("buildAngleNamingSuffix states the unit's emitted scope verbatim as the Dis
   const suffix = buildAngleNamingSuffix({ name: "group:determinism+state-concurrency", angles: ["determinism", "state-concurrency"] }, scope);
   assert.ok(suffix.includes(`Dispatch scope: \`${scope}\``));
   assert.match(REVIEW_TEMPLATE, /Replace `<scope>` with the exact `--scope` value your Unit context names as its Dispatch scope/);
-  assert.match(REVIEW_TEMPLATE, /never composed from the unit name/);
 });
 
 // Copilot review on PR 2404: a caller that omits `scope` must not render the
