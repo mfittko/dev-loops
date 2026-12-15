@@ -33,7 +33,7 @@ For the active phase, require and produce:
   |---|---|---|---|---|
   | <exact item text> | AC | Unverified | <reference> | |
 
-  A condition that only the operator's merge-time approval or the gate verdict satisfies, a condition that gate coordination enforces (such as a designer review record) and a condition evidenced only by a PR comment go on the line `Merge conditions, outside the checklist: <conditions>.` after the matrix, never in a row. A multi-slice matrix has a `Slice` column with the slice id of each row and an empty cell for a whole-issue row.
+  In the spec body's `## AC / DoD matrix`, a condition that only the operator's merge-time approval or the gate verdict satisfies, a condition that gate coordination enforces (such as a designer review record) and a condition evidenced only by a PR comment go on the line `Merge conditions, outside the checklist: <conditions>.` after the matrix, never in a row. The spec body's multi-slice matrix has a `Slice` column with the slice id of each row and an empty cell for a whole-issue row.
 
 - use exact wording from the source issue(s); when the governing input is a phase doc or other spec instead of an issue, use that source wording exactly for every explicit item in the matrix
 - include every explicit acceptance criterion, definition-of-done item, and non-goal; do not skip items
@@ -73,6 +73,7 @@ When you find an RFC-worthy technical decision:
 ## Output
 Return:
 - The execution identity so the dispatcher can verify both receipts
+- The refinement that the Refinement contract defines
 - When an audit artifact is provided: an `Audit inputs` subsection with prioritized findings, highest-value follow-up candidates, and an explicit `Will not rewrite/broaden in this phase` statement
 - Any RFC escalation needed to the parent session / human operator
 
