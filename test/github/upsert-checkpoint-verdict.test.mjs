@@ -14623,6 +14623,22 @@ test("human mode: a defer cluster renders one item and unclustered findings dedu
   }, { prefix: "dev-loops-upsert-human-cluster-defer-" });
 });
 
+test("human mode: unclustered findings with one summary in different files render one item per file, for files and file shapes", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", summary: "The label is unclear.", ...extra });
+    const findings = [
+      act({ files: ["a.mjs"] }),
+      act({ files: ["b.mjs"] }),
+      act({ file: "c.mjs" }),
+      act({ file: "d.mjs" }),
+      act({ angle: "scope", files: ["a.mjs"] }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const items = humanVisiblePart(body).split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 4, items.join("\n"));
+  }, { prefix: "dev-loops-upsert-human-unclustered-files-" });
+});
+
 test("human mode: the rejected group lists every finding with its judge reason in the collapsed block only", async () => {
   // The rejected question goes into the collapsed block with the other rejected findings, not into the visible part.
   const rejectedQuestion = humanAt({ severity: "question", summary: "Is the cache needed here?", judgeDisposition: "reject", judgeReason: "not for this change" });

@@ -930,7 +930,7 @@ function renderHumanReviewPart(findings, { repo, headSha }) {
   const primaries = (members) => {
     const groups = new Map();
     for (const f of members) {
-      const key = Number.isInteger(f?.clusterId) ? `cluster:${f.clusterId}` : `finding:${fingerprintFinding(f ?? {})}`;
+      const key = Number.isInteger(f?.clusterId) ? `cluster:${f.clusterId}` : `finding:${fingerprintFinding({ files: [resolveFindingFile(f) ?? ""], summary: f?.summary })}`;
       const best = groups.get(key);
       if (!best || severityRank(f?.severity) < severityRank(best.severity)) groups.set(key, f);
     }
