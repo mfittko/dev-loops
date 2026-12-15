@@ -2619,6 +2619,8 @@ export function isVersionOnlyManifestChange(baseText, headText) {
     return false;
   }
   if (!isPlainObject(base) || !isPlainObject(head)) return false;
+  // A changed (or non-primitive) version must be a plain semver string; `!==` also refuses an unchanged object.
+  if (base.version !== head.version && !(typeof head.version === "string" && !head.version.startsWith("^") && PIN_VERSION_RE.test(head.version))) return false;
   const strip = (manifest) => {
     const clone = structuredClone(manifest);
     delete clone.version;

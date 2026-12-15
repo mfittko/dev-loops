@@ -8256,6 +8256,16 @@ describe("version-only manifest exemption (GATE-EXEC-PROPORTIONALITY)", () => {
     }
   });
 
+  test("a changed head version that is absent, non-string or not plain semver is rejected", () => {
+    const { version: _omitted, ...noVersion } = JSON.parse(base);
+    assert.equal(isVersionOnlyManifestChange(base, JSON.stringify(noVersion)), false, "deleted");
+    for (const version of [2, { v: "1.1.0" }, "next", "^1.1.0", null]) {
+      assert.equal(isVersionOnlyManifestChange(base, manifest({ version })), false, JSON.stringify(version));
+    }
+    assert.equal(isVersionOnlyManifestChange(manifest({ version: { v: "1" } }), manifest({ version: { v: "1" } })), false, "unchanged object");
+    assert.equal(isVersionOnlyManifestChange(base, manifest({ version: "1.1.0-rc.1+b2" })), true);
+  });
+
   test("a pin that is not ^?<semver> is rejected", () => {
     for (const pin of ["file:../x", "github:owner/repo", "https://example.com/x.tgz", "*", "~1.1.0", "1.1"]) {
       assert.equal(isVersionOnlyManifestChange(base, withDeps({ "@dev-loops/core": pin, yaml: "^2.0.0" }, "1.1.0")), false, pin);
