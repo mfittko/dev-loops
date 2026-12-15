@@ -2418,6 +2418,66 @@ test("writeGateFindingsLog persists the wrapper's verifiedItems union in the dur
   }
 });
 
+// A pre_approval_gate inline round whose context (under the same temp dir) holds `labels`; `labels` undefined writes a context without the field.
+async function withInlineLabelRound(labels, fn) {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-labels-"));
+  try {
+    const round = { repo: "o/n", pr: 7, gate: "pre_approval_gate", headSha: "a1".repeat(20) };
+    const contextPath = buildGateContextPath({ ...round, tmpRoot: tmpDir });
+    await mkdir(path.dirname(contextPath), { recursive: true });
+    await writeFile(contextPath, JSON.stringify(labels === undefined ? { resolvedAngles: [] } : { verifiedItemLabels: labels }), "utf8");
+    const wrapper = (verifiedItems) => JSON.stringify({ overallVerdict: "clean", findings: [], verifiedItems });
+    await fn({ base: { ...round, verdict: "clean", tmpRoot: tmpDir, contextTmpRoot: tmpDir, executionMode: "inline_single_agent" }, wrapper, logPath: buildLogPath({ ...round, tmpRoot: tmpDir }), tmpDir });
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+}
+
+test("writeGateFindingsLog refuses verified_items_mismatch for an inline round with row-id entries, lists entries and labels, and writes no log", async () => {
+  await withInlineLabelRound(["Checked label", "Open label"], async ({ base, wrapper, logPath }) => {
+    const refusal = await writeGateFindingsLog({ ...base, findings: wrapper(["AC9", "DoD4", "Open label"]) }).then(() => null, (error) => error);
+    assert.deepEqual(refusal?.refusalPayload, {
+      ok: false,
+      refusal: "verified_items_mismatch",
+      error: refusal?.message,
+      recovery: "Rewrite verifiedItems in the --findings-file with entries copied from `labels`, then re-run this same write-gate-findings-log.mjs command",
+      entries: ["AC9", "DoD4"],
+      labels: ["Checked label", "Open label"],
+    });
+    assert.equal(existsSync(logPath), false);
+  });
+});
+
+test("writeGateFindingsLog writes the inline log when every verifiedItems entry is an exact label", async () => {
+  await withInlineLabelRound(["Checked label", "Open label"], async ({ base, wrapper }) => {
+    const result = await writeGateFindingsLog({ ...base, findings: wrapper([" Checked label ", "Open label"]) });
+    assert.deepEqual(JSON.parse(await readFile(result.path, "utf8")).verifiedItems, ["Checked label", "Open label"]);
+  });
+});
+
+test("writeGateFindingsLog keeps today's behavior for an inline round whose context holds no verifiedItemLabels", async () => {
+  await withInlineLabelRound(undefined, async ({ base, wrapper }) => {
+    const result = await writeGateFindingsLog({ ...base, findings: wrapper(["AC9"]) });
+    assert.deepEqual(JSON.parse(await readFile(result.path, "utf8")).verifiedItems, ["AC9"]);
+  });
+});
+
+test("write-gate-findings-log CLI: the inline verified_items_mismatch refusal prints its typed JSON on stderr, exits 1 and writes no log", async () => {
+  await withInlineLabelRound(["Open label"], async ({ base, wrapper, logPath, tmpDir }) => {
+    const result = await runNodeHelper(writeGateFindingsLogScript, [
+      "--repo", base.repo, "--pr", String(base.pr), "--gate", base.gate, "--head-sha", base.headSha, "--verdict", "clean",
+      "--execution-mode", "inline_single_agent", "--findings", wrapper(["AC9"]), "--tmp-root", tmpDir, "--context-tmp-root", tmpDir,
+    ], { cwd: tmpDir });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.equal(payload.refusal, "verified_items_mismatch");
+    assert.deepEqual(payload.entries, ["AC9"]);
+    assert.deepEqual(payload.labels, ["Open label"]);
+    assert.match(payload.recovery, /copied from `labels`/);
+    assert.equal(existsSync(logPath), false);
+  });
+});
+
 test("#1641: writeGateFindingsLog rejects a --verdict contradicting the wrapper overallVerdict", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-ov-conflict-"));
   try {

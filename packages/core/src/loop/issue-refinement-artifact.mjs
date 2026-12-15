@@ -1527,29 +1527,63 @@ export function readSpecSectionBodies(body) {
  * @returns {{ uncheckedAcItems: string[], uncheckedDodItems: string[] }}
  */
 export function extractPrBodyUncheckedChecklistItems({ body = "" } = {}) {
-  if (typeof body !== "string" || body.length === 0) {
-    return { uncheckedAcItems: [], uncheckedDodItems: [] };
-  }
-  const sections = parseMarkdownSections(body);
-  // Union the unchecked boxes across ALL sections matching each pattern
-  // family (exact-first ordered), flattening each section past its deeper
-  // sub-headings: a body nesting ACs under `###` subsections, or
-  // repeating an AC/DoD heading, must not hide unchecked boxes from the
-  // deterministic completeness block. Deduped by text (same box re-read in a
-  // duplicate section is the same box).
-  const collect = (patterns) => {
-    const matched = findAllSectionsByPatterns(sections, patterns);
-    const items = [];
-    for (let i = 0; i < sections.length; i += 1) {
-      if (!matched.includes(sections[i])) continue;
-      items.push(...extractUncheckedChecklistItems(flattenSectionDeep(sections, i)));
-    }
-    return [...new Set(items)];
-  };
+  const unchecked = (item) => item.checked === false;
   return {
-    uncheckedAcItems: collect(ACCEPTANCE_SECTION_PATTERNS),
-    uncheckedDodItems: collect(DOD_SECTION_PATTERNS),
+    uncheckedAcItems: collectPrBodyChecklistItems(body, ACCEPTANCE_SECTION_PATTERNS, unchecked),
+    uncheckedDodItems: collectPrBodyChecklistItems(body, DOD_SECTION_PATTERNS, unchecked),
   };
+}
+
+// Union the items accepted by `keep` across ALL sections matching each pattern
+// family (exact-first ordered), flattening each section past its deeper
+// sub-headings: a body nesting ACs under `###` subsections, or
+// repeating an AC/DoD heading, must not hide unchecked boxes from the
+// deterministic completeness block. Deduped by text (same box re-read in a
+// duplicate section is the same box).
+function collectPrBodyChecklistItems(body, patterns, keep) {
+  if (typeof body !== "string" || body.length === 0) return [];
+  const sections = parseMarkdownSections(body);
+  const matched = findAllSectionsByPatterns(sections, patterns);
+  const items = [];
+  for (let i = 0; i < sections.length; i += 1) {
+    if (!matched.includes(sections[i])) continue;
+    items.push(...parseChecklistItems(flattenSectionDeep(sections, i)).filter(keep).map((item) => item.text));
+  }
+  return [...new Set(items)];
+}
+
+/**
+ * The trimmed label of every checkbox row (`- [ ]` and `- [x]`) in a PR body's
+ * Acceptance criteria and Definition of done sections, read with the same
+ * sections and deep flattening as {@link extractPrBodyUncheckedChecklistItems}.
+ * A plain bullet has no checkbox and is not a label. Pure.
+ *
+ * @param {{ body?: string }} input
+ * @returns {string[]}
+ */
+export function extractPrBodyChecklistLabels({ body = "" } = {}) {
+  const hasCheckbox = (item) => item.checked !== null;
+  return [...new Set([
+    ...collectPrBodyChecklistItems(body, ACCEPTANCE_SECTION_PATTERNS, hasCheckbox),
+    ...collectPrBodyChecklistItems(body, DOD_SECTION_PATTERNS, hasCheckbox),
+  ])];
+}
+
+/**
+ * The entries of a reviewer's `verifiedItems` array whose trimmed text is not
+ * one of `labels` (the poster's exact trimmed match). A non-string entry is
+ * returned as its JSON text. Pure.
+ *
+ * @param {unknown} verifiedItems
+ * @param {string[]} labels
+ * @returns {string[]}
+ */
+export function findUnknownVerifiedItems(verifiedItems, labels) {
+  if (!Array.isArray(verifiedItems)) return [];
+  const known = new Set(labels);
+  return verifiedItems
+    .filter((item) => !(typeof item === "string" && known.has(item.trim())))
+    .map((item) => (typeof item === "string" ? item : JSON.stringify(item)));
 }
 
 /**

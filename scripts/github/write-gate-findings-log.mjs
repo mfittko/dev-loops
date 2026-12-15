@@ -20,7 +20,9 @@ const JUDGE_DISPOSITIONS = new Set(_JUDGE_DISPOSITIONS_ARRAY);
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { loadDevLoopConfigStrict, resolveFanoutGroups, resolveGateConfig, resolveGateAngleContract, resolveRejectForeignAngles } from "@dev-loops/core/config";
 import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
-import { isInRoundRewrite, listPriorActItems, readReviewedBodySha256, resolveDraftRoundCap } from "./write-gate-context.mjs";
+import { isInRoundRewrite, listPriorActItems, readGateContext, readReviewedBodySha256, resolveDraftRoundCap } from "./write-gate-context.mjs";
+import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { verifiedItemsMismatchError } from "./_verified-items-refusal.mjs";
 import { raiseVerdictForActedCopilotBlock, withPinnedCopilotBodyCluster, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
@@ -71,6 +73,10 @@ Optional:
                                  writes stay exempt from the provenance requirement (they carry no provenance);
                                  the ledger still records the executionMode field either way, so it is no longer
                                  byte-identical to the pre-executionMode shape.
+                                 An inline_single_agent write whose wrapper verifiedItems hold an entry outside the
+                                 gate context's verifiedItemLabels (pre_approval_gate only; --context-tmp-root) refuses
+                                 (exit 1, no log) with refusal "verified_items_mismatch", the bad entries, the
+                                 labels, and a recovery that rewrites verifiedItems from the labels and re-runs.
   (no carry-forward flag)        Carried angles come from the keyed fan-in ledger (and the --provenance carried rows and zero-unit emit plan this writer checks); this writer takes no carry-forward flag.
   --inline-reason <text>         Why the round ran inline. Recorded as inlineReason on an inline_single_agent
                                  ledger and dropped on fanout_fanin; the poster reads it from --findings-ledger.
@@ -914,6 +920,19 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     }
     verifiedItems = [...new Set(rawVerifiedItems.map((item) => item.trim()))];
   }
+  // The inline reviewer's entries enter the ledger here; a fan-out round's were checked at fan-in.
+  // The round's context (`verifiedItemLabels`, pre_approval_gate only) is the copy that wins; a context without it keeps the check off.
+  if (executionMode === "inline_single_agent" && verifiedItems?.length > 0) {
+    const labels = (await readGateContext(roundKey, { repoRoot }))?.verifiedItemLabels;
+    const entries = Array.isArray(labels) ? findUnknownVerifiedItems(verifiedItems, labels) : [];
+    if (entries.length > 0) {
+      throw verifiedItemsMismatchError(
+        `verified_items_mismatch: verifiedItems entries are not AC/DoD checklist labels of the pr-body read (${entries.map((entry) => JSON.stringify(entry)).join(", ")}); the verdict post would tick nothing for them. Copy each entry from \`labels\`, never write a row id such as AC1 or ac:1`,
+        "Rewrite verifiedItems in the --findings-file with entries copied from `labels`, then re-run this same write-gate-findings-log.mjs command",
+        { entries, labels },
+      );
+    }
+  }
   // When a judge verdict artifact is supplied, enrich the findings with the
   // judge's relevance-based dispositions (GATE-EXEC-JUDGE-PHASE) before writing the ledger:
   // applyJudgeDispositions fails closed on a malformed verdict, an
@@ -1404,7 +1423,7 @@ async function main() {
     }
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
+    process.stderr.write(`${error?.refusalPayload ? JSON.stringify(error.refusalPayload) : formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }

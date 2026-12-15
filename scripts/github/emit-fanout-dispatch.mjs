@@ -665,7 +665,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     // Drop a unit whose angles all have a terminal artifact written after the gate-context file was built.
     // Artifacts older than the context (a body-only rerun rebuilt it) are not trusted as finished.
     // The unit must also pass the join and fan-in check on its prior keyed plan entry: a matching pull receipt and a post-pull result for each angle.
-    liveCompleted = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, newerThanMs: (await stat(contextPath)).mtimeMs }, { repoRoot: process.cwd(), config }));
+    liveCompleted = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, newerThanMs: (await stat(contextPath)).mtimeMs, verifiedItemLabels: artifact.verifiedItemLabels }, { repoRoot: process.cwd(), config }));
     const receiptTmpRoot = resolveGateArtifactTmpRoot(path.dirname(path.resolve(tmpRoot)));
     const priorEntries = priorPlan?.gate === gate && priorPlan.headSha === headSha && Array.isArray(priorPlan.units) ? priorPlan.units.filter((entry) => entry !== null && typeof entry === "object") : [];
     const entryDelivered = async (entry) => {
@@ -689,7 +689,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     // leaves a receipt-less or blocked terminal unit out of pendingGroups). It is delivered only with a clean or findings artifact per angle at the head now
     // (a blocked artifact is no delivery) and a passing entryDelivered check. It bypasses the drop rule above, since its check already failed; carried angles are not its to rerun.
     const pendingScopes = new Set(fanout.pendingGroups.map((unit) => dispatchUnitScope(gate, unit)));
-    const terminalNow = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: process.cwd(), config }));
+    const terminalNow = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, verifiedItemLabels: artifact.verifiedItemLabels }, { repoRoot: process.cwd(), config }));
     for (const entry of priorEntries) {
       const angles = normalizeUnitAngles(entry).filter((angle) => !carried.has(angle.toLowerCase()));
       if (typeof entry.name !== "string" || typeof entry.scope !== "string" || pendingScopes.has(entry.scope) || angles.length === 0

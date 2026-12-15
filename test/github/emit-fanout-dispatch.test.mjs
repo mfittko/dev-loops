@@ -3393,6 +3393,33 @@ test("issue 3884: --pending --retry-pending emits each pending unit with --same-
   });
 });
 
+test("--pending --retry-pending emits only the delivered unit whose verifiedItems entry is outside the context's verifiedItemLabels, and keeps its siblings resumed", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot);
+    const { contextPath, findingsDir, id, tmpRoot } = round;
+    const context = JSON.parse(await readFile(contextPath, "utf8"));
+    await writeFile(contextPath, JSON.stringify({ ...context, verifiedItemLabels: ["Open label"] }), "utf8");
+    const past = new Date(Date.now() - 120_000);
+    await utimes(contextPath, past, past);
+    await pullFinished(round, repoRoot, ["srp", "soc", "pr-description"]);
+    const verified = (verifiedItems) => writeFile(path.join(findingsDir, "soc.json"), JSON.stringify({ angle: "soc", verdict: "clean", headSha: HEAD_SHA, findings: [], verifiedItems }), "utf8");
+    await verified(["Open label"]);
+    const finished = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    assert.equal(finished.status, 1, "exact labels leave every unit finished, so nothing is emitted");
+    await verified(["AC9"]);
+    const retry = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["soc"]]);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.map((unit) => unit.resumed === true), [true, false, true]);
+  });
+});
+
+test("agents/templates/review.md tells the reviewer once to copy each verifiedItems entry from the pr-body checklist line and never to write a row id", () => {
+  const sentence = "Copy each `verifiedItems` entry from its checklist line in the `pr-body` read, and never write a row id such as `AC1`, `DoD2` or `ac:1` as an entry.";
+  assert.equal(REVIEW_TEMPLATE.split(sentence).length - 1, 1);
+});
+
 // A same-head rebuild: the context lists as pending only the angles with no terminal artifact at the head.
 async function rebuildThreeAngleContext(repoRoot, id) {
   const angles = ["srp", "soc", "pr-description"];

@@ -44,7 +44,7 @@ import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, 
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { detectIssueRefinementArtifact, extractPrBodyChecklistLabels, findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { requireSpecFromBody, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { CHECKPOINT_SENTINEL_PREFIX, isWithinDirectory } from "./verify-fresh-review-context.mjs";
@@ -575,9 +575,11 @@ export function readsPrBody(angle, config) {
  * correctness are not complete: they read the PR body, so they re-run (see
  * readsPrBody).
  *
+ * When `verifiedItemLabels` (the context's list) is given, an artifact with a `verifiedItems` entry outside it is not complete.
+ *
  * @returns {Promise<string[]>} angle names with a terminal (clean or findings_present) artifact at this head
  */
-export async function readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot = "tmp", prBodySha256 = null, newerThanMs = null }, { repoRoot = process.cwd(), config } = {}) {
+export async function readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot = "tmp", prBodySha256 = null, newerThanMs = null, verifiedItemLabels = null }, { repoRoot = process.cwd(), config } = {}) {
   const priorBodySha256 = typeof prBodySha256 === "string" ? await readPriorPrBodySha256({ repo, pr, gate, headSha, tmpRoot }, { repoRoot }) : null;
   // A missing prior digest counts as changed: an always-angle artifact cannot be shown to have read this body.
   const bodyChanged = typeof prBodySha256 === "string" && priorBodySha256 !== prBodySha256;
@@ -603,6 +605,8 @@ export async function readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpR
     if (parsed && (parsed.verdict === "clean" || parsed.verdict === "findings_present") && String(parsed.headSha ?? "").trim().toLowerCase() === want) {
       if (typeof parsed.angle !== "string" || parsed.angle.length === 0) continue;
       if (bodyChanged && readsPrBody(parsed.angle, config)) continue;
+      // A verifiedItems entry outside the context's labels ticks nothing, so the unit re-runs (the fan-in refuses the same artifact).
+      if (Array.isArray(verifiedItemLabels) && findUnknownVerifiedItems(parsed.verifiedItems, verifiedItemLabels).length > 0) continue;
       completed.push(parsed.angle);
     }
   }
@@ -628,12 +632,27 @@ export async function dropBodyReadingCarriedAngles(carriedAngles, { repo, pr, ga
  * The body-aware angle state `main` reads: the angles with a terminal (clean or findings_present) artifact at this head and the carried
  * angles, each already adjusted for a changed PR body. A `--prefix-file` build carries no PR body, so it passes no digest.
  */
-async function readBodyAwareAngleState({ repo, pr, gate, headSha, tmpRoot, prefixFile, prBody, carriedAngles, config }, { repoRoot }) {
-  const id = { repo, pr, gate, headSha, tmpRoot, ...(prefixFile ? {} : { prBodySha256: prBodySha256(prBody) }) };
+async function readBodyAwareAngleState({ repo, pr, gate, headSha, tmpRoot, prefixFile, prBody, issueBody, issueSections, carriedAngles, config }, { repoRoot }) {
+  const verifiedItemLabels = resolveVerifiedItemLabels({ gate, prefixFile, prBody, issueBody, issueSections });
+  const id = { repo, pr, gate, headSha, tmpRoot, ...(prefixFile ? {} : { prBodySha256: prBodySha256(prBody) }), ...(verifiedItemLabels ? { verifiedItemLabels } : {}) };
   return {
     completedAngles: await readCompletedAnglesForHead(id, { repoRoot, config }),
     carriedAngles: await dropBodyReadingCarriedAngles(carriedAngles, id, { repoRoot, config }),
   };
+}
+
+/**
+ * The labels a `pre_approval_gate` reviewer may list in `verifiedItems`: every checked and unchecked AC and DoD row of the PR body plus
+ * the AC checklist labels of each linked issue body the builder read. Undefined for any other gate and for a `--prefix-file` build,
+ * which read no PR body, so the check stays off there.
+ */
+export function resolveVerifiedItemLabels({ gate, prefixFile, prBody, issueBody, issueSections }) {
+  if (gate !== "pre_approval_gate" || prefixFile || typeof prBody !== "string") return undefined;
+  const issueBodies = Array.isArray(issueSections) && issueSections.length > 0 ? issueSections.map((section) => section.body) : [issueBody];
+  const issueLabels = issueBodies
+    .filter((body) => typeof body === "string" && body !== ISSUE_BODY_ABSENT_SENTINEL)
+    .flatMap((body) => detectIssueRefinementArtifact({ body }).acItems);
+  return [...new Set([...extractPrBodyChecklistLabels({ body: prBody }), ...issueLabels])];
 }
 
 // The sticky baseline lives in its own file beside the context, so the failure path that removes the context file keeps it.
@@ -2606,6 +2625,9 @@ export function buildGateContextArtifact(options) {
   }
   // Stale-base preflight result (issue 2885); the CLI sets it on every run.
   if (options.baseFreshness) artifact.baseFreshness = options.baseFreshness;
+  // The fan-in and the inline writer refuse a verifiedItems entry outside this list; its presence alone turns that check on.
+  const verifiedItemLabels = resolveVerifiedItemLabels(options);
+  if (verifiedItemLabels) artifact.verifiedItemLabels = verifiedItemLabels;
   return artifact;
 }
 
