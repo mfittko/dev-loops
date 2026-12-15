@@ -20,4 +20,4 @@ Your dispatch prompt is the pull pointer: it starts with Run followed by a backt
 
 To find a script path or its flags, read the [Command catalog](../skills/docs/command-catalog.md) before you run `--help`.
 
-Hand back with the packet that your template describes. The hand-back is accepted only after `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` finds both receipts of your work order.
+Hand back with the packet that your template describes. The hand-back is accepted only after `dev-loops-run --repo-root <checkout> scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` (the same launcher prefix as your dispatch pointer; drop `--repo-root <checkout>` when the pointer names no root) finds both receipts of your work order.

@@ -289,6 +289,10 @@ const ChangelogConfig = z.strictObject({
   required: z.boolean().describe("`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation and in `test:docs`. Default `false`: the rule is skipped.").optional(),
 }).describe("Changelog completeness opt-in. Only `required: true` enables the check; file presence never does. Only the `.devloops` family file is read; the key has no effect in `.pi/dev-loop/defaults.*` or the extension defaults.");
 
+export const CiConfig = z.strictObject({
+  headsNeverCheckless: z.boolean().default(false).describe("`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. Default `false`: a check-less head settles success after the two-poll grace."),
+}).describe("CI watcher facts about this repository.");
+
 export const ValidationConfig = z
   .strictObject({
     mode: z.enum(["ci-only", "local"]).describe("`ci-only` (default): current-head CI is the only full-validation authority; the gate records a complete `ci-authoritative` artifact and runs no local suite. `local`: the gate runs the full suite locally (`fullCommand`, else the package.json `verify` script).").optional(),
@@ -1047,6 +1051,7 @@ export const DevLoopConfigSchema = z.strictObject({
   classify: ClassifyConfig.optional(),
   validation: ValidationConfig.optional(),
   changelog: ChangelogConfig.optional(),
+  ci: CiConfig.optional(),
 }).superRefine(refineExtraToolsGuidanceKeys);
 
 // ============================================================================
@@ -1175,6 +1180,7 @@ export const FileConfigSchema = z.strictObject({
   classify: ClassifyConfig.optional(),
   validation: ValidationConfig.optional(),
   changelog: ChangelogConfig.optional(),
+  ci: CiConfig.optional(),
   // Unknown keys fail closed like any typo (strictObject).
 });
 

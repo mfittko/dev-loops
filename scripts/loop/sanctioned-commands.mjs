@@ -75,11 +75,9 @@ export const SANCTIONED_COMMANDS = Object.freeze({
 
   // Never allowed for any operation above — the sanctioned wrapper is mandatory.
   forbidden: Object.freeze([
-    "gh pr view",
     "gh pr checks",
     "gh pr edit",
     "gh pr ready --undo",
-    "gh issue view",
     "node -e",
     "node --input-type=module -e",
     "node -p",
