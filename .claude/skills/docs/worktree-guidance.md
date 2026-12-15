@@ -57,6 +57,14 @@ node scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n>) \
   [--branch <name>] [--base <ref, default the repo's auto-detected default branch>]
 ```
 
+With `--pr <n>` and no `--branch`, the CLI reads the PR head branch with `gh` and
+uses it as the branch. A lookup failure (including an origin that names no GitHub
+repository) exits 1 and names the recovery, `--branch <head branch>`. The library
+`ensureWorktree({ pr })` keeps its `pr-<n>` default. A worktree that an earlier run
+left on `pr-<n>` conflicts with the head branch. Recover with
+`dev-loops-run --repo-root <checkout> scripts/loop/cleanup-worktree.mjs --repo-root <checkout> --pr <n>`,
+then re-run.
+
 Branch resolution on the create path is three-way, reported via `branchOrigin`:
 an existing local branch is re-attached (`reused-local`); otherwise the first
 candidate remote (same priority order as the fetch) that has a same-name branch
