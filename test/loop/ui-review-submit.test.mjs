@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { runNode } from "../_helpers.mjs";
 import { composeBody, previewHash, renderError, runCli } from "../../scripts/loop/ui-review-submit.mjs";
 
 const HEAD = "a".repeat(40);
@@ -102,9 +102,9 @@ test("ui-review-submit rejects bad arguments before any gh call", async () => {
   }
 });
 
-test("ui-review-submit exits 1 with a JSON error on stderr for a bad argument", () => {
-  const result = spawnSync("node", [SCRIPT, "--pr", "x"], { encoding: "utf8", timeout: 60000 });
-  assert.equal(result.status, 1);
+test("ui-review-submit exits 1 with a JSON error on stderr for a bad argument", async () => {
+  const result = await runNode(SCRIPT, ["--pr", "x"]);
+  assert.equal(result.code, 1);
   assert.equal(JSON.parse(result.stderr).ok, false);
 });
 
