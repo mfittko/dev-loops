@@ -2431,7 +2431,8 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     assert.equal(unit.workOrder.siteCoverage, undefined);
     const text = await templateOf(unit.workOrder);
     assert.match(text, /CI failure orders report only `\{ headSha \}`/);
-    assert.match(text, /Run the `siteQuery` at the head and fix every site it returns/);
+    assert.match(text, /Apply `GATE-EXEC-REMEDIATION-SITE-QUERY` under Rules/);
+    assert.match(text, /### GATE-EXEC-REMEDIATION-SITE-QUERY\n/);
     assert.match(text, /The CI artifact contains only `\{ headSha \}`/);
     assert.doesNotMatch(text, /the full handoff carries|Record site coverage per act item/, "CI must not use a site-coverage artifact");
     assert.match(text, /When your execution context has an `act-list` read, also fix every act item in it/);
