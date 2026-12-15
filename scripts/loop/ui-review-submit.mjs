@@ -19,7 +19,6 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
 import { submitPendingReview } from "../github/_gate-finding-surface.mjs";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const GH_TIMEOUT_MS = 60_000;
@@ -47,6 +46,8 @@ Optional:
   -h, --help            Show this help.
 Output (stdout, JSON):
   { ok, action: "preview"|"submitted", pr, reviewId, reviewUrl, previewBody?, previewSha256?, verified? }
+Refusal (stderr, JSON, exit 1):
+  { ok: false, error, recovery, reason, observed? }, reason is one of not_pending, head_mismatch, review_head_mismatch, author_mismatch, body_refused, preview_mismatch, verification_failed, comments_unreadable.
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
@@ -160,6 +161,15 @@ export async function runCli(
     return { review, comments: flattenPaginatedSlurp(raw) };
   };
 
+  // A pending review is visible only to its author, so check the account before any review read: another account would get a 404.
+  const ownSession = "Run ui-review-submit from the session of the account that staged the review, with --author set to that login.";
+  // GitHub logins are case-insensitive.
+  const sameLogin = (a) => typeof a === "string" && a.toLowerCase() === options.author.toLowerCase();
+  const login = await resolveAuthenticatedLogin(gh);
+  if (!sameLogin(login)) {
+    throw refuse("author_mismatch", `Authenticated login (${login}) differs from --author (${options.author}).`, ownSession, { authenticatedLogin: login });
+  }
+
   const { review, comments } = await readReview();
   const reviewUrl = typeof review?.html_url === "string" && review.html_url.length > 0 ? review.html_url : `https://github.com/${repo}/pull/${options.pr}`;
 
@@ -178,13 +188,8 @@ export async function runCli(
   if (review.commit_id !== options.head) {
     throw refuse("review_head_mismatch", `Review commit_id (${review.commit_id ?? "unknown"}) differs from --head (${options.head}).`, freshReport, { reviewCommitId: review.commit_id ?? null });
   }
-  const ownSession = "Run ui-review-submit from the session of the account that staged the review, with --author set to that login.";
-  if (review.user?.login !== options.author) {
+  if (!sameLogin(review.user?.login)) {
     throw refuse("author_mismatch", `Review author (${review.user?.login ?? "unknown"}) differs from --author (${options.author}).`, ownSession, { reviewAuthor: review.user?.login ?? null });
-  }
-  const login = await resolveAuthenticatedLogin(gh);
-  if (login !== options.author) {
-    throw refuse("author_mismatch", `Authenticated login (${login}) differs from --author (${options.author}).`, ownSession, { authenticatedLogin: login });
   }
 
   const guard = (text, recovery) => {
@@ -230,7 +235,6 @@ export async function runCli(
 }
 
 if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseUiReviewSubmitCliArgs(process.argv.slice(2)).help);
   runCli().catch((error) => {
     process.stderr.write(`${renderError(error)}\n`);
     process.exitCode = 1;

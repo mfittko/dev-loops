@@ -167,12 +167,22 @@ test("ui-review-submit refuses a review owned by another login", async () => {
   assert.equal(stub.posts().length, 0);
 });
 
-test("ui-review-submit refuses an --author that differs from the authenticated login", async () => {
-  const stub = makeStub({ login: "someone-else" });
-  const error = await refusal(baseArgs({ "--confirmed-preview": previewHash({ reviewId: 99, head: HEAD, body: BODY }) }), stub);
-  assert.equal(error.reason, "author_mismatch");
-  assert.match(error.recovery, /session of the account/u);
-  assert.equal(stub.posts().length, 0);
+test("ui-review-submit refuses an --author that differs from the authenticated login before any review read", async () => {
+  for (const login of ["someone-else", "me2"]) {
+    const stub = makeStub({ login });
+    const error = await refusal(baseArgs({ "--confirmed-preview": previewHash({ reviewId: 99, head: HEAD, body: BODY }) }), stub);
+    assert.equal(error.reason, "author_mismatch", login);
+    assert.match(error.recovery, /session of the account/u);
+    assert.equal(stub.posts().length, 0);
+    assert.ok(stub.calls.every((c) => !c.args.some((a) => a.startsWith(`repos/${REPO}/pulls/7`))), `${login}: no PR or review read`);
+  }
+});
+
+test("ui-review-submit compares logins case-insensitively", async () => {
+  for (const author of ["ME", "Me", "me"]) {
+    const result = await run(baseArgs({ "--author": author }), makeStub({ login: "mE" }));
+    assert.equal(result.action, "preview", author);
+  }
 });
 
 test("ui-review-submit reports verification_failed with the review URL for each mismatch", async () => {
