@@ -69,7 +69,8 @@ async function withPollingGh(routes, fn) {
   });
 }
 
-const fastDeps = (env) => ({ env, ghCommand: "gh", delayImpl: async () => {}, now: () => 1_000 });
+// headsNeverCheckless is pinned off so the repo's own `.devloops` opt-in does not leak into these tests.
+const fastDeps = (env) => ({ env, ghCommand: "gh", delayImpl: async () => {}, now: () => 1_000, headsNeverCheckless: false });
 
 test("wait-pr-checks reports mixed check state on the current head without settling a green aggregate", async () => {
   const completed_at = "2026-11-20T12:00:00Z";
@@ -796,7 +797,7 @@ test("wait-pr-checks clamps a poll interval above the cap so a check-less head s
       let t = 1_000_000;
       const stdout = makeStream();
       const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "200", "--timeout", "600"], {
-        stdout, stderr: makeStream(), env, ghCommand: "gh", ensureOwnershipImpl: async () => ({ ok: true }), now: () => t, delayImpl: async (ms) => { t += ms; },
+        stdout, stderr: makeStream(), env, ghCommand: "gh", ensureOwnershipImpl: async () => ({ ok: true }), now: () => t, delayImpl: async (ms) => { t += ms; }, headsNeverCheckless: false,
       });
       const result = JSON.parse(stdout.text());
       assert.equal(code, 0);

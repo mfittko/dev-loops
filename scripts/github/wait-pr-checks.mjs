@@ -213,6 +213,7 @@ export async function runCli(
     runChild: runChildImpl = defaultRunChild,
     random = Math.random,
     ensureOwnershipImpl = ensureAsyncRunnerOwnership,
+    headsNeverCheckless = undefined,
   } = {},
 ) {
   const requested = parseWaitPrChecksCliArgs(argv);
@@ -259,7 +260,7 @@ export async function runCli(
         return watchCiStatus(
           { repo: options.repo, pr: options.pr, timeoutMs, pollIntervalMs: capRemainingMs > 0 ? Math.min(options.pollIntervalMs, options.timeoutMs) : options.pollIntervalMs, baselineSha, stallStartedAtMs },
           {
-            env, ghCommand, delayImpl, now, ensureOwnershipImpl, runChild,
+            env, ghCommand, delayImpl, now, ensureOwnershipImpl, runChild, headsNeverCheckless,
             onBaseline: (sha) => { baselineSha = sha; },
             onStall: (startedAtMs) => { stallStartedAtMs = startedAtMs; },
           },

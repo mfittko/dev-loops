@@ -186,6 +186,11 @@ gates:
 changelog:
   required: true
 
+# Every PR head here gains the `ci.yml` run (no path filter), so a head with no
+# checks is never green: the PR CI watcher times out instead of settling success.
+ci:
+  headsNeverCheckless: true
+
 workflow:
   requireRetrospective: false
   requireDraftFirst: true

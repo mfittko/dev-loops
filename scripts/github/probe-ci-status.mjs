@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson, isRateLimitError } from "@dev-loops/core/github/gh";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import {
@@ -387,13 +388,15 @@ export const ZERO_ALLOCATION_STALL_BAIL_MS = 300_000; // ~5 minutes
  * Map a head CI state to a terminal watcher status, or null when still in flight.
  * - failure / success classify immediately (a check is terminal).
  * - none (zero checks, clean fetch, no expected checks) settles success only
- *   after NO_CHECKS_GRACE_POLLS consecutive observations (see constant).
+ *   after NO_CHECKS_GRACE_POLLS consecutive observations (see constant), unless
+ *   `ci.headsNeverCheckless` is set: then it never settles.
  * - fetchError / expected-but-unreported checks → pending (keep polling).
  */
-function terminalStatusFor({ ciStatus, noChecks }, consecutiveNoChecks, graceFloor) {
+function terminalStatusFor({ ciStatus, noChecks }, consecutiveNoChecks, graceFloor, headsNeverCheckless) {
   if (ciStatus === "failure") return "failure";
   if (ciStatus === "success") return "success";
-  if (noChecks && consecutiveNoChecks >= graceFloor) return "success";
+  // `ci.headsNeverCheckless`: a head with no run yet is never green; keep polling to the budget.
+  if (!headsNeverCheckless && noChecks && consecutiveNoChecks >= graceFloor) return "success";
   return null;
 }
 
@@ -408,9 +411,13 @@ export async function watchCiStatus(
     runChild = defaultRunChild,
     onBaseline = undefined,
     onStall = undefined,
+    headsNeverCheckless = undefined,
   } = {},
 ) {
   const leaseCwd = resolveRepoRoot(process.cwd());
+  // Strict load: a broken `.devloops` throws instead of reading as off and settling a false green.
+  const neverCheckless = headsNeverCheckless
+    ?? (await loadDevLoopConfigStrict({ repoRoot: leaseCwd })).config.ci?.headsNeverCheckless === true;
   // options.baselineSha lets a retried watch keep the first watch's baseline, so a
   // push between the two still short-circuits to "changed".
   const baselineSha = options.baselineSha ?? (await fetchPrHeadSha(
@@ -498,7 +505,7 @@ export async function watchCiStatus(
     );
     lastPoll = { ...state, headSha: currentSha };
     consecutiveNoChecks = state.noChecks ? consecutiveNoChecks + 1 : 0;
-    const terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor);
+    const terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor, neverCheckless);
     if (terminal !== null) {
       return settledResult({ ...state, headSha: currentSha, attempts: attempt }, {
         settled: true,
