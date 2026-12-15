@@ -12,7 +12,7 @@ Amends [3761](3761-raw-gh-wrapper-only-bash-gate-rule.md) (the record is numbere
 
 Observed in the v1.1.0 combined retro of issue 3753: D24 (denials on issues 3104, 3603 and 3620, each recovered once) and L375, L396 and L445 (the pre-grill of issue 3897 was blocked). Estimate, not measured: every raw read of a fact field such as `headRefOid` costs one denial round trip across every actor.
 
-A read that prints a head SHA or a state exposes no untrusted text. Comment and review text is untrusted and reaches an agent only through a script that applies the trust filter ([ADR 0248](0248-detector-evidence-trust-filter.md)).
+A read that prints a head SHA or a state exposes no untrusted text. Comment and review text is untrusted. The check routes comment and review reads to the wrapper scripts. A trust filter in those wrappers ([ADR 0248](0248-detector-evidence-trust-filter.md)) is a follow-up candidate.
 
 ## Decision
 
