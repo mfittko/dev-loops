@@ -76,9 +76,10 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     assert.deepEqual(JSON.parse(await readFile(commentsRead.path, "utf8")), [
       owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true },
     ]);
-    const { findings } = await lintSpec({ body, repoRoot: cwd, issue: 12 });
+    const { findings, advisories } = await lintSpec({ body, repoRoot: cwd, issue: 12 });
     assert.ok(findings.some(({ kind }) => kind === "size_forecast_malformed"));
     assert.deepEqual(order.findings, findings);
+    assert.deepEqual(order.advisories, advisories);
     const { config } = await loadDevLoopConfig({ repoRoot: cwd });
     assert.deepEqual(order.angleSelection, await resolveImplementationAngles(config, { plannedPaths: ["src/network.mjs", "README.md"] }, cwd));
     const verify = () => runNode(verifier, ["--role", "refiner", executionIdentity], options);

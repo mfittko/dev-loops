@@ -25,6 +25,8 @@ import { buildImplementationBrief } from "./implementation-brief.mjs";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mjs";
 import { forecastPaths, lintSpec } from "./spec-lint.mjs";
 
+const pickLint = ({ findings, advisories }) => ({ findings, advisories });
+
 const USAGE = `Usage: emit-worker-work-order.mjs --role <${EMITTED_WORKER_ROLES.join("|")}> --harness <claude|pi|codex> --repo <owner/name>
   (--issue <n> | --pr <n> | --lightweight-context <coordinator execution> | --plan-file <path>) [--paths <p,...>] [--instruction-file <path>]
 
@@ -199,7 +201,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const paths = values.paths === undefined ? [] : values.paths.split(",");
     const body = spec.toString("utf8");
     const projection = refining
-      ? { specTitle, findings: (await lintSpec({ body, repoRoot: checkout, issue: specSource === "issue" ? specRef : undefined })).findings }
+      ? { specTitle, ...pickLint(await lintSpec({ body, repoRoot: checkout, issue: specSource === "issue" ? specRef : undefined })) }
       : { brief: await buildImplementationBrief({ body, repoRoot: checkout, paths }) };
     const tmpRoot = resolveGateArtifactTmpRoot(checkout);
     // The executing toolchain is the worktree, including when main still has the previous puller.
