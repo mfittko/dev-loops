@@ -43,7 +43,7 @@ import {
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { prBodyIsSliceOf, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { prBodyReopensIssue, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -1463,22 +1463,22 @@ const resolvesToIssue = (body, issue) => {
   assert.ok(validateTrackerBackedPrBodySpec({ body }).closesIssues.includes(issue));
 };
 
-test("prBodyIsSliceOf: true for a Non-goals reopen line or a Refs slice line that names the issue", () => {
-  assert.equal(prBodyIsSliceOf("## Non-goals\n\n- Reopens #77 for the next slice.\n\nCloses #77", 77), true);
-  assert.equal(prBodyIsSliceOf("Refs #77 [slice: s1]", 77), true);
-  assert.equal(prBodyIsSliceOf("Refs #78 [slice: s1]", 77), false);
-  assert.equal(prBodyIsSliceOf("## Non-goals\n\n- Reopens #78 for the next slice.\n\nCloses #77", 77), false);
-  assert.equal(prBodyIsSliceOf("## Non-goals\n\n- Do not reopen #77.\n\nCloses #77", 77), false);
-  assert.equal(prBodyIsSliceOf("Closes #77", 77), false);
-  assert.equal(prBodyIsSliceOf(null, 77), false);
+test("prBodyReopensIssue: true only for a Non-goals reopen line that names the issue", () => {
+  assert.equal(prBodyReopensIssue("## Non-goals\n\n- Reopens #77 for the next slice.\n\nCloses #77", 77), true);
+  assert.equal(prBodyReopensIssue("Refs #77 [slice: s1]", 77), false);
+  assert.equal(prBodyReopensIssue("## Non-goals\n\n- Reopens #78 for the next slice.\n\nCloses #77", 77), false);
+  assert.equal(prBodyReopensIssue("## Non-goals\n\n- Do not reopen #77.\n\nCloses #77", 77), false);
+  assert.equal(prBodyReopensIssue("Closes #77", 77), false);
+  assert.equal(prBodyReopensIssue(null, 77), false);
 });
 
-test("commentDeferredFindings release: a Refs slice body with a manual issue link takes the release path, not the last-slice keep", async () => {
+test("commentDeferredFindings release: a Refs slice body with a manual issue link and no reopen line is the last slice and keeps its link, with no body write", async () => {
   const gh = fakeGh({ closing: [sameRepo(77)], body: "Refs #77 [slice: s1]", stickyClosing: true, reopen: false });
   const result = await runDefer(gh);
+  assert.equal(editCalls(gh.calls).length, 0);
   assert.equal(result.closingRelationship.released, false);
-  assert.match(result.closingRelationship.reason, /still linked to the PR outside its body/);
-  assert.equal(result.closingRelationship.recovery, "remove the manual issue link from the PR, then run the same gate command again");
+  assert.equal(result.closingRelationship.recovery, null);
+  assert.match(result.closingRelationship.reason, /the last slice of issue 77/);
 });
 
 test("commentDeferredFindings release: a last slice (no Non-goals reopen line names the issue) keeps its closing reference, posts the comment and writes no body", async () => {

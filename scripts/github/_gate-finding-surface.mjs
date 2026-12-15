@@ -18,7 +18,7 @@ import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-hel
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
-import { closingRefs, prBodyIsSliceOf, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
+import { closingRefs, prBodyReopensIssue, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 import { editPr as coreEditPr } from "./edit-pr.mjs";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
@@ -393,8 +393,8 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
     return { issue, released: false, reason: `the PR body could not be read for pull request ${pr}`, recovery: releaseRecovery(issue, true) };
   }
   const body = before.body;
-  // ADR 4122: a PR with no Non-goals reopen line and no Refs slice line naming the issue is its last slice; it keeps its closing reference and merge-pr files the follow-up.
-  if (!prBodyIsSliceOf(body, issue)) {
+  // ADR 4122: a PR with no Non-goals reopen line naming the issue is its last slice; it keeps its closing reference and merge-pr files the follow-up.
+  if (!prBodyReopensIssue(body, issue)) {
     return { issue, released: false, reason: `the PR is the last slice of issue ${issue} (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr moves the deferred findings to a follow-up issue`, recovery: null };
   }
   const next = releaseClosingRefs(body, { ownRepo: repo, issue, pr });
