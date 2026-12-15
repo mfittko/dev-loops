@@ -54,6 +54,7 @@ import {
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
+  shellSegments,
 } from "./_bash-command-classify.mjs";
 
 /**
@@ -380,7 +381,7 @@ const RAW_GH_READ_VERBS = [
 ];
 
 function rawGhCommentReadForm(command) {
-  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
+  for (const segment of shellSegments(command)) {
     const row = RAW_GH_READ_VERBS.find(([subcmd, name]) => commandContainsGhSubcmdVerb(segment, subcmd, name));
     if (!row) continue;
     const [, verb, wrapper] = row;
