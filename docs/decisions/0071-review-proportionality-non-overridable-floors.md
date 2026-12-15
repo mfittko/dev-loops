@@ -6,6 +6,8 @@ Accepted — 2026-09-14 ([issue 1984](https://github.com/mfittko/dev-loops/issue
 
 Amended by [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md): a diff-class tier may match by path, and a path tier also misses on a risk path.
 
+Amended by [ADR 3943](./3943-version-only-manifest-is-no-risk-path-touch.md): a `package.json` change limited to `version` and the first-party pins is no risk-path touch.
+
 ## Context
 
 Gate fan-out did not scale to change size/risk: every PR paid the full multi-angle

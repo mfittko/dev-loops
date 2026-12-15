@@ -2918,6 +2918,57 @@ test("buildFanoutEnforcement (#1174) re-derives scope fail-closed and sets scope
   }
 });
 
+for (const [label, headScripts, expected] of [
+  ["a version-only release diff", { test: "t" }, true],
+  ["a manifest that also changes scripts", { test: "changed" }, false],
+]) {
+  test(`buildFanoutEnforcement (GATE-EXEC-PROPORTIONALITY): ${label} sets scopeUnderThreshold=${expected}`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-release-"));
+    try {
+      const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+      g("init", "-q");
+      g("config", "user.email", "t@t.t");
+      g("config", "user.name", "t");
+      g("config", "commit.gpgsign", "false");
+      await writeFile(
+        path.join(dir, ".devloops"),
+        "version: 1\ngates:\n  requireFanoutEvidence: true\nlocalImplementation:\n  lightMode:\n    enabled: true\n    maxFiles: 5\n    maxLines: 100\n",
+        "utf8",
+      );
+      const manifest = (version, scripts) => `${JSON.stringify({ name: "x", version, scripts, dependencies: { "@dev-loops/core": `^${version}` } }, null, 2)}\n`;
+      await mkdir(path.join(dir, "packages", "core"), { recursive: true });
+      await writeFile(path.join(dir, "package.json"), manifest("1.0.0", { test: "t" }), "utf8");
+      await writeFile(path.join(dir, "packages", "core", "package.json"), manifest("1.0.0", { test: "t" }), "utf8");
+      g("add", "-A");
+      g("commit", "-qm", "base");
+      const baseRef = g("rev-parse", "HEAD").trim();
+      await writeFile(path.join(dir, "package.json"), manifest("1.1.0", { test: "t" }), "utf8");
+      await writeFile(path.join(dir, "packages", "core", "package.json"), manifest("1.1.0", headScripts), "utf8");
+      g("add", "-A");
+      g("commit", "-qm", "head");
+      const headSha = g("rev-parse", "HEAD").trim();
+      const { config } = await loadDevLoopConfig({ repoRoot: dir });
+      const marker = { visible: true, headSha, executionMode: "inline_single_agent", inlineReason: "under_threshold" };
+      const enforcement = await buildFanoutEnforcement({
+        repo: "owner/repo",
+        pr: 17,
+        currentHeadSha: headSha,
+        draftGateMarker: marker,
+        preApprovalGateMarker: marker,
+        config,
+        cwd: dir,
+        hasFullLabel: false,
+        baseRef,
+      });
+      for (const gate of enforcement.gates) {
+        assert.equal(gate.scopeUnderThreshold, expected, gate.name);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
 // #2982: the merge-gate re-verify caps on weighted wholeLogicLoc and the
 // non-doc file count, not raw diff counts.
 for (const [label, files, expected] of [

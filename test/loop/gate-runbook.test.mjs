@@ -273,9 +273,13 @@ test("AC3: a pin that only a non-gate doc holds still fails closed as contract_d
   });
 });
 
-test("the runbook keeps the carry set on a stopped round and emits a completed resume without --pending", () => {
+test("the runbook keeps the carry set on a stopped round and resumes a round with a keyed plan through --pending", () => {
   assert.match(runbook, /set `CARRIED` from it and add `--carried-angles "\$CARRIED"` here/);
-  assert.match(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
+  const step = runbook.slice(runbook.indexOf("\n7. Emit."), runbook.indexOf("\n8. "));
+  assert.match(step, /With `\$G\/\$GATE-\$H\.emit-plan\.json` or its `\.prior` sidecar and no findings log \(`\$T\/gate-findings\/\$SLUG\/pr-\$N\/\$GATE-\$H\.json`\), add `--pending`, never a full emission; its all-finished refusal runs fan-in \(step 10\) without `--expected-dispatch-units`\. After a carry-forward/);
+  assert.match(step, /Else emit in full: a head with a findings log keeps its posted-verdict refusal and `GATE-COMMENT-BLOCKED-BY` exception/);
+  assert.match(step, /An `operator:` retirement needs an approved question/);
+  assert.doesNotMatch(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
 });
 
 test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the template source stays within 23,500 characters", () => {
