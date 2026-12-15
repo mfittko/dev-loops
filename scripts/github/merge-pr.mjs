@@ -54,7 +54,7 @@ import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
 import { commentIssue as coreCommentIssue, createIssue as coreCreateIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 import { enqueueBoardItem } from "./create-pr.mjs";
-import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mjs";
+import { closingRefs, prBodyIsSliceOf } from "../loop/_slice-linkage.mjs";
 import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
@@ -887,13 +887,13 @@ function gateEvidenceRunRecovery(refusal, { repo, pr, statusState }) {
   return `run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${repo} --pr ${pr}\` (it re-fires the run when the evidence is satisfied; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again`;
 }
 
-// ADR 3892 as amended by ADR 4122, merge-preconditions.md item 17: a same-repository closing issue that holds a trusted deferral comment from this PR, while the PR body has a Non-goals reopen line naming it (a non-last slice that must not close it).
-// A last slice (no reopen line) keeps its closing reference; the post-merge deferralFollowUp step moves the deferred findings.
+// ADR 3892 as amended by ADR 4122, merge-preconditions.md item 17: a same-repository closing issue that holds a trusted deferral comment from this PR, while the PR body has a Non-goals reopen line or a Refs slice line naming it (a non-last slice that must not close it).
+// A last slice (no reopen line and no Refs slice line) keeps its closing reference; the post-merge deferralFollowUp step moves the deferred findings.
 // Returns the refusal reason, or null.
 async function resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson }) {
   const issues = (keepSameRepoClosingRefs(prView, options.repo).closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
   for (const issue of issues) {
-    if (!prBodyReopensIssue(prView?.body, issue)) continue;
+    if (!prBodyIsSliceOf(prView?.body, issue)) continue;
     const comments = flattenPaginatedSlurp(await ghJson(
       ["api", "--paginate", "--slurp", `repos/${options.repo}/issues/${issue}/comments?per_page=100`],
       { env, ghCommand, runChild },

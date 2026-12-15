@@ -204,6 +204,13 @@ test("deferral_target_closing refuses a manual issue link and names its recovery
   assert.equal(mergeCalls(calls).length, 0);
 });
 
+test("deferral_target_closing refuses a plain Refs slice body with a manual issue link", async () => {
+  const { runtime, calls } = deferralTarget({ body: "Refs #2425 [slice: s1]" });
+  const error = await mergePr(baseOptions(), runtime).catch((e) => e);
+  assert.match(error.message, /deferral_target_closing \(issue 2425 .*\(source: a manual issue link\)/);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
 test("deferral_target_closing passes a Refs slice body, a deferral comment from another PR and one from an untrusted author", async () => {
   const slice = deferralTarget({ body: `${REOPEN_2425}Refs #2425 [slice: s1]`, closing: [] });
   assert.equal((await mergePr(baseOptions(), slice.runtime)).merged, true);
