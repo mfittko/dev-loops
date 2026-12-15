@@ -383,6 +383,10 @@ test("a rule-ref marker makes a rule ID cite-only, and a marker for an undefined
     assert.equal(cited.text.includes("### TEST-ROLE-RULE-CITED"), false, "a cited ID delivers no rule body");
     const linked = await buildWith(root, "Apply [TEST-ROLE-RULE-CITED](rules.md).\n");
     assert.ok(linked.text.includes("### TEST-ROLE-RULE-CITED"), "a link mention without the marker still inlines");
+    const tight = await buildWith(root, "Apply <!--rule-ref: TEST-ROLE-RULE-CITED--> `TEST-ROLE-RULE-CITED`.\n");
+    assert.equal(tight.text.includes("### TEST-ROLE-RULE-CITED"), false, "a no-space marker is cite-only like the validator accepts");
+    const bare = await buildWith(root, "Apply rule-ref: TEST-ROLE-RULE-CITED.\n");
+    assert.ok(bare.text.includes("### TEST-ROLE-RULE-CITED"), "bare rule-ref text without a comment still inlines");
     const missing = await buildWith(root, "Apply <!-- rule-ref: TEST-ROLE-RULE-MISSING -->.\n");
     assert.equal(missing.ok, false);
     assert.equal(missing.reason, "rule_unresolved");

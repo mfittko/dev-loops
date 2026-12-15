@@ -160,7 +160,7 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
     const procedure = readFileSync(path.join(docsDir, source), "utf8").trimEnd();
     const body = WORKER_CONTEXT_ROLES.includes(role) ? `${procedure}\n\n${IMPLEMENTATION_PROCEDURE}` : procedure;
     // The rules the procedure names, with their full text. The unresolved-ID scan (`dir` is "docs") covers the source only: a rule text may mention an ID that no marker defines.
-    const cited = new Set([...body.matchAll(/<!-- rule-ref: ([A-Z][A-Z0-9-]*) -->/g)].map((match) => match[1]));
+    const cited = new Set([...body.matchAll(/<!--\s*rule-ref:\s*([A-Z][A-Z0-9-]*)\s*-->/g)].map((match) => match[1]));
     const rules = dir === "docs" ? [] : ruleIdsIn(body).filter((id) => defs.has(id) && !cited.has(id))
       .map((id) => defs.get(id)).filter((def) => !refiner || def.file !== "templates/refiner.md");
     const inlined = rules.length === 0 ? "" : `\n\n## Rules\n\n${rules.map((def) => `### ${def.id}\n\n${def.body.trim()}`).join("\n\n")}`;
