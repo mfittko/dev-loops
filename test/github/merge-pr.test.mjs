@@ -326,10 +326,18 @@ test("the merge fetches the base and PR head once and the tripwire evaluates ori
   assert.deepEqual(evaluated, [{ base: "origin/main", head: HEAD }]);
 });
 
-test("base_not_integrated refuses as unevaluable when the PR base branch is unreadable", async () => {
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "" } });
-  await assert.rejects(() => mergePr(baseOptions(), runtime), /base_not_integrated \(.*base branch is unreadable/);
-  assert.equal(mergeCalls(calls).length, 0);
+test("an empty or blank PR base branch refuses with configError before any base .devloops read", async () => {
+  for (const baseRefName of ["", "  "]) {
+    const { runtime, calls } = makeRuntime({ prView: { baseRefName } });
+    let read = false;
+    runtime.readDevloopsSource = () => { read = true; return { ok: true, raw: null, path: ".devloops" }; };
+    let threw = null;
+    try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+    assert.equal(threw?.mergePrFailure.configError, true);
+    assert.match(threw.message, /the PR base branch is unreadable/);
+    assert.equal(read, false);
+    assert.equal(mergeCalls(calls).length, 0);
+  }
 });
 
 test("base_not_integrated refuses when the checkout origin is not --repo or unreadable", async () => {
@@ -371,6 +379,17 @@ test("merge reads the base .devloops, so a head that sets maxCopilotRounds 0 sti
   assert.deepEqual(threw?.mergePrFailure.failures?.map((f) => f.precondition), ["copilot_convergence"]);
   assert.notEqual(threw.mergePrFailure.copilotDisposition, "copilot_gate_disabled");
   assert.deepEqual([...new Set(refs)], ["origin/main"]);
+});
+
+test("the last base .devloops read follows the base fetch", async () => {
+  const { runtime } = baseConfigRuntime({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 3 } });
+  const order = [];
+  const baseRead = runtime.readDevloopsSource;
+  runtime.readDevloopsSource = (...args) => { order.push("read"); return baseRead(...args); };
+  runtime.fetchPrHead = () => { order.push("fetch"); };
+  try { await mergePr(baseOptions(), runtime); } catch { /* the Copilot refusal is expected; only the call order matters */ }
+  assert.ok(order.includes("fetch"));
+  assert.ok(order.lastIndexOf("read") > order.indexOf("fetch"));
 });
 
 test("a head that clears autonomy.humanMergeOnly over a base value of true still refuses the merge", async () => {

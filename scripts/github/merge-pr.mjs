@@ -866,8 +866,13 @@ export async function mergePr(options, runtime = {}) {
   let configLoad;
   let humanMergeOnly;
   const loadAndCheckConfig = async () => {
-    // The `.devloops` layer comes from the base branch, never from the PR head checkout, so a PR cannot relax its own merge policy.
+    // The `.devloops` layer that merge-pr loads itself comes from the base branch, never from the PR head checkout; the evidence detector child still reads the invoking checkout.
     const baseName = typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "";
+    if (baseName.length === 0) {
+      const error = new Error("merge refused: the PR base branch is unreadable");
+      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true };
+      throw error;
+    }
     const repoRootForConfig = resolveRepoRoot(cwd);
     const baseSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`);
     if (!baseSource?.ok) {
