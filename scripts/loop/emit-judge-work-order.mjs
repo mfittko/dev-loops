@@ -57,7 +57,7 @@ renders as a bounded, sanitized "Operator focus" section and is pinned by the di
 It accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries "sliceLinkage" and "sliceLinkageIssues" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.
 The work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.
 The pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.
-When the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted "🔬 Grill / refinement results" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue.
+When the gate context's scope.acceptanceCriteria is exactly #<n>, the work order also pins a grill-results read: the latest trusted "🔬 Grill / refinement results" comment of that issue (OWNER, MEMBER, COLLABORATOR or the viewer; a trust.reviewers login never counts), written to <roundId>/grill-results.md. It is absent for any other scope value or when the issue has no such comment. Issue comments that cannot be read refuse with grill_results_unreadable and write no plan; rerun the emitter at the same head once GitHub is reachable, or rebuild the round context with write-gate-context.mjs for a deleted, transferred or inaccessible issue, and drop or correct --acceptance-criteria when you supplied it.
 Exit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).`;
 
 // ref = judge:<owner/repo>#<pr>:<gate>:<headSha>:<roundId>; executionIdentity = roundId.
@@ -225,17 +225,18 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
   }
   // The grill decisions of the single same-repository linked issue (`#<n>` only). A grill decision has authority, so a configured trust.reviewers login never sources it (ADR 0290).
   let grillResults = null;
-  const linkedIssue = /^#(\d+)$/.exec(String(context?.scope?.acceptanceCriteria ?? ""))?.[1];
+  const ac = context?.scope?.acceptanceCriteria;
+  const linkedIssue = typeof ac === "string" ? /^#(\d+)$/.exec(ac)?.[1] : undefined;
   if (linkedIssue) {
     let comments;
     try {
       comments = await fetchIssueComments({ repo, issue: Number(linkedIssue) });
     } catch (err) {
-      throw Object.assign(new Refusal(`the comments of linked issue #${linkedIssue} could not be read (${err.message}); rerun the emitter at the same head once GitHub is reachable, or, for a deleted, transferred or inaccessible issue, rebuild the round context with write-gate-context.mjs`), { refusal: "grill_results_unreadable" });
+      throw Object.assign(new Refusal(`the comments of linked issue #${linkedIssue} could not be read (${err.message}); rerun the emitter at the same head once GitHub is reachable, or, for a deleted, transferred or inaccessible issue, rebuild the round context with write-gate-context.mjs and drop or correct --acceptance-criteria when you supplied it`), { refusal: "grill_results_unreadable" });
     }
     const body = latestResultsBody(comments.filter((comment) => comment?.viewerDidAuthor === true || isTrustedAssociation(comment?.authorAssociation)));
     if (body !== null) {
-      // Per-roundId file: a crashed emission leaves no plan that pins it, and a rebuild never rewrites an earlier file.
+      // Per-roundId file: each emission uses a fresh roundId, so this file is never rewritten.
       const grillFile = path.join(dir, roundId, "grill-results.md");
       await mkdir(path.dirname(grillFile), { recursive: true });
       await writeFile(grillFile, body);

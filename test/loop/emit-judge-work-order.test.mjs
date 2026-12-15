@@ -1078,11 +1078,21 @@ test("grill-results: the newest trusted results comment is pinned, hash-bound, n
   });
 });
 
+test("grill-results: a viewer-authored comment with association NONE is pinned", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await withScope(root, sources, "#4051");
+    const comments = [grillComment("viewer note", "2026-12-01T00:00:00Z", { authorAssociation: "NONE", viewerDidAuthor: true })];
+    const plan = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => comments });
+    assert.match(await readFile(grillRead(plan).path, "utf8"), /viewer note/);
+  });
+});
+
 test("grill-results: no read and no comment fetch for a scope that is not exactly #<n>, nor on the zero-finding skip", async () => {
   await withDir(async (root) => {
     const sources = await seed(root);
     const never = async () => { throw new Error("comments must not be read"); };
-    for (const scope of [null, "#1,#2", "o/other#5", "#12 extra"]) {
+    for (const scope of [null, "#1, #2", "o/other#5", "#12 extra", ["#5"]]) {
       await withScope(root, sources, scope);
       assert.equal(grillRead(await emitJudgeWorkOrder({ ...sources, fetchIssueComments: never })), undefined, String(scope));
     }
