@@ -60,6 +60,11 @@ Optional "checkStateMismatches": [{ "name": "...", "status": "in_progress",
 Only visible, non-loop-derived current-head checks with a valid completion time
 are reported. This diagnostic grants no settlement or approval authority: the
 check remains pending because GitHub still reports in_progress. Omitted when empty.
+An entry carries "runId" when its details_url names a GitHub Actions run. A "pending"
+or "timeout" result with such an entry also carries "recovery": the
+rerun-failed-ci.mjs --check-state-mismatch command for that run. Run it once per head,
+then wait again. When the result carries both "reissue" and "recovery", run the
+"recovery" first.
 "changed" means the head SHA advanced during the wait; re-baseline and re-run.
 "stuck" means a zero-allocation stall bail (#1631): every check-run stayed
 QUEUED with zero jobs allocated for ~5 min; bailed early instead of the full

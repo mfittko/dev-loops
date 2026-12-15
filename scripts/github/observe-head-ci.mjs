@@ -55,6 +55,12 @@ function invalidStatuses() {
   };
 }
 
+// `{ runId }` from an Actions job URL (/actions/runs/<run>/job/<job>), else `{}` (a check Actions does not own).
+function actionsRunId(detailsUrl) {
+  const match = /\/actions\/runs\/([1-9]\d*)\/job\/\d+$/.exec(typeof detailsUrl === "string" ? detailsUrl : "");
+  return match ? { runId: Number(match[1]) } : {};
+}
+
 // Parse one `commits/{sha}/check-runs` payload into raw signals.
 // A cancelled run with a same-name non-cancelled run is dropped before every
 // signal is computed; `rawCount` stays the unfiltered length.
@@ -105,6 +111,8 @@ function parseHeadCheckRuns(result, prVisibleCheckNames) {
         && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(run.completed_at)
         && Number.isFinite(Date.parse(run.completed_at)))
       .map((run) => ({
+        // The Actions run that owns the check (/actions/runs/<id>/job/<id>); omitted for a check Actions does not own.
+        ...actionsRunId(run.details_url),
         name: typeof run.name === "string" && run.name.length > 0 ? run.name : "unknown",
         status: run.status,
         conclusion: run.conclusion,
@@ -162,7 +170,7 @@ function parseHeadCommitStatuses(result) {
  *   checkRuns: { ok: boolean, rawCount: number|null, nonLoopDerivedCount: number|null,
  *     loopDerivedFailureDetails: Array<string>, visibleSignal: object|null,
  *     fullSignal: object|null, excludedSignal: object|null,
- *     checkStateMismatches: Array<{ name: string, status: string, conclusion: string, completed_at: string, reason: string }> },
+ *     checkStateMismatches: Array<{ runId?: number, name: string, status: string, conclusion: string, completed_at: string, reason: string }> },
  *   statuses: { ok: boolean, rawCount: number|null, nonLoopDerivedCount: number|null,
  *     commitStatus: ("success"|"failure"|"pending"|"none")|null,
  *     excludedFailureDetails: Array<string>, statusFailures: Array<{ name: string, conclusion: string }> }

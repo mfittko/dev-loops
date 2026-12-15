@@ -72,7 +72,7 @@ Output filtering:
 - `scripts/github/reply-resolve-review-threads.mjs` (`gate reply-resolve`: Reply and resolve review threads): ` Usage: reply-resolve-review-threads.mjs --repo <owner/name> --pr <number> [--author <login>] (((--message <text> | stdin) --disposition <fixed|deferred|rejected>) | --message-map <path>) [--resolve] `
 - `scripts/github/report-head-declared-keys.mjs`: ` Usage: report-head-declared-keys.mjs --head-root <path> `
 - `scripts/github/request-copilot-review.mjs` (`gate request-copilot`: Request Copilot review): ` Usage: request-copilot-review.mjs --repo <owner/name> --pr <number> `
-- `scripts/github/rerun-failed-ci.mjs`: ` Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--run-id <id>] [--job <failed job name> ... --reason <text>] `
+- `scripts/github/rerun-failed-ci.mjs`: ` Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--run-id <id>] [--job <failed job name> ... --reason <text>] [--check-state-mismatch] `
 - `scripts/github/resolve-angle-carry-forward.mjs`: ` Usage: resolve-angle-carry-forward.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate> --prev-head <sha> --head-sha <sha> [--tmp-root <path>] [--rerun-angle <angle>]... `
 - `scripts/github/resolve-handoff-candidates.mjs`: ` Usage: resolve-handoff-candidates.mjs --repo <owner/name> --pr <number> [--changed-files <a,b,c>] [--pr-author <login>] `
 - `scripts/github/resolve-tracker-local-spec.mjs`: ` Usage: resolve-tracker-local-spec.mjs (--repo <owner/name> --issue <number> | --issue-url <github-issue-url>) `
