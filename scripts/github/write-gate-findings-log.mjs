@@ -30,6 +30,7 @@ import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
 import { GATE_NAMES, normalizeGate, normalizeVerdict } from "./_gate-names.mjs";
 import { fingerprintFinding } from "./_gate-finding-surface.mjs";
+import { MAX_GATE_COMMENT_TEXT_LENGTH } from "./_gate-finding-text.mjs";
 import { resolveRoundCause } from "./_round-cause.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 const USAGE = `Usage: write-gate-findings-log.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--verdict <clean|findings_present|blocked>] (--findings <json> | --findings-file <path>) [--tmp-root <path>] [--context-tmp-root <path>]
@@ -684,7 +685,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
     if (token.name === "inline-reason") {
       const reason = requireTokenValue(token, parseError).replace(/\s+/g, " ").trim();
       if (reason.length === 0) throw parseError("--inline-reason must be a non-empty string");
-      if (reason.length > 2000) throw parseError("--inline-reason must be at most 2000 characters");
+      if (reason.length > MAX_GATE_COMMENT_TEXT_LENGTH) throw parseError(`--inline-reason must be at most ${MAX_GATE_COMMENT_TEXT_LENGTH} characters`);
       options.inlineReason = reason;
       continue;
     }

@@ -10621,7 +10621,10 @@ async function stageConfigRepoRoot(requireFanoutEvidence, { lightMode = true } =
   const want = `requireFanoutEvidence: ${requireFanoutEvidence}`;
   let patched = real.replace(/requireFanoutEvidence:\s*(true|false)\b/, want);
   // The inline carve-out under requireFanoutEvidence needs lightMode; a test can switch it off.
-  if (!lightMode) patched = patched.replace(/(lightMode:\s*\n\s*enabled:\s*)true/, "$1false");
+  if (!lightMode) {
+    patched = patched.replace(/(lightMode:\s*\n\s*enabled:\s*)true/, "$1false");
+    assert.match(patched, /lightMode:\s*\n\s*enabled:\s*false/, "patched .devloops must carry lightMode enabled: false");
+  }
   // Fails loudly if the key is absent (no patch landed) instead of silently
   // leaking the real (fan-out-on) config into a fan-out-off test.
   assert.ok(patched.includes(want), `patched .devloops must carry ${want}`);
@@ -11864,8 +11867,8 @@ test("tick: a failed post-tick issue re-fetch cannot drop the unverified issue A
 test("clean guards give the ledger path (rerun the gate for verifiedItems) and the ledger-less path (tick with the CLI before posting)", async () => {
   const guidance = (message) => {
     assert.match(message, /verifiedItems of the acceptance-criteria and pr-checklist review angles/);
-    assert.match(message, /When the ledger carries trusted verifiedItems from a fan-out round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate/);
-    assert.match(message, /Otherwise \(no ledger, an inline round, or a ledger without a fresh acceptance-criteria or pr-checklist review\), tick the verified items with scripts\/github\/tick-verified-checkboxes\.mjs before posting/);
+    assert.match(message, /When the ledger carries trusted verifiedItems from a fan-out round or an admissible inline round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate/);
+    assert.match(message, /Otherwise \(no ledger, or a ledger without a fresh acceptance-criteria or pr-checklist review\), tick the verified items with scripts\/github\/tick-verified-checkboxes\.mjs before posting/);
     assert.match(message, /step 5 of skills\/docs\/acceptance-criteria-verification\.md/);
     assert.doesNotMatch(message, /Tick the satisfied ACs in the tracker issue|Tick the verified boxes via/);
     return true;
@@ -11975,9 +11978,16 @@ test("inline ledger: an inline ledger the fan-out enforcement refuses ticks noth
 });
 
 test("inline ledger: an explicit fanout_fanin mode over an inline ledger keeps the provenance rule and ticks nothing", async () => {
-  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "small change" }, async ({ post, calls }) => {
-    await assert.rejects(() => post({ ...LEDGER_ONLY, executionMode: "fanout_fanin", findingsSeverityCounts: CLEAN_COUNTS }), /fan-?out|provenance|angle/i);
+  // Every mandatory angle is present, but the acceptance-criteria and pr-checklist reviews are carried, so only the posted-mode guard of ledgerVerifiesChecklist separates this ledger from a ticking inline ledger.
+  const carriedProvenance = {
+    distinctReviewers: 5,
+    perAngle: ["pr-checklist", "acceptance-criteria", "kiss", "contradiction-lens", "holistic"]
+      .map((angle) => ({ angle, reviewer: `reviewer-${angle}`, ...(["pr-checklist", "acceptance-criteria"].includes(angle) ? { carriedFromHead: "1".repeat(40) } : {}) })),
+  };
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: carriedProvenance, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "small change" }, async ({ post, postedBody, calls }) => {
+    await post({ ...LEDGER_ONLY, executionMode: "fanout_fanin", findingsSeverityCounts: CLEAN_COUNTS });
     assert.equal(bodyEdited(calls), false);
+    assert.match(postedBody(), /\*\*Verdict:\*\* blocked/);
   });
 });
 
