@@ -497,7 +497,7 @@ test("final ready failure preserves stderr or an honest exit fallback", async ()
   } finally { await rm(tempDir, { recursive: true, force: true }); }
 });
 
-test("a flagged comment refuses the ready flip with a named recovery and marks nothing ready (ADR 4128)", async () => {
+test("a flagged comment refuses the ready flip with a named recovery and marks nothing ready (ADR 4129)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-comment-discipline-"));
   try {
     const { env } = await preReadyGhStub(tempDir, { closingIssueNodes: [{ number: 55 }] });

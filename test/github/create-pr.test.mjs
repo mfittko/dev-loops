@@ -25,7 +25,7 @@ function writeFeatureRecord(cwd, ref) {
 
 // ADR-TRIPWIRE-EARLY-SURFACE appends one `{adrTripwire,sizeBudget}` JSON line after gh stdout.
 const withoutEarlySurface = (stdout) => stdout.split("\n").filter((line) => !line.startsWith("{\"adrTripwire\"")).join("\n");
-// `pr create` reports changelog, comment-discipline and PR-body findings as stderr warnings (ADR 4128).
+// `pr create` reports changelog, comment-discipline and PR-body findings as stderr warnings (ADR 4129).
 const CHANGELOG_WARNING = /\[create-pr\] warning: LIFECYCLE-CHANGELOG-COMPLETENESS/;
 async function createWithWarnings(argv, runtime) {
   const write = process.stderr.write;
@@ -2101,7 +2101,7 @@ test("create-pr skips the LOCAL-COMMENT-DISCIPLINE preflight (only) when --base 
 
 // --- tracker-backed PR-body spec contract at CREATE time ---
 
-// A non-conformant tracker-backed body warns at create; the ready flip is the fail-closed point (ADR 4128).
+// A non-conformant tracker-backed body warns at create; the ready flip is the fail-closed point (ADR 4129).
 // An issue body without an AC/DoD matrix renders no checklists, so the PR body also lacks them.
 const NO_MATRIX_ISSUE_BODY = "No matrix here.\n";
 const bodyWarningStub = (issueBody) => [{ stdout: issueViewPayload(issueBody) },{ stdout: graphqlNoLinkedPrPayload() }, { stdout: "https://github.com/owner/repo/pull/1\n" }];

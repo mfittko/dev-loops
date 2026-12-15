@@ -671,7 +671,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   // error, a malformed-ref rejection, or an evaluator bug propagates and
   // refuses PR creation, matching how the ready boundary lets it throw.
   let resolvedHead = "HEAD";
-  // Create-time findings the ready flip re-checks (or CI owns) report as warnings, not refusals (ADR 4128).
+  // Create-time findings the ready flip re-checks (or CI owns) report as warnings, not refusals (ADR 4129).
   const warnings = [];
   const skipNotices = [];
   const baseForDiff = hasBase ? sources.base : baseDefault;

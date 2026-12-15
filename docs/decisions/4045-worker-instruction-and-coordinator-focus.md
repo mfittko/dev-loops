@@ -6,7 +6,7 @@ Accepted — 2026-12-14 ([issue 4045](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0205](./0205-operator-focus-work-order-field.md): the operator focus now also reaches the coordinator order.
 
-Amended by [4128](./4128-create-time-checks-warn-the-ready-flip-refuses.md): decision item 3, the `LOCAL-COMMENT-DISCIPLINE` refusal of `pr create`. `pr create` now warns, and the ready flip refuses with the `--instruction-file` recovery.
+Amended by [4129](./4129-create-time-checks-warn-the-ready-flip-refuses.md): decision item 3, the `LOCAL-COMMENT-DISCIPLINE` refusal of `pr create`. `pr create` now warns, and the ready flip refuses with the `--instruction-file` recovery.
 
 ## Context
 

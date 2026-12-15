@@ -659,7 +659,7 @@ test("prBodySpec: a tracker-backed PR whose body fails the PR-description contra
   assert.equal(stderrParsed.recovery, PR_BODY_SPEC_RECOVERY);
 });
 
-test("comment discipline: a flagged comment blocks the raw gh pr ready path with a named recovery (ADR 4128)", async () => {
+test("comment discipline: a flagged comment blocks the raw gh pr ready path with a named recovery (ADR 4129)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-comment-discipline-block-"));
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
 
