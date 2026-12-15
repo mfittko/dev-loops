@@ -186,7 +186,8 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), sy
   // syncBoardStatus owns the fail-open contract: a not-configured board, an
   // item not on the board, or any gh/API failure resolves to a skipped/failure
   // result rather than throwing. We surface that result verbatim and exit 0.
-  return syncBoardStatus(repo, cwd, item, toColumn, env, { runChild: child });
+  // cwd lets the core move run the pickup-column checks (QUEUE-NEXT-UP-OWNERSHIP).
+  return syncBoardStatus(repo, cwd, item, toColumn, env, { runChild: child, cwd });
 }
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
