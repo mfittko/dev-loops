@@ -463,7 +463,7 @@ export const SUBCOMMAND_DESCRIPTIONS = {
     "audit-session": "Audit Pi or Claude Code session transcripts to measure token efficiency and context snowballing",
     "pre-pr-review": "Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only",
     "spec-lint": "Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions",
-    "hook-commit-proposal": "Print the read-only hook diff proposal and the exact ask question for a lane (HOOK-COMMIT-ASK-APPROVAL)",
+    "hook-commit-proposal": "Print the hook diff proposal and the exact ask question for a lane, read-only; --commit <digest> is the operator-only commit route (HOOK-COMMIT-ASK-APPROVAL)",
     "validation-record": "Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)",
   },
   pr: {

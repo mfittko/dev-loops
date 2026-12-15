@@ -14,7 +14,8 @@ Pass \`ask\` to AskUserQuestion unchanged. The PostToolUse hook commits the appr
 ref update, index sync) only when its digest equals <digest>, then prints { ok: true, sha, branch, paths }. Run it in a terminal after
 you review the --lane output. A digest mismatch commits nothing (stale_proposal).
 Exit 1 and { ok: false, code, message, recovery } for invalid_arguments, not_a_repository, lane_not_found, no_hook_changes (resume the lane),
-branch_refused, branch_unreadable, index_revert_staged, stale_proposal or proposal_failed (any other failure).
+control_characters, branch_refused, branch_unreadable, index_revert_staged, stale_proposal, scanner_missing, secret_scan_hit,
+secret_scan_error, invalid_branch, index_sync_failed or proposal_failed (an error that is not one of these refusals).
 ${SCRIPT_ROUTE}
 
 ${JQ_OUTPUT_USAGE}`;
