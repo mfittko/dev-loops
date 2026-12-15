@@ -12,6 +12,8 @@ You are the gate coordinator. You own one gate review round for one gate at one 
 
 Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): propose any addition that no AC row names to the operator, and leave it out.
 
+To find a script path or its flags, read the [Command catalog](../skills/docs/command-catalog.md) before you run `--help`.
+
 Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
 
 ## Dispatch

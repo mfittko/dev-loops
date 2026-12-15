@@ -17,11 +17,12 @@ in order, threading each result JSON into the next; there is no chaining helper.
 
 The two browser-driving stages (`ui-review-drive`, and the `visual-grill-capture`
 stage the loop-grill uses) launch headless WebKit through Playwright, an
-optional peer dependency. Install it once where a UI review runs:
-`npm install --save-dev @playwright/test`, then
+optional peer dependency. Both stages load `@playwright/test` from the reviewed
+worktree (`--repo-root`), never from the dev-loops install. Install it in that
+worktree: `npm install --save-dev @playwright/test`, then
 `npx playwright install webkit`. When the package or the browser binary is
 missing, both stages stop with those instructions as the stop reason and carry no
-failure entries. Thread `failures` onward, even on stopped results: runner-unavailable has none, while a missing recipe carries a `must-fix`. Diagnose never drops a failure; a setup gap must not become a PR defect.
+failure entries. Thread `failures` onward, even on stopped results: runner-unavailable has none, while a missing recipe carries a `must-fix`. Diagnose never drops a failure; a setup gap must not become a PR defect. A drive that ran 0 steps (a stop, or a recipe that selects no flow) is incomplete: diagnose emits `driveIncomplete` with `ok: false`, and the report writes `UI drive incomplete: <reason>` as the first summary line with verdict `COMMENT`, never a clean `APPROVE`.
 
 `@axe-core/playwright` is a separate opt-in
 (`npm install --save-dev @axe-core/playwright`) for the computed-a11y artifact.
@@ -138,6 +139,18 @@ auto-submits. A confirmed user-facing server error (a must-fix error-response /
 server-log-exception) maps to `REQUEST_CHANGES` only when submit is authorized;
 otherwise the review stays pending with the severity recorded. Submitting via the
 events endpoint is a separate authorized action outside this stage.
+
+`dev-loops-run cli/index.mjs loop ui-review-submit --pr <n> --head <sha> --review-id <id> --author <login> --summary-file <p> [--repo <slug>] [--confirmed-preview <sha256>] [--out <p>]`
+is the sanctioned path to submit the pending review as a Comment, with an adjudicated
+summary above the original report. The coordinator runs it without `--confirmed-preview`.
+That call writes nothing and prints `previewBody` and `previewSha256`. The coordinator
+hands back both and its own command line word for word. Only the main session asks the
+operator through the question tool. After the operator approves the Comment event, the
+main session reruns that command line with `--confirmed-preview <previewSha256>`
+appended (the hand-back split of ADR 3878). The command refuses a changed head, a review
+of another author, a review that is not pending and a body that carries an
+operator-owned line. It re-reads the review after the submit and exits 1 with
+`verification_failed` on a mismatch. It sends only the `COMMENT` event.
 
 The stage always produces a CSP-safe, fully inlined HTML artifact. The hosting path per harness and its fail-closed case are in [Artifact hosting (Stage 4)](../docs/ui-review-recipe-contract.md#artifact-hosting-stage-4). The review body links a hosted artifact when one exists and otherwise states the artifact is unhosted with the reason, so the review never blocks on hosting.
 

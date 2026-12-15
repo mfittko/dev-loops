@@ -48,7 +48,7 @@ Required:
 Optional:
   --repo <slug>         Repository slug (auto-detected from the git remote when omitted).
   --review-file <p>     Path to write the poster's review-file input (default: alongside --html-output).
-  --submit-authorized   Record the severity->event decision as authorized (never auto-submits).
+  --submit-authorized   Record the severity->event decision as authorized (never auto-submits; submit with loop ui-review-submit).
   --hosted-url <url>    A real hosted artifact URL to link in the review body (when known).
   --dry-run             Build + write the artifact and emit the directive, but do NOT post.
   --out <p>             Also write the result JSON to <p> (pass it to the next stage; no shell redirect).
@@ -270,6 +270,7 @@ export async function runCli(
     headSha: diagnosedHeadSha,
     hosting,
     hostedUrl,
+    driveIncomplete: diagnose.driveIncomplete ?? null,
   });
   const reviewFile = options.reviewFile
     ? path.resolve(options.reviewFile)

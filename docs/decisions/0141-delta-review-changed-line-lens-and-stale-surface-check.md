@@ -6,6 +6,8 @@ Accepted — 2026-10-12 ([issue 2740](https://github.com/mfittko/dev-loops/issue
 
 Amends: 0094 ([record](./0094-pre-push-reviewer-delta-mode.md)): the act angles as the surface hints, and the `locally_clear` condition. Extends: 0131 ([record](./0131-pre-push-delta-thread-route-and-decision-record.md)). Both records stay unedited.
 
+Amended by: 4077 ([record](./4077-pre-pr-stale-surface-hits-advisory.md)): the stale-surface check this record introduced no longer blocks any pre-PR record.
+
 Slice D5 of [issue 2937](https://github.com/mfittko/dev-loops/issues/2937) deleted the delta lens and the `locally_clear` condition. The stale-surface check lives on in `PRE-PR-STALE-SURFACE-SWEEP`.
 
 ## Context

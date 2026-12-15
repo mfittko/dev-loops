@@ -458,6 +458,41 @@ test("runCli: a 0-finding diagnose with two states writes two <img under Named s
   assert.equal((html.match(/<img /g) ?? []).length, 2);
 });
 
+test("buildReviewInput: an incomplete drive leads with the incomplete line and never approves", () => {
+  const input = buildReviewInput({ findings: [], headSha: HEAD_SHA, driveIncomplete: "the drive ran 0 steps" });
+  assert.equal(input.verdict, "COMMENT");
+  assert.equal(input.summaryFindings[0].message, "UI drive incomplete: the drive ran 0 steps. This review is not a clean result.");
+  const blocking = buildReviewInput({
+    findings: [{ severity: "must-fix", kind: "error-response", anchorable: false, anchor: null, message: "500" }],
+    headSha: HEAD_SHA,
+    driveIncomplete: "x",
+  });
+  assert.equal(blocking.verdict, "REQUEST_CHANGES");
+  assert.equal(buildReviewInput({ findings: [], headSha: HEAD_SHA }).verdict, "APPROVE");
+});
+
+test("runCli --dry-run: a driveIncomplete diagnose writes a COMMENT review input with the incomplete line first", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-runcli-incomplete-"));
+  const diagPath = path.join(dir, "diagnose.json");
+  writeFileSync(diagPath, JSON.stringify({
+    pr: { headSha: HEAD_SHA },
+    counts: { total: 0, anchorable: 0, nonAnchorable: 0 },
+    findings: [],
+    states: [],
+    driveIncomplete: "the drive ran 0 steps",
+  }));
+  const reviewFile = path.join(dir, "review.json");
+  const sink = { write: () => true };
+  await runCli(
+    ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", path.join(dir, "report.html"), "--review-file", reviewFile, "--dry-run"],
+    { stdout: sink, stderr: sink, env: {}, run: makeGhMock([{ stdout: "https://gist.github.com/o/abc123\n" }]).runChild, loadLiveHead: () => HEAD_SHA },
+  );
+  process.exitCode = 0;
+  const written = JSON.parse(readFileSync(reviewFile, "utf8"));
+  assert.equal(written.verdict, "COMMENT");
+  assert.match(written.summaryFindings[0].message, /^UI drive incomplete: the drive ran 0 steps/);
+});
+
 test("loadScreenshot: raw-file cap agrees with the data-URI budget (no read-then-drop)", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "ui-review-shot-"));
   const prefixLen = "data:image/png;base64,".length;

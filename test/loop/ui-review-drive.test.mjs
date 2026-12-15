@@ -565,7 +565,8 @@ test("runCli: an unavailable browser runner fails closed inside the documented e
   // Reject with the REAL exported constant, not a hand-written stand-in: the
   // documented promise is that a consumer sees the install commands in
   // stopReason, and a stubbed message would assert nothing about that.
-  const launchBrowser = () => Promise.reject(new Error(PLAYWRIGHT_MISSING_MESSAGE));
+  let launchOptions;
+  const launchBrowser = (opts) => { launchOptions = opts; return Promise.reject(new Error(PLAYWRIGHT_MISSING_MESSAGE)); };
 
   await runCli(
     ["--repo-root", dir, "--app-url", "http://127.0.0.1:4000", "--output-dir", path.join(dir, "out")],
@@ -574,6 +575,7 @@ test("runCli: an unavailable browser runner fails closed inside the documented e
   const exitCode = process.exitCode;
   process.exitCode = 0;
 
+  assert.deepEqual(launchOptions, { repoRoot: dir }, "the drive hands its --repo-root to the launcher");
   const r = JSON.parse(out);
   assert.equal(r.ok, false);
   assert.equal(r.stopped, true);
