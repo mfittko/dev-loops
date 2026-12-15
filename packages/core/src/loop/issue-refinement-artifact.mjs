@@ -594,7 +594,7 @@ export function detectAcDodMatrix(body = "") {
       let evidence = evidenceCol >= 0 ? cells[evidenceCol] ?? "" : "";
       if (table.typed) {
         // An AC row keeps its prose evidence, a DoD row is a completion item, any other type is dropped.
-        const type = (cells[table.typeCol] ?? "").trim().toLowerCase();
+        const type = (cells[table.typeCol] ?? "").replace(/[*_`]/gu, "").trim().toLowerCase();
         if (cellProseWordCount(criterion) < 1) continue;
         if (type === "ac") evidence = cellProseWordCount(evidence) >= 1 ? evidence : "";
         else if (type === "dod") [criterion, evidence] = ["", criterion];
