@@ -817,7 +817,6 @@ const RECORDER_SPELLINGS = [
   `cat $(node scripts/github/record-operator-decision.mjs --repo o/n)`,
   "cat `node scripts/github/record-operator-decision.mjs --repo o/n`",
   `diff <(node scripts/github/record-operator-decision.mjs --repo o/n) x`,
-  `git rebase -x 'node scripts/github/record-operator-decision.mjs --repo o/n' HEAD~1`,
   `git rebase --exec 'node scripts/github/record-operator-decision.mjs --repo o/n' HEAD~1`,
   `git bisect run node scripts/github/record-operator-decision.mjs --repo o/n`,
   `git -c alias.r='!node scripts/github/record-operator-decision.mjs --repo o/n' r`,
@@ -1256,17 +1255,47 @@ test("plain file commands that quote the recorder cli are not denied; runner, la
     "rg --pre 'dev-loops-run cli/index.mjs decision record' x .",
     "grep -n x f; node cli/index.mjs decision record --repo o/n",
     "git submodule foreach 'dev-loops-run --repo-root /x cli/index.mjs decision record --repo o/n'",
-    "git grep -O'node cli/index.mjs decision record' x",
     "git grep --open-files-in-pager='node cli/index.mjs decision record' x",
     "git filter-branch --tree-filter 'node cli/index.mjs decision record --repo o/n' HEAD",
     "git send-email --to-cmd='node cli/index.mjs decision record --repo o/n' x",
     "git ls-remote --upload-pack='node cli/index.mjs decision record --repo o/n' .",
     "git fetch --upload-pack='node cli/index.mjs decision record --repo o/n' .",
-    "git clone -u 'node cli/index.mjs decision record --repo o/n' . x",
     "git push --receive-pack='node cli/index.mjs decision record --repo o/n' .",
+    "rg --pre scripts/github/record-operator-decision.mjs x .",
+    "git rebase --exec 'node scripts/github/record-operator-decision.mjs' HEAD~1",
   ]) {
     for (const role of [null, "developer"]) assert.match(decideBashGateDeny({ ...BASE, role, command })?.reason ?? "", /^OPERATOR-DECISION-RECORDER/, command);
   }
+});
+
+// ADR 3355: read-only file commands that name or quote the recorder pass for every actor; the short exec flags are accepted residuals.
+test("read-only commands that name or quote the recorder are allowed for every actor (ADR 3355)", () => {
+  const R = "scripts/github/record-operator-decision.mjs";
+  for (const command of [
+    `grep -o foo ${R}`,
+    `rg -o foo ${R}`,
+    `rg -u foo ${R}`,
+    `grep -x foo ${R}`,
+    `rg -x foo ${R}`,
+    `grep -n "dev-loops decision record" docs/x.md | sort -u`,
+    `git log -u -- ${R}`,
+    `git log --diff-filter=A -- ${R}`,
+    `sed -n 1,20p ${R}`,
+    `find scripts -name record-operator-decision.mjs`,
+    `rg --pre-glob '*.md' foo ${R}`,
+    `git --exec-path ${R}`,
+    `f=scripts/loop/validate-coordinator-handback.mjs; node $f --help`,
+    `node --test --test-name-pattern="carries the unobservable-request record" test/loop/detect-pr-gate-coordination-state.test.mjs 2>&1 | tail -40`,
+    `git rebase -x 'node ${R}' HEAD~1`,
+    `git clone -u 'node cli/index.mjs decision record --repo o/n' . x`,
+    `git grep -O'node cli/index.mjs decision record' x`,
+  ]) {
+    for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${command} (role ${role})`);
+  }
+});
+
+test("the nested-run matcher is case-sensitive", () => {
+  assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command: "git log --EXEC scripts/github/record-operator-decision.mjs" }), null);
 });
 
 test("a read-only grep that quotes launcher words passes for every actor", () => {
