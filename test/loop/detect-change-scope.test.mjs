@@ -135,14 +135,13 @@ test("detectVersionOnlyManifests gives no exemption without a head or on a faile
 test("detectVersionOnlyManifests gives no exemption for a symlinked manifest", async () => {
   const dir = await makeRepo();
   try {
-    await writeFile(path.join(dir, "real-a.json"), manifestText("1.0.0"), "utf8");
-    await writeFile(path.join(dir, "real-b.json"), manifestText("1.1.0"), "utf8");
-    execFileSync("ln", ["-s", "real-a.json", "package.json"], { cwd: dir });
+    // A symlink blob holds its target text; JSON targets differing only in version make the mode check the sole rejecter.
+    execFileSync("ln", ["-s", '{"version":"1.0.0"}', "package.json"], { cwd: dir });
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", "base");
     const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
     await rm(path.join(dir, "package.json"));
-    execFileSync("ln", ["-s", "real-b.json", "package.json"], { cwd: dir });
+    execFileSync("ln", ["-s", '{"version":"1.1.0"}', "package.json"], { cwd: dir });
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", "head");
     assert.deepEqual(detectVersionOnlyManifests({ base, head: "HEAD", cwd: dir }), []);
