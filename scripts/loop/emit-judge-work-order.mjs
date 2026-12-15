@@ -108,12 +108,14 @@ function parseSource({ read, bytes }) {
 
 // The context renders only its own fields; the procedure lives in the role template (ADR 2482).
 export function renderWorkOrder(workOrder, executionIdentity) {
+  // The Cited rules table above holds the rule text; the JSON block prints only {id, doc} (plan.workOrder keeps the text).
+  const printed = workOrder.citedRules ? { ...workOrder, citedRules: workOrder.citedRules.map(({ id, doc }) => ({ id, doc })) } : workOrder;
   return `# Judge work order (ADR 0106)
 
 ${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}${renderOperatorFocusSection(workOrder.operatorFocus)}${renderCitedRules(workOrder.citedRules)}## Work order
 
 \`\`\`json
-${JSON.stringify(workOrder, null, 2)}
+${JSON.stringify(printed, null, 2)}
 \`\`\`
 `;
 }

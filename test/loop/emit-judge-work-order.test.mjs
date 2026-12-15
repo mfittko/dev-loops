@@ -158,7 +158,9 @@ test("cited rule IDs reach the judge with their text and owning doc (issue 3092)
     const row = text.split("\n").find((line) => line.startsWith("| `STYLE-SINGLE-OWNER`"));
     assert.equal(row.split(/(?<!\\)\|/).length - 2, 3);
     assert.doesNotMatch(row, /\\\|\s*\|$/);
-    const none = await emitJudgeWorkOrder(await seed(root));
+    const json = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(text)[1]);
+    assert.deepEqual(json.citedRules, plan.workOrder.citedRules.map(({ id, doc }) => ({ id, doc })));
+    const none =await emitJudgeWorkOrder(await seed(root));
     assert.deepEqual(none.workOrder.citedRules, []);
     assert.doesNotMatch(await readFile(none.promptPath, "utf8"), /## Cited rules/);
   });
@@ -496,8 +498,8 @@ test("the work order carries the round and the medium fix window as judge inputs
     assert.equal(plan.workOrder.round, 4);
     assert.equal(plan.workOrder.mediumFixWindow, 3);
     const text = await templateText(plan.workOrder);
-    assert.match(text, /Dispose each cluster once/);
-    assert.match(text, /No rule defers a finding from severity or round alone/);
+    assert.match(text, /You dispose each cluster once/);
+    assert.match(text, /No code path defers or rejects a finding from severity or round alone/);
     assert.match(text, /GATE-EXEC-LOW-ROUND-FLOOR/);
     assert.match(text, /a cluster that contains a `high`, and an all-`nit` cluster, is never deferred/);
     assert.match(text, /the question coercion \(ADR 0345: an `act` on an all-`question` cluster stands as `defer`/);
