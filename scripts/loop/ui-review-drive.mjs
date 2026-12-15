@@ -364,7 +364,7 @@ export async function runCli(argv = process.argv.slice(2), {
   stdout = process.stdout,
   stderr = process.stderr,
   importPlaywright,
-  launchBrowser = () => launchWebkit(importPlaywright ? { importPlaywright } : {}),
+  launchBrowser = (launchOptions) => launchWebkit({ ...launchOptions, ...(importPlaywright && { importPlaywright }) }),
 } = {}) {
   const options = parseUiReviewDriveCliArgs(argv);
   if (options.help) {
@@ -405,7 +405,7 @@ export async function runCli(argv = process.argv.slice(2), {
 
   let browser;
   try {
-    browser = await launchBrowser();
+    browser = await launchBrowser({ repoRoot: options.repoRoot });
   } catch (err) {
     // An unavailable runner (Playwright or the WebKit binary absent) is a gap in
     // THIS machine's setup, not a defect in the PR — so it stops the walk with a
