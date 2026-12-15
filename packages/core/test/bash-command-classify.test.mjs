@@ -2202,10 +2202,15 @@ test("a data heredoc body that names a polling loop does not trigger the wait ba
     "cat > f.md <<'EOF'\nit's: while ! gh pr view 5; do sleep 5; done\nEOF",
     "cat > f.md <<'EOF'\nwhile [ ! -f tmp/done ]; do sleep 2; done\nEOF",
     "cat > f.md <<'EOF'\nit's: while [ -f tmp/done ]; do sleep 2; done\nEOF",
+    "cat > notes.md <<'EOF'\nuntil grep -q x f; do sleep 3; done\nEOF\ngit add notes.md",
+    "cat > notes.md <<'EOF' && git add notes.md\nuntil grep -q x f; do sleep 3; done\nEOF",
+    "cat > notes.md <<'EOF'; echo ok\nwhile ! gh pr view 5; do sleep 5; done\nEOF",
   ]) assert.equal(commandContainsDetachedWaitTool(c), false, c);
   for (const c of [
     "bash <<'EOF'\nwhile ! gh pr view 5; do sleep 5; done\nEOF",
     "cat <<'EOF' | bash\nwhile ! gh pr view 5; do sleep 5; done\nEOF",
+    "cat <<'EOF' | bash\nuntil grep -q x f; do sleep 3; done\nEOF",
+    "cat > l.sh <<'EOF'\nuntil grep -q x f; do sleep 3; done\nEOF\nbash l.sh",
     'while [ "$(gh pr view 5)" != MERGED ]; do sleep 5; done',
   ]) assert.equal(commandContainsDetachedWaitTool(c), true, c);
 });

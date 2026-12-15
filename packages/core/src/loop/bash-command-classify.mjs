@@ -1833,7 +1833,12 @@ export function commandIsSleepLoop(command) {
   flat(segments, command);
   // An executed heredoc body (anything `dataHeredocs` does not find to be data: a grouped or piped `cat`, an unquoted `$(...)`, a written script) runs as shell text, so its loop counts. A bash 5.3 `${ cmd; }` funsub is read as `$(`: its `}` leaves the parse incomplete, which fails closed on raw text.
   const dataBodies = new Set(dataHeredocs(segments));
-  const executedBodies = (segs) => segs.flatMap((seg) => [...seg.heredocs.filter((h) => !dataBodies.has(h)).map((h) => h.body.replace(/\$\{[\s|]/g, "$( ")), ...seg.words.flatMap((w) => w.subs.flatMap((s) => executedBodies(s.segments)))]);
+  // In a multi-segment command `dataHeredocs` finds no data, so a closed cat/tee heredoc (not piped onward, no process-substitution word, quoted or substitution-free) is data on its own unless a segment heads a shell, `source`, `.` or `eval` that could run what it wrote.
+  const runnerHeads = heads.some((h) => SLEEP_LOOP_SHELLS.has(base(h ?? "")) || /^(?:source|\.|eval)$/.test(h ?? ""));
+  const segmentData = (seg, h) => !runnerHeads && !seg.pipedOut && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg)) && !seg.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw) || /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))
+    && h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
+  // Only top-level segments get the per-segment data rule: a `cat` heredoc inside a substitution may write a hook that runs later.
+  const executedBodies = (segs, top = true) => segs.flatMap((seg) => [...seg.heredocs.filter((h) => !dataBodies.has(h) && !(top && segmentData(seg, h))).map((h) => h.body.replace(/\$\{[\s|]/g, "$( ")), ...seg.words.flatMap((w) => w.subs.flatMap((s) => executedBodies(s.segments, false)))]);
   if (executedBodies(segments).some((body) => commandIsSleepLoop(body))) heads.push("while", "sleep");
   return heads.some((h) => LOOP.test(h ?? "")) && heads.includes("sleep");
 }
