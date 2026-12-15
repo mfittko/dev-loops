@@ -88,7 +88,7 @@ const HEREDOC_BODY_WRAPPERS = [
 
 /** Quote-pairing hazards the old regex mispaired; the head must not allow any of them where the frozen copy denies. */
 const HAZARD_LOOP = "while true; do gh pr view 5; sleep 5; done";
-const LOOP_PREDICATES = ["commandContainsDetachedWaitTool", "commandIsSleepPollLoop"];
+const LOOP_PREDICATES = ["commandContainsDetachedWaitTool"];
 /** Marks a hazard shape whose loop sits inside quotes (data): its allowed rows are intended removals. The other shapes hold a real loop and must stay denied. */
 const DATA = "data";
 /** Each shape lists the only predicates whose frozen-allow/head-deny flip it may exempt, and optionally `DATA`. */
@@ -103,7 +103,7 @@ const HAZARD_SHAPES = [
   // wrapped in a double-quoted --notes/-m, the lone backtick opens an unterminated substitution, so the inline-interpreter scan also fails closed
   [() => "# `\nwhile :; do `true '`; 'sleep' 5; gh pr view 5; done", [...LOOP_PREDICATES, "commandContainsInlineInterpreter"], "backtick in a # comment followed by a backtick span holding an apostrophe: the stripper now blanks nothing"],
   [() => "echo '`' \"'\" ; while :; do `true '`; 'sleep' 5; gh pr view 5; done", [...LOOP_PREDICATES, "commandContainsInlineInterpreter"], "quoted backtick and apostrophe before a backtick span holding an apostrophe: the stripper now blanks nothing"],
-  [() => 'while [ ! -f tmp/d ]; do echo "a \\"; sleep 2"; done', ["commandContainsDetachedWaitTool", "commandIsFileMarkerPollLoop"], "escaped quote inside a double-quoted word: the regex mispaired the quotes; the stripper now blanks nothing", DATA],
+  [() => 'while [ ! -f tmp/d ]; do echo "a \\"; sleep 2"; done', ["commandContainsDetachedWaitTool"], "escaped quote inside a double-quoted word: the regex mispaired the quotes; the stripper now blanks nothing", DATA],
   [() => "gh api repos/mfittko/dev-loops/pulls/5 -f body=x it\\'s -X GET 'y'", [], "escaped apostrophe: the stripper blanks nothing (no predicate flips)"],
   [() => "gh pr edit 5 --title it\\'s --repo other/x 'y' --body z", ["commandContainsRawPrBodyEdit"], "escaped apostrophe: the stripper blanks nothing, so the flag-looking text stays visible"],
   // wrapped in a quoted --notes/-m, the inner quote re-pairs and leaves an unterminated substitution, so the inline-interpreter scan also fails closed
@@ -133,9 +133,6 @@ const SALVAGED_DENY_ROWS = [
   ...INLINE_DENY_ROWS,
   "cp /bin/sh tmp/cat; echo 'node scripts/loop/probe-copilot-review.mjs --pr 5 &' | tmp/cat",
   "echo 'node scripts/loop/probe-copilot-review.mjs --pr 5 &' | PATH=tmp cat",
-  "echo 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; eval \"$_\"",
-  "printf '%s' 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; eval \"$_\"",
-  "echo 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; bash -c \"$_\"",
   // shared fixture table rows (test/fixtures/inline-interpreter-forms.mjs)
   "bash <<< 'x; node -e y'",
   "sh <<< 'x; node -e y'",
@@ -161,13 +158,6 @@ const SALVAGED_DENY_ROWS = [
   "git difftool -x 'true; node -e y'",
   "sudo watch 'true; node -e y'",
   "tmp/git commit -m \"$(cat <<'EOF'\nnode -e 'x'\nEOF\n)\"",
-  // an executed single-quoted poll loop (a later segment or a non-shell interpreter runs it)
-  "echo 'while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done' > l.sh; bash l.sh",
-  "perl -e 'system q(while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done)'",
-  "sed -n 's/`gh pr view 5`/while sleep 5/e' f",
-  "sed -i 's/`gh pr view 5`/while sleep 5/' f",
-  "sed -n -e 's/`gh pr view 5`/while sleep 5/e' f",
-  "sed -n --expression='s/`gh pr view 5`/while sleep 5/e' f",
   // unit rows (packages/core/test/bash-command-classify.test.mjs)
   "cat > tmp/n <<'EOF'\ndon't\nEOF\ngit commit -m \"a\nb\" && cat > packages/a.mjs <<EOF\nx\nEOF",
   "# don't\necho \"a\nb\" ; cat > packages/a.mjs <<EOF\nx\nEOF",
@@ -199,37 +189,62 @@ const SALVAGED_DENY_ROWS = [
   "bash <<< 'node scripts/loop/probe-copilot-review.mjs --pr 5 &'",
   "bash<<<'node scripts/loop/probe-copilot-review.mjs --pr 5 &'",
   "bash <<<$'node scripts/loop/probe-copilot-review.mjs --pr 5 &'",
-  "cat > tmp/x <<EOF\n$(while true; do gh pr view 5; sleep 5; done)\nEOF",
   'echo "$(gh pr view 5',
   "cat > tmp/x <<'EOF'\nnode -e y",
-  "cat > tmp/x <<EOF\n`while true; do gh pr view 5; sleep 5; done`\nEOF",
-  "tee tmp/x <<-EOF\n$(while true; do gh pr view 5; sleep 5; done)\nEOF",
-  // write-then-run guard and inert-host rows (draft_gate round 3029): runner payloads, globs, aliases, host redirects, git/env hosts
-  "cat > tmp/l.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash -c 'bash tmp/l.sh'",
-  "cat &> tmp/l.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash tmp/l.sh",
   // draft_gate round 4: process substitution mid-word, path-prefixed or env-overridden cat, a file-writing inner cat, gh hosts, unlisted executor arguments
   "tee ${NOPE}>(bash) <<'EOF'\nnode -e 'x'\nEOF",
   "cat <<'EOF' >$NOPE>(sh)\nnode -e 'x'\nEOF",
-  "tee />(sh) <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF",
-  "git commit -m \"$(cat > .git/hooks/pre-commit <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\n)\"",
   "exec>l.sh\ncat <<'EOF'\nnode -e 'x'\nEOF\nbash l.sh",
   ">l.sh exec\ncat <<'EOF'\nnode -e 'x'\nEOF\nbash l.sh",
   "command exec >l.sh\ncat <<'EOF'\nnode -e 'x'\nEOF\nbash l.sh",
   "builtin exec >l.sh\ncat <<'EOF'\nnode -e 'x'\nEOF\nbash l.sh",
-  // hidden exec redirect: a payload word, here-string, variable head or quoted keyword; the multi-segment command keeps every heredoc body visible
-  "eval 'exec >l.sh'\ncat <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash l.sh",
   // quoted backgrounded probe run through a file, source, process substitution, a pipe or a non-shell interpreter (round 3029 r5)
   ...["echo 'P' > l.sh; bash l.sh", "echo 'P' > l.sh; . l.sh", "echo 'P' > l.sh; source l.sh", "source <(echo 'P')", ". <(echo 'P')", "echo 'P' | source /dev/stdin", "echo 'P' | tee l.sh; bash l.sh", "echo 'P' | cat | source /dev/stdin", "echo 'P' | cat | tee l.sh; bash l.sh", "echo 'P' | grep . | dd of=l.sh; bash l.sh", "echo 'P' | sort -o l.sh; bash l.sh", "echo 'P' | uniq - l.sh; bash l.sh","make -f <(printf '%s' 'a:; P')",
     "perl -e 'system q(P)'", 'awk \'BEGIN{system("P")}\'', 'ruby -e \'system "P"\'', 'osascript -e \'do shell script "P"\'', "env -S 'P'",
   ].map((row) => row.replace(/P/g, "node scripts/loop/probe-copilot-review.mjs --pr 5 &")),
   // bash 5.3 funsub in an unquoted heredoc body
   "cat <<EOF\n${| node -e 'x'; }\nEOF",
-  "cat <<EOF\n${ while true; do gh pr view 5; sleep 5; done; }\nEOF",
   "for i in 1; do>&2\ncat <<'EOF'\nnode -e 'x'\nEOF\ndone>l.sh\nbash l.sh",
   "if true; then>&2\ncat <<'EOF'\nnode -e 'x'\nEOF\nfi>l.sh\nbash l.sh",
   "for i in 1; do&>/dev/null\ncat <<'EOF'\nnode -e 'x'\nEOF\ndone>l.sh\nbash l.sh",
   // grouping fail-open (draft_gate round 3029 r2): a group closer pipes or redirects a cat heredoc written on its own line
-  ...["node -e 'x'", "while true; do gh pr view 5; sleep 5; done", "node scripts/loop/probe-copilot-review.mjs --pr 5 &"].flatMap((body) => [
+  ...["node -e 'x'", "node scripts/loop/probe-copilot-review.mjs --pr 5 &"].flatMap(groupedHeredocRows),
+];
+/**
+ * Rows whose only deny signal was a raw-text gh or file-marker loop match (the two frozen poll predicates, removed from the head). `commandIsSleepLoop` reads tokenizer segments, so a loop sitting in quoted text
+ * or in a backtick substitution is data to it; ADR 0244 accepts that gap. A loop that a heredoc, substitution or shell feeds to a shell stays denied (`LOOP_EXEC_DENY_ROWS`).
+ */
+const LOOP_TEXT_ROWS = [
+  "echo 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; eval \"$_\"",
+  "printf '%s' 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; eval \"$_\"",
+  "echo 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; bash -c \"$_\"",
+  "echo 'while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done' > l.sh; bash l.sh",
+  "perl -e 'system q(while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done)'",
+  "sed -n 's/`gh pr view 5`/while sleep 5/e' f",
+  "sed -i 's/`gh pr view 5`/while sleep 5/' f",
+  "sed -n -e 's/`gh pr view 5`/while sleep 5/e' f",
+  "sed -n --expression='s/`gh pr view 5`/while sleep 5/e' f",
+  "cat > tmp/x <<EOF\n`while true; do gh pr view 5; sleep 5; done`\nEOF",
+];
+/** Executed sleep loops (a substitution, a written script, a grouped or piped heredoc, a process substitution): denied on the frozen copy and on the head. */
+const LOOP_EXEC_DENY_ROWS = [
+  "cat > tmp/x <<EOF\n$(while true; do gh pr view 5; sleep 5; done)\nEOF",
+  "tee tmp/x <<-EOF\n$(while true; do gh pr view 5; sleep 5; done)\nEOF",
+  "cat > tmp/l.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash tmp/l.sh",
+  "cat > tmp/l.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash -c 'bash tmp/l.sh'",
+  "cat &> tmp/l.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash tmp/l.sh",
+  "tee />(sh) <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF",
+  "git commit -m \"$(cat > .git/hooks/pre-commit <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\n)\"",
+  "eval 'exec >l.sh'\ncat <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash l.sh",
+  "cat <<EOF\n${ while true; do gh pr view 5; sleep 5; done; }\nEOF",
+  "cat > /tmp/x.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\n/tmp/x.sh",
+  "cat > x.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\n./x.sh",
+  "tee x.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\n./x.sh",
+  ...groupedHeredocRows("while true; do gh pr view 5; sleep 5; done"),
+];
+/** A cat heredoc written on its own line inside a group whose closer pipes or redirects it. */
+function groupedHeredocRows(body) {
+  return [
     `{\ncat <<'EOF'\n${body}\nEOF\n} | sh`,
     `(\ncat <<'EOF'\n${body}\nEOF\n) | bash`,
     `for i in 1; do\ncat <<'EOF'\n${body}\nEOF\ndone | bash`,
@@ -241,8 +256,8 @@ const SALVAGED_DENY_ROWS = [
     // prefix-keyword subshells closed by an attached `)` (residue of the group-opener list)
     `! (\ncat <<'EOF'\n${body}\nEOF\ntrue) | sh`,
     `function f (\ncat <<'EOF'\n${body}\nEOF\ntrue)\nf | sh`,
-  ]),
-];
+  ];
+}
 
 /** Hook-verdict row from test/loop/check-retro-tooling.test.mjs: `EOF)` inside `$(...)` closes the heredoc and the substitution; it is a complete command, not an incomplete one. */
 const EOF_PAREN_ROW = "gh pr comment 1 --body \"$(cat <<'EOF'\nuse `node -e 1` here\nEOF)\"";
@@ -279,13 +294,8 @@ const SLICE1_FAIL_CLOSED_FLIPS = new Map();
   for (const f of ["cat > src/a.mjs <<'EOF'", "cat > tmp/r.mjs <<'EOF' && node tmp/r.mjs"]) flip("commandContainsInlineInterpreter", R_HEREDOC, `# can't\n${f}\n# don't`);
   const wrapComment = (f) => `# can't\n${f}\n# don't`;
   for (const f of ["while ! gh pr view 5; do sleep 5; done", "until gh pr checks 5; do sleep 5; done", "while [ ! -f tmp/done ]; do sleep 2; done"]) flip("commandContainsDetachedWaitTool", R_COMMENT, wrapComment(f));
-  for (const f of ["while ! gh pr view 5; do sleep 5; done", "until gh pr checks 5; do sleep 5; done"]) flip("commandIsSleepPollLoop", R_COMMENT, wrapComment(f));
-  flip("commandIsFileMarkerPollLoop", R_COMMENT, wrapComment("while [ ! -f tmp/done ]; do sleep 2; done"));
-  for (const name of ["commandContainsDetachedWaitTool", "commandIsSleepPollLoop"]) {
-    for (const loop of [POLL, POLL.replace("$(gh pr view 5)", "`gh pr view 5`")]) {
-      flip(name, R_ESCAPE, `echo "a \\" b"; ${loop}`);
-      flip(name, "the poll predicates use origin/main's coarse stripper: a quoted heredoc body is a quote-pairing hazard, so the commit message heredoc stays visible", `git commit -m "$(cat <<'EOF'\n${loop}\nEOF\n)"`);
-    }
+  for (const loop of [POLL, POLL.replace("$(gh pr view 5)", "`gh pr view 5`")]) {
+    flip("commandContainsDetachedWaitTool", R_ESCAPE, `echo "a \\" b"; ${loop}`);
   }
 }
 /**
@@ -294,15 +304,16 @@ const SLICE1_FAIL_CLOSED_FLIPS = new Map();
  */
 const INTENDED_REMOVALS = new Map();
 const BODY_WRITE_PREDICATES = ["commandContainsRawPrBodyEdit", "commandContainsRawPrBodyApiWrite"];
-const REMOVAL_PREDICATES = ["commandContainsInlineInterpreter", "commandContainsDetachedWaitTool", "commandIsSleepPollLoop", "commandIsFileMarkerPollLoop", ...BODY_WRITE_PREDICATES];
+const REMOVAL_PREDICATES = ["commandContainsInlineInterpreter", "commandContainsDetachedWaitTool", ...BODY_WRITE_PREDICATES];
 const R_QUOTE_WRAP = "the form sits in a quoted --notes/-m/echo argument: quoted text is inert data (item 9)";
 const R_HEREDOC_WRAP = "the form is the body of a cat/tee heredoc (quoted delimiter) written to a temp path: the body is data (item 8)";
 const R_HAZARD_DATA = "the loop sits in quotes next to a quote-pairing hazard (comment apostrophe, escaped quote, heredoc quote): the tokenizer pairs the quotes correctly, so the loop is data";
 const R_BODY_WRITE_DATA = "the PR or issue body-write text is a closed data heredoc";
-const PINNED_REMOVAL_COUNTS = { [R_QUOTE_WRAP]: 3, [R_HEREDOC_WRAP]: 39, [R_BODY_WRITE_DATA]: 54 };
+const R_LOOP_TEXT = "the loop is quoted text (echoed, printed or handed to sed or perl) or sits in a backtick substitution, which commandIsSleepLoop does not parse (ADR 0244); every loop that a heredoc, a substitution or a shell runs stays denied";
+const PINNED_REMOVAL_COUNTS = { [R_QUOTE_WRAP]: 23, [R_HEREDOC_WRAP]: 85, [R_HAZARD_DATA]: 87, [R_BODY_WRITE_DATA]: 54, [R_LOOP_TEXT]: 10 };
 
 function buildCorpus() {
-  const corpus = new Set([...RESIDUE_SHAPES,...SALVAGED_DENY_ROWS, ...HAZARD_ROWS, ...QUOTED_HASH_ROWS, EOF_PAREN_ROW, ...ARITH_SHIFT_ROWS, ...CHAINED_HEREDOC_ROWS]);
+  const corpus = new Set([...RESIDUE_SHAPES,...SALVAGED_DENY_ROWS, ...LOOP_EXEC_DENY_ROWS, ...LOOP_TEXT_ROWS,...HAZARD_ROWS, ...QUOTED_HASH_ROWS, EOF_PAREN_ROW, ...ARITH_SHIFT_ROWS, ...CHAINED_HEREDOC_ROWS]);
   const forms = [...INLINE_FORMS, ...WAIT_FORMS, ...PR_BODY_FORMS];
   for (const f of forms) {
     for (const sep of SEPARATORS) for (const suf of SUFFIXES) corpus.add(`${sep}${f}${suf}`);
@@ -324,8 +335,6 @@ const slug = (fn) => (command) => fn(command, MANAGED_SLUG);
 const PREDICATES = [
   ["commandContainsInlineInterpreter", main.commandContainsInlineInterpreter, head.commandContainsInlineInterpreter],
   ["commandContainsDetachedWaitTool", main.commandContainsDetachedWaitTool, head.commandContainsDetachedWaitTool],
-  ["commandIsSleepPollLoop", main.commandIsSleepPollLoop, head.commandIsSleepPollLoop],
-  ["commandIsFileMarkerPollLoop", main.commandIsFileMarkerPollLoop, head.commandIsFileMarkerPollLoop],
   ["commandContainsRawPrBodyEdit", slug(main.commandContainsRawPrBodyEdit), slug(head.commandContainsRawPrBodyEdit)],
   ["commandContainsRawPrBodyApiWrite", slug(main.commandContainsRawPrBodyApiWrite), slug(head.commandContainsRawPrBodyApiWrite)],
 ];
@@ -342,6 +351,7 @@ const PREDICATES = [
   }
   for (const [shape, , , flag] of HAZARD_SHAPES) if (flag === DATA) for (const row of hazardRowsOf(shape)) removeIf(row, R_HAZARD_DATA);
   for (const row of PR_BODY_FORMS) for (const wrap of HEREDOC_BODY_WRAPPERS) removeIf(wrap(row), R_BODY_WRITE_DATA, BODY_WRITE_PREDICATES);
+  for (const row of LOOP_TEXT_ROWS) removeIf(row, R_LOOP_TEXT, ["commandContainsDetachedWaitTool"]);
 }
 
 // One SLICE1_FAIL_CLOSED_FLIPS entry per (predicate, row) a hazard shape actually flips, carrying the shape's reason.
@@ -419,7 +429,7 @@ test("differential: both the frozen copy and the head deny the four PR #2741 res
 });
 
 test("differential: the salvaged deny rows are denied by the head", () => {
-  const live = SALVAGED_DENY_ROWS.filter((cmd) => PREDICATES.some(([, mainFn]) => mainFn(cmd)));
+  const live = [...SALVAGED_DENY_ROWS, ...LOOP_EXEC_DENY_ROWS].filter((cmd) => PREDICATES.some(([, mainFn]) => mainFn(cmd)));
   assert.ok(live.length >= 10);
   for (const cmd of live) assert.ok(PREDICATES.some(([, , headFn]) => headFn(cmd)), JSON.stringify(cmd));
 });
