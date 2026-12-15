@@ -1833,8 +1833,15 @@ export function commandIsSleepLoop(command) {
   flat(segments, command);
   // An executed heredoc body (anything `dataHeredocs` does not find to be data: a grouped or piped `cat`, an unquoted `$(...)`, a written script) runs as shell text, so its loop counts. A bash 5.3 `${ cmd; }` funsub is read as `$(`: its `}` leaves the parse incomplete, which fails closed on raw text.
   const dataBodies = new Set(dataHeredocs(segments));
-  // In a multi-segment command `dataHeredocs` finds no data, so a closed cat/tee heredoc (not piped onward, no process-substitution word, quoted or substitution-free) is data on its own unless a segment heads a shell, `source`, `.` or `eval` that could run what it wrote.
-  const runnerHeads = heads.some((h) => SLEEP_LOOP_SHELLS.has(base(h ?? "")) || /^(?:source|\.|eval)$/.test(h ?? ""));
+  // In a multi-segment command `dataHeredocs` finds no data, so a closed cat/tee heredoc (not piped onward, no process-substitution word, quoted or substitution-free) is data on its own unless a segment heads a shell, `source`, `.` or `eval` that could run what it wrote, or heads the very path a cat/tee heredoc segment wrote (run by path).
+  // A segment head that names the file a cat/tee heredoc segment writes (`/tmp/x.sh`, `./x.sh`) runs that script too.
+  const unDot = (p) => p.replace(/^.*\//, ""); // heads lose their path prefix, so compare basenames (shortcut: two scripts of one name in different dirs)
+  const writtenFiles = segments.filter((seg) => seg.heredocs.length && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg))).flatMap((seg) => {
+    const ws = seg.words.map((w) => w.value);
+    const redirected = ws.flatMap((w, i) => { const m = /^(?:\d*|&)>>?(.*)$/.exec(w); return m ? [m[1] || ws[i + 1]] : []; });
+    return [...redirected, ...(/tee$/.test(ws[0]) ? ws.slice(1).filter((w) => !/^-|<</.test(w)) : [])].filter(Boolean).map(unDot);
+  });
+  const runnerHeads = heads.some((h) => SLEEP_LOOP_SHELLS.has(base(h ?? "")) || /^(?:source|\.|eval)$/.test(h ?? "") || writtenFiles.includes(unDot(h ?? "")));
   const segmentData = (seg, h) => !runnerHeads && !seg.pipedOut && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg)) && !seg.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw) || /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))
     && h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
   // Only top-level segments get the per-segment data rule: a `cat` heredoc inside a substitution may write a hook that runs later.

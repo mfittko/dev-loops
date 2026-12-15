@@ -237,6 +237,9 @@ const LOOP_EXEC_DENY_ROWS = [
   "git commit -m \"$(cat > .git/hooks/pre-commit <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\n)\"",
   "eval 'exec >l.sh'\ncat <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash l.sh",
   "cat <<EOF\n${ while true; do gh pr view 5; sleep 5; done; }\nEOF",
+  "cat > /tmp/x.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\n/tmp/x.sh",
+  "cat > x.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\n./x.sh",
+  "tee x.sh <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\n./x.sh",
   ...groupedHeredocRows("while true; do gh pr view 5; sleep 5; done"),
 ];
 /** A cat heredoc written on its own line inside a group whose closer pipes or redirects it. */
