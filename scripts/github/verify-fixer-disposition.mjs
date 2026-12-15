@@ -37,6 +37,7 @@ import { authenticateOriginalPlan } from "./_fixer-emission-evidence.mjs";
 import { repoSlugFor } from "./_gate-artifact-paths.mjs";
 import { operatorFocusDigestEntry } from "../loop/_operator-focus.mjs";
 import { scriptCommand } from "../lib/timeout-flag.mjs";
+import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { observeHeadCiSignals } from "./observe-head-ci.mjs";
 import { normalizeHeadScopedCiContract } from "@dev-loops/core/loop/copilot-ci-status";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -413,7 +414,9 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     const coverage = [...(handoff.siteCoverage ?? []), ...dispositionCoverage];
     // A PR-body item is not an act item here (ADR 0271), so its coverage is not required either; the next gate round verifies the body.
     const gaps = siteCoverageGaps(actList.map((item, i) => ({ ...item, ref: item.ref ?? `act-${i + 1}` })).filter((_, i) => !isDeltaBodyItem(actList[i])), coverage);
-    if (gaps.length > 0) throw new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}`);
+    // The fix commit stands and this act-list check is advisory (ADR 0155); the next gate round judges the stated surfaces.
+    const recovery = `; recovery: the pushed fix commit stands and this act-list check is advisory (ADR 0155); do not re-dispatch this fixer order, run ${renderCliText(`node <dev-loops-package-root>/cli/index.mjs loop gate-coordination --repo ${options.repo} --pr ${options.pr}`)} to route the next ${order.gate ?? "gate"} round at the pushed head`;
+    if (gaps.length > 0) throw new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}${recovery}`);
   }
   return {
     handoff,
