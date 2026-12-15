@@ -964,6 +964,10 @@
       "enforcement": "runtime"
     },
     {
+      "id": "QUEUE-NEXT-UP-PRIORITY-ORDER",
+      "enforcement": "runtime"
+    },
+    {
       "id": "QUEUE-NEXTUP-EMPTY-FAIL-CLOSED"
     },
     {

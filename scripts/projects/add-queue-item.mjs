@@ -9,6 +9,7 @@ import { runPickupRefinementGate } from "@dev-loops/core/loop/issue-refinement-a
 import { ghGraphql } from "@dev-loops/core/github/gh";
 import { assertIssuePromotable, editIssue } from "@dev-loops/core/github/issue-ops";
 import { OWNERSHIP_STATE } from "@dev-loops/core/github/ownership-helpers";
+import { placeInNextUp, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
 import {
   validateProjectsRepo,
   extractStatus,
@@ -56,6 +57,10 @@ Output (stdout):
   no-op (use "queue move" to relocate), but signals the ignored column request.
   A present card with no Status gets the requested Status and reports
   alreadyPresent: true; a present card with a Status is never moved.
+  placement (present only when the Status was written into the pickup column):
+    { ok: true, afterId } once placed by priority label (prio:0 first, then prio:1 to prio:3,
+    then none; arrival order inside a priority), or { ok: false, reason } when the board read
+    or position write failed. The Status write stands on failure; run "queue reorder".
   refinement (present only when the pickup-column gate ran): either
     { refined: true } or, on a headless --auto divert,
     { refined: false, diverted: true, requestedColumn, parkedColumn, reason, missing }.
@@ -163,8 +168,8 @@ const RESOLVE_CONTENT_NODE_ID = [
   "query($owner:String!, $repo:String!, $number:Int!) {",
   "  repository(owner:$owner, name:$repo) {",
   "    issueOrPullRequest(number:$number) {",
-  "      ... on Issue { id __typename }",
-  "      ... on PullRequest { id __typename }",
+  "      ... on Issue { id __typename labels(first:20) { nodes { name } } }",
+  "      ... on PullRequest { id __typename labels(first:20) { nodes { name } } }",
   "    }",
   "  }",
   "}"
@@ -304,6 +309,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
     );
   }
 
+  const labels = contentLabelNames({ content: fullResult });
   let contentId = fullResult.id;
   let issueNumber = fullResult.__typename === "Issue" ? itemNumber : null;
   let prNumber = fullResult.__typename === "PullRequest" ? itemNumber : null;
@@ -381,6 +387,11 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
     throw Object.assign(new Error("Failed to set initial Status on new item"), { code: "MUTATION_FAILED" });
   }
 
+  // QUEUE-NEXT-UP-PRIORITY-ORDER: place the card by priority. The Status write stands on failure.
+  const placement = effectiveTargetStatus === nextUpColumn
+    ? await placeInNextUp({ projectId: project.id, itemId: newItem.id, repo, nextUpColumn, labels, env, runChild: child })
+    : null;
+
   return {
     ok: true,
     item: {
@@ -391,6 +402,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
       alreadyPresent: Boolean(existing),
     },
     ...(refinement ? { refinement } : {}),
+    ...(placement ? { placement } : {}),
   };
 }
 

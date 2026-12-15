@@ -259,8 +259,8 @@ const ITEM_FIELDS = [
   "id isArchived project { id }",
   'fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }',
   "content {",
-  "  ... on Issue { __typename number repository { nameWithOwner } }",
-  "  ... on PullRequest { __typename number repository { nameWithOwner } }",
+  "  ... on Issue { __typename number repository { nameWithOwner } labels(first:20) { nodes { name } } }",
+  "  ... on PullRequest { __typename number repository { nameWithOwner } labels(first:20) { nodes { name } } }",
   "}",
 ].join("\n");
 

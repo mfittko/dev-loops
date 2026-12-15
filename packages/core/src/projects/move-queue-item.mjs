@@ -5,6 +5,7 @@ import { resolveProjectSelector, parseItemRef } from "./resolve-project.mjs";
 import { ghGraphql } from "../github/gh.mjs";
 import { assertIssuePromotable, editIssue } from "../github/issue-ops.mjs";
 import { OWNERSHIP_STATE } from "../github/ownership-helpers.mjs";
+import { placeInNextUp, contentLabelNames } from "./next-up-placement.mjs";
 import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn } from "./projects-access.mjs";
 
 // ── GraphQL fragments ────────────────────────────────────────────────────
@@ -76,10 +77,11 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   // column. The column name is only derivable when cwd/config is supplied;
   // a caller that omits cwd never derives the column and skips the gate.
   let refinement = null;
-  if (issueNumber !== null && typeof cwd === "string" && cwd.length > 0) {
+  let pickupColumn = null;
+  if (typeof cwd === "string" && cwd.length > 0) {
     const { columnNames, error: columnError } = loadStateColumnMap(cwd);
-    const pickupColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
-    if (pickupColumn && toColumn === pickupColumn) {
+    pickupColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
+    if (issueNumber !== null && pickupColumn && toColumn === pickupColumn) {
       // Mirror queue add's fail-closed posture on a malformed `.devloops` when the
       // interactive path supplied cwd AND the target is actually the pickup
       // column: a config parse failure must never silently bypass the just-moved
@@ -116,6 +118,11 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
     throw Object.assign(new Error("Failed to update item field value"), { code: "MUTATION_FAILED" });
   }
 
+  // QUEUE-NEXT-UP-PRIORITY-ORDER: place the card by priority. The Status write stands on failure.
+  const placement = pickupColumn && toColumn === pickupColumn
+    ? await placeInNextUp({ projectId: project.id, itemId, repo, nextUpColumn: toColumn, labels: contentLabelNames(match), env, runChild: child })
+    : null;
+
   return {
     ok: true,
     item: {
@@ -127,6 +134,7 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
       unchanged: false,
     },
     ...(refinement ? { refinement } : {}),
+    ...(placement ? { placement } : {}),
   };
 }
 

@@ -14,6 +14,7 @@ import {
   fieldsResponse as getFieldsResponse,
   issueSideItemsResponse,
   itemNodeResponse,
+  itemsByContentResponse,
 } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -1290,6 +1291,99 @@ describe("move-queue-item", () => {
         const result = await main({ ...ARGS, toColumn: "In Progress" }, { env: {}, cwd, runChild: mockRunChild(responses({ pickup: false }), { assignees: [{ login: "alice" }], calls }) });
         assert.equal(result.item.newColumn, "In Progress");
         assert.equal(calls.some((a) => a[0] === "issue" && a[1] === "view"), false);
+      });
+    });
+  });
+
+  describe("QUEUE-NEXT-UP-PRIORITY-ORDER (pickup-column move)", () => {
+    const REFINED_BODY = "## AC / DoD matrix\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n- none";
+    const ARGS = { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" };
+    const isPosition = (a) => a.some((x) => typeof x === "string" && x.includes("updateProjectV2ItemPosition"));
+    const withLabels = (content, ...names) => ({ ...content, labels: { nodes: names.map((name) => ({ name })) } });
+    const listed = (id, number, status, ...names) => makeItemNode(id, withLabels(makeContent("Issue", number), ...names), status);
+    const positionResponse = { payload: { data: { updateProjectV2ItemPosition: { clientMutationId: null } } } };
+
+    // Resolution of issue #10 (status `from`, labels `names`), the gate read, the Status write, then `tail`.
+    function responses({ from = "Backlog", to = "Next Up", names = [], pickup = true, tail = [] } = {}) {
+      return [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([STATUS_FIELD]) },
+        { payload: issueSideItemsResponse([makeItemNode("PVTI_1", withLabels(makeContent("Issue", 10), ...names), from)]) },
+        ...(pickup && from !== "Next Up" ? [{ payload: { body: REFINED_BODY } }] : []),
+        ...(from !== to ? [{ payload: updateItemFieldResponse() }] : []),
+        ...tail,
+      ];
+    }
+
+    async function withCwd(fn) {
+      const dir = mkdtempSync(nodePath.join(tmpdir(), "move-queue-placement-"));
+      try {
+        return await fn(dir);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    it("places a prio:1 card after the last prio:1 card with one position call", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const board = itemsByContentResponse([
+          listed("PVTI_a", 1, "Next Up", "prio:0"),
+          listed("PVTI_b", 2, "Next Up", "prio:1"),
+          listed("PVTI_c", 3, "Backlog", "prio:1"),
+          listed("PVTI_d", 4, "Next Up", "prio:2"),
+        ]);
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ names: ["prio:1"], tail: [{ payload: board }, positionResponse] }), { calls }) });
+        assert.equal(result.item.newColumn, "Next Up");
+        assert.deepEqual(result.placement, { ok: true, afterId: "PVTI_b" });
+        const positions = calls.filter(isPosition);
+        assert.equal(positions.length, 1);
+        assert.ok(positions[0].includes("itemId=PVTI_1") && positions[0].includes("afterId=PVTI_b"));
+      });
+    });
+
+    it("moves a card into an empty Next Up to the top", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ tail: [{ payload: itemsByContentResponse([]) }, positionResponse] }), { calls }) });
+        assert.deepEqual(result.placement, { ok: true, afterId: null });
+        assert.equal(calls.filter(isPosition)[0].some((x) => x.startsWith("afterId=")), false);
+      });
+    });
+
+    for (const [name, tail] of [
+      ["board read", [{ error: "gh: simulated read failure" }]],
+      ["position mutation", [{ payload: itemsByContentResponse([]) }, { error: "gh: simulated mutation failure" }]],
+    ]) {
+      it(`keeps the Status write and reports placement ok:false when the ${name} fails`, async () => {
+        await withCwd(async (cwd) => {
+          const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ tail })) });
+          assert.equal(result.item.newColumn, "Next Up");
+          assert.equal(result.placement.ok, false);
+          assert.match(result.placement.reason, /simulated (read|mutation) failure/u);
+          assert.match(result.placement.reason, /queue reorder/u);
+        });
+      });
+    }
+
+    it("makes no position call for a move that leaves the Status unchanged", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ from: "Next Up" }), { calls }) });
+        assert.equal(result.item.unchanged, true);
+        assert.equal(result.placement, undefined);
+        assert.equal(calls.some(isPosition), false);
+      });
+    });
+
+    it.each(["Backlog", "In Progress", "Done"])("makes no position call for a move into %s", async (column) => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main({ ...ARGS, toColumn: column }, { env: {}, cwd, runChild: mockRunChild(responses({ from: column === "Backlog" ? "In Progress" : "Next Up", to: column, pickup: false }), { calls }) });
+        assert.equal(result.item.newColumn, column);
+        assert.equal(result.placement, undefined);
+        assert.equal(calls.some(isPosition), false);
       });
     });
   });
