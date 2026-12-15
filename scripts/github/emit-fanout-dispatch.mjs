@@ -62,8 +62,9 @@ membership so the guard honors the dispatched reviewer allocation.
 
 Each emitted prompt is a bounded reviewer work order (reference seeding): the
 invariant prefix with its \`## Required reads\` manifest, the volatile tail, and
-a per-unit angle-suffix that carries each angle's persona and prompt, resolved
-here via resolveReviewerRole against the merged .devloops and shipped defaults.
+a per-unit angle-naming suffix that names each angle; each angle's persona and
+prompt is its keyed \`angle:<name>\` section of the pinned review template,
+resolved via resolveReviewerRole against the merged .devloops and shipped defaults.
 Bulk evidence (linked-issue bodies, diff, validation) stays in the referenced files, and the PR body is a separate pr-body read;
 the reviewer reads them in full itself.
 
