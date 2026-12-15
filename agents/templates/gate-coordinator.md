@@ -20,6 +20,7 @@ SLUG="$(echo "$R" | tr / -)"; G="$W/tmp/gate-context/$SLUG/pr-$N"; F="$W/tmp/gat
 A="$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-$H"
 FOCUS=<path of the pinned required read of kind operator-focus, else unset>
 REASON=<resolver reason>
+T=<main worktree root>/tmp
 ```
 
 Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3: not `review`.
@@ -29,7 +30,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 0. Recheck tools after preflight: `Agent` (Claude), `subagent` (Pi), `collaboration.spawn_agent` (Codex). Absent: return `FANOUT_UNAVAILABLE_MESSAGE` (`FANOUT_UNAVAILABLE`) naming the tool; stop. Head or route may have changed.
 1. Head check. `git -C "$W" rev-parse HEAD` must equal $H. Else stop with `head_changed`. Then:
    `mkdir -p "$F" "$A"`
-2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An `incomplete` status is valid evidence; continue. A `not_configured` status (validation not performed) is valid, nonblocking evidence; continue. Derive nothing: `--profile auto` selects the profile and suites from the changed paths and takes no `--suite`. A same-head rerun keeps an unchanged non-incomplete validation file byte-identical.
+2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An `incomplete` status is valid evidence; continue. A `not_configured` status is valid, nonblocking evidence; continue. Derive nothing: `--profile auto` selects the profile and suites from the changed paths and takes no `--suite`. A same-head rerun keeps an unchanged non-incomplete validation file byte-identical.
    `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"`
 2b. Dispatch mode (GATE-EXEC-PROPORTIONALITY, GATE-EXEC-LIGHT-ESCALATION). Skip on `review`. The gate token is `draft` for `draft_gate` and `preApproval` for `pre_approval_gate`.
    `dev-loops-run --repo-root "$W" scripts/loop/resolve-gate-dispatch.mjs --gate <draft|preApproval> --base "origin/$BASE" --head "$H" --repo "$R" --pr "$N" > "$F/dispatch.json"`
@@ -48,10 +49,10 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    Keep `PLAN` = `jq -r .carryForwardPlanPath "$F/carry.json"` and `CARRIED` = `jq -c '[.carried[].angle]' "$F/carry.json"`. After each resolver run, rerun step 3 (add `--carried-angles "$CARRIED"` if `CARRIED` is not empty). On a non-zero exit run `jq -e --arg p "$PREV" '.fallback == true and .prevHead == $p' "$G/$GATE-$H.carry-forward-plan.json"`: when the plan of this head records `fallback` is true, carry nothing and continue with the full dispatch. On any other non-zero exit stop and hand back the refusal.
 6. CI check. Skip on `review`. Step 7 refuses a non-green head with `ci_not_green` unless the gate's `requireCi` is false (`gates.draft` or `gates.preApproval`): stop on that refusal, and continue when `requireCi` is false.
    `dev-loops-run --repo-root "$W" scripts/github/wait-pr-checks.mjs --repo "$R" --pr "$N" --timeout 0 > "$F/ci.json"`
-7. Emit. Round 1: no `--pending`. After a carry-forward with `CARRIED`, or on resume with a reviewer unit still unfinished, add `--pending` (`--retry-crashed <unit>` for a crashed unit: its stdout `name`; `--carry-forward-plan-file "$PLAN"` with carried angles). With every angle completed and no `.rejudge`, emit without `--pending` (the full emission retires the round). Pass `--ci-file` on `draft_gate` and `pre_approval_gate`. No `FOCUS`: omit it.
+7. Emit. With `$G/$GATE-$H.emit-plan.json` or its `.prior` sidecar and no findings log (`$T/gate-findings/$SLUG/pr-$N/$GATE-$H.json`), add `--pending`, never a full emission; its all-finished refusal runs fan-in (step 10) without `--expected-dispatch-units`. After a carry-forward with `CARRIED` or an unfinished reviewer unit, add `--pending` (`--retry-crashed <unit>`: a crashed unit's `name`; `--carry-forward-plan-file "$PLAN"` with carried angles). Else emit in full: a head with a findings log keeps its posted-verdict refusal and `GATE-COMMENT-BLOCKED-BY` exception. An `operator:` retirement needs an approved question. Pass `--ci-file` on `draft_gate` and `pre_approval_gate`. No `FOCUS`: omit it.
    `dev-loops-run --repo-root "$W" scripts/github/emit-fanout-dispatch.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --ci-file "$F/ci.json" --operator-focus-file "$FOCUS" > "$F/emit.json"`
    Read `jq -c '{count, maxConcurrent}' "$F/emit.json"` and `jq -r '.units[] | .scope, .dispatchPrompt' "$F/emit.json"`. A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
-8. Waves (GATE-EXEC-FANOUT-CAPACITY, GATE-EXEC-FIRST-WAVE-RELEASE). Split the emitted units into waves of at most `maxConcurrent` units (`gates.fanout.sequential: true` means 1, GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK). Release the first wave at once. Run step 9 per wave and join it before the next.
+8. Waves (GATE-EXEC-FANOUT-CAPACITY, GATE-EXEC-FIRST-WAVE-RELEASE). Split the emitted units into waves of at most `maxConcurrent` units (`gates.fanout.sequential: true` means 1, GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK). Release the first wave at once. Join each wave before the next.
 9. Dispatch and join one wave.
    Models (MAIN-CLAUDE-DISPATCH-MODEL): `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-role --gate "$GATE" --angle <angle> --harness "$HARNESS"` per angle of the unit. Use the common model, else the `review` role model (`gate resolve-role --role review --harness "$HARNESS"`). On Pi use `resolveRoleModel`, non-null.
    Dispatch (GATE-EXEC-FANOUT-DISPATCH-EMIT): every unit of the wave in ONE message, one `Agent` call per unit with `subagent_type` = `round.agentTypes.review` of your context and `prompt` = that unit's `dispatchPrompt` byte for byte, with no added prose. On Pi send the wave as ONE `subagent` call with one `runs.all` and a unique key per unit.

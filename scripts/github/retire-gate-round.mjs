@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { lstat, mkdir, readdir, rename, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helpers.mjs";
 import { parseCliTokens, parsePrNumber } from "../_cli-primitives.mjs";
@@ -7,9 +7,9 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mjs";
-import { buildGateReviewsDir } from "./_gate-artifact-paths.mjs";
+import { buildGateEmitPlanPath, buildGateReviewsDir } from "./_gate-artifact-paths.mjs";
 
-const USAGE = `Usage: retire-gate-round.mjs --gate <draft_gate|pre_approval_gate> --head-sha <sha> --reason <text> [--findings-dir <dir>] [--tmp-root <dir>]
+const USAGE = `Usage: retire-gate-round.mjs --gate <draft_gate|pre_approval_gate> --head-sha <sha> --reason <text> [--findings-dir <dir>] [--round-id <id> --repo <owner/name> --pr <number>] [--tmp-root <dir>]
 Retire ONE GATE's review round at one head: move every regular reviewer
 sentinel and dispatch-prompt record of that gate keyed by that full head
 out of the live namespaces into an audited retirement directory, preserving
@@ -65,6 +65,16 @@ Optional:
                          per-angle findings artifacts (if any) are left LIVE at
                          this head. Use only when no canonical artifacts dir
                          exists or the operator accepts the live-artifact risk.
+  --round-id <id>        Bind the retirement to one emitted round: the roundId of
+                         the keyed emit plan (or its .prior sidecar) under
+                         --tmp-root. Requires --repo and --pr. When the plan
+                         records another roundId, or no plan exists, the tool
+                         REFUSES with round_mismatch before moving anything (a
+                         newer emission at the same head, --pending included,
+                         makes an older command stale). When a non-partial
+                         retirement record of the same gate and roundId already
+                         exists, the tool returns noop: true with that record's
+                         retirementDir and moves nothing. The record keeps roundId.
   --tmp-root <dir>       Root tmp directory holding sentinels and dispatch records
                          (default: tmp). MUST exist as a directory — a missing
                          root fails closed rather than reading as an empty round.
@@ -84,10 +94,12 @@ On error (stderr, JSON): { "ok": false, "error": "...",
   sentinel and dispatch-record basenames and their retirement directory.
   A partial audit is still attempted; failure to persist an audit remains an
   error, never clean success.
+  A --round-id mismatch exits 1 with { "ok": false, "refusal": "round_mismatch",
+  "error": "...", "recovery": "Run \`loop gate-coordination --repo <r> --pr <n>\` to re-read the round" }.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (including the no-op)
-  1  Argument error, a missing --findings-dir path, or a move failure
+  1  Argument error, a round_mismatch refusal, a missing --findings-dir path, or a move failure
      (partial retirement is reported as above)
   2  Invalid --jq filter`.trim();
 
@@ -104,6 +116,7 @@ const FLAG_OPTIONS = {
   pr: { type: "string" },
   "no-findings-artifacts": { type: "boolean" },
   "tmp-root": { type: "string" },
+  "round-id": { type: "string" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };
 
@@ -140,6 +153,13 @@ export function parseRetireGateRoundArgs(argv) {
   }
   const noFindingsArtifacts = values.get("no-findings-artifacts") === true;
   const tmpRoot = flagValue("tmp-root");
+  const roundIdRaw = flagValue("round-id");
+  if (roundIdRaw !== null && roundIdRaw.trim().length === 0) {
+    throw parseError("--round-id must not be empty");
+  }
+  if (roundIdRaw !== null && (repo === null || pr === null)) {
+    throw parseError("--round-id requires --repo and --pr (they key the emit plan that holds the round)");
+  }
   return {
     jq: flagValue("jq") ?? undefined,
     silent: values.get("silent") === true,
@@ -153,7 +173,43 @@ export function parseRetireGateRoundArgs(argv) {
     pr,
     noFindingsArtifacts,
     tmpRoot: tmpRoot ?? "tmp",
+    roundId: roundIdRaw === null ? null : roundIdRaw.trim(),
   };
+}
+
+/** The persisted emit plan, or the sidecar that survives its removal at the start of an emission; null when neither parses. The live plan wins over the sidecar. */
+export async function readEmitPlan(key) {
+  const planPath = buildGateEmitPlanPath(key);
+  for (const file of [planPath, `${planPath}.prior`]) {
+    try {
+      return JSON.parse(await readFile(file, "utf8"));
+    } catch { /* try the sidecar, then treat the unit as live */ }
+  }
+  return null;
+}
+
+/** A refusal that the CLI prints as { ok: false, refusal, error, recovery }. */
+function roundMismatch({ roundId, repo, pr, recordedId }) {
+  const error = new Error(`round_mismatch: --round-id ${JSON.stringify(roundId)} is not the emitted round of this gate and head (${recordedId === null ? "no readable keyed emit plan" : `the keyed emit plan records ${JSON.stringify(recordedId)}`}) — refusing a retirement of a round this command was not built for`);
+  error.refusal = "round_mismatch";
+  error.recovery = `Run \`loop gate-coordination --repo ${repo} --pr ${pr}\` to re-read the round`;
+  return error;
+}
+
+/** The retirementDir of the first non-partial record at this head that retired this gate and roundId; null when none. An unreadable record proves nothing. */
+async function findRoundRetirement({ tmpRoot, headSha, gate, roundId }) {
+  const retiredRoot = path.join(tmpRoot, "retired-gate-rounds", headSha);
+  const names = (await readdir(retiredRoot).catch((err) => {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  })).map((name) => /^round-(\d+)$/.exec(name)).filter(Boolean).sort((a, b) => Number(a[1]) - Number(b[1]));
+  for (const [name] of names) {
+    try {
+      const record = JSON.parse(await readFile(path.join(retiredRoot, name, "retirement.json"), "utf8"));
+      if (record.gate === gate && record.roundId === roundId && record.partial === false) return path.join(retiredRoot, name);
+    } catch { /* a missing or malformed record is no proof of a retirement */ }
+  }
+  return null;
 }
 
 /**
@@ -161,7 +217,7 @@ export function parseRetireGateRoundArgs(argv) {
  * those gate-prefixed scopes, and `findingsFiles` moves just those artifact files into
  * `<retirementDir>/findings-artifacts/`. Both are used by the body-only rebuild to retire completed units only.
  */
-export async function retireGateRound({ gate, headSha, reason, findingsDir = null, repo = null, pr = null, noFindingsArtifacts = false, tmpRoot = "tmp", scopes = null, findingsFiles = [] }) {
+export async function retireGateRound({ gate, headSha, reason, findingsDir = null, repo = null, pr = null, noFindingsArtifacts = false, tmpRoot = "tmp", scopes = null, findingsFiles = [], roundId = null }) {
   // Function-boundary re-validation, same rule as the CLI parser: a direct
   // programmatic caller must not bypass the full-SHA and audited-reason
   // guardrails.
@@ -176,6 +232,15 @@ export async function retireGateRound({ gate, headSha, reason, findingsDir = nul
   headSha = headSha.trim().toLowerCase();
   if (typeof reason !== "string" || reason.trim().length === 0) {
     throw new Error("reason must be a non-empty string — retirement is explicit and audited");
+  }
+  // The live plan (or its sidecar) under tmpRoot wins over every retained copy: the round this command was built for is the one the plan records now.
+  if (roundId !== null) {
+    if (!repo || !pr) throw new Error("roundId requires repo and pr — they key the emit plan that holds the round");
+    const recordedId = (await readEmitPlan({ repo, pr, gate, headSha, tmpRoot }))?.roundId;
+    if (recordedId !== roundId) throw roundMismatch({ roundId, repo, pr, recordedId: typeof recordedId === "string" ? recordedId : null });
+    // A repeat of a finished retirement is a no-op even though its --findings-dir moved with the first run.
+    const done = await findRoundRetirement({ tmpRoot, headSha, gate, roundId });
+    if (done !== null) return { ok: true, gate, headSha, retired: 0, sentinels: [], dispatchPromptRecords: [], findingsDirRetired: false, retirementDir: done, noop: true };
   }
   const scopePrefix = gateScopePrefix(gate);
   const namePrefix = `${CHECKPOINT_SENTINEL_PREFIX}${scopePrefix}`;
@@ -301,6 +366,7 @@ export async function retireGateRound({ gate, headSha, reason, findingsDir = nul
       dispatchPromptRecords: movedDispatchPromptRecords,
       findingsDir: findingsDirPresent ? findingsDir : null,
       findingsDirRetired,
+      ...(roundId === null ? {} : { roundId }),
       ...(scopes === null ? {} : { scopes }),
       ...(findingsFiles.length > 0 ? { findingsFiles: movedFindingsFiles } : {}),
       partial,
@@ -365,7 +431,9 @@ async function main() {
   } catch (error) {
     process.stderr.write(`${JSON.stringify({
       ok: false,
+      ...(typeof error?.refusal === "string" ? { refusal: error.refusal } : {}),
       error: error instanceof Error ? error.message : String(error),
+      ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}),
       ...(Array.isArray(error?.partiallyRetired) ? { partiallyRetired: error.partiallyRetired } : {}),
       ...(Array.isArray(error?.partiallyRetiredDispatchPromptRecords) ? { partiallyRetiredDispatchPromptRecords: error.partiallyRetiredDispatchPromptRecords } : {}),
       ...(typeof error?.retirementDir === "string" ? { retirementDir: error.retirementDir } : {}),

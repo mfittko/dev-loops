@@ -77,7 +77,7 @@ Output filtering:
 - `scripts/github/resolve-handoff-candidates.mjs`: ` Usage: resolve-handoff-candidates.mjs --repo <owner/name> --pr <number> [--changed-files <a,b,c>] [--pr-author <login>] `
 - `scripts/github/resolve-tracker-local-spec.mjs`: ` Usage: resolve-tracker-local-spec.mjs (--repo <owner/name> --issue <number> | --issue-url <github-issue-url>) `
 - `scripts/github/restore-ready.mjs` (`pr restore-ready`: Restore a transient draft PR to ready while CI is blocking): ` Usage: restore-ready.mjs --repo <owner/name> --pr <number> `
-- `scripts/github/retire-gate-round.mjs`: ` Usage: retire-gate-round.mjs --gate <draft_gate|pre_approval_gate> --head-sha <sha> --reason <text> [--findings-dir <dir>] [--tmp-root <dir>] `
+- `scripts/github/retire-gate-round.mjs`: ` Usage: retire-gate-round.mjs --gate <draft_gate|pre_approval_gate> --head-sha <sha> --reason <text> [--findings-dir <dir>] [--round-id <id> --repo <owner/name> --pr <number>] [--tmp-root <dir>] `
 - `scripts/github/stage-reviewer-draft.mjs`: ` Usage: stage-reviewer-draft.mjs --repo <owner/name> --pr <number> --review-file <path> [--local-state-output <path>] `
 - `scripts/github/tick-verified-checkboxes.mjs`: ` Usage: tick-verified-checkboxes.mjs --repo <owner/name> (--pr <number> | --issue <number> | both) --verified <label> [--verified <label>...] [--dry-run] `
 - `scripts/github/unresolve-review-thread.mjs`: ` Usage: dev-loops-run scripts/github/unresolve-review-thread.mjs --repo <owner/name> --pr <n> --thread-id <id> `
