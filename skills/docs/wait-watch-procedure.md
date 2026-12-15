@@ -88,8 +88,8 @@ Wait only through the deterministic tools in `COPILOT-FOLLOWUP-WAIT-TOOLS`.
 Helper-owned polling is expected; do not create shell sleep/poll loops, detached
 watchers, or transcript-tailing automation.
 
-For a local, non-GitHub condition (a file, a local process, a row in a local
-database), wait with `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`.
+For a local, non-GitHub condition (for example a file), wait with `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`.
+For a file, the probe is `dev-loops-run --repo-root <checkout> scripts/loop/path-exists.mjs --path <file>`.
 The probe must be a `dev-loops-run --repo-root <checkout> <script>` call; any
 other program is refused before it runs. It runs the probe argv without a shell every 2 seconds until the probe exits 0
 (`outcome: "met"`) or the timeout ends (`outcome: "timeout"`, exit 2). One call

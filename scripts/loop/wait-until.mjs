@@ -51,7 +51,7 @@ export function parseWaitUntilArgs(argv) {
   }
   // The outer call runs under the `dev-loops-run` allow rule, so the probe must be a `dev-loops-run` call too.
   if (probe[0] !== "dev-loops-run") {
-    throw Object.assign(new Error(`the probe must be a \`dev-loops-run\` call, not \`${probe[0]}\``), { code: "wait_until_probe_refused", recovery: "Pass the probe as `dev-loops-run --repo-root <checkout> <script> [args...]` after `--`." });
+    throw Object.assign(new Error(`the probe must be a \`dev-loops-run\` call, not \`${probe[0]}\``), { code: "wait_until_probe_refused", recovery: "Pass the probe as `dev-loops-run --repo-root <checkout> <script> [args...]` after `--`. For a local file, use `dev-loops-run --repo-root <checkout> scripts/loop/path-exists.mjs --path <file>`." });
   }
   return { timeoutMs, probe };
 }
