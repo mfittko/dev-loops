@@ -72,8 +72,8 @@ Resolve authoritative state via the startup resolver (`node <dev-loops-package-r
 <!-- rule: DEV-LOOP-WORKTREE-CWD -->
 **Worktree cwd (mandatory):** Always use a worktree checkout for git operations, file reads/writes, and validation commands — never use the `main` checkout. Read [worktree-guidance.md](../docs/worktree-guidance.md#default-rule-use-a-worktree-for-mutating-local-work) before mutation. `WORKTREE-DEFAULT-USE` requires `git -C <absolute-worktree-path> …` and absolute file paths even if the shell cwd appears correct. The [default-branch guards](../docs/worktree-guidance.md#default-branch-guard) are defense-in-depth, not a substitute. Always run `git fetch origin` before creating or reusing any worktree.
 
-<!-- rule: DEV-LOOP-RESUME-CHECKPOINT -->
 ### Resume from existing loop state
+<!-- rule: DEV-LOOP-RESUME-CHECKPOINT -->
 
 When the startup resolver returns a fresh-start routing but an existing outer-loop checkpoint
 (`tmp/copilot-loop/<owner>/<repo>/pr-<n>/outer-loop-state.json`) is present on disk, the
@@ -122,8 +122,8 @@ Do not preload route packs before the resolver selects the strategy.
 **Async dispatch rule (enforced):** the resolver fails closed for GitHub-first strategies when `canonicalStateSummary.requiresAsyncDispatch` is `true` (default `required` mode) — inline invocation without async-context evidence (`DEVLOOPS_RUN_ID`, the legacy `PI_SUBAGENT_RUN_ID` alias, or the native Pi async-runner markers `PI_SUBAGENT_CHILD=1` + `PI_SUBAGENT_PARENT_SESSION`) is rejected for those routes. Under the Claude Code harness this requirement is relaxed automatically. See [Startup procedure](#startup-procedure).
 
 
-<!-- rule: DEV-LOOP-FALLBACK-GATE-POSTER -->
 ## Fallback gate-comment poster
+<!-- rule: DEV-LOOP-FALLBACK-GATE-POSTER -->
 
 When the `@dev-loops/core` package is not installed in the consumer repo, the full `scripts/github/upsert-checkpoint-verdict.mjs` helper (referenced from the copilot-pr-followup skill procedure) is unavailable. To keep the PR audit trail intact in that mode, the dev-loop skill ships a small gh-only fallback poster at `scripts/post-gate-verdict-fallback.mjs` (relative to the dev-loop skill root) that renders the same visible comment format and fails closed if posting cannot succeed. Use the fallback poster only when the full helper cannot be reached:
 
@@ -330,8 +330,8 @@ park/allow decision and discovery (`OPS-NO-INLINE-INTERPRETER`).
 After every discovered item has had one attempt, enter normal fail-closed idle.
 Retry still-parked items only in a later session.
 
-<!-- rule: DEV-LOOP-NO-GATE-EXEMPTIONS -->
 ## No gate exemptions
+<!-- rule: DEV-LOOP-NO-GATE-EXEMPTIONS -->
 
 All PRs must pass the full gate pipeline before merge. No scope is exempt: docs-only, tooling, meta, configuration, internal-process — all require `draft_gate`, current-head `pre_approval_gate` evidence, and Copilot review (except internal-only PRs detected by path pattern, which skip the Copilot convergence requirement).
 
