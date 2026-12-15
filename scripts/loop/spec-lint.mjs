@@ -249,7 +249,7 @@ function latestAccepted(id, records, seen = new Set()) {
 /**
  * One entry per accepted record that a naming record resolves to. A record that names a registered, matrix-cited
  * rule ID as a literal string is a `required` finding (the grill cites or disposes it). A record that names a
- * forecast `files=` path outside the config sources is an `advisory` (no disposition duty, r42).
+ * forecast `files=` path outside the config sources is an `advisory` (no disposition duty).
  */
 export function lintAdrReads(body, records, knownRuleIds = new Set()) {
   const matrix = detectAcDodMatrix(body);
@@ -274,12 +274,13 @@ export function lintAdrReads(body, records, knownRuleIds = new Set()) {
       }
     }
   }
+  const hasRule = ([, matched]) => [...matched].some((name) => ruleSet.has(name));
   const entry = (kind, id, matched) => ({ kind, id, detail: { file: records.get(id).file, names: [...names].filter((name) => matched.has(name)) } });
   const sorted = [...hits].sort(([a], [b]) => Number(a) - Number(b));
   return {
     // A record that names a rule ID keeps the duty; its path names ride along in the detail.
-    required: sorted.filter(([, matched]) => [...matched].some((name) => ruleSet.has(name))).map(([id, matched]) => entry("adr_required_read", id, matched)),
-    advisory: sorted.filter(([, matched]) => ![...matched].some((name) => ruleSet.has(name))).map(([id, matched]) => entry("adr_path_match", id, matched)),
+    required: sorted.filter(hasRule).map(([id, matched]) => entry("adr_required_read", id, matched)),
+    advisory: sorted.filter((hit) => !hasRule(hit)).map(([id, matched]) => entry("adr_path_match", id, matched)),
   };
 }
 // One grammar claims a forecast attempt: a LIST ITEM (marker `-`, `*`, `+`, `N.`, `N)`) whose first token (ignoring `*`, `_`, backtick) is the word `forecast`, or that contains `wloc=` (spaces around `=` allowed). Non-list lines are never claimed. A claimed line that misses FORECAST_LINE_RE is reported, never dropped.

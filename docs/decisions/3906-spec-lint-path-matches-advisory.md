@@ -10,6 +10,8 @@ Accepted, 2026-12-15 ([issue 3906](https://github.com/mfittko/dev-loops/issues/3
 
 Observed in the v1.1.0 combined retro of issue 3753: L226 (19 to 24 dispositions per issue) and L325 (45 dispositions for a one-key `.devloops` change). The cost of a disposition line per hit outweighed the signal. Estimate, not measured: most path hits needed the same "does not apply" line.
 
+[ADR 3782](./3782-tripwire-drops-contract-doc-trigger-and-standing-waiver.md) decision 3 already removed the L325 cost by excluding config sources such as `.devloops` from matching. The `.devloops` replay test in `test/loop/spec-lint.test.mjs` confirms that case stays empty. The code-path advisory test with `src/hit.mjs` is the regression test for this change.
+
 ## Decision
 
 1. `loop spec-lint` reports a path match as an entry of a separate top-level `advisories` list, with kind `adr_path_match` and the same `id` and `detail` as `adr_required_read`. The list carries no disposition duty and never blocks `grill-clean`.
