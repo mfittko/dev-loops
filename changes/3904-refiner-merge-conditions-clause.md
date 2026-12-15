@@ -1,0 +1,1 @@
+- The refiner template carries the merge-conditions and Slice column clauses itself, cites the spec-lint rule instead of inlining it, and drops restated and fan-out lines (#3904)
