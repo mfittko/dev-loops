@@ -257,7 +257,7 @@ test("copilot-pr-followup skill owns its procedural mechanics by rule ID (#1154)
     assertRulePresent(id);
     assertRuleOwned(id, "skills/copilot-pr-followup/SKILL.md");
   }
-  // The reviewer briefing moved to the gate coordinator's Phase 2 owner; the skill keeps no copy.
+  // The reviewer briefing is owned by the Phase 2 section of the gate coordinator fan-out contract; the skill keeps no copy.
   assertRuleOwned("COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING", "skills/docs/gate-coordinator-fanout-contract.md");
 });
 
