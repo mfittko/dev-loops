@@ -4,6 +4,8 @@
 
 Accepted, 2026-11-22 ([issue 3462](https://github.com/mfittko/dev-loops/issues/3462)). Builds on [0281](0281-regrill-on-spec-change.md), ADR 0084 and ADR 0154.
 
+Amended by [ADR 4135](./4135-startup-warns-on-spec-change-since-grill.md): loop startup also proceeds, with a warning, when spec_changed_since_grill is the only stop.
+
 ## Context
 
 `DESIGN-SIMPLEST-FIRST` has existed since 2026-10-20 and nothing enforced it where work starts. `loop startup` derived readiness from an acceptance-criteria heading, and the local-first route never read it. Startup stopped only a spec that changed after a grill, so a never-grilled issue started work. 16 of the last 20 merged PRs closed an issue with no grill results comment and no `## Simplest design` section. The grill had no simplicity check, and the author of a design was its only simplicity judge. The shipped `refinement.roles` setting listed `kiss` and no caller read it.
