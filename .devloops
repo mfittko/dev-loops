@@ -228,13 +228,13 @@ models:
   tiers:
     low:
       claude: sonnet
-      pi: openai-codex/gpt-6.2-sol
+      pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214
     high:
       claude: opus
-      pi: openai-codex/gpt-6.2-astra
+      pi: openai-codex/gpt-6.3-astra
     pre-pr-strong:
       claude: opus
-      pi: openai-codex/gpt-6.2-astra
+      pi: openai-codex/gpt-6.3-astra
   roleTiers:
     pre-push-reviewer: pre-pr-strong
     judge: high
