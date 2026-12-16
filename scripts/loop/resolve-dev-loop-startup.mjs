@@ -60,6 +60,7 @@ import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-cont
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
   GRILL_STATE,
+  SPEC_CHANGED_SINCE_GRILL_REASON,
   buildSpecChangeFactsGhArgs,
   interpretRefinementGrillState,
   parseSpecChangeFacts,
@@ -76,6 +77,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 // resolving there threw "Cannot find module" and disabled linkage resolution.
 // Matches the module-relative sibling pattern (ui-review-diagnose.mjs).
 const SPEC_CHANGE_READ_FAILED_REASON = "spec_change_read_failed";
+const regrillCommand = (issue) => `\`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself)`;
 const DETECT_LINKED_ISSUE_PR_SCRIPT = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "../github/detect-linked-issue-pr.mjs",
@@ -973,14 +975,19 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     {
       try {
         const facts = parseSpecChangeFacts(ghJson(buildSpecChangeFactsGhArgs({ repo, number: issue }), repoRoot, env));
-        const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
+        const snapshot = buildGrillFactsSnapshot({
           body: facts.body,
           comments: facts.comments,
           bodyLastEditedAt: facts.lastEditedAt,
           commentsTruncated: facts.commentsTruncated,
           // Same repo-anchored resolver as runPickupRefinementGate, so both agree on a linked-doc-only issue.
           resolveLinkedDoc: repoLinkedDocResolver(repoRoot),
-        }));
+        });
+        // ADR 4135 (r26): a spec change after the grill warns here and stops nothing; every later check still runs.
+        if (snapshot.specChangedSinceGrill) {
+          warnings.push(`grill: GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL (${SPEC_CHANGED_SINCE_GRILL_REASON}): the spec changed after the latest grill results comment. Run the delta re-grill with ${regrillCommand(issue)}.`);
+        }
+        const grill = interpretRefinementGrillState({ ...snapshot, specChangedSinceGrill: false });
         grillState = { state: grill.state, reason: grill.reason ?? null };
         if (grill.state !== GRILL_STATE.GRILL_CLEAN) {
           issueReadiness = "needs_clarification";
@@ -1681,7 +1688,7 @@ export function buildResolveDevLoopStartupResult(input, {
     return withGrillState({
       ...buildNeedsReconcileStartupResult(
         bundle,
-        `Stop and reconcile issue #${issue}, refusing the claim: no clean grill (${issueReadinessReason}). It needs a "🔬 Grill / refinement results" comment newer than every spec change, a valid AC / DoD matrix (or linked refinement doc), a Non-goals section, a "## Simplest design" section and a "simplicity-review:" line. Run the grill with \`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself), then re-run startup (rules GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL, GRILL-SUBLOOP-SIMPLICITY-REVIEW).${worktreeRefusal ? ` Also: ${worktreeRefusal}` : ""}`,
+        `Stop and reconcile issue #${issue}, refusing the claim: no clean grill (${issueReadinessReason}). It needs a "🔬 Grill / refinement results" comment on file, a valid AC / DoD matrix (or linked refinement doc), a Non-goals section, a "## Simplest design" section and a "simplicity-review:" line. Run the grill with ${regrillCommand(issue)}, then re-run startup (rules GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL, GRILL-SUBLOOP-SIMPLICITY-REVIEW).${worktreeRefusal ? ` Also: ${worktreeRefusal}` : ""}`,
         pendingRetrospectives,
       ),
       issueReadiness: input.issueReadiness,
@@ -1732,6 +1739,7 @@ export function buildResolveDevLoopStartupResult(input, {
     ...(canonicalSpecSource !== null ? { canonicalSpecSource } : {}),
     ...(draftStartApplies ? { draftStart } : {}),
     ...(readyStartApplies ? { readyStart } : {}),
+    ...(input.warnings ? { warnings: input.warnings } : {}),
     bundle: routedBundle,
   });
 }
