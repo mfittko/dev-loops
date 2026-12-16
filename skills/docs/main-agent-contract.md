@@ -391,11 +391,10 @@ and pass the printed `model` to the async dispatch **only when it is non-null**.
 Only exit 0 permits the dispatch; a refused or failed lookup stops it and is never read as `null`.
 A Pi subagent cannot call the JS API `resolveRoleModel(config, { role, harness: "pi" })` from
 `@dev-loops/core/config` (inline `node -e` is forbidden), so the CLI is the instruction.
-For a **gate fan-out review angle** (e.g. `correctness`, `docs`, `acceptance-criteria`) the
-resolver takes `kind: "angle"` so the angle always gets the review (high) tier, even when its
-name collides with a routine role such as `docs`; the CLI form is
-`gate resolve-role --gate <op> --angle <name> --harness pi`. Leave `kind` unset for a routine
-role dispatch.
+Use `--role <name>` for a routine role. For a **gate fan-out review angle** (e.g. `correctness`,
+`docs`, `acceptance-criteria`) use `gate resolve-role --gate <op> --angle <name> --harness pi`,
+which always resolves the review (high) tier, even when the name collides with a routine role
+such as `docs`.
 The built-in policy runs routine subagents (`developer`/`docs`/`fixer`/`quality`)
 on the low tier, planning (`refiner`) and critical review (the `review` role and gate
 fan-out review angles) on the high tier, and lets the conductor (`dev-loop`) inherit.

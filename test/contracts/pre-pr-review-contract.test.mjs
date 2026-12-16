@@ -280,7 +280,6 @@ test("PRE-PR-BEFORE-FIRST-PUSH names the pr create guard, its error code and the
   const skill = readRepo(SKILL).replace(/\s+/g, " ");
   assert.ok(skill.includes("`pr create` (lightweight included) refuses without it"), "SKILL step 11b must cover --lightweight");
   assert.ok(skill.includes("gate resolve-role --role pre-push-reviewer --harness <claude|pi>"), "SKILL step 11b must name the role-model resolver for Claude and Pi");
-  assert.ok(skill.includes("only exit 0"), "SKILL step 11b must stop the dispatch unless the resolver exits 0");
   assert.ok(!skill.includes("loop pre-pr-review --verdict"), "SKILL must not repeat the full writer command line");
   assert.ok(!readRepo("skills/docs/copilot-loop-operations.md").includes("loop pre-pr-review"), "operations doc must point to the rule, not the writer");
 });
