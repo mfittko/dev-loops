@@ -384,8 +384,8 @@ because "the user said yes," not because it is running from a worktree.
 ## Model tier at dispatch (Pi and Claude)
 
 <!-- pi-only -->
-When dispatching a subagent for a routine role (e.g. `developer`, `refiner`, `review`,
-`pre-push-reviewer`), resolve its model with
+When dispatching a subagent for a routine role without a printed `dispatchPayload` (e.g. `review`,
+`judge`, `pre-push-reviewer`), resolve its model with
 `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness pi`
 and pass the printed `model` to the async dispatch **only when it is non-null**.
 Only exit 0 permits the dispatch; a refused or failed lookup stops it and is never read as `null`.
