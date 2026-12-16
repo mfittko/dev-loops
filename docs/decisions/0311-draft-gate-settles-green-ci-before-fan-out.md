@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-21 ([issue 3414](https://github.com/mfittko/dev-loops/issues/3414))
 
+Amended by [ADR 4142](./4142-draft-gate-emitter-reads-ci-and-names-the-carry-resolver.md): the `draft_gate` emitter reads current-head CI itself when `--ci-file` is absent.
+
 ## Context
 
 A draft_gate round fanned out reviewers while current-head CI was pending or red. The round then spent reviewer work on a head that had to change, and a verdict post refused for red CI dropped the act list the round had produced.
