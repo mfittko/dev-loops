@@ -1613,7 +1613,7 @@ test("runCli --issue resolves linked-PR detection module-relative even when the 
   }, { prefix: "resolve-dev-loop-linkage-module-relative-" });
 });
 
-test("AC5 (3127): --issue reports needs_clarification / spec_changed_since_grill when a comment is newer than the latest grill", async () => {
+test("AC5 (3127): --issue warns and starts the claim when a comment is newer than the latest grill, and a missing simplicity-review line still stops it", async () => {
   const acBody = grilledFacts().body;
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.\n\nsimplicity-review: 0 findings, 0 corrected, 0 rejected", createdAt: "2026-11-06T10:00:00Z" };
   const resolveWith = async (comments, { grillStop = false } = {}) => withTempDir(async (tempDir) => {
@@ -1653,11 +1653,13 @@ test("AC5 (3127): --issue reports needs_clarification / spec_changed_since_grill
   assert.match(stopped.warnings[0], /spec_changed_since_grill/);
   const stoppedRouted = buildResolveDevLoopStartupResult({ ...stopped, targetPreference: "prefer_local" }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir() });
   assert.equal(stoppedRouted.selectedStrategy, "none");
+  assert.match(stoppedRouted.warnings[0], /spec_changed_since_grill/);
   assert.match(stoppedRouted.nextAction, /loop-grill 735 --auto/);
 
   const clean = await resolveWith([{ body: "early note", createdAt: "2026-11-06T09:00:00Z" }, results]);
   assert.equal(clean.issueReadiness, "ready");
   assert.equal(clean.issueReadinessReason, undefined);
+  assert.equal(clean.warnings, undefined);
 });
 
 test("AC5 (3127): a failed spec-change read stops startup on prefer_local with a read-failed warning", async () => {
@@ -1876,7 +1878,7 @@ test("3462 AC3: --plan-file startup makes no gh call and does not stop at the gr
   }, { prefix: "resolve-dev-loop-grill-plan-file-" });
 });
 
-test("3462: startup and the detector CLI return the same state above 100 comments", async () => {
+test("3462: above 100 comments startup stops at provenance_missing with the spec-change warning while the detector keeps spec_changed_since_grill", async () => {
   const filler = Array.from({ length: 100 }, (_, i) => ({ body: `note ${i}`, createdAt: "2026-11-06T11:00:00Z" }));
   const node = { ...grilledFacts({ comments: filler }), comments: { pageInfo: { hasPreviousPage: true }, nodes: filler } };
   const results = grilledFacts().comments.nodes;

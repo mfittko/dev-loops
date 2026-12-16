@@ -14,7 +14,7 @@ The record is numbered by its PR, because issue 3906 already owns a record.
 
 `loop startup` refused the claim on `spec_changed_since_grill` after any counted comment or body edit that followed the latest grill results comment. The rule guards against implementing a spec change that nobody re-grilled.
 
-Observed in the retro records: a body edit cost a re-grill (L148), and 31 fold comments flipped issues 2482 and 3784 to the refusal while lanes were running (L330). The marker half of the fix already shipped: `comment-issue.mjs` prefixes loop comments with `<!-- dev-loops:comment -->` (PR 3962), so those comments no longer count. A human comment still counts. Estimate, not measured: one refiner dispatch per unmarked edit.
+Observed in the retro records: a body edit cost a re-grill (L148), and 31 fold comments flipped issues 2482 and 3784 to the refusal while lanes were running (L330). The marker half of the fix already shipped: `comment-issue.mjs` prefixes loop comments with `<!-- dev-loops:comment -->` (PR 3962), so those comments no longer count. A human comment still counts. Estimated cost: one refiner dispatch per unmarked edit.
 
 Operator decision 2026-12-15 (question tool): r26 changes `loop startup` only. The queue divert stays unchanged.
 

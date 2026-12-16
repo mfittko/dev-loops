@@ -1663,8 +1663,8 @@ export function buildResolveDevLoopStartupResult(input, {
     input = { ...input, retrospectiveCheckpointState: checkpointState };
   }
   const bundle = withParentIssue(resolveAuthoritativeStartupResumeBundle(input), input.currentState?.target?.parentIssue);
-  // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: every target preference stops and
-  // routes back to the grill (prefer_local never reads issueReadiness).
+  // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: a failed spec-change read stops every
+  // target preference and routes to a startup retry (prefer_local never reads issueReadiness).
   if (issueReadinessReason === SPEC_CHANGE_READ_FAILED_REASON) {
     const issue = input.currentState?.target?.issue;
     return {
@@ -1688,11 +1688,12 @@ export function buildResolveDevLoopStartupResult(input, {
     return withGrillState({
       ...buildNeedsReconcileStartupResult(
         bundle,
-        `Stop and reconcile issue #${issue}, refusing the claim: no clean grill (${issueReadinessReason}). It needs a "🔬 Grill / refinement results" comment on file, a valid AC / DoD matrix (or linked refinement doc), a Non-goals section, a "## Simplest design" section and a "simplicity-review:" line. Run the grill with ${regrillCommand(issue)}, then re-run startup (rules GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL, GRILL-SUBLOOP-SIMPLICITY-REVIEW).${worktreeRefusal ? ` Also: ${worktreeRefusal}` : ""}`,
+        `Stop and reconcile issue #${issue}, refusing the claim: no clean grill (${issueReadinessReason}). It needs a "🔬 Grill / refinement results" comment, a valid AC / DoD matrix (or linked refinement doc), a Non-goals section, a "## Simplest design" section and a "simplicity-review:" line. Run the grill with ${regrillCommand(issue)}, then re-run startup (rule GRILL-SUBLOOP-SIMPLICITY-REVIEW).${worktreeRefusal ? ` Also: ${worktreeRefusal}` : ""}`,
         pendingRetrospectives,
       ),
       issueReadiness: input.issueReadiness,
       issueReadinessReason,
+      ...(input.warnings ? { warnings: input.warnings } : {}),
     });
   }
   const strategyKey = bundle.selectedStrategy ?? "none";
