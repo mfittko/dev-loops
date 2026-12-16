@@ -111,6 +111,31 @@ The Claude PreToolUse seam keeps two Bash-gate rules the shared module does not 
 
 `.pi/agents` is an untracked, gitignored directory (decision record 0173, amending the layout convention from issues 1606 and 1655). `provision-worktree.mjs` renders the Pi-valid copies of `agents/*.agent.md` into it on worktree create and reuse. The `tool_call` handler runs the `agent_set_not_rendered` check only in a dev-loops checkout and reads nothing in any other repo. There it refuses a `subagent` launch when a file the render itself writes (a `*.agent.md` name found in the packaged agents source directory) still lists `search` or `execute`. No global copy is checked (operator decisions: https://github.com/mfittko/dev-loops/issues/2865#issuecomment-6299207997 and https://github.com/mfittko/dev-loops/issues/2865#issuecomment-6300286134). The Pi `session_start` handler also renders `.pi/agents` from `agents/` when the project root is a dev-loops checkout (`package.json` names `dev-loops` and an `agents/` directory exists). The project root is the nearest ancestor of the launch cwd holding a `.pi` or `.agents` directory (the walk Pi uses; `.git` does not stop it, the home directory does: `~/.pi` and `~/.agents` never make it a project), else the launch cwd. Never restore a symlink at `.pi/agents`. The `agent_set_not_rendered` preflight cannot read Pi's project-trust state, so it cannot tell whether Pi loads the project agents in `.pi/agents`; its refusal text says so. The sources keep the neutral vocabulary and the Claude assets are unchanged.
 
+## Subagent nesting depth
+
+Every harness MUST provide subagent nesting depth 3 for a gate round: the dev-loop coordinator, the
+fresh-context gate coordinator it dispatches, then the round's reviewers
+([Gate coordinator rules](./gate-coordinator-contract.md#round-owner-the-gate-coordinator)). The
+round has no two-level shape, so a ceiling below 3 leaves no runnable round, and no code path
+downgrades a round to two levels. Each harness adapter owns its own preflight.
+
+On Pi the preflight is a branch of the `subagent` `tool_call` hook in `extension/index.ts`. It
+refuses a top-level `dev-loop` launch when the effective pi-subagents ceiling is below 3, before
+the run starts and before the round builds any context, evidence or emit plan. Only the top-level
+process's ceiling is load-bearing, because pi-subagents clamps a child's value to its parent's, so
+a child process marked `PI_SUBAGENT_CHILD` is never refused; a launch of any other agent is not
+checked. The ceiling mirrors pi-subagents' top-level resolution: `PI_SUBAGENT_MAX_DEPTH`, else
+`maxSubagentDepth` in `<agent dir>/extensions/subagent/config.json` (`PI_CODING_AGENT_DIR`
+resolves `<agent dir>`, tilde forms included, else `~/.pi/agent`), else the shipped default of 2.
+An unreadable or malformed config file keeps the default, which is what pi-subagents itself runs
+with. The refusal names both knobs, the config path, the value 3 and the pi restart, because
+pi-subagents reads both when its extension registers: a config edit without a restart passes the
+hook and still fails closed at the round's fan-out.
+`test/extension-pi-agent-tools.test.mjs` pins the default, the environment override, the config
+file under a `PI_CODING_AGENT_DIR` fixture and its tilde forms, the malformed-config fallback, the
+child marker and the other-agent launch. Claude Code has no such ceiling and keeps its own depth
+rule inside `GATE-EXEC-GATE-COORDINATOR`, so its assets, hooks and headless path are unchanged.
+
 ## Non-goals
 
 - No new or expanded CI matrix: `bun run verify` (which CI runs on every pull request) already covers `test:assets`, `test:extension`, `test:scripts`, `test:core`, `test:docs`, and `test:dev-loop`. Only `bun run smoke:headless` stays manual/local-only.

@@ -107,6 +107,11 @@ const COMMIT_MSG_GUARD_TEST = path.join("packages", "core", "test", "commit-msg-
 // PI_SUBAGENT_PARENT_SESSION) whose own session id differs from the parent marker. The extension
 // itself reads both markers through the imported run-context helpers, so it carries no literal token.
 const PI_ROLE_GATE_TEST = path.join("test", "extension-pi-readonly-role-gate.test.mjs");
+// The Pi extension's subagent-depth preflight reads pi-subagents' own ceiling knobs (#2455): the
+// depth override env var, the agent dir that locates pi-subagents' config file, and the child
+// marker that scopes the check to the top-level process. No dev-loops-owned var is involved.
+const PI_EXTENSION = path.join("extension", "index.ts");
+const PI_AGENT_TOOLS_TEST = path.join("test", "extension-pi-agent-tools.test.mjs");
 
 /**
  * `PI_*` vars the Pi runtime injects, mapped to the files allowed to read them.
@@ -130,7 +135,9 @@ const HARNESS_RUNTIME_ENV = new Map([
     "PI_SUBAGENT_RUN_ID",
     [RUN_CONTEXT, RUN_CONTEXT_TEST, ASYNC_START, ASYNC_START_TEST, RUN_CONTEXT_GENERATED, STARTUP_CLI_TEST, STARTUP_TEST],
   ],
-  ["PI_SUBAGENT_CHILD", [RUN_CONTEXT, RUN_CONTEXT_TEST, ASYNC_START, ASYNC_START_TEST, RUN_CONTEXT_GENERATED, STARTUP_CLI_TEST, PI_ROLE_GATE_TEST]],
+  ["PI_SUBAGENT_CHILD", [RUN_CONTEXT, RUN_CONTEXT_TEST, ASYNC_START, ASYNC_START_TEST, RUN_CONTEXT_GENERATED, STARTUP_CLI_TEST, PI_ROLE_GATE_TEST, PI_AGENT_TOOLS_TEST]],
+  ["PI_SUBAGENT_MAX_DEPTH", [PI_EXTENSION, PI_AGENT_TOOLS_TEST]],
+  ["PI_CODING_AGENT_DIR", [PI_EXTENSION, PI_AGENT_TOOLS_TEST]],
   [
     "PI_SUBAGENT_PARENT_SESSION",
     [RUN_CONTEXT, RUN_CONTEXT_TEST, ASYNC_START, ASYNC_START_TEST, RUN_CONTEXT_GENERATED, STARTUP_CLI_TEST, STARTUP_TEST],

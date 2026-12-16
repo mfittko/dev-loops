@@ -1,10 +1,13 @@
 import { executeDevLoopsCommand, inspectResultSeverity } from '../lib/dev-loops-core.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createExtensionCoreRuntime } from './checks.ts';
 import { createPostMergeUpdateHook } from './post-merge-update.ts';
 import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adapter.ts';
 import { loadDevLoopConfig, resolveRoleModel } from '@dev-loops/core/config';
+import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
 import {
   createChildRoleGateRegistrar,
   loadRegisterRequiredChildExtensions,
@@ -28,6 +31,65 @@ type ExtensionRuntimeOverrides = NonNullable<Parameters<typeof createExtensionCo
 
 const STATUS_KEY = 'dev-loops';
 const WIDGET_KEY = 'dev-loops.setup';
+
+// pi-subagents ceilings the gate round depends on: the round runs dev-loop -> fresh-context gate
+// coordinator -> reviewers, so the top-level process needs a nesting depth of 3. Both knobs are
+// read when pi-subagents registers its extension, so raising one needs a pi restart.
+const MIN_GATE_ROUND_SUBAGENT_DEPTH = 3;
+const DEFAULT_SUBAGENT_MAX_DEPTH = 2;
+const SUBAGENT_MAX_DEPTH_ENV = 'PI_SUBAGENT_MAX_DEPTH';
+const CODING_AGENT_DIR_ENV = 'PI_CODING_AGENT_DIR';
+const SUBAGENT_CONFIG_SUBPATH = path.join('extensions', 'subagent', 'config.json');
+
+/** pi-subagents' own non-negative-integer parse of a depth value; anything else is unset. */
+function parseSubagentDepth(value: unknown): number | undefined {
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+/** The agent dir pi-subagents resolves its `config.json` under, mirroring its `getAgentDir()`. */
+function piAgentDir(env: NodeJS.ProcessEnv): string {
+  const configured = env[CODING_AGENT_DIR_ENV];
+  const home = env.HOME || env.USERPROFILE || os.homedir();
+  if (configured === '~') return home;
+  if (configured?.startsWith('~/')) return path.join(home, configured.slice(2));
+  return configured || path.join(home, '.pi', 'agent');
+}
+
+/** `maxSubagentDepth` from the pi-subagents config file; unreadable or malformed yields undefined. */
+function configuredSubagentDepth(configPath: string): number | undefined {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    return parseSubagentDepth((parsed as { maxSubagentDepth?: unknown }).maxSubagentDepth);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Refuse a top-level `dev-loop` launch whose effective nesting ceiling forbids the gate round.
+ * Only the top-level process's ceiling is load-bearing: pi-subagents clamps a child's value with
+ * `Math.min(parent, agent)` and a child reads its parent's runtime value. The hook reads the
+ * current values, so a config edit without a pi restart passes here and still fails closed at the
+ * round's fan-out.
+ */
+function subagentDepthRefusal(input: { agent?: unknown } | undefined, env: NodeJS.ProcessEnv): string | null {
+  if (input?.agent !== 'dev-loop') return null;
+  if ((env[NATIVE_PI_CHILD_MARKER] ?? '').trim() !== '') return null;
+  const configPath = path.join(piAgentDir(env), SUBAGENT_CONFIG_SUBPATH);
+  const ceiling =
+    parseSubagentDepth(env[SUBAGENT_MAX_DEPTH_ENV]) ?? configuredSubagentDepth(configPath) ?? DEFAULT_SUBAGENT_MAX_DEPTH;
+  if (ceiling >= MIN_GATE_ROUND_SUBAGENT_DEPTH) return null;
+  return (
+    `subagent_depth_insufficient: a dev-loop drive needs subagent nesting depth ${MIN_GATE_ROUND_SUBAGENT_DEPTH} ` +
+    '(dev-loop, then the fresh-context gate coordinator of GATE-EXEC-GATE-COORDINATOR, then its reviewers) and the ' +
+    `gate round has no two-level fallback, but the effective pi-subagents ceiling is ${ceiling}. Fix the ceiling before the ` +
+    `run: set "maxSubagentDepth": ${MIN_GATE_ROUND_SUBAGENT_DEPTH} in ${configPath}, or ` +
+    `${SUBAGENT_MAX_DEPTH_ENV}=${MIN_GATE_ROUND_SUBAGENT_DEPTH} in the top-level pi process environment, then restart pi ` +
+    '(pi-subagents reads both when its extension registers).'
+  );
+}
 
 // `syncPackagedAgents` remaps the harness-neutral `tools:` frontmatter to Pi
 // builtins at session-start sync time (#1583); the pure transform + IO live in
@@ -93,15 +155,19 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   // Read-only role enforcement on Pi (cross-harness-regression-contract.md): block shell for
   // read-only roles; Pi honours `{ block, reason }` from `tool_call`.
   adapter.on('tool_call', (event, ctx) => {
-    const { toolName, input } = event as { toolName?: string; input?: { command?: unknown } };
-    if (toolName === 'subagent' && ctx.cwd) {
-      // refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;
-      // the launch cwd may sit at the top level or inside `options`.
-      type Sub = { cwd?: unknown; options?: Sub };
-      const sub = (input ?? {}) as Sub;
-      const launchCwd = [sub.options?.cwd, sub.cwd].find((c): c is string => typeof c === 'string' && c.length > 0);
-      const reason = checkAgentSetRendered(launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd);
-      if (reason) return { block: true, reason };
+    const { toolName, input } = event as { toolName?: string; input?: { agent?: unknown; command?: unknown } };
+    if (toolName === 'subagent') {
+      const depthRefusal = subagentDepthRefusal(input, process.env);
+      if (depthRefusal) return { block: true, reason: depthRefusal };
+      if (ctx.cwd) {
+        // refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;
+        // the launch cwd may sit at the top level or inside `options`.
+        type Sub = { cwd?: unknown; options?: Sub };
+        const sub = (input ?? {}) as Sub;
+        const launchCwd = [sub.options?.cwd, sub.cwd].find((c): c is string => typeof c === 'string' && c.length > 0);
+        const reason = checkAgentSetRendered(launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd);
+        if (reason) return { block: true, reason };
+      }
     }
     return decidePiToolCall({ toolName, input, agentType: resolveSessionRole(ctx) });
   });

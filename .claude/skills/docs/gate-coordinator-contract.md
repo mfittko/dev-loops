@@ -33,7 +33,12 @@ a typed observation. The Phase 4 fixer and each Phase 5 repeat
 are dispatched by the dev-loop coordinator, and each repeat round runs in a new gate coordinator.
 If a harness cannot fan out at the gate coordinator's depth, the round fails closed with
 `FANOUT_UNAVAILABLE_MESSAGE` ([below](gate-coordinator-fanout-contract.md#fail-closed-fan-out-unavailable--route-to-conductor))
-and never degrades to inline review. On Claude Code the gate coordinator MUST run at a depth that keeps the
+and never degrades to inline review. The round needs subagent nesting depth 3 — the dev-loop
+coordinator, the gate coordinator it dispatches, then the round's reviewers — and the two-level
+shape is not sanctioned, even as a fallback when a harness ceiling is lower: a ceiling below 3
+leaves no runnable round, and the harness preflight refuses the run instead of shortening the
+chain ([Cross-harness regression contract](./cross-harness-regression-contract.md#subagent-nesting-depth)).
+On Claude Code the gate coordinator MUST run at a depth that keeps the
 `Agent` tool, so the agent that acts as the dev-loop coordinator dispatches the gate coordinator
 as its direct child and never routes the round through a further nested driver.
 The standalone `review` gate is outside this rule's scope, with one exception. On the dev-loop
