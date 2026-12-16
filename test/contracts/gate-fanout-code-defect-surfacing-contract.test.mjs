@@ -32,8 +32,8 @@ test("the copilot-pr-followup skill keeps no child gate recipe, fixer guard step
     assert.ok(!skill.includes(gone), `the skill no longer holds ${gone}`);
   }
   const fixer = await readRepo("agents/templates/fixer.md");
-  assert.match(fixer, /pre-write-remote-freshness-guard\.mjs --branch <mutationAuthority\.branch>/);
-  assert.match(fixer, /pre-commit-branch-guard\.mjs --expected-branch <mutationAuthority\.branch>/);
+  assert.match(fixer, /pre-write-remote-freshness-guard\.mjs --branch '<mutationAuthority\.branch>'/);
+  assert.match(fixer, /pre-commit-branch-guard\.mjs --expected-branch '<mutationAuthority\.branch>'/);
 });
 
 test("adversarial-owner discovery survives wording changes and refuses broken routing", () => {

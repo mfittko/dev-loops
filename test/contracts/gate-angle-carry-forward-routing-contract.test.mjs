@@ -154,6 +154,7 @@ test("Phase 3 writer-flag matcher accepts sanctioned forms and rejects --provena
     "`write-gate-findings-log.mjs --findings-file <p> --provenance '<json>'`",
     "`write-gate-findings-log.mjs --findings-file <p> --emit-plan <path>`",
     "`write-gate-findings-log.mjs --findings-file <p> --verdict clean`",
+    "`cli/index.mjs gate write-findings-log --findings-file <p> --provenance '<json>'`",
   ]) assert.match(bad, WRITER_FORBIDDEN_FLAGS);
 });
 
