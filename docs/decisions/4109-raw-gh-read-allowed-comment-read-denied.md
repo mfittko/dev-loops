@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-15 ([issue 3906](https://github.com/mfittko/dev-loops/issues/3906), slice r32).
 
+Amended by [4148](4148-raw-gh-comment-read-allowed.md): the read check is removed, and a raw read that prints comment or review text passes.
+
 Amends [3761](3761-raw-gh-wrapper-only-bash-gate-rule.md) (the record is numbered by its PR, because issue 3906 already owns a record): the rule no longer denies `gh issue view`, `gh issue list` and `gh pr view`.
 
 ## Context
