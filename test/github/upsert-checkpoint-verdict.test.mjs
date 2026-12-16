@@ -14845,7 +14845,7 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) {
   });
 }
 
-// Issue 4141: a CRLF draft still matches, and an unrecognized own pending draft refuses every mode.
+// A CRLF draft still matches, and an unrecognized own pending draft refuses every mode.
 const toCrlf = (text) => text.replace(/\n/g, "\r\n");
 const CRLF_HUMAN_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(HUMAN_PENDING_BODY) };
 const CRLF_WRAPPED_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(wrapHuman(HUMAN_PENDING_BODY)) };
@@ -14870,10 +14870,11 @@ for (const [label, pending] of [["a CRLF mechanical draft", CRLF_HUMAN_PENDING],
 
 test("issue 4141: --submit pending with an opener over a CRLF draft finds the draft instead of refusing", async () => {
   await withTempDir(async (tempDir) => {
-    const { call } = await runHumanStyle(tempDir, { submit: "pending", pending: [CRLF_HUMAN_PENDING], extra: { interactiveConfirm: false } });
-    let failure = null;
-    try { await call(); } catch (error) { failure = error; }
-    assert.doesNotMatch(String(failure?.message ?? ""), /no own same-head pending review draft exists|own_pending_review_blocks_post/);
+    const { call, calls } = await runHumanStyle(tempDir, { submit: "pending", pending: [CRLF_HUMAN_PENDING], extra: { interactiveConfirm: false } });
+    const result = await call();
+    assert.equal(result.action, "updated");
+    assert.equal(result.commentId, 8001);
+    assert.equal(calls.some((c) => c.args.includes("POST")), false);
   }, { prefix: "dev-loops-upsert-crlf-pending-" });
 });
 
