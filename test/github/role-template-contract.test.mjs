@@ -520,7 +520,7 @@ test("each gate's pinned rendering of the gate-coordinator template keeps step 0
     assert.ok(printed.includes("`git -C \"$W\" rev-parse HEAD` must equal $H"), `${gate}: head check`);
     for (const n of judged) assert.equal(printed.includes(step(n)), gate !== "review", `${gate}: step ${n}`);
     assert.equal(printed.includes("On the `review` gate run no judge"), gate === "review", `${gate}: review-only paragraph`);
-    // The draft_gate emitter reads CI itself (r35); only pre_approval_gate keeps the coordinator's CI read and the --ci-file argument.
+    // The draft_gate emitter reads CI itself; only pre_approval_gate keeps the coordinator's CI read and the --ci-file argument.
     const ciRead = "scripts/github/wait-pr-checks.mjs --repo";
     assert.equal(printed.includes(step("6")), gate === "pre_approval_gate", `${gate}: step 6`);
     assert.equal(printed.includes(ciRead), gate === "pre_approval_gate", `${gate}: wait-pr-checks read`);

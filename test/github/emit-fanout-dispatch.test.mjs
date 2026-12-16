@@ -139,7 +139,7 @@ test("verification emission stamps the plan and cannot resume another verificati
   });
 });
 
-test("the carry-plan refusal names the resolver command with the latest closed prior head as --prev-head, not the last file name or a blocked head (r35)", async () => {
+test("the carry-plan refusal names the resolver command with the latest closed prior head as --prev-head, not the last file name or a blocked head", async () => {
   await withTmpDir(async (repoRoot) => {
     await seedBundle(repoRoot);
     const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
@@ -3320,7 +3320,7 @@ async function emitWithStubbedCi(gate, ciReadResult, tmp, extraArgs = []) {
 }
 const ciRead = (code, body) => ({ code, stdout: JSON.stringify({ ok: true, headSha: HEAD_SHA, ...body }), stderr: "" });
 
-test("emit-fanout-dispatch.mjs draft_gate without --ci-file reads current-head CI itself and passes the CI step on settled green CI (r35)", async () => {
+test("emit-fanout-dispatch.mjs draft_gate without --ci-file reads current-head CI itself and passes the CI step on settled green CI", async () => {
   await withTmpDir(async (tmp) => {
     const { status, calls, out } = await emitWithStubbedCi("draft_gate", ciRead(0, { status: "success", settled: true, ciStatus: "success" }), tmp);
     assert.equal(status, 1);
@@ -3337,7 +3337,7 @@ for (const [label, code, body, nextAction, ciStatus] of [
   ["red", 1, { status: "failure", settled: true, ciStatus: "failure", failedChecks: [{ name: "build" }] }, "fix_ci_failure", "failure"],
   ["pending", 2, { status: "pending", settled: false, ciStatus: "pending" }, "wait_for_ci", "pending"],
 ]) {
-  test(`emit-fanout-dispatch.mjs draft_gate without --ci-file refuses ${label} CI read by the emitter with ci_not_green and ${nextAction} (r35)`, async () => {
+  test(`emit-fanout-dispatch.mjs draft_gate without --ci-file refuses ${label} CI read by the emitter with ci_not_green and ${nextAction}`, async () => {
     await withTmpDir(async (tmp) => {
       const { status, out } = await emitWithStubbedCi("draft_gate", ciRead(code, body), tmp);
       assert.equal(status, 1);
@@ -3354,7 +3354,7 @@ for (const [label, read] of [
   ["a timed-out read", { code: null, stdout: "", stderr: "", timedOut: true }],
   ["a non-JSON read", { code: 0, stdout: "not json", stderr: "" }],
 ]) {
-  test(`emit-fanout-dispatch.mjs draft_gate without --ci-file refuses ${label} with ci_not_green, ciStatus unknown and a --ci-file recovery (r35)`, async () => {
+  test(`emit-fanout-dispatch.mjs draft_gate without --ci-file refuses ${label} with ci_not_green, ciStatus unknown and a --ci-file recovery`, async () => {
     await withTmpDir(async (tmp) => {
       const { status, out } = await emitWithStubbedCi("draft_gate", read, tmp);
       assert.equal(status, 1);
@@ -3367,7 +3367,7 @@ for (const [label, read] of [
   });
 }
 
-test("emit-fanout-dispatch.mjs draft_gate refuses a green CI read for another head, and --ci-file overrides the emitter's own read (r35)", async () => {
+test("emit-fanout-dispatch.mjs draft_gate refuses a green CI read for another head, and --ci-file overrides the emitter's own read", async () => {
   await withTmpDir(async (tmp) => {
     const other = await emitWithStubbedCi("draft_gate", { code: 0, stdout: JSON.stringify({ ok: true, headSha: "d".repeat(40), status: "success", settled: true, ciStatus: "success" }), stderr: "" }, tmp);
     assert.equal(other.out.refusal, "ci_not_green");
@@ -3379,7 +3379,7 @@ test("emit-fanout-dispatch.mjs draft_gate refuses a green CI read for another he
   });
 });
 
-test("emit-fanout-dispatch.mjs pre_approval_gate without --ci-file reads no CI (r35)", async () => {
+test("emit-fanout-dispatch.mjs pre_approval_gate without --ci-file reads no CI", async () => {
   await withTmpDir(async (tmp) => {
     const { calls, out } = await emitWithStubbedCi("pre_approval_gate", ciRead(1, { ciStatus: "failure" }), tmp);
     assert.equal(calls.length, 0);
@@ -3387,7 +3387,7 @@ test("emit-fanout-dispatch.mjs pre_approval_gate without --ci-file reads no CI (
   });
 });
 
-test("emit-fanout-dispatch.mjs draft_gate with gates.draft.requireCi false reads no CI, with or without --ci-file (r35)", async () => {
+test("emit-fanout-dispatch.mjs draft_gate with gates.draft.requireCi false reads no CI, with or without --ci-file", async () => {
   await withTmpDir(async (tmp) => {
     const args = ["--repo", REPO, "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD_SHA, "--tmp-root", tmp];
     // requireCi false opts the draft gate out of the CI stop, so a red result no longer refuses.
