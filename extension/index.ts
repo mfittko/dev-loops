@@ -7,7 +7,6 @@ import { createExtensionCoreRuntime } from './checks.ts';
 import { createPostMergeUpdateHook } from './post-merge-update.ts';
 import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adapter.ts';
 import { loadDevLoopConfig, resolveRoleModel } from '@dev-loops/core/config';
-import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
 import {
   createChildRoleGateRegistrar,
   loadRegisterRequiredChildExtensions,
@@ -52,7 +51,7 @@ function piAgentDir(env: NodeJS.ProcessEnv): string {
   const configured = env[CODING_AGENT_DIR_ENV];
   const home = env.HOME || env.USERPROFILE || os.homedir();
   if (configured === '~') return home;
-  if (configured?.startsWith('~/')) return path.join(home, configured.slice(2));
+  if (configured?.startsWith('~/') || configured?.startsWith('~\\')) return path.join(home, configured.slice(2));
   return configured || path.join(home, '.pi', 'agent');
 }
 
@@ -68,15 +67,20 @@ function configuredSubagentDepth(configPath: string): number | undefined {
 }
 
 /**
- * Refuse a top-level `dev-loop` launch whose effective nesting ceiling forbids the gate round.
+ * Refuse a `dev-loop` launch whose effective nesting ceiling forbids the gate round.
  * Only the top-level process's ceiling is load-bearing: pi-subagents clamps a child's value with
- * `Math.min(parent, agent)` and a child reads its parent's runtime value. The hook reads the
- * current values, so a config edit without a pi restart passes here and still fails closed at the
- * round's fan-out.
+ * `Math.min(parent, agent)` and a child reads its parent's runtime value, so only a native async
+ * child session is exempt — pi-subagents sets the child flag in-process, so the bare flag would
+ * exempt every session in the process. The hook reads the current values, so a config edit without
+ * a pi restart passes here and still fails closed at the round's fan-out.
  */
-function subagentDepthRefusal(input: { agent?: unknown } | undefined, env: NodeJS.ProcessEnv): string | null {
-  if (input?.agent !== 'dev-loop') return null;
-  if ((env[NATIVE_PI_CHILD_MARKER] ?? '').trim() !== '') return null;
+function subagentDepthRefusal(
+  input: { agent?: unknown } | undefined,
+  env: NodeJS.ProcessEnv,
+  sessionId?: string,
+): string | null {
+  if (typeof input?.agent !== 'string' || normalizeAgentName(input.agent) !== 'dev-loop') return null;
+  if (isNativePiAsyncChildSession(env, sessionId)) return null;
   const configPath = path.join(piAgentDir(env), SUBAGENT_CONFIG_SUBPATH);
   const ceiling =
     parseSubagentDepth(env[SUBAGENT_MAX_DEPTH_ENV]) ?? configuredSubagentDepth(configPath) ?? DEFAULT_SUBAGENT_MAX_DEPTH;
@@ -97,7 +101,7 @@ function subagentDepthRefusal(input: { agent?: unknown } | undefined, env: NodeJ
 // re-export so tests can reach the same binding the session_start handler calls.
 import { checkAgentSetRendered, findProjectRoot, isDevLoopsAgentsCheckout, renderProjectAgents, syncPackagedAgents } from './sync-packaged-agents.ts';
 export { syncPackagedAgents };
-import { decidePiToolCall, isReadOnlyPiRole, resolvePiRole } from './readonly-role-gate.ts';
+import { decidePiToolCall, isNativePiAsyncChildSession, isReadOnlyPiRole, normalizeAgentName, resolvePiRole } from './readonly-role-gate.ts';
 
 // The calling session's own role for one handler call: resolved from its system prompt, with the
 // session id scoping the untagged native-async-child fail-closed row (readonly-role-gate.ts).
@@ -157,7 +161,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   adapter.on('tool_call', (event, ctx) => {
     const { toolName, input } = event as { toolName?: string; input?: { agent?: unknown; command?: unknown } };
     if (toolName === 'subagent') {
-      const depthRefusal = subagentDepthRefusal(input, process.env);
+      const depthRefusal = subagentDepthRefusal(input, process.env, ctx.getSessionId?.());
       if (depthRefusal) return { block: true, reason: depthRefusal };
       if (ctx.cwd) {
         // refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;

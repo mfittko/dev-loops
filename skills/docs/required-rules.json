@@ -203,6 +203,10 @@
       "id": "COPILOT-STATE-WATCH-PERSISTENCE"
     },
     {
+      "id": "CROSS-HARNESS-SUBAGENT-DEPTH-3",
+      "enforcement": "doc"
+    },
+    {
       "id": "DESIGN-SIMPLEST-FIRST",
       "enforcement": "doc"
     },

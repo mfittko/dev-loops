@@ -26,6 +26,8 @@ const SANCTIONED_PULL_RE = new RegExp(
 const parseSanctionedPullLine = (command: string) => SANCTIONED_PULL_RE.test(command.trim());
 const JUDGE_DECISION_CHECK_RE = /^dev-loops-run scripts\/loop\/check-judge-decision\.mjs --file [\w.\/#-]*tmp\/gate-judge\/[\w.\/#-]+\.json$/;
 const stripPluginNamespace = (agentType: string) => agentType.slice(agentType.lastIndexOf(':') + 1);
+/** The bare role name: trimmed, with any plugin namespace prefix dropped (`dev-loops:judge` -> `judge`). */
+export const normalizeAgentName = (agentType: string) => stripPluginNamespace(agentType).trim();
 /**
  * The plugin namespace a tag value names: the text before its first `:`, trimmed; '' when the value
  * carries no namespace. Read off the same trimmed value as the bare name so a `dev-loops:`-prefixed
@@ -136,17 +138,18 @@ export const DEV_LOOPS_ROLES = Object.freeze([
 const ACTIVE_AGENT_RE = /<active_agent name="([^"]*)"\/>/g;
 
 /**
- * True when the *calling* session is the untagged native async child the fail-closed row targets.
+ * True when the *calling* session is a native async child session.
  *
  * The native async runner sets the child flag in-process, so the flag is shared by every session in
  * the process and cannot by itself separate the child from an untagged main agent running alongside
  * it: reading the bare flag would lock the operator's own session to the pull line. Requiring the
  * canonical native-async pair (child flag plus a non-blank parent session, via
  * `isNativePiAsyncContext`) and a non-blank calling session id that differs from the recorded
- * parent scopes the fail-closed to the child itself — the untagged main agent, whose own session
- * id equals the recorded parent, and a session with no usable id, both stay unrestricted.
+ * parent scopes the caller to the child itself — the untagged main agent, whose own session
+ * id equals the recorded parent, and a session with no usable id, both stay unrestricted. The Pi
+ * subagent depth preflight consumes the same scoping.
  */
-function isNativePiAsyncChildSession(
+export function isNativePiAsyncChildSession(
   env: Record<string, string | undefined>,
   sessionId: string | undefined,
 ): boolean {
@@ -171,7 +174,7 @@ export function resolvePiRole({ systemPrompt, env = process.env, sessionId }: {
 }): string | null {
   const raws = [...(systemPrompt ?? '').matchAll(ACTIVE_AGENT_RE)].map((m) => m[1]);
   if (raws.length === 0) return isNativePiAsyncChildSession(env, sessionId) ? '' : null;
-  const names = new Set(raws.map((raw) => stripPluginNamespace(raw).trim()));
+  const names = new Set(raws.map(normalizeAgentName));
   if (names.size !== 1) return '';
   const [name] = names;
   if (name === '') return '';

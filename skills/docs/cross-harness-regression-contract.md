@@ -113,28 +113,38 @@ The Claude PreToolUse seam keeps two Bash-gate rules the shared module does not 
 
 ## Subagent nesting depth
 
-Every harness MUST provide subagent nesting depth 3 for a gate round: the dev-loop coordinator, the
-fresh-context gate coordinator it dispatches, then the round's reviewers
+<!-- rule: CROSS-HARNESS-SUBAGENT-DEPTH-3 -->
+`CROSS-HARNESS-SUBAGENT-DEPTH-3`: Every harness MUST provide subagent nesting depth 3 for a gate
+round: the dev-loop coordinator, the fresh-context gate coordinator it dispatches, then the
+round's reviewers
 ([Gate coordinator rules](./gate-coordinator-contract.md#round-owner-the-gate-coordinator)). The
 round has no two-level shape, so a ceiling below 3 leaves no runnable round, and no code path
 downgrades a round to two levels. Each harness adapter owns its own preflight.
 
 On Pi the preflight is a branch of the `subagent` `tool_call` hook in `extension/index.ts`. It
-refuses a top-level `dev-loop` launch when the effective pi-subagents ceiling is below 3, before
-the run starts and before the round builds any context, evidence or emit plan. Only the top-level
-process's ceiling is load-bearing, because pi-subagents clamps a child's value to its parent's, so
-a child process marked `PI_SUBAGENT_CHILD` is never refused; a launch of any other agent is not
-checked. The ceiling mirrors pi-subagents' top-level resolution: `PI_SUBAGENT_MAX_DEPTH`, else
-`maxSubagentDepth` in `<agent dir>/extensions/subagent/config.json` (`PI_CODING_AGENT_DIR`
-resolves `<agent dir>`, tilde forms included, else `~/.pi/agent`), else the shipped default of 2.
-An unreadable or malformed config file keeps the default, which is what pi-subagents itself runs
-with. The refusal names both knobs, the config path, the value 3 and the pi restart, because
-pi-subagents reads both when its extension registers: a config edit without a restart passes the
-hook and still fails closed at the round's fan-out.
-`test/extension-pi-agent-tools.test.mjs` pins the default, the environment override, the config
-file under a `PI_CODING_AGENT_DIR` fixture and its tilde forms, the malformed-config fallback, the
-child marker and the other-agent launch. Claude Code has no such ceiling and keeps its own depth
-rule inside `GATE-EXEC-GATE-COORDINATOR`, so its assets, hooks and headless path are unchanged.
+refuses a `dev-loop` launch when the effective pi-subagents ceiling is below 3, before
+the run starts and before the round builds any context, evidence or emit plan. The launch's
+`agent` name is trimmed and stripped of any plugin namespace before the comparison, so
+`dev-loops:dev-loop` and ` dev-loop ` are checked too; a launch of any other agent is not checked.
+Only the top-level session's ceiling is load-bearing, because pi-subagents clamps a child's value
+to its parent's, so a native async child session is exempt: the `PI_SUBAGENT_CHILD=1` plus
+`PI_SUBAGENT_PARENT_SESSION` pair, with a non-blank calling session id that differs from the
+recorded parent (the same scoping as the read-only role gate, because pi-subagents sets the child
+flag in-process and every session in the process shares it). The ceiling mirrors pi-subagents'
+`resolveCurrentMaxSubagentDepth`: `PI_SUBAGENT_MAX_DEPTH`, else `maxSubagentDepth` in
+`<agent dir>/extensions/subagent/config.json` (`PI_CODING_AGENT_DIR` resolves `<agent dir>`,
+expanding `~`, `~/` and `~\` and leaving every other form literal, else `~/.pi/agent`), else the
+shipped default of 2. The depth parse mirrors pi-subagents' `normalizeNonNegativeInteger`, so a
+blank `PI_SUBAGENT_MAX_DEPTH` is the ceiling 0 and the launch is refused instead of falling
+through to the config file. An unreadable or malformed config file keeps the default, which is
+what pi-subagents itself runs with. The refusal names both knobs, the config path, the value 3 and
+the pi restart, because pi-subagents reads both when its extension registers: a config edit
+without a restart passes the hook and still fails closed at the round's fan-out.
+`test/extension-pi-agent-tools.test.mjs` pins the default, the environment override, a blank
+environment value, the config file under a `PI_CODING_AGENT_DIR` fixture and its tilde and literal
+path forms, the malformed and unreadable-config fallbacks, the native-async child scoping and the
+other-agent launch. Claude Code has no such ceiling and keeps its own depth rule inside
+`GATE-EXEC-GATE-COORDINATOR`, so its assets, hooks and headless path are unchanged.
 
 ## Non-goals
 

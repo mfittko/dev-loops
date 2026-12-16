@@ -1,7 +1,7 @@
 import { afterAll, test } from "bun:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { mkdtemp as mkdtempUntracked, mkdir, writeFile, readFile, readdir, symlink, lstat, access, rm } from "node:fs/promises";
+import { chmod, mkdtemp as mkdtempUntracked, mkdir, writeFile, readFile, readdir, symlink, lstat, access, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ import {
   syncProjectAgentsDir,
 } from "../extension/sync-packaged-agents.ts";
 import extension from "../extension/index.ts";
-import { NATIVE_PI_CHILD_MARKER } from "@dev-loops/core/loop/run-context";
+import { NATIVE_PI_CHILD_MARKER, NATIVE_PI_PARENT_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 
 // Every temp dir this suite creates is removed once the suite ends, pass or fail.
 const tempDirs = [];
@@ -501,7 +501,13 @@ test("project-agent sync tolerates the symlink disappearing before replacement",
 // top-level process needs `maxSubagentDepth` 3; below it the gate round cannot fan out and the
 // launch is refused before the run starts. The per-agent run budget is frontmatter `timeoutMs`.
 const DEV_LOOP_LAUNCH = { agent: "dev-loop", task: "1650" };
-const DEPTH_ENV_KEYS = ["HOME", "PI_CODING_AGENT_DIR", "PI_SUBAGENT_MAX_DEPTH", NATIVE_PI_CHILD_MARKER];
+const DEPTH_ENV_KEYS = [
+  "HOME",
+  "PI_CODING_AGENT_DIR",
+  "PI_SUBAGENT_MAX_DEPTH",
+  NATIVE_PI_CHILD_MARKER,
+  NATIVE_PI_PARENT_SESSION_MARKER,
+];
 
 /** The extension's `tool_call` handler, as Pi registers it. */
 function subagentToolCall() {
@@ -525,13 +531,36 @@ async function withPiEnv(overrides, fn) {
   }
 }
 
-const launchSubagent = (cwd, input = DEV_LOOP_LAUNCH) => subagentToolCall()({ toolName: "subagent", input }, { cwd });
+const launchSubagent = (cwd, input = DEV_LOOP_LAUNCH, sessionId) =>
+  subagentToolCall()(
+    { toolName: "subagent", input },
+    { cwd, ...(sessionId === undefined ? {} : { sessionManager: { getSessionId: () => sessionId } }) },
+  );
+
+const depthConfigPath = (agentDir) => path.join(agentDir, "extensions", "subagent", "config.json");
 
 async function writeSubagentConfig(agentDir, config) {
-  const configPath = path.join(agentDir, "extensions", "subagent", "config.json");
+  const configPath = depthConfigPath(agentDir);
   await mkdir(path.dirname(configPath), { recursive: true });
   await writeFile(configPath, typeof config === "string" ? config : JSON.stringify(config));
   return configPath;
+}
+
+/** A depth refusal carries its identity prefix and names both knobs, the config path, 3, the ceiling and the restart. */
+function assertDepthRefusal(res, configPath, ceiling) {
+  assert.equal(res.block, true);
+  assert.match(res.reason, /^subagent_depth_insufficient/);
+  for (const needle of [
+    "maxSubagentDepth",
+    configPath,
+    "PI_SUBAGENT_MAX_DEPTH=3",
+    "depth 3",
+    `ceiling is ${ceiling}`,
+    "no two-level fallback",
+  ]) {
+    assert.ok(res.reason.includes(needle), `refusal must name ${needle}: ${res.reason}`);
+  }
+  assert.match(res.reason, /restart pi/);
 }
 
 test("#2455 only the dev-loop and gate-coordinator agents declare a per-agent timeoutMs budget", async () => {
@@ -558,23 +587,28 @@ test("#2455 renderPiAgent keeps both per-agent timeoutMs budgets", async () => {
 test("#2455 a dev-loop launch is refused at the default ceiling of 2, naming both knobs, 3 and the pi restart", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-home-"));
   await withPiEnv({ HOME: home }, async () => {
-    const res = await launchSubagent(home);
-    assert.equal(res.block, true);
-    const configPath = path.join(home, ".pi", "agent", "extensions", "subagent", "config.json");
-    for (const needle of ["maxSubagentDepth", "PI_SUBAGENT_MAX_DEPTH", "depth 3", "ceiling is 2", "no two-level fallback", configPath]) {
-      assert.ok(res.reason.includes(needle), `refusal must name ${needle}: ${res.reason}`);
-    }
-    assert.match(res.reason, /restart pi/);
+    assertDepthRefusal(await launchSubagent(home), depthConfigPath(path.join(home, ".pi", "agent")), 2);
   });
 });
 
 test("#2455 PI_SUBAGENT_MAX_DEPTH below 3 refuses a dev-loop launch", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-env-"));
   await withPiEnv({ HOME: home, PI_SUBAGENT_MAX_DEPTH: "2" }, async () => {
-    const res = await launchSubagent(home);
-    assert.equal(res.block, true);
-    assert.match(res.reason, /ceiling is 2/);
+    assertDepthRefusal(await launchSubagent(home), depthConfigPath(path.join(home, ".pi", "agent")), 2);
   });
+});
+
+// pi-subagents' normalizeNonNegativeInteger (src/shared/types.js in the installed pi-subagents bundle)
+// maps "" and "  " to 0 (Number("") === 0, a non-negative integer), so a blank PI_SUBAGENT_MAX_DEPTH is
+// a ceiling of 0 and never falls through to the config file; the hook mirrors that parse and refuses.
+test("#2455 a blank PI_SUBAGENT_MAX_DEPTH is the ceiling 0 that normalizeNonNegativeInteger parses", async () => {
+  const agentDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-blank-"));
+  const configPath = await writeSubagentConfig(agentDir, { maxSubagentDepth: 3 });
+  for (const blank of ["", "   "]) {
+    await withPiEnv({ HOME: agentDir, PI_CODING_AGENT_DIR: agentDir, PI_SUBAGENT_MAX_DEPTH: blank }, async () => {
+      assertDepthRefusal(await launchSubagent(agentDir), configPath, 0);
+    });
+  }
 });
 
 test("#2455 the environment knob outranks the config file and ignores an unparseable value", async () => {
@@ -604,6 +638,7 @@ test("#2455 the config path follows PI_CODING_AGENT_DIR, including its tilde for
   for (const [configured, relativeConfig] of [
     ["~", path.join("extensions", "subagent", "config.json")],
     ["~/custom", path.join("custom", "extensions", "subagent", "config.json")],
+    ["~\\win", path.join("win", "extensions", "subagent", "config.json")],
   ]) {
     const configPath = path.join(home, relativeConfig);
     await mkdir(path.dirname(configPath), { recursive: true });
@@ -614,29 +649,97 @@ test("#2455 the config path follows PI_CODING_AGENT_DIR, including its tilde for
   }
 });
 
-test("#2455 an unreadable or malformed subagent config falls back to the ceiling of 2", async () => {
-  const agentDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-malformed-"));
-  for (const config of ["not json", { maxSubagentDepth: "many" }, { maxSubagentDepth: -1 }, [3]]) {
-    await writeSubagentConfig(agentDir, config);
-    await withPiEnv({ HOME: agentDir, PI_CODING_AGENT_DIR: agentDir }, async () => {
-      const res = await launchSubagent(agentDir);
-      assert.equal(res.block, true, `${JSON.stringify(config)} must fall back to the ceiling of 2`);
-      assert.match(res.reason, /ceiling is 2/);
+test("#2455 PI_CODING_AGENT_DIR forms pi-subagents leaves literal stay literal", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-literal-"));
+  for (const configured of ["~other/agent", path.join("dev-loops-literal-agent-dir", "agent")]) {
+    await withPiEnv({ HOME: home, PI_CODING_AGENT_DIR: configured }, async () => {
+      assertDepthRefusal(await launchSubagent(home), depthConfigPath(configured), 2);
     });
   }
 });
 
-test("#2455 a child process marked PI_SUBAGENT_CHILD is never depth-refused", async () => {
+test("#2455 a malformed subagent config falls back to the ceiling of 2", async () => {
+  const agentDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-malformed-"));
+  const configPath = depthConfigPath(agentDir);
+  for (const config of ["not json", { maxSubagentDepth: "many" }, { maxSubagentDepth: -1 }, [3]]) {
+    await writeSubagentConfig(agentDir, config);
+    await withPiEnv({ HOME: agentDir, PI_CODING_AGENT_DIR: agentDir }, async () => {
+      assertDepthRefusal(await launchSubagent(agentDir), configPath, 2);
+    });
+  }
+});
+
+test("#2455 an unreadable subagent config (ENOENT, EISDIR, ELOOP, EACCES) falls back to the ceiling of 2", async () => {
+  const unreadable = [];
+
+  const missing = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-enoent-"));
+  unreadable.push([missing, depthConfigPath(missing)]);
+
+  const directory = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-eisdir-"));
+  await mkdir(depthConfigPath(directory), { recursive: true });
+  unreadable.push([directory, depthConfigPath(directory)]);
+
+  const loop = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-eloop-"));
+  await mkdir(path.dirname(depthConfigPath(loop)), { recursive: true });
+  await symlink(depthConfigPath(loop), depthConfigPath(loop));
+  unreadable.push([loop, depthConfigPath(loop)]);
+
+  if (process.getuid?.() !== 0) {
+    const denied = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-eacces-"));
+    const configPath = await writeSubagentConfig(denied, { maxSubagentDepth: 3 });
+    await chmod(configPath, 0o000);
+    unreadable.push([denied, configPath]);
+  }
+
+  for (const [agentDir, configPath] of unreadable) {
+    await withPiEnv({ HOME: agentDir, PI_CODING_AGENT_DIR: agentDir }, async () => {
+      assertDepthRefusal(await launchSubagent(agentDir), configPath, 2);
+    });
+  }
+});
+
+// pi-subagents sets PI_SUBAGENT_CHILD in-process, so the flag is shared by every session in the
+// process: only a native async child session (the child flag plus a non-blank parent session, and
+// a non-blank calling session id differing from the parent marker) is exempt from the preflight.
+test("#2455 a native async child session is never depth-refused", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-child-"));
-  await withPiEnv({ HOME: home, [NATIVE_PI_CHILD_MARKER]: "1" }, async () => {
-    assert.deepEqual(await launchSubagent(home), { block: false });
+  const env = { HOME: home, [NATIVE_PI_CHILD_MARKER]: "1", [NATIVE_PI_PARENT_SESSION_MARKER]: "parent-1" };
+  await withPiEnv(env, async () => {
+    assert.deepEqual(await launchSubagent(home, DEV_LOOP_LAUNCH, "child-1"), { block: false });
+  });
+});
+
+test("#2455 the shared child marker alone never exempts a session from the depth preflight", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-not-child-"));
+  const configPath = depthConfigPath(path.join(home, ".pi", "agent"));
+  const childEnv = { HOME: home, [NATIVE_PI_CHILD_MARKER]: "1" };
+  const pairEnv = { ...childEnv, [NATIVE_PI_PARENT_SESSION_MARKER]: "parent-1" };
+  for (const [env, sessionId] of [
+    [childEnv, undefined], // lone child flag
+    [childEnv, "child-1"], // child flag without a parent session
+    [pairEnv, "parent-1"], // calling session is the recorded parent
+    [pairEnv, undefined], // no calling session id
+    [{ ...childEnv, [NATIVE_PI_PARENT_SESSION_MARKER]: "  " }, "child-1"], // blank parent session
+  ]) {
+    await withPiEnv(env, async () => {
+      assertDepthRefusal(await launchSubagent(home, DEV_LOOP_LAUNCH, sessionId), configPath, 2);
+    });
+  }
+});
+
+test("#2455 a namespaced or padded dev-loop agent name is still depth-refused", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-agent-name-"));
+  await withPiEnv({ HOME: home }, async () => {
+    for (const agent of ["dev-loops:dev-loop", " dev-loop ", "dev-loops:dev-loop "]) {
+      assertDepthRefusal(await launchSubagent(home, { agent, task: "x" }), depthConfigPath(path.join(home, ".pi", "agent")), 2);
+    }
   });
 });
 
 test("#2455 the depth preflight never refuses a launch of another agent", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-other-agent-"));
   await withPiEnv({ HOME: home }, async () => {
-    for (const agent of ["gate-coordinator", "quality", "review", "developer", "fixer"]) {
+    for (const agent of ["gate-coordinator", "quality", "review", "developer", "fixer", "dev-loops:gate-coordinator", " gate-coordinator "]) {
       assert.deepEqual(await launchSubagent(home, { agent, task: "x" }), { block: false }, `${agent} must not be depth-refused`);
     }
     assert.deepEqual(await launchSubagent(home, { task: "x" }), { block: false });
