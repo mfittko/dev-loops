@@ -1579,7 +1579,7 @@ export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghComma
   if (!match) {
     if (pending.length === 0) return null;
     // GitHub allows one pending review per user, so a create would 422. The tool never submits, rewrites or deletes a draft it does not recognize (GATE-REVIEW-SUBMIT-MODES).
-    const recovery = `submit or delete pending review ${pending[0].id} on the pull request, then rerun --submit pending`;
+    const recovery = `operator: submit or delete pending review ${pending[0].id} on the pull request, then rerun --submit pending`;
     throw Object.assign(
       new Error(`Cannot post the review verdict for ${repo}#${pr}: your own pending review ${pending[0].id} blocks it (own_pending_review_blocks_post). Its body does not carry the review gate header. Recovery: ${recovery}.`),
       { reason: "own_pending_review_blocks_post", reviewId: pending[0].id, recovery },

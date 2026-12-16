@@ -10104,7 +10104,7 @@ test("#1912 (Copilot): a FOREIGN same-head pending review (no dev-loops gate-rev
     }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir }), (error) => {
       assert.equal(error.reason, "own_pending_review_blocks_post");
       assert.equal(error.reviewId, 5555);
-      assert.match(error.recovery, /submit or delete pending review 5555.*rerun --submit pending/);
+      assert.match(error.recovery, /^operator: submit or delete pending review 5555.*rerun --submit pending/);
       return true;
     });
     // The human's draft (id 5555) is never submitted, rewritten or deleted, and no create is sent.
@@ -14909,7 +14909,7 @@ for (const [submit, withOpener] of [["pending", false], ["comment", false], ["ap
         assert.equal(error.reason, "own_pending_review_blocks_post");
         assert.equal(error.reviewId, 8001);
         assert.match(error.message, /review gate header/);
-        assert.match(error.recovery, /submit or delete pending review 8001/);
+        assert.match(error.recovery, /^operator: submit or delete pending review 8001/);
         return true;
       });
       assert.equal(writeCalls(calls).length, 0);
