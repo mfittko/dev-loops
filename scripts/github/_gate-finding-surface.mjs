@@ -1484,12 +1484,14 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
  * Submitting or deleting that would be data loss, so this fails closed to a
  * dev-loops draft — only a pending review whose body carries the
  * `### Gate review: \`review\`` header (REVIEW_GATE_PENDING_HEADER_RE) is
- * treated as resolvable; a foreign/manual draft is reported as absent and
- * left untouched. The returned `sameHead` flag reports whether the pending
+ * treated as resolvable; a foreign/manual draft is left untouched and makes
+ * this throw `own_pending_review_blocks_post` with the review id and a
+ * `recovery`. The returned `sameHead` flag reports whether the pending
  * review's `commit_id` matches this round's head, so the caller can submit a
  * same-head pending as-is but clear a stale one before creating fresh (a
  * stale pending left in place would 422 the create). Returns
- * `{ id, commitId, body, commentUrl, sameHead }` or `null`.
+ * `{ id, commitId, body, commentUrl, sameHead }`, or `null` when no pending
+ * review with an integer id exists.
  */
 // Anchored to the START of the body (no `m` flag): a foreign draft that
 // merely quotes the header line lower down must never match (GATE-REVIEW-SUBMIT-MODES).
@@ -1570,17 +1572,24 @@ export function assertHumanReviewVocabulary(text, { angleNames = [], source = "f
 export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
   const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
   // A draft that carries a pending opener (ADR 3905) starts with the opener, so the header is read inside the wrapper.
-  const match = flattenPaginatedSlurp(payload).find((r) =>
-    r?.state === "PENDING"
-    && Number.isInteger(r?.id)
-    && REVIEW_GATE_PENDING_HEADER_RE.test(unwrapReviewDetails(typeof r?.body === "string" ? r.body : "")),
-  );
-  if (!match) return null;
+  // CRLF becomes LF once, so the wrapper close and the header match and the returned body are LF text.
+  const bodyOf = (r) => (typeof r?.body === "string" ? r.body.replace(/\r\n/g, "\n") : "");
+  const pending = flattenPaginatedSlurp(payload).filter((r) => r?.state === "PENDING" && Number.isInteger(r?.id));
+  const match = pending.find((r) => REVIEW_GATE_PENDING_HEADER_RE.test(unwrapReviewDetails(bodyOf(r))));
+  if (!match) {
+    if (pending.length === 0) return null;
+    // GitHub allows one pending review per user, so a create would 422. The tool never submits, rewrites or deletes a draft it does not recognize (GATE-REVIEW-SUBMIT-MODES).
+    const recovery = `operator: submit or delete pending review ${pending[0].id} on the pull request, then rerun --submit pending`;
+    throw Object.assign(
+      new Error(`Cannot post the review verdict for ${repo}#${pr}: your own pending review ${pending[0].id} blocks it (own_pending_review_blocks_post). Its body does not carry the review gate header. Recovery: ${recovery}.`),
+      { reason: "own_pending_review_blocks_post", reviewId: pending[0].id, recovery },
+    );
+  }
   const commitId = typeof match.commit_id === "string" ? match.commit_id : null;
   return {
     id: match.id,
     commitId,
-    body: typeof match.body === "string" ? match.body : "",
+    body: bodyOf(match),
     commentUrl: typeof match.html_url === "string" && match.html_url.trim().length > 0 ? match.html_url.trim() : null,
     sameHead: commitId !== null && commitId === headSha,
   };

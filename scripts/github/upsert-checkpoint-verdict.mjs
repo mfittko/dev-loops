@@ -497,7 +497,12 @@ Optional:
                                             its inline comments) instead of
                                             creating a second one, which 422s
                                             (#1912). \`discard\` DELETES the
-                                            caller's own pending review. --auto
+                                            caller's own pending review. Every
+                                            mode refuses with
+                                            own_pending_review_blocks_post over
+                                            an own pending review that does not
+                                            carry the review gate header, and
+                                            that review stays untouched. --auto
                                             (headless) allows only
                                             \`pending\`/\`comment\`; \`approve\`/
                                             \`request-changes\`/\`discard\` are
