@@ -517,8 +517,12 @@ test("Pi role resolver prints the mapped model, null when unmapped, and null wit
   const mapped = await makeFixtureRepo({ devloops: "version: 1\nmodels:\n  tiers:\n    pi-role-tier:\n      pi: pi-role-model\n  roleTiers:\n    pre-push-reviewer: pi-role-tier\n" });
   const unmapped = await makeFixtureRepo({ devloops: "version: 1\nmodels:\n  tiers:\n    pi-role-tier:\n      claude: sonnet\n  roleTiers:\n    pre-push-reviewer: pi-role-tier\n" });
   const broken = await makeFixtureRepo({ devloops: "version: 1\nmodels: 5\n" });
+  const direct = await makeFixtureRepo({ devloops: "version: 1\nmodels:\n  roles:\n    pre-push-reviewer: direct-role-model\n" });
   try {
     const args = ["--role", "pre-push-reviewer", "--harness", "pi"];
+    const directOut = runCli(args, { cwd: direct });
+    assert.equal(directOut.status, 0, directOut.stderr);
+    assert.deepEqual(parseJson(directOut.stdout), { ok: true, role: "pre-push-reviewer", harness: "pi", model: "direct-role-model", configErrors: [] });
     const ok = runCli(args, { cwd: mapped });
     assert.equal(ok.status, 0, ok.stderr);
     assert.deepEqual(parseJson(ok.stdout), { ok: true, role: "pre-push-reviewer", harness: "pi", model: "pi-role-model", configErrors: [] });
@@ -529,11 +533,13 @@ test("Pi role resolver prints the mapped model, null when unmapped, and null wit
     assert.equal(bad.status, 1);
     const payload = parseJson(bad.stdout);
     assert.equal(payload.ok, false);
+    assert.equal(payload.role, "pre-push-reviewer");
+    assert.equal(payload.harness, "pi");
     assert.equal(payload.model, null);
     assert.ok(payload.configErrors.length > 0);
-    for (const refused of [["--conductor", "--harness", "pi"], ["--role", "docs", "--harness", "gemini"]]) assert.equal(runCli(refused, { cwd: mapped }).status, 2);
+    for (const harness of ["gemini", "PI", "", " "]) assert.equal(runCli(["--role", "docs", "--harness", harness], { cwd: mapped }).status, 2, `harness ${JSON.stringify(harness)}`);
   } finally {
-    for (const dir of [mapped, unmapped, broken]) await rm(dir, { recursive: true, force: true });
+    for (const dir of [mapped, unmapped, broken, direct]) await rm(dir, { recursive: true, force: true });
   }
 });
 

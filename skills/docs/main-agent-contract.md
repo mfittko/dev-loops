@@ -384,15 +384,18 @@ because "the user said yes," not because it is running from a worktree.
 ## Model tier at dispatch (Pi and Claude)
 
 <!-- pi-only -->
-When dispatching a subagent, resolve its model with
-`resolveRoleModel(config, { role, harness: "pi" })` from `@dev-loops/core/config`
-(`role` = the subagent/angle name, e.g. `developer`, `refiner`, `review`, or a
-gate angle) and pass that model to the async dispatch **only when it is non-null**.
-For a routine role, `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness pi` prints the same value as `model`; only exit 0 permits the dispatch, and a refused lookup is never read as `null`.
-Pass `kind: "angle"` when resolving a **gate fan-out review angle** (e.g. `correctness`,
-`docs`, `acceptance-criteria`) so it always gets the review (high) tier, even when the angle
-name collides with a routine role such as `docs`; leave `kind` unset (or `kind: "role"`) for
-a routine **subagent role** dispatch.
+When dispatching a subagent for a routine role (e.g. `developer`, `refiner`, `review`,
+`pre-push-reviewer`), resolve its model with
+`node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness pi`
+and pass the printed `model` to the async dispatch **only when it is non-null**.
+Only exit 0 permits the dispatch; a refused or failed lookup stops it and is never read as `null`.
+A Pi subagent cannot call the JS API `resolveRoleModel(config, { role, harness: "pi" })` from
+`@dev-loops/core/config` (inline `node -e` is forbidden), so the CLI is the instruction.
+For a **gate fan-out review angle** (e.g. `correctness`, `docs`, `acceptance-criteria`) the
+resolver takes `kind: "angle"` so the angle always gets the review (high) tier, even when its
+name collides with a routine role such as `docs`; the CLI form is
+`gate resolve-role --gate <op> --angle <name> --harness pi`. Leave `kind` unset for a routine
+role dispatch.
 The built-in policy runs routine subagents (`developer`/`docs`/`fixer`/`quality`)
 on the low tier, planning (`refiner`) and critical review (the `review` role and gate
 fan-out review angles) on the high tier, and lets the conductor (`dev-loop`) inherit.
