@@ -53,7 +53,6 @@ import {
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
-  shellSegments,
 } from "./bash-command-classify.mjs";
 
 /**

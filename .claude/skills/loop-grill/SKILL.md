@@ -48,7 +48,7 @@ Before doing anything else:
 
 ## Step 1 — Load the target
 
-- **Tracker-first:** fetch the issue body (title + description) via `scripts/github/view-issue.mjs` (a raw `gh issue view` without comments also works).
+- **Tracker-first:** fetch the issue body (title + description) via `scripts/github/view-issue.mjs`.
 - **PR body:** fetch the PR body via `scripts/github/view-pr.mjs`.
 - **Local-planning:** read the plan file from disk.
 
