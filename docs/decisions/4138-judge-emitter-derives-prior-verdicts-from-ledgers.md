@@ -27,6 +27,6 @@ The record is numbered by its PR, because issue 3906 already owns a record.
 
 ## Consequences
 
-The coordinator passes no `--prior-verdict` unless the operator focus `round` text names paths. A verdict that lives outside the listed checkouts refuses and needs the explicit flag once.
+The coordinator passes no `--prior-verdict` unless the operator focus `round` text names paths with the `--gate` and `--head-sha` of the run, and the paths apply to that run only. A verdict that lives outside the listed checkouts refuses, and each later round of that gate with findings needs a new, complete path list while the verdict is missing.
 
 Revert: `git revert` of the slice PR. The trigger is a `prior_verdict_unresolvable` refusal in a retro record for a verdict that a listed checkout held.

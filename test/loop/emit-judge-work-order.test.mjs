@@ -1217,6 +1217,7 @@ test("r34: a stamped judge execution with no verdict file in any checkout refuse
     assert.match(err.recovery, /ledger file itself/);
     assert.match(err.recovery, /no judgeExecution needs none/);
     assert.match(err.recovery, /round text of the operator focus file/);
+    assert.ok(err.recovery.includes(`--gate pre_approval_gate and --head-sha ${HEAD}`), err.recovery);
     assert.doesNotMatch(err.recovery, /outputRefs|every prior head/);
     assert.equal(existsSync(path.join(root, "tmp", "gate-judge", "o-r", "pr-7", `pre_approval_gate-${HEAD}`, "judge-emit-plan.json")), false);
     // The CLI prints the recovery beside the refusal code.
@@ -1257,6 +1258,7 @@ test("r34: an unreadable prior ledger refuses naming the file and writes no plan
     assert.match(err.recovery, /gate-judge\/<repo-slug>\/pr-<N>\/<gate>-<head>\/<judgeExecution>\//);
     assert.match(err.recovery, /gate-fanin\/<repo-slug>\/pr-<N>\/<gate>-<head>\/ledger\.json/);
     assert.match(err.recovery, /round text of the operator focus file/);
+    assert.ok(err.recovery.includes(`--gate pre_approval_gate and --head-sha ${HEAD}`), err.recovery);
     assert.equal(existsSync(path.join(root, "tmp", "gate-judge")), false);
     // A valid-JSON ledger with an unknown verdict is pinned when passed as --prior-verdict.
     assert.deepEqual(priorReads(await emitJudgeWorkOrder({ ...sources, priorVerdicts: [bad] })), [bad]);
