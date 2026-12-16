@@ -220,6 +220,7 @@ models:
       conductor: { model: gpt-6.3-astra }
       tiers:
         low: { model: gpt-6.2-sol }
+        dev: { model: gpt-6.2-sol }
         high: { model: gpt-6.3-astra }
         pre-pr-strong: { model: gpt-6.3-astra }
       roles:
@@ -229,6 +230,9 @@ models:
     low:
       claude: sonnet
       pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214
+    dev:
+      claude: sonnet
+      pi: openai-codex/gpt-6.2-sol
     high:
       claude: opus
       pi: openai-codex/gpt-6.3-astra
@@ -238,7 +242,7 @@ models:
   roleTiers:
     pre-push-reviewer: pre-pr-strong
     judge: high
-    developer: low
+    developer: dev
     fixer: low
     dev-loop: low
     gate-coordinator: low
