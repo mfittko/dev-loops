@@ -588,7 +588,7 @@ test("editPr refuses new AC and DoD ticks and names the authorized recovery", as
   const { run, calls } = stubGh();
   await assert.rejects(
     () => editPr(editOpts({ body: live.replaceAll("[ ]", "[x]"), allowTick: true }), { run, currentBody: live }),
-    /CHECKLIST-SCOPE-ONE-MODEL.*2 checked row.*"Tests pass".*"Docs updated".*pre_approval verdict poster.*tick-verified-checkboxes\.mjs/s,
+    /CHECKLIST-SCOPE-ONE-MODEL.*2 checked row.*"Tests pass".*"Docs updated".*pre_approval verdict poster.*no linked issue.*operator.*tick-verified-checkboxes\.mjs.*Agents never tick/s,
   );
   assert.equal(calls.length, 0);
   assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--body", "x", "--allow-tick"]), /--allow-tick/);
