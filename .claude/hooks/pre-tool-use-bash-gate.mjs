@@ -22,9 +22,8 @@
  *     the decoded flag is not judged); a `$'...'` word in any other `gh` command (a read) passes. The deny reason names the sanctioned
  *     writers (comment-issue.mjs and edit-comment.mjs) even when the decider also denies the command.
  *   - `RAW-GH-WRAPPER-ONLY` — in a managed context, for every actor and any `--repo`, a raw `gh issue create|edit|close|reopen` or
- *     `gh label create` is denied (a `--help` form passes); a raw `gh issue view`, `gh issue list` or `gh pr view` that prints comment or review text
- *     (`--comments`, `-c`, or a `--json` list with `comments`, `reviews` or `latestReviews`) is denied too, while `gh issue view`,
- *     `gh issue list` and `gh pr view` without that output pass; the deny names the sanctioned wrapper (`RAW_GH_WRAPPERS` in the shared module).
+ *     `gh label create` is denied (a `--help` form passes); a raw `gh issue view`, `gh issue list` or `gh pr view` passes;
+ *     the deny names the sanctioned wrapper (`RAW_GH_WRAPPERS` in the shared module).
  *     A subagent's raw `gh run rerun` is denied too; role null keeps it.
  *     A subagent's raw `gh issue create` is checked first by the subagent external-write deny and keeps its terminal
  *     `SUBAGENT_EXTERNAL_WRITE` stop; role null gets the `create-issue.mjs` marker.
