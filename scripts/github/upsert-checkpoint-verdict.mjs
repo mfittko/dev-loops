@@ -950,6 +950,10 @@ function renderHumanReviewPart(findings, { repo, headSha }) {
     ...list("Later, not for this PR", findings.filter((f) => f?.judgeDisposition === "defer" && !movedQuestion(f))),
   ].join("\n");
 }
+// ADR 2149: the ledger's earlier items that the round did not confirm as addressed.
+function openEarlierItemsOf(ledger) {
+  return (ledger?.priorItems ?? []).filter((item) => item.status !== "addressed");
+}
 // ADR 3905: --interactive-confirm alone previews. The call writes nothing and returns the body it would submit with its sha256.
 // The same call plus --confirmed-preview <sha256> submits only when the recomputed submit mode and body still hash to that value,
 // so a discard or request-changes preview hash never confirms an approve over the same draft body.
@@ -2024,8 +2028,9 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   if (earlierItems.length > 0 || (gate === "review" && followUpFromHead)) {
     lines.push("", `**Earlier items${followUpFromHead ? ` (follow-up of \`${sanitizeCodeSpan(followUpFromHead)}\`)` : ""}:**`);
     for (const item of earlierItems.slice(0, MAX_RENDERED_EARLIER_ITEMS)) {
-      const text = neutralizeBareIssuePrIds(sanitizeInline(item.summary ?? item.id));
-      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${item.evidence ? ` (${neutralizeBareIssuePrIds(sanitizeInline(String(item.evidence).slice(0, 300)))})` : ""}`);
+      // Neutralize the raw text first: sanitizeInline writes `&#91;`, which a later neutralize pass would corrupt.
+      const text = sanitizeInline(neutralizeBareIssuePrIds(item.summary ?? item.id));
+      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${item.evidence ? ` (${sanitizeInline(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300)))})` : ""}`);
     }
     if (earlierItems.length > MAX_RENDERED_EARLIER_ITEMS) lines.push(`- ${earlierItems.length - MAX_RENDERED_EARLIER_ITEMS} more earlier item(s) in the ledger`);
     if (earlierItems.length === 0) lines.push("- none");
@@ -4237,6 +4242,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       submit: reviewSubmitMode,
       executionMode: options.executionMode ?? DEFAULT_EXECUTION_MODE,
       blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
+      // ADR 2149: every same-head pending return carries the open earlier items, so the submit question names them.
+      ...(openEarlierItemsOf(preloadedFindingsLedger).length > 0 ? { openEarlierItems: openEarlierItemsOf(preloadedFindingsLedger) } : {}),
       ...(operatorOnly.length > 0 ? { operatorOnly } : {}),
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
     };
@@ -4433,7 +4440,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // The stale pending draft is deleted after the confirmed preview (ADR 3905), so no preview call writes, and before the submitted-review update, whose early returns must not leave it behind.
   if (stalePending) await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: stalePending.id }, gh);
   // ADR 2149: the hand-back names every earlier item the round did not confirm as addressed, so the operator sees it in the submit question.
-  const openEarlierItems = (preloadedFindingsLedger?.priorItems ?? []).filter((item) => item.status !== "addressed");
+  const openEarlierItems = openEarlierItemsOf(preloadedFindingsLedger);
   const findingSurfaceFields = {
     ...(isReviewGate && openEarlierItems.length > 0 ? { openEarlierItems } : {}),
     ...(findingSurface

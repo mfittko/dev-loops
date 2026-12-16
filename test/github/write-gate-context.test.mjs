@@ -11605,6 +11605,16 @@ test("review earlier items: only threads the authenticated user opened count, wi
   assert.equal(items.find((item) => item.threadId === "T-own-resolved").isResolved, true);
 });
 
+test("review earlier items: an open gate-evidence finding of the previous ledger is no earlier item (ADR 3905)", () => {
+  const items = renderReviewEarlierItems({ threads: [], comments: [] }, {
+    findings: [
+      { severity: "low", angle: "gate-evidence", summary: "Tooling note", files: ["a.mjs"], judgeDisposition: "act" },
+      { severity: "low", angle: "docs", summary: "Docs note", files: ["b.mjs"], judgeDisposition: "act" },
+    ],
+  });
+  assert.deepEqual(items.map((item) => item.summary), ["Docs note"]);
+});
+
 test("review earlier items: the summary of a tool-posted thread skips its HTML comment markers, and a finding-id priorItem that a thread covers is dropped", () => {
   const finding = { severity: "medium", angle: "scope", summary: "Covered finding", files: ["a.mjs"], judgeDisposition: "unjudged" };
   const fp = fingerprintFinding(finding);

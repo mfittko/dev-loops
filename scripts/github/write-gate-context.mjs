@@ -2303,7 +2303,8 @@ export function renderReviewEarlierItems(capture, priorLog) {
   for (const thread of items) for (const comment of thread.comments) collectFingerprints(comment.body, covered);
   const ledgerItem = (id, text) => ({ threadId: id, isResolved: false, summary: oneLineSummary(text), comments: [{ author: "ledger", body: String(text ?? "") }] });
   for (const finding of Array.isArray(priorLog?.findings) ? priorLog.findings : []) {
-    if (!isOpenReviewFinding(finding) || typeof finding.summary !== "string") continue;
+    // ADR 3905: a gate-evidence finding is a tooling finding that stays with the operator, so it never becomes a posted earlier item.
+    if (!isOpenReviewFinding(finding) || typeof finding.summary !== "string" || finding.angle === "gate-evidence") continue;
     const fp = fingerprintFinding(finding);
     if (covered.has(fp) || ids.has(`finding:${fp}`)) continue;
     ids.add(`finding:${fp}`);

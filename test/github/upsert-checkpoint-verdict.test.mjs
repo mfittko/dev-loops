@@ -15009,3 +15009,32 @@ test("ADR 2149: approve previews and creates from a follow-up ledger while an it
     assert.equal(JSON.parse(confirm.calls.find((c) => c.args.includes("POST")).stdinText).event, "APPROVE");
   }, { prefix: "dev-loops-upsert-earlier-items-approve-" });
 });
+
+test("ADR 2149: a same-head pending review hands back the open earlier items on every result", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledger = { verdict: "clean", overallVerdict: "clean", priorItems: FOLLOW_UP_PRIOR_ITEMS, followUpFromHead: FOLLOW_UP_FROM };
+    const { run, call } = await runHumanStyle(tempDir, { submit: "approve", ledger });
+    const preview = await call();
+    assert.equal(preview.action, "preview");
+    assert.deepEqual(preview.openEarlierItems.map((item) => item.status), ["not_addressed", "not_checked"]);
+    const submitted = await run();
+    assert.equal(submitted.action, "submitted");
+    assert.deepEqual(submitted.openEarlierItems.map((item) => item.status), ["not_addressed", "not_checked"]);
+    const pending = await runHumanStyle(tempDir, { submit: "pending", ledger, extra: { interactiveConfirm: false, humanOpenerFile: undefined } });
+    assert.deepEqual((await pending.call()).openEarlierItems.map((item) => item.status), ["not_addressed", "not_checked"]);
+  }, { prefix: "dev-loops-upsert-earlier-items-pending-" });
+});
+
+test("ADR 2149: an earlier item with markdown brackets renders with one escape, not a corrupted entity", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_br", status: "not_addressed", summary: "See [the docs](x).", evidence: "see [note] too" }] });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":965,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-965"}\n' },
+    ]);
+    await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.match(body, /&#91;/);
+    assert.doesNotMatch(body, /&91;/);
+  }, { prefix: "dev-loops-upsert-earlier-items-escape-" });
+});

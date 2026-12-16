@@ -1091,7 +1091,9 @@ async function resolvePriorItems(rawArtifacts, options, emitPlan) {
   for (const artifact of rawArtifacts) {
     if (normalizeHeadShaValue(artifact.headSha) !== options.headSha || baseAngleName(artifact.angle.trim()) !== "pr-comments" || !Array.isArray(artifact.priorItems)) continue;
     for (const answer of artifact.priorItems) {
-      if (typeof answer?.id === "string" && ["addressed", "not_addressed"].includes(answer.status) && !answers.has(answer.id.trim())) answers.set(answer.id.trim(), answer);
+      // `addressed` needs a nonempty evidence string; an answer without it leaves the item `not_checked`.
+      const proven = answer?.status === "not_addressed" || (answer?.status === "addressed" && typeof answer.evidence === "string" && answer.evidence.trim() !== "");
+      if (typeof answer?.id === "string" && proven && !answers.has(answer.id.trim())) answers.set(answer.id.trim(), answer);
     }
   }
   const priorItems = items.filter((item) => typeof item?.threadId === "string").map((item) => {

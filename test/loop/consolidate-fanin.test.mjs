@@ -543,6 +543,15 @@ test("consolidateGateFanin records one priorItems entry per earlier item: a vali
   });
 });
 
+test("consolidateGateFanin leaves an addressed answer without nonempty string evidence as not_checked", async () => {
+  const priorItems = [{ id: "T1", status: "addressed" }, { id: "T2", status: "addressed", evidence: "   " }, { id: "T3", status: "addressed", evidence: 7 }, { id: "T4", status: "addressed", evidence: "fixed" }];
+  await withEarlierItems({ priorItems }, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.deepEqual(ledger.priorItems.map((item) => [item.id, item.status]), [["T1", "not_checked"], ["T2", "not_checked"], ["T3", "not_checked"], ["T4", "addressed"]]);
+  });
+});
+
 test("consolidateGateFanin never refuses a review round for priorItems content, and records no priorItems without a known-findings read", async () => {
   await withEarlierItems({ priorItems: { not: "an array" } }, async ({ options, ledgerOut }) => {
     await consolidateGateFanin(options);
