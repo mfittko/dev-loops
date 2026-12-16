@@ -111,7 +111,7 @@ A worker can ask its coordinator a question with `contact_supervisor` (reason `n
 - When `bg_wait` returns for a new question, reply and wait again.
 - When `bg_wait` returns for any other reason while the worker still runs, wait again.
 - When `bg_wait` returns for the end of the worker, run `subagent` with `action: "status"` and read the full hand-back from the output file that it names.
-- A question that only the operator can decide goes up with `contact_supervisor`, or into your hand-back.
+- A question that only the operator can decide goes up with `contact_supervisor`, and the answer goes to the worker as the reply. To put it into your hand-back instead, first reply to the worker to stop and hand back its partial result, wait for its end with `bg_wait` as above, then put the question into your hand-back.
 - Pi has no `todo` builtin. Track the acceptance checklist via prose or bash under Pi: emit the structured acceptance report directly rather than relying on a todo tool.
 - Dispatch source: the dev-loop's subagent dispatch resolves role agents from the project `.pi/agents/` directory. Never restore it as a symlink to `../agents`. The `tool_call` preflight refuses a raw set with `agent_set_not_rendered`.
 
