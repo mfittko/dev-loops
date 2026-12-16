@@ -10080,13 +10080,14 @@ test("#1912: findOwnPendingReview fail-closed guard — a pending entry with a n
   }, { prefix: "dev-loops-upsert-review-malformed-pending-" });
 });
 
-test("#1912 (Copilot): a FOREIGN same-head pending review (no dev-loops gate-review header — e.g. a human's manual draft) is NEVER submitted or deleted (data-loss guard); the round falls through to create", async () => {
+test("#1912 (Copilot): a FOREIGN same-head pending review (no dev-loops gate-review header — e.g. a human's manual draft) is NEVER submitted or deleted (data-loss guard); the call refuses with own_pending_review_blocks_post and leaves the draft untouched", async () => {
   await withTempDir(async (tempDir) => {
     const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
     // A manual review-in-progress on the same token: same head, integer id. Its
     // body QUOTES the dev-loops header lower down (citing another comment) but
-    // does NOT start with it — the start-anchored guard must treat it as absent
-    // so the tool never clobbers the human's draft (#1912 Copilot round 2).
+    // does NOT start with it — the start-anchored header match must not recognize
+    // the draft, so the call refuses and leaves the human's draft untouched
+    // (#1912 Copilot round 2).
     const foreignPending = { id: 5555, state: "PENDING", commit_id: SINGLE_SURFACE_HEAD, user: { login: "gate-bot" }, body: "WIP: still drafting my own comments\n\n> quoting the bot: ### Gate review: `review`\n" };
     const { runChild, calls } = makeGhMock([
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([foreignPending]) + "\n" },
@@ -14849,9 +14850,10 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) {
 const toCrlf = (text) => text.replace(/\n/g, "\r\n");
 const CRLF_HUMAN_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(HUMAN_PENDING_BODY) };
 const CRLF_WRAPPED_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(wrapHuman(HUMAN_PENDING_BODY)) };
-const hasWrite = (calls) => calls.some((c) => ["POST", "PUT", "DELETE"].some((m) => c.args.includes(m)));
+// Human-mode body: boundary line, visible part with no refused term, collapsed details block.
+const CRLF_HUMAN_MODE_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(`old opener\n\n<!-- dev-loops:human-review -->\n\n- **note:** please read the details\n\n<details>\n<summary>dev-loops review details</summary>\n\n${HUMAN_PENDING_BODY}\n\n</details>\n`) };
 
-for (const [label, pending] of [["a CRLF mechanical draft", CRLF_HUMAN_PENDING], ["a CRLF wrapped draft", CRLF_WRAPPED_PENDING]]) {
+for (const [label, pending] of [["a CRLF mechanical draft", CRLF_HUMAN_PENDING], ["a CRLF wrapped draft", CRLF_WRAPPED_PENDING], ["a CRLF human-mode draft", CRLF_HUMAN_MODE_PENDING]]) {
   for (const submit of ["comment", "approve"]) {
     for (const withOpener of [true, false]) {
       test(`issue 4141: ${submit} over ${label} ${withOpener ? "with" : "without"} an opener submits the same review`, async () => {
@@ -14868,22 +14870,32 @@ for (const [label, pending] of [["a CRLF mechanical draft", CRLF_HUMAN_PENDING],
   }
 }
 
-test("issue 4141: --submit pending with an opener over a CRLF draft finds the draft instead of refusing", async () => {
+for (const [label, pending] of [["a CRLF draft", CRLF_HUMAN_PENDING], ["a CRLF human-mode draft", CRLF_HUMAN_MODE_PENDING]]) {
+  test(`issue 4141: --submit pending with an opener over ${label} finds the draft instead of refusing`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { call, calls } = await runHumanStyle(tempDir, { submit: "pending", pending: [pending], extra: { interactiveConfirm: false } });
+      const result = await call();
+      assert.equal(result.action, "updated");
+      assert.equal(result.commentId, 8001);
+      assert.equal(calls.some((c) => c.args.includes("POST")), false);
+    }, { prefix: "dev-loops-upsert-crlf-pending-" });
+  });
+}
+
+test("issue 4141: --submit pending without an opener over a CRLF human-mode draft is a noop", async () => {
   await withTempDir(async (tempDir) => {
-    const { call, calls } = await runHumanStyle(tempDir, { submit: "pending", pending: [CRLF_HUMAN_PENDING], extra: { interactiveConfirm: false } });
-    const result = await call();
-    assert.equal(result.action, "updated");
-    assert.equal(result.commentId, 8001);
-    assert.equal(calls.some((c) => c.args.includes("POST")), false);
-  }, { prefix: "dev-loops-upsert-crlf-pending-" });
+    const { call, calls } = await runHumanStyle(tempDir, { submit: "pending", pending: [CRLF_HUMAN_MODE_PENDING], extra: { humanOpenerFile: undefined, interactiveConfirm: false } });
+    assert.equal((await call()).action, "noop");
+    assert.equal(writeCalls(calls).length, 0);
+  }, { prefix: "dev-loops-upsert-crlf-pending-noop-" });
 });
 
-test("issue 4141: an approve preview then a comment preview on one draft both succeed and write nothing", async () => {
+test("issue 4141: an approve preview then a comment preview on one human-mode draft both succeed and write nothing", async () => {
   await withTempDir(async (tempDir) => {
-    const { call, calls } = await runHumanStyle(tempDir, { submit: "approve", pending: [CRLF_HUMAN_PENDING] });
+    const { call, calls } = await runHumanStyle(tempDir, { submit: "approve", pending: [CRLF_HUMAN_MODE_PENDING] });
     assert.equal((await call()).action, "preview");
     assert.equal((await call({ submit: "comment" })).action, "preview");
-    assert.equal(hasWrite(calls), false);
+    assert.equal(writeCalls(calls).length, 0);
   }, { prefix: "dev-loops-upsert-crlf-previews-" });
 });
 
@@ -14900,7 +14912,7 @@ for (const [submit, withOpener] of [["pending", false], ["comment", false], ["ap
         assert.match(error.recovery, /submit or delete pending review 8001/);
         return true;
       });
-      assert.equal(hasWrite(calls), false);
+      assert.equal(writeCalls(calls).length, 0);
     }, { prefix: "dev-loops-upsert-unrecognized-pending-" });
   });
 }

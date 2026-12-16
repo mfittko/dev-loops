@@ -1484,12 +1484,14 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
  * Submitting or deleting that would be data loss, so this fails closed to a
  * dev-loops draft — only a pending review whose body carries the
  * `### Gate review: \`review\`` header (REVIEW_GATE_PENDING_HEADER_RE) is
- * treated as resolvable; a foreign/manual draft is reported as absent and
- * left untouched. The returned `sameHead` flag reports whether the pending
+ * treated as resolvable; a foreign/manual draft is left untouched and makes
+ * this throw `own_pending_review_blocks_post` with the review id and a
+ * `recovery`. The returned `sameHead` flag reports whether the pending
  * review's `commit_id` matches this round's head, so the caller can submit a
  * same-head pending as-is but clear a stale one before creating fresh (a
  * stale pending left in place would 422 the create). Returns
- * `{ id, commitId, body, commentUrl, sameHead }` or `null`.
+ * `{ id, commitId, body, commentUrl, sameHead }`, or `null` when no pending
+ * review with an integer id exists.
  */
 // Anchored to the START of the body (no `m` flag): a foreign draft that
 // merely quotes the header line lower down must never match (GATE-REVIEW-SUBMIT-MODES).
