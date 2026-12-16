@@ -2,6 +2,46 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.2.0-pre.4
+
+### Added
+
+- `ci.headsNeverCheckless` in `.devloops` stops the PR CI watcher from settling a head with no checks as success (#2151)
+
+### Changed
+
+- This repository's `.devloops` now sets `ci.headsNeverCheckless: true` (#2151)
+- Role templates inline only the rule text their role can act on, and the fixer reads only its own agent definition in full (#2482)
+- The dev-loop coordinator template inlines named dev-loop skill rules instead of the whole skill, and coordinator startup routes drop the retrospective and decision-record contracts (#3902)
+- The ADR tripwire refusal of `pr ready-for-review` carries a recovery that names `ADR-OVER-WAIVER` and the decision-record contract (#3902)
+- The dev-loop coordinator template inlines only the coordinator part of the gate-coordinator and join rules, and the gate-coordinator template names the owner of the `operator:` retirement (#3902)
+- The follow-up skill drops the gate-round recipe and duplicate post-merge text, and the reviewer briefing and fixer guard steps move to their owners (#3902)
+- The refiner template carries the merge-conditions and Slice column clauses itself, cites the spec-lint rule instead of inlining it, and drops restated and fan-out lines (#3904)
+- Worker templates no longer repeat the GitHub prose line, the fixer remediation-site text or an unconditional `changes/README.md` read (#3904)
+- The fixer emitter admits a `--ci-file` order whose posted verdict is blocked by `ci` alone (#3906)
+- The draft gate fan-out emitter reads current-head CI itself, and the carry-plan refusal names the resolver command with the latest closed prior head (#3906)
+- The judge work-order emitter derives the prior-round judge verdicts from the closed prior-round ledgers, so a gate re-run needs no `--prior-verdict` (#3906)
+- The Bash gate lets a raw `gh issue view`, `gh issue list` and `gh pr view` through unless it prints comment or review text (#3906)
+- `loop startup` warns about a spec change since the grill and starts the claim, so a fold comment no longer stops a lane (#3906)
+- A subagent can run `unresolve-review-thread.mjs`; the Claude Code Bash gate no longer restricts it to the orchestrator and the coordinator (#3906)
+- A card that enters Next Up lands by its priority label, after the last card of the same or a higher priority (#4089)
+- The last slice PR of an issue keeps its closing reference after a gate deferral, and merge-pr files one follow-up issue for the deferred findings (#4122)
+- A human-mode review body lists one item per judge cluster, titled with the cluster's `judgeTitle`, and lists none for a cluster that has an inline comment (#4130)
+- `pr create` reports a missing changelog fragment, a flagged comment and a non-conformant PR body as warnings, and the ready flip refuses on the last two with a named `recovery` (#3906)
+
+### Fixed
+
+- `emit-fanout-dispatch.mjs --pending` no longer re-emits an angle twice or names an already delivered angle when it re-adds a partly delivered prior unit (#3884)
+- The tick rule docs and refusals now say the operator ticks only a PR with no linked issue, and agents never tick (#3906)
+- `pr create` and `edit-pr` read the write back after a GitHub `Something went wrong` error. A landed write reports success. A lost write reports the error with `recovery` (#3949)
+- merge-pr reads the `.devloops` keys it loads itself from the base branch, so a PR cannot relax them; the evidence detector child still reads the invoking checkout (#3950)
+- The coordinator hand-back guidance runs the validator with the launcher prefix of its dispatch pointer, so a cwd outside the emitter repo no longer refuses a valid hand-back (#4085)
+- A fixer handoff that misses a `doc_lag` stated surface now refuses with a recovery to the next gate round, and the fixer template names the verbatim-site rule (#4103)
+- `merge-pr` passes the head-declared config keys to the evidence detector, so a key that the head schema declares no longer fails `gate_evidence` (#4116)
+- `edit-pr --body` and `--body-file` render the checklist sections from the issue matrix, so a placeholder file no longer overwrites them (#4126)
+- `loop startup --pr <n> --review` and `--ui-review` on a closed or merged PR refuse with `pr_not_open` instead of an ownership message that recommended the failing command (#4140)
+- A review round finds an own pending draft with CRLF line endings, and refuses with a recovery when an own pending draft is unrecognized instead of failing with HTTP 422 (#4141)
+
 ## 1.2.0-pre.3
 
 ### Added
