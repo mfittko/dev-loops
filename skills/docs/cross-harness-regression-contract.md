@@ -124,8 +124,9 @@ downgrades a round to two levels. Each harness adapter owns its own preflight.
 On Pi the preflight is a branch of the `subagent` `tool_call` hook in `extension/index.ts`. It
 refuses a `dev-loop` launch when the effective pi-subagents ceiling is below 3, before
 the run starts and before the round builds any context, evidence or emit plan. The launch's
-`agent` name is trimmed and stripped of any plugin namespace before the comparison, so
-`dev-loops:dev-loop` and ` dev-loop ` are checked too; a launch of any other agent is not checked.
+`agent` name is trimmed and then compared as a whole name, with no namespace stripped: only the bare
+`dev-loop` and the plugin-namespaced `dev-loops:dev-loop` are checked, so another plugin's agent
+such as `another-plugin:dev-loop` and a launch of any other role are not checked.
 Only the top-level session's ceiling is load-bearing, because pi-subagents clamps a child's value
 to its parent's, so only a child session is exempt, and the exemption needs caller-local evidence:
 the `PI_SUBAGENT_CHILD=1` plus `PI_SUBAGENT_PARENT_SESSION` pair, a non-blank calling session id
@@ -149,7 +150,8 @@ passes the hook and still fails closed at the round's fan-out).
 `test/extension-pi-agent-tools.test.mjs` pins the default, the environment override, a blank
 environment value, the config file under a `PI_CODING_AGENT_DIR` fixture and its tilde and literal
 path forms, the malformed and unreadable-config fallbacks, the refusal's recovery wording, the
-nested-markers child scoping that exempts only the tagged child, and the other-agent launch.
+nested-markers child scoping that exempts only the tagged child, the two owned launch spellings,
+and the other-agent and foreign-namespace launches.
 Claude Code has no such ceiling and keeps its own depth rule inside
 `GATE-EXEC-GATE-COORDINATOR`, so its assets, hooks and headless path are unchanged.
 

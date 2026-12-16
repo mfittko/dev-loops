@@ -15,6 +15,7 @@ import {
 } from "../extension/sync-packaged-agents.ts";
 import extension from "../extension/index.ts";
 import { NATIVE_PI_CHILD_MARKER, NATIVE_PI_PARENT_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
+import { parseFrontmatter } from "./imported-assets-helpers.mjs";
 
 // Every temp dir this suite creates is removed once the suite ends, pass or fail.
 const tempDirs = [];
@@ -579,8 +580,8 @@ test("#2455 only the dev-loop and gate-coordinator agents declare a per-agent ti
   const agentsDir = fileURLToPath(new URL("../agents/", import.meta.url));
   const budgets = {};
   for (const file of (await readdir(agentsDir)).filter((f) => f.endsWith(".agent.md")).sort()) {
-    const declared = (await readFile(path.join(agentsDir, file), "utf8")).match(/^timeoutMs:\s*(.*)$/m);
-    if (declared) budgets[file] = declared[1].trim();
+    const meta = parseFrontmatter(await readFile(path.join(agentsDir, file), "utf8"));
+    if (meta.timeoutMs !== undefined) budgets[file] = meta.timeoutMs;
   }
   assert.deepEqual(budgets, { "dev-loop.agent.md": "10800000", "gate-coordinator.agent.md": "4500000" });
 });
@@ -592,7 +593,7 @@ test("#2455 renderPiAgent keeps both per-agent timeoutMs budgets", async () => {
     ["gate-coordinator.agent.md", "4500000"],
   ]) {
     const rendered = renderPiAgent(await readFile(path.join(agentsDir, file), "utf8"));
-    assert.match(rendered, new RegExp(`^timeoutMs: ${value}$`, "m"), `${file} loses its timeoutMs in the Pi render`);
+    assert.equal(parseFrontmatter(rendered).timeoutMs, value, `${file} loses its timeoutMs in the Pi render`);
   }
 });
 
@@ -646,12 +647,13 @@ test("#2455 maxSubagentDepth 3 in the config under PI_CODING_AGENT_DIR lets a de
 });
 
 test("#2455 the config path follows PI_CODING_AGENT_DIR, including its tilde forms", async () => {
-  const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-tilde-"));
   for (const [configured, relativeConfig] of [
     ["~", path.join("extensions", "subagent", "config.json")],
     ["~/custom", path.join("custom", "extensions", "subagent", "config.json")],
     ["~\\win", path.join("win", "extensions", "subagent", "config.json")],
   ]) {
+    // A fresh home per form, so only that form's expected config can allow the launch.
+    const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-tilde-"));
     const configPath = path.join(home, relativeConfig);
     await mkdir(path.dirname(configPath), { recursive: true });
     await writeFile(configPath, JSON.stringify({ maxSubagentDepth: 3 }));
@@ -762,19 +764,19 @@ test("#2455 the shared child marker alone never exempts a session from the depth
   }
 });
 
-test("#2455 a namespaced or padded dev-loop agent name is still depth-refused", async () => {
+test("#2455 the bare, namespaced or padded dev-loop agent name is still depth-refused", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-agent-name-"));
   await withPiEnv({ HOME: home }, async () => {
-    for (const agent of ["dev-loops:dev-loop", " dev-loop ", "dev-loops:dev-loop "]) {
+    for (const agent of ["dev-loop", "dev-loops:dev-loop", " dev-loop ", "dev-loops:dev-loop "]) {
       assertDepthRefusal(await launchSubagent(home, { agent, task: "x" }), depthConfigPath(path.join(home, ".pi", "agent")), 2);
     }
   });
 });
 
-test("#2455 the depth preflight never refuses a launch of another agent", async () => {
+test("#2455 the depth preflight never refuses another agent or another plugin's dev-loop", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "dev-loops-depth-other-agent-"));
   await withPiEnv({ HOME: home }, async () => {
-    for (const agent of ["gate-coordinator", "quality", "review", "developer", "fixer", "dev-loops:gate-coordinator", " gate-coordinator "]) {
+    for (const agent of ["another-plugin:dev-loop", "gate-coordinator", "quality", "review", "developer", "fixer", "dev-loops:gate-coordinator", " gate-coordinator "]) {
       assert.deepEqual(await launchSubagent(home, { agent, task: "x" }), { block: false }, `${agent} must not be depth-refused`);
     }
     assert.deepEqual(await launchSubagent(home, { task: "x" }), { block: false });

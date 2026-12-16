@@ -39,6 +39,8 @@ const DEFAULT_SUBAGENT_MAX_DEPTH = 2;
 const SUBAGENT_MAX_DEPTH_ENV = 'PI_SUBAGENT_MAX_DEPTH';
 const CODING_AGENT_DIR_ENV = 'PI_CODING_AGENT_DIR';
 const SUBAGENT_CONFIG_SUBPATH = path.join('extensions', 'subagent', 'config.json');
+/** The two launch targets the depth preflight owns: the bare and the plugin-namespaced `dev-loop`. */
+const OWNED_DEV_LOOP_LAUNCH_TARGETS = new Set(['dev-loop', 'dev-loops:dev-loop']);
 
 /** pi-subagents' own non-negative-integer parse of a depth value; anything else is unset. */
 function parseSubagentDepth(value: unknown): number | undefined {
@@ -68,6 +70,9 @@ function configuredSubagentDepth(configPath: string): number | undefined {
 
 /**
  * Refuse a `dev-loop` launch whose effective nesting ceiling forbids the gate round.
+ * Only the two owned launch targets count, after trimming outer whitespace: the bare `dev-loop`
+ * and the plugin-namespaced `dev-loops:dev-loop`. No namespace is stripped, so another plugin's
+ * agent such as `another-plugin:dev-loop`, and every other role, is never refused here.
  * Only the top-level process's ceiling is load-bearing: pi-subagents clamps a child's value with
  * `Math.min(parent, agent)` and a child reads its parent's runtime value, so only a child session
  * is exempt — established by caller-local evidence: the shared native-async markers and the
@@ -82,7 +87,7 @@ function subagentDepthRefusal(
   env: NodeJS.ProcessEnv,
   session: { sessionId?: string; systemPrompt?: string } = {},
 ): string | null {
-  if (typeof input?.agent !== 'string' || normalizeAgentName(input.agent) !== 'dev-loop') return null;
+  if (typeof input?.agent !== 'string' || !OWNED_DEV_LOOP_LAUNCH_TARGETS.has(input.agent.trim())) return null;
   if (isNativePiAsyncChildSession(env, session.sessionId) && hasActiveAgentTag(session.systemPrompt)) return null;
   const configPath = path.join(piAgentDir(env), SUBAGENT_CONFIG_SUBPATH);
   const ceiling =
@@ -104,7 +109,7 @@ function subagentDepthRefusal(
 // re-export so tests can reach the same binding the session_start handler calls.
 import { checkAgentSetRendered, findProjectRoot, isDevLoopsAgentsCheckout, renderProjectAgents, syncPackagedAgents } from './sync-packaged-agents.ts';
 export { syncPackagedAgents };
-import { decidePiToolCall, hasActiveAgentTag, isNativePiAsyncChildSession, isReadOnlyPiRole, normalizeAgentName, resolvePiRole } from './readonly-role-gate.ts';
+import { decidePiToolCall, hasActiveAgentTag, isNativePiAsyncChildSession, isReadOnlyPiRole, resolvePiRole } from './readonly-role-gate.ts';
 
 // The calling session's own role for one handler call: resolved from its system prompt, with the
 // session id scoping the untagged native-async-child fail-closed row (readonly-role-gate.ts).

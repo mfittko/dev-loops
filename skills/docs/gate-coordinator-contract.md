@@ -36,8 +36,10 @@ If a harness cannot fan out at the gate coordinator's depth, the round fails clo
 and never degrades to inline review. The round needs subagent nesting depth 3 — the dev-loop
 coordinator, the gate coordinator it dispatches, then the round's reviewers — and the two-level
 shape is not sanctioned, even as a fallback when a harness ceiling is lower: a ceiling below 3
-leaves no runnable round, and the harness preflight refuses the run instead of shortening the
-chain ([Cross-harness regression contract](./cross-harness-regression-contract.md#subagent-nesting-depth);
+leaves no runnable round: on Pi the launch preflight refuses the run instead of shortening the
+chain, another harness owns its own preflight, and a round that cannot fan out still fails closed
+with `FANOUT_UNAVAILABLE_MESSAGE`
+([Cross-harness regression contract](./cross-harness-regression-contract.md#subagent-nesting-depth);
 <!-- rule-ref: CROSS-HARNESS-SUBAGENT-DEPTH-3 --> `CROSS-HARNESS-SUBAGENT-DEPTH-3`).
 On Claude Code the gate coordinator MUST run at a depth that keeps the
 `Agent` tool, so the agent that acts as the dev-loop coordinator dispatches the gate coordinator
