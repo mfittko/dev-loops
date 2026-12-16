@@ -244,7 +244,7 @@ round. Reviewer fresh-context isolation (`GATE-EXEC-BUILD-ONCE-SEED`) is unchang
 judge is a separate agent dispatched after fan-in, not a reviewer. The judge is the
 designated memory: it sees the round history so it can notice accretion, self-renewing churn, or findings-about-a-fix. Its memory is durable and auditable rather
 than implicit: `emit-judge-work-order.mjs` derives the prior-round judge verdict artifacts from the closed prior-round ledgers (or takes them as `--prior-verdict`) and pins them as hash-bound required
-reads of the work order. A prior `judge-verdict.json` also pins the `spec-authority-verdict.json` beside it when that file exists. Prior-round ledgers are reachable only through the work order's
+reads of the work order. A prior `judge-verdict.json` also pins the `spec-authority-verdict.json` beside it when that file exists. A prior-round ledger that is passed as `--prior-verdict` is a pinned required read; every other prior-round ledger is reachable only through the work order's
 widening rule.
 
 <!-- rule: GATE-EXEC-REMEDIATION-SITE-QUERY -->
