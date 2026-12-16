@@ -29,6 +29,8 @@ import {
 // ---------------------------------------------------------------------------
 
 const SKILL = "skills/copilot-pr-followup/SKILL.md";
+// The round steps (context to durable log) live in the gate-coordinator template; the skill keeps only the verdict and triage steps.
+const TEMPLATE = "agents/templates/gate-coordinator.md";
 const SUB_LOOP_CONTRACT = "skills/docs/gate-review-sub-loop-contract.md";
 const FANOUT_RULES = "skills/docs/gate-coordinator-fanout-contract.md";
 const JUDGE_RULES = "skills/docs/gate-judge-contract.md";
@@ -44,6 +46,16 @@ function extractStep(content, phase, file) {
   return lines.slice(start, end < 0 ? undefined : end).join("\n");
 }
 
+// A template step runs from its `N. ` line to the next numbered step; the indented command lines belong to it.
+function extractTemplateStep(content, number, file) {
+  const lines = content.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`${number}. `));
+  assert.ok(start >= 0, `${file}: expected to find step ${number}`);
+  const end = lines.findIndex((line, index) => index > start && /^(?:\d+[a-z]?\. |#{1,6} )/.test(line));
+  return lines.slice(start, end < 0 ? undefined : end).join("\n");
+}
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 // Phase 1.2 must invoke the real resolver with bound head/spec identities and
 // load its owner. Eligibility, refusal, subtraction and provenance behavior
 // are covered by resolver/emitter/fan-in tests; prose preservation needs
@@ -52,7 +64,7 @@ const PHASE_1_2_ROUTING = [
   // Keep both identities bound to the resolver invocation, not a sibling
   // command. Full-SHA acceptance/refusal is tested against its actual parser
   // in resolve-angle-carry-forward.test.mjs, not an incidental prose phrase.
-  /`[^`]*resolve-angle-carry-forward\.mjs[^`]*--prev-head\s+<prior_head_sha>[^`]*--head-sha\s+<current_head_sha>[^`]*--spec-authority\s+<identity-path>[^`]*`/,
+  /`[^`]*resolve-angle-carry-forward\.mjs[^`]*--prev-head\s+"\$PREV"[^`]*--head-sha\s+"\$H"[^`]*--spec-authority\s+"[^"`]+"[^`]*`/,
   // The rule itself stays owned by the contract doc.
   /GATE-EXEC-ANGLE-CARRY-FORWARD/,
 ];
@@ -61,8 +73,9 @@ const PHASE_1_2_ROUTING = [
 // subtraction is exercised end-to-end in emit-fanout-dispatch.test.mjs;
 // prose meaning is reviewed in the linked owner, not inferred from keywords.
 const PHASE_2_ROUTING = [
-  /`[^`]*emit-fanout-dispatch\.mjs[^`]*--pending[^`]*`/,
-  /`--carried-angles <json>`/,
+  /`--pending`/,
+  /`--carry-forward-plan-file "\$PLAN"`/,
+  /`--carried-angles "\$CARRIED"`/,
 ];
 // The context rebuild discovers prior rounds itself; write-gate-context.mjs
 // has no --prev-head (issue 2528, ADR 0109).
@@ -73,64 +86,58 @@ const PHASE_2_REBUILD_NO_PREV_HEAD = /`[^`]*--carried-angles[^`]*--prev-head[^`]
 // --emit-plan or --verdict. Anchor inside the backtick-delimited code span
 // (`[^`]*`), which stops at the first closing backtick and so cannot reach past
 // the command into a later, separately-quoted mention.
-const WRITER_FORBIDDEN_FLAGS = /write-gate-findings-log\.mjs[^`]*--(provenance|emit-plan|verdict)\b/;
+const WRITER_FORBIDDEN_FLAGS = /write-(?:gate-)?findings-log(?:\.mjs)?[^`]*--(provenance|emit-plan|verdict)\b/;
 const PHASE_3_ROUTING = [
-  /write-gate-findings-log\.mjs[^`]*--judge-verdict/,
-  /writer derives mode and provenance/,
+  /write-(?:gate-)?findings-log(?:\.mjs)?[^`]*--judge-verdict/,
+  /keyed fan-in ledger supplies/,
 ];
 // --provenance must NOT be reachable, within one code span, from the comment-post
 // command — this is the exact defect round 3 fixed and pins it from reintroduction.
 const PHASE_3_PROVENANCE_NOT_ON_COMMENT_POST = /post-gate-findings\.mjs[^`]*--provenance/;
 
-test("copilot-pr-followup SKILL's Phase 1.2 step routes the fan-out through resolve-angle-carry-forward", async () => {
-  const skill = await readRepo(SKILL);
-  const line = extractStep(skill, "1.2", SKILL);
-  assertMatchesAll(line, PHASE_1_2_ROUTING, `${SKILL} Phase 1.2 step`);
-  assert.ok(extractRelativeMarkdownLinks(line).some(({ rawTarget }) => rawTarget === "../docs/gate-review-sub-loop-contract.md#angle-carry-forward-fail-closed"));
+test("gate-coordinator template's Phase 1.2 step routes the fan-out through resolve-angle-carry-forward", async () => {
+  const step = extractTemplateStep(await readRepo(TEMPLATE), 5, TEMPLATE);
+  assert.ok(step.includes("(Phase 1.2)"));
+  assertMatchesAll(step, PHASE_1_2_ROUTING, `${TEMPLATE} Phase 1.2 step`);
   assertRuleOwned("GATE-EXEC-ANGLE-CARRY-FORWARD", SUB_LOOP_CONTRACT);
 });
 
 test("carry routing binds both head arguments to the resolver through prose rewrites", async () => {
-  const step = extractStep(await readRepo(SKILL), "1.2", SKILL);
+  const step = extractTemplateStep(await readRepo(TEMPLATE), 5, TEMPLATE);
   const reworded = step
-    .replace("Use FULL 40-character SHAs", "Supply full commit identities")
-    .replace("subtract, never substitute", "use set subtraction")
-    .replace("minus the plan's `carried` angles", "except angles proven carried by the plan")
-    .replace("never a fabricated fresh review", "without inventing a new reviewer")
-    .replace("Skip this step on a gate's first round", "A first round has no carry-forward step")
-    .replace('never treat exit 1 as "nothing to re-run"', "exit 1 requires full fan-out");
+    .replace("Skip on `review`", "A review round has no carry-forward step")
+    .replace("a re-gate never skips it", "every re-gate runs it");
   for (const rewritten of [step, reworded, reworded.replace(/\. /g, ".\n   ")]) {
     assertMatchesAll(rewritten, PHASE_1_2_ROUTING);
   }
   for (const changed of [
-    step.replace("--prev-head <prior_head_sha>", "--prev-head <current_head_sha>"),
-    step.replace("--head-sha <current_head_sha>", "") + "\n`other-command --head-sha <current_head_sha>`",
-    step.replace("--spec-authority <identity-path>", "") + "\n`other-command --spec-authority <identity-path>`",
+    step.replace('--prev-head "$PREV"', () => '--prev-head "$H"'),
+    step.replace('--head-sha "$H"', () => "") + '\n`other-command --head-sha "$H"`',
+    step.replace(/--spec-authority "[^"]+"/, () => "") + '\n`other-command --spec-authority "x"`',
   ]) assert.throws(() => assertMatchesAll(changed, PHASE_1_2_ROUTING));
 });
 
-test("copilot-pr-followup Phase 2 routes to the owned fan-out procedure and pending emitter", async () => {
-  const skill = await readRepo(SKILL);
-  const line = extractStep(skill, "2", SKILL);
-  const links = extractRelativeMarkdownLinks(line).map(({ rawTarget }) => rawTarget);
-  assert.ok(links.includes("../docs/gate-coordinator-fanout-contract.md#phase-2--fan-out-independent-reviewers-seeded-with-the-neutral-bundle"));
+test("gate-coordinator template's Phase 2 routes to the owned fan-out rules and the pending emitter", async () => {
+  const template = await readRepo(TEMPLATE);
+  const text = [3, 7, 9].map((number) => extractTemplateStep(template, number, TEMPLATE)).join("\n");
+  assert.ok(text.includes("GATE-EXEC-FANOUT-DISPATCH-EMIT"));
   assertRuleOwned("GATE-EXEC-ANGLE-CARRY-FORWARD", SUB_LOOP_CONTRACT);
   assertRuleOwned("GATE-EXEC-FANOUT-DISPATCH-EMIT", FANOUT_RULES);
-  assertMatchesAll(line, PHASE_2_ROUTING, `${SKILL} Phase 2 step`);
-  assert.doesNotMatch(line, PHASE_2_REBUILD_NO_PREV_HEAD);
+  assertMatchesAll(text, PHASE_2_ROUTING, `${TEMPLATE} Phase 2 steps`);
+  assert.doesNotMatch(text, PHASE_2_REBUILD_NO_PREV_HEAD);
 });
 
-test("copilot-pr-followup SKILL's Phase 3 step's writer invocation derives provenance (no --provenance on the writer or the comment post)", async () => {
-  const skill = await readRepo(SKILL);
-  const line = extractStep(skill, "3", SKILL);
-  assertMatchesAll(line, PHASE_3_ROUTING, `${SKILL} Phase 3 step`);
+test("gate-coordinator template's Phase 3 step's writer invocation derives provenance (no --provenance on the writer or the comment post)", async () => {
+  const template = await readRepo(TEMPLATE);
+  const line = extractTemplateStep(template, 14, TEMPLATE);
+  assertMatchesAll(line, PHASE_3_ROUTING, `${TEMPLATE} Phase 3 step`);
   assert.doesNotMatch(
     line,
     PHASE_3_PROVENANCE_NOT_ON_COMMENT_POST,
-    `${SKILL} Phase 3 step must not attach --provenance to the post-gate-findings.mjs comment post`,
+    `${TEMPLATE} Phase 3 step must not attach --provenance to the post-gate-findings.mjs comment post`,
   );
-  assert.doesNotMatch(line, WRITER_FORBIDDEN_FLAGS, `${SKILL} Phase 3 writer must pass no --provenance, --emit-plan or --verdict`);
-  assert.match(line, /write-gate-findings-log\.mjs[^`]*--findings-file <enriched-ledger-path>/, `${SKILL} Phase 3 writer must read the judge-pass --ledger-out file`);
+  assert.doesNotMatch(line, WRITER_FORBIDDEN_FLAGS, `${TEMPLATE} Phase 3 writer must pass no --provenance, --emit-plan or --verdict`);
+  assert.match(line, /write-findings-log[^`]*--findings-file "\$F\/enriched-ledger\.json"/, `${TEMPLATE} Phase 3 writer must read the judge-pass --ledger-out file`);
   const sanctioned = (await readRepo(FIXER_RULES)).split("`GATE-EXEC-DISPOSITION-LEDGER`: Every gate pass")[1].match(/```sh\n([\s\S]*?)```/)[1];
   assert.match(sanctioned, /write-gate-findings-log\.mjs/);
   assert.match(sanctioned, /--judge-verdict <verdict-path>/);
@@ -147,36 +154,38 @@ test("Phase 3 writer-flag matcher accepts sanctioned forms and rejects --provena
     "`write-gate-findings-log.mjs --findings-file <p> --provenance '<json>'`",
     "`write-gate-findings-log.mjs --findings-file <p> --emit-plan <path>`",
     "`write-gate-findings-log.mjs --findings-file <p> --verdict clean`",
+    "`cli/index.mjs gate write-findings-log --findings-file <p> --provenance '<json>'`",
   ]) assert.match(bad, WRITER_FORBIDDEN_FLAGS);
 });
 
-const ACT_LIST_OUT = "tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json";
+const ACT_LIST_OUT = '"$A/act-list.json"';
 
 function assertJudgeBridge(step) {
   const commands = [...step.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
-  const writer = commands.find((command) => command.startsWith("write-gate-findings-log.mjs ") && command.includes("--judge-verdict"));
-  const bridge = commands.find((command) => command.startsWith("node <dev-loops-package-root>/cli/index.mjs gate judge-pass "));
-  assert.ok(writer && bridge, "fan-in must write judged findings and run the judge bridge");
-  assert.match(writer, /--judge-verdict\s+<judge-verdict-path>/);
+  const writer = commands.find((command) => command.includes("gate write-findings-log ") && command.includes("--judge-verdict"));
+  const bridge = commands.find((command) => command.includes("cli/index.mjs gate judge-pass "));
+  assert.ok(writer && bridge, "the round must write judged findings and run the judge bridge");
+  assert.match(writer, /--judge-verdict\s+"\$J\/judge-verdict\.json"/);
   for (const [flag, value] of [
-    ["head-sha", "current_head_sha"], ["findings-file", "ledger-path"],
-    ["judge-verdict", "judge-verdict-path"], ["out", ACT_LIST_OUT],
-    ["ledger-out", "enriched-ledger-path"], ["spec-file", "spec-path"],
-    ["content-digest", "content-digest"], ["spec-authority-verdict", "spec-authority-verdict-path"],
-  ]) assert.match(bridge, new RegExp(`--${flag}\\s+${value === ACT_LIST_OUT ? ACT_LIST_OUT.replace(".", "\\.") : `<${value}>`}`));
+    ["head-sha", '"$H"'], ["findings-file", '"$F/ledger.json"'],
+    ["judge-verdict", '"$J/judge-verdict.json"'], ["out", ACT_LIST_OUT],
+    ["ledger-out", '"$F/enriched-ledger.json"'], ["spec-file", '"$G/$GATE-$H.spec.json"'],
+    ["content-digest", '"$DIGEST"'], ["spec-authority-verdict", '"$J/spec-authority-verdict.json"'],
+  ]) assert.match(bridge, new RegExp(`--${flag}\\s+${literal(value)}`));
   assert.ok(step.indexOf(bridge) < step.indexOf(writer), "durable judged write follows the bridge");
 }
 
-test("fan-in routes judged findings through the spec-bound act-list bridge", async () => {
-  const step = extractStep(await readRepo(SKILL), "3", SKILL);
+test("the round routes judged findings through the spec-bound act-list bridge", async () => {
+  const template = await readRepo(TEMPLATE);
+  const step = [11, 13, 14].map((number) => extractTemplateStep(template, number, TEMPLATE)).join("\n");
   assertJudgeBridge(step);
-  assert.ok(extractRelativeMarkdownLinks(step).some(({ rawTarget }) => rawTarget === "../docs/gate-judge-contract.md#phase-35--judge-relevance-disposition-1525"));
+  assert.ok(step.includes("GATE-EXEC-JUDGE-PHASE"));
   assertRuleOwned("GATE-EXEC-JUDGE-AUTHORITY-SPLIT", JUDGE_RULES);
-  assertJudgeBridge(step.replace("Before the durable write", "Before persisting findings").replace(/\. /g, ".\n   "));
+  assertJudgeBridge(step.replace(/\. /g, ".\n   "));
   for (const changed of [
-    step.replace(`--out ${ACT_LIST_OUT}`, "--out <ledger-path>"),
-    step.replaceAll("--judge-verdict <judge-verdict-path>", ""),
-    step.replace("--spec-authority-verdict <spec-authority-verdict-path>", "") + "\n`other-command --spec-authority-verdict <spec-authority-verdict-path>`",
+    step.replace(`--out ${ACT_LIST_OUT}`, () => '--out "$F/ledger.json"'),
+    step.replaceAll('--judge-verdict "$J/judge-verdict.json"', () => ""),
+    step.replace('--spec-authority-verdict "$J/spec-authority-verdict.json"', () => "") + '\n`other-command --spec-authority-verdict "$J/spec-authority-verdict.json"`',
   ]) assert.throws(() => assertJudgeBridge(changed));
 });
 
@@ -192,11 +201,11 @@ test("phase routing checks accept wrapped prose but cannot borrow a sibling's co
   const heading = "**Fan-in (Phase 3):**";
   const command = "`write-gate-findings-log.mjs --judge-verdict <path>`";
   for (const prose of ["Record the carry.", "Preserve the prior\n   review identity."]) {
-    const content = `5. ${heading} ${prose}\n\n   ${command} with the writer derives mode and provenance.\n6. **Verdict:** Next step.\n`;
+    const content = `5. ${heading} ${prose}\n\n   ${command} with the keyed fan-in ledger supplies mode and provenance.\n6. **Verdict:** Next step.\n`;
     assertMatchesAll(extractStep(content.replace("Fan-in", "Consolidation"), "3", "fixture"), PHASE_3_ROUTING);
   }
   for (const boundary of ["6. **Verdict:**", "## Next section"]) {
-    const content = `5. ${heading} the writer derives mode and provenance.\n${boundary}\n${command}`;
+    const content = `5. ${heading} the keyed fan-in ledger supplies mode and provenance.\n${boundary}\n${command}`;
     assert.throws(() => assertMatchesAll(extractStep(content, "3", "fixture"), PHASE_3_ROUTING));
   }
   assert.throws(() => extractStep(`6. **Verdict:** Mentions ${heading}`, "3", "fixture"));
@@ -243,9 +252,15 @@ test("local-implementation developer loop prescribes no gate angle retry scoping
   );
 });
 
+// The known-findings delivery is Phase 2 prose of the fan-out contract, right after the adversarial-briefing rule block.
+async function knownFindingsParagraph() {
+  const doc = await readRepo(FANOUT_RULES);
+  return doc.split("<!-- rule: COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING -->\n")[1].split("\n\n")[1];
+}
+
 test("Phase 2 routes known-findings reads to the full-body helper and disposition owner", async () => {
-  const step = extractStep(await readRepo(SKILL), "2", SKILL);
-  const owner = "../docs/gate-fixer-contract.md#finding-threads-and-disposition";
+  const step = await knownFindingsParagraph();
+  const owner = "gate-fixer-contract.md#finding-threads-and-disposition";
   const command = "node scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>";
   const assertRead = (text) => {
     assert.ok([...text.matchAll(/`([^`]+)`/g)].some((match) => match[1] === command));
@@ -262,7 +277,7 @@ test("Phase 2 routes known-findings reads to the full-body helper and dispositio
 });
 
 test("Phase 2 delivers known findings by reference and never appends to the compact dispatchPrompt", async () => {
-  const step = extractStep(await readRepo(SKILL), "2", SKILL).replace(/\s+/g, " ");
+  const step = (await knownFindingsParagraph()).replace(/\s+/g, " ");
   assert.ok(step.includes("`--known-findings <path>`"), "known findings route through the context builder flag");
   assert.ok(step.includes("never appends anything to the compact `dispatchPrompt`"), "the conductor relays the compact reference unchanged");
   assert.doesNotMatch(step, /appended AFTER/i, "no instruction to append evidence after the angle prompt");

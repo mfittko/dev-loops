@@ -4,7 +4,7 @@ import { test } from "bun:test";
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const COORDINATOR_DOCS = ["skills/docs/gate-coordinator-contract.md", "skills/docs/gate-coordinator-fanout-contract.md"];
-const DOCS = ["skills/copilot-pr-followup/SKILL.md", COORDINATOR_DOCS.join("+")];
+const DOCS = ["agents/templates/gate-coordinator.md", COORDINATOR_DOCS.join("+")];
 const readDoc = (doc) => doc.split("+").map(read).join("\n");
 
 // Issue 3436: the gate procedure names one carry-forward input form, the file form, for every step.
