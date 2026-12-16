@@ -1211,14 +1211,22 @@ test("r34: a stamped judge execution with no verdict file in any checkout refuse
     const err = await emitJudgeWorkOrder(sources).then(() => null, (e) => e);
     assert.equal(err?.refusal, "prior_verdict_unresolvable");
     assert.ok(err.message.includes(ledger), err.message);
-    assert.match(err.recovery, /^--prior-verdict replaces/);
+    assert.match(err.recovery, /^operator:/);
     assert.match(err.recovery, /replaces the whole derivation/);
+    assert.match(err.recovery, /gate-judge\/<repo-slug>\/pr-<N>\/<gate>-<head>\/<judgeExecution>\/judge-verdict\.json/);
+    assert.match(err.recovery, /ledger file itself/);
+    assert.match(err.recovery, /no judgeExecution needs none/);
+    assert.doesNotMatch(err.recovery, /outputRefs|every prior head/);
     assert.equal(existsSync(path.join(root, "tmp", "gate-judge", "o-r", "pr-7", `pre_approval_gate-${HEAD}`, "judge-emit-plan.json")), false);
     // The CLI prints the recovery beside the refusal code.
     const result = node("scripts/loop/emit-judge-work-order.mjs", ["--repo", "o/r", "--pr", "7", "--gate", "pre_approval_gate", "--head-sha", HEAD, "--findings-file", sources.findingsFile, "--spec-file", sources.specFile, "--identity-file", sources.identityFile], root, await ghEnv(root));
     const body = JSON.parse(result.stdout || "{}");
     assert.equal(body.refusal, "prior_verdict_unresolvable");
     assert.match(body.recovery, /--prior-verdict/);
+    // An unstamped prior ledger adds no refusal; the lost verdict is passed as its ledger and that file is pinned.
+    await priorLedger(root, { headSha: PRIOR_B, judgeExecution: null, loggedAt: "2026-10-02T00:00:00.000Z" });
+    assert.equal((await emitJudgeWorkOrder(sources).then(() => null, (e) => e))?.refusal, "prior_verdict_unresolvable");
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder({ ...sources, priorVerdicts: [ledger] })), [ledger]);
   });
 });
 
@@ -1239,6 +1247,11 @@ test("r34: an unreadable prior ledger refuses naming the file and writes no plan
     const err = await emitJudgeWorkOrder(sources).then(() => null, (e) => e);
     assert.ok(err?.message.includes(path.basename(bad)), err?.message);
     assert.equal(err.refusal, undefined);
+    assert.match(err.recovery, /^operator:/);
+    assert.ok(err.recovery.includes(path.dirname(bad)), err.recovery);
+    assert.match(err.recovery, /quarantine-gate-findings-log\.mjs/);
+    assert.match(err.recovery, /--prior-verdict/);
+    assert.doesNotMatch(err.recovery, /repair or remove/);
     assert.equal(existsSync(path.join(root, "tmp", "gate-judge")), false);
     await rm(bad);
     const sealed = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z", seal: true });
@@ -1263,28 +1276,6 @@ test("r34: an explicit --prior-verdict that is missing still refuses on a zero-f
     const sources = await seed(root);
     await writeFile(path.join(root, sources.findingsFile), JSON.stringify({ overallVerdict: "clean", findings: [] }));
     await assert.rejects(emitJudgeWorkOrder({ ...sources, priorVerdicts: [path.join(root, "absent.json")] }), /prior-judge-verdict is missing or unreadable/);
-  });
-});
-
-test("r34: the unresolvable recovery says --prior-verdict replaces the derivation, so every prior head is passed, and hands back when the file is gone", async () => {
-  await withDir(async (root) => {
-    const sources = await seed(root);
-    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
-    const err = await emitJudgeWorkOrder(sources).then(() => null, (e) => e);
-    assert.match(err.recovery, /replaces the whole derivation/);
-    assert.match(err.recovery, /every prior head/);
-    assert.match(err.recovery, /hand back/);
-    assert.doesNotMatch(err.recovery, /outputRefs/);
-  });
-});
-
-test("r34: an unreadable prior ledger carries a recovery that names the ledger directory", async () => {
-  await withDir(async (root) => {
-    const sources = await seed(root);
-    const bad = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z", verdict: "truncated" });
-    const err = await emitJudgeWorkOrder(sources).then(() => null, (e) => e);
-    assert.ok(err.recovery.includes(path.dirname(bad)), err.recovery);
-    assert.match(err.recovery, /--prior-verdict/);
   });
 });
 
