@@ -97,7 +97,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   const names = runbookCommands().map((c) => c.name);
   assert.deepEqual(names, [
     "resolve-validation", "capture-review-threads", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
-    "wait-pr-checks", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
+    "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
     "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);
   for (const { name, script } of runbookCommands()) assert.ok(existsSync(path.join(ROOT, script)), `${name} runs no script: ${script}`);
@@ -153,10 +153,11 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
 });
 
 test("AC1: the review route skips the lifecycle steps and omits the CI, spec and judge flags", () => {
-  assert.match(runbook, /skip steps 2b, 4, 5, 6 and 11 to 13, omit `--ci-file` \(step 7\), `--spec-authority` \(steps 10 and 14\) and every judge flag/);
+  assert.match(runbook, /skip steps 2b, 4, 5 and 11 to 13, omit `--spec-authority` \(steps 10 and 14\) and every judge flag/);
   for (const step of ["2b", "4", "5", "6"]) assert.match(runbook, new RegExp(`^${step}\\. [^\\n]*(?:Skip on \`review\`|Skip on \`review\` and)`, "m"), `step ${step} lacks its review skip`);
   assert.match(runbook, /`review` also passes no `--spec-authority`/);
-  assert.match(runbook, /Pass `--ci-file` on `draft_gate` and `pre_approval_gate`/);
+  assert.match(runbook, /Pass `--ci-file`, the result of step 6/);
+  assert.match(runbook, /Pass no `--ci-file`\. On `draft_gate` the emitter reads current-head CI itself/);
   assert.match(runbook, /The gate token is `draft` for `draft_gate` and `preApproval` for `pre_approval_gate`/);
 });
 
@@ -174,7 +175,8 @@ test("AC1: the inline path prints its prerequisites, escalation check and a writ
 test("AC1: a resolver fallback continues with full dispatch, CI opt-out continues, and the zero count omits the flag", () => {
   assert.match(runbook, /jq -e --arg p "\$PREV" '\.fallback == true and \.prevHead == \$p' "\$G\/\$GATE-\$H\.carry-forward-plan\.json"/);
   assert.match(runbook, /carry nothing and continue with the full dispatch\. On any other non-zero exit stop and hand back the refusal/);
-  assert.match(runbook, /unless the gate's `requireCi` is false \(`gates\.draft` or `gates\.preApproval`\): stop on that refusal, and continue when `requireCi` is false/);
+  assert.match(runbook, /unless the gate's `requireCi` is false \(`gates\.preApproval`\): stop on that refusal, and continue when `requireCi` is false/);
+  assert.match(runbook, /unless `gates\.draft` sets `requireCi` false: stop on that refusal\./);
   assert.match(runbook, /At a `count` of 0 omit `--expected-dispatch-units`/);
   assert.match(runbook, /A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10/);
 });

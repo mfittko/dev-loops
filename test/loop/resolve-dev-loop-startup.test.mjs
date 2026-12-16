@@ -2230,21 +2230,26 @@ for (const [state, facts] of [["closed", { state: "CLOSED" }], ["merged", { stat
 }
 
 for (const flag of ["--review", "--ui-review"]) {
-  test(`${flag} on a closed PR keeps today's result`, async () => {
-    await withTempDir(async (tempDir) => {
-      await initRepoWithOrigin(tempDir);
-      const stub = await writeGhStubHelper(tempDir, [
-        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ state: "CLOSED", closingIssuesReferences: [{ number: 735 }] })) },
-        VIEWER,
-      ], { matchMode: "claims" });
-      const result = await runNode(["--pr", "740", flag], { cwd: tempDir, env: gatedEnv(stub) });
-      assert.equal(result.code, 0, result.stderr);
-      const parsed = JSON.parse(result.stdout);
-      assert.doesNotMatch(result.stdout + result.stderr, /pr_not_open/);
-      assert.equal(parsed.canonicalStateSummary.artifactState, "closed");
-      assert.equal(parsed.canonicalStateSummary.target.issue, null);
+  for (const [state, facts] of [["closed", { state: "CLOSED" }], ["merged", { state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" }]]) {
+    test(`${flag} on an unassigned ${state} PR refuses with pr_not_open and no review hint`, async () => {
+      await withTempDir(async (tempDir) => {
+        await initRepoWithOrigin(tempDir);
+        const stub = await writeGhStubHelper(tempDir, [
+          { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ ...facts, assignees: [] })) },
+        ], { matchMode: "claims", logCalls: true });
+        const result = await runNodeHelper(scriptPath, ["--pr", "740", flag], { cwd: tempDir, env: gatedEnv(stub) });
+        assert.notEqual(result.code, 0);
+        const out = result.stdout + result.stderr;
+        assert.match(out, new RegExp(`pr_not_open: PR #740 is ${state}; there is nothing to review`));
+        assert.doesNotMatch(out, /--review|--ui-review/);
+        assert.deepEqual((await loggedCalls(stub)).map((args) => args.slice(0, 2)), [["pr", "view"]]);
+        const failure = JSON.parse(result.stderr.trim().split("\n").at(-1));
+        assert.equal(failure.reason, "pr_not_open");
+        assert.equal(failure.detail.state, state);
+        assert.equal(failure.recovery, "operator");
+      });
     });
-  });
+  }
 }
 
 for (const [label, closes, linked, claim] of [
@@ -3052,7 +3057,7 @@ test("#2456: --pr on an existing draft PR routes into draft_gate instead of the 
   }, { prefix: "resolve-dev-loop-draft-start-" });
 });
 
-// A merged or closed draft PR refuses with pr_not_open on the coordinator route (see the pr_not_open tests).
+// A merged or closed draft PR refuses with pr_not_open (see the pr_not_open tests).
 test("#2456: --pr on a non-draft or Copilot-assigned draft PR and --review/--ui-review on a draft PR carry no draftStart", async () => {
   const viewer = [{ login: "test-viewer" }];
   const copilot = [{ login: "copilot-swe-agent" }];
