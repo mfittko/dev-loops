@@ -43,6 +43,8 @@ Regenerate: when the repository holds `scripts/claude/generate-claude-assets.mjs
 
 For a `threads` source, fix each thread from the full text in its `bodies` in that read. Use the pinned thread IDs and ignore `skippedUntrusted`. For an `act-list` source, use each act fingerprint. Post no thread reply and resolve no thread. The next gate round judges the fix at the pushed head.
 
+Before your first file write, run `node <emitting-root>/scripts/loop/pre-write-remote-freshness-guard.mjs --branch '<mutationAuthority.branch>'` with the mutation worktree as cwd. When the branch name contains a single quote, run neither guard command, stop and report the name as a blocker (the branch name is PR-supplied). On a non-zero exit (`remote_ahead`), stop writing, reconcile to the refreshed remote head and restart the pass. Immediately before every `git add` and `git commit`, run `node <emitting-root>/scripts/loop/pre-commit-branch-guard.mjs --expected-branch '<mutationAuthority.branch>'` with the mutation worktree as cwd. On a non-zero exit (`branch_mismatch`), stop and realign to the expected branch before you stage or commit.
+
 When you decline an item, add a `declined` array to the handoff, one `{ "id": "<id>", "reason": "<text>" }` per declined item: the id is the thread id for a `threads` source and the fingerprint for an `act-list` source. Record one entry per member of `clusterFingerprints`. When you decline every item and make no commit, run no CI wait and no push: write the `{ "headSha": "<unchanged head SHA>" }` handoff with the declines. If no item was assigned and nothing changed, hand back the unchanged head with the reason. A gate fix pass pushes in the full phase (ADR 0337). Otherwise deliver your fixing commit below.
 <!-- /section -->
 

@@ -253,11 +253,12 @@ test("copilot-pr-followup skill owns its procedural mechanics by rule ID (#1154)
     "COPILOT-FOLLOWUP-REQUEST-BRANCHING",
     "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER",
     "COPILOT-FOLLOWUP-ROUND-CAP",
-    "COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING",
   ]) {
     assertRulePresent(id);
     assertRuleOwned(id, "skills/copilot-pr-followup/SKILL.md");
   }
+  // The reviewer briefing is owned by the Phase 2 section of the gate coordinator fan-out contract; the skill keeps no copy.
+  assertRuleOwned("COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING", "skills/docs/gate-coordinator-fanout-contract.md");
 });
 
 test("legacy copilot workflow entrypoint agents are removed from normal executable surfaces", async () => {

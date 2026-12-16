@@ -304,16 +304,15 @@ test("the gate-coordinator step 9 model rule resolves per angle and per harness 
 const STEP0 = /step 0/i;
 
 test("the gate chain runs the step 0 dispatch-tool check before validation, context, carry-forward and emit", async () => {
-  for (const file of ["skills/copilot-pr-followup/SKILL.md", ".claude/skills/copilot-pr-followup/SKILL.md"]) {
-    const content = await readRepo(file);
-    const chainStart = content.indexOf("Both gates run this same checkpoint review chain");
-    const check = content.indexOf("0. **Capability check (step 0):**");
-    assert.ok(chainStart !== -1 && check > chainStart, `${file}: expected the step 0 capability check inside the gate chain`);
-    for (const later of ["gate resolve-validation", "write-gate-context.mjs", "resolve-angle-carry-forward.mjs", "emit-fanout-dispatch.mjs"]) {
-      assert.ok(check < content.indexOf(later, chainStart), `${file}: step 0 must precede ${later}`);
-    }
-    assert.match(collapse(content.slice(check, content.indexOf("1. **Context (Phase 1):**"))), /`Agent` on Claude Code, `subagent` on Pi/);
+  // The round steps live in the gate-coordinator template; the follow-up skill keeps no copy.
+  const content = await readRepo("agents/templates/gate-coordinator.md");
+  const chainStart = content.indexOf("## Steps");
+  const check = content.indexOf("0. Recheck tools after preflight");
+  assert.ok(chainStart !== -1 && check > chainStart, "expected the step 0 capability check inside the gate round steps");
+  for (const later of ["gate resolve-validation", "write-gate-context.mjs", "resolve-angle-carry-forward.mjs", "emit-fanout-dispatch.mjs"]) {
+    assert.ok(check < content.indexOf(later, chainStart), `step 0 must precede ${later}`);
   }
+  assert.match(collapse(content.slice(check, content.indexOf("1. Head check"))), /`Agent` \(Claude\), `subagent` \(Pi\)/);
 });
 
 test("the rule states the step 0 check, the no-emitter wording and the detail format", async () => {

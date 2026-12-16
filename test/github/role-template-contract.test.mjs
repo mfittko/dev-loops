@@ -445,6 +445,7 @@ test("the keyed-section selection of each role template prints bytes identical t
   }
   // The rule bodies are checked by rule ID against the built text: the snapshot above would pass wrong bodies.
   const ruleBody = (role, id) => filterTemplateSections(roleTemplateBuilder(role)().text, KEYED_SELECTIONS[role]).split(`### ${id}\n\n`)[1]?.split("\n\n### ")[0] ?? "";
+  assert.match(ruleBody("review", "COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING"), /^`COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING`: Each reviewer MUST/, "the reviewer briefing rule body is present");
   assert.doesNotMatch(ruleBody("review", "COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING"), /consolidate-fanin/, "the reviewer briefing rule holds no coordinator step");
   assert.match(ruleBody("coordinator", "END-TURN-AND-AWAIT-WAKE"), /^`END-TURN-AND-AWAIT-WAKE` — \*\*Ending a turn/, "the turn-end rule starts with its own sentence");
   assert.match(ruleBody("coordinator", "RECOVERY-COMMAND-REQUIRED"), /^`RECOVERY-COMMAND-REQUIRED` \| Parent/, "the recovery rule is its own table row");
