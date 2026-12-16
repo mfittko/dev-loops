@@ -15026,6 +15026,21 @@ test("ADR 2149: a same-head pending review hands back the open earlier items on 
   }, { prefix: "dev-loops-upsert-earlier-items-pending-" });
 });
 
+test("ADR 2149: an earlier item neutralizes an @login in its summary and its evidence", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_at", status: "not_addressed", summary: "@alice please add a guard.", evidence: "ask @bob1 first" }] });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":966,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-966"}\n' },
+    ]);
+    await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.ok(body.includes("@​alice please add a guard."));
+    assert.ok(body.includes("@​bob1"));
+    assert.doesNotMatch(body, /@(alice|bob1)/);
+  }, { prefix: "dev-loops-upsert-earlier-items-mention-" });
+});
+
 test("ADR 2149: an earlier item with markdown brackets renders with one escape, not a corrupted entity", async () => {
   await withTempDir(async (tempDir) => {
     const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_br", status: "not_addressed", summary: "See [the docs](x).", evidence: "see [note] too" }] });

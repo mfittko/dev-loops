@@ -2034,8 +2034,10 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     const withEvidence = earlierItems.length <= MAX_EARLIER_ITEMS_WITH_EVIDENCE;
     for (const item of earlierItems) {
       // Neutralize the raw text first: sanitizeInline writes an HTML bracket entity, which a later neutralize pass would corrupt.
-      const text = sanitizeInline(neutralizeBareIssuePrIds(item.summary ?? item.id));
-      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${withEvidence && item.evidence ? ` (${sanitizeInline(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300)))})` : ""}`);
+      // A zero-width space after "@" keeps the republished comment text from mentioning a person again.
+      const noMention = (s) => s.replace(/@(?=[A-Za-z0-9])/g, "@​");
+      const text = sanitizeInline(noMention(neutralizeBareIssuePrIds(item.summary ?? item.id)));
+      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${withEvidence && item.evidence ? ` (${sanitizeInline(noMention(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300))))})` : ""}`);
     }
     if (earlierItems.length === 0) lines.push("- none");
   }
