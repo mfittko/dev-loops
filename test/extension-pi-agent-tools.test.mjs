@@ -37,7 +37,7 @@ const FORBIDDEN_UNDER_PI = ["search", "execute", "agent", "todo"];
 // These are the Pi-accepted tool names reachable from the canonical agent
 // `tools:` vocabulary (builtins + the extension-registered `subagent` and the
 // `review_loop` tool declared in this repo's skill `allowed-tools`).
-const VALID_PI_TOOLS = new Set(["read", "bash", "grep", "find", "ls", "edit", "write", "subagent", "review_loop"]);
+const VALID_PI_TOOLS = new Set(["read", "bash", "grep", "find", "ls", "edit", "write", "subagent", "subagent_supervisor", "bg_wait", "review_loop"]);
 
 test("TOOL_NAME_MAP_PI mirrors the Claude map's vocabulary to Pi builtins", () => {
   assert.equal(TOOL_NAME_MAP_PI.read, "read");
@@ -47,7 +47,7 @@ test("TOOL_NAME_MAP_PI mirrors the Claude map's vocabulary to Pi builtins", () =
   assert.equal(TOOL_NAME_MAP_PI.edit, "edit");
   assert.equal(TOOL_NAME_MAP_PI.write, "write");
   assert.equal(TOOL_NAME_MAP_PI.agent, "subagent");
-  assert.equal(TOOL_NAME_MAP_PI.subagent, "subagent");
+  assert.deepEqual(TOOL_NAME_MAP_PI.subagent, ["subagent", "subagent_supervisor", "bg_wait"]);
   assert.equal(TOOL_NAME_MAP_PI.todo, null); // dropped — no Pi todo builtin
   assert.equal(TOOL_NAME_MAP_PI.review_loop, "review_loop");
 });
@@ -68,7 +68,7 @@ test("mapAgentToolsForPi dedupes and drops todo, preserving first-seen order", (
   // dev-loop agent vocabulary: read, search, execute, bash, agent, todo, subagent
   assert.deepEqual(
     mapAgentToolsForPi(["read", "search", "execute", "bash", "agent", "todo", "subagent"]),
-    ["read", "grep", "find", "ls", "bash", "subagent"],
+    ["read", "grep", "find", "ls", "bash", "subagent", "subagent_supervisor", "bg_wait"],
   );
   // developer/docs/fixer/quality/refiner vocabulary: read, search, execute, bash, edit, write
   assert.deepEqual(
@@ -103,7 +103,7 @@ pi-only prose stays in the body
 
   // tools line is remapped (deduped, todo dropped)
   const toolsLine = rendered.match(/^tools:\s*(.*)$/m)[1];
-  assert.deepEqual(toolsLine.split(/,\s*/), ["read", "grep", "find", "ls", "bash", "subagent"]);
+  assert.deepEqual(toolsLine.split(/,\s*/), ["read", "grep", "find", "ls", "bash", "subagent", "subagent_supervisor", "bg_wait"]);
   // forbidden names are absent from the whole rendered doc
   for (const forbidden of FORBIDDEN_UNDER_PI) {
     assert.equal(new RegExp(`\\b${forbidden}\\b`).test(rendered), false, `rendered doc must not leak forbidden tool name: ${forbidden}`);
@@ -306,7 +306,7 @@ body
 `;
   const rendered = renderPiAgent(raw);
   const toolsLine = rendered.match(/^tools:\s*(.*)$/m)[1];
-  assert.deepEqual(toolsLine.split(/,\s*/), ["read", "grep", "find", "ls", "bash", "edit", "write", "subagent"]);
+  assert.deepEqual(toolsLine.split(/,\s*/), ["read", "grep", "find", "ls", "bash", "edit", "write", "subagent", "subagent_supervisor", "bg_wait"]);
   for (const forbidden of FORBIDDEN_UNDER_PI) {
     assert.equal(new RegExp(`\\b${forbidden}\\b`).test(rendered), false, `rendered dev-loop must not leak ${forbidden}`);
   }
@@ -507,4 +507,18 @@ body
   const rendered = renderPiAgent(raw);
   assert.match(rendered, /\nexperimental:\n  cacheTtl: 1h\n---\n/);
   assert.equal(rendered.match(/^tools:\s*(.*)$/m)[1], "read, grep, find, ls");
+});
+
+test("only dev-loop and gate-coordinator render the supervisor reply and wait tools (#4155)", async () => {
+  const sourceRoot = fileURLToPath(new URL("../agents/", import.meta.url));
+  const targetRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pi-agent-supervisor-"));
+  await syncPackagedAgents({ sourceRoot, targetRoot });
+  const files = (await readdir(targetRoot)).filter((f) => f.endsWith(".agent.md"));
+  assert.equal(files.length, 9);
+  for (const file of files) {
+    const tools = ((await readFile(path.join(targetRoot, file), "utf8")).match(/^tools:\s*(.*)$/m)?.[1] ?? "").split(/[\s,]+/);
+    const coordinator = file === "dev-loop.agent.md" || file === "gate-coordinator.agent.md";
+    assert.equal(tools.includes("subagent_supervisor"), coordinator, `${file} subagent_supervisor`);
+    assert.equal(tools.includes("bg_wait"), coordinator, `${file} bg_wait`);
+  }
 });

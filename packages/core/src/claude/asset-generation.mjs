@@ -10,7 +10,7 @@
  * Frontmatter *tool lists* are rewritten, and bodies are copied through `stripPiOnlyBlocks`:
  * `<!-- pi-only -->`…`<!-- /pi-only -->` sections are removed for the Claude output so
  * Pi-runtime-specific prose (e.g. `tools: [subagent]`/`maxSubagentDepth` assertions, the
- * `contact_supervisor`/`pi-intercom` bug guidance) doesn't contradict the Claude assets. The
+ * `contact_supervisor`/`subagent_supervisor` reply guidance) doesn't contradict the Claude assets. The
  * source stays Pi-complete; general `subagent` prose is preserved (Claude has subagents too).
  *
  * Frontmatter handling:
@@ -53,7 +53,7 @@ const GENERATED_NOTE = (source) =>
  *
  * The canonical sources stay Pi-complete; sections that are Pi-runtime-specific and misleading
  * under Claude (e.g. `tools: [subagent]`/`maxSubagentDepth` assertions that contradict the
- * mapped Claude frontmatter, or the `contact_supervisor`/`pi-intercom` Pi-bug guidance) are
+ * mapped Claude frontmatter, or the `contact_supervisor`/`subagent_supervisor` Pi reply guidance) are
  * wrapped in the source with `<!-- pi-only -->` … `<!-- /pi-only -->` and removed here. Resulting
  * blank-line runs are collapsed so the stripped body stays clean. `subagent` prose in general is
  * NOT stripped — Claude has subagents too.

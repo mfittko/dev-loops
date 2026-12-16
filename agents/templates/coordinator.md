@@ -120,11 +120,11 @@ A worker, reviewer, judge or fixer dispatches no children and receives no join r
 
 ## Pi supervisor communication
 
-The Pi runtime `contact_supervisor` tool has a broken response path: supervisor responses do not flow back to resolve the pending subagent tool call. Subagents calling `contact_supervisor` become blocked until the idle timeout fires (about 60 seconds), then pause without the decision.
-- Prefer `intercom` when available. If the `pi-intercom` extension is active, use `intercom({ action: "ask", ... })` instead of `contact_supervisor`. The `intercom` tool uses message-based delivery (no blocking tool-call state); see the pi documentation for its parameters and reply conventions.
-- When `intercom` is unavailable, do not call `contact_supervisor`. Instead, brief the supervisor to include the decision in the resume message when re-dispatching. The subagent states what it needs in the task description; the supervisor provides the answer on resume.
-- If `contact_supervisor` was already called (legacy code or unavoidable): expect a roughly 60 second idle timeout followed by a pause. On resume, the supervisor MUST inject the decision in the resume message; do not rely on `intercom` on resume when it was unavailable at call time.
-- Timeout detection (supervisor-side): if a `contact_supervisor` call has been pending for more than 30 seconds, the supervisor SHOULD treat it as a probable timeout and prepare to inject the decision in the resume message on re-dispatch. The subagent cannot execute this detection while blocked inside `contact_supervisor`; the supervisor MUST observe the pending duration externally.
+A worker can ask its coordinator a question with `contact_supervisor` (reason `need_decision` or `interview_request`). Your tool list holds `subagent_supervisor` and `bg_wait`, so you can answer.
+- When a `subagent` call returns as detached for coordination, it carries the worker request. Reply with `subagent_supervisor`, then wait in the same turn with `bg_wait({ id, stopOnAttention: false })`.
+- When `bg_wait` returns for a new question, reply and wait again.
+- When `bg_wait` returns for the end of the worker, run `subagent` with `action: "status"` and read the full hand-back from the output file that it names.
+- A question that only the operator can decide goes up with `contact_supervisor`, or into your hand-back.
 - Pi has no `todo` builtin. Track the acceptance checklist via prose or bash under Pi: emit the structured acceptance report directly rather than relying on a todo tool.
 - Dispatch source: the dev-loop's subagent dispatch resolves role agents from the project `.pi/agents/` directory. Never restore it as a symlink to `../agents`. The `tool_call` preflight refuses a raw set with `agent_set_not_rendered`.
 <!-- /section -->
