@@ -77,7 +77,7 @@ Conductor mode — required:
 Role mode — required:
   --role <name> --harness <codex|claude|pi>
                             Claude and Pi print {ok, role, harness, model, configErrors}; model is
-                            the Agent model to pass (null: pass none).
+                            the Agent model to pass (null on exit 0: pass none; a nonzero exit stops the dispatch).
                             Cannot be combined with --conductor, --gate or --angle.
 
 All modes — optional:

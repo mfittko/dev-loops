@@ -393,8 +393,8 @@ A Pi subagent cannot call the JS API `resolveRoleModel(config, { role, harness: 
 `@dev-loops/core/config` (inline `node -e` is forbidden), so the CLI is the instruction.
 Use `--role <name>` for a routine role. For a **gate fan-out review angle** (e.g. `correctness`,
 `docs`, `acceptance-criteria`) use `gate resolve-role --gate <op> --angle <name> --harness pi`,
-which always resolves the review (high) tier, even when the name collides with a routine role
-such as `docs`.
+which resolves the angle's own `model` or `tier` first, else the review (high) tier, and never the
+tier of a routine role with the same name, such as `docs`.
 The built-in policy runs routine subagents (`developer`/`docs`/`fixer`/`quality`)
 on the low tier, planning (`refiner`) and critical review (the `review` role and gate
 fan-out review angles) on the high tier, and lets the conductor (`dev-loop`) inherit.
