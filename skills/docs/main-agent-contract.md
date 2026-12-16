@@ -388,6 +388,7 @@ When dispatching a subagent, resolve its model with
 `resolveRoleModel(config, { role, harness: "pi" })` from `@dev-loops/core/config`
 (`role` = the subagent/angle name, e.g. `developer`, `refiner`, `review`, or a
 gate angle) and pass that model to the async dispatch **only when it is non-null**.
+For a routine role, `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness pi` prints the same value as `model`; only exit 0 permits the dispatch, and a refused lookup is never read as `null`.
 Pass `kind: "angle"` when resolving a **gate fan-out review angle** (e.g. `correctness`,
 `docs`, `acceptance-criteria`) so it always gets the review (high) tier, even when the angle
 name collides with a routine role such as `docs`; leave `kind` unset (or `kind: "role"`) for

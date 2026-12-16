@@ -66,7 +66,7 @@ test("ordinary Codex role resolver covers envelopes, argument/config exits and s
     for (const extra of [["--conductor"], ["--gate", "review"], ["--angle", "docs"]]) {
       assert.equal(runCli(["--role", "docs", "--harness", "codex", ...extra], { cwd: dir }).status, 2);
     }
-    for (const args of [["--role"], ["--role", " " , "--harness", "codex"], ["--role", "docs"], ["--role", "docs", "--harness", "pi"]]) {
+    for (const args of [["--role"], ["--role", " " , "--harness", "codex"], ["--role", "docs"], ["--role", "docs", "--harness", "gemini"]]) {
       assert.equal(runCli(args, { cwd: dir }).status, 2);
     }
     const selector = ["--role", "docs", "--harness", "codex"];
@@ -510,6 +510,30 @@ test("cross-harness non-member also agrees on ok/exit (nonzero)", async () => {
     assert.equal(parseJson(claudeForm.stdout).ok, parseJson(piForm.stdout).ok);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Pi role resolver prints the mapped model, null when unmapped, and null with errors on a config error", async () => {
+  const mapped = await makeFixtureRepo({ devloops: "version: 1\nmodels:\n  tiers:\n    pi-role-tier:\n      pi: pi-role-model\n  roleTiers:\n    pre-push-reviewer: pi-role-tier\n" });
+  const unmapped = await makeFixtureRepo({ devloops: "version: 1\nmodels:\n  tiers:\n    pi-role-tier:\n      claude: sonnet\n  roleTiers:\n    pre-push-reviewer: pi-role-tier\n" });
+  const broken = await makeFixtureRepo({ devloops: "version: 1\nmodels: 5\n" });
+  try {
+    const args = ["--role", "pre-push-reviewer", "--harness", "pi"];
+    const ok = runCli(args, { cwd: mapped });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.deepEqual(parseJson(ok.stdout), { ok: true, role: "pre-push-reviewer", harness: "pi", model: "pi-role-model", configErrors: [] });
+    const none = runCli(args, { cwd: unmapped });
+    assert.equal(none.status, 0, none.stderr);
+    assert.deepEqual(parseJson(none.stdout), { ok: true, role: "pre-push-reviewer", harness: "pi", model: null, configErrors: [] });
+    const bad = runCli(args, { cwd: broken });
+    assert.equal(bad.status, 1);
+    const payload = parseJson(bad.stdout);
+    assert.equal(payload.ok, false);
+    assert.equal(payload.model, null);
+    assert.ok(payload.configErrors.length > 0);
+    for (const refused of [["--conductor", "--harness", "pi"], ["--role", "docs", "--harness", "gemini"]]) assert.equal(runCli(refused, { cwd: mapped }).status, 2);
+  } finally {
+    for (const dir of [mapped, unmapped, broken]) await rm(dir, { recursive: true, force: true });
   }
 });
 

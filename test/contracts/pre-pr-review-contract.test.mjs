@@ -74,7 +74,7 @@ test("each pre-PR rule states its invariant with RFC-2119 modality and the right
     ["PRE-PR-ONE-FRESH-REVIEWER", /MUST/, ["exactly ONE", "fresh-context", "general-purpose", "brief", "artifact paths", "read-only evidence rule","file:line or test path:line read", "MUST NOT prescribe `sed`, a pipe to `head`, or test execution"]],
     ["PRE-PR-BOUNDED-TWO-ROUNDS", /MUST NOT/, ["one general-purpose reviewer per round", "two", "reviewer"]],
     ["PRE-PR-EPHEMERAL-NO-ARTIFACTS", /MUST NOT/, ["pull request", "comment", "review thread", "copilot"]],
-    ["PRE-PR-MODEL-CONFIG-RESOLVED", /MUST/, ["resolveRoleModel", "pre-push-reviewer", "non-null"]],
+    ["PRE-PR-MODEL-CONFIG-RESOLVED", /MUST/, ["gate resolve-role --role pre-push-reviewer --harness <claude|pi>", "never", "non-null"]],
     ["PRE-PR-GATE-STILL-AUTHORITY", /MUST/, ["pre-filter", "draft_gate", "pre_approval_gate", "authority"]],
     ["PRE-PR-NOT-GATE-EVIDENCE", /MUST NOT/, ["gate evidence", "ledger"]],
   ];

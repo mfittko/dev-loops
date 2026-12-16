@@ -67,8 +67,9 @@ task and the config-resolved model (see below) passed only when non-null:
 - Claude Code: dispatch the built-in `general-purpose` subagent type with the
   brief as its prompt and the resolved model as the Agent `model` parameter.
 - Pi: dispatch one fresh subagent with the brief as its task (a general-purpose
-  reviewer; the PR-bound `review` gate procedure does not apply). The model stays
-  keyed on the `pre-push-reviewer` role.
+  reviewer; the PR-bound `review` gate procedure does not apply). Resolve the
+  model with `gate resolve-role --role pre-push-reviewer --harness pi` as
+  `PRE-PR-MODEL-CONFIG-RESOLVED` states.
 - Codex: run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role pre-push-reviewer --harness codex`
   from the target repo and consume only exit 0. Forward `nativeOverrides`
   unchanged to `collaboration.spawn_agent` with the brief and `fork_turns: "none"`.
@@ -99,10 +100,11 @@ to name it too.
 which resolves model and effort together from `models.harnesses.codex.roles` or
 `.tiers` with shared `models.roleTiers`; no legacy concrete values are borrowed.
 On Claude/Pi the pre-push reviewer's model MUST be resolved
-through `resolveRoleModel(config, { role: "pre-push-reviewer", harness })` from
-`@dev-loops/core/config`. No model literal is hardcoded in this phase's prose,
+with `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role pre-push-reviewer --harness <claude|pi>`.
+Only exit 0 permits the dispatch; a refused or failed lookup stops it and is never
+read as `null`. No model literal is hardcoded in this phase's prose,
 tooling, or dispatch. The resolved model MUST be passed to the dispatch only when
-it is non-null (the existing tier-at-dispatch contract); a `null` resolution
+it is non-null (the existing tier-at-dispatch contract); `model: null` on exit 0
 passes no override and inherits the session model. Operators opt into a concrete
 strong model per harness in `.devloops` via `models.tiers.<alias>.<harness>`
 mapped through `models.roleTiers.pre-push-reviewer` (or a direct `models.roles`
