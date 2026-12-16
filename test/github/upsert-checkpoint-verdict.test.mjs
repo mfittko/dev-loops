@@ -10088,24 +10088,10 @@ test("#1912 (Copilot): a FOREIGN same-head pending review (no dev-loops gate-rev
     // does NOT start with it — the start-anchored guard must treat it as absent
     // so the tool never clobbers the human's draft (#1912 Copilot round 2).
     const foreignPending = { id: 5555, state: "PENDING", commit_id: SINGLE_SURFACE_HEAD, user: { login: "gate-bot" }, body: "WIP: still drafting my own comments\n\n> quoting the bot: ### Gate review: `review`\n" };
-    const entries = [
+    const { runChild, calls } = makeGhMock([
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([foreignPending]) + "\n" },
-      { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
-      {
-        assertArgs: ["api", "graphql"],
-        assertArgContains: ["reviewThreads"],
-        stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }) + "\n",
-      },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
-        stdout: '{"id":963,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-963"}\n',
-      },
-    ];
-    const { runChild, calls } = makeGhMock(entries);
-    const result = await upsertCheckpointVerdict({
+    ]);
+    await assert.rejects(upsertCheckpointVerdict({
       repo: "owner/repo",
       pr: 17,
       gate: "review",
@@ -10114,11 +10100,14 @@ test("#1912 (Copilot): a FOREIGN same-head pending review (no dev-loops gate-rev
       findingsLedger: ledgerPath,
       executionMode: "fanout_fanin",
       submit: "comment",
-    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
-    assert.equal(result.action, "created");
-    // The human's draft (id 5555) is never submitted or deleted.
-    assert.equal(calls.find((c) => c.args.includes("DELETE") && c.args.includes("repos/owner/repo/pulls/17/reviews/5555")), undefined);
-    assert.equal(calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews/5555/events")), undefined);
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir }), (error) => {
+      assert.equal(error.reason, "own_pending_review_blocks_post");
+      assert.equal(error.reviewId, 5555);
+      assert.match(error.recovery, /submit or delete pending review 5555.*rerun --submit pending/);
+      return true;
+    });
+    // The human's draft (id 5555) is never submitted, rewritten or deleted, and no create is sent.
+    assert.equal(calls.some((c) => ["POST", "PUT", "DELETE"].some((m) => c.args.includes(m))), false);
   }, { prefix: "dev-loops-upsert-review-foreign-pending-" });
 });
 
@@ -14853,5 +14842,64 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) {
     assert.equal(error, undefined);
     assert.equal(result.action, "created");
     assert.equal(calls.some((call) => call.args.some((arg) => String(arg).endsWith("/events"))), false);
+  });
+}
+
+// Issue 4141: a CRLF draft still matches, and an unrecognized own pending draft refuses every mode.
+const toCrlf = (text) => text.replace(/\n/g, "\r\n");
+const CRLF_HUMAN_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(HUMAN_PENDING_BODY) };
+const CRLF_WRAPPED_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(wrapHuman(HUMAN_PENDING_BODY)) };
+const hasWrite = (calls) => calls.some((c) => ["POST", "PUT", "DELETE"].some((m) => c.args.includes(m)));
+
+for (const [label, pending] of [["a CRLF mechanical draft", CRLF_HUMAN_PENDING], ["a CRLF wrapped draft", CRLF_WRAPPED_PENDING]]) {
+  for (const submit of ["comment", "approve"]) {
+    for (const withOpener of [true, false]) {
+      test(`issue 4141: ${submit} over ${label} ${withOpener ? "with" : "without"} an opener submits the same review`, async () => {
+        await withTempDir(async (tempDir) => {
+          const { run, calls } = await runHumanStyle(tempDir, { submit, pending: [pending], extra: withOpener ? {} : { humanOpenerFile: undefined } });
+          const result = await run();
+          assert.equal(result.action, "submitted");
+          assert.equal(result.commentId, 8001);
+          assert.equal(calls.filter((c) => c.args.includes("repos/owner/repo/pulls/17/reviews/8001/events")).length, 1);
+          assert.equal(calls.some((c) => c.args.includes("DELETE")), false);
+        }, { prefix: "dev-loops-upsert-crlf-draft-" });
+      });
+    }
+  }
+}
+
+test("issue 4141: --submit pending with an opener over a CRLF draft finds the draft instead of refusing", async () => {
+  await withTempDir(async (tempDir) => {
+    const { call } = await runHumanStyle(tempDir, { submit: "pending", pending: [CRLF_HUMAN_PENDING], extra: { interactiveConfirm: false } });
+    let failure = null;
+    try { await call(); } catch (error) { failure = error; }
+    assert.doesNotMatch(String(failure?.message ?? ""), /no own same-head pending review draft exists|own_pending_review_blocks_post/);
+  }, { prefix: "dev-loops-upsert-crlf-pending-" });
+});
+
+test("issue 4141: an approve preview then a comment preview on one draft both succeed and write nothing", async () => {
+  await withTempDir(async (tempDir) => {
+    const { call, calls } = await runHumanStyle(tempDir, { submit: "approve", pending: [CRLF_HUMAN_PENDING] });
+    assert.equal((await call()).action, "preview");
+    assert.equal((await call({ submit: "comment" })).action, "preview");
+    assert.equal(hasWrite(calls), false);
+  }, { prefix: "dev-loops-upsert-crlf-previews-" });
+});
+
+const UNRECOGNIZED_PENDING = { ...OWN_PENDING_REVIEW, body: "my own hand-written draft" };
+for (const [submit, withOpener] of [["pending", false], ["comment", false], ["approve", false], ["request-changes", false], ["discard", false], ["approve", true]]) {
+  test(`issue 4141: --submit ${submit}${withOpener ? " with an opener" : ""} refuses with own_pending_review_blocks_post over an unrecognized own draft`, async () => {
+    await withTempDir(async (tempDir) => {
+      const extra = { ...(withOpener ? {} : { humanOpenerFile: undefined }), ...(submit === "pending" ? { interactiveConfirm: false } : {}) };
+      const { call, calls } = await runHumanStyle(tempDir, { submit, pending: [UNRECOGNIZED_PENDING], extra });
+      await assert.rejects(call(), (error) => {
+        assert.equal(error.reason, "own_pending_review_blocks_post");
+        assert.equal(error.reviewId, 8001);
+        assert.match(error.message, /review gate header/);
+        assert.match(error.recovery, /submit or delete pending review 8001/);
+        return true;
+      });
+      assert.equal(hasWrite(calls), false);
+    }, { prefix: "dev-loops-upsert-unrecognized-pending-" });
   });
 }

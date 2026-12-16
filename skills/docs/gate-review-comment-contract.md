@@ -248,6 +248,12 @@ after the previewed body is confirmed with `--confirmed-preview` (ADR 3905). `--
 pending review regardless of head. The submit path detects the own pending review directly off
 the raw reviews list, because the same-head marker scan (`summarizeExistingComment`) cannot see an
 author-only review.
+The detection reads the draft body with CRLF line endings as LF. When the caller has an own PENDING review that
+the poster does not recognize (its body does not carry the `review` gate header, for example a hand-written
+draft), every `--submit` mode, `discard` included, refuses with error text that names `own_pending_review_blocks_post` and the
+review id, and a `recovery` to submit or delete that review on the pull request and rerun `--submit pending`.
+The poster never submits, rewrites or deletes such a draft and sends no create request while it exists.
+`--submit discard` over such a draft refuses where it returned `noop` before. A PENDING entry with a non-integer id counts as absent.
 
 The same one-pending-review limit applies to a `draft_gate` or `pre_approval_gate` verdict post. When
 its review create fails because the caller has an own PENDING review, the poster reads the reviews list.

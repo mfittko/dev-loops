@@ -1570,17 +1570,24 @@ export function assertHumanReviewVocabulary(text, { angleNames = [], source = "f
 export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
   const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
   // A draft that carries a pending opener (ADR 3905) starts with the opener, so the header is read inside the wrapper.
-  const match = flattenPaginatedSlurp(payload).find((r) =>
-    r?.state === "PENDING"
-    && Number.isInteger(r?.id)
-    && REVIEW_GATE_PENDING_HEADER_RE.test(unwrapReviewDetails(typeof r?.body === "string" ? r.body : "")),
-  );
-  if (!match) return null;
+  // CRLF becomes LF once, so the wrapper close and the header match and the returned body are LF text.
+  const bodyOf = (r) => (typeof r?.body === "string" ? r.body.replace(/\r\n/g, "\n") : "");
+  const pending = flattenPaginatedSlurp(payload).filter((r) => r?.state === "PENDING" && Number.isInteger(r?.id));
+  const match = pending.find((r) => REVIEW_GATE_PENDING_HEADER_RE.test(unwrapReviewDetails(bodyOf(r))));
+  if (!match) {
+    if (pending.length === 0) return null;
+    // GitHub allows one pending review per user, so a create would 422. The tool never submits, rewrites or deletes a draft it does not recognize (GATE-REVIEW-SUBMIT-MODES).
+    const recovery = `submit or delete pending review ${pending[0].id} on the pull request, then rerun --submit pending`;
+    throw Object.assign(
+      new Error(`Cannot post the review verdict for ${repo}#${pr}: your own pending review ${pending[0].id} blocks it (own_pending_review_blocks_post). Its body does not carry the review gate header. Recovery: ${recovery}.`),
+      { reason: "own_pending_review_blocks_post", reviewId: pending[0].id, recovery },
+    );
+  }
   const commitId = typeof match.commit_id === "string" ? match.commit_id : null;
   return {
     id: match.id,
     commitId,
-    body: typeof match.body === "string" ? match.body : "",
+    body: bodyOf(match),
     commentUrl: typeof match.html_url === "string" && match.html_url.trim().length > 0 ? match.html_url.trim() : null,
     sameHead: commitId !== null && commitId === headSha,
   };
