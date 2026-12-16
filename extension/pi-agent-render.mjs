@@ -40,7 +40,7 @@ export const TOOL_NAME_MAP_PI = Object.freeze({
   edit: "edit",
   write: "write",
   agent: "subagent",
-  // A nested coordinator needs the reply and wait tools to answer a worker question (#4155).
+  // A nested coordinator needs the reply and wait tools to answer a worker question.
   subagent: ["subagent", "subagent_supervisor", "bg_wait"],
   todo: null, // dropped — no Pi todo builtin
   review_loop: "review_loop",
