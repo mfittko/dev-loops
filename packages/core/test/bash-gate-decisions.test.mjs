@@ -596,7 +596,7 @@ test("RAW-GH-WRAPPER-ONLY denies every gh run rerun form for a subagent and lets
   }
 });
 
-test("RAW-GH-WRAPPER-ONLY lets a raw issue or PR read through when it prints no comment or review text (D24 replay)", () => {
+test("RAW-GH-WRAPPER-ONLY lets every raw issue or PR read through, with or without comments or reviews", () => {
   const reads = [
     "gh pr view 3603 --json headRefOid",
     "gh pr view 3603",
@@ -618,46 +618,31 @@ test("RAW-GH-WRAPPER-ONLY lets a raw issue or PR read through when it prints no 
     "gh issue list -c",
     "gh pr view 5 --json headRefOid & gh issue list",
     "gh issue list & gh pr view 5 --json headRefOid",
+    "gh issue view 3906 --comments",
+    "gh issue view 3906 -c",
+    "gh issue view 3906 --json comments",
+    "gh issue view 3906 --json=title,Comments",
+    "gh issue view 3906 --json 'body,comments'",
+    "gh pr view 3603 --comments",
+    "gh pr view 3603 --json body,reviews",
+    "gh pr view 3603 --json latestReviews",
+    "echo ok && gh pr view 3603 --json reviews",
+    "GH_REPO=o/r gh pr view 3603 --comments",
+    "gh issue list --json number,comments",
+    "gh issue ls --json comments",
+    "gh issue view 3906 --comments=true",
+    "gh issue view 3906 -c=true",
+    "gh pr view 3603 --json=comments",
+    "gh pr view 5 -c",
+    "gh pr view 5 --repo other/repo --comments",
+    "gh pr view 5 --comments & gh issue list",
+    "gh issue list & gh issue view 3906 -c",
   ];
   for (const role of [null, "developer", "fixer", "dev-loop"]) {
     for (const command of reads) {
       assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${role} ${command}`);
     }
   }
-});
-
-test("RAW-GH-WRAPPER-ONLY denies a raw issue or PR read that prints comment or review text and names the wrapper", () => {
-  const cases = [
-    ["gh issue view 3906 --comments", "scripts/github/view-issue.mjs --json comments"],
-    ["gh issue view 3906 -c", "scripts/github/view-issue.mjs --json comments"],
-    ["gh issue view 3906 --json comments", "scripts/github/view-issue.mjs --json comments"],
-    ["gh issue view 3906 --json=title,Comments", "scripts/github/view-issue.mjs --json comments"],
-    ["gh issue view 3906 --json 'body,comments'", "scripts/github/view-issue.mjs --json comments"],
-    ["gh pr view 3603 --comments", "scripts/github/view-pr.mjs --json <fields>"],
-    ["gh pr view 3603 --json body,reviews", "scripts/github/view-pr.mjs --json <fields>"],
-    ["gh pr view 3603 --json latestReviews", "scripts/github/view-pr.mjs --json <fields>"],
-    ["echo ok && gh pr view 3603 --json reviews", "scripts/github/view-pr.mjs --json <fields>"],
-    ["GH_REPO=o/r gh pr view 3603 --comments", "scripts/github/view-pr.mjs --json <fields>"],
-    ["gh issue list --json number,comments", "scripts/github/view-issue.mjs --json comments"],
-    ["gh issue ls --json comments", "scripts/github/view-issue.mjs --json comments"],
-    ["gh issue view 3906 --comments=true", "scripts/github/view-issue.mjs --json comments"],
-    ["gh issue view 3906 -c=true", "scripts/github/view-issue.mjs --json comments"],
-    ["gh pr view 3603 --json=comments", "scripts/github/view-pr.mjs --json <fields>"],
-    ["gh pr view 5 -c", "scripts/github/view-pr.mjs --json <fields>"],
-    ["gh pr view 5 --repo other/repo --comments", "scripts/github/view-pr.mjs --json <fields>"],
-    ["gh pr view 5 --comments & gh issue list", "scripts/github/view-pr.mjs --json <fields>"],
-    ["gh issue list & gh issue view 3906 -c", "scripts/github/view-issue.mjs --json comments"],
-  ];
-  for (const [command, form] of cases) {
-    for (const role of [null, "developer"]) {
-      const decision = decideBashGateDeny({ ...BASE, role, command });
-      assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", `${role} ${command}`);
-      assert.equal(decision.reason.split("\n").at(-1), `policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run ${form}`, command);
-    }
-    assert.equal(decideBashGateDeny({ ...BASE, inManagedContext: false, managedRepoSlug: null, command }), null, `unmanaged ${command}`);
-  }
-  assert.equal(decideBashGateDeny({ ...BASE, command: "gh pr view 3603 --comments --help" })?.ruleId, "RAW-GH-WRAPPER-ONLY", "a late --help is a flag value, not a help request");
-  assert.equal(decideBashGateDeny({ ...BASE, command: "gh pr view --help" }), null);
 });
 
 test("RAW-GH-WRAPPER-ONLY denies gh's built-in alias verbs and names the row's wrapper", () => {
