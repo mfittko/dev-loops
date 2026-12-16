@@ -2033,7 +2033,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     lines.push("", `**Earlier items${followUpFromHead ? ` (follow-up of \`${sanitizeCodeSpan(followUpFromHead)}\`)` : ""}:**`);
     const withEvidence = earlierItems.length <= MAX_EARLIER_ITEMS_WITH_EVIDENCE;
     for (const item of earlierItems) {
-      // Neutralize the raw text first: sanitizeInline writes `&#91;`, which a later neutralize pass would corrupt.
+      // Neutralize the raw text first: sanitizeInline writes an HTML bracket entity, which a later neutralize pass would corrupt.
       const text = sanitizeInline(neutralizeBareIssuePrIds(item.summary ?? item.id));
       lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${withEvidence && item.evidence ? ` (${sanitizeInline(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300)))})` : ""}`);
     }
