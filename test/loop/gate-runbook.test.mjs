@@ -176,7 +176,7 @@ test("AC1: a resolver fallback continues with full dispatch, CI opt-out continue
   assert.match(runbook, /jq -e --arg p "\$PREV" '\.fallback == true and \.prevHead == \$p' "\$G\/\$GATE-\$H\.carry-forward-plan\.json"/);
   assert.match(runbook, /carry nothing and continue with the full dispatch\. On any other non-zero exit stop and hand back the refusal/);
   assert.match(runbook, /unless the gate's `requireCi` is false \(`gates\.preApproval`\): stop on that refusal, and continue when `requireCi` is false/);
-  assert.match(runbook, /unless `gates\.draft` sets `requireCi` false: stop on that refusal and route its `nextAction`/);
+  assert.match(runbook, /unless `gates\.draft` sets `requireCi` false: stop on that refusal\./);
   assert.match(runbook, /At a `count` of 0 omit `--expected-dispatch-units`/);
   assert.match(runbook, /A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10/);
 });

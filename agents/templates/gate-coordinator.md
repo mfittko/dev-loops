@@ -59,7 +59,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 <!-- /section -->
 7. Emit. With `$G/$GATE-$H.emit-plan.json` or its `.prior` sidecar and no findings log (`$T/gate-findings/$SLUG/pr-$N/$GATE-$H.json`), add `--pending`, never a full emission; its all-finished refusal runs fan-in (step 10) without `--expected-dispatch-units`. After a carry-forward with `CARRIED` or an unfinished reviewer unit, add `--pending` (`--retry-crashed <unit>`: a crashed unit's `name`; `--carry-forward-plan-file "$PLAN"` with carried angles). Else emit in full: a head with a findings log keeps its posted-verdict refusal. `GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION` (Stop conditions) owns the `operator:` retirement. No `FOCUS`: omit it.
 <!-- section: gate:draft_gate|gate:review -->
-   Pass no `--ci-file`. On `draft_gate` the emitter reads current-head CI itself and refuses a non-green head with `ci_not_green` unless `gates.draft` sets `requireCi` false: stop on that refusal and route its `nextAction`.
+   Pass no `--ci-file`. On `draft_gate` the emitter reads current-head CI itself and refuses a non-green head with `ci_not_green` unless `gates.draft` sets `requireCi` false: stop on that refusal.
    `dev-loops-run --repo-root "$W" scripts/github/emit-fanout-dispatch.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --operator-focus-file "$FOCUS" > "$F/emit.json"`
 <!-- /section -->
 <!-- section: gate:pre_approval_gate -->
