@@ -96,7 +96,7 @@ for (const model of ["p/m", "provider/model", "provider/nested/model", "another-
   });
 }
 
-for (const tier of ["low", "high", "pre-pr-strong"]) {
+for (const tier of ["low", "dev", "high", "pre-pr-strong"]) {
   for (const model of [undefined, null, "", "sonnet", "opus", "haiku", "fable", "/", "/model", "openrouter/", "a/", "provider//model", "provider//", "provider/model/", "provider/nested//model", "provider/white space", " provider/model", "provider/.", "provider/..", "../..", "./model", "../model", "provider/./model", "provider/../model", "provider/model?x=1", "provider/model#frag", "provider?x/model", "provider#frag/model"]) {
     test(`Pi tier policy rejects ${tier}.pi = ${JSON.stringify(model)}`, () => {
       const tiers = syntheticPiTiers();
@@ -243,7 +243,8 @@ test("this repo's .devloops resolves the pre-push-reviewer to Opus on Claude and
 });
 
 // Regular vs. strong split: routine roles run on the regular tier (sonnet on
-// Claude; on Pi the regular tier carries the operator's cheap model); review,
+// Claude; on Pi the regular tier carries the operator's cheap model), except
+// developer and fixer, which run on the dev tier; review,
 // refiner, the pre-push reviewer and every gate angle stay on opus.
 test("this repo's .devloops preserves role-to-tier routing, concrete Pi review models and Claude tokens", async () => {
   const { config, errors } = await loadDevLoopConfig({ repoRoot: process.cwd() });
