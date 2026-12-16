@@ -512,7 +512,7 @@ test("each gate's pinned rendering of the gate-coordinator template keeps step 0
   const built = roleTemplateBuilder("gate-coordinator")().text;
   const step = (n) => `\n${n}. `;
   const common = ["0", "1", "2", "3", "7", "8", "9", "10", "14"];
-  const judged = ["2b", "4", "5", "6", "11", "12", "13"];
+  const judged = ["2b", "4", "5", "11", "12", "13"];
   for (const gate of ["draft_gate", "pre_approval_gate", "review"]) {
     const printed = `\n${filterTemplateSections(built, [`gate:${gate}`])}`;
     for (const n of common) assert.ok(printed.includes(step(n)), `${gate}: step ${n}`);
@@ -520,6 +520,11 @@ test("each gate's pinned rendering of the gate-coordinator template keeps step 0
     assert.ok(printed.includes("`git -C \"$W\" rev-parse HEAD` must equal $H"), `${gate}: head check`);
     for (const n of judged) assert.equal(printed.includes(step(n)), gate !== "review", `${gate}: step ${n}`);
     assert.equal(printed.includes("On the `review` gate run no judge"), gate === "review", `${gate}: review-only paragraph`);
+    // The draft_gate emitter reads CI itself; only pre_approval_gate keeps the coordinator's CI read and the --ci-file argument.
+    const ciRead = "scripts/github/wait-pr-checks.mjs --repo";
+    assert.equal(printed.includes(step("6")), gate === "pre_approval_gate", `${gate}: step 6`);
+    assert.equal(printed.includes(ciRead), gate === "pre_approval_gate", `${gate}: wait-pr-checks read`);
+    assert.equal(printed.includes('--ci-file "$F/ci.json"'), gate === "pre_approval_gate", `${gate}: --ci-file argument`);
   }
   assert.throws(() => assertPinnedKeys({ role: "gate-coordinator", path: path.join(REPO_ROOT, "agents/templates/gate-coordinator.md"), keys: ["gate:bogus"] }), { refusal: "role_template_key_unknown" });
 });
