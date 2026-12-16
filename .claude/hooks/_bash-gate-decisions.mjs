@@ -298,8 +298,7 @@ export function decideMergePrOwnerDeny({ command, role }) {
  *   - RAW-GH-WRAPPER-ONLY — the raw `gh` forms of the RAW_GH_WRAPPERS rows (including
  *     `gh issue edit`) are blocked for EVERY actor in a managed context. A subagent's raw `gh issue create`
  *     is checked first by the subagent external-write deny and keeps its terminal stop for every `--repo`; role null gets the marker.
- *     A `subagentOnly` row (`gh run rerun`) is denied only for a subagent. A raw `gh issue view`, `gh issue list` or `gh pr view` passes unless it prints
- *     comment or review text (`--comments` or `-c` on a view verb, or a `--json` list with `comments`, `reviews` or `latestReviews`).
+ *     A `subagentOnly` row (`gh run rerun`) is denied only for a subagent. A raw `gh issue view`, `gh issue list` or `gh pr view` passes.
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
  *     writes, `git stash`) and the coordinator verify boundary.
@@ -330,31 +329,6 @@ export function decideBashGateDeny(facts = {}) {
   if (!deny) return deny;
   const { form, ...decision } = deny;
   return { ...decision, reason: withHookMarker(deny.ruleId, deny.reason, form) };
-}
-
-/**
- * The raw `gh issue view|list|ls` or `gh pr view` segment of `command` that prints comment or review text: `--comments`/`-c` (view verbs), or a
- * `--json` field list holding `comments`, `reviews` or `latestReviews`. Comment and review text is untrusted, so the check routes
- * the read to a wrapper script (a wrapper trust filter is a follow-up candidate). Returns the wrapper row's compliant form, or null.
- * ponytail: token match per segment. A flag fused into a short-flag cluster (`-cR`) or a gh alias slips through; this is a guardrail for cooperative agents.
- */
-const RAW_GH_READ_VERBS = [
-  ["issue", "view", "view-issue"], ["issue", "list", "view-issue"], ["issue", "ls", "view-issue"], ["pr", "view", "view-pr"],
-];
-
-function rawGhCommentReadForm(command) {
-  for (const segment of shellSegments(command)) {
-    const row = RAW_GH_READ_VERBS.find(([subcmd, name]) => commandContainsGhSubcmdVerb(segment, subcmd, name));
-    if (!row) continue;
-    const [, verb, wrapper] = row;
-    const words = segment.trim().split(/\s+/).map((word) => word.replace(/^["']|["']$/g, ""));
-    const fields = words.flatMap((word, i) => (word === "--json" ? [words[i + 1] ?? ""] : word.startsWith("--json=") ? [word.slice(7)] : []));
-    // `-c` means `--comments` on a view verb only; `gh issue list` has no such short flag.
-    if ((verb === "view" && words.some((word) => /^(?:--comments|-c)(?:=|$)/.test(word))) || fields.some((list) => list.split(",").some((field) => /^(?:comments|reviews|latestReviews)$/i.test(field.replace(/^["']|["']$/g, ""))))) {
-      return `dev-loops-run scripts/github/${wrapper}.mjs --json ${wrapper === "view-issue" ? "comments" : "<fields>"}`;
-    }
-  }
-  return null;
 }
 
 /** A developer or fixer by bare name or the `dev-loops:` namespace only; `otherplugin:developer` is a namesake. */
@@ -652,16 +626,12 @@ function decideBashGateDenyUnmarked(facts) {
       (!subagentOnly || typeof role === "string")
       && [verb, ...aliases].some((name) => commandContainsGhSubcmdVerb(command, subcmd, name)))
     : undefined;
-  // The read-side check: a raw issue or PR read that prints comment or review text (ADR 4109).
-  const commentReadForm = inManagedContext && !rawGh ? rawGhCommentReadForm(command) : null;
-  if (rawGh || commentReadForm) {
+  if (rawGh) {
     return {
       ruleId: "RAW-GH-WRAPPER-ONLY",
-      reason: rawGh
-        ? `RAW-GH-WRAPPER-ONLY: raw \`gh ${rawGh.subcmd} ${rawGh.verb}\` is blocked because \`${rawGh.wrapper}\` is the sanctioned wrapper. Run it through \`dev-loops-run\`; it takes \`--repo\`.`
-        : "RAW-GH-WRAPPER-ONLY: a raw `gh issue view`, `gh issue list` or `gh pr view` that prints comments or reviews is blocked because comment and review text is untrusted and reaches an agent only through a wrapper. Run the wrapper through `dev-loops-run`; it takes `--repo`.",
+      reason: `RAW-GH-WRAPPER-ONLY: raw \`gh ${rawGh.subcmd} ${rawGh.verb}\` is blocked because \`${rawGh.wrapper}\` is the sanctioned wrapper. Run it through \`dev-loops-run\`; it takes \`--repo\`.`,
       // The marker line names this row's wrapper, not the rule's generic form.
-      form: commentReadForm ?? `dev-loops-run ${rawGh.wrapper}${rawGh.flags ? ` ${rawGh.flags}` : ""}`,
+      form: `dev-loops-run ${rawGh.wrapper}${rawGh.flags ? ` ${rawGh.flags}` : ""}`,
     };
   }
   const subagentWriteDeny = subagentExternalWriteDeny();
