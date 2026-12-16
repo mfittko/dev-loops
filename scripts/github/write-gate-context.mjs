@@ -2299,16 +2299,17 @@ export function renderReviewEarlierItems(capture, priorLog) {
   // The summary starts with the location, so the reviewer can place a short inline comment (`src/a.mjs:12: text`, or the path alone without a line).
   const locate = (file, line) => (typeof file === "string" && file ? `${file}${Number.isInteger(line) ? `:${line}` : ""}: ` : "");
   const rawThreads = new Map((Array.isArray(capture?.threads) ? capture.threads : []).map((thread) => [String(thread.id), thread]));
+  const covered = new Set();
   const items = renderKnownFindings(capture, { viewerOnly: true })
     .map((thread) => {
       const raw = rawThreads.get(thread.threadId);
       // The comments sort by id, so the opening comment is found by its recorded id (a capture without one falls back to the first comment).
       const root = raw?.rootCommentId ? capture.comments.find((comment) => comment.threadId === thread.threadId && comment.trusted === true && comment.id === raw.rootCommentId) : null;
+      // Only the opening comment covers a finding: a reply by another trusted author must not hide an open finding by pasting its marker.
+      collectFingerprints(raw?.rootCommentId ? root?.body : thread.comments[0]?.body, covered);
       return { ...thread, summary: `${locate(raw?.path, raw?.line)}${oneLineSummary(root ? root.body : thread.comments[0]?.body)}` };
     });
   const ids = new Set(items.map((item) => item.threadId));
-  const covered = new Set();
-  for (const thread of items) for (const comment of thread.comments) collectFingerprints(comment.body, covered);
   const ledgerItem = (id, text, location = "") => ({ threadId: id, isResolved: false, summary: `${location}${oneLineSummary(text)}`, comments: [{ author: "ledger", body: String(text ?? "") }] });
   for (const finding of Array.isArray(priorLog?.findings) ? priorLog.findings : []) {
     // ADR 3905: a gate-evidence finding is a tooling finding that stays with the operator, so it never becomes a posted earlier item.
@@ -2352,7 +2353,7 @@ export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAn
 /**
  * The angles a follow-up round dispatches: what the dynamic resolution of both lifecycle gates selects for the delta (mandatory and always-run angles included),
  * every angle with a finding in the previous ledger, the angles that read a PR body that changed at this commit (`bodyChanged`, a same-commit rebuild after a body edit), and `pr-comments` when an earlier item exists.
- * The `gate:full` label (`fullLabel`) keeps the full angle set, as on the lifecycle gates.
+ * The `gate:full` label (`fullLabel`) skips the diff-class tier and keeps the untiered dynamic selection; it does not dispatch every angle.
  * Every other angle of the `review` set carries from the previous round. Returns `{ dispatched, carried }` in `reviewAngles` order.
  */
 export async function selectFollowUpAngles(config, { reviewAngles, latest, diff, hasEarlierItems, bodyChanged, fullLabel, seamInput }, repoRoot) {
@@ -2890,6 +2891,15 @@ export async function writeGateContext(options, deps = {}) {
     // Any failure after the stale-round retirement still tells the caller that state moved (the CLI copies the key into its stderr JSON).
     if (state.retiredRound && error && typeof error === "object") error.retiredRound = state.retiredRound;
     throw error;
+  }
+}
+
+// The one read of the --known-findings capture file, shared by the review CLI path and writeGateContextBody.
+async function readKnownFindingsCapture(knownFindingsPath, repoRoot) {
+  try {
+    return JSON.parse(await readFile(path.resolve(repoRoot, knownFindingsPath), "utf8"));
+  } catch (err) {
+    throw new Error(`--known-findings ${JSON.stringify(knownFindingsPath)} is unreadable or not JSON: ${err?.message ?? err}`);
   }
 }
 
@@ -3477,13 +3487,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     if (reviewItemsGiven) {
       knownFindings = options.earlierItems;
     } else {
-      let capture;
-      try {
-        capture = JSON.parse(await readFile(path.resolve(repoRoot, options.knownFindingsPath), "utf8"));
-      } catch (err) {
-        throw new Error(`--known-findings ${JSON.stringify(options.knownFindingsPath)} is unreadable or not JSON: ${err?.message ?? err}`);
-      }
-      knownFindings = renderKnownFindings(capture);
+      knownFindings = renderKnownFindings(await readKnownFindingsCapture(options.knownFindingsPath, repoRoot));
     }
     if (knownFindings.length > 0) {
       const text = `${JSON.stringify(knownFindings, null, 2)}\n`;
@@ -4345,11 +4349,7 @@ export async function main(
       reviewLatest = (await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot })).at(-1) ?? null;
       let capture = { threads: [], comments: [] };
       if (typeof options.knownFindingsPath === "string" && options.knownFindingsPath.length > 0) {
-        try {
-          capture = JSON.parse(await readFile(path.resolve(repoRoot, options.knownFindingsPath), "utf8"));
-        } catch (err) {
-          throw new Error(`--known-findings ${JSON.stringify(options.knownFindingsPath)} is unreadable or not JSON: ${err?.message ?? err}`);
-        }
+        capture = await readKnownFindingsCapture(options.knownFindingsPath, repoRoot);
       }
       // A verify-pre-approval round reads no known findings (its recurrence check needs fresh reviews), so it holds no earlier items.
       if (!options.verifyPreApproval) options.earlierItems = renderReviewEarlierItems(capture, reviewLatest);
@@ -4509,7 +4509,7 @@ export async function main(
       // explicit set plus any mandatory-floor addition).
       options.rationale = rationale;
       if (options.gate === "review" && followUp?.fromHead) {
-        // The gate:full label keeps the full set on a follow-up round as on the lifecycle gates: --full-label, else the live label,
+        // The gate:full label skips the diff-class tier and keeps the untiered dynamic selection on a follow-up round: --full-label, else the live label,
         // and a failed read or a --prefix-file build counts as labelled.
         let fullLabel = options.fullLabel === true || Boolean(options.prefixFile);
         if (!fullLabel) {

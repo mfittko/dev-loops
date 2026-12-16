@@ -167,7 +167,8 @@ Optional:
                                  membership, fed --gate's configured mandatoryAngles as alwaysRerun: this
                                  refuses a configured MANDATORY angle, a hardcoded ALWAYS_INCLUDE angle
                                  (gate-evidence/renderer-security/pr-description, unconditionally, regardless
-                                 of config), and an unmapped/unknown angle in one seam — or is absent from
+                                 of config), and an unmapped/unknown angle in one seam (on --gate review
+                                 only an always-run angle is refused, ADR 2149) — or is absent from
                                  the carry-forward plan's own "carried" list — refusing to manufacture
                                  GitHub-visible "reviewed at this head" evidence for an angle nothing
                                  actually proved was carried.
@@ -1463,7 +1464,8 @@ export async function consolidateGateFanin(options) {
   //      alwaysRerun. This refuses a configured mandatory angle, a hardcoded
   //      ALWAYS_INCLUDE angle (gate-evidence/renderer-security/pr-description),
   //      and an unmapped/unknown angle in one seam, so this check and the
-  //      producer's own rule can never drift apart.
+  //      producer's own rule can never drift apart. On --gate review only an
+  //      always-run angle is refused (ADR 2149).
   //   2. the carry-forward plan's own "carried" list — the proof that this
   //      angle really was resolved as carried, not just typed in.
   if (options.carriedAngles !== undefined) {

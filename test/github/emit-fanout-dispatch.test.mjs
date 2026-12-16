@@ -430,6 +430,7 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
       assert.match(out, /zero-unit carry proof refused/, label);
       assert.match(out, expected, label);
       assert.match(out, /recovery/, label);
+      if (label !== "unreadable") assert.match(out, /for --gate review, the keyed plan file is written by write-gate-context\.mjs/, label);
     }
     // A malformed plan file names the file flag, not the inline one.
     const shapeFile = path.join(repoRoot, "carry-plan-shape.json");
@@ -522,6 +523,32 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
       const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending"], { cwd: repoRoot });
       assert.equal(refused.status, 1, refused.stderr || refused.stdout);
       await assert.rejects(() => readFile(emitPlan), { code: "ENOENT" });
+    }
+  });
+});
+
+test("a fully carried standalone review emits a zero-unit plan for an angle with no declared surface and still refuses an always-run angle (ADR 2149)", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const gate = "review";
+    const { config, errors } = await loadDevLoopConfig({ repoRoot });
+    assert.deepEqual(errors, []);
+    const base = buildCarryForwardPlan({
+      log: { headSha: "b".repeat(40), verdict: "clean", findings: [],
+        provenance: { perAngle: ["coverage"].map((angle) => ({ angle, reviewer: "prior-reviewer", model: "review-model" })) } },
+      changedFiles: ["docs/readme.md"],
+    });
+    for (const [angle, expectedStatus] of [["made-up-angle", 0], ["gate-evidence", 1]]) {
+      const names = ["coverage", angle];
+      const plan = { ...base, carried: names.map((name) => ({ ...base.carried[0], angle: name })) };
+      // resolveFanoutDispatch refuses an always-run carried angle at build time, so the refusing case swaps its angle into the built plan.
+      const built = resolveFanoutDispatch(config, "draft", ["coverage", "made-up-angle"], { carriedAngles: ["coverage", "made-up-angle"] });
+      const fanout = { ...built, groups: built.groups.map((unit) => ({ ...unit, angles: unit.angles.map((name) => (name === "made-up-angle" ? angle : name)) })) };
+      await seedBundle(repoRoot, { gate, fanout: { ...fanout, preflight: { carriedAngles: names, completedAngles: [] } } });
+      const planFile = path.join(repoRoot, `carry-plan-${angle}.json`);
+      await writeFile(planFile, JSON.stringify(plan), "utf8");
+      const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", planFile], { cwd: repoRoot });
+      assert.equal(emitted.status, expectedStatus, `${angle}: ${emitted.stderr || emitted.stdout}`);
+      if (expectedStatus === 1) assert.match(emitted.stdout, /cannot carry mandatory, always-run, or unknown angles/);
     }
   });
 });

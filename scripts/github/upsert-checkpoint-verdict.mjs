@@ -403,7 +403,8 @@ Optional:
                                             ({ repo, pr, gate, headSha, verdict,
                                             findings[], executionMode?,
                                             inlineReason?, overallVerdict?,
-                                            verifiedItems? }): the durable
+                                            verifiedItems?, priorItems?,
+                                            followUpFromHead? (review only) }): the durable
                                             findings log under the main checkout's
                                             tmp/gate-findings/<owner-name>/pr-<N>/
                                             <gate>-<headSha>.json. The consolidate-
@@ -697,6 +698,8 @@ Output (stdout, JSON):
   \`commentId\`/\`commentUrl\` identify the posted PR review (a legacy verdict issue
   comment when \`surface\` is "issue_comment"). \`round\`/\`inlineComments\`/
   \`bodyFiled\`/\`suppressed\` are present only for a --findings-ledger round.
+  \`openEarlierItems\` (present only for \`gate: "review"\` when the ledger's
+  \`priorItems\` hold an item that is not \`addressed\`) lists those items.
   \`submit\` (present only for \`gate: "review"\`) echoes the resolved --submit
   mode (\`pending\` when left as an author-only draft, otherwise the submitted
   event's mode) — \`pending\` means \`commentUrl\` is invisible to other

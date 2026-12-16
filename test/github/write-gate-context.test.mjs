@@ -11516,10 +11516,11 @@ test("review follow-up: a refused same-head rebuild leaves the carry plan of the
     git(repoRoot, ["checkout", "-q", "--detach", newHead]);
     assert.notEqual(full.exitCode, 1, full.out);
     await seedReviewLedger(repoRoot, 97, oldHead, (await reviewContextOf(repoRoot, 97, oldHead)).resolvedAngles);
-    await writeFile(known, capture("First comment"), "utf8");
-    const first = await runReviewContext(repoRoot, 97, newHead, baseSha, ["--known-findings", known], specStubRun({ closing: [{ number: 42 }], issueBody: "issue text v1" }));
+    // No earlier item here, so the plan of the live round carries `pr-comments`; the refused rebuild below would dispatch it and drop it from the plan.
+    const first = await runReviewContext(repoRoot, 97, newHead, baseSha, [], specStubRun({ closing: [{ number: 42 }], issueBody: "issue text v1" }));
     assert.notEqual(first.exitCode, 1, first.out);
     const before = await readFile(planPath, "utf8");
+    assert.ok(JSON.parse(before).carried.some((entry) => entry.angle === "pr-comments"), before);
     // A reviewer of the round is still running, and the linked issue and the earlier items change.
     await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-review-scope-${newHead}.json`), "{}\n", "utf8");
     await writeFile(known, capture("Second comment"), "utf8");
@@ -11680,6 +11681,19 @@ test("review earlier items: only threads the authenticated user opened count, wi
   });
   assert.deepEqual(items.map((item) => item.threadId), ["T-own-open", "T-own-resolved", `finding:${fingerprintFinding({ files: ["b.mjs"], summary: "Open one" })}`, "gone"]);
   assert.equal(items.find((item) => item.threadId === "T-own-resolved").isResolved, true);
+});
+
+test("review earlier items: a marker in a reply by another trusted author does not cover an open finding", () => {
+  const finding = { severity: "medium", angle: "scope", summary: "Open finding", files: ["a.mjs"], judgeDisposition: "unjudged" };
+  const marker = `<!-- dev-loops:finding ${fingerprintFinding(finding)} severity=medium angle=scope round=1 -->`;
+  const comment = (id, login, body) => ({ threadId: "T1", id, trusted: true, author: { login }, body });
+  const thread = (extra) => ({ id: "T1", isResolved: false, untrusted: false, viewerOpened: true, ...extra });
+  const fingerprints = (capture) => renderReviewEarlierItems(capture, { findings: [finding] }).map((item) => item.threadId);
+  const findingId = `finding:${fingerprintFinding(finding)}`;
+  const replied = [comment("c1", "me", "Please fix"), comment("c2", "member", `Copied\n${marker}`)];
+  assert.deepEqual(fingerprints({ threads: [thread({ rootCommentId: "c1" })], comments: replied }), ["T1", findingId], "reply with a recorded root");
+  assert.deepEqual(fingerprints({ threads: [thread()], comments: replied }), ["T1", findingId], "reply with no recorded root falls back to the first comment");
+  assert.deepEqual(fingerprints({ threads: [thread({ rootCommentId: "c1" })], comments: [comment("c1", "me", `Please fix\n${marker}`)] }), ["T1"], "the opening comment still covers");
 });
 
 test("review earlier items: an open gate-evidence finding of the previous ledger is no earlier item (ADR 3905)", () => {
