@@ -297,7 +297,7 @@ test("the gate-coordinator step 9 model rule resolves per angle and per harness 
   assert.equal(rule.length, 1);
   assert.match(rule[0], /`dev-loops-run --repo-root "\$W" cli\/index\.mjs gate resolve-role --gate "\$GATE" --angle <angle> --harness "\$HARNESS"` per angle of the unit/);
   assert.match(rule[0], /Use the common model, else the `review` role model \(`gate resolve-role --role review --harness "\$HARNESS"`\)/);
-  assert.match(rule[0], /On Pi use `resolveRoleModel`, non-null/);
+  assert.match(rule[0], /Pass a non-null model only/);
 });
 
 // Issue 2505: the gate coordinator checks its own dispatch tool before any round work.
