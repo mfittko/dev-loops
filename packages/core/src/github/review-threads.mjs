@@ -118,6 +118,9 @@ export function parseReviewThreads(payload) {
     const reviewId = typeof rootReviewId === "string" && rootReviewId.length > 0 ? rootReviewId : null;
     // The authenticated user opened the thread when the root comment is theirs (set by GitHub, never by the commenter).
     const viewerOpened = extractRawComments(thread)[0]?.viewerDidAuthor === true;
+    // The comments sort by id below, which does not follow creation order, so the root comment id is read from the unsorted first comment.
+    const rawRoot = extractRawComments(thread)[0];
+    const rootCommentId = rawRoot ? normalizeId(rawRoot.id ?? rawRoot.databaseId, `${threadId}:comment-1`) : null;
     const normalizedComments = extractRawComments(thread)
       .map((comment, commentIndex) => normalizeComment(comment, threadId, commentIndex, { isResolved }))
       .sort((left, right) => compareIds(left.id, right.id));
@@ -149,6 +152,9 @@ export function parseReviewThreads(payload) {
       isResolved,
       reviewId,
       viewerOpened,
+      rootCommentId,
+      path: typeof thread?.path === "string" && thread.path.length > 0 ? thread.path : null,
+      line: Number.isInteger(thread?.line) ? thread.line : null,
       untrusted,
       ...(trustIncomplete ? { trustIncomplete } : {}),
       untrustedAuthors: untrusted ? [...new Set(normalizedComments.map((comment) => comment.author.login || "unknown"))] : [],

@@ -188,6 +188,7 @@ test("PR-own rename after the base-move is kept (hasRename: true, reduced: true)
     assert.equal(mainRel.reduced, true);
     assert.ok(mainRel.changedFiles.includes("src/foo-renamed.mjs"), "a PR-own rename destination is kept");
     assert.equal(mainRel.hasRename, true, "a surviving PR-own rename sets hasRename");
+    assert.deepEqual(mainRel.renameSources, ["src/foo.mjs"], "the source of a kept rename is returned");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -200,6 +201,7 @@ test("a rename replayed from already-merged main is excluded (hasRename: false, 
     assert.equal(mainRel.reduced, true);
     assert.ok(!mainRel.changedFiles.includes("src/other-renamed.mjs"), "a rename replayed from already-merged main is excluded");
     assert.equal(mainRel.hasRename, false, "an excluded rename does not force RENAME_ONLY angles to re-run");
+    assert.deepEqual(mainRel.renameSources, [], "an excluded rename returns no source");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
