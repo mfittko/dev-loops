@@ -49,7 +49,7 @@ prior-round judge verdicts. It writes the immutable work order under
 On a well-formed empty ledger with no pinned Copilot body it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).
 The work order's two verdict outputRefs sit under that directory's <roundId>/ segment.
 --harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.
-Without --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and a recovery that names --prior-verdict. Any --prior-verdict replaces the derivation.
+Without --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and a recovery that says --prior-verdict replaces the whole derivation, so it needs every prior head, and that a verdict file that no longer exists is an operator hand-back. A round with no findings skips before the derivation, so it never refuses on a prior ledger. Any --prior-verdict replaces the derivation.
 A pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.
 --tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).
 Dispatch the judge with the compact dispatchPrompt only; each run supersedes the
@@ -110,14 +110,17 @@ class Refusal extends Error {
 async function derivePriorVerdictPaths({ repo, pr, gate, headSha, checkoutRoot, cwd }) {
   const unreadable = [];
   const rounds = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: resolveGateArtifactTmpRoot(checkoutRoot) }, { repoRoot: checkoutRoot, withPaths: true, onUnreadable: (name) => unreadable.push(name) });
-  if (unreadable.length > 0) throw new Refusal(`prior-round ledger(s) ${unreadable.join(", ")} are unreadable, so the prior judge verdicts cannot be derived; repair or remove them, or pass --prior-verdict <path> for each prior head`);
+  if (unreadable.length > 0) {
+    const ledgerDir = path.dirname(path.resolve(checkoutRoot, buildLogPath({ repo, pr, gate, headSha, tmpRoot: resolveGateArtifactTmpRoot(checkoutRoot) })));
+    throw new Refusal(`prior-round ledger(s) ${unreadable.join(", ")} are unreadable, so the prior judge verdicts cannot be derived`, undefined, `repair or remove the unreadable ledger(s) in ${ledgerDir}, or pass --prior-verdict <path> for every prior head (it replaces the whole derivation)`);
+  }
   const checkoutTmps = resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"));
   const found = [];
   for (const { log, ledgerPath } of rounds) {
     const execution = log.roundIdentity?.judgeExecution;
     if (typeof execution !== "string" || !/^j\d+-[0-9a-f]+$/.test(execution)) continue;
     const verdict = checkoutTmps.map((tmp) => path.resolve(judgeDir({ repo, pr, gate, headSha: log.headSha.trim().toLowerCase(), tmpRoot: tmp }), execution, "judge-verdict.json")).find((candidate) => existsSync(candidate));
-    if (!verdict) throw new Refusal(`the ledger ${ledgerPath} names judge execution ${execution}, but no listed checkout holds its judge-verdict.json`, "prior_verdict_unresolvable", `pass --prior-verdict <path> for the head ${log.headSha}, read from outputRefs[0] of its judge-emit-plan.json`);
+    if (!verdict) throw new Refusal(`the ledger ${ledgerPath} names judge execution ${execution}, but no listed checkout holds its judge-verdict.json`, "prior_verdict_unresolvable", `--prior-verdict replaces the whole derivation, so pass it for every prior head, not only ${log.headSha}; when the verdict file no longer exists the recovery is operator, so hand back`);
     found.push(verdict);
   }
   return found;
@@ -221,14 +224,16 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
   }
   const priors = [];
   const priorSpecVerdicts = [];
-  // Any --prior-verdict replaces the derivation from the closed prior-round ledgers.
-  const priorPaths = priorVerdicts.length > 0 ? priorVerdicts.map(abs) : await derivePriorVerdictPaths({ repo, pr, gate, headSha, checkoutRoot, cwd });
-  for (const prior of priorPaths) {
-    priors.push(await readSource("prior-judge-verdict", prior));
-    // The prior round's spec-authority verdict sits beside its judge verdict; it shows the verdict shape and the prior outcomes.
-    const sibling = path.join(path.dirname(prior), "spec-authority-verdict.json");
-    if (path.basename(prior) === "judge-verdict.json" && existsSync(sibling)) priorSpecVerdicts.push(await readSource("prior-spec-authority-verdict", sibling));
-  }
+  const pinPriors = async (paths) => {
+    for (const prior of paths) {
+      priors.push(await readSource("prior-judge-verdict", prior));
+      // The prior round's spec-authority verdict sits beside its judge verdict; it shows the verdict shape and the prior outcomes.
+      const sibling = path.join(path.dirname(prior), "spec-authority-verdict.json");
+      if (path.basename(prior) === "judge-verdict.json" && existsSync(sibling)) priorSpecVerdicts.push(await readSource("prior-spec-authority-verdict", sibling));
+    }
+  };
+  // An explicit --prior-verdict is validated here and replaces the derivation; the derivation runs after the zero-finding skip below.
+  await pinPriors(priorVerdicts.map(abs));
   // The detector's derived file is pinned when it exists.
   const derivedBodyFile = copilotBodyJudgePath({ tmpRoot: resolveGateArtifactTmpRoot(checkoutRoot), repo, pr, headSha });
   const bodyFile = existsSync(derivedBodyFile) ? derivedBodyFile : null;
@@ -255,6 +260,8 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
       nextStep: "Dispatch no judge, run no judge-pass, and write the findings log without --judge-verdict.",
     };
   }
+  // A skipped round pins nothing, so a missing or unreadable prior ledger never blocks it.
+  if (priorVerdicts.length === 0) await pinPriors(await derivePriorVerdictPaths({ repo, pr, gate, headSha, checkoutRoot, cwd }));
   // The grill decisions of the single same-repository linked issue (`#<n>` only). A grill decision has authority, so a configured trust.reviewers login never sources it (ADR 0290).
   let grillResults = null;
   const ac = context?.scope?.acceptanceCriteria;

@@ -50,9 +50,8 @@ Phase 1.2 carry-forward, the Phase 2 wave dispatch of `review` agents, the
 Phase 3 fan-in, the Phase 3.5 judge, `judge-pass`, and the durable ledger write. The gate coordinator derives the prior heads with `gate prior-heads`
 (the distinct heads of the closed-round ledgers, oldest first) and reads the prior rounds' ledgers,
 judge verdicts, and prior-approvals record for this gate from their deterministic on-disk paths,
-keyed by those prior heads (a prior
-judge verdict path comes from that head's `judge-emit-plan.json` `workOrder.outputRefs`, see
-Phase 3.5 Dispatch), so
+keyed by those prior heads (the judge emitter derives the prior judge verdicts from the closed
+prior-round ledgers, see Phase 3.5 Dispatch), so
 `GATE-EXEC-JUDGE-NOT-FRESH` inputs and `judge-pass`'s `--prior-approvals` survive the fresh
 context. It materializes and binds the round's evidence
 through the context builder's `requiredReads` and emits compact work orders; it never relays bulk
