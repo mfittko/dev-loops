@@ -208,7 +208,7 @@ localImplementation:
 # every dispatch passes the resolved model as the Agent `model` parameter; the
 # agent frontmatter baked from built-in policy is only the fallback.
 #   low           routine roles: dev-loop, gate-coordinator, docs, quality.
-#   dev           developer and fixer (Pi runs them on a stronger model than low).
+#   dev           developer and fixer.
 #   high          review, judge, refiner and every gate angle.
 #   pre-pr-strong the pre-push reviewer.
 # Roles resolve a model via resolveRoleModel(config, { role, harness }); phase
