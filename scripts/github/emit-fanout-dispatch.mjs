@@ -8,13 +8,14 @@ import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName } from "@dev-loops/core/loop/gate-fanin";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseCliTokens } from "../_cli-primitives.mjs";
+import { parseCliTokens, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { fileURLToPath } from "node:url";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mjs";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
 import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mjs";
-import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
+import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readClosedPriorRoundLogs, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
@@ -130,8 +131,10 @@ Optional:
                                "Operator focus" section in every unit's prompt and pinned by the
                                unit work-order digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated and not used.
   --ci-file <path>             The CI wait result JSON the coordinator read immediately before this fan-out (GATE-EXEC-GATE-COORDINATOR).
-                               Required for --gate draft_gate unless gates.draft.requireCi is false: without it the run refuses
-                               with { ok: false, refusal: "ci_file_required", error, recovery } and emits no units.
+                               Optional for --gate draft_gate: without it the emitter reads current-head CI itself
+                               (wait-pr-checks.mjs --timeout 0, parsed at any exit code) unless gates.draft.requireCi is false.
+                               A read that times out or prints no JSON counts as CI "unknown" and refuses; its "recovery" names the
+                               wait-pr-checks.mjs command and this flag. --gate pre_approval_gate reads no CI without --ci-file.
                                CI that is not settled green (ciStatus "success") at --head-sha refuses with { ok: false,
                                refusal: "ci_not_green", observation: "ci_not_green", nextAction: "wait_for_ci"|"fix_ci_failure",
                                ciStatus, error, recovery } and emits no units. A missing, unreadable or non-JSON file is a
@@ -183,8 +186,8 @@ Exit codes:
      derive a colliding scope, a unit's invariant-prefix record is missing /
      suffix could not be composed, an angle has no resolvable prompt, or a
      composed work order exceeds REVIEWER_WORK_ORDER_MAX_BYTES (30 KB) or
-     carries an inline "diff --git" line, a draft_gate run has no --ci-file
-     (ci_file_required), the --ci-file result is not settled green at
+     carries an inline "diff --git" line, the CI result (the --ci-file, or on
+     draft_gate the emitter's own read) is not settled green at
      --head-sha (ci_not_green), a full emission finds a posted verdict
      (a findings log) at the head and refuses to retire that round
      (the "recovery" field names the operator step), or a reviewer sentinel at the
@@ -197,6 +200,9 @@ Exit codes:
      --jq filter)`.trim();
 
 const parseError = buildParseError(USAGE);
+const waitPrChecksPath = fileURLToPath(new URL("./wait-pr-checks.mjs", import.meta.url));
+// One immediate check (--timeout 0) makes a few GitHub reads; a slower child is an unreadable result.
+const CI_READ_TIMEOUT_MS = 60_000;
 
 /**
  * Hard ceiling (bytes) for one emitted reviewer work order: prefix + volatile
@@ -387,7 +393,7 @@ const FLAG_OPTIONS = {
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };
 
-export async function main(argv = process.argv.slice(2), { tmpRootDefault = path.join(process.cwd(), "tmp"), ledgerTmpRootDefault = resolveGateArtifactTmpRoot(process.cwd()), persistPlan = writeFile, roundId: injectedRoundId } = {}) {
+export async function main(argv = process.argv.slice(2), { tmpRootDefault = path.join(process.cwd(), "tmp"), ledgerTmpRootDefault = resolveGateArtifactTmpRoot(process.cwd()), persistPlan = writeFile, roundId: injectedRoundId, runChild = defaultRunChild } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(`${USAGE}\n`);
     return 0;
@@ -551,19 +557,32 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // The gate's own requireCi false (gates.draft or gates.preApproval) opts it out of the CI stop, as in gate coordination.
   const ciRequired = resolveGateConfig(config, gate === "draft_gate" ? "draft" : "preApproval").requireCi !== false;
   const waitCommand = `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`;
-  if (ciRequired && gate === "draft_gate" && ciFileArg === null) {
-    return finish({ ok: false, refusal: "ci_file_required", error: "GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing: a draft_gate fan-out needs --ci-file, the wait-pr-checks result read immediately before it", recovery: `Run ${waitCommand}, save its JSON to a file, then re-run this fan-out with --ci-file <that file>` }, false);
-  }
-  if (ciRequired && ciFileArg !== null) {
-    let ci;
-    try {
-      ci = JSON.parse(await readFile(ciFileArg, "utf8"));
-    } catch (err) {
-      process.stderr.write(`${formatCliError(parseError(`--ci-file ${JSON.stringify(ciFileArg)} is not readable JSON (${err?.message ?? err}); save the wait-pr-checks.mjs result to that path`))}\n`);
-      return 2;
+  // A draft_gate without --ci-file reads current-head CI itself; wait-pr-checks prints its JSON on stdout at every exit code (0 green, 1 red, 2 pending), so the exit code is not read.
+  const readsCiItself = ciRequired && gate === "draft_gate" && ciFileArg === null;
+  if (ciRequired && (ciFileArg !== null || readsCiItself)) {
+    let ci = null;
+    if (readsCiItself) {
+      try {
+        const read = await runChild(process.execPath, [waitPrChecksPath, "--repo", repo, "--pr", String(pr), "--timeout", "0"], process.env, undefined, { timeoutMs: CI_READ_TIMEOUT_MS });
+        ci = read.timedOut ? null : JSON.parse(read.stdout);
+      } catch {
+        ci = null; // an unreadable CI result is not green: preFanoutCiObservation(null) refuses with ciStatus unknown
+      }
+    } else {
+      try {
+        ci = JSON.parse(await readFile(ciFileArg, "utf8"));
+      } catch (err) {
+        process.stderr.write(`${formatCliError(parseError(`--ci-file ${JSON.stringify(ciFileArg)} is not readable JSON (${err?.message ?? err}); save the wait-pr-checks.mjs result to that path`))}\n`);
+        return 2;
+      }
     }
     const stop = preFanoutCiObservation(ci, headSha);
-    if (stop) return finish({ ok: false, refusal: stop.observation, ...stop, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing: current-head CI is ${stop.ciStatus}, not settled green; stop and route ${stop.nextAction}`, recovery: `route ${stop.nextAction}, then re-run this fan-out with a fresh --ci-file once CI is settled green at --head-sha` }, false);
+    if (stop) {
+      const rerun = !readsCiItself ? "re-run this fan-out with a fresh --ci-file once CI is settled green at --head-sha"
+        : ci === null ? `run ${waitCommand}, save its JSON to a file and re-run this fan-out with --ci-file <that file>`
+          : "re-run this fan-out once CI is settled green at --head-sha";
+      return finish({ ok: false, refusal: stop.observation, ...stop, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing: current-head CI is ${stop.ciStatus}, not settled green; stop and route ${stop.nextAction}`, recovery: `route ${stop.nextAction}, then ${rerun}` }, false);
+    }
   }
 
   let artifact;
@@ -647,7 +666,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (planOk && Array.isArray(plan.resolutionDeltaFullPaths)) resolutionDeltaFullPaths = plan.resolutionDeltaFullPaths.filter((p) => typeof p === "string" && p.length > 0);
       if (planOk && Array.isArray(plan.resolutionDeltaMerges)) resolutionDeltaMerges = plan.resolutionDeltaMerges.filter((s) => typeof s === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(s));
       if (!planOk) {
-        return finish({ ok: false, error: `GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: refusing — a prior gate findings-log for ${gate} exists at an earlier head (this is a re-gate), but no valid carry-forward plan artifact (keyed to this repo/pr/gate/head with a prevHead naming a real prior round) is recorded at the current head ${headSha}. Run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head <A> --head-sha ${headSha} from the current-head worktree before dispatch — the resolver records the plan this step requires.` }, false);
+        // The latest closed prior round, in the order `gate prior-heads` prints (not the file-name order of priorHeads, which also holds blocked heads).
+        const closedPrior = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot }, { repoRoot: process.cwd(), onUnreadable: () => {}, onOutOfBand: () => {} });
+        const prevHead = closedPrior.at(-1)?.headSha?.trim().toLowerCase() ?? "<A>";
+        return finish({ ok: false, error: `GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: refusing — a prior gate findings-log for ${gate} exists at an earlier head (this is a re-gate), but no valid carry-forward plan artifact (keyed to this repo/pr/gate/head with a prevHead naming a real prior round) is recorded at the current head ${headSha}. Run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${prevHead} --head-sha ${headSha} from the current-head worktree before dispatch — the resolver records the plan this step requires.` }, false);
       }
     }
   }

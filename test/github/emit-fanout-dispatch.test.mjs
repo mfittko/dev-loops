@@ -139,6 +139,23 @@ test("verification emission stamps the plan and cannot resume another verificati
   });
 });
 
+test("the carry-plan refusal names the resolver command with the latest closed prior head as --prev-head, not the last file name or a blocked head (r35)", async () => {
+  await withTmpDir(async (repoRoot) => {
+    await seedBundle(repoRoot);
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const ledger = (headSha, verdict, loggedAt) => ({ headSha, repo: REPO, pr: Number(PR), gate: GATE, verdict, loggedAt, findings: [] });
+    // File-name order is a, b, f; the closed rounds by loggedAt are b then a, and f is blocked.
+    const closedLatest = "a".repeat(40);
+    for (const [sha, verdict, loggedAt] of [[closedLatest, "clean", "2026-01-03T00:00:00Z"], ["b".repeat(40), "findings_present", "2026-01-01T00:00:00Z"], ["f".repeat(40), "blocked", "2026-01-04T00:00:00Z"]]) {
+      await writeFile(path.join(findingsDir, `${GATE}-${sha}.json`), JSON.stringify(ledger(sha, verdict, loggedAt)), "utf8");
+    }
+    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    assert.equal(refused.status, 1, refused.stderr || refused.stdout);
+    assert.ok(JSON.parse(refused.stdout).error.includes(`resolve-angle-carry-forward.mjs --repo ${REPO} --pr ${PR} --gate ${GATE} --prev-head ${closedLatest} --head-sha ${HEAD_SHA}`));
+  });
+});
+
 test("re-gate emit refuses without a carry-forward plan artifact, proceeds once the resolver recorded one (issue #2251 AC2)", async () => {
   await withTmpDir(async (repoRoot) => {
     const contextDir = await seedBundle(repoRoot);
@@ -156,6 +173,8 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(refused.status, 1, refused.stderr || refused.stdout);
     assert.match(refused.stdout, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
+    // No closed prior round (the seeded ledger carries no repo and pr identity), so the placeholder stays.
+    assert.match(refused.stdout, /--prev-head <A> --head-sha/);
     // A refusal leaves no emit-plan (no reviewer prompt emitted).
     await assert.rejects(() => readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
 
@@ -3284,14 +3303,93 @@ test("emit-fanout-dispatch.mjs pre_approval_gate with gates.preApproval.requireC
   });
 });
 
-test("emit-fanout-dispatch.mjs draft_gate without --ci-file refuses with ci_file_required and a wait-pr-checks recovery, unless gates.draft.requireCi is false (issue 3414)", async () => {
+// On draft_gate without --ci-file the emitter reads current-head CI itself; a stubbed runChild returns wait-pr-checks' real exit codes (0 green, 1 red, 2 pending) with its JSON on stdout.
+async function emitWithStubbedCi(gate, ciReadResult, tmp, extraArgs = []) {
+  const calls = [];
+  const runChild = async (command, args, env, stdin, opts) => { calls.push({ command, args, opts }); return ciReadResult; };
+  const lines = [];
+  const write = process.stdout.write;
+  process.stdout.write = (chunk) => (lines.push(String(chunk)), true);
+  let status;
+  try {
+    status = await emitMain(["--repo", REPO, "--pr", "7", "--gate", gate, "--head-sha", HEAD_SHA, "--tmp-root", tmp, ...extraArgs], { tmpRootDefault: tmp, ledgerTmpRootDefault: tmp, runChild });
+  } finally {
+    process.stdout.write = write;
+  }
+  return { status, calls, out: JSON.parse(lines.join("")) };
+}
+const ciRead = (code, body) => ({ code, stdout: JSON.stringify({ ok: true, headSha: HEAD_SHA, ...body }), stderr: "" });
+
+test("emit-fanout-dispatch.mjs draft_gate without --ci-file reads current-head CI itself and passes the CI step on settled green CI (r35)", async () => {
+  await withTmpDir(async (tmp) => {
+    const { status, calls, out } = await emitWithStubbedCi("draft_gate", ciRead(0, { status: "success", settled: true, ciStatus: "success" }), tmp);
+    assert.equal(status, 1);
+    // The run gets past the CI step and fails on the unseeded gate-context artifact.
+    assert.match(out.error, /no gate-context artifact/);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].args.slice(1), ["--repo", REPO, "--pr", "7", "--timeout", "0"]);
+    assert.match(calls[0].args[0], /wait-pr-checks\.mjs$/);
+    assert.equal(typeof calls[0].opts.timeoutMs, "number");
+  });
+});
+
+for (const [label, code, body, nextAction, ciStatus] of [
+  ["red", 1, { status: "failure", settled: true, ciStatus: "failure", failedChecks: [{ name: "build" }] }, "fix_ci_failure", "failure"],
+  ["pending", 2, { status: "pending", settled: false, ciStatus: "pending" }, "wait_for_ci", "pending"],
+]) {
+  test(`emit-fanout-dispatch.mjs draft_gate without --ci-file refuses ${label} CI read by the emitter with ci_not_green and ${nextAction} (r35)`, async () => {
+    await withTmpDir(async (tmp) => {
+      const { status, out } = await emitWithStubbedCi("draft_gate", ciRead(code, body), tmp);
+      assert.equal(status, 1);
+      assert.equal(out.refusal, "ci_not_green");
+      assert.equal(out.nextAction, nextAction);
+      assert.equal(out.ciStatus, ciStatus);
+      assert.match(out.recovery, new RegExp(`route ${nextAction}`));
+      assert.doesNotMatch(out.recovery, /--ci-file/);
+    });
+  });
+}
+
+for (const [label, read] of [
+  ["a timed-out read", { code: null, stdout: "", stderr: "", timedOut: true }],
+  ["a non-JSON read", { code: 0, stdout: "not json", stderr: "" }],
+]) {
+  test(`emit-fanout-dispatch.mjs draft_gate without --ci-file refuses ${label} with ci_not_green, ciStatus unknown and a --ci-file recovery (r35)`, async () => {
+    await withTmpDir(async (tmp) => {
+      const { status, out } = await emitWithStubbedCi("draft_gate", read, tmp);
+      assert.equal(status, 1);
+      assert.equal(out.refusal, "ci_not_green");
+      assert.equal(out.ciStatus, "unknown");
+      assert.equal(out.nextAction, "wait_for_ci");
+      assert.match(out.recovery, /wait-pr-checks\.mjs --repo o\/r --pr 7 --timeout 0/);
+      assert.match(out.recovery, /--ci-file <that file>/);
+    });
+  });
+}
+
+test("emit-fanout-dispatch.mjs draft_gate refuses a green CI read for another head, and --ci-file overrides the emitter's own read (r35)", async () => {
+  await withTmpDir(async (tmp) => {
+    const other = await emitWithStubbedCi("draft_gate", { code: 0, stdout: JSON.stringify({ ok: true, headSha: "d".repeat(40), status: "success", settled: true, ciStatus: "success" }), stderr: "" }, tmp);
+    assert.equal(other.out.refusal, "ci_not_green");
+    const ciFile = path.join(tmp, "ci.json");
+    await writeFile(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha: HEAD_SHA }));
+    const overridden = await emitWithStubbedCi("draft_gate", ciRead(1, { ciStatus: "failure" }), tmp, ["--ci-file", ciFile]);
+    assert.equal(overridden.calls.length, 0);
+    assert.match(overridden.out.error, /no gate-context artifact/);
+  });
+});
+
+test("emit-fanout-dispatch.mjs pre_approval_gate without --ci-file reads no CI (r35)", async () => {
+  await withTmpDir(async (tmp) => {
+    const { calls, out } = await emitWithStubbedCi("pre_approval_gate", ciRead(1, { ciStatus: "failure" }), tmp);
+    assert.equal(calls.length, 0);
+    assert.match(out.error, /no gate-context artifact/);
+  });
+});
+
+test("emit-fanout-dispatch.mjs draft_gate with gates.draft.requireCi false reads no CI, with or without --ci-file (r35)", async () => {
   await withTmpDir(async (tmp) => {
     const args = ["--repo", REPO, "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD_SHA, "--tmp-root", tmp];
-    const result = runEmitCli(args, { cwd: tmp, noGreenCi: true });
-    assert.equal(result.status, 1);
-    const out = JSON.parse(result.stdout);
-    assert.equal(out.refusal, "ci_file_required");
-    assert.match(out.recovery, /wait-pr-checks\.mjs --repo o\/r --pr 7 --timeout 0/);
     // requireCi false opts the draft gate out of the CI stop, so a red result no longer refuses.
     await writeFile(path.join(tmp, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { requireCi: false } } }));
     const ciFile = path.join(tmp, "ci.json");
