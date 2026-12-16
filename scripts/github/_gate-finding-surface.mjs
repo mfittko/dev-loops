@@ -954,12 +954,14 @@ export function normalizePriorItems(raw) {
     const id = typeof entry?.id === "string" ? entry.id.trim() : "";
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const text = (value) => (typeof value === "string" && value.trim() ? { value: value.trim() } : null);
+    const text = (value) => (typeof value === "string" ? value.trim() : "");
+    const evidence = text(entry.evidence);
+    const summary = text(entry.summary);
     items.push({
       id,
       status: PRIOR_ITEM_STATUSES.includes(entry.status) ? entry.status : "not_checked",
-      ...(text(entry.evidence) ? { evidence: text(entry.evidence).value } : {}),
-      ...(text(entry.summary) ? { summary: text(entry.summary).value } : {}),
+      ...(evidence ? { evidence } : {}),
+      ...(summary ? { summary } : {}),
     });
   }
   return items;

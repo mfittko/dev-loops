@@ -2296,19 +2296,27 @@ const isOpenReviewFinding = (f) => f && (f.judgeDisposition === undefined || f.j
  * @returns {Array<{ threadId: string, isResolved: boolean, summary: string, comments: Array<{ author: string, body: string }> }>}
  */
 export function renderReviewEarlierItems(capture, priorLog) {
-  const items = renderKnownFindings(capture ?? { threads: [], comments: [] }, { viewerOnly: true })
-    .map((thread) => ({ ...thread, summary: oneLineSummary(thread.comments[0]?.body) }));
+  // The summary starts with the location, so the reviewer can place a short inline comment (`src/a.mjs:12: text`, or the path alone without a line).
+  const locate = (file, line) => (typeof file === "string" && file ? `${file}${Number.isInteger(line) ? `:${line}` : ""}: ` : "");
+  const rawThreads = new Map((Array.isArray(capture?.threads) ? capture.threads : []).map((thread) => [String(thread.id), thread]));
+  const items = renderKnownFindings(capture, { viewerOnly: true })
+    .map((thread) => {
+      const raw = rawThreads.get(thread.threadId);
+      // The comments sort by id, so the opening comment is found by its recorded id (a capture without one falls back to the first comment).
+      const root = raw?.rootCommentId ? capture.comments.find((comment) => comment.threadId === thread.threadId && comment.trusted === true && comment.id === raw.rootCommentId) : null;
+      return { ...thread, summary: `${locate(raw?.path, raw?.line)}${oneLineSummary(root ? root.body : thread.comments[0]?.body)}` };
+    });
   const ids = new Set(items.map((item) => item.threadId));
   const covered = new Set();
   for (const thread of items) for (const comment of thread.comments) collectFingerprints(comment.body, covered);
-  const ledgerItem = (id, text) => ({ threadId: id, isResolved: false, summary: oneLineSummary(text), comments: [{ author: "ledger", body: String(text ?? "") }] });
+  const ledgerItem = (id, text, location = "") => ({ threadId: id, isResolved: false, summary: `${location}${oneLineSummary(text)}`, comments: [{ author: "ledger", body: String(text ?? "") }] });
   for (const finding of Array.isArray(priorLog?.findings) ? priorLog.findings : []) {
     // ADR 3905: a gate-evidence finding is a tooling finding that stays with the operator, so it never becomes a posted earlier item.
     if (!isOpenReviewFinding(finding) || typeof finding.summary !== "string" || finding.angle === "gate-evidence") continue;
     const fp = fingerprintFinding(finding);
     if (covered.has(fp) || ids.has(`finding:${fp}`)) continue;
     ids.add(`finding:${fp}`);
-    items.push(ledgerItem(`finding:${fp}`, finding.summary));
+    items.push(ledgerItem(`finding:${fp}`, finding.summary, locate(resolveFindingFile(finding), finding.line)));
   }
   for (const prior of normalizePriorItems(priorLog?.priorItems)) {
     const priorFp = /^finding:(.+)$/.exec(prior.id)?.[1];
@@ -2320,10 +2328,10 @@ export function renderReviewEarlierItems(capture, priorLog) {
 }
 
 /**
- * The previous-round decision of a `review` round (ADR 2149). Returns `{ fromHead, paths, latest, reviewAngles }` for a follow-up round, else `{ reason }` for a full round:
+ * The previous-round decision of a `review` round (ADR 2149). Returns `{ fromHead, paths }` for a follow-up round, else `{ reason }` for a full round:
  * no closed ledger of another head, a delta that cannot be computed or is empty, or a `review` angle the previous ledger does not hold (reviewed or carried).
  */
-export async function resolveReviewFollowUp(options, { repoRoot, prBase, latest, reviewAngles }) {
+export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAngles }) {
   if (!latest) return { reason: "no_prior_round" };
   const fromHead = String(latest.headSha).trim().toLowerCase();
   const present = new Set((Array.isArray(latest.provenance?.perAngle) ? latest.provenance.perAngle : []).map((entry) => baseAngleName(String(entry?.angle ?? "").trim()).toLowerCase()));
@@ -2338,28 +2346,20 @@ export async function resolveReviewFollowUp(options, { repoRoot, prBase, latest,
   if (!own.reduced) return { reason: "delta_not_computable" };
   if (own.changedFiles.length === 0) return { reason: "delta_empty" };
   // The kept entries hold rename destinations only; the source joins the pathspec so git still pairs the rename in the bundle diff.
-  const kept = new Set(own.changedFiles);
-  const names = await runGitCommand(["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--name-status", "-M", `${fromHead}..HEAD`], { repoRoot, timeout: 30_000 }).catch(() => ({ code: 1, stdout: "" }));
-  const sources = new Set();
-  if (names.code === 0) {
-    for (const line of names.stdout.split("\n")) {
-      const cols = line.replace(/\r$/, "").split("\t");
-      if (/^[RC]\d*$/i.test(cols[0]?.trim()) && cols.length >= 3 && kept.has(cols.at(-1).trim()) && cols[1].trim()) sources.add(cols[1].trim());
-    }
-  }
-  return { fromHead, paths: [...new Set([...own.changedFiles, ...sources])], latest, reviewAngles };
+  return { fromHead, paths: [...new Set([...own.changedFiles, ...own.renameSources])] };
 }
 
 /**
  * The angles a follow-up round dispatches: what the dynamic resolution of both lifecycle gates selects for the delta (mandatory and always-run angles included),
- * every angle with a finding in the previous ledger, the angles that read a PR body that changed since, and `pr-comments` when an earlier item exists.
+ * every angle with a finding in the previous ledger, the angles that read a PR body that changed at this commit (`bodyChanged`, a same-commit rebuild after a body edit), and `pr-comments` when an earlier item exists.
+ * The `gate:full` label (`fullLabel`) keeps the full angle set, as on the lifecycle gates.
  * Every other angle of the `review` set carries from the previous round. Returns `{ dispatched, carried }` in `reviewAngles` order.
  */
-export async function selectFollowUpAngles(config, { reviewAngles, latest, diff, hasEarlierItems, bodyChanged, seamInput }, repoRoot) {
+export async function selectFollowUpAngles(config, { reviewAngles, latest, diff, hasEarlierItems, bodyChanged, fullLabel, seamInput }, repoRoot) {
   const keys = new Set();
   const add = (name) => keys.add(baseAngleName(String(name)).trim().toLowerCase());
   for (const gate of ["draft_gate", "pre_approval_gate"]) {
-    const resolved = await resolveHeadAngles(config, gate, { diff, fullLabel: false, sizeOutcome: null, checkFloors: false, seamInput: { ...seamInput, gate } }, repoRoot);
+    const resolved = await resolveHeadAngles(config, gate, { diff, fullLabel: fullLabel === true, sizeOutcome: null, checkFloors: false, seamInput: { ...seamInput, gate } }, repoRoot);
     for (const angle of resolved?.recommendedAngles ?? []) add(angle);
   }
   for (const finding of Array.isArray(latest?.findings) ? latest.findings : []) if (typeof finding?.angle === "string") add(finding.angle);
@@ -4339,6 +4339,8 @@ export async function main(
     let followUp = null;
     let reviewAngles = [];
     let reviewLatest = null;
+    let reviewResolverResult = null;
+    let carryPlan = null;
     if (options.gate === "review") {
       reviewLatest = (await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot })).at(-1) ?? null;
       let capture = { threads: [], comments: [] };
@@ -4351,16 +4353,20 @@ export async function main(
       }
       // A verify-pre-approval round reads no known findings (its recurrence check needs fresh reviews), so it holds no earlier items.
       if (!options.verifyPreApproval) options.earlierItems = renderReviewEarlierItems(capture, reviewLatest);
-      reviewAngles = resolveReviewGateAngles(config, {
+      // The angle resolution below reuses this one result, so the absent-angle check and the dispatch use the same set.
+      // An undefined issue fact means "never queried GitHub" (e.g. --prefix-file mode) and must reach the resolver as undefined,
+      // not coerced to false, so it fails closed (keeps every angle) rather than fail-open (drops them).
+      reviewResolverResult = resolveReviewGateAngles(config, {
         hasClosingIssue: options.hasClosingIssue,
         hasAcChecklist: detectRefinementHasAcChecklist(options.prBody ?? ""),
         hasFormalIssueSpec: options.hasFormalIssueSpec,
         hasFormalPrSpec: options.hasFormalPrSpec,
-      }).recommendedAngles;
+      });
+      reviewAngles = reviewResolverResult.recommendedAngles;
       if (Array.isArray(options.angles) || !options.base || options.verifyPreApproval) {
         followUp = { reason: Array.isArray(options.angles) ? "explicit_angles" : options.verifyPreApproval ? "verify_pre_approval" : "no_diff_source" };
       } else {
-        followUp = await resolveReviewFollowUp(options, { repoRoot, prBase, latest: reviewLatest, reviewAngles });
+        followUp = await resolveReviewFollowUp({ repoRoot, prBase, latest: reviewLatest, reviewAngles });
       }
     }
     let diff = null;
@@ -4464,21 +4470,12 @@ export async function main(
       // --prefix-file mode never reads the label from GitHub, so it CANNOT be
       // derived there — an omitted flag in that mode also fails closed to the
       // untriered set rather than silently tier-reducing a labelled PR.
-      // review never diff-class-tiers (no gate:full label lookup needed) — its
-      // angle set is always the dedicated union resolver, never
-      // resolveGateAnglesDynamic.
+      // review never diff-class-tiers its own angle set (the dedicated union
+      // resolver, never resolveGateAnglesDynamic); only a follow-up round tiers
+      // its dispatch below and looks up the gate:full label for that.
       let resolverResult;
       if (options.gate === "review") {
-        // Pass through verbatim: undefined means "never queried GitHub"
-        // (e.g. --prefix-file mode) and must reach the resolver as undefined,
-        // not be coerced to false, so it fails closed (keeps every angle)
-        // rather than fail-open (drops them).
-        resolverResult = resolveReviewGateAngles(config, {
-          hasClosingIssue: options.hasClosingIssue,
-          hasAcChecklist: detectRefinementHasAcChecklist(options.prBody ?? ""),
-          hasFormalIssueSpec: options.hasFormalIssueSpec,
-          hasFormalPrSpec: options.hasFormalPrSpec,
-        });
+        resolverResult = reviewResolverResult;
       } else {
         if (options.fullLabel !== true && !options.prefixFile) {
           const { fullLabel, error } = await readFullLabel({ repo: options.repo, pr: options.pr }, { run });
@@ -4512,23 +4509,36 @@ export async function main(
       // explicit set plus any mandatory-floor addition).
       options.rationale = rationale;
       if (options.gate === "review" && followUp?.fromHead) {
-        const { dispatched, carried } = await selectFollowUpAngles(config, {
-          reviewAngles: options.angles, latest: followUp.latest, diff,
+        // The gate:full label keeps the full set on a follow-up round as on the lifecycle gates: --full-label, else the live label,
+        // and a failed read or a --prefix-file build counts as labelled.
+        let fullLabel = options.fullLabel === true || Boolean(options.prefixFile);
+        if (!fullLabel) {
+          const labelRead = await readFullLabel({ repo: options.repo, pr: options.pr }, { run });
+          fullLabel = labelRead.fullLabel;
+          if (labelRead.error) {
+            process.stderr.write(`[write-gate-context] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${labelRead.error?.message ?? labelRead.error}); failing closed to the untriered follow-up angle set.\n`);
+          }
+        }
+        // A body edit at the same commit (the head's sticky baseline differs) reruns the body-reading angles; a new commit alone does not (no baseline reads as unchanged).
+        const bodyBaseline = await readPrBodyBaselineSha256({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" }, { repoRoot });
+        const { carried } = await selectFollowUpAngles(config, {
+          reviewAngles: options.angles, latest: reviewLatest, diff,
           hasEarlierItems: options.earlierItems.length > 0,
-          bodyChanged: followUp.latest.prBodySha256 !== prBodySha256(options.prBody),
+          bodyChanged: bodyBaseline !== null && bodyBaseline !== prBodySha256(options.prBody),
+          fullLabel,
           seamInput: options,
         }, repoRoot);
-        options.followUpRound = { fromHead: followUp.fromHead, dispatchedAngles: dispatched, carriedAngles: carried };
+        options.followUpRound = { fromHead: followUp.fromHead, carriedAngles: carried };
         options.carriedAngles = carried;
         if (carried.length > 0) {
           // The plan is the proof fan-in and the emitter check a carried angle against; every carried angle was clean or carried at the previous round.
-          const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" }));
-          await mkdir(path.dirname(planPath), { recursive: true });
-          await writeFile(planPath, `${JSON.stringify({
-            ok: true, followUp: true, repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, prevHead: followUp.fromHead,
-            carried: carried.map((angle) => ({ angle, carriedFromHead: followUp.fromHead, prevVerdict: "clean", reason: "review follow-up round: not selected for the delta" })),
-            mustRerun: [],
-          }, null, 2)}\n`, "utf8");
+          // It is written after writeGateContext returns, because that call can refuse a rebuild and a refused rebuild must leave the live round's plan as it was.
+          carryPlan = {
+            path: path.resolve(repoRoot, buildCarryForwardPlanPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" })),
+            body: { ok: true, repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, prevHead: followUp.fromHead,
+              carried: carried.map((angle) => ({ angle, carriedFromHead: followUp.fromHead, prevVerdict: "clean", reason: "review follow-up round: not selected for the delta" })),
+              mustRerun: [] },
+          };
         }
       }
     }
@@ -4565,6 +4575,10 @@ export async function main(
       options.replanFanout = planFanout;
     }
     const result = await writeGateContext(options, { repoRoot });
+    if (carryPlan) {
+      await mkdir(path.dirname(carryPlan.path), { recursive: true });
+      await writeFile(carryPlan.path, `${JSON.stringify(carryPlan.body, null, 2)}\n`, "utf8");
+    }
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     // A refusal that carries a recovery keeps it in the CLI JSON (RECOVERY-COMMAND-REQUIRED).

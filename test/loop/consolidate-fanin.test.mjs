@@ -568,7 +568,21 @@ test("consolidateGateFanin never refuses a review round for priorItems content, 
   });
 });
 
-test("consolidateGateFanin bounds a priorItems evidence text to the finding text limit", async () => {
+test("consolidateGateFanin reports a truncated context file as one not_checked entry and keeps the empty result for an absent context", async () => {
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await writeFile(buildGateContextPath(options), '{"requiredReads":[', "utf8");
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.deepEqual(ledger.priorItems.map((item) => [item.id, item.status]), [["known-findings", "not_checked"]]);
+    assert.match(ledger.priorItems[0].summary, /could not be read/);
+  });
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin({ ...options, pr: 4444 });
+    assert.equal("priorItems" in JSON.parse(await readFile(ledgerOut, "utf8")), false);
+  });
+});
+
+test("consolidateGateFanin bounds a priorItems evidence text to the 300-character evidence limit", async () => {
   await withEarlierItems({ priorItems: [{ id: "T1", status: "not_addressed", evidence: "e".repeat(5000) }] }, async ({ options, ledgerOut }) => {
     await consolidateGateFanin(options);
     const [first] = JSON.parse(await readFile(ledgerOut, "utf8")).priorItems;
@@ -2059,13 +2073,13 @@ test("parseConsolidateFaninCliArgs names a recovery for an empty or malformed --
     await writeFile(empty, "", "utf8");
     assert.throws(
       () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan-file", empty]),
-      /must be JSON.*Recovery:.*resolve-angle-carry-forward\.mjs/,
+      /must be JSON.*Recovery:.*resolve-angle-carry-forward\.mjs.*--gate review.*write-gate-context\.mjs/,
     );
     const wrongShape = path.join(dir, "shape.json");
     await writeFile(wrongShape, '{"nope":1}', "utf8");
     assert.throws(
       () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan-file", wrongShape]),
-      /--carry-forward-plan-file must have a "carried" array.*Recovery:.*resolve-angle-carry-forward\.mjs/,
+      /--carry-forward-plan-file must have a "carried" array.*Recovery:.*resolve-angle-carry-forward\.mjs.*--gate review.*write-gate-context\.mjs/,
     );
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -7,7 +7,7 @@
  * "findingsJson"/--out is the NESTED per-angle shape (one section per source
  * artifact, clean angles included with an empty findings array); the stdout
  * "findings" result is the FLAT per-finding bare array, and --ledger-out
- * writes that same flat array wrapped as { overallVerdict, overallVerdictBasis, findings, verifiedItems?, provenance? } (provenance only with --emit-plan).
+ * writes that same flat array wrapped as { overallVerdict, overallVerdictBasis, findings, verifiedItems?, priorItems?, followUpFromHead?, provenance? } (provenance only with --emit-plan; priorItems and followUpFromHead only on review).
  *
  * Per-angle findings artifact shape (one *.json file per angle in --findings-dir):
  *   {
@@ -113,7 +113,7 @@ Optional:
                                  --ledger-out is unaffected either way. A withheld round FAILS
                                  CLOSED (exit 1) when --ledger-out was not also given — a degraded
                                  round otherwise has no durable record of its findings anywhere.
-  --ledger-out <path>            Write the { overallVerdict, overallVerdictBasis, findings, provenance? } wrapper (provenance? is present only with --emit-plan) to this path as
+  --ledger-out <path>            Write the { overallVerdict, overallVerdictBasis, findings, verifiedItems?, priorItems?, followUpFromHead?, provenance? } wrapper (provenance? is present only with --emit-plan; priorItems? and followUpFromHead? only on review) to this path as
                                  JSON — overallVerdict is this CLI's computed verdict (the same
                                  value reported on stdout), overallVerdictBasis is "severity"
                                  (the severity verdict, before composition with the judge act list (ADR 0089); the findings log and the posted verdict
@@ -687,7 +687,7 @@ export function parseConsolidateFaninCliArgs(argv) {
       }
       planFlagSeen = true;
       let raw = requireTokenValue(token, parseError);
-      const planFileRecovery = ". Recovery: re-run resolve-angle-carry-forward.mjs at this head to rewrite the keyed <gate>-<headSha>.carry-forward-plan.json, then pass its absolute path";
+      const planFileRecovery = ". Recovery: re-run resolve-angle-carry-forward.mjs at this head (for --gate review, rebuild the context with write-gate-context.mjs at this commit) to rewrite the keyed <gate>-<headSha>.carry-forward-plan.json, then pass its absolute path";
       try {
         requireAbsolutePlanFilePath(raw);
       } catch (err) {
@@ -696,7 +696,7 @@ export function parseConsolidateFaninCliArgs(argv) {
       try {
         raw = readFileSync(raw, "utf8");
       } catch (err) {
-        throw parseError(`--carry-forward-plan-file could not be read: ${err.message}. Recovery: pass the keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs`);
+        throw parseError(`--carry-forward-plan-file could not be read: ${err.message}. Recovery: pass the keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs (for --gate review, by write-gate-context.mjs)`);
       }
       let parsed;
       try {
@@ -1081,11 +1081,11 @@ async function resolvePriorItems(rawArtifacts, options, emitPlan) {
         items = JSON.parse(await readFile(path.resolve(options.repoRoot ?? process.cwd(), read.path), "utf8"));
       } catch { unreadable = true; }
     }
-  } catch { return none; }
+  } catch { unreadable = true; }
   if (!Array.isArray(items) && !unreadable) unreadable = true;
-  // An unreadable list is shown as one `not_checked` entry, so the operator never reads it as "no earlier items".
+  // An unreadable context or list is shown as one `not_checked` entry, so the operator never reads it as "no earlier items". A context that does not exist reads as null and keeps the empty result.
   if (unreadable) {
-    return { priorItems: [{ id: "known-findings", status: "not_checked", summary: "The earlier items could not be read from the known-findings file" }], ...(typeof followUpFromHead === "string" ? { followUpFromHead } : {}) };
+    return { priorItems: [{ id: "known-findings", status: "not_checked", summary: "The earlier items could not be read from the context or known-findings file" }], ...(typeof followUpFromHead === "string" ? { followUpFromHead } : {}) };
   }
   const answers = new Map();
   for (const artifact of rawArtifacts) {

@@ -14965,7 +14965,7 @@ test("ADR 2149: a pending review for a human author holds the earlier items only
   }, { prefix: "dev-loops-upsert-earlier-items-human-" });
 });
 
-test("ADR 2149: a follow-up review with no earlier item names the followed head, and a long item list is capped with an N more line", async () => {
+test("ADR 2149: a follow-up review with no earlier item names the followed head, and a long item list names every item and leaves the evidence text out", async () => {
   await withTempDir(async (tempDir) => {
     const post = async (ledgerOptions) => {
       const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", ...ledgerOptions });
@@ -14980,13 +14980,14 @@ test("ADR 2149: a follow-up review with no earlier item names the followed head,
     assert.ok(none.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
     assert.match(none, /- none/);
     const many = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: Array.from({ length: 30 }, (_, i) => ({ id: `PRRT_${i}`, status: "not_addressed", summary: `Item ${i}.` })) });
-    assert.match(many, /- `not_addressed` Item 24\./);
-    assert.doesNotMatch(many, /Item 25\./);
-    assert.match(many, /- 5 more earlier item\(s\) in the ledger/);
+    for (let i = 0; i < 30; i += 1) assert.match(many, new RegExp(`- \`not_addressed\` Item ${i}\\.`));
+    assert.doesNotMatch(many, /more earlier item/);
     const late = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: Array.from({ length: 30 }, (_, i) => ({ id: `PRRT_${i}`, status: i >= 28 ? "not_addressed" : "addressed", summary: `Item ${i}.`, evidence: "e".repeat(600) })) });
-    assert.match(late, /- `not_addressed` Item 28\./);
-    assert.match(late, /- `not_addressed` Item 29\./);
-    assert.doesNotMatch(late, /e{301}/);
+    for (let i = 0; i < 30; i += 1) assert.match(late, new RegExp(`- \`${i >= 28 ? "not_addressed" : "addressed"}\` Item ${i}\\.`));
+    assert.doesNotMatch(late, /e{10}/);
+    const few = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_0", status: "addressed", summary: "Item 0.", evidence: "e".repeat(600) }] });
+    assert.match(few, /e{300}/);
+    assert.doesNotMatch(few, /e{301}/);
   }, { prefix: "dev-loops-upsert-earlier-items-cap-" });
 });
 

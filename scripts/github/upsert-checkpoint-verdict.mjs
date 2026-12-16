@@ -1968,7 +1968,8 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // `nonLocatableFindings` also drives an invisible fingerprint+disposition
 // marker per finding, load-bearing for GATE-EXEC-FINDING-THREADS's
 // cross-round suppression/deferral tracking.
-const MAX_RENDERED_EARLIER_ITEMS = 25;
+// Above this count the review lists each earlier item without its evidence text, so the body stays under the GitHub limit of 65,536 characters.
+const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
 export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead }) {
   const lines = [
     `### Gate review: \`${gate}\``,
@@ -2021,18 +2022,18 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     `**Findings summary:** ${angles ? buildStructuredFindingsDigest(angles, findingsSeverityCounts) : findingsSummary}`,
   );
   // ADR 2149: every earlier item of a `review` round with its status; a follow-up round names the head it follows.
-  // Items that are not addressed come first, so only addressed items fold into the "more" line.
+  // Every item is listed with its status; items that are not addressed come first.
   const earlierItems = gate === "review" && Array.isArray(priorItems)
     ? [...priorItems].sort((a, b) => Number(a.status === "addressed") - Number(b.status === "addressed"))
     : [];
   if (earlierItems.length > 0 || (gate === "review" && followUpFromHead)) {
     lines.push("", `**Earlier items${followUpFromHead ? ` (follow-up of \`${sanitizeCodeSpan(followUpFromHead)}\`)` : ""}:**`);
-    for (const item of earlierItems.slice(0, MAX_RENDERED_EARLIER_ITEMS)) {
+    const withEvidence = earlierItems.length <= MAX_EARLIER_ITEMS_WITH_EVIDENCE;
+    for (const item of earlierItems) {
       // Neutralize the raw text first: sanitizeInline writes `&#91;`, which a later neutralize pass would corrupt.
       const text = sanitizeInline(neutralizeBareIssuePrIds(item.summary ?? item.id));
-      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${item.evidence ? ` (${sanitizeInline(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300)))})` : ""}`);
+      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${withEvidence && item.evidence ? ` (${sanitizeInline(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300)))})` : ""}`);
     }
-    if (earlierItems.length > MAX_RENDERED_EARLIER_ITEMS) lines.push(`- ${earlierItems.length - MAX_RENDERED_EARLIER_ITEMS} more earlier item(s) in the ledger`);
     if (earlierItems.length === 0) lines.push("- none");
   }
   // Two tracks by locatability, rendered at TOP LEVEL — never through the
