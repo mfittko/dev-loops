@@ -121,6 +121,7 @@ round's reviewers
 round has no two-level shape, so a ceiling below 3 leaves no runnable round, and no code path
 downgrades a round to two levels. Each harness adapter owns its own preflight.
 
+<!-- pi-only -->
 On Pi the preflight is a branch of the `subagent` `tool_call` hook in `extension/index.ts`. It
 refuses a `dev-loop` launch when the effective pi-subagents ceiling is below 3, before
 the run starts and before the round builds any context, evidence or emit plan. The launch's
@@ -152,6 +153,7 @@ environment value, the config file under a `PI_CODING_AGENT_DIR` fixture and its
 path forms, the malformed and unreadable-config fallbacks, the refusal's recovery wording, the
 nested-markers child scoping that exempts only the tagged child, the two owned launch spellings,
 and the other-agent and foreign-namespace launches.
+<!-- /pi-only -->
 Claude Code has no such ceiling and keeps its own depth rule inside
 `GATE-EXEC-GATE-COORDINATOR`, so its assets, hooks and headless path are unchanged.
 
