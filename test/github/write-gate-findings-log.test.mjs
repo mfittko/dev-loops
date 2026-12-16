@@ -4579,3 +4579,19 @@ test("writeGateFindingsLog records a review follow-up's carried angles, priorIte
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("writeGateFindingsLog records followUpFromHead of a review follow-up round that holds no earlier item", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-follow-up-no-items-"));
+  const from = "b".repeat(40);
+  try {
+    const result = await writeGateFindingsLog({
+      repo: "a/b", pr: 1, gate: "review", headSha: "abc1234500000000000000000000000000000000", verdict: "clean", tmpRoot: dir,
+      findings: JSON.stringify({ overallVerdict: "clean", findings: [], followUpFromHead: from }), executionMode: "inline_single_agent", inlineReason: "test",
+    });
+    const log = JSON.parse(await readFile(result.path, "utf8"));
+    assert.equal("priorItems" in log, false);
+    assert.equal(log.followUpFromHead, from);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

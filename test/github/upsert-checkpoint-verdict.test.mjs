@@ -14965,6 +14965,27 @@ test("ADR 2149: a pending review for a human author holds the earlier items only
   }, { prefix: "dev-loops-upsert-earlier-items-human-" });
 });
 
+test("ADR 2149: a follow-up review with no earlier item names the followed head, and a long item list is capped with an N more line", async () => {
+  await withTempDir(async (tempDir) => {
+    const post = async (ledgerOptions) => {
+      const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", ...ledgerOptions });
+      const { runChild, calls } = makeGhMock([
+        ...reviewGateFindingSurfaceEntries({ files: null }),
+        { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":964,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-964"}\n' },
+      ]);
+      await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+      return JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText).body;
+    };
+    const none = await post({ followUpFromHead: FOLLOW_UP_FROM });
+    assert.ok(none.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
+    assert.match(none, /- none/);
+    const many = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: Array.from({ length: 30 }, (_, i) => ({ id: `PRRT_${i}`, status: "not_addressed", summary: `Item ${i}.` })) });
+    assert.match(many, /- `not_addressed` Item 24\./);
+    assert.doesNotMatch(many, /Item 25\./);
+    assert.match(many, /- 5 more earlier item\(s\) in the ledger/);
+  }, { prefix: "dev-loops-upsert-earlier-items-cap-" });
+});
+
 test("ADR 2149: approve previews and creates from a follow-up ledger while an item is not_addressed", async () => {
   await withTempDir(async (tempDir) => {
     const ledgerPath = await followUpLedger(tempDir);

@@ -1323,10 +1323,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   }
   // The earlier items of a `review` round and their status (tolerant: no priorItems content refuses a write).
   const priorItems = normalizePriorItems(rawPriorItems);
-  if (options.gate === "review" && priorItems.length > 0) {
-    log.priorItems = priorItems;
-    if (typeof followUpFromHead === "string" && /^[0-9a-f]{7,64}$/i.test(followUpFromHead.trim())) log.followUpFromHead = followUpFromHead.trim().toLowerCase();
-  }
+  if (options.gate === "review" && priorItems.length > 0) log.priorItems = priorItems;
+  if (options.gate === "review" && typeof followUpFromHead === "string" && /^[0-9a-f]{7,64}$/i.test(followUpFromHead.trim())) log.followUpFromHead = followUpFromHead.trim().toLowerCase();
   // The judge's scope-drift verdict on the PR as a whole (GATE-EXEC-JUDGE-PHASE); optional
   // and additive.
   if (scopeDrift !== undefined) {

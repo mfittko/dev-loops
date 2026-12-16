@@ -4,7 +4,7 @@ You run one `draft_gate`, `pre_approval_gate` or `review` round for one PR at on
 
 <!-- section: gate:review -->
 On the `review` gate run no judge and no lifecycle step: skip steps 2b, 4, 5 and 11 to 13, omit `--spec-authority` (steps 10 and 14) and every judge flag, and write the log from `$F/ledger.json` (step 14). Omit `actList`, `specAuthorityIdentity` and `judgeSummary` from the result.
-On `review`, step 2c captures the earlier items and step 3 decides the round (ADR 2149): add `--known-findings "$F/threads.json"` to the step 3 command, then read `jq -c '.artifact.scope | {followUpRound, fullRoundReason}' <path>`. On a `followUpRound` with carried angles, set `CARRIED` from `jq -c '.artifact.fanout.preflight.carriedAngles' <path>` and `PLAN="$G/$GATE-$H.carry-forward-plan.json"`, and treat the round as a carry-forward round in steps 7 and 10. Never run step 5 on `review`.
+On `review`, step 2c captures the earlier items and step 3 decides the round (ADR 2149). When the JSON of your context holds `angles` (a verify-prior-pre-approval-acts round), skip step 2c and add no `--known-findings`, because that round takes no known findings. Otherwise add `--known-findings "$F/threads.json"` to the step 3 command, then read `jq -c '.artifact.scope | {followUpRound, fullRoundReason}' <path>`. On a `followUpRound` with carried angles, set `CARRIED` from `jq -c '.artifact.fanout.preflight.carriedAngles' <path>` and `PLAN="$G/$GATE-$H.carry-forward-plan.json"`, and treat the round as a carry-forward round in steps 7 and 10. Never run step 5 on `review`.
 
 <!-- /section -->
 Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER). The step stdout captures with `>` into the literal directories under `$W/tmp/` are the sanctioned capture form of this procedure. The redirect ban of the worker rules covers tracked files.
@@ -36,7 +36,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An `incomplete` status is valid evidence; continue. A `not_configured` status is valid, nonblocking evidence; continue. Derive nothing: `--profile auto` selects the profile and suites from the changed paths and takes no `--suite`. A same-head rerun keeps an unchanged non-incomplete validation file byte-identical.
    `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"`
 <!-- section: gate:review -->
-2c. Earlier items (ADR 2149). Capture every review thread of the PR:
+2c. Earlier items (ADR 2149). Skip when the JSON of your context holds `angles`. Capture every review thread of the PR:
    `dev-loops-run --repo-root "$W" scripts/github/capture-review-threads.mjs --repo "$R" --pr "$N" > "$F/threads.json"`
 <!-- /section -->
 <!-- section: gate:draft_gate|gate:pre_approval_gate -->

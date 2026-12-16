@@ -508,7 +508,14 @@ test("the inline-mode verifiedItems clause names the exact PR-body checklist lab
   assert.ok(gate.includes("never an `ac:<n>`/`dod:<n>` id and never a bare `AC9` or `DoD4`, per `ACCEPT-CRITERIA-VERIFY-AND-REFLECT`"), "the clause refuses ids and cites the rule");
 });
 
-test("each gate's pinned rendering of the gate-coordinator template keeps step 0, the head check and the steps its gate runs (R25)", () => {
+test("the review rendering of the gate-coordinator template skips the thread capture and --known-findings on a verify-pre-approval round (ADR 2149)", () => {
+  const printed = filterTemplateSections(roleTemplateBuilder("gate-coordinator")().text, ["gate:review"]);
+  assert.ok(printed.includes("2c. Earlier items (ADR 2149). Skip when the JSON of your context holds `angles`."), "step 2c is skipped on an angles round");
+  assert.ok(printed.includes("skip step 2c and add no `--known-findings`"), "the review paragraph drops the flag on an angles round");
+  assert.ok(printed.includes("also add `--verify-pre-approval --angles"), "the verify-pre-approval step 3 form stays");
+});
+
+test("each gate's pinned rendering of the gate-coordinator template keeps step 0,the head check and the steps its gate runs (R25)", () => {
   const built = roleTemplateBuilder("gate-coordinator")().text;
   const step = (n) => `\n${n}. `;
   const common = ["0", "1", "2", "3", "7", "8", "9", "10", "14"];

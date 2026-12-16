@@ -343,7 +343,7 @@ Exit codes:
        non-carried angle.
      - Carry-forward: a --carried-angles entry whose angleReviewSurface(...).kind !== "kinds"
        (a configured mandatory angle, a hardcoded ALWAYS_INCLUDE angle, or an unmapped or
-       unknown angle) or that is absent from the plan's "carried" list; a named angle whose
+       unknown angle; with --gate review only an always-run angle, ADR 2149) or that is absent from the plan's "carried" list; a named angle whose
        prior-head artifact is not clean (a verdict other than "clean" or any finding); a plan entry
        (either flag) with a malformed "carriedFromHead" (not a 7-64 char hex SHA), a
        "prevVerdict" other than "clean", or a non-empty "findings" array; (with --resolved-angles and a "clean" verdict)
@@ -1066,16 +1066,15 @@ async function resolvePriorItems(rawArtifacts, options, emitPlan) {
   const repo = emitPlan?.repo ?? options.repo;
   const pr = emitPlan?.pr ?? options.pr;
   if (options.gate !== "review" || options.headSha === undefined || repo === undefined || pr === undefined) return none;
-  let items;
+  let items = [];
   let followUpFromHead;
   try {
     const context = await readGateContext({ repo, pr, gate: "review", headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
+    followUpFromHead = context?.scope?.followUpRound?.fromHead;
     const read = context?.requiredReads?.find((r) => r?.kind === "known-findings");
-    if (!read) return none;
-    items = JSON.parse(await readFile(path.resolve(options.repoRoot ?? process.cwd(), read.path), "utf8"));
-    followUpFromHead = context.scope?.followUpRound?.fromHead;
+    if (read) items = JSON.parse(await readFile(path.resolve(options.repoRoot ?? process.cwd(), read.path), "utf8"));
   } catch { return none; }
-  if (!Array.isArray(items)) return none;
+  if (!Array.isArray(items)) items = [];
   const answers = new Map();
   for (const artifact of rawArtifacts) {
     if (normalizeHeadShaValue(artifact.headSha) !== options.headSha || baseAngleName(artifact.angle.trim()) !== "pr-comments" || !Array.isArray(artifact.priorItems)) continue;
@@ -1088,7 +1087,7 @@ async function resolvePriorItems(rawArtifacts, options, emitPlan) {
     return {
       id: item.threadId,
       status: answer?.status ?? "not_checked",
-      ...(typeof answer?.evidence === "string" && answer.evidence.trim() ? { evidence: answer.evidence.trim() } : {}),
+      ...(typeof answer?.evidence === "string" && answer.evidence.trim() ? { evidence: truncateFindingText(answer.evidence.trim()) } : {}),
       ...(typeof item.summary === "string" && item.summary ? { summary: item.summary } : {}),
     };
   });
@@ -1676,10 +1675,8 @@ export async function consolidateGateFanin(options) {
     const ledgerWrapper = { overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
     if (verifiedItems.length > 0) ledgerWrapper.verifiedItems = verifiedItems;
     const earlier = await resolvePriorItems(rawArtifacts, options, emitPlan);
-    if (earlier.priorItems.length > 0) {
-      ledgerWrapper.priorItems = earlier.priorItems;
-      if (earlier.followUpFromHead) ledgerWrapper.followUpFromHead = earlier.followUpFromHead;
-    }
+    if (earlier.priorItems.length > 0) ledgerWrapper.priorItems = earlier.priorItems;
+    if (earlier.followUpFromHead) ledgerWrapper.followUpFromHead = earlier.followUpFromHead;
     if (emitPlan !== undefined) ledgerWrapper.provenance = deriveFaninProvenance(rawArtifacts, emitPlan, options.headSha, options.carryForwardPlan);
     const ledgerRecord = stampOptionalSpecAuthority(ledgerWrapper, specAuthorityIdentity);
     const ledgerText = `${JSON.stringify(ledgerRecord, null, 2)}\n`;

@@ -559,6 +559,24 @@ test("consolidateGateFanin never refuses a review round for priorItems content, 
   });
 });
 
+test("consolidateGateFanin bounds a priorItems evidence text to the finding text limit", async () => {
+  await withEarlierItems({ priorItems: [{ id: "T1", status: "not_addressed", evidence: "e".repeat(5000) }] }, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const [first] = JSON.parse(await readFile(ledgerOut, "utf8")).priorItems;
+    assert.equal(first.evidence.length, 2000);
+    assert.ok(first.evidence.endsWith(" …"));
+  });
+});
+
+test("consolidateGateFanin records followUpFromHead of a follow-up round that holds no earlier item", async () => {
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.equal("priorItems" in ledger, false);
+    assert.equal(ledger.followUpFromHead, "c".repeat(40));
+  }, { context: { requiredReads: [] } });
+});
+
 test("consolidateGateFanin carries a review angle with no declared surface from a plan, and still refuses an always-run angle", async () => {
   const files = { "correctness.json": { angle: "correctness", verdict: "clean", findings: [], headSha: VERIFIED_HEAD } };
   await withFindingsDir(files, async (dir) => {
