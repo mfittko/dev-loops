@@ -3,7 +3,7 @@
 You run one `draft_gate`, `pre_approval_gate` or `review` round for one PR at one head (GATE-EXEC-GATE-COORDINATOR). The execution context names the round (`target`, `gate` and `headSha`) and, when one exists, the operator focus file as a pinned required read. Read only this template and that context. For a rule ID named here run `grep -n 'rule: <rule ID>' "$D"/*.md`, then read a bounded range. The gate docs in `$D` are canonical; this runbook loosens none of their rules.
 
 <!-- section: gate:review -->
-On the `review` gate run no judge and no lifecycle step: skip steps 2b, 4, 5, 6 and 11 to 13, omit `--ci-file` (step 7), `--spec-authority` (steps 10 and 14) and every judge flag, and write the log from `$F/ledger.json` (step 14). Omit `actList`, `specAuthorityIdentity` and `judgeSummary` from the result.
+On the `review` gate run no judge and no lifecycle step: skip steps 2b, 4, 5 and 11 to 13, omit `--spec-authority` (steps 10 and 14) and every judge flag, and write the log from `$F/ledger.json` (step 14). Omit `actList`, `specAuthorityIdentity` and `judgeSummary` from the result.
 
 <!-- /section -->
 Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER). The step stdout captures with `>` into the literal directories under `$W/tmp/` are the sanctioned capture form of this procedure. The redirect ban of the worker rules covers tracked files.
@@ -54,7 +54,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    Keep `PLAN` = `jq -r .carryForwardPlanPath "$F/carry.json"` and `CARRIED` = `jq -c '[.carried[].angle]' "$F/carry.json"`. After each resolver run, rerun step 3 (add `--carried-angles "$CARRIED"` if `CARRIED` is not empty). On a non-zero exit run `jq -e --arg p "$PREV" '.fallback == true and .prevHead == $p' "$G/$GATE-$H.carry-forward-plan.json"`: when the plan of this head records `fallback` is true, carry nothing and continue with the full dispatch. On any other non-zero exit stop and hand back the refusal.
 <!-- /section -->
 <!-- section: gate:pre_approval_gate -->
-6. CI check (GATE-EXEC-GATE-COORDINATOR-ROUND). Skip on `review`; the `draft_gate` emitter reads CI itself (step 7). Step 7 refuses a non-green head with `ci_not_green` unless the gate's `requireCi` is false (`gates.preApproval`): stop on that refusal, and continue when `requireCi` is false.
+6. CI check (GATE-EXEC-GATE-COORDINATOR-ROUND). Skip on `review`. Step 7 refuses a non-green head with `ci_not_green` unless the gate's `requireCi` is false (`gates.preApproval`): stop on that refusal, and continue when `requireCi` is false.
    `dev-loops-run --repo-root "$W" scripts/github/wait-pr-checks.mjs --repo "$R" --pr "$N" --timeout 0 > "$F/ci.json"`
 <!-- /section -->
 7. Emit. With `$G/$GATE-$H.emit-plan.json` or its `.prior` sidecar and no findings log (`$T/gate-findings/$SLUG/pr-$N/$GATE-$H.json`), add `--pending`, never a full emission; its all-finished refusal runs fan-in (step 10) without `--expected-dispatch-units`. After a carry-forward with `CARRIED` or an unfinished reviewer unit, add `--pending` (`--retry-crashed <unit>`: a crashed unit's `name`; `--carry-forward-plan-file "$PLAN"` with carried angles). Else emit in full: a head with a findings log keeps its posted-verdict refusal. `GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION` (Stop conditions) owns the `operator:` retirement. No `FOCUS`: omit it.

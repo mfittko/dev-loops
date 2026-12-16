@@ -54,7 +54,7 @@ reports it settled. A coordinator runs the mismatch `recovery` at most once per
 head, waits again, and hands back when the mismatch recurs after that rerun. The
 script's attempt cap (attempt 3) stays as the backstop. This bound applies to every
 wait result the coordinator reads, including the `--ci-file` of the pre-fan-out CI
-stop on `pre_approval_gate` and the read the `draft_gate` emitter makes itself. A result with no `runId`, no mismatch, a settled status or the `changed` status
+stop on `pre_approval_gate`. A result with no `runId`, no mismatch, a settled status or the `changed` status
 carries no `recovery`. Gate coordination names the wait command, with this
 `recovery`, in the `agentRemedy` of its draft-branch and `ciHold` pending
 `wait_for_ci` results (not the `waiting_for_ci` lifecycle result, the

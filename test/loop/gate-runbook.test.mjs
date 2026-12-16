@@ -153,7 +153,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
 });
 
 test("AC1: the review route skips the lifecycle steps and omits the CI, spec and judge flags", () => {
-  assert.match(runbook, /skip steps 2b, 4, 5, 6 and 11 to 13, omit `--ci-file` \(step 7\), `--spec-authority` \(steps 10 and 14\) and every judge flag/);
+  assert.match(runbook, /skip steps 2b, 4, 5 and 11 to 13, omit `--spec-authority` \(steps 10 and 14\) and every judge flag/);
   for (const step of ["2b", "4", "5", "6"]) assert.match(runbook, new RegExp(`^${step}\\. [^\\n]*(?:Skip on \`review\`|Skip on \`review\` and)`, "m"), `step ${step} lacks its review skip`);
   assert.match(runbook, /`review` also passes no `--spec-authority`/);
   assert.match(runbook, /Pass `--ci-file`, the result of step 6/);

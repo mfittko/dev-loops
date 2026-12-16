@@ -156,6 +156,61 @@ test("the carry-plan refusal names the resolver command with the latest closed p
   });
 });
 
+test("the carry-plan refusal prints the dev-loops-run launcher and appends --tmp-root only when the caller passed one", async () => {
+  await withTmpDir(async (repoRoot) => {
+    await seedBundle(repoRoot);
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const prior = "a".repeat(40);
+    await writeFile(path.join(findingsDir, `${GATE}-${prior}.json`), JSON.stringify({ headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean", loggedAt: "2026-01-03T00:00:00Z", findings: [] }), "utf8");
+    const args = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
+    const plain = JSON.parse(runEmitCli(args, { cwd: repoRoot }).stdout).error;
+    assert.ok(plain.includes(`Run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${REPO} --pr ${PR} --gate ${GATE} --prev-head ${prior} --head-sha ${HEAD_SHA} from`));
+    const tmpRoot = path.join(repoRoot, "tmp");
+    const rooted = JSON.parse(runEmitCli([...args, "--tmp-root", tmpRoot], { cwd: repoRoot }).stdout).error;
+    assert.ok(rooted.includes(`--head-sha ${HEAD_SHA} --tmp-root ${tmpRoot} from`));
+  });
+});
+
+test("the carry-plan refusal names no previous head from before the latest quarantine, which planOk would reject", async () => {
+  await withTmpDir(async (repoRoot) => {
+    await seedBundle(repoRoot);
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const ledger = (headSha, verdict, loggedAt) => ({ headSha, repo: REPO, pr: Number(PR), gate: GATE, verdict, loggedAt, findings: [] });
+    const before = "a".repeat(40);
+    const after = "f".repeat(40);
+    await writeFile(path.join(findingsDir, `${GATE}-${before}.json`), JSON.stringify(ledger(before, "clean", "2026-01-01T00:00:00Z")), "utf8");
+    await writeFile(path.join(findingsDir, `${GATE}-${after}.json`), JSON.stringify(ledger(after, "blocked", "2026-01-03T00:00:00Z")), "utf8");
+    const quarantineDir = path.join(repoRoot, "tmp", "quarantined-gate-findings", "o-r", "pr-7", `${GATE}-q1`);
+    await mkdir(quarantineDir, { recursive: true });
+    await writeFile(path.join(quarantineDir, "quarantine.json"), JSON.stringify({ status: "complete", quarantinedAt: "2026-01-02T00:00:00Z", prevHead: "b".repeat(40) }), "utf8");
+    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    assert.equal(refused.status, 1, refused.stderr || refused.stdout);
+    assert.match(JSON.parse(refused.stdout).error, /--prev-head <A> --head-sha/);
+  });
+});
+
+test("the carry-plan refusal fails on a retained prior ledger that fails its seal and names no --prev-head", async () => {
+  await withTmpDir(async (repoRoot) => {
+    await seedBundle(repoRoot);
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const prior = "a".repeat(40);
+    const retained = path.join(findingsDir, `${GATE}-${prior}.round-1.json`);
+    const log = { headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean", loggedAt: "2026-01-01T00:00:00Z", findings: [] };
+    await writeSealed(retained, JSON.stringify(log));
+    await writeFile(retained, JSON.stringify({ ...log, verdict: "findings_present" }), "utf8");
+    // A live prior ledger makes the current head a re-gate.
+    const live = "d".repeat(40);
+    await writeFile(path.join(findingsDir, `${GATE}-${live}.json`), JSON.stringify({ ...log, headSha: live, loggedAt: "2026-01-02T00:00:00Z" }), "utf8");
+    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    assert.notEqual(refused.status, 0);
+    assert.ok((refused.stdout + refused.stderr).includes(OUT_OF_BAND_WRITE), refused.stdout + refused.stderr);
+    assert.ok(!(refused.stdout + refused.stderr).includes("--prev-head"));
+  });
+});
+
 test("re-gate emit refuses without a carry-forward plan artifact, proceeds once the resolver recorded one (issue #2251 AC2)", async () => {
   await withTmpDir(async (repoRoot) => {
     const contextDir = await seedBundle(repoRoot);
