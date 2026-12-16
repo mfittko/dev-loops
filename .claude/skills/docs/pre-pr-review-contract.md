@@ -67,8 +67,9 @@ task and the config-resolved model (see below) passed only when non-null:
 - Claude Code: dispatch the built-in `general-purpose` subagent type with the
   brief as its prompt and the resolved model as the Agent `model` parameter.
 - Pi: dispatch one fresh subagent with the brief as its task (a general-purpose
-  reviewer; the PR-bound `review` gate procedure does not apply). The model stays
-  keyed on the `pre-push-reviewer` role.
+  reviewer; the PR-bound `review` gate procedure does not apply). Resolve the
+  model with `dev-loops-run cli/index.mjs gate resolve-role --role pre-push-reviewer --harness pi`
+  and consume only exit 0, as `PRE-PR-MODEL-CONFIG-RESOLVED` states.
 - Codex: run `dev-loops-run cli/index.mjs gate resolve-role --role pre-push-reviewer --harness codex`
   from the target repo and consume only exit 0. Forward `nativeOverrides`
   unchanged to `collaboration.spawn_agent` with the brief and `fork_turns: "none"`.
@@ -99,10 +100,11 @@ to name it too.
 which resolves model and effort together from `models.harnesses.codex.roles` or
 `.tiers` with shared `models.roleTiers`; no legacy concrete values are borrowed.
 On Claude/Pi the pre-push reviewer's model MUST be resolved
-through `resolveRoleModel(config, { role: "pre-push-reviewer", harness })` from
-`@dev-loops/core/config`. No model literal is hardcoded in this phase's prose,
+with `dev-loops-run cli/index.mjs gate resolve-role --role pre-push-reviewer --harness <claude|pi>`.
+Only exit 0 permits the dispatch; a refused or failed lookup stops it and is never
+read as `null`. No model literal is hardcoded in this phase's prose,
 tooling, or dispatch. The resolved model MUST be passed to the dispatch only when
-it is non-null (the existing tier-at-dispatch contract); a `null` resolution
+it is non-null (the existing tier-at-dispatch contract); `model: null` on exit 0
 passes no override and inherits the session model. Operators opt into a concrete
 strong model per harness in `.devloops` via `models.tiers.<alias>.<harness>`
 mapped through `models.roleTiers.pre-push-reviewer` (or a direct `models.roles`
@@ -176,7 +178,7 @@ Complete task prose overrides generic guidance and quoted JSON task fields witho
 
 - [Local Implementation](../local-implementation/SKILL.md): `LOCAL-PRE-PR-REVIEW-BEFORE-PUSH` wires this phase into the implementation loop; `LOCAL-DEV-SELF-CHECK-NO-FANOUT` and `LOCAL-COMMIT-BEFORE-EXIT` are the adjacent steps.
 - [Copilot Loop Operations](copilot-loop-operations.md): `OPS-DRAFT-FIRST-PR` reaches this phase on the GitHub-first routes, before the first push and before `create-pr.mjs`.
-- [Main-agent contract](main-agent-contract.md): model tier at dispatch (`resolveRoleModel`, pass the override only when non-null).
+- [Main-agent contract](main-agent-contract.md): model tier at dispatch (`gate resolve-role`, pass the override only when non-null).
 - [PR Lifecycle Contract](pr-lifecycle-contract.md): the post-push gate/Copilot/approval sequence this pass pre-filters.
 - [Gate Review Sub-Loop Contract](gate-review-sub-loop-contract.md): the fan-out gate that remains the authority.
 - [dev-loop SKILL](../dev-loop/SKILL.md) and the fixer agent (`agents/fixer.agent.md`): the gate fix pass commits, pushes and hands back `{ headSha }`.
