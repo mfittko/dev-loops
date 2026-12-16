@@ -11868,7 +11868,8 @@ test("clean guards give the ledger path (rerun the gate for verifiedItems) and t
   const guidance = (message) => {
     assert.match(message, /verifiedItems of the acceptance-criteria and pr-checklist review angles/);
     assert.match(message, /When the ledger carries trusted verifiedItems from a fan-out round or an admissible inline round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate/);
-    assert.match(message, /Otherwise \(no ledger, or a ledger without a fresh acceptance-criteria or pr-checklist review\), tick the verified items with scripts\/github\/tick-verified-checkboxes\.mjs before posting/);
+    assert.match(message, /Otherwise \(no ledger, or a ledger without a fresh acceptance-criteria or pr-checklist review\), get fresh evidence at the current head through the gate path; agents never tick/);
+    assert.doesNotMatch(message, /tick-verified-checkboxes/);
     assert.match(message, /step 5 of skills\/docs\/acceptance-criteria-verification\.md/);
     assert.doesNotMatch(message, /Tick the satisfied ACs in the tracker issue|Tick the verified boxes via/);
     return true;

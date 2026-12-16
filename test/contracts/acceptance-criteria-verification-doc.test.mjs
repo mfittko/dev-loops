@@ -17,7 +17,10 @@ test("acceptance owner authorizes only automatic ticks backed by fresh reviewer 
   assert.match(step5, /exact label/);
   assert.match(step5, /verified at this head/);
   assert.match(step5, /inline_single_agent/);
-  assert.match(step5, /no manual fallback/);
+  assert.doesNotMatch(step5, /There is no manual fallback/);
+  assert.match(step5, /operator runs `tick-verified-checkboxes\.mjs`/);
+  assert.match(step5, /no linked issue/);
+  assert.match(step5, /Agents must never check items/);
 });
 
 test("step 5 consumers describe the dry-run then write-before-post tick and name the deferred-write refusal (#2898)", async () => {

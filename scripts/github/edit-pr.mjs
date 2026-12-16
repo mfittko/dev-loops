@@ -435,7 +435,7 @@ export async function editPr(
     if (allowTick !== true) {
       const ticked = untickedRows(guardBody, baseline, { acDodOnly: true });
       if (ticked.length > 0) {
-        throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to add ${ticked.length} checked row(s) to Acceptance criteria or Definition of done on PR #${options.pr}: ${ticked.map((label) => JSON.stringify(label)).join("; ")}. Leave the boxes unchecked for the pre_approval verdict poster, or run tick-verified-checkboxes.mjs on a manual tick path.`);
+        throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to add ${ticked.length} checked row(s) to Acceptance criteria or Definition of done on PR #${options.pr}: ${ticked.map((label) => JSON.stringify(label)).join("; ")}. Leave the boxes unchecked for the pre_approval verdict poster; on a PR with no linked issue, hand the verified labels to the operator, who runs tick-verified-checkboxes.mjs. Agents never tick.`);
       }
     }
     if (!options.allowCrossIssue && detectClosingKeyword(guardBody)) {
