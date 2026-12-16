@@ -241,7 +241,7 @@ For the **current phase only**, run this loop before implementation.
 
 **Lightweight (PR-body-as-spec) exception:** for a lightweight session ([Tracker-backed local implementation](#tracker-backed-local-implementation); started via `resolve-dev-loop-startup.mjs --issue <n> --lightweight`), SKIP the durable phase-doc mint entirely. Do NOT create or commit any `docs/phases/*.md` for this session. The ephemeral `tmp/phases/` scaffold may still hold local execution state. All other steps proceed unchanged.
 
-For tracker-backed sessions, update the canonical issue instead; `ARTIFACT-TRACKER-FIRST-NO-DUP` forbids minting a duplicate phase doc. Create or update the durable phase doc only for phase-doc-backed sessions.
+For tracker-backed sessions, update the canonical issue instead; `ARTIFACT-TRACKER-FIRST-NO-DUP` forbids minting a duplicate phase doc. Create or update the durable phase doc (see the [phase doc procedure](../docs/phase-doc-procedure.md)) only for phase-doc-backed sessions.
 
 Use paths like:
 - `tmp/phases/phase-0/`
@@ -286,7 +286,7 @@ Write 2-3 short variants:
 
 When subagents are available, the default refinement path should use the `refiner` role and **parallel fresh-context subagents**, one per variant.
 
-Each refiner variant follows the `## Refinement contract` of the refiner template, `agents/templates/refiner.md`. For watcher/predicate-heavy phases, also verify the recommended watcher CLI, supported timeout flags, and mutation-capable preflight against source before drafting a reduced-read procedure.
+Each refiner variant follows the `## Refinement contract` of the refiner template, `agents/templates/refiner.md`. For watcher/predicate-heavy phases, also cover explicit negative-case tests and timeout semantics, including any zero-timeout or single-check contract, and verify the recommended watcher CLI, supported timeout flags, and mutation-capable preflight against source before drafting a reduced-read procedure.
 
 Use the template in [Phase Variant Template](../dev-loop/templates/phase-variant.md).
 
