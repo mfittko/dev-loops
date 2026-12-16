@@ -116,6 +116,8 @@ export function parseReviewThreads(payload) {
     // consumer that needs attribution treats the thread as unattributed.
     const rootReviewId = extractRawComments(thread)[0]?.pullRequestReview?.id;
     const reviewId = typeof rootReviewId === "string" && rootReviewId.length > 0 ? rootReviewId : null;
+    // The authenticated user opened the thread when the root comment is theirs (set by GitHub, never by the commenter).
+    const viewerOpened = extractRawComments(thread)[0]?.viewerDidAuthor === true;
     const normalizedComments = extractRawComments(thread)
       .map((comment, commentIndex) => normalizeComment(comment, threadId, commentIndex, { isResolved }))
       .sort((left, right) => compareIds(left.id, right.id));
@@ -146,6 +148,7 @@ export function parseReviewThreads(payload) {
       id: threadId,
       isResolved,
       reviewId,
+      viewerOpened,
       untrusted,
       ...(trustIncomplete ? { trustIncomplete } : {}),
       untrustedAuthors: untrusted ? [...new Set(normalizedComments.map((comment) => comment.author.login || "unknown"))] : [],

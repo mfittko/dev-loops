@@ -1964,7 +1964,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // `nonLocatableFindings` also drives an invisible fingerprint+disposition
 // marker per finding, load-bearing for GATE-EXEC-FINDING-THREADS's
 // cross-round suppression/deferral tracking.
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -2015,6 +2015,14 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     "",
     `**Findings summary:** ${angles ? buildStructuredFindingsDigest(angles, findingsSeverityCounts) : findingsSummary}`,
   );
+  // ADR 2149: every earlier item of a `review` round with its status; a follow-up round names the head it follows.
+  if (gate === "review" && Array.isArray(priorItems) && priorItems.length > 0) {
+    lines.push("", `**Earlier items${followUpFromHead ? ` (follow-up of \`${sanitizeCodeSpan(followUpFromHead)}\`)` : ""}:**`);
+    for (const item of priorItems) {
+      const text = neutralizeBareIssuePrIds(sanitizeInline(item.summary ?? item.id));
+      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${item.evidence ? ` (${neutralizeBareIssuePrIds(sanitizeInline(item.evidence))})` : ""}`);
+    }
+  }
   // Two tracks by locatability, rendered at TOP LEVEL — never through the
   // blockquoted --findings-summary/--findings-file continuation-line path:
   //   - LEDGER path (`nonLocatableFindings` is an array — this round carries
@@ -4335,6 +4343,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     staleBaseNote,
     judgeSkippedNoFindings: Array.isArray(preloadedFindingsLedger?.findings) && preloadedFindingsLedger.findings.length === 0,
     foldRejected: Boolean(humanMode),
+    priorItems: preloadedFindingsLedger?.priorItems ?? [],
+    followUpFromHead: preloadedFindingsLedger?.followUpFromHead,
     findingsSummary: effectiveFindingsSummary,
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,
@@ -4415,7 +4425,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   for (const write of pendingTickWrites) await write();
   // The stale pending draft is deleted after the confirmed preview (ADR 3905), so no preview call writes, and before the submitted-review update, whose early returns must not leave it behind.
   if (stalePending) await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: stalePending.id }, gh);
-  const findingSurfaceFields = findingSurface
+  // ADR 2149: the hand-back names every earlier item the round did not confirm as addressed, so the operator sees it in the submit question.
+  const openEarlierItems = (preloadedFindingsLedger?.priorItems ?? []).filter((item) => item.status !== "addressed");
+  const findingSurfaceFields = {
+    ...(isReviewGate && openEarlierItems.length > 0 ? { openEarlierItems } : {}),
+    ...(findingSurface
     ? {
         round: findingSurface.round,
         inlineComments: mergeSameDefectFindings(findingSurface.locatable).length,
@@ -4423,7 +4437,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         folded: findingSurface.folded.length,
         suppressed: findingSurface.suppressedCount,
       }
-    : {};
+    : {}),
+  };
   if (ownSubmitted) {
       const reviewBaseResult = {
         ok: true,

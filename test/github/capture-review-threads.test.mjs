@@ -18,6 +18,22 @@ test("capture-review-threads GraphQL query avoids unsupported Bot fields", () =>
   assert.equal(REVIEW_THREADS_QUERY.includes("isBot"), false);
 });
 
+test("capture-review-threads marks a thread viewerOpened only when the root comment is the viewer's own", async () => {
+  const node = (id, viewerDidAuthor, rootAuthor) => ({
+    id, isResolved: false,
+    comments: { nodes: [{ id: `${id}-c`, body: "note", viewerDidAuthor, authorAssociation: "MEMBER", author: { login: rootAuthor, __typename: "User" } }] },
+  });
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-capture-viewer-opened-"));
+  try {
+    const input = path.join(tempDir, "in.json");
+    await (await import("node:fs/promises")).writeFile(input, JSON.stringify({ threads: [node("T-own", true, "me"), node("T-other", false, "someone")] }), "utf8");
+    const output = JSON.parse((await runNode(["--input", input])).stdout);
+    assert.deepEqual(output.threads.map((t) => [t.id, t.viewerOpened]), [["T-other", false], ["T-own", true]]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("capture-review-threads emits deterministic JSON for --input", async () => {
   const result = await runNode(["--input", fixturePath]);
 
@@ -151,6 +167,7 @@ test("capture-review-threads exposes numeric comment database ids in normalized 
         id: "THREAD_123",
         isResolved: false,
         reviewId: null,
+        viewerOpened: false,
         isActionable: true,
         untrusted: false,
         untrustedAuthors: [],

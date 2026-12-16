@@ -31,7 +31,7 @@ import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "
 import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
 import { GATE_NAMES, normalizeGate, normalizeVerdict } from "./_gate-names.mjs";
-import { fingerprintFinding } from "./_gate-finding-surface.mjs";
+import { fingerprintFinding, normalizePriorItems } from "./_gate-finding-surface.mjs";
 import { MAX_GATE_COMMENT_TEXT_LENGTH } from "./_gate-finding-text.mjs";
 import { resolveRoundCause } from "./_round-cause.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -855,7 +855,7 @@ function dispatchUnitsFromFanout(fanout, config) {
 export async function writeGateFindingsLog(options, { repoRoot = process.cwd() } = {}) {
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
-  let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems } = await resolveFindings(options);
+  let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, priorItems: rawPriorItems, followUpFromHead } = await resolveFindings(options);
   // Default the ledger tmp root to the MAIN worktree: a coordinator
   // runs the gate inside an ephemeral linked worktree, but the orchestrator's
   // merge reads this ledger from the main checkout. Anchoring at the primary
@@ -907,7 +907,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
         throw parseError(`--provenance differs from the fan-in ledger's provenance (${faninLedgerPath}); omit --provenance, the ledger supplies it`);
       }
     }
-    ({ overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems } = faninLedger);
+    ({ overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, priorItems: rawPriorItems, followUpFromHead } = faninLedger);
   } else if (executionMode === "fanout_fanin" && hasEmitPlan) {
     throw parseError(`Cannot write a fanout_fanin findings log: emit plan ${emitPlanPath} exists but the keyed fan-in ledger ${faninLedgerPath} does not. Run consolidate-fanin with --emit-plan and --ledger-out first.`);
   }
@@ -1320,6 +1320,12 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   // labels this round's reviewers verified. upsert-checkpoint-verdict ticks them.
   if (verifiedItems !== undefined && verifiedItems.length > 0) {
     log.verifiedItems = verifiedItems;
+  }
+  // The earlier items of a `review` round and their status (tolerant: no priorItems content refuses a write).
+  const priorItems = normalizePriorItems(rawPriorItems);
+  if (options.gate === "review" && priorItems.length > 0) {
+    log.priorItems = priorItems;
+    if (typeof followUpFromHead === "string" && /^[0-9a-f]{7,64}$/i.test(followUpFromHead.trim())) log.followUpFromHead = followUpFromHead.trim().toLowerCase();
   }
   // The judge's scope-drift verdict on the PR as a whole (GATE-EXEC-JUDGE-PHASE); optional
   // and additive.

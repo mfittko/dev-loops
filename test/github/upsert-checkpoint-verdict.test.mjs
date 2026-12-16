@@ -14916,3 +14916,71 @@ for (const [submit, withOpener] of [["pending", false], ["comment", false], ["ap
     }, { prefix: "dev-loops-upsert-unrecognized-pending-" });
   });
 }
+
+// ADR 2149: a follow-up ledger lists every earlier item with its status and names the head it follows.
+const FOLLOW_UP_FROM = "b".repeat(40);
+const FOLLOW_UP_PRIOR_ITEMS = [
+  { id: "PRRT_one", status: "addressed", summary: "Guard the empty input.", evidence: "src/db.mjs now checks it" },
+  { id: "finding:0123456789abcdef", status: "not_addressed", summary: "Close the cursor on error." },
+  { id: "PRRT_three", status: "not_checked", summary: "Rename the helper." },
+];
+const followUpLedger = (tempDir) => writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", priorItems: FOLLOW_UP_PRIOR_ITEMS, followUpFromHead: FOLLOW_UP_FROM });
+const followUpArgs = (ledgerPath, extra) => ({
+  repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, nextAction: "none — informational review, no re-gate required",
+  findingsLedger: ledgerPath, executionMode: "fanout_fanin", ...extra,
+});
+
+test("ADR 2149: a review post for a bot author lists every earlier item with its status and names the followed head", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await followUpLedger(tempDir);
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":961,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-961"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.ok(body.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
+    assert.match(body, /- `addressed` Guard the empty input\./);
+    assert.match(body, /- `not_addressed` Close the cursor on error\./);
+    assert.match(body, /- `not_checked` Rename the helper\./);
+    assert.deepEqual(result.openEarlierItems.map((item) => item.status), ["not_addressed", "not_checked"]);
+  }, { prefix: "dev-loops-upsert-earlier-items-bot-" });
+});
+
+test("ADR 2149: a pending review for a human author holds the earlier items only in the collapsed block", async () => {
+  await withTempDir(async (tempDir) => {
+    await writeFile(path.join(tempDir, ".devloops"), HUMAN_RENDER_CONFIG, "utf8");
+    const ledgerPath = await followUpLedger(tempDir);
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null, author: HUMAN_AUTHOR }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":962,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-962"}\n' },
+    ]);
+    await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "pending" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.ok(body.includes(HUMAN_BLOCK_OPEN));
+    assert.doesNotMatch(humanVisiblePart(body), /Earlier items|not_addressed/);
+    const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
+    assert.ok(block.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
+    assert.match(block, /`not_addressed` Close the cursor on error\./);
+  }, { prefix: "dev-loops-upsert-earlier-items-human-" });
+});
+
+test("ADR 2149: approve previews and creates from a follow-up ledger while an item is not_addressed", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await followUpLedger(tempDir);
+    const args = followUpArgs(ledgerPath, { submit: "approve", interactiveConfirm: true });
+    const runtime = (runChild) => ({ env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const preview = makeGhMock(reviewGateFindingSurfaceEntries({ files: null }));
+    const previewed = await upsertCheckpointVerdict(args, runtime(preview.runChild));
+    assert.equal(previewed.action, "preview");
+    assert.match(previewed.previewBody, /`not_addressed` Close the cursor on error\./);
+    const confirm = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":963,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-963"}\n' },
+    ]);
+    const created = await upsertCheckpointVerdict({ ...args, confirmedPreview: previewed.previewSha256 }, runtime(confirm.runChild));
+    assert.equal(created.action, "created");
+    assert.equal(created.openEarlierItems.length, 2);
+    assert.equal(JSON.parse(confirm.calls.find((c) => c.args.includes("POST")).stdinText).event, "APPROVE");
+  }, { prefix: "dev-loops-upsert-earlier-items-approve-" });
+});

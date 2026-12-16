@@ -4547,3 +4547,35 @@ test("3297: a --ledger-out act to reject tampering keeps the judge's act, and th
     await rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+// ADR 2149: the review ledger lists the carried angles with the followed head, and one priorItems entry per earlier item.
+test("writeGateFindingsLog records a review follow-up's carried angles, priorItems and followed head, and reads them back", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-follow-up-"));
+  const from = "b".repeat(40);
+  const run = (gate, wrapper) => writeGateFindingsLog({
+    repo: "a/b", pr: 1, gate, headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: JSON.stringify(wrapper), tmpRoot: dir,
+    executionMode: "inline_single_agent", inlineReason: "test",
+  });
+  const wrapper = {
+    overallVerdict: "clean", findings: [],
+    provenance: { distinctReviewers: 1, perAngle: [{ angle: "docs", reviewer: "review-d" }, { angle: "coverage", reviewer: "review-d", carriedFromHead: from, carriedVerdict: "clean" }, { angle: "scope", reviewer: "review-d", carriedFromHead: from, carriedVerdict: "clean" }] },
+    priorItems: [{ id: "T1", status: "not_addressed", evidence: "open", summary: "Close the cursor" }, { id: "T2", status: "bogus" }, { evidence: "no id" }, "junk"],
+    followUpFromHead: from,
+  };
+  try {
+    const result = await run("review", wrapper);
+    const log = JSON.parse(await readFile(result.path, "utf8"));
+    assert.deepEqual(log.provenance.perAngle.filter((entry) => entry.carriedFromHead).map((entry) => [entry.angle, entry.carriedFromHead]), [["coverage", from], ["scope", from]]);
+    assert.deepEqual(log.priorItems, [{ id: "T1", status: "not_addressed", evidence: "open", summary: "Close the cursor" }, { id: "T2", status: "not_checked" }]);
+    assert.equal(log.followUpFromHead, from);
+    const ledger = await readGateFindingsLedger(result.path);
+    assert.deepEqual(ledger.priorItems, log.priorItems);
+    assert.equal(ledger.followUpFromHead, from);
+    // Other gates and a round without items record neither.
+    const { provenance: _omitted, ...withoutProvenance } = wrapper;
+    const draft = JSON.parse(await readFile((await run("draft_gate", withoutProvenance)).path, "utf8"));
+    assert.equal("priorItems" in draft, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -1055,6 +1055,46 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   );
 }
 
+/**
+ * The earlier items of a `review` round (ADR 2149) and the status each got. The context's `known-findings` read is the copy that wins: it lists the items.
+ * Only a `pr-comments` artifact stamped for this head answers, in `priorItems: [{ id, status, evidence }]`. An item without a valid answer is `not_checked`;
+ * an answer for an unknown id is ignored. Nothing here refuses a round.
+ * @returns {Promise<{ priorItems: object[], followUpFromHead?: string }>}
+ */
+async function resolvePriorItems(rawArtifacts, options, emitPlan) {
+  const none = { priorItems: [] };
+  const repo = emitPlan?.repo ?? options.repo;
+  const pr = emitPlan?.pr ?? options.pr;
+  if (options.gate !== "review" || options.headSha === undefined || repo === undefined || pr === undefined) return none;
+  let items;
+  let followUpFromHead;
+  try {
+    const context = await readGateContext({ repo, pr, gate: "review", headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
+    const read = context?.requiredReads?.find((r) => r?.kind === "known-findings");
+    if (!read) return none;
+    items = JSON.parse(await readFile(path.resolve(options.repoRoot ?? process.cwd(), read.path), "utf8"));
+    followUpFromHead = context.scope?.followUpRound?.fromHead;
+  } catch { return none; }
+  if (!Array.isArray(items)) return none;
+  const answers = new Map();
+  for (const artifact of rawArtifacts) {
+    if (normalizeHeadShaValue(artifact.headSha) !== options.headSha || baseAngleName(artifact.angle.trim()) !== "pr-comments" || !Array.isArray(artifact.priorItems)) continue;
+    for (const answer of artifact.priorItems) {
+      if (typeof answer?.id === "string" && ["addressed", "not_addressed"].includes(answer.status) && !answers.has(answer.id.trim())) answers.set(answer.id.trim(), answer);
+    }
+  }
+  const priorItems = items.filter((item) => typeof item?.threadId === "string").map((item) => {
+    const answer = answers.get(item.threadId);
+    return {
+      id: item.threadId,
+      status: answer?.status ?? "not_checked",
+      ...(typeof answer?.evidence === "string" && answer.evidence.trim() ? { evidence: answer.evidence.trim() } : {}),
+      ...(typeof item.summary === "string" && item.summary ? { summary: item.summary } : {}),
+    };
+  });
+  return { priorItems, ...(typeof followUpFromHead === "string" ? { followUpFromHead } : {}) };
+}
+
 export async function consolidateGateFanin(options) {
   // Re-normalize/validate headSha here, not only in the CLI parser: a direct
   // programmatic caller bypasses parseConsolidateFaninCliArgs, and an
@@ -1450,7 +1490,8 @@ export async function consolidateGateFanin(options) {
       const trimmedAngle = angle.trim();
       const key = baseAngleName(trimmedAngle).toLowerCase();
       const surface = angleReviewSurface(key, { alwaysRerun: mandatoryAngles });
-      if (surface.kind !== "kinds") {
+      // The review follow-up round (ADR 2149) carries by the dynamic selection, not by a declared surface: only an always-run angle refuses there.
+      if (surface.kind === "always" || (surface.kind !== "kinds" && options.gate !== "review")) {
         const why = surface.kind === "always"
           ? `it always re-runs (one of --gate ${options.gate}'s configured MANDATORY angles, or a hardcoded ALWAYS_INCLUDE evidence/security/description angle)`
           : "it has no declared review surface (an unmapped/unknown angle, fail-closed)";
@@ -1634,6 +1675,11 @@ export async function consolidateGateFanin(options) {
       .flatMap((a) => a.verifiedItems.map((item) => item.trim())))];
     const ledgerWrapper = { overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
     if (verifiedItems.length > 0) ledgerWrapper.verifiedItems = verifiedItems;
+    const earlier = await resolvePriorItems(rawArtifacts, options, emitPlan);
+    if (earlier.priorItems.length > 0) {
+      ledgerWrapper.priorItems = earlier.priorItems;
+      if (earlier.followUpFromHead) ledgerWrapper.followUpFromHead = earlier.followUpFromHead;
+    }
     if (emitPlan !== undefined) ledgerWrapper.provenance = deriveFaninProvenance(rawArtifacts, emitPlan, options.headSha, options.carryForwardPlan);
     const ledgerRecord = stampOptionalSpecAuthority(ledgerWrapper, specAuthorityIdentity);
     const ledgerText = `${JSON.stringify(ledgerRecord, null, 2)}\n`;
