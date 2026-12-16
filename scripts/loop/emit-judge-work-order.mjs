@@ -22,7 +22,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter
 import { WorkOrderRefusal, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildLogPath } from "../github/_gate-artifact-paths.mjs";
-import { PR_BODY_ABSENT_SENTINEL, isInRoundRewrite, listPriorActItems, renderPrBodyRead } from "../github/write-gate-context.mjs";
+import { PR_BODY_ABSENT_SENTINEL, isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs, renderPrBodyRead } from "../github/write-gate-context.mjs";
 import { viewPr } from "../github/view-pr.mjs";
 import { viewIssue } from "../github/view-issue.mjs";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
@@ -49,7 +49,8 @@ prior-round judge verdicts. It writes the immutable work order under
 On a well-formed empty ledger with no pinned Copilot body it writes nothing and prints { ok, judgeSkipped, scopeDrift, nextStep } (GATE-EXEC-JUDGE-PHASE, ADR 0302).
 The work order's two verdict outputRefs sit under that directory's <roundId>/ segment.
 --harness overrides the harness resolved from the environment (CLAUDECODE, CODEX_THREAD_ID, else pi); claude or pi omits the Codex-only setup paragraph from the work order, codex keeps it. A coordinator that dispatches a judge to a harness other than its own must pass --harness.
-A --prior-verdict named judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.
+Without --prior-verdict the producer derives the prior verdicts: for each closed prior-round ledger of this gate (a head other than --head-sha, oldest first) whose roundIdentity.judgeExecution is set, it pins that execution's judge-verdict.json from the first listed checkout that holds it. A first round pins none. An unreadable prior ledger refuses and names it; a verdict no listed checkout holds refuses with prior_verdict_unresolvable and a recovery that names --prior-verdict. Any --prior-verdict replaces the derivation.
+A pinned judge-verdict.json also pins the spec-authority-verdict.json beside it when that file exists.
 --tmp-root must be a listed checkout's tmp directory (the default is <checkout root>/tmp).
 Dispatch the judge with the compact dispatchPrompt only; each run supersedes the
 previous emission for this PR and gate at any head. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [...] } whose round
@@ -93,7 +94,34 @@ const liveIssueComments = async ({ repo, issue }) => (await viewIssue({ repo, is
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const judgeDir = ({ repo, pr, gate, headSha, tmpRoot }) => buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-judge" });
 
-class Refusal extends Error {}
+class Refusal extends Error {
+  constructor(message, refusal, recovery) {
+    super(message);
+    if (refusal) this.refusal = refusal;
+    if (recovery) this.recovery = recovery;
+  }
+}
+
+/**
+ * The judge verdicts of the closed prior rounds, oldest first: for each clean or findings_present ledger of this gate at another head
+ * (retained rounds included, as `gate prior-heads` reads them), the `judge-verdict.json` that its stamped `judgeExecution` names, found in
+ * the first listed checkout that holds it. A ledger with no stamped execution (unjudged or judgeSkipped) pins nothing; the first round has no ledger.
+ */
+async function derivePriorVerdictPaths({ repo, pr, gate, headSha, checkoutRoot, cwd }) {
+  const unreadable = [];
+  const rounds = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: resolveGateArtifactTmpRoot(checkoutRoot) }, { repoRoot: checkoutRoot, withPaths: true, onUnreadable: (name) => unreadable.push(name) });
+  if (unreadable.length > 0) throw new Refusal(`prior-round ledger(s) ${unreadable.join(", ")} are unreadable, so the prior judge verdicts cannot be derived; repair or remove them, or pass --prior-verdict <path> for each prior head`);
+  const checkoutTmps = resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"));
+  const found = [];
+  for (const { log, ledgerPath } of rounds) {
+    const execution = log.roundIdentity?.judgeExecution;
+    if (typeof execution !== "string" || !/^j\d+-[0-9a-f]+$/.test(execution)) continue;
+    const verdict = checkoutTmps.map((tmp) => path.resolve(judgeDir({ repo, pr, gate, headSha: log.headSha.trim().toLowerCase(), tmpRoot: tmp }), execution, "judge-verdict.json")).find((candidate) => existsSync(candidate));
+    if (!verdict) throw new Refusal(`the ledger ${ledgerPath} names judge execution ${execution}, but no listed checkout holds its judge-verdict.json`, "prior_verdict_unresolvable", `pass --prior-verdict <path> for the head ${log.headSha}, read from outputRefs[0] of its judge-emit-plan.json`);
+    found.push(verdict);
+  }
+  return found;
+}
 
 async function readSource(kind, filePath) {
   // The findings ledger is a sealed artifact: verify its bytes before pinning them.
@@ -193,10 +221,12 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
   }
   const priors = [];
   const priorSpecVerdicts = [];
-  for (const prior of priorVerdicts) {
-    priors.push(await readSource("prior-judge-verdict", abs(prior)));
+  // Any --prior-verdict replaces the derivation from the closed prior-round ledgers.
+  const priorPaths = priorVerdicts.length > 0 ? priorVerdicts.map(abs) : await derivePriorVerdictPaths({ repo, pr, gate, headSha, checkoutRoot, cwd });
+  for (const prior of priorPaths) {
+    priors.push(await readSource("prior-judge-verdict", prior));
     // The prior round's spec-authority verdict sits beside its judge verdict; it shows the verdict shape and the prior outcomes.
-    const sibling = path.join(path.dirname(abs(prior)), "spec-authority-verdict.json");
+    const sibling = path.join(path.dirname(prior), "spec-authority-verdict.json");
     if (path.basename(prior) === "judge-verdict.json" && existsSync(sibling)) priorSpecVerdicts.push(await readSource("prior-spec-authority-verdict", sibling));
   }
   // The detector's derived file is pinned when it exists.
@@ -448,7 +478,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath });
   } catch (err) {
     if (!(err instanceof Refusal || err instanceof WorkOrderRefusal || err instanceof OperatorFocusRefusal)) throw err;
-    return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message });
+    return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message, ...(err.recovery ? { recovery: err.recovery } : {}) });
   }
 }
 

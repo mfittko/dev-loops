@@ -1,0 +1,32 @@
+# 4138. The judge emitter derives the prior verdicts from the closed prior-round ledgers
+
+## Status
+
+Accepted, 2026-12-16 ([issue 3906](https://github.com/mfittko/dev-loops/issues/3906), slice r34).
+
+No earlier record owns `--prior-verdict`. `GATE-EXEC-JUDGE-NOT-FRESH` keeps its meaning: the judge sees the round history through hash-bound prior verdicts.
+
+The record is numbered by its PR, because issue 3906 already owns a record.
+
+## Context
+
+`emit-judge-work-order.mjs` pinned a prior verdict only when the caller passed `--prior-verdict <path>`. A prior head's path carries the random `<roundId>` of an emission, so the gate coordinator read each path from the head's `judge-emit-plan.json`. Observed in the retro records: judge runs without prior-round context and failed lookups on a wrong path (L95, L173, L309, L317). Estimated cost: one lookup per prior head per round and a failed call per wrong path.
+
+## Decision
+
+1. Without `--prior-verdict`, the emitter reads the closed prior-round ledgers with `readClosedPriorRoundLogs` under the options of `gate prior-heads`: every `clean` or `findings_present` ledger of the gate at a head other than `--head-sha`, retained rounds included, oldest first.
+2. For each ledger whose `roundIdentity.judgeExecution` is a `j<ms>-<hex>` id, the emitter pins `gate-judge/<repo-slug>/pr-<N>/<gate>-<ledger head>/<judgeExecution>/judge-verdict.json` from the first checkout in `resolveLedgerCheckouts` order whose `tmp` holds it, plus the sibling `spec-authority-verdict.json` as before. A ledger with a `null` `judgeExecution` pins nothing. The first round pins no prior read and does not refuse.
+3. An unreadable prior ledger refuses with the emitter `Refusal` that names each unreadable file and writes no plan. A stamped execution whose verdict no listed checkout holds refuses with `prior_verdict_unresolvable`, writes no plan, names the ledger and carries a `recovery` that names `--prior-verdict`. A seal failure keeps its throw.
+4. Any `--prior-verdict` replaces the derivation completely.
+
+## Rejected alternatives
+
+- A verdict index file. It adds persisted state.
+- Reading each prior head's `judge-emit-plan.json`. The plan names the latest emission at that head, which can be a superseded or unjudged execution, while the ledger names the verdict the round consumed.
+- Pinning only the latest prior round. `GATE-EXEC-JUDGE-NOT-FRESH` gives the judge the round history.
+
+## Consequences
+
+The coordinator passes no `--prior-verdict`. A verdict that lives outside the listed checkouts refuses and needs the explicit flag once.
+
+Revert: `git revert` of the slice PR. The trigger is a `prior_verdict_unresolvable` refusal in a retro record for a verdict that a listed checkout held.

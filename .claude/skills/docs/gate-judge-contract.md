@@ -53,11 +53,7 @@ A slice PR's reopen line lives in the PR body Non-goals when the spec comes from
 When the gate context's `scope.acceptanceCriteria` is exactly `#<n>`, the producer reads the comments of that same-repository issue after the zero-finding skip check and pins the latest `🔬 Grill / refinement results` comment from an OWNER, MEMBER, COLLABORATOR or the viewer as a `grill-results` read, written to `<roundId>/grill-results.md`. A `trust.reviewers` login never sources it (ADR 0290). The read is absent for any other scope value and for an issue with no such comment. Unreadable comments refuse as `grill_results_unreadable`: rerun the producer at the same head once GitHub is reachable, or rebuild the round context with `write-gate-context.mjs` for a deleted, transferred or inaccessible issue, and drop or correct `--acceptance-criteria` when the caller supplied it. A comment posted after the emission changes nothing until the next emission.
 Write the `--operator-focus-file` JSON only when the operator supplied round context for the judge (`GATE-EXEC-OPERATOR-FOCUS`).
 
-A prior head's verdict path is not derivable from the head alone, because each emission's
-`<roundId>` is random. The conductor reads it from the `workOrder.outputRefs` of
-`<tmp>/gate-judge/<repo-slug>/pr-<N>/<gate>-<priorHead>/judge-emit-plan.json`, searched across
-every listed checkout's `tmp` directory. It passes the relevance verdict (`outputRefs[0]`) as
-`--prior-verdict`. A `--prior-verdict` named `judge-verdict.json` also pins the `spec-authority-verdict.json` beside it, as a `prior-spec-authority-verdict` required read, when that file exists.
+Without `--prior-verdict`, the producer derives the prior verdicts from the closed prior-round ledgers (ADR 4138). It reads every `clean` or `findings_present` ledger of this gate at a head other than `--head-sha`, retained rounds included, oldest first, as `gate prior-heads` does. For each ledger whose `roundIdentity.judgeExecution` is a `j<ms>-<hex>` id, it pins `<tmp>/gate-judge/<repo-slug>/pr-<N>/<gate>-<ledgerHead>/<judgeExecution>/judge-verdict.json` from the first listed checkout whose `tmp` holds it. A ledger with a `null` `judgeExecution` (an unjudged or `judgeSkipped` round) pins nothing, and the gate's first round pins no prior read and does not refuse. An unreadable prior ledger refuses and names its file. A named verdict that no listed checkout holds refuses with `prior_verdict_unresolvable`, writes no plan, names the ledger and carries a `recovery`: pass `--prior-verdict <path>` for that head, read from `outputRefs[0]` of its `judge-emit-plan.json`. Any `--prior-verdict` replaces the derivation completely. A pinned `judge-verdict.json` also pins the `spec-authority-verdict.json` beside it, as a `prior-spec-authority-verdict` required read, when that file exists.
 
 The work order derives the gate round itself, from this gate's local findings-log ledgers plus the current head (the `resolveGateRound` computation that `close-gate-findings.mjs` uses, without the PR verdict surfaces), because the round must exist before the judge runs. Pass `--round <n>` only to override that derived value. The work order carries it as the judge input for the medium fix window. A value that is not a positive integer without a sign or prefix refuses as `invalid_round`.
 
@@ -247,8 +243,7 @@ wired the judge phase), the findings stay `unjudged`, and the fixer never derive
 round. Reviewer fresh-context isolation (`GATE-EXEC-BUILD-ONCE-SEED`) is unchanged — the
 judge is a separate agent dispatched after fan-in, not a reviewer. The judge is the
 designated memory: it sees the round history so it can notice accretion, self-renewing churn, or findings-about-a-fix. Its memory is durable and auditable rather
-than implicit: the conductor passes the prior-round judge verdict artifacts to
-`emit-judge-work-order.mjs` as `--prior-verdict`, which pins them as hash-bound required
+than implicit: `emit-judge-work-order.mjs` derives the prior-round judge verdict artifacts from the closed prior-round ledgers (or takes them as `--prior-verdict`) and pins them as hash-bound required
 reads of the work order. A prior `judge-verdict.json` also pins the `spec-authority-verdict.json` beside it when that file exists. Prior-round ledgers are reachable only through the work order's
 widening rule.
 

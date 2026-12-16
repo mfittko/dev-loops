@@ -1148,3 +1148,101 @@ test("grill-results: a same-head rebuild pins a new file, leaves the first intac
     assert.match(JSON.parse(result.stdout).error, /grill-results/);
   });
 });
+
+// r34: without --prior-verdict the emitter derives the prior verdicts from the closed prior-round ledgers.
+const PRIOR_A = "a".repeat(40);
+const PRIOR_B = "b".repeat(40);
+const priorLedger = async (root, { headSha, judgeExecution = null, loggedAt, verdict = "findings_present", seal = false }) => {
+  const file = path.join(root, buildLogPath({ repo: "o/r", pr: 7, gate: "pre_approval_gate", headSha, tmpRoot: "tmp" }));
+  await mkdir(path.dirname(file), { recursive: true });
+  const text = JSON.stringify({ repo: "o/r", pr: 7, gate: "pre_approval_gate", headSha, verdict, loggedAt, roundIdentity: { roundId: "r", judgeExecution, completed: true }, findings: [] });
+  if (seal) await writeSealed(file, text); else await writeFile(file, text);
+  return file;
+};
+const priorVerdict = async (checkout, headSha, judgeExecution, { spec = false } = {}) => {
+  const dir = path.join(checkout, "tmp", "gate-judge", "o-r", "pr-7", `pre_approval_gate-${headSha}`, judgeExecution);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, "judge-verdict.json"), JSON.stringify({ dispositions: [], for: headSha }));
+  if (spec) await writeFile(path.join(dir, "spec-authority-verdict.json"), JSON.stringify({ decisions: [] }));
+  return path.join(dir, "judge-verdict.json");
+};
+const priorReads = (plan, kind = "prior-judge-verdict") => plan.workOrder.requiredReads.filter((read) => read.kind === kind).map((read) => read.path);
+
+test("r34: two closed prior heads pin both verdicts in ledger order and their sibling spec-authority verdicts", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    // The ledger order (loggedAt) is the opposite of the head sort order.
+    await priorLedger(root, { headSha: PRIOR_B, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j2000-bb", loggedAt: "2026-10-02T00:00:00.000Z" });
+    const first = await priorVerdict(root, PRIOR_B, "j1000-aa", { spec: true });
+    const second = await priorVerdict(root, PRIOR_A, "j2000-bb");
+    const plan = await emitJudgeWorkOrder(sources);
+    assert.deepEqual(priorReads(plan), [first, second]);
+    assert.deepEqual(priorReads(plan, "prior-spec-authority-verdict"), [path.join(path.dirname(first), "spec-authority-verdict.json")]);
+    assert.equal(plan.workOrder.authority.priorVerdictDigests.length, 2);
+  });
+});
+
+test("r34: a verdict held only by the second listed checkout is pinned from that checkout", async () => {
+  await withDir(async (root) => withDir(async (linked) => {
+    initGitFixture(root);
+    const worktree = path.join(linked, "wt");
+    spawnSync("git", ["worktree", "add", "-q", "-b", "r34-second", worktree], { cwd: root });
+    const sources = await seed(root);
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    const verdict = await priorVerdict(await realpath(worktree), PRIOR_A, "j1000-aa");
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder(sources)), [verdict]);
+  }));
+});
+
+test("r34: the first round and an unjudged prior ledger pin no prior read and do not refuse", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder(sources)), []);
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: null, loggedAt: "2026-10-01T00:00:00.000Z" });
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder(sources)), []);
+  });
+});
+
+test("r34: a stamped judge execution with no verdict file in any checkout refuses with prior_verdict_unresolvable and names --prior-verdict", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const ledger = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    const err = await emitJudgeWorkOrder(sources).then(() => null, (e) => e);
+    assert.equal(err?.refusal, "prior_verdict_unresolvable");
+    assert.ok(err.message.includes(ledger), err.message);
+    assert.match(err.recovery, /--prior-verdict <path>/);
+    assert.match(err.recovery, /outputRefs\[0\]/);
+    assert.equal(existsSync(path.join(root, "tmp", "gate-judge", "o-r", "pr-7", `pre_approval_gate-${HEAD}`, "judge-emit-plan.json")), false);
+    // The CLI prints the recovery beside the refusal code.
+    const result = node("scripts/loop/emit-judge-work-order.mjs", ["--repo", "o/r", "--pr", "7", "--gate", "pre_approval_gate", "--head-sha", HEAD, "--findings-file", sources.findingsFile, "--spec-file", sources.specFile, "--identity-file", sources.identityFile], root, await ghEnv(root));
+    const body = JSON.parse(result.stdout || "{}");
+    assert.equal(body.refusal, "prior_verdict_unresolvable");
+    assert.match(body.recovery, /--prior-verdict/);
+  });
+});
+
+test("r34: an explicit --prior-verdict replaces the derivation completely", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    await priorLedger(root, { headSha: PRIOR_B, judgeExecution: "j2000-bb", loggedAt: "2026-10-02T00:00:00.000Z" });
+    const explicit = await priorVerdict(root, PRIOR_B, "j2000-bb");
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder({ ...sources, priorVerdicts: [explicit] })), [explicit]);
+  });
+});
+
+test("r34: an unreadable prior ledger refuses naming the file and writes no plan, and a seal failure still throws", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const bad = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z", verdict: "truncated" });
+    const err = await emitJudgeWorkOrder(sources).then(() => null, (e) => e);
+    assert.ok(err?.message.includes(path.basename(bad)), err?.message);
+    assert.equal(err.refusal, undefined);
+    assert.equal(existsSync(path.join(root, "tmp", "gate-judge")), false);
+    await rm(bad);
+    const sealed = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z", seal: true });
+    await writeFile(sealed, "{edited");
+    await assert.rejects(emitJudgeWorkOrder(sources), /gate_artifact_out_of_band_write/);
+  });
+});
