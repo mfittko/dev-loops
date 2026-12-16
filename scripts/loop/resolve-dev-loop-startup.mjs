@@ -1126,8 +1126,9 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
   if (!review && !uiReview && !prRead) {
     throw new Error(`PR #${pr} could not be read; fail closed — do not guess routing ownership.${claim ? " --claim was not applied." : ""}`);
   }
-  if (!review && !uiReview && artifactState !== "open") {
-    throw startupRefusal("pr_not_open", `PR #${pr} is ${artifactState}; a coordinator starts only on an open PR. Reopen the PR or start a new target.${claim ? " --claim was not applied." : ""}`,
+  if (artifactState !== "open") {
+    const what = review || uiReview ? "there is nothing to review" : "a coordinator starts only on an open PR";
+    throw startupRefusal("pr_not_open", `PR #${pr} is ${artifactState}; ${what}. Reopen the PR or start a new target.${claim ? " --claim was not applied." : ""}`,
       { state: artifactState }, "operator");
   }
   if (!review && !uiReview && !prJson?.author?.login) {
