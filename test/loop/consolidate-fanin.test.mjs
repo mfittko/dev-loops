@@ -563,9 +563,26 @@ test("consolidateGateFanin bounds a priorItems evidence text to the finding text
   await withEarlierItems({ priorItems: [{ id: "T1", status: "not_addressed", evidence: "e".repeat(5000) }] }, async ({ options, ledgerOut }) => {
     await consolidateGateFanin(options);
     const [first] = JSON.parse(await readFile(ledgerOut, "utf8")).priorItems;
-    assert.equal(first.evidence.length, 2000);
+    assert.equal(first.evidence.length, 300);
     assert.ok(first.evidence.endsWith(" …"));
   });
+});
+
+test("consolidateGateFanin keeps followUpFromHead and reports an unreadable or non-array known-findings file as one not_checked entry", async () => {
+  const unreadable = { requiredReads: [{ kind: "known-findings", path: "/nonexistent/known-findings.json" }] };
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.equal(ledger.followUpFromHead, "c".repeat(40));
+    assert.deepEqual(ledger.priorItems.map((item) => [item.id, item.status]), [["known-findings", "not_checked"]]);
+    assert.match(ledger.priorItems[0].summary, /could not be read/);
+  }, { context: unreadable });
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.equal(ledger.followUpFromHead, "c".repeat(40));
+    assert.deepEqual(ledger.priorItems.map((item) => item.status), ["not_checked"]);
+  }, { items: { not: "an array" } });
 });
 
 test("consolidateGateFanin records followUpFromHead of a follow-up round that holds no earlier item", async () => {

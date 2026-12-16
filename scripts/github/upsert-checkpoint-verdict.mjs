@@ -2017,12 +2017,15 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     `**Findings summary:** ${angles ? buildStructuredFindingsDigest(angles, findingsSeverityCounts) : findingsSummary}`,
   );
   // ADR 2149: every earlier item of a `review` round with its status; a follow-up round names the head it follows.
-  const earlierItems = gate === "review" && Array.isArray(priorItems) ? priorItems : [];
+  // Items that are not addressed come first, so only addressed items fold into the "more" line.
+  const earlierItems = gate === "review" && Array.isArray(priorItems)
+    ? [...priorItems].sort((a, b) => Number(a.status === "addressed") - Number(b.status === "addressed"))
+    : [];
   if (earlierItems.length > 0 || (gate === "review" && followUpFromHead)) {
     lines.push("", `**Earlier items${followUpFromHead ? ` (follow-up of \`${sanitizeCodeSpan(followUpFromHead)}\`)` : ""}:**`);
     for (const item of earlierItems.slice(0, MAX_RENDERED_EARLIER_ITEMS)) {
       const text = neutralizeBareIssuePrIds(sanitizeInline(item.summary ?? item.id));
-      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${item.evidence ? ` (${neutralizeBareIssuePrIds(sanitizeInline(item.evidence))})` : ""}`);
+      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${item.evidence ? ` (${neutralizeBareIssuePrIds(sanitizeInline(String(item.evidence).slice(0, 300)))})` : ""}`);
     }
     if (earlierItems.length > MAX_RENDERED_EARLIER_ITEMS) lines.push(`- ${earlierItems.length - MAX_RENDERED_EARLIER_ITEMS} more earlier item(s) in the ledger`);
     if (earlierItems.length === 0) lines.push("- none");

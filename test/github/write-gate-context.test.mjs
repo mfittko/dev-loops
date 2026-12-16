@@ -11546,6 +11546,48 @@ test("review follow-up at head C: the previous round is B, its carried angles co
   }
 });
 
+test("review follow-up: a security-seam delta dispatches threat-model", async () => {
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(93, (root) => commitFiles(root, { "src/changed.mjs": 'import { helper } from "./dep.mjs";\nexport function changed() { spawn(cmd); return helper() + 1; }\n' }));
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 93, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 93, newHead);
+    assert.ok(artifact.scope.followUpRound);
+    assert.ok(dispatchedOf(artifact).includes("threat-model"), "the seam delta dispatches threat-model");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: --verify-pre-approval without --angles takes a full round and refuses with the plan recovery, never a TypeError", async () => {
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(94, (root) => commitFiles(root, { "README.md": "docs\n" }));
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 94, newHead, baseSha, ["--verify-pre-approval"]);
+    assert.equal(exitCode, 1);
+    assert.doesNotMatch(out, /TypeError|Cannot read properties/);
+    assert.match(out, /verify-pre-approval|full PR diff/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a renamed file with a non-ASCII path still pairs its source in the pathspec", async () => {
+  const { repoRoot, baseSha, newHead: headB, reviewAngles } = await reviewFollowUpFixture(95, (root) => commitFiles(root, { "src/käse.mjs": "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n" }));
+  try {
+    await seedReviewLedger(repoRoot, 95, headB, reviewAngles, { loggedAt: "2026-12-02T00:00:00.000Z" });
+    git(repoRoot, ["mv", "src/käse.mjs", "src/brötchen.mjs"]);
+    git(repoRoot, ["commit", "-q", "-m", "rename"]);
+    const headC = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    const { out, exitCode } = await runReviewContext(repoRoot, 95, headC, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 95, headC);
+    assert.equal(artifact.scope.followUpRound.fromHead, headB);
+    assert.match(await readFile(path.resolve(repoRoot, artifact.scope.diffPath), "utf8"), /similarity index 100%\nrename from "?src\/k[^\n]*se\.mjs"?\nrename to "?src\/br[^\n]*tchen\.mjs"?/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("review earlier items: only threads the authenticated user opened count, with ledger findings no thread covers", () => {
   const thread = (id, viewerOpened, resolved = false) => ({ id, isResolved: resolved, untrusted: false, viewerOpened });
   const comment = (threadId, body) => ({ threadId, trusted: true, author: { login: "me" }, body });

@@ -1055,6 +1055,9 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   );
 }
 
+// Keeps the posted review of a round with many earlier items under GitHub's body limit.
+const MAX_PRIOR_ITEM_EVIDENCE_LENGTH = 300;
+
 /**
  * The earlier items of a `review` round (ADR 2149) and the status each got. The context's `known-findings` read is the copy that wins: it lists the items.
  * Only a `pr-comments` artifact stamped for this head answers, in `priorItems: [{ id, status, evidence }]`. An item without a valid answer is `not_checked`;
@@ -1068,13 +1071,22 @@ async function resolvePriorItems(rawArtifacts, options, emitPlan) {
   if (options.gate !== "review" || options.headSha === undefined || repo === undefined || pr === undefined) return none;
   let items = [];
   let followUpFromHead;
+  let unreadable = false;
   try {
     const context = await readGateContext({ repo, pr, gate: "review", headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
     followUpFromHead = context?.scope?.followUpRound?.fromHead;
     const read = context?.requiredReads?.find((r) => r?.kind === "known-findings");
-    if (read) items = JSON.parse(await readFile(path.resolve(options.repoRoot ?? process.cwd(), read.path), "utf8"));
+    if (read) {
+      try {
+        items = JSON.parse(await readFile(path.resolve(options.repoRoot ?? process.cwd(), read.path), "utf8"));
+      } catch { unreadable = true; }
+    }
   } catch { return none; }
-  if (!Array.isArray(items)) items = [];
+  if (!Array.isArray(items) && !unreadable) unreadable = true;
+  // An unreadable list is shown as one `not_checked` entry, so the operator never reads it as "no earlier items".
+  if (unreadable) {
+    return { priorItems: [{ id: "known-findings", status: "not_checked", summary: "The earlier items could not be read from the known-findings file" }], ...(typeof followUpFromHead === "string" ? { followUpFromHead } : {}) };
+  }
   const answers = new Map();
   for (const artifact of rawArtifacts) {
     if (normalizeHeadShaValue(artifact.headSha) !== options.headSha || baseAngleName(artifact.angle.trim()) !== "pr-comments" || !Array.isArray(artifact.priorItems)) continue;
@@ -1087,7 +1099,7 @@ async function resolvePriorItems(rawArtifacts, options, emitPlan) {
     return {
       id: item.threadId,
       status: answer?.status ?? "not_checked",
-      ...(typeof answer?.evidence === "string" && answer.evidence.trim() ? { evidence: truncateFindingText(answer.evidence.trim()) } : {}),
+      ...(typeof answer?.evidence === "string" && answer.evidence.trim() ? { evidence: truncateFindingText(answer.evidence.trim(), MAX_PRIOR_ITEM_EVIDENCE_LENGTH) } : {}),
       ...(typeof item.summary === "string" && item.summary ? { summary: item.summary } : {}),
     };
   });

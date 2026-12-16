@@ -2338,7 +2338,7 @@ export async function resolveReviewFollowUp(options, { repoRoot, prBase, latest,
   if (own.changedFiles.length === 0) return { reason: "delta_empty" };
   // The kept entries hold rename destinations only; the source joins the pathspec so git still pairs the rename in the bundle diff.
   const kept = new Set(own.changedFiles);
-  const names = await runGitCommand(["diff", "--no-ext-diff", "--name-status", "-M", `${fromHead}..HEAD`], { repoRoot, timeout: 30_000 }).catch(() => ({ code: 1, stdout: "" }));
+  const names = await runGitCommand(["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--name-status", "-M", `${fromHead}..HEAD`], { repoRoot, timeout: 30_000 }).catch(() => ({ code: 1, stdout: "" }));
   const sources = new Set();
   if (names.code === 0) {
     for (const line of names.stdout.split("\n")) {
@@ -4356,8 +4356,8 @@ export async function main(
         hasFormalIssueSpec: options.hasFormalIssueSpec,
         hasFormalPrSpec: options.hasFormalPrSpec,
       }).recommendedAngles;
-      if (Array.isArray(options.angles) || !options.base) {
-        followUp = { reason: Array.isArray(options.angles) ? "explicit_angles" : "no_diff_source" };
+      if (Array.isArray(options.angles) || !options.base || options.verifyPreApproval) {
+        followUp = { reason: Array.isArray(options.angles) ? "explicit_angles" : options.verifyPreApproval ? "verify_pre_approval" : "no_diff_source" };
       } else {
         followUp = await resolveReviewFollowUp(options, { repoRoot, prBase, latest: reviewLatest, reviewAngles });
       }

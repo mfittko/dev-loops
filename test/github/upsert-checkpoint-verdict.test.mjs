@@ -14983,6 +14983,10 @@ test("ADR 2149: a follow-up review with no earlier item names the followed head,
     assert.match(many, /- `not_addressed` Item 24\./);
     assert.doesNotMatch(many, /Item 25\./);
     assert.match(many, /- 5 more earlier item\(s\) in the ledger/);
+    const late = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: Array.from({ length: 30 }, (_, i) => ({ id: `PRRT_${i}`, status: i >= 28 ? "not_addressed" : "addressed", summary: `Item ${i}.`, evidence: "e".repeat(600) })) });
+    assert.match(late, /- `not_addressed` Item 28\./);
+    assert.match(late, /- `not_addressed` Item 29\./);
+    assert.doesNotMatch(late, /e{301}/);
   }, { prefix: "dev-loops-upsert-earlier-items-cap-" });
 });
 
