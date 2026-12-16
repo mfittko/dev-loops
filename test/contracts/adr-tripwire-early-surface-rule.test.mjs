@@ -25,7 +25,7 @@ test("the rule pins the first draft hand-back, the stop and the no-resume obliga
 
 test("the rule names no resolve_size_budget action and no size waiver flag, in the rule row or the SKILL.md paragraph", () => {
   const row = doc.split("\n").find((line) => line.includes("<!-- rule: ADR-TRIPWIRE-EARLY-SURFACE -->"));
-  const paragraph = read("skills/dev-loop/SKILL.md").split("\n").find((line) => line.startsWith("The size-budget `block` and tripwire stops apply at the ready boundary"));
+  const paragraph = read("skills/dev-loop/SKILL.md").split("\n").find((line) => line.startsWith("- The size-budget `block` and tripwire stops apply at the ready boundary"));
   for (const surface of [row, paragraph]) {
     assert.doesNotMatch(surface, /resolve_size_budget|--waive-size-budget/u);
   }
@@ -35,7 +35,7 @@ test("the rule names no resolve_size_budget action and no size waiver flag, in t
 test("the escalate wording is advisory after the ready flip on the rule row, the SKILL.md paragraph and ADR 4080", () => {
   const row = doc.split("\n").find((line) => line.includes("<!-- rule: ADR-TRIPWIRE-EARLY-SURFACE -->"));
   const adr = read("docs/decisions/4080-size-escalate-no-longer-stops-the-coordinator.md");
-  const paragraph = read("skills/dev-loop/SKILL.md").split("\n").find((line) => line.startsWith("The size-budget `block` and tripwire stops apply at the ready boundary"));
+  const paragraph = read("skills/dev-loop/SKILL.md").split("\n").find((line) => line.startsWith("- The size-budget `block` and tripwire stops apply at the ready boundary"));
   assert.ok(paragraph);
   const wording = /A size-budget `escalate` is advisory in a draft round and after the ready flip \(reported in the hand-back\), and merge-pr's `size_budget_human_approval` enforces the head-pinned approve-merge marker/u;
   const contradiction = /escalate`? ((stops|maps to `?resolve_size_budget|it is `resolve_size_budget)|[^.]*waiver)|existing runner stop on `escalate`|escalate`[^.]*(waive|waiver)/u;
