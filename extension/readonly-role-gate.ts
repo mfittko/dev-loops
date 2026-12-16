@@ -147,7 +147,9 @@ const ACTIVE_AGENT_RE = /<active_agent name="([^"]*)"\/>/g;
  * `isNativePiAsyncContext`) and a non-blank calling session id that differs from the recorded
  * parent scopes the caller to the child itself — the untagged main agent, whose own session
  * id equals the recorded parent, and a session with no usable id, both stay unrestricted. The Pi
- * subagent depth preflight consumes the same scoping.
+ * subagent depth preflight requires this scoping plus the caller-local `active_agent` tag
+ * (`hasActiveAgentTag`), because there the same ambiguity would exempt a session instead of
+ * failing closed.
  */
 export function isNativePiAsyncChildSession(
   env: Record<string, string | undefined>,
@@ -157,6 +159,19 @@ export function isNativePiAsyncChildSession(
   const own = (sessionId ?? '').trim();
   const parent = (env[NATIVE_PI_PARENT_SESSION_MARKER] ?? '').trim();
   return own !== '' && own !== parent;
+}
+
+/**
+ * True when the calling session's own system prompt carries pi-subagents' per-child `active_agent`
+ * tag with a non-blank name: positive, session-local evidence that the caller is a subagent child.
+ * The shared child flag and parent marker live in process-wide state, and a nested child's parent
+ * marker names an intermediate session, so a recorded parent that differs from the caller's own
+ * session id proves only that some child exists in the process; the Pi subagent depth exemption
+ * therefore requires this tag next to the markers, while the read-only role gate keeps the
+ * fail-closed `isNativePiAsyncChildSession` scoping.
+ */
+export function hasActiveAgentTag(systemPrompt: string | undefined): boolean {
+  return [...(systemPrompt ?? '').matchAll(ACTIVE_AGENT_RE)].some((m) => normalizeAgentName(m[1]) !== '');
 }
 
 /**

@@ -326,12 +326,12 @@ stateDiagram-v2
 
 Type: `flowchart`
 
-Shows the Pi `tool_call` handler, which the extension also registers as a required child extension so foreground children load it. A `subagent` launch passes the nesting-depth preflight first: a `dev-loop` launch outside a native async child session is refused when the effective pi-subagents ceiling is below 3. The role comes from the `<active_agent name="..."/>` tag in the system prompt. An ambiguous tag, a tag for an unknown dev-loops role, or an untagged native async child resolves to `""`, and `""` fails closed. The insight: Pi restricts Bash only for `judge` and `review`. It does not run the shared `decideBashGateDeny` set, so rules such as OPS-NO-INLINE-INTERPRETER have no Pi enforcement today. Running the shared set on Pi is spec-only. Derived from `extension/index.ts`, `extension/readonly-role-gate.ts` and `skills/docs/cross-harness-regression-contract.md`.
+Shows the Pi `tool_call` handler, which the extension also registers as a required child extension so foreground children load it. A `subagent` launch passes the nesting-depth preflight first: a `dev-loop` launch from a session that is not a tagged native async child (the shared markers, its own session id and its own `<active_agent .../>` tag) is refused when the effective pi-subagents ceiling is below 3. The role comes from the `<active_agent name="..."/>` tag in the system prompt. An ambiguous tag, a tag for an unknown dev-loops role, or an untagged native async child resolves to `""`, and `""` fails closed. The insight: Pi restricts Bash only for `judge` and `review`. It does not run the shared `decideBashGateDeny` set, so rules such as OPS-NO-INLINE-INTERPRETER have no Pi enforcement today. Running the shared set on Pi is spec-only. Derived from `extension/index.ts`, `extension/readonly-role-gate.ts` and `skills/docs/cross-harness-regression-contract.md`.
 
 ```mermaid
 flowchart TD
   E["tool_call event"] --> SUB{"toolName subagent?"}
-  SUB -- yes --> DEPTH{"dev-loop launch, ceiling below 3, not a native async child session?"}
+  SUB -- yes --> DEPTH{"dev-loop launch, ceiling below 3, not a tagged native async child session?"}
   DEPTH -- yes --> B2(["block: subagent_depth_insufficient"])
   DEPTH -- no --> RN{"agent set rendered for Pi?"}
   RN -- no --> B0(["block: agent_set_not_rendered"])

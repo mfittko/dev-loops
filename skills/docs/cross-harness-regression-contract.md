@@ -127,23 +127,30 @@ the run starts and before the round builds any context, evidence or emit plan. T
 `agent` name is trimmed and stripped of any plugin namespace before the comparison, so
 `dev-loops:dev-loop` and ` dev-loop ` are checked too; a launch of any other agent is not checked.
 Only the top-level session's ceiling is load-bearing, because pi-subagents clamps a child's value
-to its parent's, so a native async child session is exempt: the `PI_SUBAGENT_CHILD=1` plus
-`PI_SUBAGENT_PARENT_SESSION` pair, with a non-blank calling session id that differs from the
-recorded parent (the same scoping as the read-only role gate, because pi-subagents sets the child
-flag in-process and every session in the process shares it). The ceiling mirrors pi-subagents'
-`resolveCurrentMaxSubagentDepth`: `PI_SUBAGENT_MAX_DEPTH`, else `maxSubagentDepth` in
+to its parent's, so only a child session is exempt, and the exemption needs caller-local evidence:
+the `PI_SUBAGENT_CHILD=1` plus `PI_SUBAGENT_PARENT_SESSION` pair, a non-blank calling session id
+that differs from the recorded parent, and the `active_agent` tag pi-subagents writes into the
+calling session's own system prompt. pi-subagents sets the child flag in-process and a nested
+child's parent marker names an intermediate session, so the shared markers alone would also
+exempt an unrelated untagged top-level session. The read-only role gate keeps the marker-and-id
+scoping alone (`isNativePiAsyncChildSession`), because there the same ambiguity fails closed. The
+ceiling mirrors pi-subagents' `resolveCurrentMaxSubagentDepth`: `PI_SUBAGENT_MAX_DEPTH`, else `maxSubagentDepth` in
 `<agent dir>/extensions/subagent/config.json` (`PI_CODING_AGENT_DIR` resolves `<agent dir>`,
 expanding `~`, `~/` and `~\` and leaving every other form literal, else `~/.pi/agent`), else the
 shipped default of 2. The depth parse mirrors pi-subagents' `normalizeNonNegativeInteger`, so a
 blank `PI_SUBAGENT_MAX_DEPTH` is the ceiling 0 and the launch is refused instead of falling
 through to the config file. An unreadable or malformed config file keeps the default, which is
-what pi-subagents itself runs with. The refusal names both knobs, the config path, the value 3 and
-the pi restart, because pi-subagents reads both when its extension registers: a config edit
-without a restart passes the hook and still fails closed at the round's fan-out.
+what pi-subagents itself runs with. The refusal names the recovery for both knobs with the
+environment in charge, the config path, the value 3 and the pi restart, because
+`PI_SUBAGENT_MAX_DEPTH` outranks the file and pi-subagents reads both when its extension
+registers: set `PI_SUBAGENT_MAX_DEPTH=3` in the top-level process environment, or unset it and set
+`maxSubagentDepth` to 3 in the config file, then restart pi (a config edit without a restart
+passes the hook and still fails closed at the round's fan-out).
 `test/extension-pi-agent-tools.test.mjs` pins the default, the environment override, a blank
 environment value, the config file under a `PI_CODING_AGENT_DIR` fixture and its tilde and literal
-path forms, the malformed and unreadable-config fallbacks, the native-async child scoping and the
-other-agent launch. Claude Code has no such ceiling and keeps its own depth rule inside
+path forms, the malformed and unreadable-config fallbacks, the refusal's recovery wording, the
+nested-markers child scoping that exempts only the tagged child, and the other-agent launch.
+Claude Code has no such ceiling and keeps its own depth rule inside
 `GATE-EXEC-GATE-COORDINATOR`, so its assets, hooks and headless path are unchanged.
 
 ## Non-goals

@@ -69,18 +69,21 @@ function configuredSubagentDepth(configPath: string): number | undefined {
 /**
  * Refuse a `dev-loop` launch whose effective nesting ceiling forbids the gate round.
  * Only the top-level process's ceiling is load-bearing: pi-subagents clamps a child's value with
- * `Math.min(parent, agent)` and a child reads its parent's runtime value, so only a native async
- * child session is exempt — pi-subagents sets the child flag in-process, so the bare flag would
- * exempt every session in the process. The hook reads the current values, so a config edit without
- * a pi restart passes here and still fails closed at the round's fan-out.
+ * `Math.min(parent, agent)` and a child reads its parent's runtime value, so only a child session
+ * is exempt — established by caller-local evidence: the shared native-async markers and the
+ * `active_agent` tag pi-subagents writes into the calling session's own system prompt.
+ * pi-subagents sets the child flag in-process, so the bare flag, and a parent marker that names
+ * another child's session, would exempt every session in the process. The hook reads the current
+ * values, so a config edit without a pi restart passes here and still fails closed at the round's
+ * fan-out.
  */
 function subagentDepthRefusal(
   input: { agent?: unknown } | undefined,
   env: NodeJS.ProcessEnv,
-  sessionId?: string,
+  session: { sessionId?: string; systemPrompt?: string } = {},
 ): string | null {
   if (typeof input?.agent !== 'string' || normalizeAgentName(input.agent) !== 'dev-loop') return null;
-  if (isNativePiAsyncChildSession(env, sessionId)) return null;
+  if (isNativePiAsyncChildSession(env, session.sessionId) && hasActiveAgentTag(session.systemPrompt)) return null;
   const configPath = path.join(piAgentDir(env), SUBAGENT_CONFIG_SUBPATH);
   const ceiling =
     parseSubagentDepth(env[SUBAGENT_MAX_DEPTH_ENV]) ?? configuredSubagentDepth(configPath) ?? DEFAULT_SUBAGENT_MAX_DEPTH;
@@ -89,9 +92,9 @@ function subagentDepthRefusal(
     `subagent_depth_insufficient: a dev-loop drive needs subagent nesting depth ${MIN_GATE_ROUND_SUBAGENT_DEPTH} ` +
     '(dev-loop, then the fresh-context gate coordinator of GATE-EXEC-GATE-COORDINATOR, then its reviewers) and the ' +
     `gate round has no two-level fallback, but the effective pi-subagents ceiling is ${ceiling}. Fix the ceiling before the ` +
-    `run: set "maxSubagentDepth": ${MIN_GATE_ROUND_SUBAGENT_DEPTH} in ${configPath}, or ` +
-    `${SUBAGENT_MAX_DEPTH_ENV}=${MIN_GATE_ROUND_SUBAGENT_DEPTH} in the top-level pi process environment, then restart pi ` +
-    '(pi-subagents reads both when its extension registers).'
+    `run: set ${SUBAGENT_MAX_DEPTH_ENV}=${MIN_GATE_ROUND_SUBAGENT_DEPTH} in the top-level pi process environment, or unset ` +
+    `${SUBAGENT_MAX_DEPTH_ENV} and set "maxSubagentDepth": ${MIN_GATE_ROUND_SUBAGENT_DEPTH} in ${configPath}, then restart pi ` +
+    `(pi-subagents reads both when its extension registers, and ${SUBAGENT_MAX_DEPTH_ENV} outranks the config file).`
   );
 }
 
@@ -101,7 +104,7 @@ function subagentDepthRefusal(
 // re-export so tests can reach the same binding the session_start handler calls.
 import { checkAgentSetRendered, findProjectRoot, isDevLoopsAgentsCheckout, renderProjectAgents, syncPackagedAgents } from './sync-packaged-agents.ts';
 export { syncPackagedAgents };
-import { decidePiToolCall, isNativePiAsyncChildSession, isReadOnlyPiRole, normalizeAgentName, resolvePiRole } from './readonly-role-gate.ts';
+import { decidePiToolCall, hasActiveAgentTag, isNativePiAsyncChildSession, isReadOnlyPiRole, normalizeAgentName, resolvePiRole } from './readonly-role-gate.ts';
 
 // The calling session's own role for one handler call: resolved from its system prompt, with the
 // session id scoping the untagged native-async-child fail-closed row (readonly-role-gate.ts).
@@ -161,7 +164,10 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   adapter.on('tool_call', (event, ctx) => {
     const { toolName, input } = event as { toolName?: string; input?: { agent?: unknown; command?: unknown } };
     if (toolName === 'subagent') {
-      const depthRefusal = subagentDepthRefusal(input, process.env, ctx.getSessionId?.());
+      const depthRefusal = subagentDepthRefusal(input, process.env, {
+        sessionId: ctx.getSessionId?.(),
+        systemPrompt: ctx.getSystemPrompt?.(),
+      });
       if (depthRefusal) return { block: true, reason: depthRefusal };
       if (ctx.cwd) {
         // refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;
