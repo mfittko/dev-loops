@@ -29,7 +29,8 @@ test("this repo's Codex coordinators select the high model while shared role tie
     assert.equal(typeof tiers?.[tier]?.model, "string", `${tier} must carry a Codex model`);
     assert.ok(tiers[tier].model.trim(), `${tier} must carry a nonempty Codex model`);
   }
-  for (const [role, tier] of [["developer", "dev"], ["docs", "low"], ["quality", "low"], ["fixer", "low"], ["refiner", "high"], ["judge", "high"], ["pre-push-reviewer", "pre-pr-strong"]]) {
+  assert.equal(tiers.dev?.model, tiers.low.model, "the Codex dev tier keeps the low tier model");
+  for (const [role, tier] of [["developer", "dev"], ["docs", "low"], ["quality", "low"], ["fixer", "dev"], ["refiner", "high"], ["judge", "high"], ["pre-push-reviewer", "pre-pr-strong"]]) {
     assert.equal(config.models.roleTiers[role] ?? (["docs", "quality"].includes(role) ? "low" : role === "refiner" ? "high" : undefined), tier, `${role} must map to ${tier}`);
     assert.equal(resolveRoleModel(config, { role, harness: "codex" }), tiers[tier].model);
     assert.equal(resolveRoleModel(config, { role, harness: "codex", kind: "angle" }), null);
@@ -262,8 +263,8 @@ test("this repo's .devloops preserves role-to-tier routing, concrete Pi review m
   assert.equal(config.models.tiers.dev?.claude, "sonnet", "dev.claude must explicitly carry sonnet");
   assert.equal(
     config.models.roleTiers.fixer,
-    "low",
-    "the fixer role must map to the regular tier",
+    "dev",
+    "the fixer role must map to the dev tier",
   );
   assert.equal(
     config.models.roleTiers.judge,
@@ -292,7 +293,7 @@ test("this repo's .devloops preserves role-to-tier routing, concrete Pi review m
     assert.equal(resolveRoleModel(config, { role, harness: "claude" }), "sonnet", `${role} on claude`);
     assert.equal(
       resolveRoleModel(config, { role, harness: "pi" }),
-      role === "developer" ? config.models.tiers.dev?.pi : lowPi,
+      role === "developer" || role === "fixer" ? config.models.tiers.dev?.pi : lowPi,
       `${role} on pi`,
     );
   }

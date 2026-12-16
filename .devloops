@@ -207,7 +207,8 @@ localImplementation:
 # switchable here in `models.tiers`; no other file needs to change. On Claude
 # every dispatch passes the resolved model as the Agent `model` parameter; the
 # agent frontmatter baked from built-in policy is only the fallback.
-#   low           routine roles: developer, fixer, dev-loop, gate-coordinator, docs, quality.
+#   low           routine roles: dev-loop, gate-coordinator, docs, quality.
+#   dev           developer and fixer (Pi runs them on a stronger model than low).
 #   high          review, judge, refiner and every gate angle.
 #   pre-pr-strong the pre-push reviewer.
 # Roles resolve a model via resolveRoleModel(config, { role, harness }); phase
@@ -243,7 +244,7 @@ models:
     pre-push-reviewer: pre-pr-strong
     judge: high
     developer: dev
-    fixer: low
+    fixer: dev
     dev-loop: low
     gate-coordinator: low
 
