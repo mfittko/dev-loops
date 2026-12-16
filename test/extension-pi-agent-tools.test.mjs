@@ -515,7 +515,7 @@ test("only dev-loop and gate-coordinator render the supervisor reply and wait to
   await syncPackagedAgents({ sourceRoot, targetRoot });
   const files = (await readdir(targetRoot)).filter((f) => f.endsWith(".agent.md"));
   assert.equal(files.length, 9);
-  // Expected lists are the Pi renders of the source tools on main, plus the two coordinator additions.
+  // Only a role whose source lists the `subagent` token gets `subagent_supervisor` and `bg_wait`.
   const leaf = ["read", "grep", "find", "ls", "bash", "edit", "write"];
   const expected = {
     "dev-loop.agent.md": [...leaf, "subagent", "subagent_supervisor", "bg_wait"],

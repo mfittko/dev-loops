@@ -121,7 +121,7 @@ A worker, reviewer, judge or fixer dispatches no children and receives no join r
 ## Pi supervisor communication
 
 A worker can ask its coordinator a question with `contact_supervisor` (reason `need_decision` or `interview_request`). Your tool list holds `subagent_supervisor` and `bg_wait`, so you can answer.
-- When a `subagent` call returns as detached for coordination, it carries the worker request. Reply with `subagent_supervisor`, then wait in the same turn with `bg_wait({ id, stopOnAttention: false })`.
+- When a `subagent` call returns as detached for coordination, the question and its request id arrive in a separate supervisor message, and `subagent_supervisor({ action: "pending" })` lists them again. Reply with `subagent_supervisor({ action: "reply", replyTo, message })`, then wait in the same turn with `bg_wait({ id, stopOnAttention: false })`.
 - When `bg_wait` returns for a new question, reply and wait again.
 - When `bg_wait` returns for any other reason while the worker still runs, wait again.
 - When `bg_wait` returns for the end of the worker, run `subagent` with `action: "status"` and read the full hand-back from the output file that it names.
