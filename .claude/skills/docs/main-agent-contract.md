@@ -55,6 +55,8 @@ Before creating an issue, including a retro follow-up, ask the operator with the
 priority and Yes/No options. Use the ask tool or a direct question if that tool is unavailable.
 The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runbook.md) have standing authorization. So does the `merge-pr.mjs` last-slice follow-up issue, which runs under the operator's merge approval (ADR 4122).
 
+When creating GitHub issues via `dev-loops-run --repo-root <checkout> scripts/github/create-issue.mjs`, always include `--assignee @me`.
+
 ## Questions to the operator
 
 When the operator relays a gate decision or round note, only the orchestrator writes the focus file under `GATE-EXEC-OPERATOR-FOCUS`. Validate it through that rule's existing check before dispatch and pass the same path to the coordinator emitter as `emit-coordinator-work-order.mjs --operator-focus-file <path>`. All receiving roles consume it read-only. [Gate coordinator rules](gate-coordinator-contract.md)

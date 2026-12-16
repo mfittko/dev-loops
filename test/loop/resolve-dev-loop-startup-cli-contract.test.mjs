@@ -121,7 +121,6 @@ test("resolve-dev-loop-startup success stdout keeps documented JSON shape", asyn
     assertOperatorBriefing(parsed);
     assert.deepEqual(parsed.requiredReads, [
       "skills/docs/public-dev-loop-contract.md",
-      "skills/docs/retrospective-checkpoint-contract.md",
       "skills/copilot-pr-followup/SKILL.md",
       "skills/docs/copilot-loop-operations.md",
       "skills/docs/issue-intake-procedure.md",
