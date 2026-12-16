@@ -14549,6 +14549,96 @@ test("human mode: a question the judge moved from act to defer is listed with th
   }, { prefix: "dev-loops-upsert-human-question-defer-" });
 });
 
+test("human mode: each act cluster renders one item with its judgeTitle and its highest severity", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", ...extra });
+    const findings = [
+      act({ clusterId: 0, severity: "low", summary: "First wording of the leak.", judgeTitle: "The handle leaks on error" }),
+      act({ clusterId: 0, severity: "high", summary: "Second wording of the leak.", judgeTitle: "The handle leaks on error" }),
+      act({ clusterId: 0, severity: "medium", summary: "Third wording of the leak." }),
+      act({ clusterId: 1, summary: "The retry loop swallows the error." }),
+      act({ clusterId: 2, summary: "The name is odd." }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const visible = humanVisiblePart(body);
+    const items = visible.split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 3, visible);
+    assert.ok(items.includes("- 🔴 **High (blocking):** The handle leaks on error"), visible);
+    assert.doesNotMatch(visible, /wording of the leak/);
+  }, { prefix: "dev-loops-upsert-human-cluster-" });
+});
+
+test("human mode: a tie of equal severity takes the first member, and a question member is primary over a medium one", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", ...extra });
+    const findings = [
+      act({ clusterId: 0, summary: "First of the tie." }),
+      act({ clusterId: 0, summary: "Second of the tie." }),
+      act({ clusterId: 1, summary: "A medium wording." }),
+      act({ clusterId: 1, severity: "question", summary: "Is this wording right?" }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const visible = humanVisiblePart(body);
+    const items = visible.split("\n").filter((line) => line.startsWith("- "));
+    assert.deepEqual(items, ["- 🟠 **Medium:** First of the tie.", "- 🔵 **Question:** Is this wording right?"], visible);
+  }, { prefix: "dev-loops-upsert-human-cluster-primary-" });
+});
+
+test("human mode: a non-integer clusterId groups by fingerprint, not by cluster", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", clusterId: 1.5, ...extra });
+    const { body } = await humanRound(tempDir, [act({ summary: "Alpha text." }), act({ summary: "Beta text." }), act({ angle: "scope", summary: "Beta text." })], { judgeSpecSource: "issue" });
+    const items = humanVisiblePart(body).split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 2, items.join("\n"));
+  }, { prefix: "dev-loops-upsert-human-cluster-fraction-" });
+});
+
+test("human mode: a cluster with an inline comment renders no body item", async () => {
+  await withTempDir(async (tempDir) => {
+    const findings = [
+      humanAt({ clusterId: 3, judgeDisposition: "act", summary: "The cursor never closes." }),
+      bodyOnly({ clusterId: 3, judgeDisposition: "act", angle: "docs", summary: "The cursor stays open." }),
+    ];
+    const { body, comments } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    assert.equal(comments.length, 1);
+    assert.doesNotMatch(humanVisiblePart(body), /cursor stays open/);
+  }, { prefix: "dev-loops-upsert-human-cluster-inline-" });
+});
+
+test("human mode: a defer cluster renders one item and unclustered findings dedup by fingerprint", async () => {
+  await withTempDir(async (tempDir) => {
+    const defer = (extra) => bodyOnly({ judgeDisposition: "defer", judgeReason: "outside this change", followUpIssueNumber: 5, angle: "docs", ...extra });
+    const findings = [
+      defer({ clusterId: 4, summary: "Split the module." }),
+      defer({ clusterId: 4, angle: "scope", summary: "Split that module." }),
+      bodyOnly({ angle: "docs", judgeDisposition: "act", summary: "The label is unclear." }),
+      bodyOnly({ angle: "scope", judgeDisposition: "act", summary: "The label is unclear." }),
+      bodyOnly({ angle: "docs", judgeDisposition: "act", summary: "The label is missing." }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const visible = humanVisiblePart(body);
+    const [more, later = ""] = visible.split("**Later, not for this PR**");
+    assert.equal(later.split("\n").filter((line) => line.startsWith("- ")).length, 1, visible);
+    assert.equal(more.split("\n").filter((line) => line.startsWith("- ")).length, 2, visible);
+  }, { prefix: "dev-loops-upsert-human-cluster-defer-" });
+});
+
+test("human mode: unclustered findings with one summary in different files render one item per file, for files and file shapes", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", summary: "The label is unclear.", ...extra });
+    const findings = [
+      act({ files: ["a.mjs"] }),
+      act({ files: ["b.mjs"] }),
+      act({ file: "c.mjs" }),
+      act({ file: "d.mjs" }),
+      act({ angle: "scope", files: ["a.mjs"] }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const items = humanVisiblePart(body).split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 4, items.join("\n"));
+  }, { prefix: "dev-loops-upsert-human-unclustered-files-" });
+});
+
 test("human mode: the rejected group lists every finding with its judge reason in the collapsed block only", async () => {
   // The rejected question goes into the collapsed block with the other rejected findings, not into the visible part.
   const rejectedQuestion = humanAt({ severity: "question", summary: "Is the cache needed here?", judgeDisposition: "reject", judgeReason: "not for this change" });

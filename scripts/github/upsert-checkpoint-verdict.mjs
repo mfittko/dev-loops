@@ -916,16 +916,27 @@ function wrapHumanReviewBody(opener, body, { approve = false } = {}) {
 }
 // The visible part of a human-mode review body (ADR 3911): the boundary line, then "A few more things" (every finding without an inline comment that the judge disposed act or left unjudged) and "Later, not for this PR" (judge defer).
 // A judge-rejected finding renders nothing here; it stays in the collapsed block.
+// Each section renders one item per judge cluster (integer clusterId, else the finding fingerprint): the highest-severity member, first on a tie, supplies the severity and location, and its judgeTitle (else its summary) is the text.
+// The caller drops every member of a cluster that has an inline comment.
 function renderHumanReviewPart(findings, { repo, headSha }) {
   const item = (finding) => {
     const severity = normalizeSeverity(finding?.severity);
-    const text = stripHumanLead(finding?.summary ?? "").replace(/\s+/g, " ").trim();
+    const text = stripHumanLead(finding?.judgeTitle ?? finding?.summary ?? "").replace(/\s+/g, " ").trim();
     // A question keeps its whole summary so the reader sees the question itself.
     const sentence = text && severity === "question" ? humanSentence(text, PROBLEM_CAP) : escapeProse(firstSentence(text));
     const location = renderBodyOnlyFindingLocation({ file: resolveFindingFile(finding), line: finding?.line }, { repo, headSha });
     return `- ${humanLeadLabel(severity) ?? "**note:**"} ${sentence || "no summary recorded"}${location}`;
   };
-  const list = (title, members) => (members.length === 0 ? [] : ["", `**${title}**`, "", ...members.map(item)]);
+  const primaries = (members) => {
+    const groups = new Map();
+    for (const f of members) {
+      const key = Number.isInteger(f?.clusterId) ? `cluster:${f.clusterId}` : `finding:${fingerprintFinding({ files: [resolveFindingFile(f) ?? ""], summary: f?.summary })}`;
+      const best = groups.get(key);
+      if (!best || severityRank(f?.severity) < severityRank(best.severity)) groups.set(key, f);
+    }
+    return [...groups.values()];
+  };
+  const list = (title, members) => (members.length === 0 ? [] : ["", `**${title}**`, "", ...primaries(members).map(item)]);
   // A question the judge moved from act to defer is about this PR, so it stays with the actionable items.
   const movedQuestion = (f) => f?.judgeDisposition === "defer" && f.judgeReason === QUESTION_DEFER_REASON && normalizeSeverity(f.severity) === "question";
   return [
@@ -4326,8 +4337,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...(checkpointComposition ? { reviewVerdict: checkpointComposition.reviewVerdict, gateBlockers: checkpointComposition.blockers, blockedBy: checkpointComposition.blockedBy } : {}),
     ...(findingSurface ? { round: findingSurface.round, nonLocatableFindings: findingSurface.nonLocatable, locatableFindings: findingSurface.locatable, foldedFindings: findingSurface.folded } : {}),
   });
+  const inlineClusters = new Set((findingSurface?.locatable ?? []).map((f) => f.clusterId).filter(Number.isInteger));
   const desiredBody = humanMode
-    ? `${renderHumanReviewPart(findingSurface ? [...findingSurface.nonLocatable, ...findingSurface.folded] : flattenAnglesForBodyList(structuredFindings ?? []).filter((f) => !f.unparseable), { repo: options.repo, headSha: canonicalHeadSha })}\n\n${REVIEW_DETAILS_OPEN}${mechanicalBody}${REVIEW_DETAILS_CLOSE}\n`
+    ? `${renderHumanReviewPart(findingSurface ? [...findingSurface.nonLocatable, ...findingSurface.folded].filter((f) => !inlineClusters.has(f.clusterId)) : flattenAnglesForBodyList(structuredFindings ?? []).filter((f) => !f.unparseable), { repo: options.repo, headSha: canonicalHeadSha })}\n\n${REVIEW_DETAILS_OPEN}${mechanicalBody}${REVIEW_DETAILS_CLOSE}\n`
     : mechanicalBody;
   // ISSUE/PR-ID GUARD: the rendered gate verdict body must never emit a
   // raw issue/PR id (fail-closed unless explicitly allowlisted). Guarded here at
