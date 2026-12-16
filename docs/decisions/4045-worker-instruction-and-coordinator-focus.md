@@ -6,6 +6,8 @@ Accepted — 2026-12-14 ([issue 4045](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0205](./0205-operator-focus-work-order-field.md): the operator focus now also reaches the coordinator order.
 
+Amended by [4129](./4129-create-time-checks-warn-the-ready-flip-refuses.md): decision item 3, the `LOCAL-COMMENT-DISCIPLINE` refusal of `pr create`. `pr create` now warns, and the ready flip refuses with the `--instruction-file` recovery.
+
 ## Context
 
 A coordinator could not give a worker one correction or one extra command, and an orchestrator decision could not reach the next coordinator. Three lanes stopped on 2026-12-14: a `LOCAL-COMMENT-DISCIPLINE` refusal of `pr create` that the developer order could not carry, a gate remedy that asked for two validation outcomes that the quality order could not take, and an orchestrator decision on a PR that coordinators never read. Each case needed an operator workaround.
