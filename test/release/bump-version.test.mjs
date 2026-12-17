@@ -296,6 +296,24 @@ test("bumpVersion fails closed when both a live Unreleased and an existing targe
   }
 });
 
+test("bumpVersion fails closed when a stable target section, a live Unreleased and fragments coexist", () => {
+  const dir = makeFixture("1.0.0-pre.0");
+  try {
+    writeFileSync(
+      path.join(dir, "CHANGELOG.md"),
+      "# Changelog\n\n## Unreleased\n\n- Hand note.\n\n## 1.0.2\n\n- Early.\n\n## 1.0.0 - 2026-01-01\n\n- Prior.\n",
+    );
+    mkdirSync(path.join(dir, "changes"));
+    writeFileSync(path.join(dir, "changes", "late.md"), "### Fixed\n\n- Late fix (#1)\n");
+    assert.throws(
+      () => bumpVersion({ repoRoot: dir, version: "1.0.2", stage: false, run: () => {} }),
+      /already has a "## .*" section/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("bumpVersion fails closed on an existing but EMPTY target heading with pending notes (presence, not content)", () => {
   const dir = makeFixture("1.0.0-pre.0");
   try {

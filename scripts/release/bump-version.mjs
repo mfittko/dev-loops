@@ -179,8 +179,9 @@ export function writeClaudePluginPin(repoRoot, version) {
 
 /**
  * Fold every `## <version>-<prerelease>` section (optional `v`, optional trailing
- * text) into one `## <version>` section at the `## Unreleased` position (or the
- * first folded section's position). Pure: no I/O. Entries keep Unreleased-first,
+ * text) into one `## <version>` section at the existing stable section's position,
+ * else the `## Unreleased` position, else the first folded section's position.
+ * Pure: no I/O. Entries keep the existing stable section first, then Unreleased,
  * then prerelease file order; a repeated entry line keeps its first occurrence.
  * Fails closed on an ungroupable prerelease line, or an existing `## <version>`
  * next to prerelease sections. With pending fragments and no prerelease section,
@@ -227,7 +228,7 @@ export function foldPrereleaseSections(changelog, version, hasFragments = false)
     ...FRAGMENT_SECTIONS.filter((n) => merged.get(n).length > 0).flatMap((n) => ["", `### ${n}`, "", ...merged.get(n)]),
     "",
   ];
-  const anchor = unreleased ?? pre[0];
+  const anchor = existing ?? unreleased ?? pre[0];
   const out = lines.slice(0, heads[0]);
   for (const s of sections) {
     if (s === anchor) out.push(...block);
@@ -375,7 +376,7 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
   const hasUnreleased = currentChangelog.split("\n").some((line) => UNRELEASED_HEADING_RE.test(line));
   if (targetAlreadyStamped && (hasUnreleased || (fragments.length > 0 && version.includes("-")))) {
     throw new Error(
-      `CHANGELOG.md already has a "## ${version}" section; stamping the existing "## Unreleased" or assembling ${fragments.length} pending fragment(s) into a prerelease target would duplicate that heading and omit entries. Only a stable target folds pending fragments into its existing section; fold the Unreleased notes by hand or bump a new version.`,
+      `CHANGELOG.md already has a "## ${version}" section; stamping the existing "## Unreleased" or assembling ${fragments.length} pending fragment(s) into a prerelease target would duplicate that heading and omit entries. Only a stable target folds pending fragments into its existing section; otherwise remove the Unreleased section by hand or bump a new version.`,
     );
   }
   const { changelog: assembledChangelog, consumed } = assembleFragments({
