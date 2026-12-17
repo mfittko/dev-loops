@@ -55,6 +55,22 @@ async function withProject(fn) {
 }
 
 const configSuffix = path.join("extensions", "subagent", "config.json");
+const rejectedDepthConfig = '{"maxSubagentDepth":3,"worktree":"invalid"}';
+
+function installSubagentLoader(agentDir, configPath, unavailable) {
+  const pkg = path.join(agentDir, "npm", "node_modules", "pi-subagents");
+  writeAt(path.join(pkg, "package.json"), '{"name":"pi-subagents","type":"module"}');
+  if (unavailable) return;
+  // Model the upstream loader's result, not its schema. Pi's real loader rejects this fixture.
+  writeAt(path.join(pkg, "src", "extension", "config.js"), `
+    import { readFileSync } from "node:fs";
+    export function loadConfig() {
+      const config = readFileSync(${JSON.stringify(configPath)}, "utf8");
+      return config === ${JSON.stringify(rejectedDepthConfig)} ? {} : JSON.parse(config);
+    }
+  `);
+}
+
 const workflowLaunch = {
   toolName: "subagent_launch",
   input: { workflowRunId: "workflow-1", key: "drive", agent: "dev-loop", task: "Drive the issue" },
@@ -62,7 +78,7 @@ const workflowLaunch = {
 
 // pi-subagents 0.90.0 src/shared/types.js: resolveCurrentMaxSubagentDepth calls
 // normalizeMaxSubagentDepth, which coerces strings with Number (blank/whitespace -> 0).
-for (const { name, envDepth, config, dir, child, input, toolName, blockedAt } of [
+for (const { name, envDepth, config, dir, child, input, toolName, blockedAt, loaderUnavailable } of [
   { name: "default ceiling 2", blockedAt: 2 },
   { name: "env ceiling 2 overrides config ceiling 3", envDepth: "2", config: '{"maxSubagentDepth":3}', blockedAt: 2 },
   { name: "empty env means ceiling 0", envDepth: "", config: '{"maxSubagentDepth":3}', blockedAt: 0 },
@@ -72,6 +88,8 @@ for (const { name, envDepth, config, dir, child, input, toolName, blockedAt } of
   { name: "fractional env falls back to config", envDepth: "2.5", config: '{"maxSubagentDepth":"3"}' },
   { name: "negative ceiling falls back to default", config: '{"maxSubagentDepth":-1}', blockedAt: 2 },
   { name: "invalid config JSON falls back to default", config: "{", blockedAt: 2 },
+  { name: "rejected config with ceiling 3 falls back to default", config: rejectedDepthConfig, blockedAt: 2 },
+  { name: "unavailable loader cannot confirm config ceiling 3", config: '{"maxSubagentDepth":3}', loaderUnavailable: true, blockedAt: 2 },
   { name: "default agent directory", dir: ".pi/agent", config: '{"maxSubagentDepth":3}' },
   { name: "home-relative agent directory", dir: "~/agent", config: '{"maxSubagentDepth":3}' },
   { name: "child process leaves inherited ceiling to Pi", child: "1" },
@@ -90,7 +108,9 @@ for (const { name, envDepth, config, dir, child, input, toolName, blockedAt } of
 ]) {
   test(`dev-loop depth preflight: ${name}`, () =>
     withProject(async (root) => {
-      const configPath = path.join(root, dir === ".pi/agent" ? dir : "agent", configSuffix);
+      const agentDir = path.join(root, dir === ".pi/agent" ? dir : "agent");
+      const configPath = path.join(agentDir, configSuffix);
+      installSubagentLoader(agentDir, configPath, loaderUnavailable);
       if (config !== undefined) writeAt(configPath, config);
       const env = {
         HOME: root,

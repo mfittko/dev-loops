@@ -1,14 +1,15 @@
 import { executeDevLoopsCommand, inspectResultSeverity } from '../lib/dev-loops-core.mjs';
-import { readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createExtensionCoreRuntime } from './checks.ts';
 import { createPostMergeUpdateHook } from './post-merge-update.ts';
 import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adapter.ts';
 import { loadDevLoopConfig, resolveRoleModel } from '@dev-loops/core/config';
 import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
 import {
+  candidatePiSubagentsRoots,
   createChildRoleGateRegistrar,
   loadRegisterRequiredChildExtensions,
 } from './required-child-extensions.ts';
@@ -40,23 +41,32 @@ function normalizeMaxSubagentDepth(value: unknown): number | undefined {
   return typeof depth === 'number' && Number.isInteger(depth) && depth >= 0 ? depth : undefined;
 }
 
-function readConfiguredSubagentDepth(configPath: string): number | undefined {
+async function readConfiguredSubagentDepth(agentDir: string): Promise<number | undefined> {
+  const roots = [
+    path.join(agentDir, 'npm', 'node_modules'),
+    ...candidatePiSubagentsRoots({ extensionDir: path.dirname(fileURLToPath(import.meta.url)) }),
+  ];
+  const pkg = roots.map((root) => path.join(root, 'pi-subagents'))
+    .find((dir) => existsSync(path.join(dir, 'package.json')));
+  if (!pkg) return undefined;
   try {
-    return normalizeMaxSubagentDepth(JSON.parse(readFileSync(configPath, 'utf8'))?.maxSubagentDepth);
+    // shortcut: pi-subagents does not export its config loader publicly; this private path may move.
+    const { loadConfig } = await import(pathToFileURL(path.join(pkg, 'src', 'extension', 'config.js')).href);
+    return normalizeMaxSubagentDepth(loadConfig().maxSubagentDepth);
   } catch {
-    // Like pi-subagents loadConfig, an absent, unreadable or malformed file supplies no override.
+    // An unavailable loader or a rejected config cannot establish a configured ceiling.
     return undefined;
   }
 }
 
-function devLoopDepthRefusal(): string | undefined {
+async function devLoopDepthRefusal(): Promise<string | undefined> {
   const home = process.env.HOME || process.env.USERPROFILE || homedir();
   const agentDir = process.env.PI_CODING_AGENT_DIR?.replace(/^~(?:[/\\]|$)/, () => home + path.sep) || path.join(home, '.pi', 'agent');
   const configPath = path.join(agentDir, 'extensions', 'subagent', 'config.json');
   // Mirror the top-level branch of pi-subagents resolveCurrentMaxSubagentDepth. The hook
   // reads the live config file; a Pi restart is still needed for pi-subagents to load it.
   const depth = normalizeMaxSubagentDepth(process.env.PI_SUBAGENT_MAX_DEPTH)
-    ?? readConfiguredSubagentDepth(configPath)
+    ?? await readConfiguredSubagentDepth(agentDir)
     ?? DEFAULT_SUBAGENT_MAX_DEPTH;
   if (depth >= GATE_MIN_SUBAGENT_DEPTH) return undefined;
   return `GATE-EXEC-GATE-COORDINATOR: dev-loop requires subagent nesting depth ${GATE_MIN_SUBAGENT_DEPTH}; Pi is configured with ceiling ${depth}. `
@@ -126,7 +136,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
 
   // Read-only role enforcement on Pi (cross-harness-regression-contract.md): block shell for
   // read-only roles; Pi honours `{ block, reason }` from `tool_call`.
-  adapter.on('tool_call', (event, ctx) => {
+  adapter.on('tool_call', async (event, ctx) => {
     const { toolName, input } = event as { toolName?: string; input?: { command?: unknown } };
     const direct = toolName === 'subagent';
     if ((direct || toolName === 'subagent_launch') && ctx.cwd) {
@@ -135,7 +145,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
       // Direct calls treat the action 'null' as unset; workflow children mark resumes with a run ID.
       const fresh = direct ? sub.action === undefined || sub.action === 'null' : sub.resume === undefined;
       if (fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && typeof sub.agent === 'string' && sub.agent.trim() === 'dev-loop') {
-        const reason = devLoopDepthRefusal();
+        const reason = await devLoopDepthRefusal();
         if (reason) return { block: true, reason };
       }
       if (direct) {

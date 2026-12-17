@@ -57,14 +57,12 @@ On Pi, the `tool_call` hook checks fresh top-level `dev-loop` launches via `suba
 workflow `subagent_launch` calls, leaving resumes alone. It mirrors pi-subagents'
 `resolveCurrentMaxSubagentDepth`: `PI_SUBAGENT_MAX_DEPTH` (blank or whitespace
 means 0), then `maxSubagentDepth` in `extensions/subagent/config.json` under
-`PI_CODING_AGENT_DIR` (default `~/.pi/agent`), then 2. Below 3, set `PI_SUBAGENT_MAX_DEPTH=3`
-or unset the override and set `maxSubagentDepth` to 3 in that file, then restart Pi. The hook
-reads the live file, but pi-subagents loads it at registration: without a restart, the hook can
-pass while the round still fails closed at fan-out.
-
-The hook reads the depth from parseable JSON without validating the whole config. If pi-subagents
-rejects another field and falls back to `{}`, the hook can pass while fan-out fails even after a
-restart. Correct the invalid config or launch Pi with `PI_SUBAGENT_MAX_DEPTH=3`.
+`PI_CODING_AGENT_DIR` (default `~/.pi/agent`) if the installed pi-subagents loader accepts the
+config, then 2. If the loader is unavailable or rejects the config, the file cannot raise the
+ceiling. Below 3, set `PI_SUBAGENT_MAX_DEPTH=3` or unset the override, correct any invalid settings
+and set `maxSubagentDepth` to 3 in that file, then restart Pi. The hook reads the live file, but
+pi-subagents loads it at registration: without a restart, the hook can pass while the round still
+fails closed at fan-out.
 <!-- /pi-only -->
 
 ## Sleep-loop deny
