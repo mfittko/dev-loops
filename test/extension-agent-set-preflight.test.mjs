@@ -26,9 +26,9 @@ function dl(dir) {
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
 }
 
-function launch(cwd, input = { agent: "quality" }, toolName = "subagent") {
+function launch(cwd, input = { agent: "quality" }, toolName = "subagent", tools = []) {
   const events = new Map();
-  extension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }) });
+  extension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }), getAllTools: () => tools });
   return events.get("tool_call")({ toolName, input }, { cwd });
 }
 
@@ -57,18 +57,24 @@ async function withProject(fn) {
 const configSuffix = path.join("extensions", "subagent", "config.json");
 const rejectedDepthConfig = '{"maxSubagentDepth":3,"worktree":"invalid"}';
 
-function installSubagentLoader(agentDir, configPath, unavailable) {
-  const pkg = path.join(agentDir, "npm", "node_modules", "pi-subagents");
-  writeAt(path.join(pkg, "package.json"), '{"name":"pi-subagents","type":"module"}');
-  if (unavailable) return;
-  // Model the upstream loader's result, not its schema. Pi's real loader rejects this fixture.
-  writeAt(path.join(pkg, "src", "extension", "config.js"), `
-    import { readFileSync } from "node:fs";
-    export function loadConfig() {
-      const config = readFileSync(${JSON.stringify(configPath)}, "utf8");
-      return config === ${JSON.stringify(rejectedDepthConfig)} ? {} : JSON.parse(config);
-    }
-  `);
+function installSubagentLoader(installDir, configPath, { unavailable, fixedDepth, packageName = "pi-subagents" } = {}) {
+  const pkg = path.join(installDir, "npm", "node_modules", packageName);
+  const entry = path.join(pkg, "bundle", "index.js");
+  writeAt(path.join(pkg, "package.json"), JSON.stringify({ name: packageName, type: "module" }));
+  writeAt(entry, "export default function () {}\n");
+  if (!unavailable) {
+    // Model the upstream loader's result, not its schema. Pi's real loader rejects this fixture.
+    writeAt(path.join(pkg, "src", "extension", "config.js"), `
+      import { readFileSync } from "node:fs";
+      export function loadConfig() {
+        const fixedDepth = ${JSON.stringify(fixedDepth)};
+        if (fixedDepth !== undefined) return { maxSubagentDepth: fixedDepth };
+        const config = readFileSync(${JSON.stringify(configPath)}, "utf8");
+        return config === ${JSON.stringify(rejectedDepthConfig)} ? {} : JSON.parse(config);
+      }
+    `);
+  }
+  return entry;
 }
 
 const workflowLaunch = {
@@ -78,25 +84,34 @@ const workflowLaunch = {
 
 // pi-subagents 0.90.0 src/shared/types.js: resolveCurrentMaxSubagentDepth calls
 // normalizeMaxSubagentDepth, which coerces strings with Number (blank/whitespace -> 0).
-for (const { name, envDepth, config, dir, child, input, toolName, blockedAt, loaderUnavailable } of [
-  { name: "default ceiling 2", blockedAt: 2 },
+for (const {
+  name, envDepth, config, dir, child, input, toolName, blockedAt, fallback, loaderUnavailable,
+  projectTool, inactiveUserDepth, registration,
+} of [
+  { name: "default ceiling 2", blockedAt: 2, fallback: true },
   { name: "env ceiling 2 overrides config ceiling 3", envDepth: "2", config: '{"maxSubagentDepth":3}', blockedAt: 2 },
   { name: "empty env means ceiling 0", envDepth: "", config: '{"maxSubagentDepth":3}', blockedAt: 0 },
   { name: "whitespace env means ceiling 0", envDepth: " \t ", config: '{"maxSubagentDepth":3}', blockedAt: 0 },
   { name: "config ceiling 3", config: '{"maxSubagentDepth":3}' },
   { name: "env ceiling 3 overrides config ceiling 2", envDepth: "3", config: '{"maxSubagentDepth":2}' },
   { name: "fractional env falls back to config", envDepth: "2.5", config: '{"maxSubagentDepth":"3"}' },
-  { name: "negative ceiling falls back to default", config: '{"maxSubagentDepth":-1}', blockedAt: 2 },
-  { name: "invalid config JSON falls back to default", config: "{", blockedAt: 2 },
-  { name: "rejected config with ceiling 3 falls back to default", config: rejectedDepthConfig, blockedAt: 2 },
-  { name: "unavailable loader cannot confirm config ceiling 3", config: '{"maxSubagentDepth":3}', loaderUnavailable: true, blockedAt: 2 },
+  { name: "negative ceiling falls back to default", config: '{"maxSubagentDepth":-1}', blockedAt: 2, fallback: true },
+  { name: "invalid config JSON falls back to default", config: "{", blockedAt: 2, fallback: true },
+  { name: "rejected config with ceiling 3 falls back to default", config: rejectedDepthConfig, blockedAt: 2, fallback: true },
+  { name: "unavailable loader directs users to the env override", config: '{"maxSubagentDepth":3}', loaderUnavailable: true, blockedAt: 2, fallback: true },
+  { name: "project-only registered tool accepts ceiling 3", projectTool: true, config: '{"maxSubagentDepth":3}' },
+  { ...workflowLaunch, name: "workflow uses the registered project tool over a conflicting user copy", projectTool: true, inactiveUserDepth: 2, config: '{"maxSubagentDepth":3}' },
+  { name: "active project tool rejection cannot be overridden by an inactive user loader", projectTool: true, inactiveUserDepth: 3, config: rejectedDepthConfig, blockedAt: 2, fallback: true },
+  { name: "missing tool provenance cannot select an installed user loader", registration: "missing", config: '{"maxSubagentDepth":3}', blockedAt: 2, fallback: true },
+  { name: "relative tool provenance is not used to load a package", registration: "relative", config: '{"maxSubagentDepth":3}', blockedAt: 2, fallback: true },
+  { name: "a different registered package cannot select an installed user loader", registration: "different-package", config: '{"maxSubagentDepth":3}', blockedAt: 2, fallback: true },
   { name: "default agent directory", dir: ".pi/agent", config: '{"maxSubagentDepth":3}' },
   { name: "home-relative agent directory", dir: "~/agent", config: '{"maxSubagentDepth":3}' },
   { name: "child process leaves inherited ceiling to Pi", child: "1" },
   { name: "other agents are not blocked", input: { agent: "quality" } },
   { name: "management action is not a launch", input: { action: "get", agent: "dev-loop" } },
-  { name: "trimmed direct launch with unset action", input: { action: "null", agent: " dev-loop " }, blockedAt: 2 },
-  { ...workflowLaunch, name: "fresh workflow launch is blocked at ceiling 2", blockedAt: 2 },
+  { name: "trimmed direct launch with unset action", input: { action: "null", agent: " dev-loop " }, blockedAt: 2, fallback: true },
+  { ...workflowLaunch, name: "fresh workflow launch is blocked at ceiling 2", blockedAt: 2, fallback: true },
   { ...workflowLaunch, name: "fresh workflow launch proceeds at ceiling 3", envDepth: "3" },
   { ...workflowLaunch, name: "workflow resume is not a fresh launch", input: { ...workflowLaunch.input, resume: "run-1" } },
   {
@@ -110,7 +125,16 @@ for (const { name, envDepth, config, dir, child, input, toolName, blockedAt, loa
     withProject(async (root) => {
       const agentDir = path.join(root, dir === ".pi/agent" ? dir : "agent");
       const configPath = path.join(agentDir, configSuffix);
-      installSubagentLoader(agentDir, configPath, loaderUnavailable);
+      const userEntry = !projectTool || inactiveUserDepth !== undefined
+        ? installSubagentLoader(agentDir, configPath, { unavailable: loaderUnavailable, fixedDepth: inactiveUserDepth })
+        : undefined;
+      const entry = projectTool
+        ? installSubagentLoader(path.join(root, "project", ".pi"), configPath)
+        : userEntry;
+      const sourcePath = registration === "different-package"
+        ? installSubagentLoader(agentDir, configPath, { packageName: "other" })
+        : registration === "relative" ? path.relative(process.cwd(), entry) : entry;
+      const tools = registration === "missing" ? [] : [{ name: "subagent", sourceInfo: { path: sourcePath } }];
       if (config !== undefined) writeAt(configPath, config);
       const env = {
         HOME: root,
@@ -127,16 +151,18 @@ for (const { name, envDepth, config, dir, child, input, toolName, blockedAt, loa
       };
       try {
         apply(Object.entries(env));
-        const result = await launch(root, input ?? { agent: "dev-loop" }, toolName);
+        const cwd = projectTool ? path.join(root, "project") : root;
+        const result = await launch(cwd, input ?? { agent: "dev-loop" }, toolName, tools);
         if (blockedAt === undefined) {
           assert.deepEqual(result, { block: false });
         } else {
           assert.equal(result.block, true);
-          assert.ok(result.reason.includes(`ceiling ${blockedAt}`));
+          assert.ok(result.reason.includes(`${fallback ? "fallback" : "configured"} ceiling ${blockedAt}`));
           assert.ok(result.reason.includes(configPath));
-          assert.match(result.reason, /PI_SUBAGENT_MAX_DEPTH=3/);
+          assert.match(result.reason, /Set PI_SUBAGENT_MAX_DEPTH=3 and restart Pi/);
           assert.match(result.reason, /maxSubagentDepth to 3/);
-          assert.match(result.reason, /restart Pi/);
+          assert.match(result.reason, /only if the active loader accepts the file and no PI_SUBAGENT_MAX_DEPTH override takes precedence/);
+          if (fallback) assert.match(result.reason, /could not verify the configured ceiling/);
         }
       } finally {
         apply(previous);

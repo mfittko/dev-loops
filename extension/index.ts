@@ -1,5 +1,5 @@
 import { executeDevLoopsCommand, inspectResultSeverity } from '../lib/dev-loops-core.mjs';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +9,6 @@ import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adap
 import { loadDevLoopConfig, resolveRoleModel } from '@dev-loops/core/config';
 import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
 import {
-  candidatePiSubagentsRoots,
   createChildRoleGateRegistrar,
   loadRegisterRequiredChildExtensions,
 } from './required-child-extensions.ts';
@@ -41,36 +40,43 @@ function normalizeMaxSubagentDepth(value: unknown): number | undefined {
   return typeof depth === 'number' && Number.isInteger(depth) && depth >= 0 ? depth : undefined;
 }
 
-async function readConfiguredSubagentDepth(agentDir: string): Promise<number | undefined> {
-  const roots = [
-    path.join(agentDir, 'npm', 'node_modules'),
-    ...candidatePiSubagentsRoots({ extensionDir: path.dirname(fileURLToPath(import.meta.url)) }),
-  ];
-  const pkg = roots.map((root) => path.join(root, 'pi-subagents'))
-    .find((dir) => existsSync(path.join(dir, 'package.json')));
-  if (!pkg) return undefined;
+async function readConfiguredSubagentDepth(pi: ExtensionAPI): Promise<number | undefined> {
   try {
-    // shortcut: pi-subagents does not export its config loader publicly; this private path may move.
-    const { loadConfig } = await import(pathToFileURL(path.join(pkg, 'src', 'extension', 'config.js')).href);
-    return normalizeMaxSubagentDepth(loadConfig().maxSubagentDepth);
+    // Follow Pi's registered subagent tool, not the launch cwd or another installed copy.
+    const sourcePath = pi.getAllTools?.().find((tool) => tool.name === 'subagent')?.sourceInfo?.path;
+    if (!sourcePath || !path.isAbsolute(sourcePath)) return undefined;
+    // An explicit Pi extension path can point inside the package (e.g. bundle/index.js).
+    for (let dir = path.dirname(realpathSync(sourcePath)); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      const manifest = path.join(dir, 'package.json');
+      if (!existsSync(manifest)) continue;
+      if (JSON.parse(readFileSync(manifest, 'utf8')).name !== 'pi-subagents') return undefined;
+      // pi-subagents does not export its config loader publicly; this private path may move.
+      const { loadConfig } = await import(pathToFileURL(path.join(dir, 'src', 'extension', 'config.js')).href);
+      return normalizeMaxSubagentDepth(loadConfig().maxSubagentDepth);
+    }
   } catch {
-    // An unavailable loader or a rejected config cannot establish a configured ceiling.
+    // Unavailable registration, loader, or config cannot establish a configured ceiling.
     return undefined;
   }
 }
 
-async function devLoopDepthRefusal(): Promise<string | undefined> {
+async function devLoopDepthRefusal(pi: ExtensionAPI): Promise<string | undefined> {
   const home = process.env.HOME || process.env.USERPROFILE || homedir();
   const agentDir = process.env.PI_CODING_AGENT_DIR?.replace(/^~(?:[/\\]|$)/, () => home + path.sep) || path.join(home, '.pi', 'agent');
   const configPath = path.join(agentDir, 'extensions', 'subagent', 'config.json');
   // Mirror the top-level branch of pi-subagents resolveCurrentMaxSubagentDepth. The hook
   // reads the live config file; a Pi restart is still needed for pi-subagents to load it.
-  const depth = normalizeMaxSubagentDepth(process.env.PI_SUBAGENT_MAX_DEPTH)
-    ?? await readConfiguredSubagentDepth(agentDir)
-    ?? DEFAULT_SUBAGENT_MAX_DEPTH;
+  const configuredDepth = normalizeMaxSubagentDepth(process.env.PI_SUBAGENT_MAX_DEPTH)
+    ?? await readConfiguredSubagentDepth(pi);
+  const depth = configuredDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH;
   if (depth >= GATE_MIN_SUBAGENT_DEPTH) return undefined;
-  return `GATE-EXEC-GATE-COORDINATOR: dev-loop requires subagent nesting depth ${GATE_MIN_SUBAGENT_DEPTH}; Pi is configured with ceiling ${depth}. `
-    + `Set PI_SUBAGENT_MAX_DEPTH=${GATE_MIN_SUBAGENT_DEPTH}, or unset that override and set maxSubagentDepth to ${GATE_MIN_SUBAGENT_DEPTH} in ${configPath}; then restart Pi.`;
+  const ceiling = configuredDepth === undefined
+    ? `The hook could not verify the configured ceiling and is using fallback ceiling ${depth}.`
+    : `The hook found a configured ceiling ${depth}.`;
+  return `GATE-EXEC-GATE-COORDINATOR: dev-loop requires subagent nesting depth ${GATE_MIN_SUBAGENT_DEPTH}. ${ceiling} `
+    + `Set PI_SUBAGENT_MAX_DEPTH=${GATE_MIN_SUBAGENT_DEPTH} and restart Pi. `
+    + `Alternatively, set maxSubagentDepth to ${GATE_MIN_SUBAGENT_DEPTH} in ${configPath} and restart Pi. `
+    + `The file option works only if the active loader accepts the file and no PI_SUBAGENT_MAX_DEPTH override takes precedence.`;
 }
 
 // `syncPackagedAgents` remaps the harness-neutral `tools:` frontmatter to Pi
@@ -145,7 +151,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
       // Direct calls treat the action 'null' as unset; workflow children mark resumes with a run ID.
       const fresh = direct ? sub.action === undefined || sub.action === 'null' : sub.resume === undefined;
       if (fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && typeof sub.agent === 'string' && sub.agent.trim() === 'dev-loop') {
-        const reason = await devLoopDepthRefusal();
+        const reason = await devLoopDepthRefusal(pi);
         if (reason) return { block: true, reason };
       }
       if (direct) {
