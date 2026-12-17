@@ -103,7 +103,7 @@ const isFixer = normalizeAgentType(agentType) === FIXER_AGENT_TYPE;
 const fixerAttempt = isFixer && isFixerPullAttempt(command);
 const workerContext = parseWorkerContextPull(command, agentType);
 const templatePull = parseRoleTemplatePullLine(command);
-// A pull that names `--repo-root` lists the checkouts of that repository, which may differ from the session's (issue 4181).
+// A pull that names `--repo-root` lists the checkouts of that repository, which may differ from the session's.
 const namedRoot = workerContext?.root ?? templatePull?.root ?? null;
 const checkouts = fixerAttempt || workerContext || templatePull?.executionIdentity ? listCheckouts(namedRoot ?? cwd) : [];
 const mainRoot = checkouts[0]?.root ?? null;
