@@ -1390,16 +1390,30 @@ const ISSUELESS_BASE_REF_CANDIDATES = ["origin/HEAD", "origin/main", "origin/mas
 
 const OVER_THRESHOLD_RECOVERY = "On a branch stacked on another local branch, rerun with `--base <parent-branch>` to measure against the parent. Otherwise provide `--issue <n>`, or set `localImplementation.issueless` in .devloops for any-scope issue-less PR-first.";
 
-/** The full ref of an existing branch `--base` names, or `null` (a tag, commit id, `HEAD`, the current branch or a missing branch). */
+/**
+ * Check that `--base` names an existing branch ref other than the current branch, its upstream or a remote copy of it.
+ * Matches the exact ref name (for-each-ref), never a revision expression such as `feature~1` or `main^{tree}`.
+ * Returns `{ ref }` or `{ refusal }` (invalid_base, or scope_detection_failed when git itself fails).
+ */
 function resolveBaseBranchRef(cwd, base) {
   const git = (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
-  let current = null;
-  try { current = git(["symbolic-ref", "--short", "HEAD"]); } catch { /* detached HEAD */ }
-  if (base === current) return null;
-  for (const ref of [`refs/heads/${base}`, `refs/remotes/${base}`]) {
-    try { return git(["rev-parse", "--verify", "--quiet", ref]) ? ref : null; } catch { /* try the next namespace */ }
+  const invalid = { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} is not an existing branch other than the current branch` } };
+  try {
+    const refs = git(["for-each-ref", "--format=%(refname)", `refs/heads/${base}`, `refs/remotes/${base}`]).split("\n");
+    const ref = [`refs/heads/${base}`, `refs/remotes/${base}`].find((candidate) => refs.includes(candidate));
+    if (!ref) return invalid;
+    let currentRef = "";
+    try { currentRef = git(["symbolic-ref", "-q", "HEAD"]); } catch (error) { if (error.status !== 1) throw error; /* detached HEAD */ }
+    if (ref === currentRef) return invalid;
+    if (currentRef) {
+      if (ref.startsWith("refs/remotes/") && ref.endsWith(`/${currentRef.slice("refs/heads/".length)}`)) return invalid;
+      if (ref === git(["for-each-ref", "--format=%(upstream)", currentRef])) return invalid;
+    }
+    return { ref };
+  } catch (error) {
+    if (error.status === 1) return invalid;
+    return { refusal: { eligible: false, reason: "scope_detection_failed", detail: String(error.stderr || error.message).trim() } };
   }
-  return null;
 }
 
 function resolveIssuelessMergeBase(cwd, candidates) {
@@ -1436,9 +1450,9 @@ function configuredBaseBranch(config) {
  * full-fanout gate dispatch, so "genuinely small" means the same thing
  * everywhere in the repo. Refusal reasons: light_mode_disabled,
  * scope_detection_failed, over_threshold, config_source_touch and
- * size_outcome_unavailable.
+ * size_outcome_unavailable and invalid_base.
  *
- * Scope is measured from the merge-base with the default branch to the
+ * Scope is measured from the merge-base with the default branch or `--base` parent to the
  * working tree (`git diff --stat <merge-base>`), so multi-commit branches and
  * uncommitted changes are both counted — a HEAD~1-only measure would fail
  * open on a branch whose earlier commits already exceed the threshold. Fails
@@ -1455,10 +1469,9 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
     return { eligible: false, reason: "light_mode_disabled" };
   }
   // An explicit --base names the parent of a stacked branch and replaces the default-branch candidates; an unusable value fails closed.
-  const baseRef = base === undefined ? null : resolveBaseBranchRef(cwd, base);
-  if (base !== undefined && baseRef === null) {
-    return { eligible: false, reason: "invalid_base", detail: `--base ${base} is not an existing branch other than the current branch` };
-  }
+  const baseCheck = base === undefined ? {} : resolveBaseBranchRef(cwd, base);
+  if (baseCheck.refusal) return baseCheck.refusal;
+  const baseRef = baseCheck.ref ?? null;
   // A configured workflow.baseBranch takes priority over the generic
   // candidate list — the whole point of the config knob is that the default
   // branch is NOT the right merge-base (e.g. a spike branch that must never
@@ -1473,7 +1486,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
     return {
       eligible: false,
       reason: "scope_detection_failed",
-      detail: `no merge-base with any default-branch candidate (${candidates.join(", ")})`,
+      detail: baseRef ? `no merge-base with the --base ref (${baseRef})` : `no merge-base with any default-branch candidate (${candidates.join(", ")})`,
     };
   }
   // detectScope with only `base` diffs base..working-tree in one measure
@@ -1533,8 +1546,10 @@ export function buildLightweightIssuelessInput({ config, cwd, base }) {
   // tracker and who cannot mint a GitHub issue for big work. Review depth is
   // unaffected: gate dispatch re-measures scope itself and fails safe to
   // full_fanout over threshold.
-  if (!resolveIssuelessEnabled(config)) {
-    const eligibility = resolveIssuelessLightweightEligibility(config, cwd, { base });
+  // An explicit --base is validated even when issueless sanctions any scope.
+  const issueless = resolveIssuelessEnabled(config);
+  if (!issueless || base !== undefined) {
+    const eligibility = issueless ? (resolveBaseBranchRef(cwd, base).refusal ?? { eligible: true }) : resolveIssuelessLightweightEligibility(config, cwd, { base });
     if (!eligibility.eligible) {
       if (eligibility.reason === "light_mode_disabled") {
         throw new Error("--lightweight without --issue (issue-less PR-first) requires localImplementation.lightMode.enabled in .devloops; enable light mode, set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.");

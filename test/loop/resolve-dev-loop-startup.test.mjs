@@ -4135,6 +4135,7 @@ test("resolveIssuelessLightweightEligibility: a stacked branch whose own change 
     const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base: "integration" });
     assert.equal(result.eligible, false, JSON.stringify(result));
     assert.equal(result.reason, "over_threshold");
+    assert.equal(result.scope.linesChanged, 10, "measured against the parent, not main");
     let refusal;
     try { buildLightweightIssuelessInput({ config: STACKED_CONFIG, cwd: tempDir, base: "integration" }); } catch (error) { refusal = error; }
     assert.equal(refusal?.reason, "over_threshold");
@@ -4149,7 +4150,8 @@ test("resolveIssuelessLightweightEligibility: --base values that are not another
     await initDivergedBaseBranchRepo(tempDir);
     const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tempDir, encoding: "utf8" }).trim();
     execFileSync("git", ["update-ref", "refs/tags/v-tag", "HEAD"], { cwd: tempDir, stdio: "ignore" });
-    for (const base of ["HEAD", "@", "HEAD~1", sha, "v-tag", "feature", "no-such-branch", "-x"]) {
+    execFileSync("git", ["update-ref", "refs/remotes/origin/feature", "HEAD"], { cwd: tempDir, stdio: "ignore" });
+    for (const base of ["HEAD", "@", "HEAD~1", sha, "v-tag", "feature", "no-such-branch", "-x", "feature~1", "integration~1", "integration^", "main^{tree}", "origin/feature"]) {
       const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base });
       assert.equal(result.reason, "invalid_base", base);
       assert.throws(() => buildLightweightIssuelessInput({ config: STACKED_CONFIG, cwd: tempDir, base }), /--base/, base);
@@ -4157,9 +4159,20 @@ test("resolveIssuelessLightweightEligibility: --base values that are not another
   }, { prefix: "resolve-dev-loop-stacked-bad-base-" });
 });
 
+test("buildLightweightIssuelessInput: an invalid --base is refused even when issueless sanctions any scope", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    const config = { ...STACKED_CONFIG, localImplementation: { ...STACKED_CONFIG.localImplementation, issueless: true } };
+    assert.throws(() => buildLightweightIssuelessInput({ config, cwd: tempDir, base: "integration^" }), /--base/);
+    assert.ok(buildLightweightIssuelessInput({ config, cwd: tempDir, base: "integration" }));
+  }, { prefix: "resolve-dev-loop-stacked-issueless-" });
+});
+
 test("parseResolveDevLoopStartupCliArgs: --base needs --lightweight alone and a non-dash value", () => {
   assert.equal(parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "feature-a"]).base, "feature-a");
   assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "--x"]), /--base/);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "-x"]), /--base <ref> must not start with '-'/);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base=-x"]), /--base <ref> must not start with '-'/);
   assert.throws(() => parseResolveDevLoopStartupCliArgs(["--base", "x"]), /--base/);
   for (const mode of [["--issue", "1"], ["--pr", "1"], ["--input", "f.json"], ["--plan-file", "p.md"], ["--spike", "s.md"]]) {
     assert.throws(() => parseResolveDevLoopStartupCliArgs([...mode, "--lightweight", "--base", "x"]), /--base/, mode[0]);
