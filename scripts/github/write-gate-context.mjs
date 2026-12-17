@@ -2318,7 +2318,7 @@ export function renderReviewEarlierItems(capture, priorLog) {
       return { ...thread, summary: `${locate(raw?.path, raw?.line)}${oneLineSummary(root ? root.body : thread.comments[0]?.body)}` };
     });
   const ids = new Set(items.map((item) => item.threadId));
-  const ledgerItem = (id, text, location = "") => ({ threadId: id, isResolved: false, summary: `${location}${oneLineSummary(text)}`, comments: [{ author: "ledger", body: String(text ?? "") }] });
+  const ledgerItem = (id, text, location = "", cut = oneLineSummary) => ({ threadId: id, isResolved: false, summary: `${location}${cut(text)}`, comments: [{ author: "ledger", body: String(text ?? "") }] });
   for (const finding of Array.isArray(priorLog?.findings) ? priorLog.findings : []) {
     // ADR 3905: a gate-evidence finding is a tooling finding that stays with the operator, so it never becomes a posted earlier item.
     if (!isOpenReviewFinding(finding) || typeof finding.summary !== "string" || finding.angle === "gate-evidence") continue;
@@ -2331,7 +2331,8 @@ export function renderReviewEarlierItems(capture, priorLog) {
     const priorFp = /^finding:(.+)$/.exec(prior.id)?.[1];
     if (prior.status === "addressed" || ids.has(prior.id) || (priorFp && covered.has(priorFp))) continue;
     ids.add(prior.id);
-    items.push(ledgerItem(prior.id, prior.summary));
+    // The stored summary was cut when the item was created, so it is kept unchanged (the location prefix must not count again).
+    items.push(ledgerItem(prior.id, prior.summary, "", (text) => String(text ?? "")));
   }
   return items;
 }

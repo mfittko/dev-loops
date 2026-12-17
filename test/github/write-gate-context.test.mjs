@@ -11919,11 +11919,19 @@ for (const [index, [name, failure]] of [["the reviews", { failReviews: true }], 
 }
 
 test("review earlier items: a text longer than 160 characters is cut at a word boundary and ends with an ellipsis, a short text and a text without a space keep their form", () => {
-  const summaryOf = (summary) => renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [], priorItems: [{ id: "PRRT_x", status: "not_addressed", summary }] })[0].summary;
+  const summaryOf = (summary) => renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [{ severity: "medium", angle: "scope", summary, judgeDisposition: "unjudged" }], priorItems: [] })[0].summary;
   const words = "alpha beta gamma delta ".repeat(20).trim();
   const cut = summaryOf(words);
   assert.ok(cut.endsWith("…") && cut.length <= 160, cut);
   assert.ok(words.startsWith(cut.slice(0, -1)) && words[cut.length - 1] === " ", "the cut falls on a word boundary");
   assert.equal(summaryOf("short text"), "short text");
   assert.equal(summaryOf("x".repeat(300)), `${"x".repeat(159)}…`);
+});
+
+test("review earlier items: a located summary carried as a priorItems entry is kept unchanged, the location is not counted again", () => {
+  const finding = { severity: "medium", angle: "scope", summary: "word ".repeat(30).trim(), files: ["src/".padEnd(36, "d") + ".mjs"], line: 12, judgeDisposition: "unjudged" };
+  const [first] = renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [finding], priorItems: [] });
+  assert.ok(first.summary.length > 160, "the located summary is longer than the text limit");
+  const [carried] = renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [], priorItems: [{ id: first.threadId, status: "not_addressed", summary: first.summary }] });
+  assert.equal(carried.summary, first.summary);
 });
