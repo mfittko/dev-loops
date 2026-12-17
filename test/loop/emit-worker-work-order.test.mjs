@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { mock, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
@@ -443,6 +443,37 @@ test("Claude Edit refuses a prose-only developer, another agent's pull and anoth
     assert.equal(JSON.parse(stalePull.stdout).refusal, "dispatch_reference_mismatch");
     const staleHandback = await runNode(verifier, ["--role", "developer", executionIdentity], { cwd: checkout });
     assert.equal(JSON.parse(staleHandback.stdout).reason, "dispatch_reference_mismatch");
+  });
+});
+
+test("Claude Edit grants a developer of a second repository whose pulls name --repo-root", async () => {
+  await withTempDir(async (dir) => {
+    const root = await realpath(dir);
+    const repoA = path.join(root, "a");
+    const repoB = path.join(root, "b");
+    await mkdir(repoA);
+    await mkdir(repoB);
+    initGitFixture(repoA, { branch: "main" });
+    initGitFixture(repoB, { branch: "main" });
+    const checkout = path.join(repoB, "implementation");
+    runGitFixture(repoB, ["worktree", "add", "-qb", "implementation", checkout]);
+    await writeFile(path.join(checkout, "plan.md"), spec);
+    const emission = await runNode(emitter, ["--role", "developer", "--repo", "o/r", "--harness", "claude", "--plan-file", "plan.md"], { cwd: checkout });
+    assert.equal(emission.code, 0, emission.stderr || emission.stdout);
+    const { dispatchPrompt, executionIdentity } = JSON.parse(emission.stdout);
+    const contextLine = dispatchPrompt.match(/`([^`]+)`/)[1];
+    const templateLine = `dev-loops-run --repo-root ${checkout} scripts/github/pull-work-order.mjs --role developer ${executionIdentity}`;
+    const edit = (agent) => claudeHook("write", repoA, { file_path: path.join(checkout, "product.mjs") }, agent);
+    assert.equal(edit("agent-a"), "deny", "a developer that did not pull has no grant");
+    assert.equal(claudeHook("bash", repoA, { command: contextLine }, "agent-a"), "allow");
+    assert.equal((await runNode(puller, [executionIdentity], { cwd: checkout })).code, 0);
+    assert.equal(claudeHook("bash", repoA, { command: templateLine }, "agent-a"), "allow");
+    assert.equal((await runNode(puller, ["--role", "developer", executionIdentity], { cwd: checkout })).code, 0);
+    assert.equal(edit("agent-a"), "allow");
+    assert.equal(edit("agent-b"), "deny");
+    const markers = (repo) => readdir(path.join(repo, "tmp", "work-order-receipts", "fixer-agents")).catch(() => []);
+    assert.equal((await markers(repoB)).length, 2, "both markers land under the loop repository");
+    assert.equal((await markers(repoA)).length, 0, "no marker lands under the session repository");
   });
 });
 
