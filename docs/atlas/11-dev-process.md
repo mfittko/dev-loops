@@ -151,7 +151,7 @@ stateDiagram-v2
 
 Type: `flowchart`
 
-How startup selects the authoritative artifact. `strategy` in `.devloops` sets only the routing preference. The explicit startup flag selects the artifact for each run. `--lightweight` composes only with `--issue`, is rejected with `--plan-file`, and used alone requires light mode and an in-threshold change unless `localImplementation.issueless` is set. Derived from `scripts/loop/resolve-dev-loop-startup.mjs`, `packages/core/src/config/config.mjs` and `skills/docs/artifact-authority-contract.md`.
+How startup selects the authoritative artifact. `strategy` in `.devloops` sets only the routing preference. The explicit startup flag selects the artifact for each run. `--lightweight` composes only with `--issue`, is rejected with `--plan-file`, and used alone requires light mode and an in-threshold change unless `localImplementation.issueless` is set. An explicit `--base` must name an existing branch other than the current one on both branches. Derived from `scripts/loop/resolve-dev-loop-startup.mjs`, `packages/core/src/config/config.mjs` and `skills/docs/artifact-authority-contract.md`.
 
 ```mermaid
 flowchart TD
@@ -167,9 +167,10 @@ flowchart TD
   FL -->|"--lightweight alone"| LWE{"issueless set?"}
   FL -->|"--lightweight --plan-file"| REJ["reject: opposites"]
   LWE -->|"yes"| LW2["Issue-less PR-first, any scope"]
+  LWE -->|"yes, invalid --base"| ERR
   LWE -->|"no"| ELI{"light mode on and change within cap?"}
   ELI -->|"yes"| LW2
-  ELI -->|"no"| ERR["throw: light_mode_disabled / scope_detection_failed / over_threshold / config_source_touch / size_outcome_unavailable"]
+  ELI -->|"no"| ERR["throw: light_mode_disabled / scope_detection_failed / over_threshold / config_source_touch / size_outcome_unavailable / invalid_base"]
 ```
 
 <a id="d148"></a>

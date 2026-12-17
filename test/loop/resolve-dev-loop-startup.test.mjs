@@ -16,6 +16,7 @@ import { boardRunChild } from "../projects/_fixtures.mjs";
 import {
   buildResolveDevLoopStartupResult,
   buildAutoResolvedInput,
+  buildLightweightIssuelessInput,
   parseResolveDevLoopStartupCliArgs,
   summarizeCanonicalState,
   resolveIssuelessLightweightEligibility,
@@ -4111,6 +4112,107 @@ test("resolveIssuelessLightweightEligibility: configured workflow.baseBranch ove
     assert.equal(result.eligible, true, JSON.stringify(result));
     assert.equal(result.scope.linesChanged, 1);
   }, { prefix: "resolve-dev-loop-basebranch-set-" });
+});
+
+// ── stacked branch: parent base (#4184) ───
+const STACKED_CONFIG = { version: 1, localImplementation: { lightMode: { enabled: true, maxFiles: 3, maxLines: 5 } } };
+
+test("resolveIssuelessLightweightEligibility: an unchanged stacked branch passes against its explicit --base parent", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir); // feature has no commits of its own
+    const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base: "integration" });
+    assert.equal(result.eligible, true, JSON.stringify(result));
+    assert.equal(result.scope.linesChanged, 0);
+  }, { prefix: "resolve-dev-loop-stacked-base-" });
+});
+
+test("resolveIssuelessLightweightEligibility: a stacked branch whose own change exceeds the threshold is refused with a recovery", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    await writeFile(path.join(tempDir, "own.mjs"), Array.from({ length: 10 }, (_, i) => `own-${i}\n`).join(""), "utf8");
+    execFileSync("git", ["add", "."], { cwd: tempDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "own big change"], { cwd: tempDir, stdio: "ignore" });
+    const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base: "integration" });
+    assert.equal(result.eligible, false, JSON.stringify(result));
+    assert.equal(result.reason, "over_threshold");
+    assert.equal(result.scope.linesChanged, 10, "measured against the parent, not main");
+    let refusal;
+    try { buildLightweightIssuelessInput({ config: STACKED_CONFIG, cwd: tempDir, base: "integration" }); } catch (error) { refusal = error; }
+    assert.equal(refusal?.reason, "over_threshold");
+    assert.match(refusal.recovery, /--base <parent-branch>/);
+    assert.match(refusal.recovery, /--issue <n>/);
+    assert.match(refusal.recovery, /localImplementation\.issueless/);
+  }, { prefix: "resolve-dev-loop-stacked-over-" });
+});
+
+test("resolveIssuelessLightweightEligibility: --base values that are not another existing branch fail closed naming --base", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tempDir, encoding: "utf8" }).trim();
+    execFileSync("git", ["update-ref", "refs/tags/v-tag", "HEAD"], { cwd: tempDir, stdio: "ignore" });
+    for (const base of ["HEAD", "@", "HEAD~1", sha, "v-tag", "feature", "no-such-branch", "-x", "feature~1", "integration~1", "integration^", "main^{tree}"]) {
+      const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base });
+      assert.equal(result.reason, "invalid_base", base);
+      assert.throws(() => buildLightweightIssuelessInput({ config: STACKED_CONFIG, cwd: tempDir, base }), /--base/, base);
+    }
+  }, { prefix: "resolve-dev-loop-stacked-bad-base-" });
+});
+
+test("resolveIssuelessLightweightEligibility: a remote parent whose last segment equals the current branch, and a tracked parent, are accepted", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    execFileSync("git", ["update-ref", "refs/remotes/origin/team/feature", "HEAD"], { cwd: tempDir, stdio: "ignore" });
+    execFileSync("git", ["branch", "--set-upstream-to=integration"], { cwd: tempDir, stdio: "ignore" });
+    for (const base of ["origin/team/feature", "integration"]) {
+      const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base });
+      assert.equal(result.eligible, true, `${base}: ${JSON.stringify(result)}`);
+    }
+  }, { prefix: "resolve-dev-loop-stacked-remote-parent-" });
+});
+
+test("buildLightweightIssuelessInput: a git failure while checking --base names --base, not git diff", async () => {
+  await withTempDir(async (tempDir) => {
+    assert.throws(() => buildLightweightIssuelessInput({ config: STACKED_CONFIG, cwd: tempDir, base: "x" }), (error) => /--base/.test(error.message) && !/git diff failed/.test(error.message));
+  }, { prefix: "resolve-dev-loop-stacked-nogit-" });
+});
+
+test("buildLightweightIssuelessInput: an invalid --base is refused even when issueless sanctions any scope", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    const config = { ...STACKED_CONFIG, localImplementation: { ...STACKED_CONFIG.localImplementation, issueless: true } };
+    assert.throws(() => buildLightweightIssuelessInput({ config, cwd: tempDir, base: "integration^" }), /--base/);
+    assert.ok(buildLightweightIssuelessInput({ config, cwd: tempDir, base: "integration" }));
+  }, { prefix: "resolve-dev-loop-stacked-issueless-" });
+});
+
+test("parseResolveDevLoopStartupCliArgs: --base needs --lightweight alone and a non-dash value", () => {
+  assert.equal(parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "feature-a"]).base, "feature-a");
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "--x"]), /--base/);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "-x"]), /--base <branch> must not start with '-'/);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base=-x"]), /--base <branch> must not start with '-'/);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--base", "x"]), /--base/);
+  for (const mode of [["--issue", "1"], ["--pr", "1"], ["--input", "f.json"], ["--plan-file", "p.md"], ["--spike", "s.md"]]) {
+    assert.throws(() => parseResolveDevLoopStartupCliArgs([...mode, "--lightweight", "--base", "x"]), /--base/, mode[0]);
+  }
+});
+
+test("runCli --lightweight --base: reaches the eligibility check, and an oversized stacked change is refused with a recovery field", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    await writeFile(path.join(tempDir, ".devloops"), "version: 1\nlocalImplementation:\n  lightMode:\n    enabled: true\n    maxFiles: 3\n    maxLines: 5\n", "utf8");
+    const ok = await runNode(["--lightweight", "--base", "integration", "--no-reconcile"], { cwd: tempDir });
+    assert.equal(ok.code, 0, ok.stderr);
+    const own = Array.from({ length: 10 }, (_, i) => `own-${i}\n`).join("");
+    await writeFile(path.join(tempDir, "own.mjs"), own, "utf8");
+    execFileSync("git", ["add", "own.mjs"], { cwd: tempDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "own big change"], { cwd: tempDir, stdio: "ignore" });
+    // A real process: the in-process runNode drops the typed refusal's recovery field.
+    const refused = await runNodeHelper(scriptPath, ["--lightweight", "--base", "integration", "--no-reconcile"], { cwd: tempDir });
+    assert.notEqual(refused.code, 0);
+    const payload = JSON.parse(refused.stderr.trim().split("\n").pop());
+    assert.equal(payload.reason, "over_threshold");
+    assert.match(payload.recovery, /--base <parent-branch>.*--issue <n>.*localImplementation\.issueless/);
+  }, { prefix: "resolve-dev-loop-stacked-cli-" });
 });
 
 test("runCli --input STRIPS an injected canonicalSpecSource (injection guard, end-to-end)", async () => {

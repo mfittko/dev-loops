@@ -37,6 +37,9 @@ Everything after the tag is hands-off.
 
    A stable bump folds every `## <version>-*` prerelease section into one
    `## <version>` section. No consolidation PR is needed.
+   For a late fix on a stable release PR, merge `main` into the release
+   branch and run the bump again: the pending fragments fold into the
+   existing `## <version>` section after its earlier entries.
 
    The generated forms carry no version pin: they run `dev-loops-run
    cli/index.mjs <ns> <sub>`, which resolves a live dev-loops checkout and
