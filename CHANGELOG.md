@@ -176,6 +176,10 @@ All notable changes to this project will be documented in this file.
 - A reject close on the findings-json path quotes the judge rationale, and the launcher prints a skipped checkout directory as a quoted string (#3952)
 - The PR viewer now answers "Envelope unavailable" for a closed PR when a warning line precedes the JSON on stderr (#3952)
 - A gate close reply reads the human-lead summary line of a finding (#3952)
+- On Claude Code, a developer, docs or quality worker of a loop that runs in a second repository finds its grant, because the hook binds it in the repository that --repo-root names (#4181)
+- `loop startup --lightweight --base <branch>` measures a stacked local branch against its parent branch, and the oversize refusal names its recovery routes (#4184)
+- The installed commit-msg guard runs in a repository whose root `package.json` sets `"type": "commonjs"` (#4186)
+- `bump-version.mjs` folds pending changelog fragments into an existing stable `## <version>` section (#4188)
 
 ## 1.1.0
 
