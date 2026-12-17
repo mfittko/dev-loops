@@ -102,7 +102,10 @@ const isFixer = normalizeAgentType(agentType) === FIXER_AGENT_TYPE;
 // Bound template pulls record any role. Editing workers record both pulls.
 const fixerAttempt = isFixer && isFixerPullAttempt(command);
 const workerContext = parseWorkerContextPull(command, agentType);
-const checkouts = fixerAttempt || workerContext || parseRoleTemplatePullLine(command)?.executionIdentity ? listCheckouts(cwd) : [];
+const templatePull = parseRoleTemplatePullLine(command);
+// A pull that names `--repo-root` lists the checkouts of that repository, which may differ from the session's (issue 4181).
+const namedRoot = workerContext?.root ?? templatePull?.root ?? null;
+const checkouts = fixerAttempt || workerContext || templatePull?.executionIdentity ? listCheckouts(namedRoot ?? cwd) : [];
 const mainRoot = checkouts[0]?.root ?? null;
 const binding = fixerAttempt ? parseFixerPullCommand(command, mainRoot)
   : workerContext ? indexedPullBinding(workerContext, checkouts) : parseTemplatePullBinding(command, checkouts, agentType);
