@@ -1560,7 +1560,7 @@ export function buildLightweightIssuelessInput({ config, cwd, base }) {
         throw new Error("--lightweight without --issue (issue-less PR-first) requires no dev-loop config-source edit, which could reclassify its own code as docs. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.");
       }
       if (eligibility.reason === "invalid_base") {
-        throw new Error(`--lightweight without --issue (issue-less PR-first) cannot use ${eligibility.detail}. Pass the parent branch name to --base.`);
+        throw new Error(`--lightweight without --issue (issue-less PR-first) refused: ${eligibility.detail}. Pass the parent branch name to --base.`);
       }
       throw startupRefusal(
         "over_threshold",
