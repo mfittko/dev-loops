@@ -2338,7 +2338,7 @@ export function renderReviewEarlierItems(capture, priorLog) {
 
 /**
  * The closed `review` ledgers that were posted (ADR 4162): the authenticated user holds a submitted review whose body carries the marker of the ledger's head
- * and whose `submitted_at` is not earlier than the ledger's `loggedAt`. A pending draft is no submitted review. No ledger makes no GitHub read.
+ * and whose `submitted_at` is not earlier than the ledger's `loggedAt`. Only the newest ledger of a head can count (a later ledger in `logs` with the same head drops the earlier one). A pending draft is no submitted review. No ledger makes no GitHub read.
  * A read that fails stops the build with a rerun recovery, never a guess.
  */
 export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
@@ -2352,8 +2352,10 @@ export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
     throw Object.assign(new Error(`prior_round_posting_unreadable: could not read the reviews or the login of PR #${pr} in ${repo} (${error?.message ?? error}); refusing to pick the previous review round without knowing which round was posted.`), { recovery: "rerun this write-gate-context command once GitHub answers" });
   }
   const own = reviews.filter((review) => review.author === login).map((review) => ({ marker: REVIEW_GATE_MARKER_RE.exec(review.body ?? "")?.[1], at: Date.parse(review.submitted_at) }));
-  return logs.filter((log) => {
+  return logs.filter((log, index) => {
     const head = String(log.headSha).trim().toLowerCase();
+    // Only the newest closed ledger of a head can count as posted: an older ledger of the same head is superseded, so a finding that only the newer one holds is never skipped.
+    if (logs.slice(index + 1).some((later) => String(later.headSha).trim().toLowerCase() === head)) return false;
     const logged = Date.parse(log.loggedAt);
     return own.some(({ marker, at }) => marker && (head.startsWith(marker) || marker.startsWith(head)) && at >= logged);
   });

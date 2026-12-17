@@ -11841,6 +11841,25 @@ for (const [index, [name, reviews]] of notPostedCases.entries()) {
   });
 }
 
+test("review full round: when the newest ledger of A was not posted, the round does not follow an older posted ledger of A", async () => {
+  const { repoRoot, baseSha, oldHead, newHead, reviewAngles } = await reviewFollowUpFixture(111, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: "none" });
+  try {
+    const finding = (summary) => ({ severity: "medium", angle: "scope", summary, files: ["README.md"], judgeDisposition: "unjudged" });
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-111");
+    // Round 1 of A was posted; the retained copy is the older ledger of A.
+    await seedReviewLedger(repoRoot, 111, oldHead, reviewAngles, { loggedAt: "2026-12-01T00:00:00.000Z", findings: [finding("Held by the older ledger of A")] });
+    await rename(path.join(dir, `review-${oldHead}.json`), path.join(dir, `review-${oldHead}.round-1.json`));
+    // Round 2 of A closed later and was never posted: the only review of A predates its ledger.
+    await seedReviewLedger(repoRoot, 111, oldHead, reviewAngles, { loggedAt: "2026-12-02T00:00:00.000Z", findings: [finding("Held by the newer ledger of A")], posted: false });
+    const reviews = [{ id: 1, state: "COMMENTED", submitted_at: "2026-12-01T12:00:00Z", body: reviewMarkerBody(oldHead), user: { login: "me" } }];
+    const { out, exitCode } = await runReviewContext(repoRoot, 111, newHead, baseSha, [], makeReviewGhRun({ reviews }));
+    assert.notEqual(exitCode, 1, out);
+    await assertFullRoundWithoutEarlierItems(repoRoot, 111, newHead);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("review full round: --angles after an unposted ledger keeps the reason explicit_angles", async () => {
   const { repoRoot, baseSha, newHead } = await unpostedFixture(4162110);
   try {
