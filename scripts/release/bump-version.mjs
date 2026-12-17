@@ -376,7 +376,7 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
   const hasUnreleased = currentChangelog.split("\n").some((line) => UNRELEASED_HEADING_RE.test(line));
   if (targetAlreadyStamped && (hasUnreleased || (fragments.length > 0 && version.includes("-")))) {
     throw new Error(
-      `CHANGELOG.md already has a "## ${version}" section; stamping the existing "## Unreleased" or assembling ${fragments.length} pending fragment(s) into a prerelease target would duplicate that heading and omit entries. Only a stable target folds pending fragments into its existing section; otherwise remove the Unreleased section by hand or bump a new version.`,
+      `CHANGELOG.md already has a "## ${version}" section; stamping the existing "## Unreleased" or assembling ${fragments.length} pending fragment(s) into a prerelease target would duplicate that heading and omit entries. Only a stable target folds pending fragments into its existing section; otherwise fold the Unreleased entries into the existing section by hand or bump a new version.`,
     );
   }
   const { changelog: assembledChangelog, consumed } = assembleFragments({
