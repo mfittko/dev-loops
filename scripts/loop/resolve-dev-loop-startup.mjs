@@ -349,7 +349,7 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
     }
     if (token.name === "base") {
       options.base = requireTokenValue(token, parseError);
-      if (options.base.startsWith("-")) throw parseError("--base <ref> must not start with '-'.");
+      if (options.base.startsWith("-")) throw parseError("--base <branch> must not start with '-'.");
       continue;
     }
     if (token.name === "ui-review") {
@@ -379,7 +379,7 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (options.base !== undefined && (!options.lightweight || options.issue !== undefined || options.pr !== undefined || options.inputPath !== undefined || options.planFile !== undefined || options.spike !== undefined)) {
-    throw parseError("--base <ref> is only valid with --lightweight used alone (issue-less PR-first).");
+    throw parseError("--base <branch> is only valid with --lightweight used alone (issue-less PR-first).");
   }
   const modeCount = [options.inputPath, options.issue, options.pr, options.planFile, options.spike].filter(v => v !== undefined).length;
   if (modeCount > 1) {
@@ -1391,9 +1391,9 @@ const ISSUELESS_BASE_REF_CANDIDATES = ["origin/HEAD", "origin/main", "origin/mas
 const OVER_THRESHOLD_RECOVERY = "On a branch stacked on another local branch, rerun with `--base <parent-branch>` to measure against the parent. Otherwise provide `--issue <n>`, or set `localImplementation.issueless` in .devloops for any-scope issue-less PR-first.";
 
 /**
- * Check that `--base` names an existing branch ref other than the current branch, its upstream or a remote copy of it.
+ * Check that `--base` names an existing branch ref other than the current branch.
  * Matches the exact ref name (for-each-ref), never a revision expression such as `feature~1` or `main^{tree}`.
- * Returns `{ ref }` or `{ refusal }` (invalid_base, or scope_detection_failed when git itself fails).
+ * Returns `{ ref }` or `{ refusal }` (invalid_base, also when git itself fails, so the error names `--base`).
  */
 function resolveBaseBranchRef(cwd, base) {
   const git = (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
@@ -1405,14 +1405,10 @@ function resolveBaseBranchRef(cwd, base) {
     let currentRef = "";
     try { currentRef = git(["symbolic-ref", "-q", "HEAD"]); } catch (error) { if (error.status !== 1) throw error; /* detached HEAD */ }
     if (ref === currentRef) return invalid;
-    if (currentRef) {
-      if (ref.startsWith("refs/remotes/") && ref.endsWith(`/${currentRef.slice("refs/heads/".length)}`)) return invalid;
-      if (ref === git(["for-each-ref", "--format=%(upstream)", currentRef])) return invalid;
-    }
     return { ref };
   } catch (error) {
     if (error.status === 1) return invalid;
-    return { refusal: { eligible: false, reason: "scope_detection_failed", detail: String(error.stderr || error.message).trim() } };
+    return { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} could not be checked (${String(error.stderr || error.message).trim()})` } };
   }
 }
 

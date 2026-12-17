@@ -169,7 +169,7 @@ flowchart TD
   LWE -->|"yes"| LW2["Issue-less PR-first, any scope"]
   LWE -->|"no"| ELI{"light mode on and change within cap?"}
   ELI -->|"yes"| LW2
-  ELI -->|"no"| ERR["throw: light_mode_disabled / scope_detection_failed / over_threshold / config_source_touch / size_outcome_unavailable"]
+  ELI -->|"no"| ERR["throw: light_mode_disabled / scope_detection_failed / over_threshold / config_source_touch / size_outcome_unavailable / invalid_base"]
 ```
 
 <a id="d148"></a>
