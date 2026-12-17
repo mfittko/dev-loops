@@ -14959,7 +14959,7 @@ test("ADR 2149: a pending review for a human author holds the earlier items only
     await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "pending" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
     const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
     assert.ok(body.includes(HUMAN_BLOCK_OPEN));
-    assert.doesNotMatch(humanVisiblePart(body), /Earlier items|not_addressed/);
+    assert.doesNotMatch(humanVisiblePart(body), /Earlier items|still open|not checked/);
     const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
     assert.ok(block.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
     assert.match(block, /`still open` Close the cursor on error\./);

@@ -2278,7 +2278,7 @@ export function renderKnownFindings(capture, { viewerOnly = false } = {}) {
   }
   // ADR 0238: only trusted comments reach the gate angles. A capture without the `trusted` marker is untrusted.
   // The `review` gate lists only the threads the authenticated user opened (`viewerOnly`).
-  return capture.threads.filter((thread) => thread.untrusted !== true && (!viewerOnly || thread.viewerOpened === true)).map((thread) => ({
+  return capture.threads.filter((thread) => thread.untrusted !== true && (!viewerOnly || (thread.viewerOpened === true && thread.pendingDraft !== true))).map((thread) => ({
     threadId: String(thread.id),
     isResolved: thread.isResolved === true,
     comments: capture.comments

@@ -11681,8 +11681,10 @@ test("review follow-up: a security-seam delta dispatches threat-model", async ()
 test("review follow-up: --verify-pre-approval without --angles takes a full round and refuses with the plan recovery, never a TypeError", async () => {
   const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(94, (root) => commitFiles(root, { "README.md": "docs\n" }));
   try {
-    const { out, exitCode } = await runReviewContext(repoRoot, 94, newHead, baseSha, ["--verify-pre-approval"]);
+    const calls = [];
+    const { out, exitCode } = await runReviewContext(repoRoot, 94, newHead, baseSha, ["--verify-pre-approval"], makeReviewGhRun({ calls }));
     assert.equal(exitCode, 1);
+    assert.deepEqual(calls, [], "no reviews call and no login call");
     assert.doesNotMatch(out, /TypeError|Cannot read properties/);
     assert.match(out, /verify-pre-approval|full PR diff/);
   } finally {
@@ -11722,6 +11724,15 @@ test("review earlier items: only threads the authenticated user opened count, wi
   });
   assert.deepEqual(items.map((item) => item.threadId), ["T-own-open", "T-own-resolved", `finding:${fingerprintFinding({ files: ["b.mjs"], summary: "Open one" })}`, "gone"]);
   assert.equal(items.find((item) => item.threadId === "T-own-resolved").isResolved, true);
+});
+
+test("review earlier items: a thread of the user's own pending draft review is no earlier item, in a full round and in a follow-up round", () => {
+  const capture = {
+    threads: [{ id: "T-draft", isResolved: false, untrusted: false, viewerOpened: true, pendingDraft: true }, { id: "T-posted", isResolved: false, untrusted: false, viewerOpened: true }],
+    comments: [{ threadId: "T-draft", trusted: true, author: { login: "me" }, body: "Unposted note" }, { threadId: "T-posted", trusted: true, author: { login: "me" }, body: "Posted note" }],
+  };
+  assert.deepEqual(renderReviewEarlierItems(capture, null).map((item) => item.threadId), ["T-posted"], "full round");
+  assert.deepEqual(renderReviewEarlierItems(capture, { findings: [], priorItems: [{ id: "gone", status: "not_checked", summary: "Lost thread" }] }).map((item) => item.threadId), ["T-posted", "gone"], "follow-up round");
 });
 
 test("review earlier items: a marker in a reply by another trusted author does not cover an open finding", () => {
@@ -11827,6 +11838,17 @@ for (const [index, [name, reviews]] of notPostedCases.entries()) {
     }
   });
 }
+
+test("review full round: --angles after an unposted ledger keeps the reason explicit_angles", async () => {
+  const { repoRoot, baseSha, newHead } = await unpostedFixture(110);
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 110, newHead, baseSha, ["--angles", '["correctness"]']);
+    assert.notEqual(exitCode, 1, out);
+    assert.equal((await reviewContextOf(repoRoot, 110, newHead)).scope.fullRoundReason, "explicit_angles");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
 
 test("review follow-up at head C: a round at B that was never posted is skipped and the round follows the posted round at A", async () => {
   const { repoRoot, baseSha, oldHead, newHead: headB, reviewAngles } = await reviewFollowUpFixture(105, (root) => commitFiles(root, { "README.md": "docs\n" }));

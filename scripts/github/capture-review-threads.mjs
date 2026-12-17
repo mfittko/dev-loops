@@ -44,6 +44,7 @@ export const REVIEW_THREADS_QUERY = [
   "              pullRequestReview {",
   "                id",
   "                body",
+  "                state",
   "              }",
   "              author {",
   "                login",
