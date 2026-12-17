@@ -128,20 +128,23 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   // read-only roles; Pi honours `{ block, reason }` from `tool_call`.
   adapter.on('tool_call', (event, ctx) => {
     const { toolName, input } = event as { toolName?: string; input?: { command?: unknown } };
-    if (toolName === 'subagent' && ctx.cwd) {
-      type Sub = { agent?: unknown; action?: unknown; cwd?: unknown; options?: { cwd?: unknown } };
+    const direct = toolName === 'subagent';
+    if ((direct || toolName === 'subagent_launch') && ctx.cwd) {
+      type Sub = { agent?: unknown; action?: unknown; resume?: unknown; cwd?: unknown; options?: { cwd?: unknown } };
       const sub = (input ?? {}) as Sub;
-      // A management action is not a launch; pi-subagents treats the literal 'null' as unset.
-      if (process.env[NATIVE_PI_CHILD_MARKER] !== '1' && typeof sub.agent === 'string' && sub.agent.trim() === 'dev-loop'
-        && (sub.action === undefined || sub.action === 'null')) {
+      // Direct calls treat the action 'null' as unset; workflow children mark resumes with a run ID.
+      const fresh = direct ? sub.action === undefined || sub.action === 'null' : sub.resume === undefined;
+      if (fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && typeof sub.agent === 'string' && sub.agent.trim() === 'dev-loop') {
         const reason = devLoopDepthRefusal();
         if (reason) return { block: true, reason };
       }
-      // Refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;
-      // the launch cwd may sit at the top level or inside `options`.
-      const launchCwd = [sub.options?.cwd, sub.cwd].find((c): c is string => typeof c === 'string' && c.length > 0);
-      const reason = checkAgentSetRendered(launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd);
-      if (reason) return { block: true, reason };
+      if (direct) {
+        // Refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;
+        // the launch cwd may sit at the top level or inside `options`.
+        const launchCwd = [sub.options?.cwd, sub.cwd].find((c): c is string => typeof c === 'string' && c.length > 0);
+        const reason = checkAgentSetRendered(launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd);
+        if (reason) return { block: true, reason };
+      }
     }
     return decidePiToolCall({ toolName, input, agentType: resolveSessionRole(ctx) });
   });

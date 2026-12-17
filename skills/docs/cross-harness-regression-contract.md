@@ -53,8 +53,9 @@ Every harness MUST provide subagent nesting depth 3 for the round shape defined 
 [`GATE-EXEC-GATE-COORDINATOR`](gate-coordinator-contract.md#round-owner-the-gate-coordinator).
 
 <!-- pi-only -->
-On Pi, the `subagent` hook checks a top-level `dev-loop` launch before it starts. It mirrors
-pi-subagents' `resolveCurrentMaxSubagentDepth`: `PI_SUBAGENT_MAX_DEPTH` (blank or whitespace
+On Pi, the `tool_call` hook checks fresh top-level `dev-loop` launches via `subagent` and
+workflow `subagent_launch` calls, leaving resumes alone. It mirrors pi-subagents'
+`resolveCurrentMaxSubagentDepth`: `PI_SUBAGENT_MAX_DEPTH` (blank or whitespace
 means 0), then `maxSubagentDepth` in `extensions/subagent/config.json` under
 `PI_CODING_AGENT_DIR` (default `~/.pi/agent`), then 2. Below 3, set `PI_SUBAGENT_MAX_DEPTH=3`
 or unset the override and set `maxSubagentDepth` to 3 in that file, then restart Pi. The hook

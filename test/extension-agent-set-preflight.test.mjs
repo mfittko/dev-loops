@@ -26,10 +26,10 @@ function dl(dir) {
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
 }
 
-function launch(cwd, input = { agent: "quality" }) {
+function launch(cwd, input = { agent: "quality" }, toolName = "subagent") {
   const events = new Map();
   extension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }) });
-  return events.get("tool_call")({ toolName: "subagent", input }, { cwd });
+  return events.get("tool_call")({ toolName, input }, { cwd });
 }
 
 async function withHome(fn) {
@@ -55,10 +55,14 @@ async function withProject(fn) {
 }
 
 const configSuffix = path.join("extensions", "subagent", "config.json");
+const workflowLaunch = {
+  toolName: "subagent_launch",
+  input: { workflowRunId: "workflow-1", key: "drive", agent: "dev-loop", task: "Drive the issue" },
+};
 
 // pi-subagents 0.90.0 src/shared/types.js: resolveCurrentMaxSubagentDepth calls
 // normalizeMaxSubagentDepth, which coerces strings with Number (blank/whitespace -> 0).
-for (const { name, envDepth, config, dir, child, input, blockedAt } of [
+for (const { name, envDepth, config, dir, child, input, toolName, blockedAt } of [
   { name: "default ceiling 2", blockedAt: 2 },
   { name: "env ceiling 2 overrides config ceiling 3", envDepth: "2", config: '{"maxSubagentDepth":3}', blockedAt: 2 },
   { name: "empty env means ceiling 0", envDepth: "", config: '{"maxSubagentDepth":3}', blockedAt: 0 },
@@ -74,6 +78,9 @@ for (const { name, envDepth, config, dir, child, input, blockedAt } of [
   { name: "other agents are not blocked", input: { agent: "quality" } },
   { name: "management action is not a launch", input: { action: "get", agent: "dev-loop" } },
   { name: "trimmed direct launch with unset action", input: { action: "null", agent: " dev-loop " }, blockedAt: 2 },
+  { ...workflowLaunch, name: "fresh workflow launch is blocked at ceiling 2", blockedAt: 2 },
+  { ...workflowLaunch, name: "fresh workflow launch proceeds at ceiling 3", envDepth: "3" },
+  { ...workflowLaunch, name: "workflow resume is not a fresh launch", input: { ...workflowLaunch.input, resume: "run-1" } },
 ]) {
   test(`dev-loop depth preflight: ${name}`, () =>
     withProject(async (root) => {
@@ -94,7 +101,7 @@ for (const { name, envDepth, config, dir, child, input, blockedAt } of [
       };
       try {
         apply(Object.entries(env));
-        const result = await launch(root, input ?? { agent: "dev-loop" });
+        const result = await launch(root, input ?? { agent: "dev-loop" }, toolName);
         if (blockedAt === undefined) {
           assert.deepEqual(result, { block: false });
         } else {
