@@ -47,6 +47,24 @@ Symmetrically, for a change targeting the Claude-Code-specific seam that MUST NO
 3. Add or extend a test asserting the other harness's behavior directly — do not rely on an untested assumption that the change is inert there.
 4. Run the relevant suite locally (`bun run test:assets`, `bun run test:core`, `bun run test:extension`, or `bun run smoke:headless` as applicable) before opening the pull request.
 
+## Gate round nesting
+
+Every harness MUST provide subagent nesting depth 3 for the round shape defined by
+[`GATE-EXEC-GATE-COORDINATOR`](gate-coordinator-contract.md#round-owner-the-gate-coordinator).
+
+<!-- pi-only -->
+On Pi, the `tool_call` hook checks fresh top-level `dev-loop` launches via `subagent` and
+workflow `subagent_launch` calls, leaving resumes alone. It mirrors pi-subagents'
+`resolveCurrentMaxSubagentDepth`: `PI_SUBAGENT_MAX_DEPTH` (blank or whitespace
+means 0), then `maxSubagentDepth` in `extensions/subagent/config.json` under
+`PI_CODING_AGENT_DIR` (default `~/.pi/agent`) if the installed pi-subagents loader accepts the
+config, then 2. If the loader is unavailable or rejects the config, the file cannot raise the
+ceiling. Below 3, set `PI_SUBAGENT_MAX_DEPTH=3` or unset the override, correct any invalid settings
+and set `maxSubagentDepth` to 3 in that file, then restart Pi. The hook reads the live file, but
+pi-subagents loads it at registration: without a restart, the hook can pass while the round still
+fails closed at fan-out.
+<!-- /pi-only -->
+
 ## Sleep-loop deny
 
 | Rule | Claude Code | Pi |

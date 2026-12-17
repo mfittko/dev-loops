@@ -8,6 +8,7 @@ inheritProjectContext: true
 inheritSkills: true
 user-invocable: true
 maxSubagentDepth: 3
+timeoutMs: 10800000
 experimental:
   cacheTtl: 1h
 ---

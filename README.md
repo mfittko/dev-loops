@@ -169,6 +169,7 @@ Pi-harness only:
 
 - `pi-subagents` for async workflow behavior
 - A Pi host satisfying the peer dependencies `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui`
+- Subagent nesting depth of at least 3: set `maxSubagentDepth` to `3` in `extensions/subagent/config.json` under your Pi agent directory (default `~/.pi/agent`), or set `PI_SUBAGENT_MAX_DEPTH=3`, then restart Pi. See [gate round nesting](skills/docs/cross-harness-regression-contract.md#gate-round-nesting).
 
 ## Configuration
 
