@@ -57,19 +57,26 @@ async function withProject(fn) {
 const configSuffix = path.join("extensions", "subagent", "config.json");
 const rejectedDepthConfig = '{"maxSubagentDepth":3,"worktree":"invalid"}';
 
-function installSubagentLoader(installDir, configPath, { unavailable, fixedDepth, packageName = "pi-subagents" } = {}) {
+function installSubagentLoader(installDir, { unavailable, fixedDepth, packageName = "pi-subagents" } = {}) {
   const pkg = path.join(installDir, "npm", "node_modules", packageName);
   const entry = path.join(pkg, "bundle", "index.js");
   writeAt(path.join(pkg, "package.json"), JSON.stringify({ name: packageName, type: "module" }));
   writeAt(entry, "export default function () {}\n");
   if (!unavailable) {
-    // Model the upstream loader's result, not its schema. Pi's real loader rejects this fixture.
+    // Model pi-subagents' getAgentDir (src/shared/utils.js), and its loader's result, not its schema.
     writeAt(path.join(pkg, "src", "extension", "config.js"), `
       import { readFileSync } from "node:fs";
+      import { homedir } from "node:os";
+      import { join } from "node:path";
       export function loadConfig() {
         const fixedDepth = ${JSON.stringify(fixedDepth)};
         if (fixedDepth !== undefined) return { maxSubagentDepth: fixedDepth };
-        const config = readFileSync(${JSON.stringify(configPath)}, "utf8");
+        const configured = process.env.PI_CODING_AGENT_DIR;
+        const home = process.env.HOME || process.env.USERPROFILE || homedir();
+        const agentDir = configured === "~" ? home
+          : configured?.startsWith("~/") || configured?.startsWith("~\\\\") ? join(home, configured.slice(2))
+          : configured || join(home, ".pi", "agent");
+        const config = readFileSync(join(agentDir, ${JSON.stringify(configSuffix)}), "utf8");
         return config === ${JSON.stringify(rejectedDepthConfig)} ? {} : JSON.parse(config);
       }
     `);
@@ -107,6 +114,8 @@ for (const {
   { name: "a different registered package cannot select an installed user loader", registration: "different-package", config: '{"maxSubagentDepth":3}', blockedAt: 2, fallback: true },
   { name: "default agent directory", dir: ".pi/agent", config: '{"maxSubagentDepth":3}' },
   { name: "home-relative agent directory", dir: "~/agent", config: '{"maxSubagentDepth":3}' },
+  { name: "default agent directory is named in the refusal at configured ceiling 2", dir: ".pi/agent", config: '{"maxSubagentDepth":2}', blockedAt: 2 },
+  { name: "home-relative agent directory is expanded in the refusal at configured ceiling 2", dir: "~/agent", config: '{"maxSubagentDepth":2}', blockedAt: 2 },
   { name: "child process leaves inherited ceiling to Pi", child: "1" },
   { name: "other agents are not blocked", input: { agent: "quality" } },
   { name: "management action is not a launch", input: { action: "get", agent: "dev-loop" } },
@@ -126,13 +135,13 @@ for (const {
       const agentDir = path.join(root, dir === ".pi/agent" ? dir : "agent");
       const configPath = path.join(agentDir, configSuffix);
       const userEntry = !projectTool || inactiveUserDepth !== undefined
-        ? installSubagentLoader(agentDir, configPath, { unavailable: loaderUnavailable, fixedDepth: inactiveUserDepth })
+        ? installSubagentLoader(agentDir, { unavailable: loaderUnavailable, fixedDepth: inactiveUserDepth })
         : undefined;
       const entry = projectTool
-        ? installSubagentLoader(path.join(root, "project", ".pi"), configPath)
+        ? installSubagentLoader(path.join(root, "project", ".pi"))
         : userEntry;
       const sourcePath = registration === "different-package"
-        ? installSubagentLoader(agentDir, configPath, { packageName: "other" })
+        ? installSubagentLoader(agentDir, { packageName: "other" })
         : registration === "relative" ? path.relative(process.cwd(), entry) : entry;
       const tools = registration === "missing" ? [] : [{ name: "subagent", sourceInfo: { path: sourcePath } }];
       if (config !== undefined) writeAt(configPath, config);
@@ -158,7 +167,7 @@ for (const {
         } else {
           assert.equal(result.block, true);
           assert.ok(result.reason.includes(`${fallback ? "fallback" : "configured"} ceiling ${blockedAt}`));
-          assert.ok(result.reason.includes(configPath));
+          assert.ok(result.reason.includes(configPath), `Expected refusal to name ${configPath}: ${result.reason}`);
           assert.match(result.reason, /Set PI_SUBAGENT_MAX_DEPTH=3 and restart Pi/);
           assert.match(result.reason, /maxSubagentDepth to 3/);
           assert.match(result.reason, /only if the active loader accepts the file and no PI_SUBAGENT_MAX_DEPTH override takes precedence/);
