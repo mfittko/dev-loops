@@ -489,6 +489,7 @@ test("an invalid .devloops refuses a fresh Pi emission, and the next emission wi
     const refused = await runNode(script, args, { cwd: dir });
     assert.equal(refused.code, 1);
     assert.equal(JSON.parse(refused.stdout).ok, false);
+    assert.match(JSON.parse(refused.stdout).error, /config_load_failed/);
     assert.equal(existsSync(tmp), false);
     await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, models: { roles: { "dev-loop": "pi-dev-loop" } } }));
     const emitted = await runNode(script, args, { cwd: dir });

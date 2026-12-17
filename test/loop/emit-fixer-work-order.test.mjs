@@ -2607,17 +2607,28 @@ test("a consumer .devloops low tier reaches the Claude fixer model on the normal
   });
 });
 
-test("a consumer .devloops Pi model for the fixer reaches the Pi fixerModel on the normal and the --completion-only emission (#4169)", async () => {
+test("a consumer .devloops Pi tier model for the fixer reaches the Pi fixerModel on the normal and the --completion-only emission (#4169)", async () => {
   await withFixture(async (fx) => {
     await writeFile(path.resolve(fx.wt, git(fx.wt, "rev-parse", "--git-path", "info/exclude")), ".devloops.json\n");
-    await writeFile(path.join(fx.wt, ".devloops.json"), JSON.stringify({ version: 1, models: { roles: { fixer: "pi-fixer-model" } } }));
+    await writeFile(path.join(fx.wt, ".devloops.json"), JSON.stringify({ version: 1, models: { tiers: { low: { claude: "sonnet", pi: "pi-low" } } } }));
     const normal = await fx.emit({ phase: "full", harness: "pi" });
-    assert.equal(normal.fixerModel, "pi-fixer-model");
-    assert.equal(buildFixerDispatchPayload({ harness: "pi", plan: normal, cwd: fx.wt, model: normal.fixerModel }).model, "pi-fixer-model");
+    assert.equal(normal.fixerModel, "pi-low");
+    assert.equal(buildFixerDispatchPayload({ harness: "pi", plan: normal, cwd: fx.wt, model: normal.fixerModel }).model, "pi-low");
     const old = await pulledFull(fx, "ACT");
     assert.equal((await pullLocal(old, fx.wt)).status, 0);
     const completion = await reenter(fx, "ACT", { harness: "pi" });
-    assert.equal(completion.fixerModel, "pi-fixer-model");
+    assert.equal(completion.fixerModel, "pi-low");
+  });
+});
+
+test("the emitter CLI with --harness pi prints the .devloops Pi tier model on dispatchPayload (#4169)", async () => {
+  await withFixture(async ({ root, wt, head, files }) => {
+    await writeFile(path.resolve(wt, git(wt, "rev-parse", "--git-path", "info/exclude")), ".devloops.json\n");
+    await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, models: { tiers: { low: { claude: "sonnet", pi: "pi-low" } } } }));
+    await writeFile(files.threads, JSON.stringify(THREADS));
+    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--threads-file", files.threads, "--harness", "pi", "--tmp-root", path.join(root, "tmp")], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
+    assert.equal(code, 0, stdout);
+    assert.equal(JSON.parse(stdout).dispatchPayload.model, "pi-low");
   });
 });
 
