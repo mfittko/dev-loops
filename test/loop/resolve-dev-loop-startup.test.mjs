@@ -4113,6 +4113,56 @@ test("resolveIssuelessLightweightEligibility: configured workflow.baseBranch ove
   }, { prefix: "resolve-dev-loop-basebranch-set-" });
 });
 
+// ── stacked branch: parent base (#4184) ───
+const STACKED_CONFIG = { version: 1, localImplementation: { lightMode: { enabled: true, maxFiles: 3, maxLines: 5 } } };
+
+test("resolveIssuelessLightweightEligibility: an unchanged stacked branch passes against its explicit --base parent", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir); // feature has no commits of its own
+    const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base: "integration" });
+    assert.equal(result.eligible, true, JSON.stringify(result));
+    assert.equal(result.scope.linesChanged, 0);
+  }, { prefix: "resolve-dev-loop-stacked-base-" });
+});
+
+test("resolveIssuelessLightweightEligibility: branch.<name>.gh-merge-base is the parent when no --base is given", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    execFileSync("git", ["config", "branch.feature.gh-merge-base", "integration"], { cwd: tempDir, stdio: "ignore" });
+    const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir);
+    assert.equal(result.eligible, true, JSON.stringify(result));
+  }, { prefix: "resolve-dev-loop-stacked-config-" });
+});
+
+test("resolveIssuelessLightweightEligibility: a stacked branch whose own change exceeds the threshold is refused with a recovery", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    await writeFile(path.join(tempDir, "own.mjs"), Array.from({ length: 10 }, (_, i) => `own-${i}\n`).join(""), "utf8");
+    execFileSync("git", ["add", "."], { cwd: tempDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "own big change"], { cwd: tempDir, stdio: "ignore" });
+    const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base: "integration" });
+    assert.equal(result.eligible, false, JSON.stringify(result));
+    assert.equal(result.reason, "over_threshold");
+    assert.match(result.recovery, /--base <parent-branch>/);
+    assert.match(result.recovery, /--issue <n>/);
+    assert.match(result.recovery, /localImplementation\.issueless/);
+  }, { prefix: "resolve-dev-loop-stacked-over-" });
+});
+
+test("resolveIssuelessLightweightEligibility: an unresolvable explicit --base fails closed instead of falling back to main", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base: "no-such-branch" });
+    assert.equal(result.reason, "scope_detection_failed");
+  }, { prefix: "resolve-dev-loop-stacked-bad-base-" });
+});
+
+test("parseResolveDevLoopStartupCliArgs: --base needs --lightweight alone and a non-dash ref", () => {
+  assert.equal(parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "feature-a"]).base, "feature-a");
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--issue", "1", "--lightweight", "--base", "x"]), /--base/);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "--x"]), /--base/);
+});
+
 test("runCli --input STRIPS an injected canonicalSpecSource (injection guard, end-to-end)", async () => {
   await withTempDir(async (tempDir) => {
     const inputPath = await writeTempJson(tempDir, "startup.json", {

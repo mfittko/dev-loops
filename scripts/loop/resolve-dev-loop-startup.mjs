@@ -150,6 +150,10 @@ Optional modifier:
                  issue-less PR-first at ANY change scope (the whole eligibility
                  gate is skipped; gate dispatch still resolves review depth
                  from scope on its own).
+  --base <ref>   With --lightweight used alone: measure the change scope against
+                 <ref> (the parent branch of a stacked local branch) instead of
+                 the default branch. Without it, branch.<name>.gh-merge-base is
+                 used when set.
   --no-reconcile Skip the board claim that runs before the bundle and the
                  best-effort board self-heal that normally runs after
                  the bundle is emitted. For read-only callers (e.g. the inspect
@@ -296,6 +300,7 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
       "plan-file": { type: "string" },
       spike: { type: "string" },
       lightweight: { type: "boolean" },
+      base: { type: "string" },
       "ui-review": { type: "boolean" },
       review: { type: "boolean" },
       claim: { type: "boolean" },
@@ -342,6 +347,11 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
       options.lightweight = true;
       continue;
     }
+    if (token.name === "base") {
+      options.base = requireTokenValue(token, parseError);
+      if (options.base.startsWith("-")) throw parseError("--base <ref> must not start with '-'.");
+      continue;
+    }
     if (token.name === "ui-review") {
       options.uiReview = true;
       continue;
@@ -367,6 +377,9 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
+  }
+  if (options.base !== undefined && (!options.lightweight || options.issue !== undefined || options.pr !== undefined || options.inputPath !== undefined || options.planFile !== undefined || options.spike !== undefined)) {
+    throw parseError("--base <ref> is only valid with --lightweight used alone (issue-less PR-first).");
   }
   const modeCount = [options.inputPath, options.issue, options.pr, options.planFile, options.spike].filter(v => v !== undefined).length;
   if (modeCount > 1) {
@@ -1375,6 +1388,19 @@ export function buildSpikeInput({ spikeFilePath }) {
 // the common names.
 const ISSUELESS_BASE_REF_CANDIDATES = ["origin/HEAD", "origin/main", "origin/master", "main", "master"];
 
+const OVER_THRESHOLD_RECOVERY = "On a branch stacked on another local branch, rerun with `--base <parent-branch>` to measure against the parent. Otherwise provide `--issue <n>`, or set `localImplementation.issueless` in .devloops for any-scope issue-less PR-first.";
+
+/** The current branch's `branch.<name>.gh-merge-base` git config, or `null`. */
+function readRecordedParentBase(cwd) {
+  const git = (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
+  try {
+    const branch = git(["symbolic-ref", "--short", "HEAD"]);
+    return git(["config", "--get", `branch.${branch}.gh-merge-base`]) || null;
+  } catch {
+    return null; // detached HEAD or no recorded parent
+  }
+}
+
 function resolveIssuelessMergeBase(cwd, candidates) {
   for (const ref of candidates) {
     try {
@@ -1422,19 +1448,24 @@ function configuredBaseBranch(config) {
  * process.cwd() is never relied on implicitly.
  * The optional `detectChangedFiles` and `evaluateSize` seams default to the real readers; tests inject failures.
  */
-export function resolveIssuelessLightweightEligibility(config, cwd, { detectChangedFiles = detectWorkingTreeChangedFiles, evaluateSize = evaluateWorkingTreeSizeBudget } = {}) {
+export function resolveIssuelessLightweightEligibility(config, cwd, { detectChangedFiles = detectWorkingTreeChangedFiles, evaluateSize = evaluateWorkingTreeSizeBudget, base } = {}) {
   const threshold = resolveLightMode(config);
   if (!threshold) {
     return { eligible: false, reason: "light_mode_disabled" };
   }
+  // A recorded parent (explicit --base, else branch.<name>.gh-merge-base) wins
+  // over the default-branch candidates: a stacked branch is measured against
+  // its parent. Unresolvable gh-merge-base falls back; an explicit base fails closed.
+  const parentBase = base ?? readRecordedParentBase(cwd);
   // A configured workflow.baseBranch takes priority over the generic
   // candidate list — the whole point of the config knob is that the default
   // branch is NOT the right merge-base (e.g. a spike branch that must never
   // measure scope against main). Unset stays the plain candidate list.
   const configuredBase = configuredBaseBranch(config);
-  const candidates = configuredBase
+  const defaultCandidates = configuredBase
     ? [`origin/${configuredBase}`, configuredBase]
     : ISSUELESS_BASE_REF_CANDIDATES;
+  const candidates = base ? [base] : parentBase ? [parentBase, ...defaultCandidates] : defaultCandidates;
   const mergeBase = resolveIssuelessMergeBase(cwd, candidates);
   if (mergeBase === null) {
     return {
@@ -1468,6 +1499,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
       threshold,
       wholeLogicLoc: cap.locValid ? sizeOutcome.wholeLogicLoc : undefined,
       fileCount: Array.isArray(changedFiles) ? countLightModeFiles(config, changedFiles) : undefined,
+      recovery: OVER_THRESHOLD_RECOVERY,
     };
   }
   // Same floor as gate dispatch: a config-source edit can reclassify its own code as docs.
@@ -1494,14 +1526,14 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
  * worktree-isolation guard like the plan-file/spike paths: there is no issue
  * number to key a worktree on.
  */
-export function buildLightweightIssuelessInput({ config, cwd }) {
+export function buildLightweightIssuelessInput({ config, cwd, base }) {
   // localImplementation.issueless sanctions issue-less PR-first at ANY
   // change scope — for consumers whose spec of record lives in an external
   // tracker and who cannot mint a GitHub issue for big work. Review depth is
   // unaffected: gate dispatch re-measures scope itself and fails safe to
   // full_fanout over threshold.
   if (!resolveIssuelessEnabled(config)) {
-    const eligibility = resolveIssuelessLightweightEligibility(config, cwd);
+    const eligibility = resolveIssuelessLightweightEligibility(config, cwd, { base });
     if (!eligibility.eligible) {
       if (eligibility.reason === "light_mode_disabled") {
         throw new Error("--lightweight without --issue (issue-less PR-first) requires localImplementation.lightMode.enabled in .devloops; enable light mode, set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.");
@@ -1515,7 +1547,7 @@ export function buildLightweightIssuelessInput({ config, cwd }) {
       if (eligibility.reason === "config_source_touch") {
         throw new Error("--lightweight without --issue (issue-less PR-first) requires no dev-loop config-source edit, which could reclassify its own code as docs. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.");
       }
-      throw new Error(`--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold.maxFiles} non-doc files, maxLines=${eligibility.threshold.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`);
+      throw new Error(`--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold.maxFiles} non-doc files, maxLines=${eligibility.threshold.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. ${eligibility.recovery}`);
     }
   }
   return {
@@ -1930,7 +1962,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
   } else if (options.lightweight) {
     // --lightweight used ALONE (no other mode flag): issue-less PR-first.
-    input = buildLightweightIssuelessInput({ config: devLoopConfig, cwd: repoRoot });
+    input = buildLightweightIssuelessInput({ config: devLoopConfig, cwd: repoRoot, base: options.base });
   } else {
     input = buildAutoResolvedInput({
       pr: options.pr,
