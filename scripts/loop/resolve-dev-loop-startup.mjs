@@ -150,10 +150,10 @@ Optional modifier:
                  issue-less PR-first at ANY change scope (the whole eligibility
                  gate is skipped; gate dispatch still resolves review depth
                  from scope on its own).
-  --base <ref>   With --lightweight used alone: measure the change scope against
-                 <ref> (the parent branch of a stacked local branch) instead of
-                 the default branch. Without it, branch.<name>.gh-merge-base is
-                 used when set.
+  --base <branch> With --lightweight used alone: measure the change scope against
+                 <branch> (the parent branch of a stacked local branch) instead
+                 of the default branch. It must be an existing local or remote
+                 branch other than the current branch.
   --no-reconcile Skip the board claim that runs before the bundle and the
                  best-effort board self-heal that normally runs after
                  the bundle is emitted. For read-only callers (e.g. the inspect
@@ -1390,15 +1390,16 @@ const ISSUELESS_BASE_REF_CANDIDATES = ["origin/HEAD", "origin/main", "origin/mas
 
 const OVER_THRESHOLD_RECOVERY = "On a branch stacked on another local branch, rerun with `--base <parent-branch>` to measure against the parent. Otherwise provide `--issue <n>`, or set `localImplementation.issueless` in .devloops for any-scope issue-less PR-first.";
 
-/** The current branch's `branch.<name>.gh-merge-base` git config, or `null`. */
-function readRecordedParentBase(cwd) {
+/** The full ref of an existing branch `--base` names, or `null` (a tag, commit id, `HEAD`, the current branch or a missing branch). */
+function resolveBaseBranchRef(cwd, base) {
   const git = (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
-  try {
-    const branch = git(["symbolic-ref", "--short", "HEAD"]);
-    return git(["config", "--get", `branch.${branch}.gh-merge-base`]) || null;
-  } catch {
-    return null; // detached HEAD or no recorded parent
+  let current = null;
+  try { current = git(["symbolic-ref", "--short", "HEAD"]); } catch { /* detached HEAD */ }
+  if (base === current) return null;
+  for (const ref of [`refs/heads/${base}`, `refs/remotes/${base}`]) {
+    try { return git(["rev-parse", "--verify", "--quiet", ref]) ? ref : null; } catch { /* try the next namespace */ }
   }
+  return null;
 }
 
 function resolveIssuelessMergeBase(cwd, candidates) {
@@ -1453,10 +1454,11 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
   if (!threshold) {
     return { eligible: false, reason: "light_mode_disabled" };
   }
-  // A recorded parent (explicit --base, else branch.<name>.gh-merge-base) wins
-  // over the default-branch candidates: a stacked branch is measured against
-  // its parent. Unresolvable gh-merge-base falls back; an explicit base fails closed.
-  const parentBase = base ?? readRecordedParentBase(cwd);
+  // An explicit --base names the parent of a stacked branch and replaces the default-branch candidates; an unusable value fails closed.
+  const baseRef = base === undefined ? null : resolveBaseBranchRef(cwd, base);
+  if (base !== undefined && baseRef === null) {
+    return { eligible: false, reason: "invalid_base", detail: `--base ${base} is not an existing branch other than the current branch` };
+  }
   // A configured workflow.baseBranch takes priority over the generic
   // candidate list — the whole point of the config knob is that the default
   // branch is NOT the right merge-base (e.g. a spike branch that must never
@@ -1465,7 +1467,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
   const defaultCandidates = configuredBase
     ? [`origin/${configuredBase}`, configuredBase]
     : ISSUELESS_BASE_REF_CANDIDATES;
-  const candidates = base ? [base] : parentBase ? [parentBase, ...defaultCandidates] : defaultCandidates;
+  const candidates = baseRef ? [baseRef] : defaultCandidates;
   const mergeBase = resolveIssuelessMergeBase(cwd, candidates);
   if (mergeBase === null) {
     return {
@@ -1499,7 +1501,6 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
       threshold,
       wholeLogicLoc: cap.locValid ? sizeOutcome.wholeLogicLoc : undefined,
       fileCount: Array.isArray(changedFiles) ? countLightModeFiles(config, changedFiles) : undefined,
-      recovery: OVER_THRESHOLD_RECOVERY,
     };
   }
   // Same floor as gate dispatch: a config-source edit can reclassify its own code as docs.
@@ -1547,7 +1548,15 @@ export function buildLightweightIssuelessInput({ config, cwd, base }) {
       if (eligibility.reason === "config_source_touch") {
         throw new Error("--lightweight without --issue (issue-less PR-first) requires no dev-loop config-source edit, which could reclassify its own code as docs. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.");
       }
-      throw new Error(`--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold.maxFiles} non-doc files, maxLines=${eligibility.threshold.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. ${eligibility.recovery}`);
+      if (eligibility.reason === "invalid_base") {
+        throw new Error(`--lightweight without --issue (issue-less PR-first) cannot use ${eligibility.detail}. Pass the parent branch name to --base.`);
+      }
+      throw startupRefusal(
+        "over_threshold",
+        `--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold.maxFiles} non-doc files, maxLines=${eligibility.threshold.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`,
+        undefined,
+        OVER_THRESHOLD_RECOVERY,
+      );
     }
   }
   return {
