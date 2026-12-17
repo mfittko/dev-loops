@@ -12,8 +12,8 @@ import path from "node:path";
  * The rendered hook is a single self-contained Node script. Node resolves an
  * extensionless direct-run script's module type from the nearest package.json
  * (the repository root), which may say "commonjs", "module" or nothing, so the
- * script loads node:fs with a dynamic import(): that works under every type
- * where a static import is a SyntaxError under "commonjs". Keeping
+ * script loads node:fs with a dynamic import(), which works under every type,
+ * while a static import is a SyntaxError under "commonjs". Keeping
  * the ENTIRE check inline in the rendered script (rather than requiring a
  * sibling file back into the checkout) means the installed hook keeps
  * working even if the checkout that installed it is later removed or moved
@@ -105,7 +105,7 @@ if (errors.length > 0) {
   process.exit(1);
 }
 process.exit(0);
-});
+}).catch((err) => { console.error(err); process.exit(1); });
 `;
 }
 
