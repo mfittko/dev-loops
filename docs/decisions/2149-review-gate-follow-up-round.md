@@ -6,6 +6,8 @@ Accepted, 2026-12-16 ([issue 2149](https://github.com/mfittko/dev-loops/issues/2
 
 Builds on [ADR 0021](./0021-gate-fanout-build-once-seed-many.md) for the build-once bundle and on [ADR 0030](./0030-angle-carry-forward-fail-closed.md) for the carry rule of the lifecycle gates. Both stay in force.
 
+Amended by [4162](./4162-review-follow-up-follows-a-posted-round.md): decision items 1, 3 and 4 now follow only a closed ledger that was posted, and a posted review shows the earlier item status as "addressed", "still open" or "not checked".
+
 ## Context
 
 The operator reviews PRs of human authors with the standalone `review` gate. When the author pushes fix commits, the only sanctioned approve needed another full round: the union of the draft and pre-approval angle sets on the full PR diff, 35 angles with the shipped config. On 2026-12-15 a fix in one test file and one README took 37 angles. On 2026-12-16 four PRs with docs-only fixes took 15 to 30 minutes each.

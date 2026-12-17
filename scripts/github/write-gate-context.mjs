@@ -63,7 +63,9 @@ import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { collectFingerprints, fingerprintFinding, normalizePriorItems } from "./_gate-finding-surface.mjs";
+import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mjs";
+import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
+import { REVIEW_GATE_MARKER_RE } from "./audit-review-marker-presence.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
 import { captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, runGitCommand } from "../lib/git-delta.mjs";
@@ -2286,7 +2288,13 @@ export function renderKnownFindings(capture, { viewerOnly = false } = {}) {
 }
 
 // A tool-posted thread body opens with HTML comment markers; the summary is the visible text after them.
-const oneLineSummary = (text) => String(text ?? "").replace(/<!--[\s\S]*?-->/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+// A longer text is cut at a word boundary (at the limit when it holds no space) and ends with "…", so the result holds at most 160 characters.
+const oneLineSummary = (text) => {
+  const flat = String(text ?? "").replace(/<!--[\s\S]*?-->/g, " ").replace(/\s+/g, " ").trim();
+  if (flat.length <= 160) return flat;
+  const space = flat[159] === " " ? 159 : flat.lastIndexOf(" ", 159);
+  return `${flat.slice(0, space > 0 ? space : 159).trimEnd()}…`;
+};
 const isOpenReviewFinding = (f) => f && (f.judgeDisposition === undefined || f.judgeDisposition === null || f.judgeDisposition === "unjudged" || f.judgeDisposition === "act");
 
 /**
@@ -2326,6 +2334,29 @@ export function renderReviewEarlierItems(capture, priorLog) {
     items.push(ledgerItem(prior.id, prior.summary));
   }
   return items;
+}
+
+/**
+ * The closed `review` ledgers that were posted (ADR 4162): the authenticated user holds a submitted review whose body carries the marker of the ledger's head
+ * and whose `submitted_at` is not earlier than the ledger's `loggedAt`. A pending draft is no submitted review. No ledger makes no GitHub read.
+ * A read that fails stops the build with a rerun recovery, never a guess.
+ */
+export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
+  if (logs.length === 0) return logs;
+  const runtime = { env, ghCommand: "gh", runChild: run };
+  let reviews, login;
+  try {
+    reviews = await listPrReviews({ repo, pr }, runtime);
+    login = await resolveAuthenticatedLogin(runtime);
+  } catch (error) {
+    throw Object.assign(new Error(`prior_round_posting_unreadable: could not read the reviews or the login of PR #${pr} in ${repo} (${error?.message ?? error}); refusing to pick the previous review round without knowing which round was posted.`), { recovery: "rerun this write-gate-context command once GitHub answers" });
+  }
+  const own = reviews.filter((review) => review.author === login).map((review) => ({ marker: REVIEW_GATE_MARKER_RE.exec(review.body ?? "")?.[1], at: Date.parse(review.submitted_at) }));
+  return logs.filter((log) => {
+    const head = String(log.headSha).trim().toLowerCase();
+    const logged = Date.parse(log.loggedAt);
+    return own.some(({ marker, at }) => marker && (head.startsWith(marker) || marker.startsWith(head)) && at >= logged);
+  });
 }
 
 /**
@@ -4351,7 +4382,10 @@ export async function main(
     let reviewResolverResult = null;
     let carryPlan = null;
     if (options.gate === "review") {
-      reviewLatest = (await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot })).at(-1) ?? null;
+      // ADR 4162: only a round that was posted counts as the previous round; the earlier items and the follow-up decision both read this one result.
+      const closedLogs = await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot });
+      // A verify-pre-approval round holds no earlier items and no follow-up, so it needs no previous round.
+      reviewLatest = options.verifyPreApproval ? null : (await filterPostedReviewLogs(closedLogs, options, { env, run })).at(-1) ?? null;
       let capture = { threads: [], comments: [] };
       if (typeof options.knownFindingsPath === "string" && options.knownFindingsPath.length > 0) {
         capture = await readKnownFindingsCapture(options.knownFindingsPath, repoRoot);
@@ -4370,6 +4404,8 @@ export async function main(
       reviewAngles = reviewResolverResult.recommendedAngles;
       if (Array.isArray(options.angles) || !options.base || options.verifyPreApproval) {
         followUp = { reason: Array.isArray(options.angles) ? "explicit_angles" : options.verifyPreApproval ? "verify_pre_approval" : "no_diff_source" };
+      } else if (!reviewLatest && closedLogs.length > 0) {
+        followUp = { reason: "prior_round_not_posted" };
       } else {
         followUp = await resolveReviewFollowUp({ repoRoot, prBase, latest: reviewLatest, reviewAngles });
       }

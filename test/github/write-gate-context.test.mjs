@@ -11273,8 +11273,31 @@ test("issue 3275: CLI in a nested linked worktree without --tmp-root writes the 
   }
 });
 
-// ADR 2149: the review follow-up round.
-async function runReviewContext(repoRoot, pr, headSha, base, extra = [], run = stubGhRun) {
+// ADR 4162: the heads of each PR that hold a submitted review of the authenticated user with the review marker (seedReviewLedger records them).
+const postedReviewHeads = new Map();
+const reviewMarkerBody = (head) => `<!-- dev-loops:gate-findings-review review ${head} round=1 -->\nReview body`;
+// A gh stub that answers the reviews and the login reads of the posted-round check on top of stubGhRun.
+function makeReviewGhRun({ reviews, login = "me", failReviews = false, failLogin = false, calls = [], base = stubGhRun } = {}) {
+  const run = async (command, args) => {
+    const reviewsPath = /^repos\/owner\/repo\/pulls\/(\d+)\/reviews/.exec(args[3] ?? "");
+    if (args[0] === "api" && reviewsPath) {
+      calls.push(args);
+      if (failReviews) return { code: 1, stdout: "", stderr: "gh: reviews unreadable" };
+      const list = reviews ?? (postedReviewHeads.get(Number(reviewsPath[1])) ?? []).map((head, id) => ({ id: id + 1, state: "COMMENTED", submitted_at: "2026-12-31T00:00:00Z", body: reviewMarkerBody(head), user: { login: "me" } }));
+      return { code: 0, stdout: JSON.stringify([list]), stderr: "" };
+    }
+    if (args[0] === "api" && args[1] === "user") {
+      calls.push(args);
+      return failLogin ? { code: 1, stdout: "", stderr: "gh: user unreadable" } : { code: 0, stdout: JSON.stringify({ login }), stderr: "" };
+    }
+    return base(command, args);
+  };
+  run.answersReviews = true;
+  return run;
+}
+// ADR 2149: the review follow-up round. A stub that does not answer the review reads gets the posted-review answers on top.
+async function runReviewContext(repoRoot, pr, headSha, base, extra = [], runStub = stubGhRun) {
+  const run = runStub.answersReviews ? runStub : makeReviewGhRun({ base: runStub });
   const priorExitCode = process.exitCode;
   const stderrWrite = process.stderr.write.bind(process.stderr);
   const stdoutWrite = process.stdout.write.bind(process.stdout);
@@ -11302,7 +11325,8 @@ async function commitFiles(repoRoot, files, message = "change") {
   return git(repoRoot, ["rev-parse", "HEAD"]).trim();
 }
 // A closed review ledger at `head` that holds every angle (reviewed, or carried when `carriedFrom` is given).
-async function seedReviewLedger(repoRoot, pr, head, angles, { findings = [], carriedFrom, loggedAt = "2026-12-01T00:00:00.000Z", priorItems, bodyDigest = prBodySha256("stub PR body") } = {}) {
+async function seedReviewLedger(repoRoot, pr, head, angles, { findings = [], carriedFrom, loggedAt = "2026-12-01T00:00:00.000Z", priorItems, bodyDigest = prBodySha256("stub PR body"), posted = true } = {}) {
+  if (posted) postedReviewHeads.set(pr, [...(postedReviewHeads.get(pr) ?? []), head]);
   const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", `pr-${pr}`);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, `review-${head}.json`), JSON.stringify({
@@ -11760,4 +11784,103 @@ test("review earlier items: the summary of a tool-posted thread skips its HTML c
   });
   assert.deepEqual(items.map((item) => item.threadId), ["T-tool", "finding:ffffffffffffffff"]);
   assert.equal(items[0].summary, "**Covered finding** needs a guard.");
+});
+
+// ADR 4162: a follow-up round follows only a review round that was posted.
+const unpostedFixture = (pr, ledgerOptions = {}) => reviewFollowUpFixture(pr, (root) => commitFiles(root, { "README.md": "docs\n" }), { posted: false, findings: [{ severity: "medium", angle: "scope", summary: "Only the ledger of A holds this", files: ["README.md"], judgeDisposition: "unjudged" }], ...ledgerOptions });
+async function assertFullRoundWithoutEarlierItems(repoRoot, pr, head) {
+  const artifact = await reviewContextOf(repoRoot, pr, head);
+  assert.equal(artifact.scope.fullRoundReason, "prior_round_not_posted");
+  assert.equal(artifact.scope.followUpRound, undefined);
+  assert.deepEqual(artifact.scope.changedFiles.sort(), ["README.md", "src/changed.mjs"]);
+  const read = artifact.requiredReads.find((r) => r.kind === "known-findings");
+  assert.deepEqual(read ? JSON.parse(await readFile(path.resolve(repoRoot, read.path), "utf8")) : [], []);
+}
+
+test("review full round: a round at B after a round at A that was never posted runs in full, with no earlier item of A", async () => {
+  const { repoRoot, baseSha, newHead } = await unpostedFixture(101);
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 101, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    await assertFullRoundWithoutEarlierItems(repoRoot, 101, newHead);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+const SUBMITTED_AT = "2026-12-31T00:00:00Z";
+const notPostedCases = [
+  ["a pending draft with the marker of A", (head) => [{ id: 1, state: "PENDING", body: reviewMarkerBody(head), user: { login: "me" } }]],
+  ["a submitted review of another user with the marker of A", (head) => [{ id: 1, state: "COMMENTED", submitted_at: SUBMITTED_AT, body: reviewMarkerBody(head), user: { login: "someone" } }]],
+  ["a review with the marker of A that was submitted before the ledger was logged", (head) => [{ id: 1, state: "COMMENTED", submitted_at: "2026-11-30T00:00:00Z", body: reviewMarkerBody(head), user: { login: "me" } }]],
+];
+for (const [index, [name, reviews]] of notPostedCases.entries()) {
+  test(`review full round: ${name} does not make the round at A posted`, async () => {
+    const pr = 102 + index;
+    const { repoRoot, baseSha, oldHead, newHead } = await unpostedFixture(pr);
+    try {
+      const { out, exitCode } = await runReviewContext(repoRoot, pr, newHead, baseSha, [], makeReviewGhRun({ reviews: reviews(oldHead) }));
+      assert.notEqual(exitCode, 1, out);
+      await assertFullRoundWithoutEarlierItems(repoRoot, pr, newHead);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+}
+
+test("review follow-up at head C: a round at B that was never posted is skipped and the round follows the posted round at A", async () => {
+  const { repoRoot, baseSha, oldHead, newHead: headB, reviewAngles } = await reviewFollowUpFixture(105, (root) => commitFiles(root, { "README.md": "docs\n" }));
+  try {
+    const onlyB = { severity: "medium", angle: "scope", summary: "Only the ledger of B holds this", files: ["README.md"], judgeDisposition: "unjudged" };
+    await seedReviewLedger(repoRoot, 105, headB, reviewAngles, { loggedAt: "2026-12-02T00:00:00.000Z", findings: [onlyB], posted: false });
+    const headC = await commitFiles(repoRoot, { "README.md": "more docs\n" });
+    const { out, exitCode } = await runReviewContext(repoRoot, 105, headC, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 105, headC);
+    assert.equal(artifact.scope.followUpRound.fromHead, oldHead);
+    assert.equal(artifact.scope.fullRoundReason, undefined);
+    const read = artifact.requiredReads.find((r) => r.kind === "known-findings");
+    assert.deepEqual(read ? JSON.parse(await readFile(path.resolve(repoRoot, read.path), "utf8")) : [], []);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review full round: a round without a closed ledger of another head reads no reviews and no login", async () => {
+  const { repoRoot, baseSha, oldHead } = await reviewFollowUpFixture(106, async () => "unused", { angles: "none" });
+  try {
+    const calls = [];
+    const { out, exitCode } = await runReviewContext(repoRoot, 106, oldHead, baseSha, [], makeReviewGhRun({ calls }));
+    assert.notEqual(exitCode, 1, out);
+    assert.deepEqual(calls, []);
+    assert.equal((await reviewContextOf(repoRoot, 106, oldHead)).scope.fullRoundReason, "no_prior_round");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+for (const [index, [name, failure]] of [["the reviews", { failReviews: true }], ["the login", { failLogin: true }]].entries()) {
+  test(`review full round: when ${name} cannot be read the build stops, writes no context and names a rerun`, async () => {
+    const pr = 107 + index;
+    const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(pr, (root) => commitFiles(root, { "README.md": "docs\n" }));
+    try {
+      const { out, exitCode } = await runReviewContext(repoRoot, pr, newHead, baseSha, [], makeReviewGhRun(failure));
+      assert.equal(exitCode, 1);
+      assert.match(out, /prior_round_posting_unreadable/);
+      assert.match(out, /"recovery":"rerun this write-gate-context command once GitHub answers"/);
+      assert.equal(existsSync(path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `review-${newHead}.json`)), false);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+}
+
+test("review earlier items: a text longer than 160 characters is cut at a word boundary and ends with an ellipsis, a short text and a text without a space keep their form", () => {
+  const summaryOf = (summary) => renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [], priorItems: [{ id: "PRRT_x", status: "not_addressed", summary }] })[0].summary;
+  const words = "alpha beta gamma delta ".repeat(20).trim();
+  const cut = summaryOf(words);
+  assert.ok(cut.endsWith("…") && cut.length <= 160, cut);
+  assert.ok(words.startsWith(cut.slice(0, -1)) && words[cut.length - 1] === " ", "the cut falls on a word boundary");
+  assert.equal(summaryOf("short text"), "short text");
+  assert.equal(summaryOf("x".repeat(300)), `${"x".repeat(159)}…`);
 });
