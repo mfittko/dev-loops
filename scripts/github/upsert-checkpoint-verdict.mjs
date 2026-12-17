@@ -403,7 +403,8 @@ Optional:
                                             ({ repo, pr, gate, headSha, verdict,
                                             findings[], executionMode?,
                                             inlineReason?, overallVerdict?,
-                                            verifiedItems? }): the durable
+                                            verifiedItems?, priorItems?,
+                                            followUpFromHead? (review only) }): the durable
                                             findings log under the main checkout's
                                             tmp/gate-findings/<owner-name>/pr-<N>/
                                             <gate>-<headSha>.json. The consolidate-
@@ -697,6 +698,8 @@ Output (stdout, JSON):
   \`commentId\`/\`commentUrl\` identify the posted PR review (a legacy verdict issue
   comment when \`surface\` is "issue_comment"). \`round\`/\`inlineComments\`/
   \`bodyFiled\`/\`suppressed\` are present only for a --findings-ledger round.
+  \`openEarlierItems\` (present only for \`gate: "review"\` when the ledger's
+  \`priorItems\` hold an item that is not \`addressed\`) lists those items.
   \`submit\` (present only for \`gate: "review"\`) echoes the resolved --submit
   mode (\`pending\` when left as an author-only draft, otherwise the submitted
   event's mode) — \`pending\` means \`commentUrl\` is invisible to other
@@ -949,6 +952,10 @@ function renderHumanReviewPart(findings, { repo, headSha }) {
     ...list("A few more things", findings.filter((f) => !f?.judgeDisposition || f.judgeDisposition === "act" || movedQuestion(f))),
     ...list("Later, not for this PR", findings.filter((f) => f?.judgeDisposition === "defer" && !movedQuestion(f))),
   ].join("\n");
+}
+// ADR 2149: the ledger's earlier items that the round did not confirm as addressed.
+function openEarlierItemsOf(ledger) {
+  return (ledger?.priorItems ?? []).filter((item) => item.status !== "addressed");
 }
 // ADR 3905: --interactive-confirm alone previews. The call writes nothing and returns the body it would submit with its sha256.
 // The same call plus --confirmed-preview <sha256> submits only when the recomputed submit mode and body still hash to that value,
@@ -1964,7 +1971,9 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // `nonLocatableFindings` also drives an invisible fingerprint+disposition
 // marker per finding, load-bearing for GATE-EXEC-FINDING-THREADS's
 // cross-round suppression/deferral tracking.
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false }) {
+// Above this count the review lists each earlier item without its evidence text, so the body stays under the GitHub limit of 65,536 characters.
+const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -2015,6 +2024,23 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     "",
     `**Findings summary:** ${angles ? buildStructuredFindingsDigest(angles, findingsSeverityCounts) : findingsSummary}`,
   );
+  // ADR 2149: every earlier item of a `review` round with its status; a follow-up round names the head it follows.
+  // Every item is listed with its status; items that are not addressed come first.
+  const earlierItems = gate === "review" && Array.isArray(priorItems)
+    ? [...priorItems].sort((a, b) => Number(a.status === "addressed") - Number(b.status === "addressed"))
+    : [];
+  if (earlierItems.length > 0 || (gate === "review" && followUpFromHead)) {
+    lines.push("", `**Earlier items${followUpFromHead ? ` (follow-up of \`${sanitizeCodeSpan(followUpFromHead)}\`)` : ""}:**`);
+    const withEvidence = earlierItems.length <= MAX_EARLIER_ITEMS_WITH_EVIDENCE;
+    for (const item of earlierItems) {
+      // Neutralize the raw text first, then escapeProse: it keeps balanced code spans, so inert text in a span stays inert.
+      // A zero-width space after "@" keeps the republished comment text from mentioning a person again.
+      const noMention = (s) => s.replace(/@(?=[A-Za-z0-9])/g, "@​");
+      const text = escapeProse(noMention(neutralizeBareIssuePrIds(item.summary ?? item.id)));
+      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${withEvidence && item.evidence ? ` (${escapeProse(noMention(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300))))})` : ""}`);
+    }
+    if (earlierItems.length === 0) lines.push("- none");
+  }
   // Two tracks by locatability, rendered at TOP LEVEL — never through the
   // blockquoted --findings-summary/--findings-file continuation-line path:
   //   - LEDGER path (`nonLocatableFindings` is an array — this round carries
@@ -4222,6 +4248,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       submit: reviewSubmitMode,
       executionMode: options.executionMode ?? DEFAULT_EXECUTION_MODE,
       blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
+      // ADR 2149: every same-head pending return carries the open earlier items, so the submit question names them.
+      ...(openEarlierItemsOf(preloadedFindingsLedger).length > 0 ? { openEarlierItems: openEarlierItemsOf(preloadedFindingsLedger) } : {}),
       ...(operatorOnly.length > 0 ? { operatorOnly } : {}),
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
     };
@@ -4335,6 +4363,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     staleBaseNote,
     judgeSkippedNoFindings: Array.isArray(preloadedFindingsLedger?.findings) && preloadedFindingsLedger.findings.length === 0,
     foldRejected: Boolean(humanMode),
+    priorItems: preloadedFindingsLedger?.priorItems ?? [],
+    followUpFromHead: preloadedFindingsLedger?.followUpFromHead,
     findingsSummary: effectiveFindingsSummary,
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,
@@ -4415,7 +4445,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   for (const write of pendingTickWrites) await write();
   // The stale pending draft is deleted after the confirmed preview (ADR 3905), so no preview call writes, and before the submitted-review update, whose early returns must not leave it behind.
   if (stalePending) await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: stalePending.id }, gh);
-  const findingSurfaceFields = findingSurface
+  // ADR 2149: the hand-back names every earlier item the round did not confirm as addressed, so the operator sees it in the submit question.
+  const openEarlierItems = openEarlierItemsOf(preloadedFindingsLedger);
+  const findingSurfaceFields = {
+    ...(isReviewGate && openEarlierItems.length > 0 ? { openEarlierItems } : {}),
+    ...(findingSurface
     ? {
         round: findingSurface.round,
         inlineComments: mergeSameDefectFindings(findingSurface.locatable).length,
@@ -4423,7 +4457,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         folded: findingSurface.folded.length,
         suppressed: findingSurface.suppressedCount,
       }
-    : {};
+    : {}),
+  };
   if (ownSubmitted) {
       const reviewBaseResult = {
         ok: true,

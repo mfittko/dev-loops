@@ -939,6 +939,34 @@ export function isLocatableFinding(finding, commentableSet) {
 // Ledger read + validate
 // ---------------------------------------------------------------------------
 
+export const PRIOR_ITEM_STATUSES = Object.freeze(["addressed", "not_addressed", "not_checked"]);
+
+/**
+ * The `priorItems` of a ledger (the earlier items of a `review` round and their status). Tolerant by design: no content refuses a round,
+ * so a non-array gives [] and an entry without a string id is dropped; an unknown status reads as `not_checked`.
+ * @returns {Array<{ id: string, status: string, evidence?: string, summary?: string }>}
+ */
+export function normalizePriorItems(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const items = [];
+  for (const entry of raw) {
+    const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const text = (value) => (typeof value === "string" ? value.trim() : "");
+    const evidence = text(entry.evidence);
+    const summary = text(entry.summary);
+    items.push({
+      id,
+      status: PRIOR_ITEM_STATUSES.includes(entry.status) ? entry.status : "not_checked",
+      ...(evidence ? { evidence } : {}),
+      ...(summary ? { summary } : {}),
+    });
+  }
+  return items;
+}
+
 /**
  * Read and validate a write-gate-findings-log.mjs ledger.
  * `errorFactory` lets a CLI attach its own `usage` payload to every validation
@@ -1068,6 +1096,8 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
     ...(typeof parsed.inlineReason === "string" ? { inlineReason: parsed.inlineReason } : {}),
     ...(requireSeal ? { roundIdentity: parsed.roundIdentity } : {}),
     verifiedItems: verifiedItems === undefined ? [] : verifiedItems.map((item) => item.trim()),
+    priorItems: normalizePriorItems(parsed.priorItems),
+    ...(typeof parsed.followUpFromHead === "string" && parsed.followUpFromHead ? { followUpFromHead: parsed.followUpFromHead } : {}),
     prBodySha256: BODY_DIGEST_RE.test(parsed.prBodySha256) ? parsed.prBodySha256 : null,
     // Unvalidated: the tick poster compares its digest to the PR body's, so a malformed stamp never matches.
     specAuthority: parsed.specAuthority,

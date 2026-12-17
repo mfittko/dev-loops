@@ -173,6 +173,7 @@ export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot
  * - `hasRename` reflects only renames that SURVIVE the exclusion (a PR-own
  *   rename), so a rename replayed from an already-merged main commit does not
  *   force RENAME_ONLY angles to re-run.
+ * - `renameSources` lists the source path of each kept rename or copy (present when `reduced`).
  * - When `mainRef` does not resolve (e.g. origin/main not fetched), the reduction
  *   cannot run: the function FALLS BACK to the plain two-dot `base..head` delta
  *   and returns `reduced: false` so the caller keeps the fail-closed empty-delta
@@ -183,7 +184,7 @@ export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot
  * @param {string} [input.mainRef] — the already-reviewed baseline ref, default "origin/main"
  * @param {string} [input.head] — default "HEAD"
  * @param {string} input.repoRoot
- * @returns {Promise<{ changedFiles: string[], incrementalFiles: string[], hasRename: boolean, reduced: boolean }>}
+ * @returns {Promise<{ changedFiles: string[], incrementalFiles: string[], hasRename: boolean, renameSources?: string[], reduced: boolean }>}
  */
 export async function captureMainRelativeChangedFilesSince({ base, mainRef = "origin/main", head = "HEAD", repoRoot, runGit = runGitCommand }) {
   const normalizedBase = normalizeBaseRef(base);
@@ -240,6 +241,7 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
   // Parse the name-status per line here (rather than via parseChangedFiles) so a
   // surviving rename entry's R-status is tracked for hasRename.
   const changedFiles = [];
+  const renameSources = [];
   let hasRename = false;
   for (const line of incResult.stdout.split("\n")) {
     const trimmed = line.replace(/\r$/, "");
@@ -275,9 +277,12 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
     const prSideOnly = baseSide !== null && !baseSide.has(file) && !(src.length > 0 && baseSide.has(src));
     if (!prOwnEntry && !prSideOnly) continue; // already on main at head — exclude
     changedFiles.push(file);
-    if (isRenameOrCopy) hasRename = true;
+    if (isRenameOrCopy) {
+      hasRename = true;
+      if (src.length > 0) renameSources.push(src);
+    }
   }
-  return { changedFiles, incrementalFiles, hasRename, reduced: true };
+  return { changedFiles, incrementalFiles, hasRename, renameSources, reduced: true };
 }
 
 /**
