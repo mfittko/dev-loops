@@ -68,7 +68,7 @@ A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal 
 joinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.
 The work order pins its role template (the keyed section of its mode), stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.
 Each run supersedes the previous emission for this PR. Dispatch the printed
-dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude payload when non-null) unchanged; an
+dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude or Pi payload when non-null) unchanged; an
 unsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }
 that renders as a bounded, sanitized "Operator focus" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).
 A zero-thread --threads-file emission requires an --operator-focus-file with a round.
@@ -344,7 +344,7 @@ async function emitPlan({
     const sourceKind = actListFile ? "act-list" : "threads";
     const completion = await emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, gate,
       source: await readSource(sourceKind, abs(actListFile ?? threadsFile), capture), prState: await fetchPr({ repo, pr }), executionIdentity, config, harness });
-    return { ...completion, ...reclaimed, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
+    return { ...completion, ...reclaimed, fixerModel: resolveRoleModel(config, { role: "fixer", harness: harness === "pi" ? "pi" : "claude" }) };
   }
   await capture.preserve(planPath, path.resolve(tmpRoot), resolveGateArtifactTmpRoot(cwd)).catch(asRefusal);
 
@@ -542,8 +542,8 @@ async function emitPlan({
   if ((baseMergeCapUsed || (carryMemo && await carryMemo)) && currentHeadLedgerExists()) throw new Refusal(`a gate round ledger appeared at ${headSha} while the work order was prepared; the carried verdict no longer authorizes a fixer, so re-run the emit`, "ledger_appeared");
   await rename(tempPath, planPath);
   // The coordinator's gate wait-for-units --artifact path: the fixer's join report (published last), else the hand-back itself.
-  // fixerModel is returned, not persisted in the plan: the Claude Agent `model` from the config validated above.
-  return { ...plan, ...reclaimed, ...(prBodyItems.length > 0 ? { prBodyItems } : {}), planPath, joinRef: reviewId ? fixerReportPath(outputRef) : outputRef, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
+  // fixerModel is returned, not persisted in the plan: the Claude or Pi dispatch `model` from the config validated above.
+  return { ...plan, ...reclaimed, ...(prBodyItems.length > 0 ? { prBodyItems } : {}), planPath, joinRef: reviewId ? fixerReportPath(outputRef) : outputRef, fixerModel: resolveRoleModel(config, { role: "fixer", harness: harness === "pi" ? "pi" : "claude" }) };
   } finally { await capture.release(); }
 }
 
@@ -706,8 +706,8 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
       ...(fetchReview ? { fetchReview } : {}),
     });
     const { workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath, joinRef, fixerModel, staleLockReclaimed, prBodyItems } = plan;
-    // The Claude Agent `model` is the config-resolved fixer model; the frontmatter stays the fallback.
-    const model = values.harness === "claude" ? fixerModel : null;
+    // The Claude or Pi dispatch `model` is the config-resolved fixer model; the frontmatter stays the fallback.
+    const model = values.harness === "claude" || values.harness === "pi" ? fixerModel : null;
     const dispatchPayload = buildFixerDispatchPayload({ harness: values.harness, plan, cwd, model });
     return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, ...(staleLockReclaimed ? { staleLockReclaimed } : {}), ...(prBodyItems ? { prBodyItems } : {}) });
   } catch (err) {

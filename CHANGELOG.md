@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- A repeat `/loop-review` follows only a review round that was posted, so findings of a round that went stale before its post reach the author, and a posted review shows "still open" for an earlier item (#4162)
+
 ## 1.2.0-pre.5
 
 ### Changed

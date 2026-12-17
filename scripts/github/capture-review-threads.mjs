@@ -44,6 +44,7 @@ export const REVIEW_THREADS_QUERY = [
   "              pullRequestReview {",
   "                id",
   "                body",
+  "                state",
   "              }",
   "              author {",
   "                login",
@@ -84,7 +85,8 @@ Options:
                     only trusted threads as unresolvedThreads. The default
                     capture adds per-thread untrusted/untrustedAuthors and a
                     per-comment trusted flag; an untrusted comment's body is
-                    empty.
+                    empty. It also adds pendingDraft (true, present only on a
+                    thread of a PENDING review).
   --output <path>   Write JSON output to file in addition to stdout
   --help, -h        Show this help
 ${JQ_OUTPUT_USAGE}

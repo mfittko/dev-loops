@@ -68,7 +68,6 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/verify-worker-handback.mjs", "standalone — the coordinator runs this verifier before accepting worker output per agents/templates/coordinator.md"],
   ["scripts/efficiency/audit.mjs", "standalone — offline per-role/per-PR token and denial audit over Claude Code subagent transcripts (issue #3100), operator/agent-invoked; a CLI subcommand is a non-goal"],
   ["scripts/github/audit-gate-evidence.mjs", "standalone — post-drive gate-evidence audit step (issue #1729), agent-invoked to scan both verdict surfaces"],
-  ["scripts/github/audit-review-marker-presence.mjs", "standalone — advisory review-gate marker-presence audit (issue #1899), agent/operator-invoked, never gate-wired"],
   ["scripts/github/emit-reviewer-blocked.mjs", "standalone — reviewer blocked-result emitter, agent-invoked from the review role template (ADR 2482)"],
   ["scripts/github/manage-sub-issues.mjs", "standalone — agent/operator sub-issue tree command (documented in scripts/README)"],
   ["scripts/github/withdraw-copilot-review-request.mjs", "standalone — Copilot review withdrawal step, agent-invoked"],

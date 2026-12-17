@@ -468,7 +468,33 @@ test("Claude coordinator dispatch carries the dev-loop model resolved from the c
     assert.equal(result.code, 0, result.stderr);
     assert.equal(out.dispatchPayload.model, "sonnet");
     assert.equal(out.workOrderDigest, zero.workOrderDigest);
-    for (const harness of ["pi", "codex"]) assert.equal("model" in (await emit(ctx, harness, "direct")).out.dispatchPayload, false);
+    assert.equal("model" in (await emit(ctx, "codex", "direct")).out.dispatchPayload, false);
+  });
+});
+
+test("Pi coordinator dispatch carries the dev-loop Pi model from the consumer .devloops; zero config adds none (#4169)", async () => {
+  await withDirs(async (ctx) => {
+    assert.equal("model" in (await emit(ctx, "pi", "direct")).out.dispatchPayload, false);
+    await writeFile(path.join(ctx.dir, ".devloops"), JSON.stringify({ version: 1, models: { tiers: { low: { pi: "pi-low" } }, roleTiers: { "dev-loop": "low" } } }));
+    const { result, out } = await emit(ctx, "pi", "direct");
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(out.dispatchPayload.model, "pi-low");
+  });
+});
+
+test("an invalid .devloops refuses a fresh Pi emission, and the next emission with a valid file succeeds (#4169)", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    const args = ["--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "42", "--tmp-root", tmp];
+    await writeFile(path.join(dir, ".devloops"), "{ not json");
+    const refused = await runNode(script, args, { cwd: dir });
+    assert.equal(refused.code, 1);
+    assert.equal(JSON.parse(refused.stdout).ok, false);
+    assert.match(JSON.parse(refused.stdout).error, /config_load_failed/);
+    assert.equal(existsSync(tmp), false);
+    await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, models: { roles: { "dev-loop": "pi-dev-loop" } } }));
+    const emitted = await runNode(script, args, { cwd: dir });
+    assert.equal(emitted.code, 0, emitted.stderr);
+    assert.equal(JSON.parse(emitted.stdout).dispatchPayload.model, "pi-dev-loop");
   });
 });
 
