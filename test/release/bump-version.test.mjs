@@ -254,6 +254,30 @@ test("bumpVersion fails closed on an already-stamped tree with pending fragments
   }
 });
 
+test("bumpVersion folds pending fragments into an existing stable section after its earlier entries", () => {
+  const dir = makeFixture("1.0.0-pre.0");
+  try {
+    writeFileSync(
+      path.join(dir, "CHANGELOG.md"),
+      "# Changelog\n\n## 1.0.2\n\n### Added\n\n- Early add.\n\n### Fixed\n\n- Early fix.\n- Shared fix (#2)\n\n## 1.0.0 - 2026-01-01\n\n- Prior.\n",
+    );
+    mkdirSync(path.join(dir, "changes"));
+    writeFileSync(path.join(dir, "changes", "late.md"), "### Fixed\n\n- Late fix (#1)\n- Shared fix (#2)\n");
+    const { run } = makeRegenRunner(dir, "1.0.2");
+    const result = bumpVersion({ repoRoot: dir, version: "1.0.2", stage: false, run });
+    assert.ok(result.surfaces.every((s) => s.ok));
+    const changelog = readFileSync(path.join(dir, "CHANGELOG.md"), "utf8");
+    assert.equal(changelog.match(/^## 1\.0\.2\b/gm).length, 1);
+    assert.equal(changelog.match(/Shared fix/g).length, 1);
+    assert.equal(existsSync(path.join(dir, "changes", "late.md")), false);
+    const section = extractChangelogSection(changelog, "1.0.2");
+    assert.match(section, /### Added\n\n- Early add\.\n\n### Fixed\n\n- Early fix\.\n- Shared fix \(#2\)\n- Late fix \(#1\)/);
+    assert.match(changelog, /## 1\.0\.0 - 2026-01-01/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("bumpVersion fails closed when both a live Unreleased and an existing target section are present (partial-bump duplicate guard)", () => {
   const dir = makeFixture("1.0.0-pre.0");
   try {
@@ -265,6 +289,24 @@ test("bumpVersion fails closed when both a live Unreleased and an existing targe
     );
     assert.throws(
       () => bumpVersion({ repoRoot: dir, version: PRERELEASE, stage: false, run: () => {} }),
+      /already has a "## .*" section/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bumpVersion fails closed when a stable target section, a live Unreleased and fragments coexist", () => {
+  const dir = makeFixture("1.0.0-pre.0");
+  try {
+    writeFileSync(
+      path.join(dir, "CHANGELOG.md"),
+      "# Changelog\n\n## Unreleased\n\n- Hand note.\n\n## 1.0.2\n\n- Early.\n\n## 1.0.0 - 2026-01-01\n\n- Prior.\n",
+    );
+    mkdirSync(path.join(dir, "changes"));
+    writeFileSync(path.join(dir, "changes", "late.md"), "### Fixed\n\n- Late fix (#1)\n");
+    assert.throws(
+      () => bumpVersion({ repoRoot: dir, version: "1.0.2", stage: false, run: () => {} }),
       /already has a "## .*" section/,
     );
   } finally {
