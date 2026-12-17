@@ -773,7 +773,7 @@ test("listPrReviews excludes PENDING and timestamp-less reviews from round/suppr
   ]]);
   const runChildStub = async () => ({ code: 0, stdout: payload, stderr: "" });
   const reviews = await listPrReviews({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild: runChildStub });
-  assert.deepEqual(reviews, [{ id: 1, body: "real review", author: "octocat", user: { login: "octocat" }, author_association: null }]);
+  assert.deepEqual(reviews, [{ id: 1, body: "real review", submitted_at: "2026-08-04T00:00:00Z", author: "octocat", user: { login: "octocat" }, author_association: null }]);
 });
 
 test("listPrReviews shares the full submitted-review predicate (body/junk branches too)", async () => {
@@ -786,7 +786,7 @@ test("listPrReviews shares the full submitted-review predicate (body/junk branch
   ]]);
   const runChildStub = async () => ({ code: 0, stdout: payload, stderr: "" });
   const reviews = await listPrReviews({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild: runChildStub });
-  assert.deepEqual(reviews, [{ id: 1, body: "real review", author: "octocat", user: { login: "octocat" }, author_association: null }]);
+  assert.deepEqual(reviews, [{ id: 1, body: "real review", submitted_at: "2026-08-04T00:00:00Z", author: "octocat", user: { login: "octocat" }, author_association: null }]);
 });
 
 test("readGateFindingsLedger normalizes the legacy severity spelling on read", async () => {
