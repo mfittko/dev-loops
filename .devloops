@@ -227,19 +227,20 @@ models:
       roles:
         dev-loop: { model: gpt-6.3-astra }
         gate-coordinator: { model: gpt-6.3-astra }
+  # The `:high` suffix on a Pi value sets the Pi thinking level of that model.
   tiers:
     low:
       claude: sonnet
       pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214
     dev:
       claude: sonnet
-      pi: openai-codex/gpt-6.2-sol
+      pi: openai-codex/gpt-6.2-sol:high
     high:
       claude: opus
-      pi: openai-codex/gpt-6.3-astra
+      pi: openai-codex/gpt-6.3-astra:high
     pre-pr-strong:
       claude: opus
-      pi: openai-codex/gpt-6.3-astra
+      pi: openai-codex/gpt-6.3-astra:high
   roleTiers:
     pre-push-reviewer: pre-pr-strong
     judge: high
