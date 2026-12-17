@@ -217,10 +217,10 @@ test("the gate-coordinator agent pulls its brief, and its role template names th
   assertClaims(boundary, [["tracked-file edits", "verdict comment", "ready flip", "push", "merge", "fixer dispatch"]], "template boundary");
 });
 
-test("renderPiAgent maps the gate-coordinator subagent tool to the Pi subagent tool", async () => {
+test("renderPiAgent maps the gate-coordinator subagent tool to the Pi subagent, subagent_supervisor and bg_wait tools", async () => {
   const rendered = renderPiAgent(await readRepo(GATE_COORDINATOR_AGENT));
   const toolsLine = rendered.split("\n").find((line) => line.startsWith("tools:"));
-  assert.deepEqual(toolsLine.slice("tools:".length).split(",").map((t) => t.trim()), ["read", "grep", "find", "ls", "bash", "write", "subagent"]);
+  assert.deepEqual(toolsLine.slice("tools:".length).split(",").map((t) => t.trim()), ["read", "grep", "find", "ls", "bash", "write", "subagent", "subagent_supervisor", "bg_wait"]);
 });
 
 test("every gate-coordinator dispatch site names the gate-coordinator agent", async () => {
@@ -297,7 +297,7 @@ test("the gate-coordinator step 9 model rule resolves per angle and per harness 
   assert.equal(rule.length, 1);
   assert.match(rule[0], /`dev-loops-run --repo-root "\$W" cli\/index\.mjs gate resolve-role --gate "\$GATE" --angle <angle> --harness "\$HARNESS"` per angle of the unit/);
   assert.match(rule[0], /Use the common model, else the `review` role model \(`gate resolve-role --role review --harness "\$HARNESS"`\)/);
-  assert.match(rule[0], /On Pi use `resolveRoleModel`, non-null/);
+  assert.match(rule[0], /Pass a non-null model only/);
 });
 
 // Issue 2505: the gate coordinator checks its own dispatch tool before any round work.

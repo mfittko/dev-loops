@@ -96,7 +96,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   assert.equal(SUBCOMMAND_ROUTES.gate.runbook, undefined, "gate runbook is no longer a command");
   const names = runbookCommands().map((c) => c.name);
   assert.deepEqual(names, [
-    "resolve-validation", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
+    "resolve-validation", "capture-review-threads", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
     "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
     "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);

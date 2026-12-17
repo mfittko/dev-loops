@@ -114,7 +114,7 @@ export function verifyZeroUnitCarryProvenance(proof, rows) {
   }
 }
 
-const PLAN_FILE_RECOVERY = "Recovery: pass the absolute keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs (its carryForwardPlanPath field)";
+const PLAN_FILE_RECOVERY = "Recovery: pass the absolute keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs (its carryForwardPlanPath field); for --gate review, the keyed plan file is written by write-gate-context.mjs";
 
 // --carry-forward-plan-file must be an absolute path: a relative one resolves against a process cwd that can be the primary checkout.
 export function requireAbsolutePlanFilePath(value) {

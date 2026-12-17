@@ -4,6 +4,7 @@ You run one `draft_gate`, `pre_approval_gate` or `review` round for one PR at on
 
 <!-- section: gate:review -->
 On the `review` gate run no judge and no lifecycle step: skip steps 2b, 4, 5 and 11 to 13, omit `--spec-authority` (steps 10 and 14) and every judge flag, and write the log from `$F/ledger.json` (step 14). Omit `actList`, `specAuthorityIdentity` and `judgeSummary` from the result.
+On `review`, step 2c captures the earlier items and step 3 decides the round (ADR 2149). When the JSON of your context holds `angles` (a verify-prior-pre-approval-acts round), skip step 2c and add no `--known-findings`, because that round takes no known findings. Otherwise add `--known-findings "$F/threads.json"` to the step 3 command, then read `jq -c '.scope | {followUpRound, fullRoundReason}' <path>`. On a `followUpRound` with carried angles, set `CARRIED` from `jq -c '.fanout.preflight.carriedAngles' <path>` and `PLAN="$G/$GATE-$H.carry-forward-plan.json"`, and treat the round as a carry-forward round in steps 7 and 10. Never run step 5 on `review`.
 
 <!-- /section -->
 Run every command as `dev-loops-run --repo-root "$W" ...` with no `cd` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Double-quote every expansion. Parse JSON only with `jq` or a step `--jq` (OPS-NO-INLINE-INTERPRETER). The step stdout captures with `>` into the literal directories under `$W/tmp/` are the sanctioned capture form of this procedure. The redirect ban of the worker rules covers tracked files.
@@ -34,6 +35,10 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    `mkdir -p "$F" "$A"`
 2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An `incomplete` status is valid evidence; continue. A `not_configured` status is valid, nonblocking evidence; continue. Derive nothing: `--profile auto` selects the profile and suites from the changed paths and takes no `--suite`. A same-head rerun keeps an unchanged non-incomplete validation file byte-identical.
    `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"`
+<!-- section: gate:review -->
+2c. Earlier items (ADR 2149). Skip when the JSON of your context holds `angles`. Capture every review thread of the PR:
+   `dev-loops-run --repo-root "$W" scripts/github/capture-review-threads.mjs --repo "$R" --pr "$N" > "$F/threads.json"`
+<!-- /section -->
 <!-- section: gate:draft_gate|gate:pre_approval_gate -->
 2b. Dispatch mode (GATE-EXEC-PROPORTIONALITY, GATE-EXEC-LIGHT-ESCALATION). Skip on `review`. The gate token is `draft` for `draft_gate` and `preApproval` for `pre_approval_gate`.
    `dev-loops-run --repo-root "$W" scripts/loop/resolve-gate-dispatch.mjs --gate <draft|preApproval> --base "origin/$BASE" --head "$H" --repo "$R" --pr "$N" > "$F/dispatch.json"`
@@ -41,7 +46,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    `dev-loops-run --repo-root "$W" cli/index.mjs gate write-findings-log --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --verdict "$VERDICT" --execution-mode inline_single_agent --inline-reason "$REASON" --findings-file "$F/inline-findings.json" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/findings-log.json"`
    Return `executionMode: inline_single_agent`, `$REASON` and the summary.
 <!-- /section -->
-3. Context (Phase 1; GATE-EXEC-BUILD-ONCE-SEED). Build ONE bundle for every reviewer. No `FOCUS`: omit it. Add `--available-reviewers <n>` or omit it. Read `jq -c '{ok, path}' "$F/wgc.json"`, then `jq -c '.artifact.fanout.preflight' <path>` (GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT). When `.rejudge` below is absent and the preflight says `dispatch: false`, spawn zero reviewers, record no verdict and stop with `budget_shortfall`, never `inline_single_agent`. Resume at this head with a new budget.
+3. Context (Phase 1; GATE-EXEC-BUILD-ONCE-SEED). Build ONE bundle for every reviewer. No `FOCUS`: omit it. Add `--available-reviewers <n>` or omit it. Read `jq -c '{ok, path}' "$F/wgc.json"`, then `jq -c '.fanout.preflight' <path>` (GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT). When `.rejudge` below is absent and the preflight says `dispatch: false`, spawn zero reviewers, record no verdict and stop with `budget_shortfall`, never `inline_single_agent`. Resume at this head with a new budget.
    `dev-loops-run --repo-root "$W" scripts/github/write-gate-context.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --harness "$HARNESS" --base "$BASE" --validation-results "$G/$GATE-$H.validation.json" --operator-focus-file "$FOCUS" > "$F/wgc.json"`
    When the JSON of your context holds `angles` (a verify-prior-pre-approval-acts round), also add `--verify-pre-approval --angles '<that array as JSON>'`.
    With an existing `$F/carry.json`, set `CARRIED` from it and add `--carried-angles "$CARRIED"` here.
@@ -69,7 +74,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    Read `jq -c '{count, maxConcurrent}' "$F/emit.json"` and `jq -r '.units[] | .scope, .dispatchPrompt' "$F/emit.json"`. A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10.
 8. Waves (GATE-EXEC-FANOUT-CAPACITY, GATE-EXEC-FIRST-WAVE-RELEASE). Split the emitted units into waves of at most `maxConcurrent` units (`gates.fanout.sequential: true` means 1, GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK). Release the first wave at once. Join each wave before the next.
 9. Dispatch and join one wave.
-   Models (MAIN-CLAUDE-DISPATCH-MODEL): `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-role --gate "$GATE" --angle <angle> --harness "$HARNESS"` per angle of the unit. Use the common model, else the `review` role model (`gate resolve-role --role review --harness "$HARNESS"`). On Pi use `resolveRoleModel`, non-null.
+   Models (MAIN-CLAUDE-DISPATCH-MODEL): `dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-role --gate "$GATE" --angle <angle> --harness "$HARNESS"` per angle of the unit. Use the common model, else the `review` role model (`gate resolve-role --role review --harness "$HARNESS"`). Pass a non-null model only, and dispatch only on exit 0 (step 12 too).
    Dispatch (GATE-EXEC-FANOUT-DISPATCH-EMIT): every unit of the wave in ONE message, one `Agent` call per unit with `subagent_type` = `round.agentTypes.review` of your context and `prompt` = that unit's `dispatchPrompt` byte for byte, with no added prose. On Pi send the wave as ONE `subagent` call with one `runs.all` and a unique key per unit.
    Collect (GATE-EXEC-COLLECTABLE-DISPATCH): reviewers write `tmp/gate-reviews/$SLUG/pr-$N/$GATE-$H/<angle>.json`.
    Join (GATE-EXEC-WAVE-JOIN, GATE-EXEC-HARNESS-JOIN) in the same turn, in the foreground, with an explicit `--timeout` and one `--unit <scope>` per unit of the wave:

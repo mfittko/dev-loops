@@ -7,7 +7,7 @@
  * "findingsJson"/--out is the NESTED per-angle shape (one section per source
  * artifact, clean angles included with an empty findings array); the stdout
  * "findings" result is the FLAT per-finding bare array, and --ledger-out
- * writes that same flat array wrapped as { overallVerdict, overallVerdictBasis, findings, verifiedItems?, provenance? } (provenance only with --emit-plan).
+ * writes that same flat array wrapped as { overallVerdict, overallVerdictBasis, findings, verifiedItems?, priorItems?, followUpFromHead?, provenance? } (provenance only with --emit-plan; priorItems and followUpFromHead only on review).
  *
  * Per-angle findings artifact shape (one *.json file per angle in --findings-dir):
  *   {
@@ -113,7 +113,7 @@ Optional:
                                  --ledger-out is unaffected either way. A withheld round FAILS
                                  CLOSED (exit 1) when --ledger-out was not also given — a degraded
                                  round otherwise has no durable record of its findings anywhere.
-  --ledger-out <path>            Write the { overallVerdict, overallVerdictBasis, findings, provenance? } wrapper (provenance? is present only with --emit-plan) to this path as
+  --ledger-out <path>            Write the { overallVerdict, overallVerdictBasis, findings, verifiedItems?, priorItems?, followUpFromHead?, provenance? } wrapper (provenance? is present only with --emit-plan; priorItems? and followUpFromHead? only on review) to this path as
                                  JSON — overallVerdict is this CLI's computed verdict (the same
                                  value reported on stdout), overallVerdictBasis is "severity"
                                  (the severity verdict, before composition with the judge act list (ADR 0089); the findings log and the posted verdict
@@ -167,7 +167,8 @@ Optional:
                                  membership, fed --gate's configured mandatoryAngles as alwaysRerun: this
                                  refuses a configured MANDATORY angle, a hardcoded ALWAYS_INCLUDE angle
                                  (gate-evidence/renderer-security/pr-description, unconditionally, regardless
-                                 of config), and an unmapped/unknown angle in one seam — or is absent from
+                                 of config), and an unmapped/unknown angle in one seam (on --gate review
+                                 only an always-run angle is refused, ADR 2149) — or is absent from
                                  the carry-forward plan's own "carried" list — refusing to manufacture
                                  GitHub-visible "reviewed at this head" evidence for an angle nothing
                                  actually proved was carried.
@@ -343,7 +344,7 @@ Exit codes:
        non-carried angle.
      - Carry-forward: a --carried-angles entry whose angleReviewSurface(...).kind !== "kinds"
        (a configured mandatory angle, a hardcoded ALWAYS_INCLUDE angle, or an unmapped or
-       unknown angle) or that is absent from the plan's "carried" list; a named angle whose
+       unknown angle; with --gate review only an always-run angle, ADR 2149) or that is absent from the plan's "carried" list; a named angle whose
        prior-head artifact is not clean (a verdict other than "clean" or any finding); a plan entry
        (either flag) with a malformed "carriedFromHead" (not a 7-64 char hex SHA), a
        "prevVerdict" other than "clean", or a non-empty "findings" array; (with --resolved-angles and a "clean" verdict)
@@ -687,7 +688,7 @@ export function parseConsolidateFaninCliArgs(argv) {
       }
       planFlagSeen = true;
       let raw = requireTokenValue(token, parseError);
-      const planFileRecovery = ". Recovery: re-run resolve-angle-carry-forward.mjs at this head to rewrite the keyed <gate>-<headSha>.carry-forward-plan.json, then pass its absolute path";
+      const planFileRecovery = ". Recovery: re-run resolve-angle-carry-forward.mjs at this head (for --gate review, rebuild the context with write-gate-context.mjs at this commit) to rewrite the keyed <gate>-<headSha>.carry-forward-plan.json, then pass its absolute path";
       try {
         requireAbsolutePlanFilePath(raw);
       } catch (err) {
@@ -696,7 +697,7 @@ export function parseConsolidateFaninCliArgs(argv) {
       try {
         raw = readFileSync(raw, "utf8");
       } catch (err) {
-        throw parseError(`--carry-forward-plan-file could not be read: ${err.message}. Recovery: pass the keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs`);
+        throw parseError(`--carry-forward-plan-file could not be read: ${err.message}. Recovery: pass the keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs (for --gate review, by write-gate-context.mjs)`);
       }
       let parsed;
       try {
@@ -1055,6 +1056,59 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   );
 }
 
+// Keeps the posted review of a round with many earlier items under GitHub's body limit.
+const MAX_PRIOR_ITEM_EVIDENCE_LENGTH = 300;
+
+/**
+ * The earlier items of a `review` round (ADR 2149) and the status each got. The context's `known-findings` read is the copy that wins: it lists the items.
+ * Only a `pr-comments` artifact stamped for this head answers, in `priorItems: [{ id, status, evidence }]`. An item without a valid answer is `not_checked`;
+ * an answer for an unknown id is ignored. Nothing here refuses a round.
+ * @returns {Promise<{ priorItems: object[], followUpFromHead?: string }>}
+ */
+async function resolvePriorItems(rawArtifacts, options, emitPlan) {
+  const none = { priorItems: [] };
+  const repo = emitPlan?.repo ?? options.repo;
+  const pr = emitPlan?.pr ?? options.pr;
+  if (options.gate !== "review" || options.headSha === undefined || repo === undefined || pr === undefined) return none;
+  let items = [];
+  let followUpFromHead;
+  let unreadable = false;
+  try {
+    const context = await readGateContext({ repo, pr, gate: "review", headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
+    followUpFromHead = context?.scope?.followUpRound?.fromHead;
+    const read = context?.requiredReads?.find((r) => r?.kind === "known-findings");
+    if (read) {
+      try {
+        items = JSON.parse(await readFile(path.resolve(options.repoRoot ?? process.cwd(), read.path), "utf8"));
+      } catch { unreadable = true; }
+    }
+  } catch { unreadable = true; }
+  if (!Array.isArray(items) && !unreadable) unreadable = true;
+  // An unreadable context or list is shown as one `not_checked` entry, so the operator never reads it as "no earlier items". A context that does not exist reads as null and keeps the empty result.
+  if (unreadable) {
+    return { priorItems: [{ id: "known-findings", status: "not_checked", summary: "The earlier items could not be read from the context or known-findings file" }], ...(typeof followUpFromHead === "string" ? { followUpFromHead } : {}) };
+  }
+  const answers = new Map();
+  for (const artifact of rawArtifacts) {
+    if (normalizeHeadShaValue(artifact.headSha) !== options.headSha || baseAngleName(artifact.angle.trim()) !== "pr-comments" || !Array.isArray(artifact.priorItems)) continue;
+    for (const answer of artifact.priorItems) {
+      // `addressed` needs a nonempty evidence string; an answer without it leaves the item `not_checked`.
+      const proven = answer?.status === "not_addressed" || (answer?.status === "addressed" && typeof answer.evidence === "string" && answer.evidence.trim() !== "");
+      if (typeof answer?.id === "string" && proven && !answers.has(answer.id.trim())) answers.set(answer.id.trim(), answer);
+    }
+  }
+  const priorItems = items.filter((item) => typeof item?.threadId === "string").map((item) => {
+    const answer = answers.get(item.threadId);
+    return {
+      id: item.threadId,
+      status: answer?.status ?? "not_checked",
+      ...(typeof answer?.evidence === "string" && answer.evidence.trim() ? { evidence: truncateFindingText(answer.evidence.trim(), MAX_PRIOR_ITEM_EVIDENCE_LENGTH) } : {}),
+      ...(typeof item.summary === "string" && item.summary ? { summary: item.summary } : {}),
+    };
+  });
+  return { priorItems, ...(typeof followUpFromHead === "string" ? { followUpFromHead } : {}) };
+}
+
 export async function consolidateGateFanin(options) {
   // Re-normalize/validate headSha here, not only in the CLI parser: a direct
   // programmatic caller bypasses parseConsolidateFaninCliArgs, and an
@@ -1410,7 +1464,8 @@ export async function consolidateGateFanin(options) {
   //      alwaysRerun. This refuses a configured mandatory angle, a hardcoded
   //      ALWAYS_INCLUDE angle (gate-evidence/renderer-security/pr-description),
   //      and an unmapped/unknown angle in one seam, so this check and the
-  //      producer's own rule can never drift apart.
+  //      producer's own rule can never drift apart. On --gate review only an
+  //      always-run angle is refused (ADR 2149).
   //   2. the carry-forward plan's own "carried" list — the proof that this
   //      angle really was resolved as carried, not just typed in.
   if (options.carriedAngles !== undefined) {
@@ -1450,7 +1505,8 @@ export async function consolidateGateFanin(options) {
       const trimmedAngle = angle.trim();
       const key = baseAngleName(trimmedAngle).toLowerCase();
       const surface = angleReviewSurface(key, { alwaysRerun: mandatoryAngles });
-      if (surface.kind !== "kinds") {
+      // The review follow-up round (ADR 2149) carries by the dynamic selection, not by a declared surface: only an always-run angle refuses there.
+      if (surface.kind === "always" || (surface.kind !== "kinds" && options.gate !== "review")) {
         const why = surface.kind === "always"
           ? `it always re-runs (one of --gate ${options.gate}'s configured MANDATORY angles, or a hardcoded ALWAYS_INCLUDE evidence/security/description angle)`
           : "it has no declared review surface (an unmapped/unknown angle, fail-closed)";
@@ -1634,6 +1690,9 @@ export async function consolidateGateFanin(options) {
       .flatMap((a) => a.verifiedItems.map((item) => item.trim())))];
     const ledgerWrapper = { overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
     if (verifiedItems.length > 0) ledgerWrapper.verifiedItems = verifiedItems;
+    const earlier = await resolvePriorItems(rawArtifacts, options, emitPlan);
+    if (earlier.priorItems.length > 0) ledgerWrapper.priorItems = earlier.priorItems;
+    if (earlier.followUpFromHead) ledgerWrapper.followUpFromHead = earlier.followUpFromHead;
     if (emitPlan !== undefined) ledgerWrapper.provenance = deriveFaninProvenance(rawArtifacts, emitPlan, options.headSha, options.carryForwardPlan);
     const ledgerRecord = stampOptionalSpecAuthority(ledgerWrapper, specAuthorityIdentity);
     const ledgerText = `${JSON.stringify(ledgerRecord, null, 2)}\n`;

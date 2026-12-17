@@ -425,7 +425,7 @@ export const SUBCOMMAND_DESCRIPTIONS = {
     "verify-pre-approval-acts": "Plan or close prior pre-approval code-act threads using fresh draft-head review evidence",
     "offer-human-handoff": "Offer to assign PR to a human reviewer/assignee",
     "size-budget": "Compute PR size/tier budget outcome (pass/escalate/block; pure computation, no enforcement)",
-    "resolve-role": "Resolve a review angle's role, Codex conductor/role native settings or a Claude role's Agent model",
+    "resolve-role": "Resolve a review angle's role, Codex conductor/role native settings or a Claude or Pi role's Agent model",
     "resolve-validation": "Resolve gate validation at an exact head (ci-only CI evidence, declared full command, or the pinned-Bun verify script)",
     "prior-heads": "List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)",
     "wait-for-units": "Block until a gate round's dispatched reviewer or judge units are done, or (--artifact, requires --after <reference file>) a single child's hand-back file is final: it parses with its terminal field (outcome, or headSha on a fixer handoff) or stays unchanged for 10 seconds (read-only)",

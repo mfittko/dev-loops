@@ -502,6 +502,133 @@ test("consolidateGateFanin writes the ledger when every verifiedItems entry is a
   });
 });
 
+// ADR 2149: a `review` round whose context holds a known-findings read of earlier items; only the pr-comments angle answers them.
+async function withEarlierItems(prCommentsArtifact, fn, { items = [{ threadId: "T1", summary: "First" }, { threadId: "T2", summary: "Second" }, { threadId: "T3", summary: "Third" }, { threadId: "T4", summary: "Fourth" }], context = {} } = {}) {
+  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-earlier-"));
+  try {
+    const round = { repo: "owner/repo", pr: 44, gate: "review", headSha: VERIFIED_HEAD };
+    const itemsPath = path.join(tmpRoot, "known-findings.json");
+    await writeFile(itemsPath, JSON.stringify(items), "utf8");
+    const contextPath = buildGateContextPath({ ...round, tmpRoot });
+    await mkdir(path.dirname(contextPath), { recursive: true });
+    await writeFile(contextPath, JSON.stringify({ requiredReads: [{ kind: "known-findings", path: itemsPath }], scope: { followUpRound: { fromHead: "c".repeat(40) } }, ...context }), "utf8");
+    const files = { "pr-comments.json": { angle: "pr-comments", verdict: "clean", findings: [], headSha: VERIFIED_HEAD, ...prCommentsArtifact } };
+    await withFindingsDir(files, async (dir) => {
+      const ledgerOut = path.join(dir, "out", "ledger.json");
+      await fn({ options: { ...round, findingsDir: dir, tmpRoot, ledgerOut, out: path.join(dir, "out", "findings.json") }, ledgerOut });
+    });
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+test("consolidateGateFanin records one priorItems entry per earlier item: a valid answer keeps its status, a missing, invalid or unknown answer leaves not_checked", async () => {
+  const priorItems = [
+    { id: "T1", status: "addressed", evidence: "fixed in src/a.mjs" },
+    { id: "T3", status: "maybe", evidence: "invalid status" },
+    { id: "T-unknown", status: "addressed", evidence: "no such item" },
+    { id: "T4", status: "not_addressed", evidence: "still open" },
+    "not an object",
+  ];
+  await withEarlierItems({ priorItems }, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.deepEqual(ledger.priorItems, [
+      { id: "T1", status: "addressed", evidence: "fixed in src/a.mjs", summary: "First" },
+      { id: "T2", status: "not_checked", summary: "Second" },
+      { id: "T3", status: "not_checked", summary: "Third" },
+      { id: "T4", status: "not_addressed", evidence: "still open", summary: "Fourth" },
+    ]);
+    assert.equal(ledger.followUpFromHead, "c".repeat(40));
+  });
+});
+
+test("consolidateGateFanin leaves an addressed answer without nonempty string evidence as not_checked", async () => {
+  const priorItems = [{ id: "T1", status: "addressed" }, { id: "T2", status: "addressed", evidence: "   " }, { id: "T3", status: "addressed", evidence: 7 }, { id: "T4", status: "addressed", evidence: "fixed" }];
+  await withEarlierItems({ priorItems }, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.deepEqual(ledger.priorItems.map((item) => [item.id, item.status]), [["T1", "not_checked"], ["T2", "not_checked"], ["T3", "not_checked"], ["T4", "addressed"]]);
+  });
+});
+
+test("consolidateGateFanin never refuses a review round for priorItems content, and records no priorItems without a known-findings read", async () => {
+  await withEarlierItems({ priorItems: { not: "an array" } }, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    assert.deepEqual(JSON.parse(await readFile(ledgerOut, "utf8")).priorItems.map((item) => item.status), ["not_checked", "not_checked", "not_checked", "not_checked"]);
+  });
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    assert.equal("priorItems" in JSON.parse(await readFile(ledgerOut, "utf8")), false);
+  }, { context: { requiredReads: [] } });
+  // Another gate never reads the earlier items.
+  await withEarlierItems({ priorItems: [{ id: "T1", status: "addressed" }] }, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin({ ...options, gate: "draft_gate" });
+    assert.equal("priorItems" in JSON.parse(await readFile(ledgerOut, "utf8")), false);
+  });
+});
+
+test("consolidateGateFanin reports a truncated context file as one not_checked entry and keeps the empty result for an absent context", async () => {
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await writeFile(buildGateContextPath(options), '{"requiredReads":[', "utf8");
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.deepEqual(ledger.priorItems.map((item) => [item.id, item.status]), [["known-findings", "not_checked"]]);
+    assert.match(ledger.priorItems[0].summary, /could not be read/);
+  });
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin({ ...options, pr: 4444 });
+    assert.equal("priorItems" in JSON.parse(await readFile(ledgerOut, "utf8")), false);
+  });
+});
+
+test("consolidateGateFanin bounds a priorItems evidence text to the 300-character evidence limit", async () => {
+  await withEarlierItems({ priorItems: [{ id: "T1", status: "not_addressed", evidence: "e".repeat(5000) }] }, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const [first] = JSON.parse(await readFile(ledgerOut, "utf8")).priorItems;
+    assert.equal(first.evidence.length, 300);
+    assert.ok(first.evidence.endsWith(" …"));
+  });
+});
+
+test("consolidateGateFanin keeps followUpFromHead and reports an unreadable or non-array known-findings file as one not_checked entry", async () => {
+  const unreadable = { requiredReads: [{ kind: "known-findings", path: "/nonexistent/known-findings.json" }] };
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.equal(ledger.followUpFromHead, "c".repeat(40));
+    assert.deepEqual(ledger.priorItems.map((item) => [item.id, item.status]), [["known-findings", "not_checked"]]);
+    assert.match(ledger.priorItems[0].summary, /could not be read/);
+  }, { context: unreadable });
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.equal(ledger.followUpFromHead, "c".repeat(40));
+    assert.deepEqual(ledger.priorItems.map((item) => item.status), ["not_checked"]);
+  }, { items: { not: "an array" } });
+});
+
+test("consolidateGateFanin records followUpFromHead of a follow-up round that holds no earlier item", async () => {
+  await withEarlierItems({}, async ({ options, ledgerOut }) => {
+    await consolidateGateFanin(options);
+    const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
+    assert.equal("priorItems" in ledger, false);
+    assert.equal(ledger.followUpFromHead, "c".repeat(40));
+  }, { context: { requiredReads: [] } });
+});
+
+test("consolidateGateFanin carries a review angle with no declared surface from a plan, and still refuses an always-run angle", async () => {
+  const files = { "correctness.json": { angle: "correctness", verdict: "clean", findings: [], headSha: VERIFIED_HEAD } };
+  await withFindingsDir(files, async (dir) => {
+    const base = { repo: "owner/repo", pr: 45, gate: "review", headSha: VERIFIED_HEAD, findingsDir: dir, ledgerOut: path.join(dir, "out", "ledger.json") };
+    const entry = (angle) => ({ angle, carriedFromHead: "c".repeat(40), prevVerdict: "clean" });
+    const result = await consolidateGateFanin({ ...base, carriedAngles: ["no-declared-surface-angle"], carryForwardPlan: [entry("no-declared-surface-angle")] });
+    assert.equal(result.angles.find((a) => a.angle === "no-declared-surface-angle").carriedFromHead, "c".repeat(40));
+    await assert.rejects(consolidateGateFanin({ ...base, carriedAngles: ["renderer-security"], carryForwardPlan: [entry("renderer-security")] }), /can never legitimately carry forward/);
+    await assert.rejects(consolidateGateFanin({ ...base, gate: "draft_gate", carriedAngles: ["no-declared-surface-angle"], carryForwardPlan: [entry("no-declared-surface-angle")] }), /can never legitimately carry forward/);
+  });
+});
+
 test("consolidateGateFanin keeps today's behavior when the context holds no verifiedItemLabels or no context exists", async () => {
   await withLabelContext(undefined, mismatchFiles(), async ({ options, ledgerOut }) => {
     await consolidateGateFanin(options);
@@ -1946,13 +2073,13 @@ test("parseConsolidateFaninCliArgs names a recovery for an empty or malformed --
     await writeFile(empty, "", "utf8");
     assert.throws(
       () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan-file", empty]),
-      /must be JSON.*Recovery:.*resolve-angle-carry-forward\.mjs/,
+      /must be JSON.*Recovery:.*resolve-angle-carry-forward\.mjs.*--gate review.*write-gate-context\.mjs/,
     );
     const wrongShape = path.join(dir, "shape.json");
     await writeFile(wrongShape, '{"nope":1}', "utf8");
     assert.throws(
       () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan-file", wrongShape]),
-      /--carry-forward-plan-file must have a "carried" array.*Recovery:.*resolve-angle-carry-forward\.mjs/,
+      /--carry-forward-plan-file must have a "carried" array.*Recovery:.*resolve-angle-carry-forward\.mjs.*--gate review.*write-gate-context\.mjs/,
     );
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -270,7 +270,7 @@ export function unitTemplateKeys({ angles = [], unitReads = [], resolutionPaths 
  * is not the gate's first round — independent of whether the driver passed
  * `--prev-head`, so a driver cannot evade the carry-forward step by omitting the
  * flag (the exact defect GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED prevents). Only draft_gate / pre_approval_gate
- * carry forward (the review gate has no resolver), so the caller guards this to
+ * need the resolver plan: a standalone review carries through the plan of the context builder (ADR 2149), so the caller guards this to
  * those gates. A non-empty result makes the current head a re-gate.
  *
  * FAIL-CLOSED on the scan: ENOENT (the findings-log directory does not exist)
@@ -625,8 +625,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // issue exists to prevent. Refuse to emit (no reviewer spawned) until the
   // resolver has run at this head. This is the earliest chokepoint (before the
   // wasted fan-out), chosen over the post-hoc ledger seam. Only the lifecycle
-  // gates carry forward; the review gate has no resolver, so it never guards
-  // here. Bind to the exported LIFECYCLE_GATES set (not a parallel inline
+  // gates use the resolver plan; a standalone review carries through the plan of
+  // the context builder (ADR 2149), so the resolver-plan guard does not apply here. Bind to the exported LIFECYCLE_GATES set (not a parallel inline
   // literal) so a future lifecycle gate is guarded automatically rather than
   // silently falling open — the same load-bearing derivation _gate-names.mjs
   // uses for GATE_NAMES.
@@ -801,7 +801,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   if (units.length === 0) {
     try {
       const angles = fanout.groups.flatMap(normalizeUnitAngles);
-      if (angles.some((angle) => angleReviewSurface(angle).kind !== "kinds")) {
+      // A fully carried standalone review (ADR 2149) carries by the dynamic selection: only an always-run angle refuses there.
+      if (angles.some((angle) => (gate === "review" ? angleReviewSurface(angle).kind === "always" : angleReviewSurface(angle).kind !== "kinds"))) {
         throw new Error("zero-unit plan cannot carry mandatory, always-run, or unknown angles");
       }
       carryProof = validateZeroUnitCarryProof(planFileProof, angles);
@@ -833,7 +834,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   let configuredGroupNames;
   let maxConcurrent;
   try {
-    if (carryProof !== undefined) {
+    // `review` has no config key (mapGateToConfigKey throws) and selectFollowUpAngles already dispatches every mandatory angle.
+    if (carryProof !== undefined && gate !== "review") {
       const alwaysRerun = resolveGateAngleContract(config, mapGateToConfigKey(gate)).mandatoryAngles;
       if (carryProof.some(({ angle }) => angleReviewSurface(angle, { alwaysRerun }).kind !== "kinds")) {
         throw new Error("zero-unit plan cannot carry configured mandatory angles");
