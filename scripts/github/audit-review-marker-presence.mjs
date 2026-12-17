@@ -71,7 +71,7 @@ ${JQ_OUTPUT_USAGE}
 // _gate-finding-surface.mjs's own REVIEW_HEADER_RE (draft_gate/
 // pre_approval_gate only), so this check can never be mistaken for, or
 // mistakenly widen, that gate's own round bookkeeping.
-const REVIEW_GATE_MARKER_RE = /^<!--\s*dev-loops:gate-findings-review\s+review\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
+export const REVIEW_GATE_MARKER_RE = /^<!--\s*dev-loops:gate-findings-review\s+review\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
 
 function parseError(message) {
   return Object.assign(new Error(message), { usage: USAGE });

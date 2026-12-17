@@ -61,6 +61,7 @@ import {
   isVisibleFinding,
   isLocatableFinding,
   listPrReviews,
+  PRIOR_ITEM_STATUS_LABELS,
   readGateFindingsLedger,
   renderJudgeDetail,
   renderVerdictDetailsBlock,
@@ -2037,7 +2038,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
       // A zero-width space after "@" keeps the republished comment text from mentioning a person again.
       const noMention = (s) => s.replace(/@(?=[A-Za-z0-9])/g, "@​");
       const text = escapeProse(noMention(neutralizeBareIssuePrIds(item.summary ?? item.id)));
-      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${withEvidence && item.evidence ? ` (${escapeProse(noMention(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300))))})` : ""}`);
+      lines.push(`- \`${PRIOR_ITEM_STATUS_LABELS[item.status] ?? "not checked"}\` ${text}${withEvidence && item.evidence ? ` (${escapeProse(noMention(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300))))})` : ""}`);
     }
     if (earlierItems.length === 0) lines.push("- none");
   }

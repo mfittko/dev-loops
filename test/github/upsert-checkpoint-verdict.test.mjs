@@ -14941,8 +14941,9 @@ test("ADR 2149: a review post for a bot author lists every earlier item with its
     const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
     assert.ok(body.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
     assert.match(body, /- `addressed` Guard the empty input\./);
-    assert.match(body, /- `not_addressed` Close the cursor on error\./);
-    assert.match(body, /- `not_checked` Rename the helper\./);
+    assert.match(body, /- `still open` Close the cursor on error\./);
+    assert.match(body, /- `not checked` Rename the helper\./);
+    assert.doesNotMatch(body, /not_addressed|not_checked/);
     assert.deepEqual(result.openEarlierItems.map((item) => item.status), ["not_addressed", "not_checked"]);
   }, { prefix: "dev-loops-upsert-earlier-items-bot-" });
 });
@@ -14958,10 +14959,10 @@ test("ADR 2149: a pending review for a human author holds the earlier items only
     await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "pending" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
     const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
     assert.ok(body.includes(HUMAN_BLOCK_OPEN));
-    assert.doesNotMatch(humanVisiblePart(body), /Earlier items|not_addressed/);
+    assert.doesNotMatch(humanVisiblePart(body), /Earlier items|still open|not checked/);
     const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
     assert.ok(block.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
-    assert.match(block, /`not_addressed` Close the cursor on error\./);
+    assert.match(block, /`still open` Close the cursor on error\./);
   }, { prefix: "dev-loops-upsert-earlier-items-human-" });
 });
 
@@ -14980,10 +14981,10 @@ test("ADR 2149: a follow-up review with no earlier item names the followed head,
     assert.ok(none.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
     assert.match(none, /- none/);
     const many = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: Array.from({ length: 30 }, (_, i) => ({ id: `PRRT_${i}`, status: "not_addressed", summary: `Item ${i}.` })) });
-    for (let i = 0; i < 30; i += 1) assert.match(many, new RegExp(`- \`not_addressed\` Item ${i}\\.`));
+    for (let i = 0; i < 30; i += 1) assert.match(many, new RegExp(`- \`still open\` Item ${i}\\.`));
     assert.doesNotMatch(many, /more earlier item/);
     const late = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: Array.from({ length: 30 }, (_, i) => ({ id: `PRRT_${i}`, status: i >= 28 ? "not_addressed" : "addressed", summary: `Item ${i}.`, evidence: "e".repeat(600) })) });
-    for (let i = 0; i < 30; i += 1) assert.match(late, new RegExp(`- \`${i >= 28 ? "not_addressed" : "addressed"}\` Item ${i}\\.`));
+    for (let i = 0; i < 30; i += 1) assert.match(late, new RegExp(`- \`${i >= 28 ? "still open" : "addressed"}\` Item ${i}\\.`));
     assert.doesNotMatch(late, /e{10}/);
     const few = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_0", status: "addressed", summary: "Item 0.", evidence: "e".repeat(600) }] });
     assert.match(few, /e{300}/);
@@ -14999,7 +15000,7 @@ test("ADR 2149: approve previews and creates from a follow-up ledger while an it
     const preview = makeGhMock(reviewGateFindingSurfaceEntries({ files: null }));
     const previewed = await upsertCheckpointVerdict(args, runtime(preview.runChild));
     assert.equal(previewed.action, "preview");
-    assert.match(previewed.previewBody, /`not_addressed` Close the cursor on error\./);
+    assert.match(previewed.previewBody, /`still open` Close the cursor on error\./);
     const confirm = makeGhMock([
       ...reviewGateFindingSurfaceEntries({ files: null }),
       { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":963,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-963"}\n' },

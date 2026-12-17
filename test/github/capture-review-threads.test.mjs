@@ -34,6 +34,22 @@ test("capture-review-threads marks a thread viewerOpened only when the root comm
   }
 });
 
+test("capture-review-threads marks a thread pendingDraft only when its root review is PENDING", async () => {
+  const node = (id, state) => ({
+    id, isResolved: false,
+    comments: { nodes: [{ id: `${id}-c`, body: "note", viewerDidAuthor: true, authorAssociation: "MEMBER", pullRequestReview: { id: `${id}-r`, state }, author: { login: "me", __typename: "User" } }] },
+  });
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-capture-pending-"));
+  try {
+    const input = path.join(tempDir, "in.json");
+    await (await import("node:fs/promises")).writeFile(input, JSON.stringify({ threads: [node("T-draft", "PENDING"), node("T-posted", "COMMENTED")] }), "utf8");
+    const output = JSON.parse((await runNode(["--input", input])).stdout);
+    assert.deepEqual(output.threads.map((t) => [t.id, t.pendingDraft]), [["T-draft", true], ["T-posted", undefined]]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("capture-review-threads emits deterministic JSON for --input", async () => {
   const result = await runNode(["--input", fixturePath]);
 
@@ -345,7 +361,7 @@ test("a lone --unresolved or --bodies flag fails closed, and the default shape i
 });
 
 test("the live GraphQL query fetches the working-set location fields and the pagination block", () => {
-  for (const field of ["path", "line", "isOutdated", "pageInfo", "hasNextPage", "endCursor", "after: $after", "pullRequestReview"]) {
+  for (const field of ["path", "line", "isOutdated", "pageInfo", "hasNextPage", "endCursor", "after: $after", "pullRequestReview", "state"]) {
     assert.equal(REVIEW_THREADS_QUERY.includes(field), true, `query must fetch ${field}`);
   }
 });

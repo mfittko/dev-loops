@@ -940,6 +940,8 @@ export function isLocatableFinding(finding, commentableSet) {
 // ---------------------------------------------------------------------------
 
 export const PRIOR_ITEM_STATUSES = Object.freeze(["addressed", "not_addressed", "not_checked"]);
+// The words a posted review shows for an earlier item (ADR 4162); the ledger and the JSON output keep the raw status.
+export const PRIOR_ITEM_STATUS_LABELS = Object.freeze({ addressed: "addressed", not_addressed: "still open", not_checked: "not checked" });
 
 /**
  * The `priorItems` of a ledger (the earlier items of a `review` round and their status). Tolerant by design: no content refuses a round,
@@ -1127,6 +1129,7 @@ export async function listPrReviews({ repo, pr }, { env, ghCommand, runChild }) 
     .map((r) => ({
       id: Number.isInteger(r.id) ? r.id : null,
       body: r.body,
+      submitted_at: r.submitted_at,
       author: typeof r?.user?.login === "string" && r.user.login.length > 0 ? r.user.login : null,
       // Trust inputs for filterTrustedRoundInputs (ADR 0248).
       user: r?.user ?? null,
