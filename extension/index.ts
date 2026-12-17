@@ -1,10 +1,13 @@
 import { executeDevLoopsCommand, inspectResultSeverity } from '../lib/dev-loops-core.mjs';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createExtensionCoreRuntime } from './checks.ts';
 import { createPostMergeUpdateHook } from './post-merge-update.ts';
 import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adapter.ts';
 import { loadDevLoopConfig, resolveRoleModel } from '@dev-loops/core/config';
+import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
 import {
   createChildRoleGateRegistrar,
   loadRegisterRequiredChildExtensions,
@@ -28,6 +31,37 @@ type ExtensionRuntimeOverrides = NonNullable<Parameters<typeof createExtensionCo
 
 const STATUS_KEY = 'dev-loops';
 const WIDGET_KEY = 'dev-loops.setup';
+const GATE_MIN_SUBAGENT_DEPTH = 3;
+const DEFAULT_SUBAGENT_MAX_DEPTH = 2;
+
+// pi-subagents/src/shared/types.js normalizes numeric strings, including blank -> 0.
+function normalizeMaxSubagentDepth(value: unknown): number | undefined {
+  const depth = typeof value === 'string' ? Number(value) : value;
+  return typeof depth === 'number' && Number.isInteger(depth) && depth >= 0 ? depth : undefined;
+}
+
+function readConfiguredSubagentDepth(configPath: string): number | undefined {
+  try {
+    return normalizeMaxSubagentDepth(JSON.parse(readFileSync(configPath, 'utf8'))?.maxSubagentDepth);
+  } catch {
+    // Like pi-subagents loadConfig, an absent, unreadable or malformed file supplies no override.
+    return undefined;
+  }
+}
+
+function devLoopDepthRefusal(): string | undefined {
+  const home = process.env.HOME || process.env.USERPROFILE || homedir();
+  const agentDir = process.env.PI_CODING_AGENT_DIR?.replace(/^~(?:[/\\]|$)/, () => home + path.sep) || path.join(home, '.pi', 'agent');
+  const configPath = path.join(agentDir, 'extensions', 'subagent', 'config.json');
+  // Mirror the top-level branch of pi-subagents resolveCurrentMaxSubagentDepth. The hook
+  // reads the live config file; a Pi restart is still needed for pi-subagents to load it.
+  const depth = normalizeMaxSubagentDepth(process.env.PI_SUBAGENT_MAX_DEPTH)
+    ?? readConfiguredSubagentDepth(configPath)
+    ?? DEFAULT_SUBAGENT_MAX_DEPTH;
+  if (depth >= GATE_MIN_SUBAGENT_DEPTH) return undefined;
+  return `GATE-EXEC-GATE-COORDINATOR: dev-loop requires subagent nesting depth ${GATE_MIN_SUBAGENT_DEPTH}; Pi is configured with ceiling ${depth}. `
+    + `Set PI_SUBAGENT_MAX_DEPTH=${GATE_MIN_SUBAGENT_DEPTH}, or unset that override and set maxSubagentDepth to ${GATE_MIN_SUBAGENT_DEPTH} in ${configPath}; then restart Pi.`;
+}
 
 // `syncPackagedAgents` remaps the harness-neutral `tools:` frontmatter to Pi
 // builtins at session-start sync time (#1583); the pure transform + IO live in
@@ -95,10 +129,16 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   adapter.on('tool_call', (event, ctx) => {
     const { toolName, input } = event as { toolName?: string; input?: { command?: unknown } };
     if (toolName === 'subagent' && ctx.cwd) {
-      // refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;
-      // the launch cwd may sit at the top level or inside `options`.
-      type Sub = { cwd?: unknown; options?: Sub };
+      type Sub = { agent?: unknown; action?: unknown; cwd?: unknown; options?: { cwd?: unknown } };
       const sub = (input ?? {}) as Sub;
+      // A management action is not a launch; pi-subagents treats the literal 'null' as unset.
+      if (process.env[NATIVE_PI_CHILD_MARKER] !== '1' && typeof sub.agent === 'string' && sub.agent.trim() === 'dev-loop'
+        && (sub.action === undefined || sub.action === 'null')) {
+        const reason = devLoopDepthRefusal();
+        if (reason) return { block: true, reason };
+      }
+      // Refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;
+      // the launch cwd may sit at the top level or inside `options`.
       const launchCwd = [sub.options?.cwd, sub.cwd].find((c): c is string => typeof c === 'string' && c.length > 0);
       const reason = checkAgentSetRendered(launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd);
       if (reason) return { block: true, reason };

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { NATIVE_PI_CHILD_MARKER } from "@dev-loops/core/loop/run-context";
 import { initGitFixture, runGitFixture } from "./_helpers.mjs";
 import extension from "../extension/index.ts";
 import { findProjectRoot, renderProjectAgents } from "../extension/sync-packaged-agents.ts";
@@ -51,6 +52,63 @@ async function withProject(fn) {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+}
+
+const configSuffix = path.join("extensions", "subagent", "config.json");
+
+// pi-subagents 0.90.0 src/shared/types.js: resolveCurrentMaxSubagentDepth calls
+// normalizeMaxSubagentDepth, which coerces strings with Number (blank/whitespace -> 0).
+for (const { name, envDepth, config, dir, child, input, blockedAt } of [
+  { name: "default ceiling 2", blockedAt: 2 },
+  { name: "env ceiling 2 overrides config ceiling 3", envDepth: "2", config: '{"maxSubagentDepth":3}', blockedAt: 2 },
+  { name: "empty env means ceiling 0", envDepth: "", config: '{"maxSubagentDepth":3}', blockedAt: 0 },
+  { name: "whitespace env means ceiling 0", envDepth: " \t ", config: '{"maxSubagentDepth":3}', blockedAt: 0 },
+  { name: "config ceiling 3", config: '{"maxSubagentDepth":3}' },
+  { name: "env ceiling 3 overrides config ceiling 2", envDepth: "3", config: '{"maxSubagentDepth":2}' },
+  { name: "fractional env falls back to config", envDepth: "2.5", config: '{"maxSubagentDepth":"3"}' },
+  { name: "negative ceiling falls back to default", config: '{"maxSubagentDepth":-1}', blockedAt: 2 },
+  { name: "invalid config JSON falls back to default", config: "{", blockedAt: 2 },
+  { name: "default agent directory", dir: ".pi/agent", config: '{"maxSubagentDepth":3}' },
+  { name: "home-relative agent directory", dir: "~/agent", config: '{"maxSubagentDepth":3}' },
+  { name: "child process leaves inherited ceiling to Pi", child: "1" },
+  { name: "other agents are not blocked", input: { agent: "quality" } },
+  { name: "management action is not a launch", input: { action: "get", agent: "dev-loop" } },
+  { name: "trimmed direct launch with unset action", input: { action: "null", agent: " dev-loop " }, blockedAt: 2 },
+]) {
+  test(`dev-loop depth preflight: ${name}`, () =>
+    withProject(async (root) => {
+      const configPath = path.join(root, dir === ".pi/agent" ? dir : "agent", configSuffix);
+      if (config !== undefined) writeAt(configPath, config);
+      const env = {
+        HOME: root,
+        PI_CODING_AGENT_DIR: dir === ".pi/agent" ? undefined : dir ?? path.join(root, "agent"),
+        PI_SUBAGENT_MAX_DEPTH: envDepth,
+        [NATIVE_PI_CHILD_MARKER]: child,
+      };
+      const previous = Object.entries(env).map(([key]) => [key, process.env[key]]);
+      const apply = (entries) => {
+        for (const [key, value] of entries) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      };
+      try {
+        apply(Object.entries(env));
+        const result = await launch(root, input ?? { agent: "dev-loop" });
+        if (blockedAt === undefined) {
+          assert.deepEqual(result, { block: false });
+        } else {
+          assert.equal(result.block, true);
+          assert.ok(result.reason.includes(`ceiling ${blockedAt}`));
+          assert.ok(result.reason.includes(configPath));
+          assert.match(result.reason, /PI_SUBAGENT_MAX_DEPTH=3/);
+          assert.match(result.reason, /maxSubagentDepth to 3/);
+          assert.match(result.reason, /restart Pi/);
+        }
+      } finally {
+        apply(previous);
+      }
+    }));
 }
 
 test("a raw rendered dev-loops file blocks the launch and names its path and tokens", () =>
