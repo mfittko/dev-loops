@@ -61,6 +61,10 @@ means 0), then `maxSubagentDepth` in `extensions/subagent/config.json` under
 or unset the override and set `maxSubagentDepth` to 3 in that file, then restart Pi. The hook
 reads the live file, but pi-subagents loads it at registration: without a restart, the hook can
 pass while the round still fails closed at fan-out.
+
+The hook reads the depth from parseable JSON without validating the whole config. If pi-subagents
+rejects another field and falls back to `{}`, the hook can pass while fan-out fails even after a
+restart. Correct the invalid config or launch Pi with `PI_SUBAGENT_MAX_DEPTH=3`.
 <!-- /pi-only -->
 
 ## Sleep-loop deny

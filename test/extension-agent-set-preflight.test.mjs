@@ -81,6 +81,12 @@ for (const { name, envDepth, config, dir, child, input, toolName, blockedAt } of
   { ...workflowLaunch, name: "fresh workflow launch is blocked at ceiling 2", blockedAt: 2 },
   { ...workflowLaunch, name: "fresh workflow launch proceeds at ceiling 3", envDepth: "3" },
   { ...workflowLaunch, name: "workflow resume is not a fresh launch", input: { ...workflowLaunch.input, resume: "run-1" } },
+  {
+    name: "workflow resume without an agent proceeds at ceiling 2",
+    toolName: "subagent_launch",
+    input: { workflowRunId: "workflow-1", key: "drive", resume: "run-1", task: "Continue driving the issue" },
+    envDepth: "2",
+  },
 ]) {
   test(`dev-loop depth preflight: ${name}`, () =>
     withProject(async (root) => {
