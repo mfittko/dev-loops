@@ -15041,6 +15041,23 @@ test("ADR 2149: an earlier item neutralizes an @login in its summary and its evi
   }, { prefix: "dev-loops-upsert-earlier-items-mention-" });
 });
 
+test("ADR 2149: an earlier item keeps a code span after a number sign, an at sign and an underscore name", async () => {
+  await withTempDir(async (tempDir) => {
+    const text = "see #`12` and @`alice` and `__tests__`";
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_cs", status: "not_addressed", summary: text, evidence: text }] });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":964,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-964"}\n' },
+    ]);
+    await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.equal(body.split("`12`").length - 1, 2);
+    assert.equal(body.split("`alice`").length - 1, 2);
+    assert.equal(body.split("`__tests__`").length - 1, 2);
+    assert.doesNotMatch(body, /[#@]\w/);
+  }, { prefix: "dev-loops-upsert-earlier-items-codespan-" });
+});
+
 test("ADR 2149: an earlier item with markdown brackets renders with one escape, not a corrupted entity", async () => {
   await withTempDir(async (tempDir) => {
     const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_br", status: "not_addressed", summary: "See [the docs](x).", evidence: "see [note] too" }] });

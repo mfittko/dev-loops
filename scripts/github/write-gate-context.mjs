@@ -2346,6 +2346,11 @@ export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAn
   }
   if (!own.reduced) return { reason: "delta_not_computable" };
   if (own.changedFiles.length === 0) return { reason: "delta_empty" };
+  // A name that git quotes or the parser trims no longer matches its file as a literal pathspec, so the bundle would drop it silently: compare the exact names (-z) and fall back to the full round on a mismatch.
+  const known = new Set(own.incrementalFiles);
+  const exact = await runGitCommand(["diff", "--no-ext-diff", "--ignore-submodules=none", "--no-renames", "--name-only", "-z", fromHead, "HEAD"], { repoRoot, timeout: 30_000 }).catch(() => null);
+  if (!exact || exact.code !== 0) return { reason: "delta_not_computable" };
+  if (exact.stdout.split("\0").some((name) => name && (name.includes("�") || !known.has(name)))) return { reason: "delta_not_computable" };
   // The kept entries hold rename destinations only; the source joins the pathspec so git still pairs the rename in the bundle diff.
   return { fromHead, paths: [...new Set([...own.changedFiles, ...own.renameSources])] };
 }

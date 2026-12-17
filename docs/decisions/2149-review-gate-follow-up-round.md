@@ -24,4 +24,4 @@ Rejected: a carry resolver for `review` (it dispatches the same units as the tri
 
 ## Consequences
 
-A docs-only follow-up dispatches 7 angles on a small diff, and 8 with `pr-comments`, where a full round dispatches 35. The operator sees every earlier item that is not addressed in the submit question. A lost local ledger loses the cheap path and keeps the answers for GitHub threads. Revert by reverting the change: a ledger with the new fields still reads, because the older reader ignores them.
+With the shipped config, a docs-only follow-up of a PR with a linked issue dispatches 9 angles on a small diff, and 10 with `pr-comments`, where a full round of the same PR dispatches 35. The operator sees every earlier item that is not addressed in the submit question. A lost local ledger loses the cheap path and keeps the answers for GitHub threads. Revert by reverting the change: a ledger with the new fields still reads, because the older reader ignores them.

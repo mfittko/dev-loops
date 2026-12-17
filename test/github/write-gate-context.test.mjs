@@ -11441,6 +11441,23 @@ test("review full round: a delta that only merged a base change into a PR-change
   }
 });
 
+for (const [pr, name] of [[110, 'src/a"b.mjs'], [111, "src/trailing-space.mjs "]]) {
+  test(`review full round: a changed file named ${JSON.stringify(name)} runs the full PR diff with the reason delta_not_computable`, async () => {
+    const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(pr, (root) => commitFiles(root, { "README.md": "docs\n", [name]: "export const odd = 1;\n" }));
+    try {
+      const { out, exitCode } = await runReviewContext(repoRoot, pr, newHead, baseSha);
+      assert.notEqual(exitCode, 1, out);
+      const artifact = await reviewContextOf(repoRoot, pr, newHead);
+      assert.equal(artifact.scope.followUpRound, undefined);
+      assert.equal(artifact.scope.fullRoundReason, "delta_not_computable");
+      const diff = await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `review-${newHead}.filtered.diff`), "utf8");
+      assert.match(diff, /export const odd = 1;/);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+}
+
 test("review full round: a PR-own delta that cannot be computed runs the full PR diff with the reason delta_not_computable", async () => {
   // The ledger of A names a head the checkout does not hold (a rewritten history), so git cannot diff since A.
   const { repoRoot, baseSha, newHead, reviewAngles } = await reviewFollowUpFixture(89, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: "none" });

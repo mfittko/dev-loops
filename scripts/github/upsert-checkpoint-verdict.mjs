@@ -2033,11 +2033,11 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     lines.push("", `**Earlier items${followUpFromHead ? ` (follow-up of \`${sanitizeCodeSpan(followUpFromHead)}\`)` : ""}:**`);
     const withEvidence = earlierItems.length <= MAX_EARLIER_ITEMS_WITH_EVIDENCE;
     for (const item of earlierItems) {
-      // Neutralize the raw text first: sanitizeInline writes an HTML bracket entity, which a later neutralize pass would corrupt.
+      // Neutralize the raw text first, then escapeProse: it keeps balanced code spans, so inert text in a span stays inert.
       // A zero-width space after "@" keeps the republished comment text from mentioning a person again.
       const noMention = (s) => s.replace(/@(?=[A-Za-z0-9])/g, "@​");
-      const text = sanitizeInline(noMention(neutralizeBareIssuePrIds(item.summary ?? item.id)));
-      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${withEvidence && item.evidence ? ` (${sanitizeInline(noMention(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300))))})` : ""}`);
+      const text = escapeProse(noMention(neutralizeBareIssuePrIds(item.summary ?? item.id)));
+      lines.push(`- \`${sanitizeCodeSpan(item.status)}\` ${text}${withEvidence && item.evidence ? ` (${escapeProse(noMention(neutralizeBareIssuePrIds(String(item.evidence).slice(0, 300))))})` : ""}`);
     }
     if (earlierItems.length === 0) lines.push("- none");
   }
