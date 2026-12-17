@@ -25,11 +25,11 @@ test("this repo's Codex coordinators select the high model while shared role tie
   assert.deepEqual(errors, []);
   const codex = config.models.harnesses.codex;
   const tiers = codex?.tiers;
-  for (const tier of ["low", "high", "pre-pr-strong"]) {
+  for (const tier of ["low", "dev", "high", "pre-pr-strong"]) {
     assert.equal(typeof tiers?.[tier]?.model, "string", `${tier} must carry a Codex model`);
     assert.ok(tiers[tier].model.trim(), `${tier} must carry a nonempty Codex model`);
   }
-  for (const [role, tier] of [["developer", "low"], ["docs", "low"], ["quality", "low"], ["fixer", "low"], ["refiner", "high"], ["judge", "high"], ["pre-push-reviewer", "pre-pr-strong"]]) {
+  for (const [role, tier] of [["developer", "dev"], ["docs", "low"], ["quality", "low"], ["fixer", "dev"], ["refiner", "high"], ["judge", "high"], ["pre-push-reviewer", "pre-pr-strong"]]) {
     assert.equal(config.models.roleTiers[role] ?? (["docs", "quality"].includes(role) ? "low" : role === "refiner" ? "high" : undefined), tier, `${role} must map to ${tier}`);
     assert.equal(resolveRoleModel(config, { role, harness: "codex" }), tiers[tier].model);
     assert.equal(resolveRoleModel(config, { role, harness: "codex", kind: "angle" }), null);
@@ -47,7 +47,7 @@ test("this repo's Codex coordinators select the high model while shared role tie
 // Keep the repo's Pi policy guard local: concrete ids and tier distinctness are
 // operator choices (ADR 0176, amending 0175).
 function assertPiTierPolicy(tiers) {
-  for (const tier of ["low", "high", "pre-pr-strong"]) {
+  for (const tier of ["low", "dev", "high", "pre-pr-strong"]) {
     const model = tiers[tier]?.pi;
     // Components must be non-empty, not dot segments, and free of whitespace
     // or URI suffixes. Nested and dotted model ids remain valid.
@@ -81,6 +81,7 @@ function assertGateAngleModelPolicy(config) {
 
 const syntheticPiTiers = () => ({
   low: { pi: "provider/cheap" },
+  dev: { pi: "provider/dev" },
   high: { pi: "provider/review" },
   "pre-pr-strong": { pi: "provider/review" },
 });
@@ -94,7 +95,7 @@ for (const model of ["p/m", "provider/model", "provider/nested/model", "another-
   });
 }
 
-for (const tier of ["low", "high", "pre-pr-strong"]) {
+for (const tier of ["low", "dev", "high", "pre-pr-strong"]) {
   for (const model of [undefined, null, "", "sonnet", "opus", "haiku", "fable", "/", "/model", "openrouter/", "a/", "provider//model", "provider//", "provider/model/", "provider/nested//model", "provider/white space", " provider/model", "provider/.", "provider/..", "../..", "./model", "../model", "provider/./model", "provider/../model", "provider/model?x=1", "provider/model#frag", "provider?x/model", "provider#frag/model"]) {
     test(`Pi tier policy rejects ${tier}.pi = ${JSON.stringify(model)}`, () => {
       const tiers = syntheticPiTiers();
@@ -241,7 +242,8 @@ test("this repo's .devloops resolves the pre-push-reviewer to Opus on Claude and
 });
 
 // Regular vs. strong split: routine roles run on the regular tier (sonnet on
-// Claude; on Pi the regular tier carries the operator's cheap model); review,
+// Claude; on Pi the regular tier carries the operator's cheap model), except
+// developer and fixer, which run on the dev tier; review,
 // refiner, the pre-push reviewer and every gate angle stay on opus.
 test("this repo's .devloops preserves role-to-tier routing, concrete Pi review models and Claude tokens", async () => {
   const { config, errors } = await loadDevLoopConfig({ repoRoot: process.cwd() });
@@ -255,13 +257,13 @@ test("this repo's .devloops preserves role-to-tier routing, concrete Pi review m
   // a missing harness key still fails here.
   assert.equal(
     config.models.roleTiers.developer,
-    "low",
-    "the developer role must map to the regular tier",
+    "dev",
+    "the developer role must map to the dev tier",
   );
   assert.equal(
     config.models.roleTiers.fixer,
-    "low",
-    "the fixer role must map to the regular tier",
+    "dev",
+    "the fixer role must map to the dev tier",
   );
   assert.equal(
     config.models.roleTiers.judge,
@@ -278,7 +280,7 @@ test("this repo's .devloops preserves role-to-tier routing, concrete Pi review m
   }
   // Check configured Claude tokens directly: resolver fallback must not hide
   // a missing harness key (in particular high.claude inherits built-in opus).
-  for (const [tier, token] of [["low", "sonnet"], ["high", "opus"], ["pre-pr-strong", "opus"]]) {
+  for (const [tier, token] of [["low", "sonnet"], ["dev", "sonnet"], ["high", "opus"], ["pre-pr-strong", "opus"]]) {
     assert.equal(config.models.tiers[tier]?.claude, token, `${tier}.claude must explicitly carry ${token}`);
   }
   const lowPi = config.models.tiers.low?.pi;
@@ -290,7 +292,7 @@ test("this repo's .devloops preserves role-to-tier routing, concrete Pi review m
     assert.equal(resolveRoleModel(config, { role, harness: "claude" }), "sonnet", `${role} on claude`);
     assert.equal(
       resolveRoleModel(config, { role, harness: "pi" }),
-      lowPi,
+      role === "developer" || role === "fixer" ? config.models.tiers.dev?.pi : lowPi,
       `${role} on pi`,
     );
   }

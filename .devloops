@@ -207,7 +207,8 @@ localImplementation:
 # switchable here in `models.tiers`; no other file needs to change. On Claude
 # every dispatch passes the resolved model as the Agent `model` parameter; the
 # agent frontmatter baked from built-in policy is only the fallback.
-#   low           routine roles: developer, fixer, dev-loop, gate-coordinator, docs, quality.
+#   low           routine roles: dev-loop, gate-coordinator, docs, quality.
+#   dev           developer and fixer.
 #   high          review, judge, refiner and every gate angle.
 #   pre-pr-strong the pre-push reviewer.
 # Roles resolve a model via resolveRoleModel(config, { role, harness }); phase
@@ -220,6 +221,7 @@ models:
       conductor: { model: gpt-6.3-astra }
       tiers:
         low: { model: gpt-6.2-sol }
+        dev: { model: gpt-6.2-sol }
         high: { model: gpt-6.3-astra }
         pre-pr-strong: { model: gpt-6.3-astra }
       roles:
@@ -229,6 +231,9 @@ models:
     low:
       claude: sonnet
       pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214
+    dev:
+      claude: sonnet
+      pi: openai-codex/gpt-6.2-sol
     high:
       claude: opus
       pi: openai-codex/gpt-6.3-astra
@@ -238,8 +243,8 @@ models:
   roleTiers:
     pre-push-reviewer: pre-pr-strong
     judge: high
-    developer: low
-    fixer: low
+    developer: dev
+    fixer: dev
     dev-loop: low
     gate-coordinator: low
 
