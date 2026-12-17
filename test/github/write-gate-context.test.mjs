@@ -11727,12 +11727,14 @@ test("review earlier items: only threads the authenticated user opened count, wi
 });
 
 test("review earlier items: a thread of the user's own pending draft review is no earlier item, in a full round and in a follow-up round", () => {
+  const open = { severity: "medium", angle: "scope", summary: "Open finding", files: ["a.mjs"], judgeDisposition: "unjudged" };
+  const findingId = `finding:${fingerprintFinding(open)}`;
   const capture = {
     threads: [{ id: "T-draft", isResolved: false, untrusted: false, viewerOpened: true, pendingDraft: true }, { id: "T-posted", isResolved: false, untrusted: false, viewerOpened: true }],
-    comments: [{ threadId: "T-draft", trusted: true, author: { login: "me" }, body: "Unposted note" }, { threadId: "T-posted", trusted: true, author: { login: "me" }, body: "Posted note" }],
+    comments: [{ threadId: "T-draft", trusted: true, author: { login: "me" }, body: `Unposted note\n<!-- dev-loops:finding ${fingerprintFinding(open)} severity=medium angle=scope round=1 -->` }, { threadId: "T-posted", trusted: true, author: { login: "me" }, body: "Posted note" }],
   };
   assert.deepEqual(renderReviewEarlierItems(capture, null).map((item) => item.threadId), ["T-posted"], "full round");
-  assert.deepEqual(renderReviewEarlierItems(capture, { findings: [], priorItems: [{ id: "gone", status: "not_checked", summary: "Lost thread" }] }).map((item) => item.threadId), ["T-posted", "gone"], "follow-up round");
+  assert.deepEqual(renderReviewEarlierItems(capture, { findings: [open], priorItems: [{ id: "gone", status: "not_checked", summary: "Lost thread" }] }).map((item) => item.threadId), ["T-posted", findingId, "gone"], "follow-up round: a pending thread does not cover the finding");
 });
 
 test("review earlier items: a marker in a reply by another trusted author does not cover an open finding", () => {
@@ -11840,11 +11842,11 @@ for (const [index, [name, reviews]] of notPostedCases.entries()) {
 }
 
 test("review full round: --angles after an unposted ledger keeps the reason explicit_angles", async () => {
-  const { repoRoot, baseSha, newHead } = await unpostedFixture(110);
+  const { repoRoot, baseSha, newHead } = await unpostedFixture(4162110);
   try {
-    const { out, exitCode } = await runReviewContext(repoRoot, 110, newHead, baseSha, ["--angles", '["correctness"]']);
+    const { out, exitCode } = await runReviewContext(repoRoot, 4162110, newHead, baseSha, ["--angles", '["correctness"]']);
     assert.notEqual(exitCode, 1, out);
-    assert.equal((await reviewContextOf(repoRoot, 110, newHead)).scope.fullRoundReason, "explicit_angles");
+    assert.equal((await reviewContextOf(repoRoot, 4162110, newHead)).scope.fullRoundReason, "explicit_angles");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

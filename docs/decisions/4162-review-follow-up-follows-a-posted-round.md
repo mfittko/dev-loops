@@ -26,6 +26,6 @@ Rejected: a `posted` field in the ledger (a draft that the operator submits on t
 
 A repeat round costs two GitHub reads, and a round after an unposted one runs in full. The findings of an unposted round stay in its ledger and reach the author only through a new round that reviews the change again. The `prior-dispositions` read of ADR 0109 is unchanged.
 
-Two known limits read a posted round as not posted, which costs a full round and loses no finding. An in-place update of a submitted review keeps its original `submitted_at`, so a ledger logged after that time reads as not posted. The `loggedAt` of a ledger is the local clock and `submitted_at` is the GitHub clock, so local clock skew can read a posted round as not posted.
+Two known limits read a posted round as not posted, which costs a full round and loses no finding. An in-place update of a submitted review keeps its original `submitted_at`, so a ledger logged after that time reads as not posted. The `loggedAt` of a ledger is the local clock and `submitted_at` is the GitHub clock, so a local clock ahead of GitHub can read a posted round as not posted. With the local clock behind GitHub, a second unposted round at the same head can read as posted, which is rare.
 
 Threads of the authenticated user's own pending (unsubmitted) review never become earlier items, because the author has not seen them.

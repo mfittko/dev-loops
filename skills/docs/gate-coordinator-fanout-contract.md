@@ -120,7 +120,7 @@ construction and the shared-prefix prompt-cache opportunity is destroyed byte on
 
 Each reviewer also reads a known-findings block that lists every currently open or resolved
 finding thread from a trusted author (`GATE-REVIEW-COMMENT-TRUST`), so the reviewer does not re-raise what a thread already
-covers. On the `review` gate the block lists only the threads the authenticated user opened and the open findings and not-addressed items of the previous ledger that no such thread covers (ADR 2149). Under `--gate review` only the `pr-comments` angle answers the block, in `priorItems`, and every other angle ignores it. The block is delivered by reference: save
+covers. On the `review` gate the block lists only the threads the authenticated user opened and submitted (a thread of a pending draft review is left out) and the open findings and not-addressed items of the previous posted ledger that no such thread covers (ADR 2149, amended by ADR 4162). Under `--gate review` only the `pr-comments` angle answers the block, in `priorItems`, and every other angle ignores it. The block is delivered by reference: save
 `node scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>` output
 (the full-bodies read, not `list-review-threads.mjs`'s 200-char listing excerpt, never an
 ad-hoc GraphQL call) to a file and pass it as `--known-findings <path>` to every context
