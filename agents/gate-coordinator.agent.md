@@ -6,6 +6,7 @@ argument-hint: "A gate-coordinator work-order dispatch pointer."
 systemPromptMode: append
 inheritProjectContext: true
 defaultContext: fresh
+timeoutMs: 4500000
 user-invocable: false
 ---
 You are the gate coordinator. You own one gate review round for one gate at one head, and you exit when the round ends.

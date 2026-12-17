@@ -7,7 +7,9 @@ The gate coordinator owns these rules for one gate round, and the core [gate rev
 <!-- rule: GATE-EXEC-GATE-COORDINATOR -->
 `GATE-EXEC-GATE-COORDINATOR`: Every `draft_gate` and `pre_approval_gate` review round MUST run
 in a dedicated, fresh-context **gate coordinator**, dispatched as the `gate-coordinator` agent
-(ADR 0112). This is the only sanctioned round shape. The dispatch guard ignores leading and trailing whitespace within the dispatch-pointer byte cap when it matches an emitted dispatch pointer. The gate coordinator is the "gate-round capsule" of ADR 0081. It owns exactly one round
+(ADR 0112). This is the only sanctioned round shape. It needs subagent nesting depth 3:
+dev-loop coordinator → gate coordinator → reviewers. A two-level variant is not sanctioned.
+The dispatch guard ignores leading and trailing whitespace within the dispatch-pointer byte cap when it matches an emitted dispatch pointer. The gate coordinator is the "gate-round capsule" of ADR 0081. It owns exactly one round
 for one gate at one head and runs every in-round step from its role template. A light-mode
 `inline_single_agent` round also runs inside the gate coordinator. Inside a round, "conductor" in
 this contract means the gate coordinator. The dev-loop coordinator dispatches the gate

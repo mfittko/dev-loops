@@ -118,6 +118,21 @@ pi-only prose stays in the body
   assert.match(rendered, /maxSubagentDepth: 3/);
 });
 
+test("only dev-loop and gate-coordinator declare longer timeouts, preserved by renderPiAgent", async () => {
+  const source = new URL("../agents/", import.meta.url);
+  const expected = new Map([["dev-loop.agent.md", "10800000"], ["gate-coordinator.agent.md", "4500000"]]);
+  const files = (await readdir(source)).filter((file) => file.endsWith(".agent.md"));
+  for (const file of expected.keys()) assert.ok(files.includes(file), `${file} must exist`);
+  const timeout = (markdown) => markdown.split("---")[1]?.match(/^timeoutMs:[ \t]*(\d+)$/m)?.[1];
+  for (const file of files) {
+    const raw = await readFile(new URL(file, source), "utf8");
+    const value = expected.get(file);
+    if (value === undefined) assert.doesNotMatch(raw.split("---")[1], /^timeoutMs:/m, file);
+    assert.equal(timeout(raw), value, `${file} source timeout`);
+    assert.equal(timeout(renderPiAgent(raw)), value, `${file} Pi timeout`);
+  }
+});
+
 test("renderPiAgent passes review_loop through unchanged", () => {
   const raw = `---
 name: "x"
