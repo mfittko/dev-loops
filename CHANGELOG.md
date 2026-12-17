@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.2.0-pre.5
+
+### Changed
+
+- A repeat `/loop-review` at a new head reviews only the changes since the last review round and checks your earlier comments, so an approve no longer needs a full round (#2149)
+- A raw `gh issue view`, `gh issue list` or `gh pr view` that prints comments or reviews is no longer denied (#4148)
+
+### Fixed
+
+- `gate resolve-role --role <name> --harness pi` prints the Pi role model, and a failed pre-PR model lookup stops the dispatch (#4154)
+- On Pi, the dev-loop and gate-coordinator agents can answer a question of a worker, so the worker no longer waits for a 10 minute timeout (#4155)
+
 ## 1.2.0-pre.4
 
 ### Added
