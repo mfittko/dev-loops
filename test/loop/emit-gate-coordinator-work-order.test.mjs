@@ -44,6 +44,17 @@ const emitIn = async (root, args = ARGS) => {
   return { code, body: JSON.parse(stdout.split("\n")[0]) };
 };
 
+test("the Pi payload carries the gate-coordinator model from .devloops and none without one (#4169)", async () => {
+  await withRoot(async (root) => {
+    const piArgs = ARGS.map((arg) => (arg === "claude" ? "pi" : arg));
+    assert.equal("model" in (await emitIn(root, piArgs)).body.dispatchPayload, false);
+    writeFileSync(path.join(root, ".devloops"), JSON.stringify({ version: 1, models: { roles: { "gate-coordinator": "pi-gate-model" } } }));
+    const { code, body } = await emitIn(root, piArgs);
+    assert.equal(code, 0, JSON.stringify(body));
+    assert.equal(body.dispatchPayload.model, "pi-gate-model");
+  });
+});
+
 test("an --operator-focus-file becomes one pinned operator-focus read of the emitted context", async () => {
   await withRoot((root) => {
     const focus = path.join(root, "focus.json");

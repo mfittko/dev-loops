@@ -35,8 +35,8 @@ With --harness and --entry it also materializes the order under <tmp-root>/coord
 dispatchPrompt,dispatchPayload,planPath}. Dispatch dispatchPayload unchanged. A changed order has a new
 digest and ref; a resume re-emits the same ref under a fresh execution identity. Any other harness refuses.
 Codex emits {task_name,message,fork_turns:"none"} plus non-null native model/reasoning_effort
-from models.harnesses.codex.conductor. The claude payload adds the config-resolved dev-loop role
-model when it is non-null. Config errors stop before materialization for codex and claude; native rejection
+from models.harnesses.codex.conductor. The claude and pi payloads add the config-resolved dev-loop role
+model when it is non-null. Config errors stop before materialization for codex, claude and pi; native rejection
 must stop dispatch without dropping overrides or launching an inherited replacement.
 After the exact pull, verify/read codexBootstrap
 contracts from the emitting toolchain before scoped work. Native dispatch has no cwd argument.
@@ -227,10 +227,10 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       throw new WorkOrderRefusal("invalid_operator_focus", error.message, false, `run \`dev-loops-run cli/index.mjs gate check-operator-focus --operator-focus-file ${values["operator-focus-file"]}\`, fix the file, then emit again`);
     });
     if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`, false, `operator: rerun the emitter with --entry ${ENTRIES.join(", ")} (one of them)`);
-    const dispatchConfig = values.harness === "codex" || values.harness === "claude"
+    const dispatchConfig = values.harness === "codex" || values.harness === "claude" || values.harness === "pi"
       ? assertConfigLoaded(await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })) : null;
     const nativeOverrides = values.harness === "codex" ? resolveConductorDispatch(dispatchConfig, { harness: "codex" }).nativeOverrides : {};
-    const model = values.harness === "claude" ? resolveRoleModel(dispatchConfig.config, { role: "dev-loop", harness: "claude" }) : null;
+    const model = values.harness === "claude" || values.harness === "pi" ? resolveRoleModel(dispatchConfig.config, { role: "dev-loop", harness: values.harness }) : null;
     const absolute = (p) => (p === undefined || p.trim() === "" ? p : path.resolve(cwd, p)); // a blank path stays blank: the builder refuses it
     const asCount = (text) => (text === undefined ? undefined : /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN);
     const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });

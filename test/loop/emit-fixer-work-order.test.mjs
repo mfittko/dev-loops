@@ -2607,6 +2607,20 @@ test("a consumer .devloops low tier reaches the Claude fixer model on the normal
   });
 });
 
+test("a consumer .devloops Pi model for the fixer reaches the Pi fixerModel on the normal and the --completion-only emission (#4169)", async () => {
+  await withFixture(async (fx) => {
+    await writeFile(path.resolve(fx.wt, git(fx.wt, "rev-parse", "--git-path", "info/exclude")), ".devloops.json\n");
+    await writeFile(path.join(fx.wt, ".devloops.json"), JSON.stringify({ version: 1, models: { roles: { fixer: "pi-fixer-model" } } }));
+    const normal = await fx.emit({ phase: "full", harness: "pi" });
+    assert.equal(normal.fixerModel, "pi-fixer-model");
+    assert.equal(buildFixerDispatchPayload({ harness: "pi", plan: normal, cwd: fx.wt, model: normal.fixerModel }).model, "pi-fixer-model");
+    const old = await pulledFull(fx, "ACT");
+    assert.equal((await pullLocal(old, fx.wt)).status, 0);
+    const completion = await reenter(fx, "ACT", { harness: "pi" });
+    assert.equal(completion.fixerModel, "pi-fixer-model");
+  });
+});
+
 test("issue 2787 C14: a report that predates the pull qualifies and a report that postdates it refuses", async () => {
   await withFixture(async (fx) => {
     const old = await pulledFull(fx, "THREAD");
@@ -2780,11 +2794,13 @@ test("issue 2787 C14: --completion-only takes phase full, one source and no othe
   });
 });
 
-test("Claude fixer dispatch payload carries the resolved model only when non-null; Pi and Codex payloads never do", () => {
+test("Claude and Pi fixer dispatch payloads carry the resolved model only when non-null; the Codex payload never does", () => {
   const plan = { executionIdentity: "f1700000000000-0a1b2c3d", dispatchPrompt: "pointer" };
-  assert.equal("model" in buildFixerDispatchPayload({ harness: "claude", plan }), false);
-  assert.equal(buildFixerDispatchPayload({ harness: "claude", plan, model: "sonnet" }).model, "sonnet");
-  for (const harness of ["pi", "codex"]) assert.equal("model" in buildFixerDispatchPayload({ harness, plan, model: "sonnet" }), false);
+  for (const harness of ["claude", "pi"]) {
+    assert.equal("model" in buildFixerDispatchPayload({ harness, plan }), false);
+    assert.equal(buildFixerDispatchPayload({ harness, plan, model: "sonnet" }).model, "sonnet");
+  }
+  assert.equal("model" in buildFixerDispatchPayload({ harness: "codex", plan, model: "sonnet" }), false);
   const unit = { executionIdentity: plan.executionIdentity, workOrderRef: "fixer:o/r#1:abcdef123456", workOrderDigest: `sha256:${"a".repeat(64)}` };
   assertFixerDispatchPayload({ harness: "claude", payload: buildFixerDispatchPayload({ harness: "claude", plan: { ...plan, dispatchPrompt: buildDispatchPointer(unit) }, model: "sonnet" }), plan: unit, model: "sonnet" });
   assert.throws(() => assertFixerDispatchPayload({ harness: "claude", payload: buildFixerDispatchPayload({ harness: "claude", plan: { ...plan, dispatchPrompt: buildDispatchPointer(unit) } }), plan: unit, model: "sonnet" }), (err) => err.refusal === "dispatch_payload_mismatch");
