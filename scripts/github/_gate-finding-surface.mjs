@@ -438,18 +438,6 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
 // Group 1 is the fingerprint; the whole match is the bullet line (merge-pr copies it into the follow-up issue, ADR 4122).
 export const LISTED_FINGERPRINT_RE = /^- `([0-9a-f]{16})`.*$/gm;
 
-/**
- * Read the fingerprints already listed in the comment target's existing
- * comments, so a re-run never appends one twice. Works for an issue or a PR
- * number (the REST issue-comments endpoint serves both). Returns a Set<string>.
- */
-export async function fetchListedFingerprints(
-  { repo, target },
-  { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
-) {
-  return (await fetchDeferralRecord({ repo, target }, { env, ghCommand, run })).fingerprints;
-}
-
 // The listed fingerprints plus whether a trusted deferral comment on the target names `pr` as its source
 // (merge-pr's closing-ref refusal reads that source line, never another PR's comment).
 async function fetchDeferralRecord(

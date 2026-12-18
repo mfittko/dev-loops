@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, WORKER_RULE_BLOCK, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mjs";
 import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mjs";
 import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
@@ -401,7 +401,7 @@ test("C9 every cited rule owner exists as a rule marker in its document", () => 
 
 test("3098: the coordinator context cites PRE-PR-BEFORE-FIRST-PUSH; its template renders the worker rule block and the bare agent type sentence", () => {
   assert.ok(RULE_REFERENCES.operationalRules.includes("skills/docs/pre-pr-review-contract.md#PRE-PR-BEFORE-FIRST-PUSH"));
-  assert.equal(renderCoordinatorWorkOrder({ target: { repo: "o/r" } }).includes(WORKER_RULE_BLOCK), false, "the context holds no worker rules");
+  assert.equal(renderCoordinatorWorkOrder({ target: { repo: "o/r" } }).includes("## Worker rules"), false, "the context holds no worker rules heading");
   const template = readFileSync("agents/templates/coordinator.md", "utf8");
   assert.ok(template.includes("Dispatch a dev-loops child by its bare agent type (`developer`, `fixer`, `review`, `judge`) when `loop claude-launch` rendered an override for that role."));
   assert.ok(TEMPLATE_WORKER_RULES.includes("OPS-NO-INLINE-INTERPRETER"));
