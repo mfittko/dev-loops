@@ -45,6 +45,11 @@ test("editComment: throws when the read of the current comment fails", async () 
   await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /gh api GET issues\/comments failed: gone/);
 });
 
+test("editComment: throws when the current comment read holds no string body", async () => {
+  const run = async () => ({ code: 0, stdout: "{}", stderr: "" });
+  await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /did not return a comment body/);
+});
+
 test("parseEditCommentCliArgs: parses repo/comment-id/body", () => {
   const out = parseEditCommentCliArgs(["--repo", "o/n", "--comment-id", "123", "--body", "hi"]);
   assert.equal(out.repo, "o/n");

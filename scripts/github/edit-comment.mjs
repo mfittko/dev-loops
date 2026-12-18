@@ -164,7 +164,10 @@ export async function editComment(options, { env = process.env, ghCommand = "gh"
     throw new Error(`gh api GET issues/comments failed: ${current.stderr.trim() || `exit code ${current.code}`}`);
   }
   const currentBody = parseJsonText(current.stdout)?.body;
-  const keepMarker = typeof currentBody === "string" && firstLine(currentBody) === LOOP_COMMENT_MARKER
+  if (typeof currentBody !== "string") {
+    throw new Error(`gh api GET issues/comments did not return a comment body (got: ${current.stdout.trim() || "<empty>"})`);
+  }
+  const keepMarker = firstLine(currentBody) === LOOP_COMMENT_MARKER
     && !firstLine(body).startsWith("<!-- dev-loops:");
   const result = await run(
     ghCommand,

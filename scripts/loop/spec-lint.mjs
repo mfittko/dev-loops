@@ -260,7 +260,7 @@ export function lintAdrReads(body, records, knownRuleIds = new Set()) {
   const ruleNames = (ruleText.match(RULE_ID_CITATION_RE) ?? []).flatMap((token) => knownRuleIds.has(token) ? [token] : (token.match(RULE_ID_SHAPE_RE) ?? []).filter((id) => knownRuleIds.has(id)));
   const matchers = new Map([
     // A whole path token: not inside a longer path (`test/<path>`, `<path>.bak`); a sentence-final `<path>.` matches.
-    ...forecastPaths(body).filter((name) => !isConfigSource(name)).map((name) => [name, (text) => new RegExp(`(?<![\\w./-])${escapeRegExp(name)}(?![\\w/-])(?!\\.\\w)`).test(text)]),
+    ...forecastPaths(body).filter((name) => !isConfigSource(name)).map((name) => [name, (text) => new RegExp(`(?<![\\w./-])(?:\\.{1,2}\\/)*${escapeRegExp(name)}(?![\\w/-])(?!\\.\\w)`).test(text)]),
     ...ruleNames.map((name) => [name, (text) => new RegExp(`(?<![A-Z0-9-])${escapeRegExp(name)}(?![A-Z0-9-])`).test(text)]),
   ]);
   const names = new Set(matchers.keys());

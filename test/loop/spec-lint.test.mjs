@@ -651,7 +651,7 @@ test("adr_path_match: a code path is advisory and never an adr_required_read fin
 test("adr_path_match: a record that names the exact path matches, also at the end of a sentence, and one that holds it only inside a longer path does not", async () => {
   const body = adrBody("src/hit.mjs", ["row", "evidence"]);
   const matches = async (text) => (await adrAdvisory({ "0001-path.md": ["Accepted — 2026-01-01", text] }, body)).length;
-  for (const text of ["Touches src/hit.mjs.", "Touches `src/hit.mjs`, and more.", "src/hit.mjs"]) assert.equal(await matches(text), 1, text);
+  for (const text of ["Touches src/hit.mjs.", "Touches `src/hit.mjs`, and more.", "src/hit.mjs", "See [x](../../src/hit.mjs)."]) assert.equal(await matches(text), 1, text);
   for (const text of ["Touches test/src/hit.mjs.", "Touches src/hit.mjs.bak here.", "Touches src/hit.mjs/inner."]) assert.equal(await matches(text), 0, text);
 });
 

@@ -65,7 +65,7 @@ At least one edit:
                                 valid matrix is refused and the PR body stays as written
                                 (recovery: fix the issue matrix with \`issue edit\`, then rerun
                                 the sync).
-  --allow-untick               Allow only the loss of an existing tick when you
+  --allow-untick                Allow only the loss of an existing tick when you
                                 uncheck, delete or rename a row, or a heading edit
                                 moves the row out of or into its AC/DoD scope.
                                 Leave new or replacement AC/DoD rows unchecked

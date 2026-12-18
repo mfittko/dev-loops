@@ -144,7 +144,7 @@ export function parseCommentIssueCliArgs(argv) {
   return options;
 }
 
-export const LOOP_COMMENT_MARKER ="<!-- dev-loops:comment -->";
+export const LOOP_COMMENT_MARKER = "<!-- dev-loops:comment -->";
 // Must equal RESULTS_COMMENT_HEADING in packages/core/src/loop/refinement-grill-state.mjs.
 const GRILL_RESULTS_HEADING = "## 🔬 Grill / refinement results";
 

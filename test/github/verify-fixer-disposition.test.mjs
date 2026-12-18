@@ -888,6 +888,16 @@ for (const [neverCheckless, outcome] of [[true, "refuses ci_pending naming wait-
   });
 }
 
+test("a check-less head with a malformed .devloops rejects and settles nothing", async () => {
+  await withRepoRoot(async (root) => {
+    const f = await threadFixture(root);
+    await writeFile(path.join(root, ".devloops"), "version: 1\nci: [\n");
+    const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
+    const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [] }), compareEntry(f.head, "identical", f.head)]);
+    await assert.rejects(verifyFixerDisposition(f.options, mock.deps));
+  });
+});
+
 test("normal mode refuses while the head's checks are red and posts no reply", async () => {
   await withRepoRoot(async (root) => {
     const f = await threadFixture(root);
