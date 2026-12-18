@@ -34,7 +34,7 @@ check-size-budget formula: added code + deletionDiscount * removed code + testDi
 "- forecast: slice=<id> wloc=<n> [files=<path>,<path>]" per slice under "## Size forecast";
 a list item that starts with the word "forecast" or contains "wloc=" and does not parse is
 size_forecast_malformed, not disposable; non-list lines are never claimed),
-simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast" section and no "## Simplest design" section),
+simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## AC / DoD matrix" or a "## Size forecast" section and no "## Simplest design" section),
 state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
 adr_required_read (an accepted record, uncited by the body, whose text names a registered rule ID cited in a valid AC / DoD matrix row (matched as a registered ID); a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).
 Advisories (the separate "advisories" list; no disposition duty): adr_path_match (an accepted record, uncited by the body, that names a non-config-source forecast files= path as a repo-relative literal string and names no cited rule ID; same resolution and detail as adr_required_read).`;
@@ -246,6 +246,8 @@ function latestAccepted(id, records, seen = new Set()) {
   return amenders.length === 0 ? [id] : amenders.flatMap((amender) => latestAccepted(amender, records, seen));
 }
 
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /**
  * One entry per accepted record that a naming record resolves to. A record that names a registered, matrix-cited
  * rule ID as a literal string is a `required` finding (the grill cites or disposes it). A record that names a
@@ -257,8 +259,9 @@ export function lintAdrReads(body, records, knownRuleIds = new Set()) {
   // Rule names keep only registered IDs.
   const ruleNames = (ruleText.match(RULE_ID_CITATION_RE) ?? []).flatMap((token) => knownRuleIds.has(token) ? [token] : (token.match(RULE_ID_SHAPE_RE) ?? []).filter((id) => knownRuleIds.has(id)));
   const matchers = new Map([
-    ...forecastPaths(body).filter((name) => !isConfigSource(name)).map((name) => [name, (text) => text.includes(name)]),
-    ...ruleNames.map((name) => [name, (text) => new RegExp(`(?<![A-Z0-9-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Z0-9-])`).test(text)]),
+    // A whole path token: not inside a longer path (`test/<path>`, `<path>.bak`); a sentence-final `<path>.` matches.
+    ...forecastPaths(body).filter((name) => !isConfigSource(name)).map((name) => [name, (text) => new RegExp(`(?<![\\w./-])${escapeRegExp(name)}(?![\\w/-])(?!\\.\\w)`).test(text)]),
+    ...ruleNames.map((name) => [name, (text) => new RegExp(`(?<![A-Z0-9-])${escapeRegExp(name)}(?![A-Z0-9-])`).test(text)]),
   ]);
   const names = new Set(matchers.keys());
   const ruleSet = new Set(ruleNames);

@@ -448,6 +448,23 @@ test("derivePrChecklistsFromIssueMatrix moves a whole row to the outcome prose w
   assert.equal(isGateOutcomeItem("the operator’s size approval is recorded"), true);
 });
 
+test("derivePrChecklistsFromIssueMatrix renders a merge-condition phrase in one of several clauses as outcome prose", () => {
+  const body = [
+    "## AC / DoD matrix", "",
+    "| Criterion outcome | Required completion evidence |",
+    "|---|---|",
+    "| the feature works end to end | a focused test proves it |",
+    "| the tool refuses a bad flag | a refusal test; gate evidence at the final head |",
+    "| the tool refuses a bad value; the operator's size approval is recorded | a value test |",
+    "",
+  ].join("\n");
+  const { acChecklist, dodChecklist, gateOutcomes, markdown } = derivePrChecklistsFromIssueMatrix({ body });
+  assert.deepEqual(acChecklist, ["the feature works end to end"]);
+  assert.deepEqual(dodChecklist, ["a focused test proves it"]);
+  assert.equal(gateOutcomes.length, 4);
+  assert.equal(markdown.split("\n").filter((line) => line.startsWith("- [ ] ")).length, 2);
+});
+
 const TYPED_MATRIX = [
   "## AC / DoD matrix", "",
   "| Slice | Item | Type (AC/DoD/Non-goal) | Status (Met/Partial/Unmet/Unverified) | Evidence | Notes |",

@@ -23,7 +23,12 @@ const POSTS = [
 ];
 
 async function invoke(post, extra, ok) {
-  const { run, calls } = makeGhStub(ok ? [post.ok] : []);
+  const stub = makeGhStub(ok ? [post.ok] : []);
+  const { calls } = stub;
+  // edit-comment reads the current comment before its PATCH; that read is not a write.
+  const run = (cmd, args, env) => post.name === "edit-comment" && !args.includes("PATCH")
+    ? { code: 0, stdout: JSON.stringify({ body: "" }), stderr: "" }
+    : stub.run(cmd, args, env);
   const stderr = captureStream();
   // env carries no Claude hook context: the refusal is wrapper-level (Pi parity).
   const code = await post.run([...post.args, ...extra], { run, stderr, stdout: captureStream(), env: { PATH: process.env.PATH } });

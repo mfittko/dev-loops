@@ -655,7 +655,9 @@ const MERGE_CONDITION_RE = /operator['’]s size approval|gate evidence at the f
  */
 export function isGateOutcomeItem(item) {
   const clauses = String(item).split(";").filter((clause) => clause.trim() !== "");
-  return clauses.length > 0 && clauses.every((clause) => GATE_OUTCOME_RE.test(clause) || MERGE_OUTCOME_RE.test(clause) || MERGE_CONDITION_RE.test(clause));
+  // A merge-condition phrase in any clause makes the whole item an outcome; the gate forms must match every clause.
+  return clauses.some((clause) => MERGE_CONDITION_RE.test(clause))
+    || (clauses.length > 0 && clauses.every((clause) => GATE_OUTCOME_RE.test(clause) || MERGE_OUTCOME_RE.test(clause)));
 }
 
 const sliceRefusal = (message) => Object.assign(new Error(`derivePrChecklistsFromIssueMatrix: ${message}`), { code: "SLICE_UNRESOLVED" });

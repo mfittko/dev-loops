@@ -144,13 +144,13 @@ export function parseCommentIssueCliArgs(argv) {
   return options;
 }
 
-const LOOP_COMMENT_MARKER = "<!-- dev-loops:comment -->";
+export const LOOP_COMMENT_MARKER ="<!-- dev-loops:comment -->";
 // Must equal RESULTS_COMMENT_HEADING in packages/core/src/loop/refinement-grill-state.mjs.
 const GRILL_RESULTS_HEADING = "## 🔬 Grill / refinement results";
 
 // A comment posted here is loop-owned, so the grill detector must not read it as a spec change.
 // The marker goes first unless the first non-empty line already marks the comment.
-const firstLine = (body) => body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
+export const firstLine = (body) => body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
 
 function withLoopCommentMarker(body) {
   const first = firstLine(body);

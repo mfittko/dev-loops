@@ -40,6 +40,7 @@ import { scriptCommand } from "../lib/timeout-flag.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { observeHeadCiSignals } from "./observe-head-ci.mjs";
 import { normalizeHeadScopedCiContract } from "@dev-loops/core/loop/copilot-ci-status";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
 // A work-order read binds its bytes by a bare or `sha256:`-prefixed hex digest; compare the bare hex.
@@ -637,11 +638,14 @@ async function verifyFixerDispositionCore(
       orderCiUnreadable = !orderCi.checkRuns.ok || !orderCi.statuses.ok;
       orderHeadRunsCi = !orderCiUnreadable && (orderCi.checkRuns.nonLoopDerivedCount > 0 || orderCi.statuses.nonLoopDerivedCount > 0);
     }
-    // A head with no check runs and no statuses besides the loop-derived gate-evidence is settled (wait-pr-checks settles it); anything else must be green.
+    // A head with no check runs and no statuses besides the loop-derived gate-evidence is settled unless the repository declares ci.headsNeverCheckless; anything else must be green.
     const checkless = emptyHead && !orderHeadRunsCi && !orderCiUnreadable
       && prVisibleCheckNames.every((name) => LOOP_DERIVED_CI_CHECK_NAMES.includes(name));
-    if (state !== "success" && !checkless) {
-      const code = orderHeadRunsCi || state === "pending" ? "ci_pending" : "ci_unknown";
+    // Strict load, as probe-ci-status does: a broken `.devloops` refuses instead of settling a false green.
+    const neverCheckless = state !== "success" && checkless
+      && (await loadDevLoopConfigStrict({ repoRoot })).config.ci?.headsNeverCheckless === true;
+    if (state !== "success" && (!checkless || neverCheckless)) {
+      const code = orderHeadRunsCi || state === "pending" || neverCheckless ? "ci_pending" : "ci_unknown";
       const shown = code === "ci_pending" ? "pending" : state;
       const recovery = code === "ci_pending"
         ? `; recovery: run ${scriptCommand(new URL("./wait-pr-checks.mjs", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
