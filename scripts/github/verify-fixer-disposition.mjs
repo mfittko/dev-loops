@@ -14,7 +14,7 @@ import { fingerprintFinding, listRestPrReviews } from "./_gate-finding-surface.m
 import { isTrustedDispositionAuthor, readReviewBodyMarkers, readReviewMarkerCommits } from "./_copilot-body-disposition.mjs";
 import { selectActThreadBinding } from "./_fixer-act-thread-bindings.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
-import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
+import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { captureParsedReviewThreads, replyAndMaybeResolve, resolveThread } from "./_review-thread-mutations.mjs";
 import { planBatchReplyTargets } from "./reply-resolve-review-threads.mjs";
 import { buildContainmentMap, isCommitContainedByHead } from "./_commit-containment.mjs";
@@ -644,7 +644,7 @@ async function verifyFixerDispositionCore(
       && prVisibleCheckNames.every((name) => LOOP_DERIVED_CI_CHECK_NAMES.includes(name));
     // Strict load, as probe-ci-status does: a broken `.devloops` refuses instead of settling a false green.
     const neverCheckless = state !== "success" && checkless
-      && (await loadDevLoopConfigStrict({ repoRoot })).config.ci?.headsNeverCheckless === true;
+      && (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config.ci?.headsNeverCheckless === true;
     if (state !== "success" && (!checkless || neverCheckless)) {
       const code = orderHeadRunsCi || state === "pending" || neverCheckless ? "ci_pending" : "ci_unknown";
       const shown = code === "ci_pending" ? "pending" : state;
