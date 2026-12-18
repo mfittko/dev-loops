@@ -152,9 +152,13 @@ const GRILL_RESULTS_HEADING = "## 🔬 Grill / refinement results";
 // The marker goes first unless the first non-empty line already marks the comment.
 export const firstLine = (body) => body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
 
-function withLoopCommentMarker(body) {
+export const isAlreadyMarked = (body) => {
   const first = firstLine(body);
-  return first.startsWith("<!-- dev-loops:") || first === GRILL_RESULTS_HEADING ? body : `${LOOP_COMMENT_MARKER}\n${body}`;
+  return first.startsWith("<!-- dev-loops:") || first === GRILL_RESULTS_HEADING;
+};
+
+function withLoopCommentMarker(body) {
+  return isAlreadyMarked(body) ? body : `${LOOP_COMMENT_MARKER}\n${body}`;
 }
 
 // Post the comment via `gh issue comment`, then read its URL back from

@@ -4,7 +4,7 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { parsePositiveInteger, parseAllowedRefsCsv, requireTokenValue, resolveBodyOrFile, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
-import { LOOP_COMMENT_MARKER, firstLine } from "./comment-issue.mjs";
+import { LOOP_COMMENT_MARKER, firstLine, isAlreadyMarked } from "./comment-issue.mjs";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: edit-comment.mjs --repo <owner/name> --comment-id <number> (--body <text> | --body-file <path>)
@@ -168,7 +168,7 @@ export async function editComment(options, { env = process.env, ghCommand = "gh"
     throw new Error(`gh api GET issues/comments did not return a comment body (got: ${current.stdout.trim() || "<empty>"})`);
   }
   const keepMarker = firstLine(currentBody) === LOOP_COMMENT_MARKER
-    && !firstLine(body).startsWith("<!-- dev-loops:");
+    && !isAlreadyMarked(body);
   const result = await run(
     ghCommand,
     ["api", "-X", "PATCH", endpoint, "-f", `body=${keepMarker ? `${LOOP_COMMENT_MARKER}\n${body}` : body}`],

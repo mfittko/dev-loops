@@ -40,6 +40,13 @@ test("editComment: a new body that already opens with a dev-loops marker is writ
   assert.deepEqual(calls[0], ["api", "-X", "PATCH", "repos/o/n/issues/comments/5", "-f", "body=<!-- dev-loops:other -->\nnew text"]);
 });
 
+test("editComment: a new body that opens with the grill results heading is written as given", async () => {
+  const { run, calls } = stubGh([{ stdout: JSON.stringify({ html_url: COMMENT_URL }) }], "<!-- dev-loops:comment -->\nnote");
+  const body = "## 🔬 Grill / refinement results\nbody";
+  await editComment({ repo: "o/n", commentId: 5, body }, { run });
+  assert.deepEqual(calls[0], ["api", "-X", "PATCH", "repos/o/n/issues/comments/5", "-f", `body=${body}`]);
+});
+
 test("editComment: throws when the read of the current comment fails", async () => {
   const run = async () => ({ code: 1, stdout: "", stderr: "gone" });
   await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /gh api GET issues\/comments failed: gone/);
