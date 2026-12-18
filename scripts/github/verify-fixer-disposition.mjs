@@ -103,7 +103,8 @@ CI guard: a plan that has a source refuses when the head's checks are not settle
   ci_failed (red), ci_pending (pending), ci_unknown (unreadable or unsupported).
   The guard judges only check runs listed in the PR statusCheckRollup, the set
   wait-pr-checks uses. A pushed head with no checks is judged against the order
-  head: ci_pending when the order head ran CI, otherwise it passes; when the
+  head: ci_pending when the order head ran CI, otherwise it passes, unless
+  .devloops sets ci.headsNeverCheckless: true, which refuses ci_pending; when the
   order head's checks are unreadable the guard refuses ci_unknown. A ci_pending
   refusal publishes no report. Resolve no thread and hand back the code; on a
   first ci_pending refusal follow its recovery once.

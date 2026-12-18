@@ -9,6 +9,7 @@
  */
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { escapeRegExp } from "@dev-loops/core/loop/normalize";
 import { parseArgs } from "node:util";
 
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
@@ -245,8 +246,6 @@ function latestAccepted(id, records, seen = new Set()) {
   const amenders = inForceAmenders(id, record, records);
   return amenders.length === 0 ? [id] : amenders.flatMap((amender) => latestAccepted(amender, records, seen));
 }
-
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * One entry per accepted record that a naming record resolves to. A record that names a registered, matrix-cited
