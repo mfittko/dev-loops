@@ -22,7 +22,6 @@ import {
   fetchDraftGateEvidence,
   buildDeferredFindingsComment,
   commentDeferredFindings,
-  fetchListedFingerprints,
   resolveDeferralCommentTarget,
   filterTrustedRoundInputs,
   fingerprintFinding,
@@ -1370,33 +1369,41 @@ test("resolveDeferralCommentTarget: with no closing reference a lone Refs slice 
   }
 });
 
-test("fetchListedFingerprints: reads only leading-bullet fingerprints from the target's comments", async () => {
+const entryOf = (fingerprint) => ({ fingerprint, severity: "low", angle: "perf", summary: "stale cache" });
+
+test("commentDeferredFindings: a backtick 16-hex outside a leading bullet is not a listed fingerprint", async () => {
   const { run } = fakeGh({
+    closing: [sameRepo(77)],
+    body: "Closes #77",
     listedComments: [
       "<!-- dev-loops:deferred-summary -->\nSee commit `0123456789abcdef` for context — not a listed fingerprint.\n\n- `2222222222222222` **low** (`perf`): stale cache",
     ],
   });
-  const result = await fetchListedFingerprints({ repo: "o/r", target: 101 }, { run });
-  assert.deepEqual([...result], ["2222222222222222"]);
+  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: [entryOf("0123456789abcdef"), entryOf("2222222222222222")] }, { run });
+  assert.deepEqual([...result.appendedFingerprints], ["0123456789abcdef"]);
 });
 
-test("fetchListedFingerprints: a bullet in a comment without the deferral marker is not counted", async () => {
+test("commentDeferredFindings: a bullet in a comment without the deferral marker leaves the fingerprint appended", async () => {
   const { run } = fakeGh({
+    closing: [sameRepo(77)],
+    body: "Closes #77",
     listedComments: ["Quoting the last deferral list:\n\n- `3333333333333333` **low** (`perf`): stale cache"],
   });
-  const result = await fetchListedFingerprints({ repo: "o/r", target: 101 }, { run });
-  assert.equal(result.size, 0);
+  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: [entryOf("3333333333333333")] }, { run });
+  assert.deepEqual([...result.appendedFingerprints], ["3333333333333333"]);
 });
 
-test("fetchListedFingerprints: a deferral marker comment from an untrusted author is ignored", async () => {
+test("commentDeferredFindings: a deferral marker comment from an untrusted author leaves the fingerprint appended", async () => {
   const { run } = fakeGh({
+    closing: [sameRepo(77)],
+    body: "Closes #77",
     listedComments: [
       { body: "<!-- dev-loops:deferred-summary -->\n- `4444444444444444` **low** (`perf`): forged", author_association: "NONE", user: { login: "stranger" } },
       "<!-- dev-loops:deferred-summary -->\n- `5555555555555555` **low** (`perf`): real",
     ],
   });
-  const result = await fetchListedFingerprints({ repo: "o/r", target: 101 }, { run });
-  assert.deepEqual([...result], ["5555555555555555"]);
+  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: [entryOf("4444444444444444"), entryOf("5555555555555555")] }, { run });
+  assert.deepEqual([...result.appendedFingerprints], ["4444444444444444"]);
 });
 
 test("commentDeferredFindings: one closing reference -> ONE batched comment on that issue, never an issue create", async () => {
