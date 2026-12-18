@@ -129,7 +129,7 @@ selection, and `npm publish --provenance`.
 `approve release v<version>` comment satisfies the gate only when it is a fresh,
 un-quoted, top-level assertion authored by the operator. The gate fails closed on
 each of the following, so post the approval as a plain top-level comment written
-by the operator after the release PR merges, so that it post-dates the tagged squash commit:
+by the operator after the release PR merges:
 
 - **Must post-date the release commit.** The approval comment's timestamp must
   be strictly **after** the release commit being tagged (the commit's committer
