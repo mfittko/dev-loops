@@ -2,7 +2,7 @@
 
 Releasing is fully automated from a tag. **Pushing a `v<version>` tag is the
 only manual step** for prereleases; a **stable** cut additionally requires the
-operator `approve release v<version>` comment **before** the tag push — see
+operator `approve release v<version>` comment after the release PR merges and **before** the tag push — see
 [Operator release approval gate](#operator-release-approval-gate-stable-releases).
 Everything after the tag is hands-off.
 
@@ -79,9 +79,11 @@ Everything after the tag is hands-off.
 
    `<sha>` is the squash commit of the release PR on `main`: the full 40-hex merge commit SHA from the merge report (`MERGE-POSTMERGE-FULL-SHA-REPORT`), or `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <release-pr> --json mergeCommit`. Never read the `origin/main` tip: a parallel merge moves it.
 
-   For a **stable** version, post the operator `approve release v<version>`
-   comment **before** pushing the tag — the gate refuses a stable tag with no
-   approval record (see
+   For a **stable** version, the operator posts the `approve release v<version>`
+   comment after the release PR merges and **before** pushing the tag. The
+   orchestrator asks for it only after the merge. An approval posted before the
+   merge is stale, because the gate compares it with the committer date of the
+   tagged squash commit. The gate refuses a stable tag with no approval record (see
    [Operator release approval gate](#operator-release-approval-gate-stable-releases)).
 
 That is the whole manual flow. Do **not** create the GitHub Release by hand —
@@ -127,7 +129,7 @@ selection, and `npm publish --provenance`.
 `approve release v<version>` comment satisfies the gate only when it is a fresh,
 un-quoted, top-level assertion authored by the operator. The gate fails closed on
 each of the following, so post the approval as a plain top-level comment written
-by the operator **after** cutting the release commit:
+by the operator after the release PR merges:
 
 - **Must post-date the release commit.** The approval comment's timestamp must
   be strictly **after** the release commit being tagged (the commit's committer
