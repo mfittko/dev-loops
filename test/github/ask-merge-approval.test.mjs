@@ -853,6 +853,12 @@ test("the historical Codex policy draft and post-ready size gate diagnose missin
     assert.ok(finalVerdict.failures.some(({ precondition }) => precondition === "size_budget_human_approval"));
     assert.ok(!finalVerdict.failures.some(({ precondition }) => precondition === "merge_approval"));
     assert.deepEqual(blockedCheckpoint.failures, [signedSizeApprovalBlocker(unresolvedChangesRequestedCount)]);
+    const blockedReport = projectMergeApproval({
+      verdict: finalVerdict, askApproval: digest, currentHeadSha: HEAD, currentPatchId: PATCH,
+      evidence: { sizeOutcome: "escalate", touchesT1: false }, unresolvedChangesRequestedCount,
+    });
+    assert.equal(blockedReport.approval.codexRecovery, undefined, "outstanding change requests get no approval recovery");
+    assert.equal(blockedReport.failures.find(({ precondition }) => precondition === "size_budget_human_approval").reason, signedSizeApprovalBlocker(unresolvedChangesRequestedCount));
     for (const otherEnv of [{ ...env, CLAUDECODE: "1" }, { ...env, GITHUB_ACTIONS: "true" }, { ...env, CODEX_THREAD_ID: undefined }]) {
       const approval = await ready(typed, otherEnv);
       assert.equal(approval.satisfied, false);
