@@ -177,6 +177,7 @@ test("AC4: the inline step verifies rows by reading the diff, the PR body and th
   assert.match(step, /verify each PR-body Acceptance criteria and Definition of done row only by reading the diff, the PR body and the validation record/);
   assert.match(step, /run no suite/);
   assert.match(step, /Report every row you do not verify as a finding with `defectKey` set to the row label/);
+  assert.match(step, /a row with no ID prefix takes its section prefix and 1-based position in that section, for example `DoD3`/);
 });
 
 test("AC1: a resolver fallback continues with full dispatch, CI opt-out continues, and the zero count omits the flag", () => {

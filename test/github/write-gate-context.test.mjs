@@ -9044,7 +9044,7 @@ test("closureFromHeadOf([]) and a context CLI run on unreadable ledgers refuse w
   }
 });
 
-// The PR 4207 shape: every closed round of the gate ran at the current head, so no fix delta exists to scope.
+// Every closed round of the gate ran at the current head, so no fix delta exists to scope.
 for (const executionMode of ["inline_single_agent", "fanout_fanin"]) {
   test(`resolveScopedFinalRound runs round cap+1 as a full round when every closed pre_approval_gate round ran at the current head (${executionMode}), and keeps a scoped round when an earlier head closed a round`, async () => {
     const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
