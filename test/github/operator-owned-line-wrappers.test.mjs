@@ -13,6 +13,7 @@ const SHA = "a".repeat(40);
 const operatorMarker = `<!-- dev-loops:copilot-body-disposition review=9 head=${SHA} operator -->`;
 const SAMPLES = {
   "approve-merge": `approve merge ${SHA}`,
+  "approve-light-track": "approve light-track o/n issue 7",
   "approve-release": "approve release v1.2.3",
   "adr-tripwire-allow": "adr-tripwire:allow hand written reason",
   "copilot-body-disposition-operator": operatorMarker,

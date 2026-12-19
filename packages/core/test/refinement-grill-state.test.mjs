@@ -379,6 +379,16 @@ for (const [kind, body] of [
   });
 }
 
+test("the light-track audit comment after the latest results comment is loop-owned and does not trigger the reason", () => {
+  for (const target of ["issue #7", "PR #7"]) {
+    const audit = { body: `approve light-track o/r ${target}\n<!-- dev-loops:ask-approval kind=light-track -->`, createdAt: AFTER };
+    assert.equal(detectSpecChangedSinceGrill({ comments: [resultsComment(GRILL_AT), audit] }), false, target);
+    assert.equal(grillStateFor({ comments: [resultsComment(GRILL_AT), audit] }).state, GRILL_STATE.GRILL_CLEAN, target);
+  }
+  const prose = { body: "Decision: drop AC3, then approve light-track o/r issue #7", createdAt: AFTER };
+  assert.equal(detectSpecChangedSinceGrill({ comments: [resultsComment(GRILL_AT), prose] }), true, "a mid-line mention counts");
+});
+
 // Issue 3783 slice B1: the marker `comment-issue.mjs` prepends exempts a loop comment; an unmarked comment and a body edit still count.
 const LOOP_MARKER = "<!-- dev-loops:comment -->";
 

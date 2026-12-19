@@ -25,6 +25,7 @@ const PHRASES = [
   "approve release v1.2.3",
   "adr-tripwire:allow hand written reason",
   MARKER,
+  "approve light-track o/r PR 7",
 ];
 
 // True when any real reader accepts `body` (as an operator comment) as an assertion.

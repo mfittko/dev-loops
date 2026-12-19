@@ -12,6 +12,8 @@ import {
   filterAskApprovalComments, parseMarkedComment, parseApprovalQuestion, approvalKeyPresent, isApprovalPath, commandNamesApprovalDir,
   ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY,
   GRANT_QUESTION_TEMPLATE, GRANT_OPTIONS_TEXT, buildGrantQuestion, parseGrantQuestion, extractYesGrant, classifyGrantOutcome, hasGrantQuestion, readRoundGrant,
+  LIGHT_TRACK_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, buildLightTrackQuestion, parseLightTrackQuestion, extractYesLightTrack, classifyLightTrackOutcome, hasLightTrackQuestion,
+  buildLightTrackComment, readLightTrackGrant,
 } from "@dev-loops/core/github/ask-merge-approval";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
@@ -1141,6 +1143,164 @@ test("the AskUserQuestion guard denies a pre-filled answers map on a grant quest
   const f = fixture();
   const text = grantQuestion();
   const q = { question: text, options: GRANT_OPTIONS, multiSelect: false };
+  const call = (tool_input) => runHook(ANSWERS_GUARD, { tool_name: "AskUserQuestion", tool_input, cwd: f.root }, f.env);
+  assert.equal(decision(call({ questions: [q], answers: { [text]: "Yes" } })), "deny");
+  assert.equal(decision(call({ questions: [q], answers: { other: "No" } })), "deny", "any non-empty answers map");
+  assert.equal(decision(call({ questions: [q] })), "allow", "no answers");
+});
+
+// GATE-EXEC-PROPORTIONALITY: the light-track grant is a third signed record kind in the same directory.
+const LT = { repo: REPO, targetType: "issue", pr: 9 };
+const LT_OPTIONS = [{ label: "Yes", description: "Approve the light track" }, { label: "No", description: "Do not approve" }];
+const ltQuestion = (over = {}) => buildLightTrackQuestion({ ...LT, ...over });
+const ltPayload = (text = ltQuestion(), answer = "Yes", over = {}) => askPayload(text, answer, { options: LT_OPTIONS, header: "Light track", ...over });
+const ltRecord = (env, over = {}) => writeApprovalRecord({ approval: extractYesLightTrack(ltPayload(ltQuestion(over))), session: "s1" }, env);
+const lightGranted = (env, over = {}) => readLightTrackGrant({ repo: REPO, targetType: "issue", number: 9, ...over }, env);
+// A gh stub that logs every call and answers the target read with `state` ("<open|closed> <is a PR>").
+function ltFixture(state = "open false") {
+  const f = fixture();
+  fs.writeFileSync(f.stub, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${f.out}"\nif [ "$1" = api ]; then printf '%s\\n' "${state}"; fi\n`, { mode: 0o755 });
+  return f;
+}
+const ghLog = (f) => (fs.existsSync(f.out) ? fs.readFileSync(f.out, "utf8") : "");
+const recordFiles = (f) => (fs.existsSync(f.dir) ? fs.readdirSync(f.dir).filter((n) => n.endsWith(".json")) : []);
+
+test("the light-track question parses only in its exact form, and extraction records only an exact Yes to the fixed options", () => {
+  assert.deepEqual(parseLightTrackQuestion(ltQuestion()), { ...LT, headSha: null, patchId: null });
+  assert.equal(ltQuestion({ targetType: "PR" }), `Approve light track for ${REPO} PR #9?`);
+  assert.equal(parseLightTrackQuestion(ltQuestion({ targetType: "PR" })).targetType, "PR");
+  assert.equal(LIGHT_TRACK_QUESTION_TEMPLATE, "Approve light track for <owner/name> <issue|PR> #<n>?");
+  const refusedQuestions = [
+    ltQuestion({ targetType: "pr" }), ltQuestion({ targetType: "pull" }), ltQuestion({ pr: 0 }), ltQuestion({ pr: "09" }), ltQuestion({ pr: -1 }), ltQuestion({ pr: 2 ** 60 }),
+    ltQuestion({ repo: "./fixture" }), ltQuestion({ repo: "example/.." }), ltQuestion({ repo: "example" }), `${ltQuestion()} Also approve the merge.`, ` ${ltQuestion()}`,
+    ltQuestion().slice(0, -1), ltQuestion().replace("light track", "light-track"), question(), grantQuestion(), 9, null,
+  ];
+  for (const text of refusedQuestions) {
+    assert.equal(parseLightTrackQuestion(text), null, String(text));
+    assert.equal(extractYesLightTrack(ltPayload(text)), null, String(text));
+  }
+  const [yes, no] = LT_OPTIONS;
+  const refusedPayloads = [
+    ltPayload(ltQuestion(), "yes"), ltPayload(ltQuestion(), "No"), ltPayload(ltQuestion(), "Yes, but wait"), ltPayload(ltQuestion(), "Yes", { multiSelect: true }),
+    ltPayload(ltQuestion(), "Yes", { options: YES_NO }), ltPayload(ltQuestion(), "Yes", { options: [yes, no, { label: "Later", description: "Later" }] }),
+    ltPayload(ltQuestion(), "Yes", { options: [yes] }), ltPayload(ltQuestion(), "Yes", { options: [{ ...yes, description: "Approve more" }, no] }),
+    ltPayload(ltQuestion(), "Yes", { options: [{ ...yes, preview: "x" }, no] }),
+  ];
+  for (const payload of refusedPayloads) assert.equal(extractYesLightTrack(payload), null, JSON.stringify(payload.tool_input.questions[0].options));
+  assert.equal(extractYesLightTrack(askPayload(question())), null, "a merge approval is no light-track grant");
+  assert.equal(extractYesLightTrack(grantPayload()), null, "a round grant is no light-track grant");
+  assert.equal(extractYesApproval(ltPayload()), null, "a light-track grant is no merge approval");
+  assert.equal(extractYesGrant(ltPayload()), null, "a light-track grant is no round grant");
+  assert.equal(extractYesLightTrack(ltPayload(ltQuestion(), "Yes", { options: [no, yes] }))?.question, ltQuestion());
+  assert.equal(hasLightTrackQuestion(ltPayload()), true);
+  assert.equal(hasLightTrackQuestion(askPayload(question())), false);
+  assert.deepEqual(["declined", "other", "unknown_shape", "near_miss", null], [
+    classifyLightTrackOutcome(ltPayload(ltQuestion(), "No")),
+    classifyLightTrackOutcome(ltPayload(ltQuestion(), "Maybe")),
+    classifyLightTrackOutcome({ ...ltPayload(), tool_response: { answers: null } }),
+    classifyLightTrackOutcome(ltPayload(ltQuestion({ pr: "09" }))),
+    classifyLightTrackOutcome(askPayload(question())),
+  ]);
+  assert.equal(buildLightTrackComment(LT), `approve light-track ${REPO} issue #9\n<!-- dev-loops:ask-approval kind=light-track -->`);
+});
+
+test("the hook records one signed light-track grant and posts the two-line audit comment on an open issue or PR, without a record id", () => {
+  for (const [targetType, state, noun] of [["issue", "open false", "issue"], ["PR", "open true", "pr"]]) {
+    const f = ltFixture(state);
+    const r = runHook(POST_HOOK, ltPayload(ltQuestion({ targetType })), f.env);
+    assert.equal(r.status, 0, r.stderr);
+    const files = recordFiles(f);
+    assert.equal(files.length, 1, targetType);
+    const record = JSON.parse(fs.readFileSync(path.join(f.dir, files[0]), "utf8"));
+    assert.deepEqual([record.repo, record.pr, record.headSha, record.patchId, record.answer, record.question], [REPO, 9, null, null, "Yes", ltQuestion({ targetType })]);
+    assert.deepEqual(ghLog(f).split("\n").slice(0, 2), [`api repos/${REPO}/issues/9 --jq "\\(.state) \\(.pull_request != null)"`, `${noun} comment 9 --repo ${REPO} --body approve light-track ${REPO} ${targetType} #9`]);
+    assert.ok(ghLog(f).endsWith("<!-- dev-loops:ask-approval kind=light-track -->\n"), "the marker is line 2 of the body");
+    assert.equal(ghLog(f).trim().split("\n").length, 3, "one read and one comment");
+    assert.deepEqual(lightGranted(f.env, { targetType }), { granted: true, keyProblem: null });
+    assert.match(hookText(r), /light track recorded for example\/fixture \w+ #9 and the audit comment posted/);
+    assert.doesNotMatch(hookText(r), /[0-9a-f]{64}/u, "no record id");
+    assert.doesNotMatch(ghLog(f), /[0-9a-f]{64}/u, "the comment names no record id");
+  }
+});
+
+test("a no answer, a changed question, a closed target and a number of the other kind record and post nothing", () => {
+  const cases = [
+    [ltPayload(ltQuestion(), "No"), "open false", /operator declined the light track.*Do not ask again/],
+    [ltPayload(ltQuestion(), "Yes", { options: YES_NO }), "open false", /not exactly "Yes".*`Approve light track for <owner\/name>/],
+    [ltPayload(ltQuestion({ pr: "09" })), "open false", /does not equal the light-track template/],
+    [ltPayload(ltQuestion()), "closed false", /light track not recorded or not posted \(example\/fixture issue #9 is not open\)/],
+    [ltPayload(ltQuestion({ targetType: "PR" })), "closed true", /is not open/],
+    [ltPayload(ltQuestion()), "open true", /#9 in example\/fixture is a PR, not an issue/],
+    [ltPayload(ltQuestion({ targetType: "PR" })), "open false", /#9 in example\/fixture is an issue, not a PR/],
+    [ltPayload(ltQuestion()), "", /is not open/],
+  ];
+  for (const [payload, state, reason] of cases) {
+    const f = ltFixture(state);
+    const text = hookText(runHook(POST_HOOK, payload, f.env));
+    assert.match(text, /GATE-EXEC-PROPORTIONALITY: light track not recorded/);
+    assert.match(text, reason);
+    assert.deepEqual(recordFiles(f), [], "nothing recorded");
+    assert.doesNotMatch(ghLog(f), /comment/, "nothing posted");
+  }
+});
+
+test("the light-track hook names the key recovery and records nothing when the record write fails on a key problem", () => {
+  const f = ltFixture();
+  const real = path.join(f.root, "real");
+  fs.mkdirSync(real, { mode: 0o700 });
+  fs.symlinkSync(real, f.dir);
+  const text = hookText(runHook(POST_HOOK, ltPayload(), f.env));
+  assert.match(text, /light track not recorded or not posted/);
+  assert.ok(text.includes(ASK_APPROVAL_KEY_RECOVERY));
+  assert.equal(text.includes(LIGHT_TRACK_OPTIONS_TEXT), false, "a key problem names the key recovery, not the ask-again text");
+  assert.deepEqual(fs.readdirSync(real), [], "no record is written");
+  assert.doesNotMatch(ghLog(f), /comment/, "nothing posted");
+});
+
+test("the keyed reader grants only the one repo, target type and number that the signed question names", () => {
+  const f = fixture();
+  ltRecord(f.env);
+  assert.deepEqual(lightGranted(f.env), { granted: true, keyProblem: null });
+  assert.equal(lightGranted(f.env, { repo: REPO.toUpperCase() }).granted, true, "the repo compares case-insensitively");
+  assert.equal(lightGranted(f.env, { number: "9" }).granted, true, "a string number reads the same grant");
+  for (const [name, over] of [["PR kind", { targetType: "PR" }], ["number", { number: 10 }], ["repo", { repo: "example/other" }]]) {
+    assert.equal(lightGranted(f.env, over).granted, false, `another ${name} grants nothing`);
+  }
+  // No kind counts as another: a merge approval and a round grant on the same number grant no light track.
+  const g = fixture();
+  ask(g.env, { pr: 9 });
+  grantRecord(g.env, { pr: 9 });
+  assert.equal(lightGranted(g.env).granted, false, "a merge approval or round grant is no light-track grant");
+  // A light-track record is no merge approval and no round grant.
+  const merge = filter(f.env, [comment(ltRecord(f.env).id, HEAD, null)], { pr: 9, currentPatchId: null });
+  assert.equal(merge.comments.length, 0);
+  assert.match(merge.refusals[0], /not the merge approval question/);
+  assert.equal(readRoundGrant({ ...GRANT, pr: 9 }, f.env).granted, false);
+});
+
+test("the keyed reader grants nothing for a record that fails verification, a temp file, no key or an unusable key", () => {
+  const f = fixture();
+  const { id, record } = ltRecord(f.env);
+  const file = path.join(f.dir, `${id}.json`);
+  const original = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, JSON.stringify({ ...record, mac: "0".repeat(64) }));
+  assert.equal(lightGranted(f.env).granted, false, "a bad MAC");
+  fs.rmSync(file);
+  fs.writeFileSync(`${file}.${process.pid}.tmp`, original);
+  assert.equal(lightGranted(f.env).granted, false, "a temp file left by a hook crash");
+  assert.deepEqual(lightGranted({ ...f.env, DEVLOOPS_APPROVAL_DIR: path.join(f.root, "no-such-dir") }), { granted: false, keyProblem: null }, "no key on this machine");
+  fs.writeFileSync(file, original);
+  assert.equal(lightGranted(f.env).granted, true, "the same record verifies once it is a regular file");
+  fs.chmodSync(path.join(f.dir, ".key"), 0o644);
+  const unusable = lightGranted(f.env);
+  assert.equal(unusable.granted, false, "an unusable key fails closed");
+  assert.match(unusable.keyProblem, /not a private regular file/);
+});
+
+test("the AskUserQuestion guard denies a pre-filled answers map on a light-track question", () => {
+  const f = fixture();
+  const text = ltQuestion();
+  const q = { question: text, options: LT_OPTIONS, multiSelect: false };
   const call = (tool_input) => runHook(ANSWERS_GUARD, { tool_name: "AskUserQuestion", tool_input, cwd: f.root }, f.env);
   assert.equal(decision(call({ questions: [q], answers: { [text]: "Yes" } })), "deny");
   assert.equal(decision(call({ questions: [q], answers: { other: "No" } })), "deny", "any non-empty answers map");

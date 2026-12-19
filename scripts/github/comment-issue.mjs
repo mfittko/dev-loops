@@ -39,7 +39,7 @@ Optional:
                                 Accepted forms: bare, =true, =1. Any other value keeps the refusal.
 Marker: the posted body starts with \`<!-- dev-loops:comment -->\` unless its first non-empty line already
 starts with \`<!-- dev-loops:\` or is the grill results heading, so the grill's spec-changed check skips it.
-Refusal: a body with an operator-owned line (\`approve merge\`, \`approve release v<version>\`,
+Refusal: a body with an operator-owned line (\`approve merge\`, \`approve light-track\`, \`approve release v<version>\`,
 \`adr-tripwire:allow\`, or a Copilot \`operator\` marker without the flag) is refused with
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
 Output (stdout, JSON):
