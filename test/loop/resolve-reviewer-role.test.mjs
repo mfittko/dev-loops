@@ -79,7 +79,7 @@ test("ordinary Codex role resolver rejects selector conflicts and malformed sele
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test("ordinary Codex role resolver --jq exits", async () => {
+test("ordinary Codex role resolver accepts a valid --jq filter and exits 2 on a malformed one",async () => {
   const dir = await makeFixtureRepo();
   try {
     const selector = ["--role", "docs", "--harness", "codex"];
