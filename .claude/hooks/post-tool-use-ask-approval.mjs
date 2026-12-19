@@ -6,17 +6,21 @@
  * patch-id <id>?", options exactly Yes and No) is the operator's per-merge approval. The harness,
  * not an agent, writes the signed record and posts the marked `approve merge` comment. Never
  * blocks: always exits 0, and tells the model the outcome through `additionalContext`.
+ * A yes to the round-grant question (GATE-EXEC-CAP-BRAKES) writes the same kind of signed record and posts nothing.
  * `DEVLOOPS_GH_COMMAND` replaces `gh` so tests run a stub, only when `DEVLOOPS_APPROVAL_TEST_MODE` is "1".
  */
 import { execFileSync } from "node:child_process";
 import { readHookInput } from "./_hook-io.mjs";
 import { hasHookCommitQuestion, hookCommitOutcome, resolveMainCheckout } from "./_ask-hook-commit.mjs";
-import { extractYesApproval, classifyApprovalOutcome, writeApprovalRecord, buildApprovalComment, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY } from "./_ask-merge-approval.mjs";
+import { extractYesApproval, extractYesGrant, classifyApprovalOutcome, classifyGrantOutcome, writeApprovalRecord, buildApprovalComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY } from "./_ask-merge-approval.mjs";
 
 const tell = (additionalContext) => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } })}\n`);
 
 const input = readHookInput();
 const approval = extractYesApproval(input);
+const grant = extractYesGrant(input);
+const grantOutcome = classifyGrantOutcome(input);
+const GRANT_ASK_AGAIN = `Ask the operator \`${GRANT_QUESTION_TEMPLATE}\` with ${GRANT_OPTIONS_TEXT}, the facts filled in from the refusal.`;
 // HOOK-COMMIT-ASK-APPROVAL (ADR 4002): a yes to the hook commit question commits the approved hook diff.
 if (hasHookCommitQuestion(input)) {
   let outcome;
@@ -24,6 +28,14 @@ if (hasHookCommitQuestion(input)) {
     outcome = `HOOK-COMMIT-ASK-APPROVAL: nothing committed (${error?.message ?? error}). Run the proposal again from the main checkout.`;
   }
   tell(outcome);
+} else if (grant) {
+  // GATE-EXEC-CAP-BRAKES: the signed record is the only record of a round grant. No comment is posted and no record id is printed.
+  try {
+    writeApprovalRecord({ approval: grant, session: input?.session_id ?? null }, process.env);
+    tell(`GATE-EXEC-CAP-BRAKES: round grant recorded for ${grant.gate} round ${grant.round} of ${grant.repo}#${grant.pr} at head ${grant.headSha}. It opens that one round on this machine; the next round needs a new grant.`);
+  } catch (error) {
+    tell(`GATE-EXEC-CAP-BRAKES: round grant not recorded (${error?.message ?? error}). ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : GRANT_ASK_AGAIN}`);
+  }
 } else if (approval) {
   try {
     // The real process env, so the hook resolves the same directory as the merge verifier (the test override never applies here).
@@ -36,6 +48,14 @@ if (hasHookCommitQuestion(input)) {
   } catch (error) {
     tell(`MERGE-ASK-APPROVAL: could not record or post the approval (${error?.message ?? error}). ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : ASK_APPROVAL_RECOVERY}`);
   }
+} else if (grantOutcome !== null) {
+  const reasons = {
+    declined: "the operator declined the grant, so the round stays refused. Do not ask again; report the decline and wait for the operator",
+    unknown_shape: "the AskUserQuestion payload has no string answer for the grant question, so asking again cannot help",
+    near_miss: `the question does not equal the grant template. ${GRANT_ASK_AGAIN}`,
+    other: `the answer was not exactly "Yes" to a grant question whose options are exactly Yes and No (single select). ${GRANT_ASK_AGAIN}`,
+  };
+  tell(`GATE-EXEC-CAP-BRAKES: round grant not recorded: ${reasons[grantOutcome]}.`);
 } else {
   const outcome = classifyApprovalOutcome(input);
   if (outcome === "declined") {
