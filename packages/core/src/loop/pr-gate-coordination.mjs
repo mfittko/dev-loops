@@ -1,5 +1,5 @@
 import { DISPOSITION, isCopilotRoundCapReached, STATE } from "./copilot-loop-state.mjs";
-import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, isFocusFileSpent } from "./review-round-cap.mjs";
+import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent } from "./review-round-cap.mjs";
 import { findBlockingTitleMarkers, stripBlockingTitleMarkers } from "./pr-title-markers.mjs";
 import { evaluateUiE2eScoping } from "./ui-e2e-scoping.mjs";
 import { evaluateUiDesignerReviewScoping } from "./ui-designer-review-scoping.mjs";
@@ -1068,11 +1068,20 @@ function evaluateWithTitleGuard(input = {}) {
   return applyDraftGateEvidenceGuard(unsettledReviewResult ?? result, { prDraft });
 }
 
-function roundRefusalReason(gate, spent, items = []) {
-  const exit = spent || items.length === 0
-    ? `${FOCUS_FILE_SPENT_TEXT}. Commands accepting --operator-focus-file: ${OPERATOR_FOCUS_COMMANDS}`
-    : `the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}. Rule: ${ROUND_CAP_ONCE_RULE}`;
-  return `The next \`${gate}\` round is past the two scoped rounds of the round cap (\`round_cap_reached\`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision. ${exit}.${items.length ? ` Open act items: ${items.join(", ")}.` : ""}`;
+/** The grant facts of the round the detector refused: `input.roundGrant` is `{ round, keyProblem }`, and the question names the current head. */
+const refusedRoundGrant = (input) => (input.roundGrant ? { ...input.roundGrant, headSha: input.currentHeadSha ?? null } : null);
+
+/**
+ * `grant` is `{ round, headSha, keyProblem }` of the refused round: its filled grant question follows the exits. A null `headSha` (the stop past a posted
+ * round, whose next round runs at the head of the fixer push) prints the head as a placeholder.
+ */
+function roundRefusalReason(input, gate, spent, items = [], grant = null) {
+  const focusFileCleared = !spent && items.length > 0;
+  const exit = focusFileCleared
+    ? `the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}. Rule: ${ROUND_CAP_ONCE_RULE}`
+    : `${FOCUS_FILE_SPENT_TEXT}. Commands accepting --operator-focus-file: ${OPERATOR_FOCUS_COMMANDS}`;
+  const grantExit = grant ? ` ${describeGrantExit({ gate, repo: input.repo, pr: input.pr, focusFile: focusFileCleared, ...grant })}` : "";
+  return `The next \`${gate}\` round is past the two scoped rounds of the round cap (\`round_cap_reached\`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision. ${exit}.${items.length ? ` Open act items: ${items.join(", ")}.` : ""}${grantExit}`;
 }
 
 /**
@@ -1083,7 +1092,7 @@ export function evaluatePrGateCoordination(input = {}) {
   // Only a new review consumes a round. Leave fixer, clean-post and merge routes alone.
   if (!input.preApprovalRefusal || input.bodyOnlyRetire || result.nextAction !== PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE) return result;
   const { spent, items } = input.preApprovalRefusal;
-  const reason = roundRefusalReason("pre_approval_gate", spent, items);
+  const reason = roundRefusalReason(input, "pre_approval_gate", spent, items, refusedRoundGrant(input));
   return buildResult({
     ...result,
     lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
@@ -1275,7 +1284,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
       nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
       blockedOn: BLOCKED_ON.OPERATOR_DECISION,
       recovery: capStop?.reason === "round_cap_reached"
-        ? roundRefusalReason(input.capBrakes.gate, isFocusFileSpent(input.capBrakes.round, input.capBrakes.cap), input.capBrakes.items?.map((item) => item.split(" ")[0]))
+        // The posted round is past the ceiling: its act items need a focus decision before the fixer, and the round after the fix push needs its own grant (head unknown until the push).
+        ? roundRefusalReason(input, input.capBrakes.gate, isFocusFileSpent(input.capBrakes.round, input.capBrakes.cap), input.capBrakes.items?.map((item) => item.split(" ")[0]), { round: input.capBrakes.round + 1, headSha: null, keyProblem: null })
         : null,
       reason: capStopApplies
         ? `${describeCapStop(capStop)} (${input.capBrakes.gate}).${named} Pass --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}.`
@@ -1568,7 +1578,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
     // Report blocked, never route to run_draft_gate, for: a round past the ceiling (the context writer refuses it), a security-floor blocker, and an all-PR-body act list (ADR 0332).
     if (((input.draftRoundRefused === true && !bodyOnlyRetire) || actBlockers.length > 0 || bodyOnlyList) && !draftReady) {
-      const recovery = actBlockers.length || bodyOnlyList ? null : roundRefusalReason("draft_gate", input.draftFocusSpent, input.draftRefusedItems);
+      const recovery = actBlockers.length || bodyOnlyList ? null : roundRefusalReason(input, "draft_gate", input.draftFocusSpent, input.draftRefusedItems, refusedRoundGrant(input));
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
       pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
       return result({

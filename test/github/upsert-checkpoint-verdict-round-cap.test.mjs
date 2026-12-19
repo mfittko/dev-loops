@@ -4,7 +4,8 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, makeRoundGrantEnv, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { buildGrantQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { actFingerprintSet } from "../../scripts/github/write-gate-context.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
@@ -94,7 +95,7 @@ function makeRunChild(posted, { isDraft = true, state = "OPEN", calls = [], body
   };
 }
 
-async function post(extraArgs, { root = repoRoot, noSummary = false } = {}) {
+async function post(extraArgs, { root = repoRoot, noSummary = false, env = runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }) } = {}) {
   const args = [
     "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD,
     "--findings-summary", "round cap test", "--next-action", "follow the verdict", "--inline-reason", "round cap test",
@@ -106,7 +107,7 @@ async function post(extraArgs, { root = repoRoot, noSummary = false } = {}) {
     const options = parseUpsertCheckpointVerdictCliArgs(args);
     if (noSummary) options.findingsSummary = undefined;
     const result = await upsertCheckpointVerdict(options, {
-      env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: root, runChild: makeRunChild(posted),
+      env, ghCommand: "gh", repoRoot: root, runChild: makeRunChild(posted),
     });
     return { result, body: posted.join("\n") };
   } catch (error) {
@@ -373,6 +374,56 @@ test("a clean ledger past the scoped final round posts when the operator focus f
     assert.equal(out.error, undefined);
     assert.equal(verdictOf(out), "clean");
   }, { prefix: "dev-loops-round-cap-focus-clear-" });
+});
+
+// GATE-EXEC-CAP-BRAKES: a signed operator grant of exactly one round lets the draft post and the pre_approval post run past the ceiling.
+const grantRuntimeEnv = (grantEnv) => ({ ...runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: grantEnv.DEVLOOPS_APPROVAL_DIR });
+
+test("a draft_gate post past the ceiling is accepted for the granted round only, and every refusal names the filled grant question", async () => {
+  await withTempDir(async (tempDir) => {
+    const { focus, ledger } = await seedCapRound(tempDir, { decided: 0 });
+    const { env: grantEnv, grant } = makeRoundGrantEnv();
+    const env = grantRuntimeEnv(grantEnv);
+    const args = ["--verdict", "clean", "--findings-ledger", ledger, "--operator-focus-file", focus];
+    const facts = { gate: "draft_gate", round: 7, repo: "owner/repo", pr: 17, headSha: HEAD };
+    const refused = await post(args, { env });
+    assert.match(refused.error, /round_cap_reached: this would be draft_gate round 7 and the ceiling is 6/);
+    assert.equal(refused.error.includes(buildGrantQuestion(facts)), false, "the message names the template; the recovery fills the question");
+    const refusal = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(["--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD, "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r", ...args]), { env, ghCommand: "gh", repoRoot, runChild: makeRunChild([]) }).catch((e) => e);
+    assert.ok(refusal.recovery.includes(`\`${buildGrantQuestion(facts)}\``));
+    assert.match(refusal.recovery, /Keyless exit: .*`gates\.<draft\|preApproval>\.maxReviewRounds`/);
+    grant({ ...facts, round: 8 });
+    assert.match((await post(args, { env })).error, /round 7 /, "a grant of the next round grants nothing now");
+    grant(facts);
+    const granted = await post(args, { env });
+    assert.equal(granted.error, undefined);
+    assert.equal(verdictOf(granted), "clean");
+    // The next round (one more closed round) is refused again until the next grant.
+    await seedPrior(repoRoot, [...capPriorHeads, "7".repeat(40)]);
+    assert.match((await post(args, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }) })).error, /round 8 /);
+  }, { prefix: "dev-loops-round-cap-grant-draft-" });
+});
+
+test("a pre_approval_gate post past the ceiling is accepted for the granted round only", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = finding("medium", "act", { judgeFix: "add the guard" });
+    const { env: grantEnv, grant } = makeRoundGrantEnv();
+    const setup = async () => ({ head: HEAD, priors: [...priorHeads, extraPriors[0]] });
+    const facts = { gate: "pre_approval_gate", round: 5, repo: "owner/repo", pr: 17, headSha: HEAD };
+    const run = async () => {
+      const root = path.join(tempDir, "pre-cap-root");
+      const ledger = await writeLedger(tempDir, { findings: [act], overallVerdict: "findings_present", gate: "pre_approval_gate" });
+      const args = ["--repo", "owner/repo", "--pr", "17", "--gate", "pre_approval_gate", "--head-sha", HEAD, "--findings-ledger", ledger, "--findings-summary", "pre cap", "--next-action", "follow the verdict", "--inline-reason", "pre cap"];
+      return upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env: grantRuntimeEnv(grantEnv), ghCommand: "gh", repoRoot: root, runChild: makeRunChild([], { isDraft: false, issueComments: [{ ...visibleCleanDraft }] }), evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0 }) }).catch((e) => e);
+    };
+    const refused = await postPreApprovalRound(tempDir, [act], 0, { priorAct: true, setup });
+    assert.match(refused.error, /round_cap_reached: this would be pre_approval_gate round 5/);
+    const refusal = await run();
+    assert.ok(refusal.recovery.includes(`\`${buildGrantQuestion(facts)}\``));
+    grant(facts);
+    const granted = await run();
+    assert.equal(granted instanceof Error, false, String(granted.message));
+  }, { prefix: "dev-loops-round-cap-grant-pre-" });
 });
 
 test("3652: a clean ledger posts when its only open act item has a defer decision in the operator focus file", async () => {

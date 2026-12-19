@@ -6,11 +6,23 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext } from "@dev-loops/core/loop/run-context";
+import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
 
 // Env overrides that point the ask-approval directory at an absent path, so a host hook key never makes a plain approve-merge comment need a record (MERGE-ASK-APPROVAL). Spread into an injected env object, never process.env.
 export const NO_APPROVAL_KEY_ENV = { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `dev-loops-no-approval-key-${process.pid}`) };
+
+/**
+ * An injected env with its own approval directory and a signer for round grants (GATE-EXEC-CAP-BRAKES). `grant({ gate, round, repo, pr, headSha })`
+ * writes the signed record the ask hook writes for an exact Yes. Pass `env` to the gate seams; never use it as process.env.
+ */
+export function makeRoundGrantEnv() {
+  const root = cacheFs.mkdtempSync(path.join(os.tmpdir(), "round-grant-"));
+  const env = { ...process.env, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(root, "merge-approvals") };
+  const grant = (facts) => writeApprovalRecord({ approval: { repo: facts.repo, pr: facts.pr, headSha: facts.headSha, patchId: null, question: buildGrantQuestion(facts), answer: "Yes" }, session: "test" }, env);
+  return { env, root, grant };
+}
 
 export function ensureWritableNpmCacheEnv(env, { run = execFileSync, fs = cacheFs } = {}) {
   if (Object.hasOwn(env, "npm_config_cache")) return env;

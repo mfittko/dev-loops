@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { initGitFixture, runGitFixture, makeGhMock, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
 import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mjs";
@@ -5949,7 +5949,10 @@ test("resolveCapBrakes does not count a pre_approval_gate round forced by a base
 });
 
 // GATE-EXEC-CAP-BRAKES (AC7): an unreadable cap-brakes ledger read is advisory; a sealed-ledger tamper still propagates.
-async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, freshRounds = 0, withFocusFile = false } = {}) {
+// The approval-directory entries of a makeRoundGrantEnv() env, spread into the raw env that buildMockRuntime turns into the runtime env.
+const grantEnvOf = (grantEnv) => ({ DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: grantEnv.DEVLOOPS_APPROVAL_DIR });
+
+async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, freshRounds = 0, withFocusFile = false, grant = null } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-cap-brakes-warning-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -5978,7 +5981,9 @@ async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = fa
     }
     const body = renderGateReviewCommentBody({ gate: freshRounds ? "draft_gate" : gate, headSha, verdict: freshRounds ? "clean" : "findings_present", findingsSummary: "1 finding", nextAction: "fix" });
     const env = await capFixedDetectorEnv(tempDir, { isDraft: !pastCap, headSha, draftGateBody: body });
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE }));
+    // `grant` ({ env, grant, round }) signs the operator grant of `round` of the gate for the head the detector reads.
+    if (grant) grant.grant({ gate, round: grant.round, repo: "owner/repo", pr: 10, headSha });
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, buildMockRuntime({ ...env, ...(grant ? grantEnvOf(grant.env) : {}) }, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE }));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -6200,7 +6205,7 @@ test("an operator focus file deciding every act fingerprint clears the scoped-fi
 
 // GATE-EXEC-CAP-BRAKES: one operator-clear predicate feeds the refusal and the fixer route of a draft PR.
 // `sets` are the act keys of each round, one head per entry; with `forcedLast` the last head is a pure base merge of the one before, so it is a forced round (effective latest set: the one before).
-async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, decide }) {
+async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, decide, grant = null }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-draft-past-scope-"));
   try {
     initGitFixture(tempDir, { branch: "main", commit: null });
@@ -6239,8 +6244,11 @@ async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, d
       await writeFile(operatorFocusFile, JSON.stringify({ items: decide(fingerprints).map((fingerprint) => ({ fingerprint, decision: "fix it" })) }), "utf8");
     }
     const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "blocked", findingsSummary: "1 finding", nextAction: "stop" });
-    const env = await capFixedDetectorEnv(tempDir, { isDraft: true, headSha: fresh ? await commit("src/fixed.mjs", "export const fixed = true;", "fix") : headSha, draftGateBody: body });
-    return { result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE })), fingerprints };
+    const currentHead = fresh ? await commit("src/fixed.mjs", "export const fixed = true;", "fix") : headSha;
+    // `grant` ({ env, grant, round }) signs the operator grant of `round` for the head the detector reads.
+    if (grant) grant.grant({ gate: "draft_gate", round: grant.round, repo: "owner/repo", pr: 10, headSha: currentHead });
+    const env = await capFixedDetectorEnv(tempDir, { isDraft: true, headSha: currentHead, draftGateBody: body });
+    return { result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, buildMockRuntime({ ...env, ...(grant ? grantEnvOf(grant.env) : {}) }, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE })), fingerprints, headSha: currentHead };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -6273,6 +6281,43 @@ test("a fresh ready head after cap+2 requires a covering focus file for one more
   assert.match(spent.reason, /no longer clears/);
   assertCeilingRecovery(spent);
   assert.match(spent.recovery, /no longer clears.*maxReviewRounds.*retiring/);
+});
+
+// GATE-EXEC-CAP-BRAKES: a signed operator grant of exactly the refused round routes that round; the next round is refused again with its own question.
+test("a draft round past the ceiling routes with a grant of that round and is refused again for the next round, and a refusal names the filled grant question", async () => {
+  for (const sets of [[["a"], ["b"], ["c"]], [["a"], ["b"], ["c"], ["d"]], [["a"], ["b"], ["c"], ["d"], ["e"], ["f"], ["g"], ["h"], ["i"]]]) {
+    const round = sets.length + 1;
+    const refused = await detectDraftPastScope({ fresh: true, sets });
+    assert.equal(refused.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, `round ${round}`);
+    assert.equal(refused.result.blockedOn, "operator_decision");
+    assert.ok(refused.result.recovery.includes(`\`Grant draft_gate round ${round} for owner/repo PR #10 at head ${refused.headSha}?\``), refused.result.recovery);
+    assert.match(refused.result.recovery, /Keyless exit: without the hook key \(Pi, Codex, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/);
+    const grantEnv = makeRoundGrantEnv();
+    const granted = await detectDraftPastScope({ fresh: true, sets, grant: { ...grantEnv, round } });
+    assert.notEqual(granted.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, granted.result.reason);
+    assert.doesNotMatch(String(granted.result.reason), /round_cap_reached/);
+    const next = await detectDraftPastScope({ fresh: true, sets, grant: { ...makeRoundGrantEnv(), round: round + 1 } });
+    assert.equal(next.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, `a grant of round ${round + 1} grants nothing at round ${round}`);
+  }
+});
+
+test("a pre_approval_gate round past the ceiling routes with a grant of that round only, and a keyless refusal keeps the exits", async () => {
+  const options = { pastCap: true, freshRounds: 4 };
+  const head = "abc1234567".repeat(4);
+  const refused = await detectWithPriorLedger("x", options);
+  assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, refused.reason);
+  assert.equal(refused.blockedOn, "operator_decision");
+  assert.ok(refused.recovery.includes(`\`Grant pre_approval_gate round 5 for owner/repo PR #10 at head ${head}?\``), refused.recovery);
+  assert.match(refused.recovery, /Keyless exit: .*maxReviewRounds.*, or passes an operator focus file/);
+  const grantEnv = makeRoundGrantEnv();
+  const granted = await detectWithPriorLedger("x", { ...options, grant: { ...grantEnv, round: 5 } });
+  assert.equal(granted.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, granted.reason);
+  const spent = await detectWithPriorLedger("x", { pastCap: true, freshRounds: 5, grant: { ...grantEnv, round: 5 } });
+  assert.equal(spent.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, "the grant of round 5 does not open round 6");
+  assert.ok(spent.recovery.includes(`\`Grant pre_approval_gate round 6 for owner/repo PR #10 at head ${head}?\``), spent.recovery);
+  // A keyless runtime (no key in its approval directory) refuses the same round the granted runtime opened.
+  const keyless = await detectWithPriorLedger("x", { ...options, grant: { ...makeRoundGrantEnv(), grant: () => {}, round: 5 } });
+  assert.equal(keyless.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, keyless.reason);
 });
 
 test("the detector warns when it cannot fingerprint the latest refused round", async () => {

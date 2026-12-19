@@ -11,7 +11,8 @@ import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement"
 import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
 import { buildAngleRequestGroups, composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES, INHERIT_MODEL_KEY } from "@dev-loops/core/loop/review-dispatch-plan";
 import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mjs";
-import { initGitFixture, makeGhMock, runGitFixture, trustGhEntries } from "../_helpers.mjs";
+import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
+import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
@@ -10942,7 +10943,7 @@ test("the recovery of a refusal from round cap+4 on leads with the spent focus f
     // A fifth closed round: the next round is cap+4, where the focus file clears nothing.
     await seed(["1".repeat(40), "2".repeat(40), baseSha, headSha, "3".repeat(40)]);
     const spent = await recoveryOf();
-    assert.match(spent, /^stop: report_blocked with blockedOn operator_decision \(round_cap_reached\); an operator focus file no longer clears this round; the exits are raising `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\) or retiring the PR route; the open act fingerprints/);
+    assert.match(spent, /^stop: report_blocked with blockedOn operator_decision \(round_cap_reached\); an operator focus file no longer clears this round; the exits are raising `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\) or retiring the PR route, or, on a machine that holds the hook key, an operator grant \(the orchestrator asks the operator `Grant <draft_gate\|pre_approval_gate> round <r> .*; the open act fingerprints/);
     assert.ok(spent.includes(fingerprintFinding(act("e"))), "still names the latest set");
     assert.match(spent, /loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
   } finally {
@@ -12001,4 +12002,89 @@ test("review earlier items: a located summary carried as a priorItems entry is k
   assert.ok(first.summary.length > 160, "the located summary is longer than the text limit");
   const [carried] = renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [], priorItems: [{ id: first.threadId, status: "not_addressed", summary: first.summary }] });
   assert.equal(carried.summary, first.summary);
+});
+
+// GATE-EXEC-CAP-BRAKES: an operator grant of exactly one round opens that one full round past the ceiling.
+test("a signed grant of round r opens exactly that round of that gate and head past the ceiling, and every refusal names the filled grant question and the keyless exit", async () => {
+  const { repoRoot } = await makeBaseDiffRepo();
+  try {
+    let pr = 200;
+    for (const gate of ["draft_gate", "pre_approval_gate"]) {
+      for (const closedRounds of [4, 5, 11]) {
+        pr += 1;
+        const seed = (n) => seedClosedRounds(repoRoot, pr, Array.from({ length: n }, (_, i) => (i + 1).toString(16).repeat(40)), gate);
+        await seed(closedRounds);
+        const round = closedRounds + 1;
+        const options = { repo: "owner/repo", pr, gate, headSha: "9".repeat(40) };
+        const facts = { gate, round, repo: "owner/repo", pr, headSha: options.headSha };
+        const { env, root, grant } = makeRoundGrantEnv();
+        const scoped = (opts = options, e = env) => resolveScopedFinalRound(opts, { repoRoot, prBase: "main", config: {}, env: e });
+        const past = (opts = options, r = round) => refusesPastScopedRound(opts, { repoRoot, cap: 2, round: r, env });
+        const label = `${gate} round ${round}`;
+        // Refused without a grant, with the question filled in and the keyless exit.
+        const refusal = await scoped().catch((error) => error);
+        assert.match(refusal.message, /round_cap_reached/, label);
+        assert.equal(refusal.recovery.includes(`\`${buildGrantQuestion(facts)}\``), true, label);
+        assert.match(refusal.recovery, /report_blocked with blockedOn operator_decision/, label);
+        assert.match(refusal.recovery, /Keyless exit: without the hook key \(Pi, Codex, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/, label);
+        assert.equal(/or passes an operator focus file/.test(refusal.recovery), round === 5, `${label}: the focus-file exit exists at cap+3 only`);
+        assert.equal(await past(), true, label);
+        // A keyless machine refuses with the same text.
+        const keyless = { ...env, DEVLOOPS_APPROVAL_DIR: path.join(root, "no-such-dir") };
+        assert.equal((await scoped(options, keyless).catch((error) => error)).recovery, refusal.recovery, label);
+        // Only the exact grant opens the round.
+        for (const over of [{ headSha: "8".repeat(40) }, { round: round - 1 }, { pr: pr + 1000 }, { gate: gate === "draft_gate" ? "pre_approval_gate" : "draft_gate" }]) grant({ ...facts, ...over });
+        assert.equal(await past(), true, `${label}: a grant for another head, round, PR or gate grants nothing`);
+        grant(facts);
+        assert.equal(await scoped(), null, `${label}: the grant runs the round in full`);
+        assert.equal(await past(), false, label);
+        assert.equal(await scoped(options, keyless).then(() => "granted", () => "refused"), "refused", `${label}: a machine without the key grants nothing`);
+        // The next round and another head are refused again until the next grant.
+        assert.equal(await past(options, round + 1), true, `${label}: round r+1`);
+        assert.equal(await past({ ...options, headSha: "7".repeat(40) }), true, `${label}: another head`);
+        await seed(closedRounds + 1);
+        const next = await scoped().catch((error) => error);
+        assert.ok(next.recovery.includes(`\`${buildGrantQuestion({ ...facts, round: round + 1 })}\``), `${label}: a completed granted round replaces the grant's effect`);
+      }
+    }
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a hook key that is unusable fails closed and the refusal names the key recovery", async () => {
+  const { repoRoot } = await makeBaseDiffRepo();
+  try {
+    await seedClosedRounds(repoRoot, 260, ["1".repeat(40), "2".repeat(40), "3".repeat(40), "4".repeat(40)]);
+    const options = { repo: "owner/repo", pr: 260, gate: "draft_gate", headSha: "9".repeat(40) };
+    const { env, root, grant } = makeRoundGrantEnv();
+    grant({ gate: "draft_gate", round: 5, repo: "owner/repo", pr: 260, headSha: options.headSha });
+    await chmod(path.join(root, "merge-approvals", ".key"), 0o644);
+    const refusal = await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {}, env }).catch((error) => error);
+    assert.match(refusal.recovery, /The hook key is unusable \(approval key file is not a private regular file/);
+    assert.ok(refusal.recovery.includes(ASK_APPROVAL_KEY_RECOVERY));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a granted round cap+1 whose closure head cannot be recovered runs in full, and the refusal without a grant names the filled grant question", async () => {
+  const { repoRoot, headSha } = await makeBaseDiffRepo();
+  try {
+    await seedClosedRounds(repoRoot, 270, ["1".repeat(40), "2".repeat(40)]);
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-270");
+    for (const name of await readdir(dir)) await writeFile(path.join(dir, name), "{not json", "utf8");
+    const options = { repo: "owner/repo", pr: 270, gate: "draft_gate", headSha };
+    const { env, grant } = makeRoundGrantEnv();
+    const round = await countCapRounds(options, { repoRoot, prBase: "main", includeLiveCurrentHead: true });
+    const facts = { gate: "draft_gate", round, repo: "owner/repo", pr: 270, headSha };
+    const refusal = await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {}, env }).catch((error) => error);
+    assert.match(refusal.message, /cannot be recovered/);
+    assert.ok(refusal.recovery.includes(`\`${buildGrantQuestion(facts)}\``));
+    assert.match(refusal.recovery, /maxReviewRounds/);
+    grant(facts);
+    assert.equal(await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {}, env }), null);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
 });

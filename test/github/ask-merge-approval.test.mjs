@@ -11,6 +11,7 @@ import {
   approvalDir, buildApprovalQuestion, extractYesApproval, classifyApprovalOutcome, writeApprovalRecord, buildApprovalComment,
   filterAskApprovalComments, parseMarkedComment, parseApprovalQuestion, approvalKeyPresent, isApprovalPath, commandNamesApprovalDir,
   ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY,
+  GRANT_QUESTION_TEMPLATE, buildGrantQuestion, parseGrantQuestion, extractYesGrant, classifyGrantOutcome, hasGrantQuestion, readRoundGrant,
 } from "@dev-loops/core/github/ask-merge-approval";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
@@ -990,4 +991,139 @@ test("the AskUserQuestion guard denies a pre-filled answers map on an approval q
   const color = { question: "Which color?", options: [{ label: "Red" }, { label: "Blue" }] };
   assert.equal(decision(call({ questions: [color], answers: { "Which color?": "Red" } })), "allow", "non-approval question");
   assert.equal(decision(call({})), "allow", "unknown shape");
+});
+
+// GATE-EXEC-CAP-BRAKES: the round grant is a second signed record kind in the same directory.
+const GRANT = { gate: "draft_gate", round: 5, repo: REPO, pr: 7, headSha: HEAD };
+const GRANT_OPTIONS = [{ label: "Yes", description: "Grant this round" }, { label: "No", description: "Do not grant" }];
+const grantQuestion = (over = {}) => buildGrantQuestion({ ...GRANT, ...over });
+const grantPayload = (text = grantQuestion(), answer = "Yes", over = {}) => askPayload(text, answer, { options: GRANT_OPTIONS, header: "Grant", ...over });
+const grantRecord = (env, over = {}) => writeApprovalRecord({ approval: extractYesGrant(grantPayload(grantQuestion(over))), session: "s1" }, env);
+const granted = (env, over = {}) => readRoundGrant({ ...GRANT, ...over }, env);
+const hookText = (r) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+
+test("the grant question parses only in its exact form, and extraction records only an exact Yes to the fixed options", () => {
+  assert.deepEqual(parseGrantQuestion(grantQuestion()), { ...GRANT, patchId: null });
+  assert.equal(grantQuestion({ gate: "pre_approval_gate" }), `Grant pre_approval_gate round 5 for ${REPO} PR #7 at head ${HEAD}?`);
+  assert.ok(GRANT_QUESTION_TEMPLATE.startsWith("Grant <draft_gate|pre_approval_gate> round <r> for <owner/name> PR #<n> at head <40-hex>?"));
+  const refusedQuestions = [
+    grantQuestion({ gate: "review" }), grantQuestion({ gate: "draft" }), grantQuestion({ round: 0 }), grantQuestion({ round: -1 }), grantQuestion({ round: 1.5 }),
+    grantQuestion({ round: "05" }), grantQuestion({ round: 2 ** 60 }), grantQuestion({ pr: 0 }), grantQuestion({ pr: "07" }), grantQuestion({ repo: "./fixture" }),
+    grantQuestion({ repo: "example/.." }), grantQuestion({ repo: "example" }), grantQuestion({ headSha: HEAD.toUpperCase() }), grantQuestion({ headSha: "a".repeat(39) }),
+    `${grantQuestion()} Also approve the merge.`, ` ${grantQuestion()}`, grantQuestion().slice(0, -1), grantQuestion().replace("Grant", "Approve"), question(), 7, null,
+  ];
+  for (const text of refusedQuestions) {
+    assert.equal(parseGrantQuestion(text), null, String(text));
+    assert.equal(extractYesGrant(grantPayload(text)), null, String(text));
+  }
+  const [yes, no] = GRANT_OPTIONS;
+  const refusedPayloads = [
+    grantPayload(grantQuestion(), "yes"), grantPayload(grantQuestion(), "No"), grantPayload(grantQuestion(), "Yes, but wait"), grantPayload(grantQuestion(), "Yes", { multiSelect: true }),
+    grantPayload(grantQuestion(), "Yes", { options: YES_NO }), grantPayload(grantQuestion(), "Yes", { options: [yes, no, { label: "Later", description: "Later" }] }),
+    grantPayload(grantQuestion(), "Yes", { options: [yes] }), grantPayload(grantQuestion(), "Yes", { options: [{ ...yes, description: "Grant more" }, no] }),
+    grantPayload(grantQuestion(), "Yes", { options: [{ ...yes, preview: "x" }, no] }),
+  ];
+  for (const payload of refusedPayloads) assert.equal(extractYesGrant(payload), null, JSON.stringify(payload.tool_input.questions[0].options));
+  assert.equal(extractYesGrant(askPayload(question())), null, "a merge approval is no grant");
+  assert.equal(extractYesApproval(grantPayload()), null, "a grant is no merge approval");
+  assert.equal(extractYesGrant(grantPayload(grantQuestion(), "Yes", { options: [no, yes] }))?.question, grantQuestion());
+  assert.equal(hasGrantQuestion(grantPayload()), true);
+  assert.equal(hasGrantQuestion(askPayload(question())), false);
+  assert.deepEqual(["declined", "other", "unknown_shape", "near_miss", null], [
+    classifyGrantOutcome(grantPayload(grantQuestion(), "No")),
+    classifyGrantOutcome(grantPayload(grantQuestion(), "Maybe")),
+    classifyGrantOutcome({ ...grantPayload(), tool_response: { answers: null } }),
+    classifyGrantOutcome(grantPayload(grantQuestion({ round: "05" }))),
+    classifyGrantOutcome(askPayload(question())),
+  ]);
+});
+
+test("the hook records one signed grant for an exact Yes, reports both outcomes without a record id and posts no comment", () => {
+  const f = fixture();
+  const r = runHook(POST_HOOK, grantPayload(), f.env);
+  assert.equal(r.status, 0, r.stderr);
+  const files = fs.readdirSync(f.dir).filter((n) => n.endsWith(".json"));
+  assert.equal(files.length, 1);
+  const record = JSON.parse(fs.readFileSync(path.join(f.dir, files[0]), "utf8"));
+  assert.deepEqual([record.repo, record.pr, record.headSha, record.patchId, record.answer, record.question], [REPO, 7, HEAD, null, "Yes", grantQuestion()]);
+  assert.deepEqual(granted(f.env), { granted: true, keyProblem: null });
+  assert.match(hookText(r), /round grant recorded for draft_gate round 5 of example\/fixture#7 at head a{40}/);
+  assert.doesNotMatch(hookText(r), /[0-9a-f]{64}/u, "no record id");
+  assert.equal(fs.existsSync(f.out), false, "no gh call, no comment");
+  for (const [payload, reason] of [
+    [grantPayload(grantQuestion(), "No"), /operator declined the grant.*Do not ask again/],
+    [grantPayload(grantQuestion(), "Yes", { options: YES_NO }), /not exactly "Yes".*`Grant <draft_gate\|pre_approval_gate> round <r>/],
+    [grantPayload(grantQuestion({ round: "05" })), /does not equal the grant template.*`Grant <draft_gate/],
+  ]) {
+    const g = fixture();
+    const out = runHook(POST_HOOK, payload, g.env);
+    assert.match(hookText(out), /round grant not recorded/);
+    assert.match(hookText(out), reason);
+    assert.deepEqual(fs.existsSync(g.dir) ? fs.readdirSync(g.dir) : [], [], "nothing recorded");
+    assert.equal(fs.existsSync(g.out), false);
+  }
+});
+
+test("the reader grants only the one round of the one gate, PR, repo and head that the signed question names", () => {
+  const f = fixture();
+  grantRecord(f.env);
+  assert.deepEqual(granted(f.env), { granted: true, keyProblem: null });
+  assert.equal(granted(f.env, { repo: REPO.toUpperCase() }).granted, true, "the repo compares case-insensitively");
+  assert.equal(granted(f.env, { headSha: ` ${HEAD.toUpperCase()} ` }).granted, true, "a rebuild at the same head reads the same grant");
+  for (const [name, over] of [["head", { headSha: OTHER_HEAD }], ["gate", { gate: "pre_approval_gate" }], ["PR", { pr: 8 }], ["round", { round: 6 }], ["earlier round", { round: 4 }], ["repo", { repo: "example/other" }]]) {
+    assert.equal(granted(f.env, over).granted, false, `another ${name} grants nothing`);
+  }
+  const g = fixture();
+  ask(g.env);
+  assert.equal(granted(g.env).granted, false, "a merge approval record grants no round");
+});
+
+test("the reader grants nothing for a record that fails verification, a temp file, no key or an unusable key", () => {
+  const f = fixture();
+  const { id, record } = grantRecord(f.env);
+  const file = path.join(f.dir, `${id}.json`);
+  const original = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, JSON.stringify({ ...record, mac: "0".repeat(64) }));
+  assert.equal(granted(f.env).granted, false, "a bad MAC");
+  fs.writeFileSync(file, original);
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(original), headSha: OTHER_HEAD }));
+  assert.equal(granted(f.env, { headSha: OTHER_HEAD }).granted, false, "an edited record");
+  fs.rmSync(file);
+  fs.writeFileSync(path.join(f.dir, `${"e".repeat(64)}.json`), original);
+  assert.equal(granted(f.env).granted, false, "a file name that is not the id derived from the MAC");
+  fs.rmSync(path.join(f.dir, `${"e".repeat(64)}.json`));
+  const elsewhere = path.join(f.root, "elsewhere.json");
+  fs.writeFileSync(elsewhere, original);
+  fs.symlinkSync(elsewhere, file);
+  assert.equal(granted(f.env).granted, false, "a symlink");
+  fs.rmSync(file);
+  fs.writeFileSync(`${file}.${process.pid}.tmp`, original);
+  assert.equal(granted(f.env).granted, false, "a temp file left by a hook crash");
+  assert.deepEqual(granted({ ...f.env, DEVLOOPS_APPROVAL_DIR: path.join(f.root, "no-such-dir") }), { granted: false, keyProblem: null }, "no key on this machine");
+  fs.writeFileSync(file, original);
+  assert.equal(granted(f.env).granted, true, "the same record verifies once it is a regular file");
+  fs.chmodSync(path.join(f.dir, ".key"), 0o644);
+  const unusable = granted(f.env);
+  assert.equal(unusable.granted, false, "an unusable key fails closed");
+  assert.match(unusable.keyProblem, /not a private regular file/);
+});
+
+test("the merge reader refuses a comment that cites a grant record, whatever head the comment line names", () => {
+  const f = fixture();
+  const { id } = grantRecord(f.env);
+  const { comments, refusals } = filter(f.env, [comment(id, HEAD, null)], { currentPatchId: null });
+  assert.equal(comments.length, 0);
+  assert.match(refusals[0], /not the merge approval question/);
+  const merge = ask(f.env);
+  assert.equal(filter(f.env, [comment(merge.id)]).comments.length, 1, "a merge approval record still passes");
+});
+
+test("the AskUserQuestion guard denies a pre-filled answers map on a grant question", () => {
+  const f = fixture();
+  const text = grantQuestion();
+  const q = { question: text, options: GRANT_OPTIONS, multiSelect: false };
+  const call = (tool_input) => runHook(ANSWERS_GUARD, { tool_name: "AskUserQuestion", tool_input, cwd: f.root }, f.env);
+  assert.equal(decision(call({ questions: [q], answers: { [text]: "Yes" } })), "deny");
+  assert.equal(decision(call({ questions: [q], answers: { other: "No" } })), "deny", "any non-empty answers map");
+  assert.equal(decision(call({ questions: [q] })), "allow", "no answers");
 });

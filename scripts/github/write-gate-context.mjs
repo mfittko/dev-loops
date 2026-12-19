@@ -67,7 +67,8 @@ import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorI
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { REVIEW_GATE_MARKER_RE } from "./audit-review-marker-presence.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
-import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
+import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
+import { readRoundGrant } from "@dev-loops/core/github/ask-merge-approval";
 import { captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, runGitCommand } from "../lib/git-delta.mjs";
 import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -2019,6 +2020,7 @@ export function closureFromHeadOf(closed) {
   const last = closed.at(-1)?.headSha;
   if (typeof last !== "string" || last.trim().length === 0) {
     throw Object.assign(new Error("closure round reached but the latest closed prior round's head cannot be recovered (no closed round of this gate at another head is readable)"), {
+      closureHeadUnrecoverable: true,
       recovery: "stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)",
     });
   }
@@ -2106,14 +2108,26 @@ export async function latestActFingerprints(options, { repoRoot, includeLiveCurr
   return latest ? actFingerprintSet(latest) : [];
 }
 
-/** The `recovery` of a `round_cap_reached` refusal past the ceiling: the open act fingerprints of the latest closed round and the commands that take the operator focus file. */
-export function roundCapRecovery(fingerprints, focusFileSpent = false) {
+/**
+ * The grant facts of `round` (a countCapRounds value) of the gate and head in `options`, and whether the operator granted that round.
+ * A grant binds repo, PR, gate, round and head, so a rerun at the same head reads it again and the next round or head does not.
+ * @returns {{ granted: boolean, keyProblem: string|null, facts: object }}
+ */
+export function readOperatorRoundGrant(options, { round, env = process.env }) {
+  const facts = { gate: options.gate, round, repo: options.repo, pr: options.pr, headSha: String(options.headSha).trim().toLowerCase() };
+  return { ...readRoundGrant(facts, env), facts };
+}
+
+/** The `recovery` of a `round_cap_reached` refusal past the ceiling: the open act fingerprints of the latest closed round, the commands that take the operator focus file, and (with `grant`) the grant question filled with every fact. */
+export function roundCapRecovery(fingerprints, focusFileSpent = false, grant = null) {
   const stop = "stop: report_blocked with blockedOn operator_decision (round_cap_reached)";
   const items = `the open act fingerprints of the latest closed round are ${fingerprints.join(", ") || "none recorded"}`;
-  if (focusFileSpent || !fingerprints.length) {
-    return `${stop}; ${FOCUS_FILE_SPENT_TEXT}; ${items}. Commands accepting --operator-focus-file: ${OPERATOR_FOCUS_COMMANDS} (GATE-EXEC-CAP-BRAKES)`;
+  const focusFileCleared = !focusFileSpent && fingerprints.length > 0;
+  const filled = grant ? ` ${describeGrantExit({ ...grant.facts, keyProblem: grant.keyProblem, focusFile: focusFileCleared })}` : "";
+  if (!focusFileCleared) {
+    return `${stop}; ${FOCUS_FILE_SPENT_TEXT}; ${items}. Commands accepting --operator-focus-file: ${OPERATOR_FOCUS_COMMANDS} (GATE-EXEC-CAP-BRAKES)${filled}`;
   }
-  return `${stop}; ${items}; the operator passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; ${ROUND_CAP_ONCE_RULE} (GATE-EXEC-CAP-BRAKES)`;
+  return `${stop}; ${items}; the operator passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; ${ROUND_CAP_ONCE_RULE} (GATE-EXEC-CAP-BRAKES)${filled}`;
 }
 
 /**
@@ -2133,11 +2147,13 @@ async function resolveOperatorClearedRound(options, { repoRoot, includeLiveCurre
  * Whether `round` of a gate with cap `cap` is past the ceiling (cap+2) and not cleared by the operator (GATE-EXEC-CAP-BRAKES): the shared refusal
  * of the draft_gate poster and detector, so the scoped rounds cap+1 and cap+2 are never refused. A clear opens round cap+3 only. `round` is a {@link countCapRounds} count.
  */
-export async function refusesPastScopedRound(options, { repoRoot, cap, round, includeLiveCurrentHead = false, bodySha256 = null }) {
+export async function refusesPastScopedRound(options, { repoRoot, cap, round, includeLiveCurrentHead = false, bodySha256 = null, env = process.env }) {
   // A poster passes the digest the rerun read: the retained round it superseded makes the post a body-only rerun, which is no cap round (GATE-EXEC-BODY-ONLY-RERUN).
   const bodyOnlyRerun = await isBodyOnlyRerun(options, { repoRoot, bodySha256, includeLiveCurrentHead });
   const decision = decideCapRound({ round, cap, bodyOnlyRerun });
-  return decision.reason === "round_cap_reached" && !(isOperatorClearRound(round, cap) && await resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead }));
+  // The operator grant of exactly this round is checked before the cap+3 focus-file clear.
+  return decision.reason === "round_cap_reached" && !readOperatorRoundGrant(options, { round, env }).granted
+    && !(isOperatorClearRound(round, cap) && await resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead }));
 }
 
 /**
@@ -2171,23 +2187,33 @@ export async function isBodyOnlyRerun(options, { repoRoot, bodySha256 = prBodySh
  * The scoped final round of a draft_gate or pre_approval_gate (GATE-EXEC-CAP-BRAKES): the one cap decision of the context writer.
  * Returns `{ fromHead, priorActItems }` for the scoped round, null for a full round, and throws the policy reason (with a `recovery` stop route) when the round goes to the operator.
  */
-export async function resolveScopedFinalRound(options, { repoRoot, prBase, config }) {
+export async function resolveScopedFinalRound(options, { repoRoot, prBase, config, env = process.env }) {
   const cap = resolveGateConfig(config, mapGateToConfigKey(options.gate)).maxReviewRounds;
   if (!(cap > 0)) return null;
   const round = await countCapRounds(options, { repoRoot, prBase, includeLiveCurrentHead: true });
   // Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round and has no fix to budget.
   if (await isBodyOnlyRerun(options, { repoRoot })) return null;
   const decision = decideCapRound({ round, cap });
+  // GATE-EXEC-CAP-BRAKES: a granted round is a full round at any count past the cap, so a grant needs no closure head and no scoped delta.
+  const grant = decision.action === "full_round" ? null : readOperatorRoundGrant(options, { round, env });
+  if (grant?.granted) return null;
   if (decision.action === "operator") {
     // GATE-EXEC-CAP-BRAKES: an operator clear of the latest round's act items opens exactly one more scoped round (round cap+3); a later round is refused again.
     const cleared = isOperatorClearRound(round, cap) ? await resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead: true }) : null;
     if (cleared) return cleared;
-    // The refusal names the open act items of the latest closed round and every command that takes the operator focus file.
+    // The refusal names the open act items of the latest closed round, every command that takes the operator focus file and the grant question.
     const fingerprints = await latestActFingerprints(options, { repoRoot, includeLiveCurrentHead: true });
     const named = fingerprints.length > 0 ? ` Open act items: ${fingerprints.join(", ")}.` : "";
-    throw Object.assign(new Error(`${describeCapStop(decision)}.${named} Report blocked with blockedOn operator_decision.`), { recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap)) });
+    throw Object.assign(new Error(`${describeCapStop(decision)}.${named} Report blocked with blockedOn operator_decision.`), { recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap), grant) });
   }
-  return decision.action === "scoped_final_round" ? await resolveClosureRound(options, { repoRoot, cap, round }) : null;
+  if (decision.action !== "scoped_final_round") return null;
+  try {
+    return await resolveClosureRound(options, { repoRoot, cap, round });
+  } catch (error) {
+    // The unrecoverable closure head names the grant question next to the config key (a granted round already returned above).
+    if (error?.closureHeadUnrecoverable) error.recovery = `${error.recovery} ${describeGrantExit({ ...grant.facts, keyProblem: grant.keyProblem })}`;
+    throw error;
+  }
 }
 
 /**
