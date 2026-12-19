@@ -17,6 +17,7 @@ import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../s
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { projectMergeApproval, evaluateMergePreconditions, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
+import { GRANT_KEY_RECOVERY_TEXT } from "@dev-loops/core/loop/review-round-cap";
 import { countUnresolvedHumanChangesRequested, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
 
 // Paths resolve from this file, so the test runs from any working directory.
@@ -1077,7 +1078,7 @@ test("the grant hook names the key recovery and records nothing when the record 
   fs.symlinkSync(real, f.dir);
   const text = hookText(runHook(POST_HOOK, grantPayload(), f.env));
   assert.match(text, /round grant not recorded/);
-  assert.ok(text.includes(ASK_APPROVAL_KEY_RECOVERY));
+  assert.ok(text.includes(`${ASK_APPROVAL_KEY_RECOVERY} ${GRANT_KEY_RECOVERY_TEXT}`), "the grant recovery sentence follows the key recovery");
   assert.equal(text.includes(GRANT_OPTIONS_TEXT), false, "a key problem names the key recovery, not the ask-again text");
   assert.deepEqual(fs.readdirSync(real), [], "no record is written");
 });
