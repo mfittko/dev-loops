@@ -2034,7 +2034,7 @@ export async function resolveClosureRound(options, { repoRoot, cap, round }) {
   const count = round ?? await countCapRounds(options, { repoRoot });
   if (decideCapRound({ round: count, cap }).action !== "scoped_final_round") return null;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot });
-  // Every closed round ran at the current head: no fix delta to scope, so the round runs in full.
+  // No readable closed round at another head and at least one at the current head: no fix delta to scope, so the round runs in full.
   if (closed.length === 0 && (await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true })).length > 0) return null;
   return { fromHead: closureFromHeadOf(closed), priorActItems: await listPriorActItems(options, { repoRoot }) };
 }

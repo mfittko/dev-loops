@@ -9017,6 +9017,7 @@ test("closureFromHeadOf([]) and a context CLI run on unreadable ledgers refuse w
   const stderrWrite = process.stderr.write.bind(process.stderr);
   const stdoutWrite = process.stdout.write.bind(process.stdout);
   let out = "";
+  let err = "";
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
     await seedClosedRounds(repoRoot, 46, ["1".repeat(40), "2".repeat(40), "3".repeat(40), "4".repeat(40)]);
@@ -9029,12 +9030,12 @@ test("closureFromHeadOf([]) and a context CLI run on unreadable ledgers refuse w
     const cliDir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-48");
     for (const name of await readdir(cliDir)) await writeFile(path.join(cliDir, name), "{not json", "utf8");
     process.stdout.write = (chunk) => { out += String(chunk); return true; };
-    process.stderr.write = (chunk) => { out += String(chunk); return true; };
+    process.stderr.write = (chunk) => { err += String(chunk); return true; };
     process.exitCode = undefined;
     await main(["--repo", "owner/repo", "--pr", "48", "--gate", "draft_gate", "--head-sha", headSha, "--angles", '["scope"]', "--base", headSha], { repoRoot, run: stubGhRun });
-    assert.equal(process.exitCode, 1, out);
-    assert.match(out, /cannot be recovered/, out);
-    assert.match(out, /"recovery":"stop: report_blocked with blockedOn operator_decision;/, out);
+    assert.equal(process.exitCode, 1, err);
+    assert.match(err, /cannot be recovered/, err);
+    assert.match(err, /"recovery":"stop: report_blocked with blockedOn operator_decision;/, err);
   } finally {
     process.stdout.write = stdoutWrite;
     process.stderr.write = stderrWrite;
@@ -9057,6 +9058,9 @@ for (const executionMode of ["inline_single_agent", "fanout_fanin"]) {
       await writeFile(path.join(dir, `draft_gate-${baseSha}.json`), ledger("draft_gate", baseSha, "2026-12-18T00:00:00.000Z"), "utf8");
       await writeFile(path.join(dir, `pre_approval_gate-${headSha}.round-1.json`), ledger("pre_approval_gate", headSha, "2026-12-18T01:00:00.000Z"), "utf8");
       await writeFile(path.join(dir, `pre_approval_gate-${headSha}.json`), ledger("pre_approval_gate", headSha, "2026-12-18T02:00:00.000Z"), "utf8");
+      assert.equal(await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} }), null);
+      // Round cap+2: a second retained same-head round.
+      await writeFile(path.join(dir, `pre_approval_gate-${headSha}.round-2.json`), ledger("pre_approval_gate", headSha, "2026-12-18T01:30:00.000Z"), "utf8");
       assert.equal(await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} }), null);
       // A closed round at an earlier head keeps the scoped round, from that head.
       await writeFile(path.join(dir, `pre_approval_gate-${baseSha}.json`), ledger("pre_approval_gate", baseSha, "2026-12-18T00:30:00.000Z"), "utf8");

@@ -14,7 +14,7 @@ An inline `pre_approval_gate` round also left test-evidenced checklist rows unve
 
 ## Decision
 
-1. When every closed round of the gate ran at the current head, round N+1 or N+2 runs as a full round. `resolveClosureRound` returns `null` for this case, and the caller builds a round with no `scope.closureRound`.
+1. When every closed round of the gate ran at the current head, round N+1 or N+2 runs as a full round. `resolveClosureRound` returns `null` for this case, and the caller builds a round with no `scope.closureRound`. The test is no readable closed round at another head and at least one at the current head.
 2. The `closureFromHeadOf` refusal that remains (no readable closed round of the gate at another head) carries a `recovery`: `report_blocked` with `blockedOn: operator_decision`, raising `gates.<draft|preApproval>.maxReviewRounds` (`0` disables the ceiling), or retiring the PR route.
 3. Step 2b of the gate coordinator template tells an inline `pre_approval_gate` round to verify each acceptance criteria and definition of done row by reading the diff, the PR body and the validation record, to run no suite, and to report each unverified row as a finding with `defectKey` set to the row label. This is guidance under `PURPOSE-GUIDANCE-FIRST`. It adds no writer check.
 
