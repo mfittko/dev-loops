@@ -2017,7 +2017,11 @@ export async function listPriorActItems(options, { repoRoot }) {
 /** The one closure-round fromHead derivation: the head of the latest closed ledger; throws when it is not a non-blank string. */
 export function closureFromHeadOf(closed) {
   const last = closed.at(-1)?.headSha;
-  if (typeof last !== "string" || last.trim().length === 0) throw new Error("closure round reached but the latest closed prior round's head cannot be recovered (its ledgers are unreadable)");
+  if (typeof last !== "string" || last.trim().length === 0) {
+    throw Object.assign(new Error("closure round reached but the latest closed prior round's head cannot be recovered (no closed round of this gate at another head is readable)"), {
+      recovery: "stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)",
+    });
+  }
   return last.trim().toLowerCase();
 }
 
@@ -2030,6 +2034,8 @@ export async function resolveClosureRound(options, { repoRoot, cap, round }) {
   const count = round ?? await countCapRounds(options, { repoRoot });
   if (decideCapRound({ round: count, cap }).action !== "scoped_final_round") return null;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot });
+  // No readable closed round at another head and at least one at the current head: no fix delta to scope, so the round runs in full.
+  if (closed.length === 0 && (await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true })).length > 0) return null;
   return { fromHead: closureFromHeadOf(closed), priorActItems: await listPriorActItems(options, { repoRoot }) };
 }
 

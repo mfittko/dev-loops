@@ -632,8 +632,9 @@ export function detectAcDodMatrix(body = "") {
 // clause must be, as a whole, either "<named gate>[ and <named gate>] [both]
 // pass/is clean [on|at [the] [final|current|latest|pushed] head]" or "[the]
 // [PR] merge [happens]|is merged only on|after [a|the] [full|clean] gate
-// pass|<named gate> [pass]" (both anchored), or a clause that merely contains a
-// merge-condition phrase (MERGE_CONDITION_RE, unanchored). A gate named inside a
+// pass|<named gate> [pass]" (both anchored). A merge-condition phrase
+// (MERGE_CONDITION_RE, unanchored) in any one clause makes the whole item an
+// outcome. A gate named inside a
 // longer behavioral sentence, or a head phrase followed by any further clause,
 // never matches the anchored forms (fail closed: the item
 // stays a checkbox). It misses
@@ -655,7 +656,9 @@ const MERGE_CONDITION_RE = /operator['’]s size approval|gate evidence at the f
  */
 export function isGateOutcomeItem(item) {
   const clauses = String(item).split(";").filter((clause) => clause.trim() !== "");
-  return clauses.length > 0 && clauses.every((clause) => GATE_OUTCOME_RE.test(clause) || MERGE_OUTCOME_RE.test(clause) || MERGE_CONDITION_RE.test(clause));
+  // A merge-condition phrase in any clause makes the whole item an outcome; the gate forms must match every clause.
+  return clauses.some((clause) => MERGE_CONDITION_RE.test(clause))
+    || (clauses.length > 0 && clauses.every((clause) => GATE_OUTCOME_RE.test(clause) || MERGE_OUTCOME_RE.test(clause)));
 }
 
 const sliceRefusal = (message) => Object.assign(new Error(`derivePrChecklistsFromIssueMatrix: ${message}`), { code: "SLICE_UNRESOLVED" });
