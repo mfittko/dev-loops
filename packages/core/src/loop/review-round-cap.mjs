@@ -55,13 +55,16 @@ export const ROUND_CAP_ONCE_RULE = `a focus file that decides each open act fing
 /** The lead of a refusal past cap+3, where a focus file clears nothing (GATE-EXEC-NO-DEAD-END). */
 export const FOCUS_FILE_SPENT_TEXT = `an operator focus file no longer clears this round; the exits are raising \`gates.<draft|preApproval>.maxReviewRounds\` (\`0\` disables the ceiling) or retiring the PR route, or, on a machine that holds the hook key, ${ROUND_GRANT_TEXT}`;
 
+/** Follows the key recovery in a grant refusal: the recovery text names the merge approval question, which records no grant. */
+export const GRANT_KEY_RECOVERY_TEXT = "After the key fix, ask the grant question again (not the merge approval question), and run the script that printed the refusal where it can read the approval directory.";
+
 /**
  * The grant and keyless exits of a refusal, with every fact filled in. `headSha` is null when the head is not known yet (the round after a fix push).
  * `focusFile` adds the focus-file exit of round cap+3. `keyProblem` names the hook key recovery.
  */
 export function describeGrantExit({ gate, round, repo, pr, headSha = null, focusFile = false, keyProblem = null }) {
   const question = buildGrantQuestion({ gate, round, repo, pr, headSha: headSha ?? "<40-hex>" });
-  return `Grant exit: ask the operator \`${question}\` with ${GRANT_OPTIONS_TEXT}; the hook records an exact Yes for this one round, the next round needs a new grant, and a missing grant (a hook crash leaves none) is asked again. Keyless exit: without the hook key (Pi, Codex, the CI gate-evidence runner) the operator ${CONFIG_KEY_EXIT}${focusFile ? ", or passes an operator focus file that decides each open act fingerprint" : ""}.${keyProblem ? ` The hook key is unusable (${keyProblem}). ${ASK_APPROVAL_KEY_RECOVERY}` : ""}`;
+  return `Grant exit: ask the operator \`${question}\` with ${GRANT_OPTIONS_TEXT}; the hook records an exact Yes for this one round, the next round needs a new grant, and a missing grant (a hook crash leaves none) is asked again. Keyless exit: without the hook key (Pi, Codex, the CI gate-evidence runner) the operator ${CONFIG_KEY_EXIT}${focusFile ? ", or passes an operator focus file that decides each open act fingerprint" : ""}.${keyProblem ? ` The hook key is unusable (${keyProblem}). ${ASK_APPROVAL_KEY_RECOVERY} ${GRANT_KEY_RECOVERY_TEXT}` : ""}`;
 }
 const GROWTH_EXIT = "or approves raising the forecast line under `## Size forecast` of the linked issue to the accepted wholeLogicLoc once for the PR; the brake then stops again only above twice that value";
 

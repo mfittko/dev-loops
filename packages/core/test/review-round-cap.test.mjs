@@ -73,5 +73,7 @@ describe("the operator grant exit (GATE-EXEC-CAP-BRAKES)", () => {
     const keyed = describeGrantExit({ ...facts, keyProblem: "approval key is 3 bytes, not exactly 32" });
     expect(keyed).toContain("The hook key is unusable (approval key is 3 bytes, not exactly 32).");
     expect(keyed).toContain(ASK_APPROVAL_KEY_RECOVERY);
+    expect(keyed).toContain("ask the grant question again (not the merge approval question)");
+    expect(plain).not.toContain("not the merge approval question");
   });
 });
