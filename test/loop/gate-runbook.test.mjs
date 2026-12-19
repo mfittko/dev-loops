@@ -172,6 +172,14 @@ test("AC1: the inline path prints its prerequisites, escalation check and a writ
   assert.match(runbook, /\nREASON=<resolver reason>\n/);
 });
 
+test("AC4: the inline step verifies rows by reading the diff, the PR body and the validation record, runs no suite and reports an unverified row with defectKey", () => {
+  const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
+  assert.match(step, /verify each PR-body Acceptance criteria and Definition of done row only by reading the diff, the PR body and the validation record/);
+  assert.match(step, /run no suite/);
+  assert.match(step, /Report every row you do not verify as a finding with `defectKey` set to the row label/);
+  assert.match(step, /a row with no ID prefix is reported with no `defectKey` and its summary quotes the row/);
+});
+
 test("AC1: a resolver fallback continues with full dispatch, CI opt-out continues, and the zero count omits the flag", () => {
   assert.match(runbook, /jq -e --arg p "\$PREV" '\.fallback == true and \.prevHead == \$p' "\$G\/\$GATE-\$H\.carry-forward-plan\.json"/);
   assert.match(runbook, /carry nothing and continue with the full dispatch\. On any other non-zero exit stop and hand back the refusal/);
