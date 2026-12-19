@@ -61,7 +61,10 @@ At least one edit:
                                 \`Slice\` column, or any slice PR whose id no \`Slice\` cell names, is
                                 refused before the write; a \`pr-<N>\` slice id renders every row
                                 (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or
-                                fix the \`[slice: <id>]\` line with \`edit-pr\`).
+                                fix the \`[slice: <id>]\` line with \`edit-pr\`). An issue with no
+                                valid matrix is refused and the PR body stays as written
+                                (recovery: fix the issue matrix with \`issue edit\`, then rerun
+                                the sync).
   --allow-untick                Allow only the loss of an existing tick when you
                                 uncheck, delete or rename a row, or a heading edit
                                 moves the row out of or into its AC/DoD scope.

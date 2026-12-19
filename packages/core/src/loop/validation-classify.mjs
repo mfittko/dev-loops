@@ -106,3 +106,16 @@ export function resolveTargetedValidation(paths, rules = readValidationPaths(che
   const unique = (list) => [...new Set(list)].sort();
   return { profile: "targeted", commands: unique(checks.flatMap((c) => c.commands)), gateSuites: unique(checks.flatMap((c) => c.gateSuites)) };
 }
+
+/**
+ * The `--profile auto` selection shared by the gate resolver and the local record producer (ADR 0165):
+ * a deleted path (a rename counts as one) selects full-repository validation, and so does any changed
+ * path that has no gate suite of its own. Otherwise the gate suites of the mapped surfaces run.
+ */
+export function selectAutoValidation({ changedPaths, deletedPaths, validationPaths }) {
+  const full = { profile: "full-repository", gateSuites: [] };
+  if (deletedPaths.length > 0) return full;
+  const selected = resolveTargetedValidation(changedPaths, validationPaths);
+  const everyPathGated = changedPaths.every((path) => resolveTargetedValidation([path], validationPaths).gateSuites.length > 0);
+  return selected.profile === "targeted" && selected.gateSuites.length > 0 && everyPathGated ? { profile: "targeted", gateSuites: selected.gateSuites } : full;
+}

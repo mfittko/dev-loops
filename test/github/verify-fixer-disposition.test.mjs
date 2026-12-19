@@ -868,6 +868,48 @@ test("a head whose only check run is gate-evidence is settled check-less and acc
   });
 });
 
+for (const [neverCheckless, outcome] of [[true, "refuses ci_pending naming wait-pr-checks"], [false, "settles"]]) {
+  test(`a check-less head with ci.headsNeverCheckless ${neverCheckless} ${outcome}`, async () => {
+    await withRepoRoot(async (root) => {
+      await writeFile(path.join(root, ".devloops"), `version: 1\nci:\n  headsNeverCheckless: ${neverCheckless}\n`);
+      const f = await threadFixture(root);
+      const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
+      const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [] }), compareEntry(f.head, "identical", f.head)]);
+      if (neverCheckless) {
+        await assert.rejects(verifyFixerDisposition(f.options, mock.deps), (error) => {
+          assert.match(error.message, /^ci_pending: /);
+          assert.ok(error.message.includes(`wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`));
+          return true;
+        });
+      } else {
+        assert.equal((await verifyFixerDisposition(f.options, mock.deps)).complete, true);
+      }
+    });
+  });
+}
+
+test("a check-less head with ci.headsNeverCheckless true refuses ci_pending when the verifier runs from a checkout subdirectory", async () => {
+  await withRepoRoot(async (root) => {
+    await writeFile(path.join(root, ".devloops"), "version: 1\nci:\n  headsNeverCheckless: true\n");
+    const f = await threadFixture(root);
+    const sub = path.join(f.root, "scripts");
+    await mkdir(sub, { recursive: true });
+    const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
+    const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [] }), compareEntry(f.head, "identical", f.head)]);
+    await assert.rejects(verifyFixerDisposition(f.options, { ...mock.deps, repoRoot: sub }), /ci_pending: /);
+  });
+});
+
+test("a check-less head with a malformed .devloops rejects and settles nothing", async () => {
+  await withRepoRoot(async (root) => {
+    const f = await threadFixture(root);
+    await writeFile(path.join(root, ".devloops"), "version: 1\nci: [\n");
+    const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
+    const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [] }), compareEntry(f.head, "identical", f.head)]);
+    await assert.rejects(verifyFixerDisposition(f.options, mock.deps));
+  });
+});
+
 test("normal mode refuses while the head's checks are red and posts no reply", async () => {
   await withRepoRoot(async (root) => {
     const f = await threadFixture(root);

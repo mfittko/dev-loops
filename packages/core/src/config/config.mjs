@@ -290,7 +290,7 @@ const ChangelogConfig = z.strictObject({
 }).describe("Changelog completeness opt-in. Only `required: true` enables the check; file presence never does. Only the `.devloops` family file is read; the key has no effect in `.pi/dev-loop/defaults.*` or the extension defaults.");
 
 export const CiConfig = z.strictObject({
-  headsNeverCheckless: z.boolean().default(false).describe("`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. Default `false`: a check-less head settles success after the two-poll grace."),
+  headsNeverCheckless: z.boolean().default(false).describe("`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. `verify-fixer-disposition.mjs` then refuses a check-less head as `ci_pending`. Default `false`: a check-less head settles success after the two-poll grace."),
 }).describe("CI watcher facts about this repository.");
 
 export const ValidationConfig = z
