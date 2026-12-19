@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-20 ([issue 2895](https://github.com/mfittko/dev-loops/issues/2895))
 
+Amended by [ADR 3959](./3959-carry-forward-clean-angles-only.md): `--rerun-angle` forces a clean carried angle to re-run, because no finding carries any more.
+
 ## Context
 
 PR 2891 carried a stale config-drift high through rounds 2 to 5. The judge rejected the finding in consecutive rounds, and code changes had removed its premise. Carry-forward kept the finding alive anyway, and a high blocks a clean verdict.

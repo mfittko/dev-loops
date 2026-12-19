@@ -219,13 +219,10 @@ function neutralizeIssueCloseKeywords(text) {
  *
  * The plan's `## Size estimate` section (phase 4 of #1480's plan-time size budget —
  * see `validatePhaseSizeEstimate` in `plan-file-refine-contract.mjs`) is carried
- * through verbatim when present, so an over-budget-but-cohesive phase's
- * `oversize: justified` note flows into the PR the fail-closed post-hoc size
- * budget (`check-size-budget.mjs`, wired at draft-exit) later escalates: a human
- * reading that PR's escalated review sees the plan-time reasoning right in the
- * body, not just that the diff came out large. Optional — an already-promoted
- * or hand-authored plan without the section still promotes; the section is
- * simply omitted from the PR body.
+ * through verbatim when present, so a human reading the PR's review sees the
+ * plan-time reasoning right in the body, not just that the diff came out large.
+ * Optional — an already-promoted or hand-authored plan without the section
+ * still promotes; the section is simply omitted from the PR body.
  *
  * @param {object} params
  * @param {string} params.planDocPath  repo-relative path of the committed plan doc

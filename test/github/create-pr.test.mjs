@@ -2606,7 +2606,7 @@ test("create-pr reports a sizeBudget escalate for a 450-LOC diff and still creat
   assert.equal(sizeBudget.wholeLogicLoc, 450);
 });
 
-// PRE-PR-SIZE-CHECK: the refusal bound is the resolved default-tier waiverLoc. Each case
+// PRE-PR-SIZE-CHECK: no size value refuses `pr create`. Each case
 // builds a 300-LOC branch and moves only the .devloops waiverLoc.
 async function createPrAtWaiverLoc(waiverLoc, { branchLines = 300, harnessEnv = {} } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-size-split-"));

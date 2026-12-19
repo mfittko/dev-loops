@@ -2230,7 +2230,7 @@
       "properties": {
         "headsNeverCheckless": {
           "default": false,
-          "description": "`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. Default `false`: a check-less head settles success after the two-poll grace.",
+          "description": "`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. `verify-fixer-disposition.mjs` then refuses a check-less head as `ci_pending`. Default `false`: a check-less head settles success after the two-poll grace.",
           "type": "boolean"
         }
       },
