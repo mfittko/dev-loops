@@ -1,5 +1,5 @@
 import { DISPOSITION, isCopilotRoundCapReached, STATE } from "./copilot-loop-state.mjs";
-import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent } from "./review-round-cap.mjs";
+import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "./review-round-cap.mjs";
 import { findBlockingTitleMarkers, stripBlockingTitleMarkers } from "./pr-title-markers.mjs";
 import { evaluateUiE2eScoping } from "./ui-e2e-scoping.mjs";
 import { evaluateUiDesignerReviewScoping } from "./ui-designer-review-scoping.mjs";
@@ -1285,7 +1285,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       blockedOn: BLOCKED_ON.OPERATOR_DECISION,
       recovery: capStop?.reason === "round_cap_reached"
         // The posted round is past the ceiling: its act items need a focus decision before the fixer, and the round after the fix push needs its own grant (head unknown until the push).
-        ? roundRefusalReason(input, input.capBrakes.gate, isFocusFileSpent(input.capBrakes.round, input.capBrakes.cap), input.capBrakes.items?.map((item) => item.split(" ")[0]), { round: input.capBrakes.round + 1, headSha: null, keyProblem: null })
+        ? roundRefusalReason(input, input.capBrakes.gate, isFocusFileSpent(input.capBrakes.round, input.capBrakes.cap), input.capBrakes.items?.map((item) => item.split(" ")[0]), { round: input.capBrakes.round + 1, headSha: null, keyProblem: null, focusFile: isOperatorClearRound(input.capBrakes.round + 1, input.capBrakes.cap) })
         : null,
       reason: capStopApplies
         ? `${describeCapStop(capStop)} (${input.capBrakes.gate}).${named} Pass --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}.`

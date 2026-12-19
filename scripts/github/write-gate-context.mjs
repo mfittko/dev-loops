@@ -2130,13 +2130,17 @@ export function roundCapRecovery(fingerprints, focusFileSpent = false, grant = n
   return `${stop}; ${items}; the operator passes --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}; ${ROUND_CAP_ONCE_RULE} (GATE-EXEC-CAP-BRAKES)${filled}`;
 }
 
-/** The one closure-head derivation of the past-cap seams: an unrecoverable head refuses with the grant and keyless exits of `grant` next to the config key (AC12). */
+/** Appends the grant and keyless exits of `grant` to the recovery of an unrecoverable closure head, next to the config key. */
+function addGrantExit(error, grant) {
+  if (error?.closureHeadUnrecoverable) error.recovery = `${error.recovery} ${describeGrantExit({ ...grant.facts, keyProblem: grant.keyProblem })}`;
+  return error;
+}
+
 function closureFromHeadOrGrantExit(closed, grant) {
   try {
     return closureFromHeadOf(closed);
   } catch (error) {
-    if (error?.closureHeadUnrecoverable) error.recovery = `${error.recovery} ${describeGrantExit({ ...grant.facts, keyProblem: grant.keyProblem })}`;
-    throw error;
+    throw addGrantExit(error, grant);
   }
 }
 
@@ -2225,8 +2229,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
     // Round cap+1 or cap+2 whose closure head cannot be recovered: a grant of this round runs it in full, else the refusal names the grant question next to the config key.
     const grant = readOperatorRoundGrant(options, { round, env });
     if (grant.granted) return null;
-    error.recovery = `${error.recovery} ${describeGrantExit({ ...grant.facts, keyProblem: grant.keyProblem })}`;
-    throw error;
+    throw addGrantExit(error, grant);
   }
 }
 

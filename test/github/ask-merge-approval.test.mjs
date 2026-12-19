@@ -11,7 +11,7 @@ import {
   approvalDir, buildApprovalQuestion, extractYesApproval, classifyApprovalOutcome, writeApprovalRecord, buildApprovalComment,
   filterAskApprovalComments, parseMarkedComment, parseApprovalQuestion, approvalKeyPresent, isApprovalPath, commandNamesApprovalDir,
   ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY,
-  GRANT_QUESTION_TEMPLATE, buildGrantQuestion, parseGrantQuestion, extractYesGrant, classifyGrantOutcome, hasGrantQuestion, readRoundGrant,
+  GRANT_QUESTION_TEMPLATE, GRANT_OPTIONS_TEXT, buildGrantQuestion, parseGrantQuestion, extractYesGrant, classifyGrantOutcome, hasGrantQuestion, readRoundGrant,
 } from "@dev-loops/core/github/ask-merge-approval";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
@@ -1068,6 +1068,18 @@ test("the hook records one signed grant for an exact Yes, reports both outcomes 
     assert.deepEqual(fs.existsSync(g.dir) ? fs.readdirSync(g.dir) : [], [], "nothing recorded");
     assert.equal(fs.existsSync(g.out), false);
   }
+});
+
+test("the grant hook names the key recovery and records nothing when the record write fails on a key problem", () => {
+  const f = fixture();
+  const real = path.join(f.root, "real");
+  fs.mkdirSync(real, { mode: 0o700 });
+  fs.symlinkSync(real, f.dir);
+  const text = hookText(runHook(POST_HOOK, grantPayload(), f.env));
+  assert.match(text, /round grant not recorded/);
+  assert.ok(text.includes(ASK_APPROVAL_KEY_RECOVERY));
+  assert.equal(text.includes(GRANT_OPTIONS_TEXT), false, "a key problem names the key recovery, not the ask-again text");
+  assert.deepEqual(fs.readdirSync(real), [], "no record is written");
 });
 
 test("the reader grants only the one round of the one gate, PR, repo and head that the signed question names", () => {
