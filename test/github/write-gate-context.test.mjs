@@ -34,6 +34,7 @@ import {
   buildValidationResultsPath,
   captureDiffFromBase,
   closureDeltaFrom,
+  actFingerprintSet,
   refusesPastScopedRound,
   resolveScopedFinalRound,
   collapsePureSubstitutionRuns,
@@ -12084,6 +12085,45 @@ test("a granted round cap+1 whose closure head cannot be recovered runs in full,
     assert.match(refusal.recovery, /maxReviewRounds/);
     grant(facts);
     assert.equal(await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {}, env }), null);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a grant of round cap+1 leaves a scoped round with a recoverable closure head scoped", async () => {
+  const { repoRoot, headSha } = await makeBaseDiffRepo();
+  try {
+    await seedClosedRounds(repoRoot, 290, ["1".repeat(40), "2".repeat(40)]);
+    const options = { repo: "owner/repo", pr: 290, gate: "draft_gate", headSha };
+    const { env, grant } = makeRoundGrantEnv();
+    grant({ gate: "draft_gate", round: 3, repo: "owner/repo", pr: 290, headSha });
+    const scoped = await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {}, env });
+    assert.equal(scoped.fromHead, "2".repeat(40));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a cap+3 operator clear whose closure head cannot be recovered refuses with the filled grant question next to the config key", async () => {
+  const { repoRoot, headSha } = await makeBaseDiffRepo();
+  try {
+    // Only a live ledger at the current head exists: it holds the act items the focus file decides, but no closed round at another head gives a closure head.
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-280");
+    await mkdir(dir, { recursive: true });
+    const log = { repo: "owner/repo", pr: 280, gate: "draft_gate", headSha, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [{ severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" }] };
+    await writeFile(path.join(dir, `draft_gate-${headSha}.json`), JSON.stringify(log), "utf8");
+    const focus = path.join(repoRoot, "focus.json");
+    await writeFile(focus, JSON.stringify({ items: actFingerprintSet(log).map((fingerprint) => ({ fingerprint, decision: "act" })) }), "utf8");
+    const options = { repo: "owner/repo", pr: 280, gate: "draft_gate", headSha, operatorFocusFile: focus };
+    const { env, grant } = makeRoundGrantEnv();
+    const facts = { gate: "draft_gate", round: 5, repo: "owner/repo", pr: 280, headSha };
+    const refusal = await refusesPastScopedRound(options, { repoRoot, cap: 2, round: 5, includeLiveCurrentHead: true, env }).catch((error) => error);
+    assert.match(refusal.message, /cannot be recovered/);
+    assert.ok(refusal.recovery.includes(`\`${buildGrantQuestion(facts)}\``));
+    assert.match(refusal.recovery, /maxReviewRounds/);
+    // A grant of the round is checked before the clear, so the same fixture does not refuse with it.
+    grant(facts);
+    assert.equal(await refusesPastScopedRound(options, { repoRoot, cap: 2, round: 5, includeLiveCurrentHead: true, env }), false);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
+import { NO_APPROVAL_KEY_ENV, initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
 import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mjs";
@@ -95,7 +95,8 @@ function buildMockRuntime(rawEnv = {}, extra = {}) {
     // (a mock throw would not distinguish "git missing" from "git present").
     return defaultRunChild(cmd, cmdArgs, childEnv, stdinText);
   };
-  return { env: runIdFreeEnv({ ...rawEnv, DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, ...extra };
+  // The absent approval directory keeps every test off the host approval directory; a test that signs a grant overrides it through rawEnv.
+  return { env: runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV, ...rawEnv, DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, ...extra };
 }
 
 // Run the CLI in-process when gh entries are stashed on the env, mirroring main()'s
@@ -6234,7 +6235,7 @@ async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, d
     const findings = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10");
     await mkdir(findings, { recursive: true });
     const act = (k) => ({ severity: "medium", angle: "correctness", summary: `defect ${k}`, files: [`src/${k}.mjs`], line: 1, judgeDisposition: "act", judgeTitle: `defect ${k}`, judgeFix: "fix it" });
-    for (const [i, head] of heads.entries()) await writeSealed(path.join(findings, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-1${i}T00:00:00.000Z`, findings: sets[i].map(act) }));
+    for (const [i, head] of heads.entries()) await writeSealed(path.join(findings, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-${10 + i}T00:00:00.000Z`, findings: sets[i].map(act) }));
     const ctx = { repo: "owner/repo", pr: 10, currentHeadSha: headSha, prData: { isDraft: true, baseRefName: "main" } };
     const brakes = await resolveCapBrakes(ctx, { repoRoot: tempDir, config: { version: 1, gates: { draft: { maxReviewRounds: 1 } } } });
     const fingerprints = brakes.items.map((item) => item.slice(0, 16));
@@ -6284,8 +6285,9 @@ test("a fresh ready head after cap+2 requires a covering focus file for one more
 });
 
 // GATE-EXEC-CAP-BRAKES: a signed operator grant of exactly the refused round routes that round; the next round is refused again with its own question.
-test("a draft round past the ceiling routes with a grant of that round and is refused again for the next round, and a refusal names the filled grant question", async () => {
-  for (const sets of [[["a"], ["b"], ["c"]], [["a"], ["b"], ["c"], ["d"]], [["a"], ["b"], ["c"], ["d"], ["e"], ["f"], ["g"], ["h"], ["i"]]]) {
+test("a draft round past the ceiling routes with a grant of that round and is refused again for the next round with the same env, and a refusal names the filled grant question", async () => {
+  // Cap 1: the closed-round counts 3, 4 and 10 make rounds cap+3, cap+4 and cap+10.
+  for (const sets of [[["a"], ["b"], ["c"]], [["a"], ["b"], ["c"], ["d"]], [["a"], ["b"], ["c"], ["d"], ["e"], ["f"], ["g"], ["h"], ["i"], ["j"]]]) {
     const round = sets.length + 1;
     const refused = await detectDraftPastScope({ fresh: true, sets });
     assert.equal(refused.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, `round ${round}`);
@@ -6296,8 +6298,11 @@ test("a draft round past the ceiling routes with a grant of that round and is re
     const granted = await detectDraftPastScope({ fresh: true, sets, grant: { ...grantEnv, round } });
     assert.notEqual(granted.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, granted.result.reason);
     assert.doesNotMatch(String(granted.result.reason), /round_cap_reached/);
-    const next = await detectDraftPastScope({ fresh: true, sets, grant: { ...makeRoundGrantEnv(), round: round + 1 } });
-    assert.equal(next.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, `a grant of round ${round + 1} grants nothing at round ${round}`);
+    // One more closed round with the same env, which signs only round r: the next round is refused again with its own question.
+    const next = await detectDraftPastScope({ fresh: true, sets: [...sets, ["z"]], grant: { ...grantEnv, round } });
+    assert.equal(next.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, `a grant of round ${round} grants nothing at round ${round + 1}`);
+    assert.equal(next.result.blockedOn, "operator_decision");
+    assert.ok(next.result.recovery.includes(`\`Grant draft_gate round ${round + 1} for owner/repo PR #10 at head ${next.headSha}?\``), next.result.recovery);
   }
 });
 
