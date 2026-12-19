@@ -58,6 +58,7 @@ import {
   countCapRounds,
   effectiveRounds,
   resolveDraftRoundCap,
+  closureFromHeadOf,
   resolveClosureRound,
   resolveCapRound,
   isInRoundRewrite,
@@ -9004,6 +9005,68 @@ test("resolveClosureRound refuses when the closure count is reached but no close
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
+
+test("closureFromHeadOf([]) and a context CLI run on unreadable ledgers refuse with a report_blocked operator_decision recovery", async () => {
+  assert.throws(() => closureFromHeadOf([]), (error) => {
+    assert.match(error.message, /cannot be recovered/);
+    assert.match(error.recovery, /report_blocked.*blockedOn operator_decision.*maxReviewRounds.*0 disables.*PR route/);
+    return true;
+  });
+  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
+  const priorExitCode = process.exitCode;
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  const stdoutWrite = process.stdout.write.bind(process.stdout);
+  let out = "";
+  try {
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    await seedClosedRounds(repoRoot, 46, ["1".repeat(40), "2".repeat(40), "3".repeat(40), "4".repeat(40)]);
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-46");
+    for (const name of await readdir(dir)) await writeFile(path.join(dir, name), "{not json", "utf8");
+    const error = await resolveClosureRound({ repo: "owner/repo", pr: 46, gate: "draft_gate", headSha }, { repoRoot, cap: 4 }).catch((e) => e);
+    assert.match(error.recovery, /report_blocked.*operator_decision/);
+    // Two unreadable ledgers reach round cap+1 at the default cap 2 with no readable closed round.
+    await seedClosedRounds(repoRoot, 48, ["1".repeat(40), "2".repeat(40)]);
+    const cliDir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-48");
+    for (const name of await readdir(cliDir)) await writeFile(path.join(cliDir, name), "{not json", "utf8");
+    process.stdout.write = (chunk) => { out += String(chunk); return true; };
+    process.stderr.write = (chunk) => { out += String(chunk); return true; };
+    process.exitCode = undefined;
+    await main(["--repo", "owner/repo", "--pr", "48", "--gate", "draft_gate", "--head-sha", headSha, "--angles", '["scope"]', "--base", headSha], { repoRoot, run: stubGhRun });
+    assert.equal(process.exitCode, 1, out);
+    assert.match(out, /cannot be recovered/, out);
+    assert.match(out, /"recovery":"stop: report_blocked with blockedOn operator_decision;/, out);
+  } finally {
+    process.stdout.write = stdoutWrite;
+    process.stderr.write = stderrWrite;
+    process.exitCode = priorExitCode;
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+// The PR 4207 shape: every closed round of the gate ran at the current head, so no fix delta exists to scope.
+for (const executionMode of ["inline_single_agent", "fanout_fanin"]) {
+  test(`resolveScopedFinalRound runs round cap+1 as a full round when every closed pre_approval_gate round ran at the current head (${executionMode}), and keeps a scoped round when an earlier head closed a round`, async () => {
+    const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
+    try {
+      const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-4207");
+      await mkdir(dir, { recursive: true });
+      const ledger = (gate, head, loggedAt) => JSON.stringify({
+        repo: "owner/repo", pr: 4207, gate, headSha: head, verdict: "clean", executionMode, roundIdentity: { completed: true }, loggedAt, findings: [],
+      });
+      const options = { repo: "owner/repo", pr: 4207, gate: "pre_approval_gate", headSha };
+      await writeFile(path.join(dir, `draft_gate-${baseSha}.json`), ledger("draft_gate", baseSha, "2026-12-18T00:00:00.000Z"), "utf8");
+      await writeFile(path.join(dir, `pre_approval_gate-${headSha}.round-1.json`), ledger("pre_approval_gate", headSha, "2026-12-18T01:00:00.000Z"), "utf8");
+      await writeFile(path.join(dir, `pre_approval_gate-${headSha}.json`), ledger("pre_approval_gate", headSha, "2026-12-18T02:00:00.000Z"), "utf8");
+      assert.equal(await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} }), null);
+      // A closed round at an earlier head keeps the scoped round, from that head.
+      await writeFile(path.join(dir, `pre_approval_gate-${baseSha}.json`), ledger("pre_approval_gate", baseSha, "2026-12-18T00:30:00.000Z"), "utf8");
+      const scoped = await resolveClosureRound(options, { repoRoot, cap: 2, round: 3 });
+      assert.equal(scoped.fromHead, baseSha);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+}
 
 test("resolveClosureRound returns the trimmed, lowercased ledger headSha as fromHead", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
