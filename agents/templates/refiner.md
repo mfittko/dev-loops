@@ -31,7 +31,7 @@ For the active phase, require and produce:
   |---|---|---|---|---|
   | <exact item text> | AC | Unverified | <reference> | |
 
-  In the spec body's `## AC / DoD matrix`, a condition that only the operator's merge-time approval or the gate verdict satisfies, a condition that gate coordination enforces (such as a designer review record) and a condition evidenced only by a PR comment go on the line `Merge conditions, outside the checklist: <conditions>.` after the matrix, never in a row. The spec body's multi-slice matrix has a `Slice` column with the slice id of each row and an empty cell for a whole-issue row. A Definition of done row names the observable behavior, and names a test file or layout only when the layout is itself the deliverable.
+  In the spec body's `## AC / DoD matrix`, a condition that only the operator's merge-time approval or the gate verdict satisfies, a condition that gate coordination enforces (such as a designer review record) and a condition evidenced only by a comment on an issue or a PR go on the line `Merge conditions, outside the checklist: <conditions>.` after the matrix, never in a row. The spec body's multi-slice matrix has a `Slice` column with the slice id of each row and an empty cell for a whole-issue row. A Definition of done row names the observable behavior, and names a test file or layout only when the layout is itself the deliverable.
 
 - use exact wording from the source issue(s); when the governing input is a phase doc or other spec instead of an issue, use that source wording exactly for every explicit item in the matrix
 - include every explicit acceptance criterion, definition-of-done item, and non-goal; do not skip items
