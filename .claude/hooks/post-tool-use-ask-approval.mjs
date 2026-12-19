@@ -14,6 +14,9 @@ import { readHookInput } from "./_hook-io.mjs";
 import { hasHookCommitQuestion, hookCommitOutcome, resolveMainCheckout } from "./_ask-hook-commit.mjs";
 import { extractYesApproval, extractYesGrant, classifyApprovalOutcome, classifyGrantOutcome, writeApprovalRecord, buildApprovalComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY } from "./_ask-merge-approval.mjs";
 
+// A hook imports only node: modules and its own hook files; a test asserts this equals GRANT_KEY_RECOVERY_TEXT in review-round-cap.mjs.
+const GRANT_KEY_RECOVERY_TEXT = "After the key fix, ask the grant question again (not the merge approval question), and run the script that printed the refusal where it can read the approval directory.";
+
 const tell = (additionalContext) => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } })}\n`);
 
 const input = readHookInput();
@@ -34,7 +37,7 @@ if (hasHookCommitQuestion(input)) {
     writeApprovalRecord({ approval: grant, session: input?.session_id ?? null }, process.env);
     tell(`GATE-EXEC-CAP-BRAKES: round grant recorded for ${grant.gate} round ${grant.round} of ${grant.repo}#${grant.pr} at head ${grant.headSha}. It opens that one round on this machine; the next round needs a new grant.`);
   } catch (error) {
-    tell(`GATE-EXEC-CAP-BRAKES: round grant not recorded (${error?.message ?? error}). ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : GRANT_ASK_AGAIN}`);
+    tell(`GATE-EXEC-CAP-BRAKES: round grant not recorded (${error?.message ?? error}). ${error?.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} ${GRANT_KEY_RECOVERY_TEXT}` : GRANT_ASK_AGAIN}`);
   }
 } else if (approval) {
   try {
