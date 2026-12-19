@@ -13,6 +13,8 @@
  * realpath-resolved) and this repository's project settings add permission and sandbox read denies
  * (a plugin consumer gets the guard hook alone). A process
  * that bypasses the hooks can still read the key. The patch-id is optional end to end.
+ * A second record kind lives in the same directory: the grant of one past-cap gate round (GATE-EXEC-CAP-BRAKES, `readRoundGrant`).
+ * Each reader accepts only a record whose signed question parses as its own template.
  * Only node: imports, so the hook bundle vendors this file unchanged.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -112,6 +114,46 @@ export function parseApprovalQuestion(text) {
   return text === buildApprovalQuestion(facts) ? facts : null;
 }
 
+/** The grant question as the docs and refusals print it, and its fixed options. */
+export const GRANT_QUESTION_TEMPLATE = "Grant <draft_gate|pre_approval_gate> round <r> for <owner/name> PR #<n> at head <40-hex>?";
+export const GRANT_OPTIONS_TEXT = "the options `Yes` (description `Grant this round`) and `No` (description `Do not grant`), single select, with no other option field";
+
+/** The one question that grants one past-cap round of one gate on one PR head (GATE-EXEC-CAP-BRAKES). `round` is the countCapRounds value the refusal names. */
+export function buildGrantQuestion({ gate, round, repo, pr, headSha }) {
+  return `Grant ${gate} round ${round} for ${repo} PR #${pr} at head ${headSha}?`;
+}
+
+/** Parse the bound facts out of a grant question. Null unless the text is exactly the grant question: a known gate, a positive safe-integer round and PR, a slug without `.` or `..` segments and a full lower-case head. */
+export function parseGrantQuestion(text) {
+  const m = typeof text === "string" ? /^Grant (draft_gate|pre_approval_gate) round (\d+) for ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+) PR #(\d+) at head ([0-9a-f]{40})\?$/u.exec(text) : null;
+  if (!m) return null;
+  const facts = { gate: m[1], round: Number(m[2]), repo: m[3], pr: Number(m[4]), headSha: m[5], patchId: null };
+  if (![facts.round, facts.pr].every((n) => Number.isSafeInteger(n) && n > 0) || facts.repo.split("/").some((s) => s === "." || s === "..")) return null;
+  // The rebuilt text must equal the input: a leading zero or any other spelling of a number records nothing.
+  return text === buildGrantQuestion(facts) ? facts : null;
+}
+
+/** True when the payload carries a grant question, whatever the answer. */
+export const hasGrantQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseGrantQuestion(q?.question) !== null);
+
+// A question that opens like the grant question in any wording; it only triggers feedback, never a record.
+const namesGrant = (text) => typeof text === "string" && /^Grant\b/u.test(text) && /\bround\b/iu.test(text) && /\bPR\b|#\d+/u.test(text);
+
+/**
+ * What a payload with a grant question and no yes grant means: "declined" (the answer is exactly No), "unknown_shape"
+ * (no string answer for the question) or "other" (any other answer or option set). "near_miss" when no question parses
+ * as the template but one opens like it. Null otherwise.
+ */
+export function classifyGrantOutcome(payload) {
+  const questions = payload?.tool_input?.questions;
+  const q = Array.isArray(questions) ? questions.find((x) => parseGrantQuestion(x?.question) !== null) : undefined;
+  if (!q) return Array.isArray(questions) && questions.some((x) => namesGrant(x?.question)) ? "near_miss" : null;
+  const answers = payload?.tool_response?.answers;
+  const answer = answers !== null && typeof answers === "object" && !Array.isArray(answers) ? answers[q.question] : undefined;
+  if (typeof answer !== "string") return "unknown_shape";
+  return answer === "No" && isYesNoSingleSelect(q, GRANT_OPTION_DESCRIPTIONS) ? "declined" : "other";
+}
+
 // A question that mentions a merge and a PR reference in any wording; it only triggers feedback, never a record.
 const namesMergeApproval = (text) => typeof text === "string" && /\bmerg(?:e|es|ed|ing)\b/iu.test(text) && /\bPR\b|\bpull request\b|#\d+/iu.test(text);
 
@@ -139,31 +181,38 @@ export function hasApprovalQuestion(payload) {
 
 // The operator sees the option text, so the agent may not reword it: each option carries exactly a label and its fixed description.
 const OPTION_DESCRIPTIONS = { Yes: "Approve this merge", No: "Do not merge" };
-const isFixedOption = (o, label) => o !== null && typeof o === "object" && o.label === label && o.description === OPTION_DESCRIPTIONS[label] && Object.keys(o).length === 2;
-const isYesNoSingleSelect = (q) => {
+const GRANT_OPTION_DESCRIPTIONS = { Yes: "Grant this round", No: "Do not grant" };
+const isFixedOption = (o, label, descriptions) => o !== null && typeof o === "object" && o.label === label && o.description === descriptions[label] && Object.keys(o).length === 2;
+const isYesNoSingleSelect = (q, descriptions = OPTION_DESCRIPTIONS) => {
   const o = q?.options;
   if (q?.multiSelect === true || !Array.isArray(o) || o.length !== 2) return false;
-  return (isFixedOption(o[0], "Yes") && isFixedOption(o[1], "No")) || (isFixedOption(o[0], "No") && isFixedOption(o[1], "Yes"));
+  return (isFixedOption(o[0], "Yes", descriptions) && isFixedOption(o[1], "No", descriptions)) || (isFixedOption(o[0], "No", descriptions) && isFixedOption(o[1], "Yes", descriptions));
 };
 
 /**
- * Extract a yes approval from a PostToolUse AskUserQuestion payload. Reads only `tool_response.answers`
+ * Extract a yes answer from a PostToolUse AskUserQuestion payload. Reads only `tool_response.answers`
  * (question text to the chosen label) and only the questions in `tool_input.questions` whose options
- * are exactly Yes and No, single select, with the answer exactly `Yes`.
- * @returns {{ repo, pr, headSha, patchId, question, answer }|null}
+ * are exactly Yes and No with the fixed descriptions, single select, with the answer exactly `Yes`
+ * and a text that `parse` accepts.
  */
-export function extractYesApproval(payload) {
+function extractYes(payload, parse, descriptions) {
   const questions = payload?.tool_input?.questions;
   const answers = payload?.tool_response?.answers;
   if (!Array.isArray(questions) || answers === null || typeof answers !== "object") return null;
   for (const q of questions) {
     const text = q?.question;
-    if (!isYesNoSingleSelect(q) || answers[text] !== "Yes") continue;
-    const facts = parseApprovalQuestion(text);
+    if (!isYesNoSingleSelect(q, descriptions) || answers[text] !== "Yes") continue;
+    const facts = parse(text);
     if (facts) return { ...facts, question: text, answer: "Yes" };
   }
   return null;
 }
+
+/** @returns {{ repo, pr, headSha, patchId, question, answer }|null} */
+export const extractYesApproval = (payload) => extractYes(payload, parseApprovalQuestion, OPTION_DESCRIPTIONS);
+
+/** The yes answer to one round-grant question (GATE-EXEC-CAP-BRAKES). `headSha` is the record's head; `patchId` is null. @returns {{ gate, round, repo, pr, headSha, patchId, question, answer }|null} */
+export const extractYesGrant = (payload) => extractYes(payload, parseGrantQuestion, GRANT_OPTION_DESCRIPTIONS);
 
 function canonical(record) {
   const { repo, pr, headSha, patchId, question, answer, time, session } = record;
@@ -283,6 +332,32 @@ function verifyRecord(id, { repo, pr }, env, key) {
 }
 
 /**
+ * Whether this machine holds a signed grant for one round of one gate on one PR head (GATE-EXEC-CAP-BRAKES). Only a `<id>.json` file counts
+ * (a temp file from a crashed hook never does), and `verifyRecord` checks the MAC, the id derived from it, the repo and the PR. The signed
+ * question must parse as the grant question for exactly these facts. A machine without the key grants nothing; an unusable key or directory
+ * grants nothing and returns `keyProblem`, so the refusal names the key recovery.
+ * @returns {{ granted: boolean, keyProblem: string|null }}
+ */
+export function readRoundGrant({ gate, round, repo, pr, headSha }, env = process.env) {
+  const none = { granted: false, keyProblem: null };
+  if (!approvalKeyPresent(env)) return none;
+  const want = { gate, round, pr: Number(pr), repo: String(repo).toLowerCase(), headSha: String(headSha).trim().toLowerCase() };
+  try {
+    const dir = approvalDir(env);
+    const key = loadApprovalHmacKey(dir, { create: false });
+    for (const name of fs.readdirSync(dir)) {
+      const id = /^([0-9a-f]{64})\.json$/u.exec(name)?.[1];
+      const record = id ? verifyRecord(id, { repo, pr: want.pr }, env, key) : null;
+      const facts = record?.answer === "Yes" ? parseGrantQuestion(record.question) : null;
+      if (facts && facts.repo.toLowerCase() === want.repo && [facts.gate, facts.round, facts.pr, facts.headSha].join() === [want.gate, want.round, want.pr, want.headSha].join() && record.headSha === want.headSha) return { granted: true, keyProblem: null };
+    }
+  } catch (error) {
+    return { granted: false, keyProblem: error?.keyProblem ? error.message : `approval directory is not readable (${error?.code ?? error?.message})` };
+  }
+  return none;
+}
+
+/**
  * Drop every approve-merge comment that has no valid matching record. A hook-marked comment needs
  * its record. When this machine holds the hook key, an unmarked approve-merge comment (typed by hand)
  * is dropped too. A marked body with more than one approve-merge line, a record that binds another
@@ -330,6 +405,9 @@ export function filterAskApprovalComments({ comments, repo, pr, currentHeadSha: 
       refuse(`ask-approval comment ${marked.id.slice(0, 12)} carries more than one approve-merge line.`);
     } else if (!record) {
       refuse(`ask-approval comment ${marked.id.slice(0, 12)} has no valid harness record for ${repo}#${pr} (forged or missing).`);
+    } else if (parseApprovalQuestion(record.question) === null) {
+      // Domain separation: a signed question of another kind (a round grant) is no merge approval, whatever head the comment line names.
+      refuse(`ask-approval comment ${marked.id.slice(0, 12)} cites a record whose signed question is not the merge approval question.`);
     } else if (record.headSha !== marked.headSha || (record.patchId ?? null) !== marked.patchId) {
       refuse(`ask-approval comment ${marked.id.slice(0, 12)} names another head or patch-id than its record.`);
     } else if (record.headSha !== currentHeadSha && (record.patchId == null || record.patchId !== currentPatchId)) {

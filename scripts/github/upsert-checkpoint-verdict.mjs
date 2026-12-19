@@ -88,7 +88,7 @@ import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckout
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { ROUND_CAP_ONCE_RULE, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
-import { buildValidationResultsPath, countCapRounds, latestActFingerprints, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readReviewedBodySha256, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mjs";
+import { buildValidationResultsPath, countCapRounds, latestActFingerprints, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readOperatorRoundGrant, readReviewedBodySha256, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
@@ -264,8 +264,8 @@ async function roundStartedAtCurrentBase(options, headSha, repoRoot, base) {
   return false;
 }
 
-const roundCapReachedError = (round, cap, fingerprints = [], gate = "draft_gate") => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. When every open act item is a PR-body item, edit the PR body and run \`--converged-json\` with \`{ fixerCommit, actList, bodyOnly: true }\` instead (ADR 0271).`), {
-  recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap)),});
+const roundCapReachedError = (round, cap, fingerprints, grant, gate) => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. When every open act item is a PR-body item, edit the PR body and run \`--converged-json\` with \`{ fixerCommit, actList, bodyOnly: true }\` instead (ADR 0271).`), {
+  recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap), grant),});
 
 const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --head-sha <sha> --verdict <clean|findings_present|blocked> (--findings-summary <text> | --findings-file <path> | --findings-json <path>; on every gate, --findings-ledger alone suffices; a draft_gate post requires --findings-ledger carrying overallVerdict while gates.draft.maxReviewRounds > 0) [--next-action <text> (required except on --gate review or with --findings-ledger)] [--gate <draft_gate|pre_approval_gate|review>] [--findings-ledger <path>]
 The --findings-json structured per-angle path is preferred for --execution-mode fanout_fanin, except on --gate draft_gate while gates.draft.maxReviewRounds > 0 (GATE-EXEC-ROUND-CAP): there --findings-ledger carrying overallVerdict is the only accepted input, and --findings-json and --findings-file posts are refused (an inline clean with only --findings-summary stays accepted, as reconcile-draft-gate posts it, except at round N+1, where every post but --converged-json is refused with round_cap_reached, ADR 0208).
@@ -3518,8 +3518,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       const roundBase = coordinationContext?.prData?.baseRefName;
       const roundNo = options.convergedJson ? 0 : await countCapRounds(roundOptions, { repoRoot, prBase: roundBase });
       const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot).catch(() => null);
-      if (await refusesPastScopedRound(roundOptions, { repoRoot, cap: draftGateConfig.maxReviewRounds, round: roundNo, bodySha256: reviewedBodySha })) {
-        throw roundCapReachedError(roundNo, draftGateConfig.maxReviewRounds, await latestActFingerprints(roundOptions, { repoRoot }));
+      if (await refusesPastScopedRound(roundOptions, { repoRoot, cap: draftGateConfig.maxReviewRounds, round: roundNo, bodySha256: reviewedBodySha, env })) {
+        throw roundCapReachedError(roundNo, draftGateConfig.maxReviewRounds, await latestActFingerprints(roundOptions, { repoRoot }), readOperatorRoundGrant(roundOptions, { round: roundNo, env }), options.gate);
       }
       const inlineVerdictOnlyClean = !options.findingsJson && !options.findingsLedger && !options.findingsFile && options.verdict === "clean"
         && (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "inline_single_agent";
@@ -3534,8 +3534,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     if (options.gate === "pre_approval_gate" && preApprovalGateConfig.maxReviewRounds > 0) {
       const roundOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: options.findingsLedger ? ledgerTmpRoot(options.findingsLedger) : undefined, operatorFocusFile: options.operatorFocusFile };
       const roundNo = options.convergedJson ? 0 : await countCapRounds(roundOptions, { repoRoot, prBase: coordinationContext?.prData?.baseRefName });
-      const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot).catch(() => null);      if (await refusesPastScopedRound(roundOptions, { repoRoot, cap: preApprovalGateConfig.maxReviewRounds, round: roundNo, bodySha256: reviewedBodySha })) {
-        throw roundCapReachedError(roundNo, preApprovalGateConfig.maxReviewRounds, await latestActFingerprints(roundOptions, { repoRoot }), options.gate);
+      const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot).catch(() => null);      if (await refusesPastScopedRound(roundOptions, { repoRoot, cap: preApprovalGateConfig.maxReviewRounds, round: roundNo, bodySha256: reviewedBodySha, env })) {
+        throw roundCapReachedError(roundNo, preApprovalGateConfig.maxReviewRounds, await latestActFingerprints(roundOptions, { repoRoot }), readOperatorRoundGrant(roundOptions, { round: roundNo, env }), options.gate);
       }
     }
     postTimeFanoutEnforcement = await enforcePostTimeFanoutMode(

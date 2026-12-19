@@ -36,7 +36,7 @@ import {
 } from "@dev-loops/core/loop/fixer-disposition";
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
 import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
-import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound } from "../github/write-gate-context.mjs";
+import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, readOperatorRoundGrant, refusesPastScopedRound } from "../github/write-gate-context.mjs";
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
@@ -1663,6 +1663,7 @@ export function buildGateCoordinationEvaluatorInput({
   preApprovalRefusal = null,
   draftFocusSpent = false,
   draftRefusedItems = [],
+  roundGrant = null,
   draftOpenActList = null,
   bodyOnlyRetire = false,
   capBrakes = null,
@@ -1735,6 +1736,7 @@ export function buildGateCoordinationEvaluatorInput({
     preApprovalRefusal,
     draftFocusSpent,
     draftRefusedItems,
+    roundGrant,
     draftOpenActList,
     ...(bodyOnlyRetire ? { bodyOnlyRetire } : {}),
     ...(capBrakes ? { capBrakes } : {}),
@@ -1828,8 +1830,11 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
         return null;
       })
     : null;
-  const refused = round !== null && await refusesPastScopedRound(review, { repoRoot, cap, round, includeLiveCurrentHead: true });
+  const grantEnv = runtime.env ?? process.env;
+  const refused = round !== null && await refusesPastScopedRound(review, { repoRoot, cap, round, includeLiveCurrentHead: true, env: grantEnv });
   const spent = refused && isFocusFileSpent(round, cap);
+  // The refusal names the grant question of the refused round, and the key recovery when the hook key is unusable.
+  const roundGrant = refused ? { round, keyProblem: readOperatorRoundGrant(review, { round, env: grantEnv }).keyProblem } : null;
   const items = refused ? await latestActFingerprints(review, { repoRoot, includeLiveCurrentHead: true }).catch((error) => {
     if (error?.code === OUT_OF_BAND_WRITE) throw error;
     capBrakesError = new Error(`could not read open act fingerprints: ${error.message}`);
@@ -1860,6 +1865,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
     draftRoundRefused: isDraft && refused,
     draftFocusSpent: spent,
     draftRefusedItems: items,
+    roundGrant,
     preApprovalRefusal: !isDraft && refused ? { spent, items } : null,
     draftOpenActList,
     bodyOnlyRetire,

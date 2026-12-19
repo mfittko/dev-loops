@@ -4781,6 +4781,28 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   assert.equal(blocked.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, blocked.reason);
 });
 
+test("a refused round names the grant question of the refused round with the current head, a posted round past the ceiling names the grant of the round after the fix push, and an unusable key adds the key recovery", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
+  const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftRefusedItems: ["abcdef0123456789"], roundGrant: { round: 5, keyProblem: null } });
+  assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.equal(refused.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
+  assert.ok(refused.reason.includes(`\`Grant draft_gate round 5 for o/r PR #9 at head ${head}?\``), refused.reason);
+  assert.match(refused.reason, /Keyless exit: without the hook key \(Pi, Codex, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\), or passes an operator focus file/);
+  const spent = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftFocusSpent: true, draftRefusedItems: ["abcdef0123456789"], roundGrant: { round: 6, keyProblem: "approval key is 3 bytes, not exactly 32" } });
+  assert.ok(spent.reason.includes(`\`Grant draft_gate round 6 for o/r PR #9 at head ${head}?\``));
+  assert.doesNotMatch(spent.reason, /or passes an operator focus file/);
+  assert.match(spent.reason, /The hook key is unusable \(approval key is 3 bytes, not exactly 32\)\. Recovery: the approval key or directory is unusable/);
+  const bare = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftRefusedItems: ["abcdef0123456789"] });
+  assert.doesNotMatch(bare.reason, /Grant exit:/, "no refused round, no filled question");
+  const blockedVerdict = { ...verdict, verdict: "blocked" };
+  const floor = { kind: "round_cap_reached", reason: "new_act", item: "[high] forged approval (new_act)" };
+  const posted = evaluatePrGateCoordination({ ...base, draftGate: blockedVerdict, draftGateMarker: blockedVerdict, capBrakes: { gate: "draft_gate", round: 5, cap: 2, items: ["abcdef0123456789 [high] forged approval"] }, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
+  assert.equal(posted.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.match(posted.recovery, /`Grant draft_gate round 6 for o\/r PR #9 at head <40-hex>\?`/);
+});
+
 test("security floor: a security high past the cap round reports blocked on the operator, and an operator focus decision routes it to the fixer", () => {
   const head = "ab".repeat(20);
   const blockedVerdict = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
