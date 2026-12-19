@@ -969,7 +969,8 @@
     },
     {
       "id": "PRE-PR-SIZE-CHECK",
-      "enforcement": "runtime"
+      "enforcement": "agent",
+      "enforcementNote": "No runtime check runs before the PR exists; ADR 3783 removed the pr create size refusal and the size line printed after create is advisory; the spike no-merge refusal in pr ready-for-review and merge-pr is runtime behavior and cites no rule ID"
     },
     {
       "id": "SIZE-RUNTIME-PIN-ACCOUNTING"
@@ -980,7 +981,8 @@
     },
     {
       "id": "PRE-PR-DEVELOPER-SELF-CHECK",
-      "enforcement": "runtime"
+      "enforcement": "agent",
+      "enforcementNote": "Agent-applied self-check; nothing records it and no runtime check enforces it (ADR 3966)."
     },
     {
       "id": "PURPOSE-DETERMINISTIC-FIT",

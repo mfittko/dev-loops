@@ -316,7 +316,7 @@ An inline round posts with the same command. `write-gate-findings-log.mjs --inli
 
 `upsert-checkpoint-verdict.mjs` refuses `--force --force-reason`. Ignoring a current-head CI failure needs separate operator authorization, and no flag grants it. When the post is refused because current-head CI is red, follow the `ci_red` route of `COORDINATOR-ROUND-BOUNDARY-HANDBACK` in [Main-Agent Contract](../docs/main-agent-contract.md).
 
-A `pre_approval_gate` verdict needs no size input. The poster derives the size budget itself through `evaluatePrSizeBudget` against the PR's base ref; `--size-budget-json` is removed and the poster refuses it. When the diff cannot be read, the poster refuses before publishing. Run `git fetch origin <baseRefName>` and post again. When the PR base ref cannot be read, the poster refuses before publishing. Post again. Draft/review do not derive; their absent size evidence has no size-budget merge-gate effect because that gate reads only pre-approval evidence.
+A `pre_approval_gate` verdict needs no size input: the poster derives the size budget, and `GATE-COMMENT-SIZE-BUDGET-FIELDS` in [Gate review comment contract](../docs/gate-review-comment-contract.md) owns the derive, the `--size-budget-json` refusal and the two recoveries (ADR 3969). Draft/review do not derive; their absent size evidence has no size-budget merge-gate effect because that gate reads only pre-approval evidence.
 
 ### Gate fan-out/fan-in procedure (agent-orchestrated)
 
