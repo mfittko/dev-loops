@@ -55,6 +55,7 @@ import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr
 import { commentIssue as coreCommentIssue, createIssue as coreCreateIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 import { enqueueBoardItem } from "./create-pr.mjs";
 import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mjs";
+import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mjs";
 import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
@@ -79,6 +80,7 @@ function flagValueTrue(token) {
 
 const USAGE = `Usage: merge-pr.mjs --repo <owner/name> --pr <number> [--human-approved-by <github-login>]
                    [--standing-authorization] [--method squash|merge|rebase] [--stable-release] [--lightweight] [--check]
+                   [--operator-focus-file <path>]
 
 Sanctioned dev-loops merge wrapper (issue #1939). Runs the FULL merge-precondition
 set fail-closed, then performs the merge. Raw \`gh pr merge\` is forbidden — route
@@ -135,6 +137,13 @@ Optional:
                                round cap as the composed cap min(localImplementation.
                                lightMode.maxCopilotRounds ?? 1, refinement.
                                maxCopilotRounds), as the loop does.
+  --operator-focus-file <path> The operator focus file the gate rounds of this PR
+                               used. The deferral follow-up step drops each deferred
+                               finding whose fingerprint the file rejects (a
+                               "reject:" decision); a "defer" decision keeps it.
+                               Read before any other step, also under --check; a
+                               missing, unreadable or malformed file refuses with a
+                               recovery. Without the flag every bullet is filed.
 
 Preconditions (each refuses with a machine-readable reason naming the failing one):
   gate_evidence_run (waits up to 540 s for a queued or in-progress Gate
@@ -220,8 +229,10 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   tmp/worktrees/dev-loops/ that has the PR's head branch checked out at the
   merged head SHA, file one follow-up issue (assigned to @me, next open milestone,
   Backlog board item) that holds the trusted deferral bullets on the closing issue
-  since its last follow-up link comment and post the link comment there (ADR 4122;
-  skips when no bullet remains; a failure carries a manual recovery),
+  since its last follow-up link comment, minus each finding the --operator-focus-file
+  rejects, and post the link comment there (ADR 4122, ADR 4242; skips when no bullet
+  remains, with a reason that names an all-rejected set; a failure carries a manual
+  recovery),
   move the board card of each same-repo closing issue (the PR
   when it closes none) to the Done column when a board is configured (a board
   failure is a skipped entry with its reason), and run the repo's
@@ -252,6 +263,7 @@ export function parseMergePrCliArgs(argv) {
       "stable-release": { type: "boolean" },
       "standing-authorization": { type: "boolean" },
       lightweight: { type: "boolean" },
+      "operator-focus-file": { type: "string" },
       check: { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
@@ -259,7 +271,7 @@ export function parseMergePrCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  const options = { help: false, repo: undefined, pr: undefined, humanApprovedBy: undefined, method: "squash", stableRelease: false, standingAuthorization: false, lightweight: false, check: false };
+  const options = { help: false, repo: undefined, pr: undefined, humanApprovedBy: undefined, method: "squash", stableRelease: false, standingAuthorization: false, lightweight: false, check: false, operatorFocusFile: undefined };
   for (const token of tokens) {
     if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
     if (token.kind !== "option") continue;
@@ -274,6 +286,7 @@ export function parseMergePrCliArgs(argv) {
     if (token.name === "stable-release") { options.stableRelease = flagValueTrue(token); continue; }
     if (token.name === "standing-authorization") { options.standingAuthorization = flagValueTrue(token); continue; }
     if (token.name === "lightweight") { options.lightweight = flagValueTrue(token); continue; }
+    if (token.name === "operator-focus-file") { options.operatorFocusFile = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "check") { options.check = flagValueTrue(token); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
@@ -662,8 +675,10 @@ function nextMilestoneTitle(current, openTitles) {
 // ADR 4122: the last slice PR closes its issue at merge, so the deferred gate findings that sit on that issue move to one follow-up issue.
 // Issue N is the closing issue holding a trusted deferral comment from this PR. The bullets are the trusted deferral bullets on N posted after the newest trusted link comment, deduplicated by fingerprint.
 // The link comment on N is the replacement record: it ends the bullet window, so a reopened issue that closes again files no duplicate. A step failure leaves the created follow-up issue in place (its body names N and the PR) and reports the manual recovery.
-export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssues, env, ghCommand = "gh", runChild, ghJson }, { enqueueBoard = enqueueBoardItem } = {}) {
+// ADR 4242: `rejected` holds the fingerprints the operator rejected in the focus file passed to merge-pr; their bullets are not filed.
+export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssues, env, ghCommand = "gh", runChild, ghJson, rejected = new Set() }, { enqueueBoard = enqueueBoardItem } = {}) {
   const skipped = (reason) => ({ ok: true, issue: null, board: null, reason: `skipped: ${reason}`, recovery: null });
+  let droppedRejected = false;
   let created = null;
   let board = null;
   let issue = null;
@@ -684,12 +699,14 @@ export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssue
         matches.forEach((match, i) => {
           if (seen.has(match[1])) return;
           seen.add(match[1]);
+          if (rejected.has(match[1])) { droppedRejected = true; return; }
           bullets.push(comment.body.slice(match.index, matches[i + 1]?.index).trimEnd());
         });
       }
       break;
     }
     if (issue === null) return skipped("no closing issue holds a trusted deferral comment from this PR");
+    if (bullets.length === 0 && droppedRejected) return skipped(`the operator rejected every remaining deferred finding on issue ${issue}`);
     if (bullets.length === 0) return skipped(`no deferred finding on issue ${issue} is newer than its last follow-up link comment`);
 
     const issueView = await ghJson(["api", `repos/${repo}/issues/${issue}`], { env, ghCommand, runChild });
@@ -767,7 +784,7 @@ function testModeSkipReason(mainCheckout) {
 // checkout, remove the merged branch's linked worktree, file the deferral
 // follow-up issue (ADR 4122), move the board card to
 // Done, run the repo's postMerge.actions. Each step receives { mainCheckout, cwd,
-// repo, pr, branch, headSha, closingIssues, env, ghCommand, ghJson, runChild } and resolves its own result; a thrown step is recorded as a
+// repo, pr, branch, headSha, closingIssues, env, ghCommand, ghJson, runChild, rejected } and resolves its own result; a thrown step is recorded as a
 // failed result, so every step is fail-soft and independent of the others.
 // No step runs when the main checkout's origin is not --repo. In test mode a
 // default (non-injected) step also refuses a main checkout outside the tmp dir.
@@ -940,6 +957,21 @@ export async function mergePr(options, runtime = {}) {
   } = runtime;
 
   assertGithubWriteStubbedInTestMode(runChild, "pr merge", { env });
+
+  // ADR 4242: the focus file is read first, also under --check, so a bad file refuses before any read or merge write.
+  let rejected = new Set();
+  if (options.operatorFocusFile) {
+    try {
+      rejected = rejectedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
+    } catch (cause) {
+      const error = new Error(`merge refused: ${cause instanceof Error ? cause.message : String(cause)}`);
+      error.mergePrFailure = {
+        ok: false, merged: false, repo: options.repo, pr: options.pr, approvedBy: options.humanApprovedBy,
+        recovery: `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${options.operatorFocusFile}, fix the file, then run merge-pr again`,
+      };
+      throw error;
+    }
+  }
 
   const readPrView = () => ghJson(
     ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefOid,baseRefName,isDraft,state,body,url,statusCheckRollup,closingIssuesReferences"],
@@ -1390,7 +1422,7 @@ export async function mergePr(options, runtime = {}) {
   const headRefName = typeof prView?.headRefName === "string" && prView.headRefName.trim().length > 0 ? prView.headRefName.trim() : null;
   const closingIssues = (keepSameRepoClosingRefs(prView, options.repo)?.closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
   const postMerge = await runPostMergeSteps(
-    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, ghCommand, ghJson, runChild },
+    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, ghCommand, ghJson, runChild, rejected },
     postMergeSteps,
   );
 
