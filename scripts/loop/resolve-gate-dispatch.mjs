@@ -33,7 +33,7 @@ Options:
   --full-label                 PR has the ${GATE_FULL_LABEL} label (forces full fan-out)
   --inline-severities <csv>    Comma-separated severities from the inline pass (escalation phase)
   --repo <owner/name>          With --pr and without --full-label, read the live PR label; a failed read counts as labelled.
-                               With --pr, an over_threshold result also reads the operator's light-track grant (keyed hosts only)
+                               With --pr, an over_threshold result that a grant could lift to inline also reads the operator's light-track grant (keyed hosts only)
   --pr <number>                PR number for the live label and grant reads (requires --repo)
   --help, -h                   Show this help
 The light-mode cap reads the weighted wholeLogicLoc from the size budget and the non-doc file
@@ -46,9 +46,9 @@ Output (stdout, JSON):
   { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "risk_path_touch"|"config_source_touch", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...} }
   { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "size_outcome_escalate"|"size_outcome_block"|"size_outcome_t1"|"size_outcome_unavailable"|"unclassifiable_diff", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...} }
   { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "inline", "reason": "operator_light_track", "source": "issue #42"|"PR #7", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...}, "lightTrack": { "granted": true, "source": "issue #42", "recovery": null } }
-  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "over_threshold"|"size_outcome_unclassified_path"|..., "threshold": {...}, "angles": [...], "groups": [...], "floors": {...}, "lightTrack": { "granted": false, "source": null, "recovery": "ask the light-track question for ..." } }
+  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "over_threshold", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...}, "lightTrack": { "granted": false, "source": null, "recovery": "ask the light-track question for ..." } }
   { "ok": true, "gate": "draft", "scope": { "ok": false, ... }, "mode": "full_fanout", "reason": "scope_detection_failed", "threshold": null }
-The "lightTrack" key appears only when the grant was read (an over_threshold result with --repo and --pr).
+The "lightTrack" key appears only when the grant was read (an over_threshold result with --repo and --pr that a grant could lift to inline).
 An operator_light_track result changes the gate execution mode only: pass no --lightweight flag downstream.
 Error output (stderr, JSON, the shared CLI error format — see formatCliError):
   { "ok": false, "error": "...", "recovery"?: "...", "hint"?: "run with --help for usage" }
@@ -245,17 +245,13 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
       versionOnlyManifests: detectVersionOnlyManifests({ base: opts.base, head: opts.head, cwd: process.cwd() }),
     };
     let decision = resolveReviewProportionality(config, opts.gate, facts);
-    // Lazy grant read: only an over-threshold PR with a known repo and number reads it, and only when a grant could lift it (the pure predicate
-    // with the grant assumed returns inline). Another floor is reported as itself, so the recovery never asks for a grant that cannot help.
+    // Lazy grant read: only an over-threshold PR with a known repo and number reads it, and only when the lifted predicate (the grant assumed)
+    // returns inline. Otherwise the over_threshold decision stands and nothing is read, as before the light track.
     let lightTrack = null;
-    if (decision.reason === "over_threshold" && opts.repo != null) {
-      const lifted = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true });
-      if (lifted.mode === "inline") {
-        lightTrack = await readLightTrack({ repo: opts.repo, pr: opts.pr, boundary: "dispatch", env, runChild: runner });
-        if (lightTrack.granted) decision = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true, lightTrackSource: lightTrack.source });
-      } else {
-        decision = lifted;
-      }
+    if (decision.reason === "over_threshold" && opts.repo != null
+      && resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true }).mode === "inline") {
+      lightTrack = await readLightTrack({ repo: opts.repo, pr: opts.pr, boundary: "dispatch", env, runChild: runner });
+      if (lightTrack.granted) decision = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true, lightTrackSource: lightTrack.source });
     }
     process.exitCode = emitResult(
       { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, ...(decision.source ? { source: decision.source } : {}), threshold, angles: decision.angles, groups: decision.groups, floors: decision.floors, ...(lightTrack ? { lightTrack } : {}) },

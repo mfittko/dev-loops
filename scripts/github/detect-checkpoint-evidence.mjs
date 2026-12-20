@@ -1018,7 +1018,8 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
  *
  * Light track (GATE-EXEC-PROPORTIONALITY): `readLightTrack`, when given, returns
  * `{ granted, source, recovery }` for the PR. It is called at most once, and only
- * for an inline verdict whose merge-base diff is `over_threshold`. A grant lifts
+ * for an inline verdict whose merge-base diff is `over_threshold` and whose lifted
+ * predicate (the grant assumed) returns inline. A grant lifts
  * that one check and every floor is recomputed; each gate then records
  * `lightTrack` so a refusal can name the recovery.
  */
@@ -1148,17 +1149,13 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       };
       const dispatchGate = spec.name === "draft_gate" ? "draft" : "preApproval";
       let dispatch = resolveGateDispatchMode(config, dispatchGate, dispatchFacts);
-      // Lazy grant read (GATE-EXEC-PROPORTIONALITY): only an over-threshold verdict that a grant could lift reads it, once per call; another floor is
-      // reported as itself, and every floor is measured again with the grant.
-      if (dispatch.reason === "over_threshold" && typeof readLightTrack === "function") {
-        const lifted = resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true });
-        if (lifted.mode === "inline") {
-          lightTrackRead ??= readLightTrack();
-          lightTrack = await lightTrackRead;
-          if (lightTrack.granted) dispatch = resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true, lightTrackSource: lightTrack.source });
-        } else {
-          dispatch = lifted;
-        }
+      // Lazy grant read (GATE-EXEC-PROPORTIONALITY): only an over-threshold verdict whose lifted predicate (the grant assumed) returns inline reads it,
+      // once per call; otherwise the over_threshold decision stands and nothing is read. Every floor is measured again with the grant.
+      if (dispatch.reason === "over_threshold" && typeof readLightTrack === "function"
+        && resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true }).mode === "inline") {
+        lightTrackRead ??= readLightTrack();
+        lightTrack = await lightTrackRead;
+        if (lightTrack.granted) dispatch = resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true, lightTrackSource: lightTrack.source });
       }
       scopeUnderThreshold = dispatch.mode === "inline";
     }

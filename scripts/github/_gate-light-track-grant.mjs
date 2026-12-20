@@ -1,5 +1,6 @@
 // The operator's light-track grant for one PR (GATE-EXEC-PROPORTIONALITY). Dispatch, the post-time check and the merge-time check each call
-// `readLightTrack` only after `resolveGateDispatchMode` returned `over_threshold`, so an under-threshold PR and a PR stopped by another floor read nothing.
+// `readLightTrack` only after `resolveGateDispatchMode` returned `over_threshold` and the lifted predicate (the grant assumed) returns inline, so an
+// under-threshold PR and a PR stopped by another floor read nothing.
 import { ghJson } from "@dev-loops/core/github/gh";
 import {
   ASK_APPROVAL_KEY_RECOVERY,
@@ -50,13 +51,14 @@ const GRANT_READ_TIMEOUT_MS = 30_000;
 export async function readLightTrack({ repo, pr, boundary, env = process.env, ghCommand, runChild, prComments = null, isTrusted = null }) {
   const run = { env, ghCommand, timeoutMs: GRANT_READ_TIMEOUT_MS, ...(runChild ? { runChild } : {}) };
   const none = (recovery) => ({ granted: false, source: null, recovery });
-  let facts;
+  let fork;
+  let targets;
   try {
-    facts = await ghJson(["pr", "view", String(pr), "--repo", repo, "--json", LIGHT_TRACK_PR_FIELDS], run);
+    const facts = await ghJson(["pr", "view", String(pr), "--repo", repo, "--json", LIGHT_TRACK_PR_FIELDS], run);
+    ({ fork, targets } = lightTrackTargets(facts, repo, pr));
   } catch (error) {
     return none(`the PR facts for the light-track grant could not be read (${error?.message ?? error}); rerun once \`gh pr view ${pr} --repo ${repo}\` succeeds`);
   }
-  const { fork, targets } = lightTrackTargets(facts, repo, pr);
   if (fork) return none("a fork PR takes the full gates: no light-track grant applies to it");
   const [first] = targets;
   const askAgain = `ask the light-track question${boundary === "merge" ? " again" : ""} for ${first.targetType} #${first.number}: "${buildLightTrackQuestion({ repo, targetType: first.targetType, pr: first.number })}" (options Yes and No, under Claude Code)`;
