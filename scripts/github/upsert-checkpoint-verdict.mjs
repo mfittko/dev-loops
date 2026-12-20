@@ -265,7 +265,15 @@ async function roundStartedAtCurrentBase(options, headSha, repoRoot, base) {
   return false;
 }
 
-const roundCapReachedError = (round, cap, fingerprints, grant, gate) => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. When every open act item is a PR-body item, edit the PR body and run \`--converged-json\` with \`{ fixerCommit, actList, bodyOnly: true }\` instead (ADR 0271).`), {
+// The converged post's own preconditions (the `existing` comment and the already-clean-or-converged check), read from the loaded evidence.
+const convergedPostRunnable = (evidence, headSha) => {
+  if (!evidence) return false;
+  const gateEvidence = selectGateEvidence(evidence, "draft_gate");
+  const existing = summarizeExistingComment({ ...gateEvidence, headSha });
+  return existing?.verdict === "findings_present" && !(gateEvidence.strict?.converged || gateEvidence.marker?.converged || gateEvidence.marker?.convergedFromHeadSha);
+};
+
+const roundCapReachedError = (round, cap, fingerprints, grant, gate, convergedRunnable = false) => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. ${convergedRunnable ? "When every open act item is a PR-body item, edit the PR body and run `--converged-json` with `{ fixerCommit, actList, bodyOnly: true }` instead (ADR 0271, ADR 0332)." : "When every open act item is a PR-body item, edit the PR body and rerun the round; the rerun of the body-reading units is no cap round (GATE-EXEC-BODY-ONLY-RERUN)."}`), {
   recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap), grant),});
 
 const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --head-sha <sha> --verdict <clean|findings_present|blocked> (--findings-summary <text> | --findings-file <path> | --findings-json <path>; on every gate, --findings-ledger alone suffices; a draft_gate post requires --findings-ledger carrying overallVerdict while gates.draft.maxReviewRounds > 0) [--next-action <text> (required except on --gate review or with --findings-ledger)] [--gate <draft_gate|pre_approval_gate|review>] [--findings-ledger <path>]
@@ -3538,7 +3546,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       const roundNo = options.convergedJson ? 0 : await countCapRounds(roundOptions, { repoRoot, prBase: roundBase });
       const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot).catch(() => null);
       if (await refusesPastScopedRound(roundOptions, { repoRoot, cap: draftGateConfig.maxReviewRounds, round: roundNo, bodySha256: reviewedBodySha, env })) {
-        throw roundCapReachedError(roundNo, draftGateConfig.maxReviewRounds, await latestActFingerprints(roundOptions, { repoRoot }), readOperatorRoundGrant(roundOptions, { round: roundNo, env }), options.gate);
+        throw roundCapReachedError(roundNo, draftGateConfig.maxReviewRounds, await latestActFingerprints(roundOptions, { repoRoot }), readOperatorRoundGrant(roundOptions, { round: roundNo, env }), options.gate, convergedPostRunnable(evidence, canonicalHeadSha));
       }
       const inlineVerdictOnlyClean = !options.findingsJson && !options.findingsLedger && !options.findingsFile && options.verdict === "clean"
         && (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "inline_single_agent";
