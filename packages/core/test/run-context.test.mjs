@@ -465,6 +465,20 @@ test("Pi children and deeper descendants use the lane file before their own synt
   }
 });
 
+test("Pi writer resolution ignores a redirected lane directory or run-context file", () => {
+  const foreign = laneWorktree("foreign-lane");
+  const dirLink = laneWorktree(null);
+  fs.symlinkSync(path.join(foreign.root, ".pi"), path.join(dirLink.root, ".pi"));
+  const fileLink = laneWorktree(null);
+  fs.mkdirSync(path.join(fileLink.root, ".pi"));
+  fs.symlinkSync(runContextPath(foreign.root), runContextPath(fileLink.root));
+  const env = nativePiEnv({ PI_SESSION_ID: "reviewer" });
+  for (const { nested } of [dirLink, fileLink]) {
+    assert.equal(resolveRunId(env, { cwd: nested }), "pi-session-reviewer");
+    assert.equal(resolveRunId({}, { cwd: nested }), null);
+  }
+});
+
 test("resolveRunId accepts only a well-formed run id from the run-context file", () => {
   for (const runId of ["devloops-3f2c1e84-1a2b-4c3d-8e9f-0a1b2c3d4e5f", "pi:session.abc-123"]) {
     assert.equal(resolveRunId({}, { cwd: laneWorktree(runId).root }), runId);
@@ -670,6 +684,15 @@ test("a symlinked .pi dir or run-context file is rejected, never written through
   assert.throws(() => ensureLaneRunContext({ env: {}, cwd: dirLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
   assert.equal(fs.readFileSync(victim, "utf8"), "keep");
   assert.deepEqual(fs.readdirSync(outside), ["victim.txt"]);
+});
+
+test("Pi claim preflight rejects a non-directory .pi before looking for the lane file", () => {
+  const { root } = laneWorktree(null);
+  const target = path.join(root, ".pi");
+  fs.writeFileSync(target, "not a directory");
+  assert.throws(() => ensureLaneRunContext({ env: nativePiEnv(), cwd: root, deferPiWrite: true }), {
+    code: "RUN_CONTEXT_INCOMPATIBLE_PATH", path: target, message: /must be a directory/,
+  });
 });
 
 test("a symlink planted between the path check and linkSync is refused, not adopted as the winner (PR 3820)", () => {

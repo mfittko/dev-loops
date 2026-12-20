@@ -9,7 +9,7 @@ import {
   resolveCheckpointStateFromArtifact,
 } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { CHECKPOINT_FILE, resolveCheckpointRepoRoot } from "./checkpoint-contract.mjs";
-import { ensureLaneRunContext, isNativePiAsyncContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRunId, resolveRuntimeHarness, runContextEnv } from "@dev-loops/core/loop/run-context";
+import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRunId, resolveRuntimeHarness, runContextEnv } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
 import { shellWord } from "../lib/timeout-flag.mjs";
@@ -38,7 +38,8 @@ import {
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
 import { buildIssueParentGhArgs, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
-import { claimRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mjs";
+import { assertRunnerOwnership, claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, releaseRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mjs";
+import { withStateFileLock } from "./_steering-state-file.mjs";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
 import { closingRefs } from "./_slice-linkage.mjs";
 import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
@@ -118,7 +119,8 @@ Optional modifier:
                  needs_reconcile with the loop ensure-worktree command.
                  --pr --claim also takes the PR runner claim for that run id
                  (reported as runnerClaim); another run's claim returns
-                 needs_reconcile with reason active_run_exists. --issue takes none.
+                 needs_reconcile with reason active_run_exists. --issue takes no
+                 PR runner claim; Pi checks the owner of any resolved linked PR.
   --review       With --pr only: route the PR to the read-only review strategy
                  instead of the default continue_on_pr path. Requires no
                  ownership. Rejected without --pr, or combined with --issue/
@@ -1800,20 +1802,23 @@ export function buildResolveDevLoopStartupResult(input, {
 /**
  * `--claim` gives the lane a run id that later commands resolve without `DEVLOOPS_RUN_ID`
  * (a Claude Code Bash call drops exported env vars, and Pi children have their own sessions).
- * Reuse a resolvable id or mint one into `<worktree>/.pi/dev-loop-run-context.json`. For PR
- * claims, publish a Pi-synthesized id only after the runner claim succeeds. Native Codex is
+ * Reuse a resolvable id or mint one into `<worktree>/.pi/dev-loop-run-context.json`.
+ * Defer publishing a Pi claimant's own id until PR ownership is settled. Native Codex is
  * unchanged. Without a resolvable id outside a linked worktree, return the command that
  * creates the lane worktree instead of leaving writers on `skipped_no_async_run_id`.
  */
-export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, issue, pr }) {
+export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, issue, pr, deferPiWrite = false }) {
   // A needs_reconcile stop or a no-strategy route is not a started lane: keep its own nextAction and write no file.
   if (!claim || result?.ok !== true || result.bundleKind === "needs_reconcile" || result.selectedStrategy === "none") return result;
   let runContext;
   try {
-    runContext = ensureLaneRunContext({ env, cwd, deferPiWrite: pr !== undefined && result.runnerClaim === undefined });
+    runContext = ensureLaneRunContext({ env, cwd, deferPiWrite });
   } catch (error) {
-    if (error?.code !== "RUN_CONTEXT_SYMLINK") throw error;
-    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${error.message}. Remove the symlink at ${error.path} (\`rm ${shellWord(error.path)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives);
+    const remedy = error?.code === "RUN_CONTEXT_SYMLINK"
+      ? `Remove the symlink at ${error.path} (\`rm ${shellWord(error.path)}\`)`
+      : error?.code === "RUN_CONTEXT_INCOMPATIBLE_PATH" ? `Move or remove the incompatible path at ${error.path}` : null;
+    if (remedy === null) throw error;
+    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${error.message}. ${remedy}, then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives);
   }
   if (runContext !== null) return { ...result, runContext };
   if (resolveRuntimeHarness(env) === "codex") return result;
@@ -1827,13 +1832,43 @@ export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, i
  * `--pr --claim` also takes the PR runner claim for the lane run id (a handoff may have released
  * it). A foreign owner stops startup with `active_run_exists`; startup never takes over.
  */
-async function withPrRunnerClaim(result, { pr, repo, cwd }) {
+async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, publish }) {
   const runId = result?.runContext?.runId;
-  if (pr === undefined || typeof runId !== "string") return result;
+  if (typeof runId !== "string") return result;
+  const refused = (message) => ({
+    ...buildNeedsReconcileStartupResult(result.bundle ?? {}, message, result.bundle?.pendingRetrospectives),
+    reason: RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS,
+  });
+  if (pr === undefined) {
+    if (linkedPr === null || publish === null) return result;
+    const filePath = defaultRunnerCoordinationFilePathForTarget({ repo, pr: linkedPr }, cwd);
+    // Use the live PR owner under the same lock as --pr --claim. An issue start
+    // must not acquire or refresh the PR claim, even when it can publish its id.
+    return withStateFileLock(filePath, async () => {
+      const owner = await assertRunnerOwnership({ repo, pr: linkedPr, runId, filePath, readOnly: true });
+      if (owner.ok) return publish(result);
+      if (owner.error === RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST) return refused(owner.message);
+      throw new Error(owner.message);
+    });
+  }
   const claim = await claimRunnerOwnership({ repo, pr, runId, cwd });
-  if (claim.ok) return { ...result, runnerClaim: { status: claim.status, runId } };
-  if (claim.error !== RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) throw new Error(claim.message);
-  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message, result.bundle?.pendingRetrospectives), reason: claim.error };
+  if (!claim.ok) {
+    if (claim.error === RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) return refused(claim.message);
+    throw new Error(claim.message);
+  }
+  const started = { ...result, runnerClaim: { status: claim.status, runId } };
+  if (publish === null) return started;
+  let published = false;
+  try {
+    const outcome = publish(started);
+    published = outcome.bundleKind !== "needs_reconcile";
+    return outcome;
+  } finally {
+    if (!published && claim.status === "claimed_new") {
+      const released = await releaseRunnerOwnership({ repo, pr, runId, cwd });
+      if (!released.ok) throw new Error(`Could not roll back the runner claim after lane publication failed: ${released.message}`);
+    }
+  }
 }
 function resolveBoardRoot(cwd) {
   try {
@@ -1997,20 +2032,28 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }
   const env = adapter.getEnv();
   const claimContext = { claim: options.claim, env, cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr };
-  // A Pi claimant must only heartbeat its own lane file, not borrow an incumbent's id.
-  const piClaimId = options.claim && resolveRuntimeHarness(env) === "pi" && isNativePiAsyncContext(env) ? resolveRunId(env) : null;
-  try { refreshRunContextHeartbeat({ env: piClaimId === null ? env : runContextEnv(piClaimId), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
+  const piClaimId = options.claim && resolveRuntimeHarness(env) === "pi" ? resolveRunId(env) : null;
+  const linkedPr = options.issue === undefined ? null : input.currentState?.target?.pr ?? null;
+  const deferPiWrite = piClaimId !== null && (options.pr !== undefined || linkedPr !== null);
+  const heartbeat = (heartbeatEnv) => {
+    try { refreshRunContextHeartbeat({ env: heartbeatEnv, cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
+  };
+  if (!deferPiWrite) heartbeat(piClaimId === null ? env : runContextEnv(piClaimId));
   let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
     asyncStartMode,
     adapter,
     config: devLoopConfig,
     claim: options.claim,
-  }), claimContext);
+  }), { ...claimContext, deferPiWrite });
   if (options.claim && result.ok === true) {
-    result = await withPrRunnerClaim(result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
-    if (piClaimId !== null && result.runnerClaim && result.runContext.statePath === null) {
-      result = withClaimRunContext(result, claimContext);
-    }
+    result = await withPrRunnerClaim(result, {
+      pr: options.pr, linkedPr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd,
+      publish: deferPiWrite ? (started) => {
+        const outcome = withClaimRunContext(started, claimContext);
+        if (started.runContext.statePath !== null && outcome.runContext?.statePath) heartbeat(runContextEnv(piClaimId));
+        return outcome;
+      } : null,
+    });
   }
   if (options.issue !== undefined && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
     result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv() });
