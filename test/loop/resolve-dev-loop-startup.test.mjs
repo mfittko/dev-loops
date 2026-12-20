@@ -5764,23 +5764,25 @@ test("a competing Pi --pr --claim leaves the incumbent's lane file and runner cl
   }, { prefix: "resolve-dev-loop-pi-runner-contender-" });
 });
 
+async function runLinkedIssueStartup(lane, env) {
+  const stub = await writeGhStubHelper(await mkdtemp(path.join(lane, "stub-")), [
+    { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+    { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] }) },
+    { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
+    viewerEntry,
+    parentEntry(735),
+  ], { matchMode: "claims" });
+  const result = await runNode(["--issue", "735", "--claim"], { cwd: lane, env: { ...claimEnv(stub), DEVLOOPS_RUN_ID: undefined, ...env } });
+  assert.equal(result.code, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
 test("Pi --issue --claim honors a linked PR's existing owner without taking a PR claim", async () => {
   await withTempDir(async (tempDir) => {
     const lane = await initPrClaimWorktree(tempDir);
     const claimFile = runnerStatePath(lane);
     const laneFile = path.join(lane, ".pi", "dev-loop-run-context.json");
-    const startIssue = async (id) => {
-      const stub = await writeGhStubHelper(await mkdtemp(path.join(tempDir, "stub-")), [
-        { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
-        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] }) },
-        { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
-        viewerEntry,
-        parentEntry(735),
-      ], { matchMode: "claims" });
-      const result = await runNode(["--issue", "735", "--claim"], { cwd: lane, env: { ...claimEnv(stub), DEVLOOPS_RUN_ID: undefined, ...piClaimEnv(id) } });
-      assert.equal(result.code, 0, result.stderr);
-      return JSON.parse(result.stdout);
-    };
+    const startIssue = (id) => runLinkedIssueStartup(lane, piClaimEnv(id));
     const noRecord = await startIssue("incumbent");
     assert.deepEqual(noRecord.runContext, { runId: "pi-session-incumbent", minted: false, statePath: laneFile });
     assert.equal(noRecord.runnerClaim, undefined);
@@ -5804,6 +5806,44 @@ test("Pi --issue --claim honors a linked PR's existing owner without taking a PR
     assert.equal(unowned.runnerClaim, undefined);
     assert.equal(readFileSync(claimFile, "utf8"), released);
   }, { prefix: "resolve-dev-loop-pi-linked-pr-owner-" });
+});
+
+test("foreground Pi --claim neither mints nor heartbeats a lane before PR ownership is settled", async () => {
+  await withTempDir(async (tempDir) => {
+    const lane = await initPrClaimWorktree(tempDir);
+    const laneFile = path.join(lane, ".pi", "dev-loop-run-context.json");
+    const claimFile = runnerStatePath(lane);
+    const foreground = { [NATIVE_PI_SESSION_MARKER]: "foreground" };
+    await writeFile(path.join(lane, ".devloops"), "version: 1\nworkflow:\n  asyncStartMode: allowed\n");
+    await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId: "incumbent", cwd: lane });
+    const claimBefore = readFileSync(claimFile, "utf8");
+    const startPr = () => runPrStartup(lane, undefined, ["--pr", "740", "--claim"], foreground);
+    const startIssue = () => runLinkedIssueStartup(lane, foreground);
+    for (const start of [startPr, startIssue]) {
+      const refused = await start();
+      assert.equal(refused.reason, "active_run_exists");
+      assert.throws(() => readFileSync(laneFile), { code: "ENOENT" });
+    }
+    await mkdir(path.dirname(laneFile), { recursive: true });
+    const before = JSON.stringify({ runId: "previous-lane", mintedAt: "2026-11-16T00:00:00Z" });
+    await writeFile(laneFile, before);
+    for (const start of [startPr, startIssue]) {
+      const refused = await start();
+      assert.equal(refused.reason, "active_run_exists");
+      assert.equal(readFileSync(laneFile, "utf8"), before);
+    }
+    assert.equal(readFileSync(claimFile, "utf8"), claimBefore);
+
+    const handoff = await handoffRunnerOwnership({ repo: RUNNER_REPO, pr: 740, env: { DEVLOOPS_RUN_ID: "incumbent" }, cwd: lane });
+    assert.equal(handoff.status, "handoff_recorded", handoff.message);
+    await rm(laneFile);
+    const started = await startPr();
+    assert.match(started.runContext?.runId ?? "", /^devloops-/, started.nextAction);
+    assert.equal(started.runContext.minted, true);
+    assert.equal(started.runContext.statePath, laneFile);
+    assert.equal(started.runnerClaim.runId, started.runContext.runId);
+    assert.equal(JSON.parse(readFileSync(laneFile, "utf8")).runId, started.runContext.runId);
+  });
 });
 
 test("Pi --pr --claim refuses an incompatible lane file before writing runner state", async () => {
@@ -5846,6 +5886,62 @@ test("Pi publication failure releases only a newly acquired PR runner claim", as
       assert.throws(() => readFileSync(laneFile), { code: "ENOENT" });
     });
   }
+});
+
+test("Pi publication rollback preserves a concurrently refreshed same-ID runner claim", async () => {
+  await withTempDir(async (tempDir) => {
+    const lane = await initPrClaimWorktree(tempDir);
+    const claimFile = runnerStatePath(lane);
+    const laneFile = path.join(lane, ".pi", "dev-loop-run-context.json");
+    const runId = "pi-session-claimant";
+    const stub = await writeGhStubHelper(tempDir, ownedPrEntries(), { matchMode: "claims" });
+    const rename = spyOn(fs, "renameSync").mockImplementation((_source, dest) => {
+      assert.equal(dest, laneFile);
+      // Startup has dropped the claim lock and not yet taken the rollback lock.
+      // Model the state a same-ID claim refresh would atomically publish in this gap.
+      const state = JSON.parse(readFileSync(claimFile, "utf8"));
+      assert.equal(state.activeRun.runId, runId);
+      // Both invocations can capture the same millisecond before taking their locks.
+      state.history.push({ type: "refresh", runId, at: state.activeRun.updatedAt });
+      writeFileSync(claimFile, JSON.stringify(state));
+      throw new Error("injected lane publication failure");
+    });
+    try {
+      const result = await runNode(["--pr", "740", "--claim"], { cwd: lane, env: { ...claimEnv(stub), DEVLOOPS_RUN_ID: undefined, ...piClaimEnv("claimant") } });
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /injected lane publication failure/);
+    } finally {
+      rename.mockRestore();
+    }
+    const state = JSON.parse(readFileSync(claimFile, "utf8"));
+    assert.equal(state.activeRun?.runId, runId);
+    assert.equal(state.activeRun.updatedAt, state.activeRun.claimedAt);
+    assert.deepEqual(state.history.map(({ type }) => type), ["claim", "refresh"]);
+  });
+});
+
+test("Pi startup rolls back a new claim when the expected lane publication path disappears", async () => {
+  await withTempDir(async (tempDir) => {
+    const lane = await initPrClaimWorktree(tempDir);
+    const claimFile = runnerStatePath(lane);
+    const gitFile = path.join(lane, ".git");
+    const statSync = fs.statSync;
+    const stat = spyOn(fs, "statSync").mockImplementation((target, options) => {
+      if (target === gitFile && fs.existsSync(claimFile) && fs.existsSync(gitFile)) renameSync(gitFile, `${gitFile}.moved`);
+      return statSync(target, options);
+    });
+    try {
+      const result = await runPrStartup(lane, undefined, ["--pr", "740", "--claim"], piClaimEnv("claimant"));
+      assert.equal(result.bundleKind, "needs_reconcile");
+      assert.match(result.nextAction, /run-context file.*re-run/i);
+      assert.equal(result.runnerClaim, undefined);
+    } finally {
+      stat.mockRestore();
+    }
+    const state = JSON.parse(readFileSync(claimFile, "utf8"));
+    assert.equal(state.activeRun, null);
+    assert.deepEqual(state.history.map(({ type }) => type), ["claim", "release"]);
+  });
 });
 
 test("--pr --claim with a corrupt runner state file fails closed with exit 1 and no started result", async () => {

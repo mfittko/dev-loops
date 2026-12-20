@@ -479,6 +479,32 @@ test("Pi writer resolution ignores a redirected lane directory or run-context fi
   }
 });
 
+test("Pi writer resolution rejects a lane directory or file redirected after lstat", () => {
+  const foreign = laneWorktree("foreign-lane");
+  const env = nativePiEnv({ PI_SESSION_ID: "reviewer" });
+  for (const replaceDirectory of [false, true]) {
+    const { root, nested } = laneWorktree();
+    const file = runContextPath(root);
+    const target = replaceDirectory ? path.dirname(file) : file;
+    const foreignFile = runContextPath(foreign.root);
+    let replaced = false;
+    const racingFs = {
+      ...fs,
+      lstatSync(candidate, options) {
+        const stat = fs.lstatSync(candidate, options);
+        if (candidate === file && !replaced) {
+          replaced = true;
+          fs.renameSync(target, `${target}.original`);
+          fs.symlinkSync(replaceDirectory ? path.dirname(foreignFile) : foreignFile, target);
+        }
+        return stat;
+      },
+    };
+    assert.equal(resolveRunId(env, { cwd: nested, fs: racingFs }), "pi-session-reviewer");
+    assert.equal(replaced, true);
+  }
+});
+
 test("resolveRunId accepts only a well-formed run id from the run-context file", () => {
   for (const runId of ["devloops-3f2c1e84-1a2b-4c3d-8e9f-0a1b2c3d4e5f", "pi:session.abc-123"]) {
     assert.equal(resolveRunId({}, { cwd: laneWorktree(runId).root }), runId);
@@ -580,7 +606,7 @@ test("ensureLaneRunContext can resolve a competing Pi claim without replacing th
   const before = fs.readFileSync(file, "utf8");
   const env = nativePiEnv({ PI_SESSION_ID: "competitor" });
   assert.deepEqual(ensureLaneRunContext({ env, cwd: nested, deferPiWrite: true }), {
-    runId: "pi-session-competitor", minted: false, statePath: null,
+    runId: "pi-session-competitor", minted: false, statePath: file,
   });
   assert.equal(fs.readFileSync(file, "utf8"), before);
 });

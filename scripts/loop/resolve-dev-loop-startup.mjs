@@ -1865,7 +1865,7 @@ async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, publish }) {
     return outcome;
   } finally {
     if (!published && claim.status === "claimed_new") {
-      const released = await releaseRunnerOwnership({ repo, pr, runId, cwd });
+      const released = await releaseRunnerOwnership({ repo, pr, runId, filePath: claim.filePath, expectNewClaim: claim.activeRun });
       if (!released.ok) throw new Error(`Could not roll back the runner claim after lane publication failed: ${released.message}`);
     }
   }
@@ -2032,13 +2032,16 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }
   const env = adapter.getEnv();
   const claimContext = { claim: options.claim, env, cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr };
-  const piClaimId = options.claim && resolveRuntimeHarness(env) === "pi" ? resolveRunId(env) : null;
+  const piClaim = options.claim && resolveRuntimeHarness(env) === "pi";
   const linkedPr = options.issue === undefined ? null : input.currentState?.target?.pr ?? null;
-  const deferPiWrite = piClaimId !== null && (options.pr !== undefined || linkedPr !== null);
+  const deferPiWrite = piClaim && (options.pr !== undefined || linkedPr !== null);
   const heartbeat = (heartbeatEnv) => {
     try { refreshRunContextHeartbeat({ env: heartbeatEnv, cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
   };
-  if (!deferPiWrite) heartbeat(piClaimId === null ? env : runContextEnv(piClaimId));
+  if (!deferPiWrite) {
+    const piClaimId = piClaim ? resolveRunId(env) : null;
+    heartbeat(piClaimId === null ? env : runContextEnv(piClaimId));
+  }
   let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
     asyncStartMode,
     adapter,
@@ -2049,9 +2052,17 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     result = await withPrRunnerClaim(result, {
       pr: options.pr, linkedPr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd,
       publish: deferPiWrite ? (started) => {
-        const outcome = withClaimRunContext(started, claimContext);
-        if (started.runContext.statePath !== null && outcome.runContext?.statePath) heartbeat(runContextEnv(piClaimId));
-        return outcome;
+        const { runId, statePath, minted } = started.runContext;
+        if (statePath === null) return started; // env-only start outside a linked worktree
+        const pinnedEnv = { ...env, ...runContextEnv(runId) };
+        const outcome = withClaimRunContext(started, { ...claimContext, env: pinnedEnv });
+        if (outcome.bundleKind === "needs_reconcile") return outcome;
+        if (outcome.runContext?.statePath !== statePath) {
+          const nextAction = `Could not publish the run-context file at ${statePath}. Restore the lane's linked worktree and re-run \`loop startup --claim\` from there.`;
+          return buildNeedsReconcileStartupResult(started.bundle ?? {}, nextAction, started.bundle?.pendingRetrospectives);
+        }
+        heartbeat(pinnedEnv);
+        return { ...outcome, runContext: { ...outcome.runContext, minted } };
       } : null,
     });
   }

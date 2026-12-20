@@ -344,12 +344,9 @@ export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault } =
   if (typeof cwd === "string" && cwd.length > 0 && !(nativePiAsync && harness === "claude")) {
     const root = resolveRunContextRoot(cwd, { fs });
     if (root !== null) {
-      try {
-        if (harness === "pi") assertUsableRunContextPath(runContextPath(root), fs);
-        const fileRunId = readRunContext({ root, fs })?.runId ?? null;
-        // The file can arrive with PR content, so only a well-formed id becomes the lane identity.
-        if (fileRunId !== null && FILE_RUN_ID_PATTERN.test(fileRunId)) return fileRunId;
-      } catch { /* An unusable Pi lane path supplies no identity; leave it for startup to diagnose. */ }
+      const fileRunId = readRunContext({ root, fs, verifyPath: harness === "pi" })?.runId ?? null;
+      // The file can arrive with PR content, so only a well-formed id becomes the lane identity.
+      if (fileRunId !== null && FILE_RUN_ID_PATTERN.test(fileRunId)) return fileRunId;
     }
   }
   return nativePiAsync ? synthesizePiRunId(resolveNativePiChildSessionId(env) ?? env[NATIVE_PI_PARENT_SESSION_MARKER]) : null;
@@ -488,18 +485,41 @@ export function writeRunContext({ runId, root, mintedAt, atomic = false, fs = fs
   return file;
 }
 
+// Read from the same regular file that was inspected, not a redirected pathname.
+function readVerifiedLaneContext(file, fs) {
+  const dir = path.dirname(file);
+  const parent = fs.lstatSync(dir);
+  if (!parent.isDirectory()) return null;
+  const entry = fs.lstatSync(file);
+  if (!entry.isFile()) return null;
+  const sameEntry = (a, b) => a.dev === b.dev && a.ino === b.ino;
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile() || !sameEntry(opened, entry)) return null;
+    const raw = fs.readFileSync(fd, "utf8");
+    // O_NOFOLLOW protects only the final segment. Reject a replaced parent or file
+    // before adopting the id, even if the descriptor itself still reads successfully.
+    return sameEntry(opened, fs.lstatSync(file)) && sameEntry(parent, fs.lstatSync(dir)) ? raw : null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Read the run-context state file, or null when absent/unparseable.
  *
  * @param {object} params
  * @param {string} params.root
  * @param {typeof import("node:fs")} [params.fs]
+ * @param {boolean} [params.verifyPath] - Reject a redirected Pi lane identity.
  * @returns {{ runId: string, mintedAt: string|null }|null}
  */
-export function readRunContext({ root, fs = fsDefault }) {
+export function readRunContext({ root, fs = fsDefault, verifyPath = false }) {
   const file = runContextPath(root);
   try {
-    const raw = fs.readFileSync(file, "utf8");
+    const raw = verifyPath ? readVerifiedLaneContext(file, fs) : fs.readFileSync(file, "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed.runId === "string" && parsed.runId.trim().length > 0) {
       return {
@@ -606,11 +626,11 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
  * @param {Record<string, string|undefined>} [params.env]
  * @param {string} params.cwd
  * @param {string} [params.mintedAt]
- * @param {boolean} [params.deferPiWrite] - Preflight the lane path for an env-resolved Pi id
- *   without publishing it; startup publishes only after checking PR runner ownership.
+ * @param {boolean} [params.deferPiWrite] - Prepare the Pi run id and expected lane path
+ *   without writing; startup publishes that identity after checking PR runner ownership.
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {{ runId: string, minted: boolean, statePath: string|null }|null} `statePath` is the
- *   run-context file path when that file holds the id (minted, persisted or reused), else null.
+ *   run-context file path holding the id (or the expected path when deferring), else null.
  *   The result is null on native Codex or when outside a linked worktree with no env identity.
  */
 export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, deferPiWrite = false, fs = fsDefault } = {}) {
@@ -619,16 +639,21 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, deferPi
   const envRunId = resolveRunId(env);
   const existing = envRunId ?? resolveRunId(env, { cwd, fs });
   const root = resolveRunContextRoot(cwd, { fs });
+  if (harness === "pi" && deferPiWrite && root !== null) {
+    const statePath = runContextPath(root);
+    assertUsableRunContextPath(statePath, fs);
+    return { runId: existing ?? mintRunId(), minted: existing === null, statePath };
+  }
   if (existing) {
     if (root === null) return { runId: existing, minted: false, statePath: null };
     const piEnvId = harness === "pi" && envRunId !== null;
     // Preflight before reusing a file or taking a PR claim. Publication rechecks the path.
     const file = runContextPath(root);
     assertUsableRunContextPath(file, fs);
-    if (readRunContext({ root, fs })?.runId === existing) return { runId: existing, minted: false, statePath: file };
+    if (readRunContext({ root, fs, verifyPath: harness === "pi" })?.runId === existing) return { runId: existing, minted: false, statePath: file };
     const carrierId = RUN_ID_MARKERS.map((marker) => env?.[marker]?.trim?.()).find(Boolean);
     const persist = (piEnvId || carrierId === existing) && FILE_RUN_ID_PATTERN.test(existing);
-    if (!persist || (piEnvId && deferPiWrite)) return { runId: existing, minted: false, statePath: null };
+    if (!persist) return { runId: existing, minted: false, statePath: null };
     const statePath = writeRunContext({ runId: existing, root, mintedAt, fs, atomic: piEnvId ? "replace" : false });
     excludeRunContextFile(root, fs);
     return { runId: existing, minted: false, statePath };

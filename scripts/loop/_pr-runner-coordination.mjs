@@ -802,6 +802,7 @@ export async function releaseRunnerOwnership({
   cwd = process.cwd(),
   filePath = null,
   now = new Date().toISOString(),
+  expectNewClaim = null,
 } = {}) {
   const normalizedRepo = normalizeRepoSlug(repo);
   const normalizedPr = normalizePr(pr);
@@ -833,13 +834,22 @@ export async function releaseRunnerOwnership({
       };
     }
     const state = normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
-    if (state.activeRun?.runId !== normalizedRunId) {
+    const activeRun = state.activeRun;
+    // Roll back only the unrefreshed claim that startup acquired. The history
+    // check also detects refreshes that share the acquisition's timestamp.
+    if (expectNewClaim !== null && (activeRun?.runId !== normalizedRunId
+      || activeRun.claimedAt !== expectNewClaim.claimedAt
+      || activeRun.updatedAt !== expectNewClaim.updatedAt
+      || state.history.at(-1)?.type !== "claim")) {
+      return { ok: true, status: "release_noop", repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, activeRun, exitSignals: state.exitSignals, filePath: resolvedPath };
+    }
+    if (activeRun?.runId !== normalizedRunId) {
       return buildConflict({
         error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
         repo: normalizedRepo,
         pr: normalizedPr,
         runId: normalizedRunId,
-        activeRun: state.activeRun,
+        activeRun,
         filePath: resolvedPath,
         exitSignals: state.exitSignals,
         message: state.activeRun?.runId
