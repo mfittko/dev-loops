@@ -10530,6 +10530,7 @@ function makeAcRunChild({
   // Fail every `gh issue view` after this many successful ones (null: never).
   failIssueViewAfter = null,
   failIssueViewCount = Infinity,
+  reviewThreadNodes = [],
 } = {}) {
   const calls = [];
   const control = { failBodyEdit };
@@ -10577,8 +10578,11 @@ function makeAcRunChild({
     if (a.includes("-X") && (a.includes("PUT") || a.includes("PATCH")) && a.includes("pulls/17/reviews")) return { code: 0, stdout: '{"id":91,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-91"}\n', stderr: "" };
     if (a.includes("-X") && a.includes("PATCH") && a.includes("issues/comments")) return { code: 0, stdout: '{"id":91,"html_url":"https://github.com/owner/repo/pull/17#issuecomment-91"}\n', stderr: "" };
     if (a.includes("requested_reviewers")) return { code: 0, stdout: '{"users":[],"teams":[]}\n', stderr: "" };
+    if (a.includes("api") && a.includes("user") && control.failUser === true) return { code: 1, stdout: "", stderr: "HTTP 502: user lookup failed\n" };
     if (a.includes("api") && a.includes("user")) return { code: 0, stdout: '{"login":"gate-bot"}\n', stderr: "" };
-    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }) + "\n", stderr: "" };
+    if (a.includes("resolveReviewThread")) return { code: 0, stdout: JSON.stringify({ data: { resolveReviewThread: { thread: { id: args.find((arg) => arg.startsWith("threadId="))?.slice(9), isResolved: true } } } }) + "\n", stderr: "" };
+    if (a.includes("/replies")) return { code: 0, stdout: '{"id":9001,"html_url":"https://github.com/owner/repo/pull/17#discussion_r9001"}\n', stderr: "" };
+    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: reviewThreadNodes } } } } }) + "\n", stderr: "" };
     if (a.includes("graphql")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n', stderr: "" };
     if (a.includes("issues/17/comments")) return { code: 0, stdout: JSON.stringify(trustCommentFixtures(issueComments)) + "\n", stderr: "" };
     if (a.includes("pulls/17/reviews")) return { code: 0, stdout: JSON.stringify(trustCommentFixtures(reviews)) + "\n", stderr: "" };
@@ -11417,8 +11421,9 @@ const COMPOSITION_UNCHECKED_AC_PR_BODY = [
   "- none", "",
 ].join("\n");
 
-function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBody = TICKED_AC_ISSUE_BODY, failBodyEdit = false, failIssueViewAfter = null, failIssueViewCount, closingIssues = [900], extraIssueBodies = {} } = {}) {
+function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBody = TICKED_AC_ISSUE_BODY, failBodyEdit = false, failIssueViewAfter = null, failIssueViewCount, closingIssues = [900], extraIssueBodies = {}, reviewThreadNodes } = {}) {
   return makeAcRunChild({
+    reviewThreadNodes,
     isDraft: false,
     // Only issue 900 has a body; any other linked issue fails every fetch.
     closingIssues: closingIssues.map((number) => ({ number })),
@@ -11430,7 +11435,8 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
     failIssueViewCount,
     reviews: [1, 2, 3, 4, 5].map((i) => ({
       author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED",
-      submittedAt: `2026-06-01T20:0${i}:00Z`, commit: { oid: `${i}`.repeat(40) },
+      // Open threads with a Copilot review on the current head read as unresolved feedback; without it they read as already fixed.
+      submittedAt: `2026-06-01T20:0${i}:00Z`, commit: { oid: reviewThreadNodes?.length && i === 5 ? GATE_FULL_HEAD : `${i}`.repeat(40) },
     })),
     issueComments: [{
       id: 91,
@@ -11449,15 +11455,15 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
 // fresh acceptance-criteria (or pr-checklist) review.
 const TICK_PROVENANCE = { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] };
 
-async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode }, fn) {
+async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes }, fn) {
   const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence, { lightMode });
   try {
     const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
     const ledgerBefore = await readFile(ledgerPath, "utf8");
     const { runChild, calls, editedBodies, control } = gate === "draft_gate"
       ? makeAcRunChild({ isDraft: true, prBody })
-      : makeCompositionRunChild(prBody, extraComments, { prFiles, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies });
-    const post = (overrides = {}, deps = {}) => upsertCheckpointVerdict({
+      : makeCompositionRunChild(prBody, extraComments, { prFiles, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, reviewThreadNodes });
+    const post =(overrides = {}, deps = {}) => upsertCheckpointVerdict({
       repo: "owner/repo", pr: 17, gate, headSha: GATE_FULL_HEAD,
       findingsSummary: "review round summary",
       nextAction: gate === "draft_gate" ? "mark ready for review" : "await final human approval",
@@ -15071,4 +15077,65 @@ test("ADR 2149: an earlier item with markdown brackets renders with one escape, 
     assert.match(body, /&#91;/);
     assert.doesNotMatch(body, /&91;/);
   }, { prefix: "dev-loops-upsert-earlier-items-escape-" });
+});
+
+// GATE-EXEC-OPERATOR-FOCUS: an operator-closed act item holds back no verified row, and the entry check admits a round whose only open threads are the gate threads of closed fingerprints.
+const FOCUS_ACT = openAct({ judgeCriterion: "ac:0" });
+const FOCUS_FP = fingerprintFinding(FOCUS_ACT);
+const gateThreadNode = (fp, author = "gate-bot", id = "T-focus") => ({
+  id,
+  isResolved: false,
+  isOutdated: false,
+  path: "a.mjs",
+  line: 1,
+  comments: { nodes: [{ id: `gid-${id}`, databaseId: 701, body: `${buildFindingMarker({ fp, severity: "medium", angle: "acceptance-criteria", round: 1 })}\nfinding ${fp}`, authorAssociation: "OWNER", author: { login: author, __typename: "User" } }] },
+});
+async function withFocusRound(items, round, fn) {
+  await withTempDir(async (tempDir) => {
+    const focus = path.join(tempDir, "focus.json");
+    await writeFile(focus, JSON.stringify({ items }), "utf8");
+    await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, findings: [FOCUS_ACT], ...round }, (ctx) => fn({ ...ctx, focus }));
+  }, { prefix: "dev-loops-operator-closed-tick-" });
+}
+
+test("tick: an operator-deferred or operator-rejected act item naming ac:0 holds back no row and the verdict is clean", async () => {
+  for (const decision of ["defer", "reject: the row is out of scope"]) {
+    await withFocusRound([{ fingerprint: FOCUS_FP, decision }], {}, async ({ post, editedBodies, postedBody, focus }) => {
+      const result = await post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus });
+      assert.doesNotMatch(editedBodies[0].body, /- \[ \]/, decision);
+      assert.equal(result.gateBlockers, undefined, decision);
+      assert.match(postedBody(), /\*\*Verdict:\*\* clean/, decision);
+    });
+  }
+});
+
+test("tick: the same act item without a focus file, or with a focus file that closes another fingerprint, still holds its row and composes blocked", async () => {
+  await withFocusRound([{ fingerprint: "0000000000000000", decision: "defer" }], {}, async ({ post, editedBodies, focus }) => {
+    for (const operatorFocusFile of [undefined, focus]) {
+      const result = await post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile }).catch((error) => error);
+      assert.ok(result instanceof Error || result.gateBlockers?.length > 0, `focus ${operatorFocusFile}`);
+    }
+    for (const edited of editedBodies) assert.match(edited.body, /- \[ \] criterion number 1$/m);
+  });
+});
+
+test("entry: a ready PR whose only open thread is the gate thread of a deferred fingerprint is admitted; every other open-thread shape still refuses", async () => {
+  const items = [{ fingerprint: FOCUS_FP, decision: "defer" }];
+  const admit = async (reviewThreadNodes, withFocus = true) => {
+    let outcome;
+    await withFocusRound(items, { reviewThreadNodes }, async ({ post, focus }) => {
+      outcome = await post({ findingsSeverityCounts: CLEAN_COUNTS, ...(withFocus ? { operatorFocusFile: focus } : {}) }).then(() => "admitted", (error) => error.message);
+    });
+    return outcome;
+  };
+  assert.equal(await admit([gateThreadNode(FOCUS_FP)]), "admitted");
+  assert.match(await admit([gateThreadNode(FOCUS_FP), gateThreadNode("1111111111111111", "gate-bot", "T-other")]), /address_review_feedback|unresolved/i);
+  assert.match(await admit([gateThreadNode(FOCUS_FP), gateThreadNode(FOCUS_FP, "someone-else", "T-foreign")]), /address_review_feedback|unresolved/i);
+  assert.match(await admit([gateThreadNode("1111111111111111")]), /address_review_feedback|unresolved/i);
+  assert.match(await admit([gateThreadNode(FOCUS_FP)], false), /address_review_feedback|unresolved/i);
+  // A failed login lookup leaves the flag false, so the refusal stands.
+  await withFocusRound(items, { reviewThreadNodes: [gateThreadNode(FOCUS_FP)] }, async ({ post, focus, control }) => {
+    control.failUser = true;
+    await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus }), /Actionable unresolved feedback/);
+  });
 });

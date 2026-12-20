@@ -1804,7 +1804,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
   }
 
   // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from a round at a head other than this one, so a fix pass or a rebase already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
-  if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && input.staleGateRoundThreadsOnly === true) {
+  // GATE-EXEC-OPERATOR-FOCUS: the poster found every open thread to be a gate thread of an operator-deferred or operator-rejected fingerprint, which the clean post resolves.
+  const operatorClosedOnly = input.operatorClosedGateThreadsOnly === true;
+  if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && (input.staleGateRoundThreadsOnly === true || operatorClosedOnly)) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
     pushUnique(forbiddenActions, [
       PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -1817,7 +1819,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
       loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
       gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
       nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      reason: "Every open thread is a gate-authored judge-act thread from a gate round at an earlier head, and a fix pass moved the head past that round, so the gate round itself is next: a round that no longer raises the finding closes its thread, and one that raises it again routes to the fixer.",
+      reason: input.staleGateRoundThreadsOnly === true
+        ? "Every open thread is a gate-authored judge-act thread from a gate round at an earlier head, and a fix pass moved the head past that round, so the gate round itself is next: a round that no longer raises the finding closes its thread, and one that raises it again routes to the fixer."
+        : "Every open thread is a gate-authored thread of a finding that the operator focus file defers or rejects, so the gate round itself is next: the clean post replies to and resolves each of those threads.",
     });
   }
 

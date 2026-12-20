@@ -5359,6 +5359,18 @@ test("ready PR whose only open threads are judge-act threads from an older ances
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
 });
 
+test("operatorClosedGateThreadsOnly admits the pre_approval_gate on a ready PR whose open threads all belong to operator-closed findings, and an absent or false flag refuses", () => {
+  const admitted = evaluatePrGateCoordination(staleRoundInput({ operatorClosedGateThreadsOnly: true }));
+  assert.equal(admitted.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert.match(admitted.reason, /operator focus file defers or rejects/);
+  assert(!admitted.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
+  for (const extra of [{}, { operatorClosedGateThreadsOnly: false }]) {
+    const refused = evaluatePrGateCoordination(staleRoundInput(extra));
+    assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+    assert(!refused.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+  }
+});
+
 test("3651: a ready PR whose every open pre_approval_gate act item is declined names the clean-verdict poster; open threads or no list do not", () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
