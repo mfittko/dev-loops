@@ -1228,7 +1228,7 @@ test("a no answer, a changed question, a closed target and a number of the other
     [ltPayload(ltQuestion(), "No"), "open false", /operator declined the light track.*Do not ask again/],
     [ltPayload(ltQuestion(), "Yes", { options: YES_NO }), "open false", /not exactly "Yes".*`Approve light track for <owner\/name>/],
     [ltPayload(ltQuestion({ pr: "09" })), "open false", /does not equal the light-track template/],
-    [ltPayload(ltQuestion()), "closed false", /light track not recorded or not posted \(example\/fixture issue #9 is not open\)/],
+    [ltPayload(ltQuestion()), "closed false", /light track not recorded: the write step failed \(example\/fixture issue #9 is not open\)/],
     [ltPayload(ltQuestion({ targetType: "PR" })), "closed true", /is not open/],
     [ltPayload(ltQuestion()), "open true", /#9 in example\/fixture is a PR, not an issue/],
     [ltPayload(ltQuestion({ targetType: "PR" })), "open false", /#9 in example\/fixture is an issue, not a PR/],
@@ -1250,11 +1250,21 @@ test("the light-track hook names the key recovery and records nothing when the r
   fs.mkdirSync(real, { mode: 0o700 });
   fs.symlinkSync(real, f.dir);
   const text = hookText(runHook(POST_HOOK, ltPayload(), f.env));
-  assert.match(text, /light track not recorded or not posted/);
+  assert.match(text, /light track not recorded: the write step failed/);
   assert.ok(text.includes(ASK_APPROVAL_KEY_RECOVERY));
   assert.equal(text.includes(LIGHT_TRACK_OPTIONS_TEXT), false, "a key problem names the key recovery, not the ask-again text");
   assert.deepEqual(fs.readdirSync(real), [], "no record is written");
   assert.doesNotMatch(ghLog(f), /comment/, "nothing posted");
+});
+
+test("a failed audit comment post removes the just-written record, names the post step and leaves no light-track grant", () => {
+  const f = ltFixture();
+  fs.writeFileSync(f.stub, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${f.out}"\nif [ "$1" = api ]; then printf 'open false\\n'; else exit 1; fi\n`, { mode: 0o755 });
+  const text = hookText(runHook(POST_HOOK, ltPayload(), f.env));
+  assert.match(text, /light track not recorded: the post step failed/);
+  assert.match(text, /No grant was kept\./);
+  assert.deepEqual(recordFiles(f), [], "the record is removed");
+  assert.equal(lightGranted(f.env).granted, false);
 });
 
 test("the keyed reader grants only the one repo, target type and number that the signed question names", () => {
