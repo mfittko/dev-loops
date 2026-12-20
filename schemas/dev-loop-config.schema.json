@@ -296,6 +296,40 @@
             "minLength": 1
           },
           "description": "Angle names whose prompts the grill gives to its one fresh review agent (the simplicity review)."
+        },
+        "personas": {
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$",
+                "description": "Unique persona id."
+              },
+              "device": {
+                "type": "string",
+                "enum": [
+                  "desktop",
+                  "phone"
+                ],
+                "description": "Device the persona uses."
+              },
+              "brief": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Instructions that describe how the persona uses the product."
+              }
+            },
+            "required": [
+              "id",
+              "device",
+              "brief"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Personas the grill UX study runs, one fresh review agent each; an empty list skips the study."
         }
       },
       "additionalProperties": false,
