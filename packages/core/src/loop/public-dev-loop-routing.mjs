@@ -600,9 +600,9 @@ function routeForState(
   } = {},
 ) {
   const routableCanonicalState = toRoutableCanonicalState(canonicalState);
-  if (uxRefineRequested && canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.ISSUE) {
+  if (uxRefineRequested && (canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.ISSUE || canonicalState.target.linkedPr != null)) {
     return buildReconcile(
-      "`refine_issue_ux` requires a valid canonical issue state; a non-issue canonical target must reconcile rather than route to a write-capable strategy.",
+      "`refine_issue_ux` requires a valid canonical issue state without a linked PR; a non-issue canonical target or an issue with a linked PR must reconcile rather than route to a write-capable strategy.",
       routableCanonicalState,
       executionMode,
     );

@@ -223,7 +223,7 @@ First-match-wins routing posture:
 5. waiting -> `wait_watch`
 6. local branch / local phase -> `local_implementation`
 7. issue target with `linkedPr` -> route as the linked PR with the same ownership/actor state
-8. explicit UX-refinement request (`refine_issue_ux` intent) on an issue target without `linkedPr` -> `ux_refine`
+8. explicit UX-refinement request (`refine_issue_ux` intent) on an issue target without `linkedPr` -> `ux_refine` (on an issue target with `linkedPr` it fails closed to `needs_reconcile`)
 9. issue target without `linkedPr` -> `issue_intake`
 10. explicit plain-review request (`review_pr` intent) on a PR target -> `review`
 11. explicit UI-review request (`review_pr_ui` intent) on a PR target -> `ui_review`

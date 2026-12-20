@@ -132,7 +132,7 @@ Optional modifier:
   --ux-refine    With --issue <n> alone: route the issue to the read-only ux_refine
                  strategy (the UX persona study of the grill) on an issue whose grill is
                  not clean. It makes no claim, assignee, board, worktree, branch or PR
-                 write and needs no ownership. An issue that has a linked PR is refused
+                 write and needs no ownership. An issue that has an open linked PR is refused
                  (the grill study belongs to the issue before its PR). Rejected with --claim, --lightweight, --review,
                  --ui-review, --base, --pr, --input, --plan-file, --spike and without
                  --issue; rerun with --issue <n> --ux-refine and no other selector.

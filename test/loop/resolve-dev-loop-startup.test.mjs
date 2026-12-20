@@ -1967,6 +1967,19 @@ test("4225: --ux-refine routes an ungrilled issue assigned to another user to ux
   }, { prefix: "resolve-dev-loop-ux-refine-" });
 });
 
+test("4225: --ux-refine in a prefer_local phase-docs repository still routes to refine_issue_ux", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const input = buildAutoResolvedInput({ issue: 735, uxRefine: true, targetPreference: "prefer_local", inputSource: "phase-docs", cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    assert.equal(input.intent, "refine_issue_ux");
+  }, { prefix: "resolve-dev-loop-ux-refine-localfirst-" });
+});
+
 test("4225: runCli --issue --ux-refine emits the ux_refine route and makes no board or assignee write", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);

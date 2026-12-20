@@ -160,6 +160,14 @@ test("refine_issue_ux routes an issue state to ux_refine and fails closed on a P
   assert.equal(otherIssue.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
   assert.match(otherIssue.reason, /requires a valid canonical state for the same issue/);
 
+  const linkedPr = evaluatePublicDevLoopRouting({
+    intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
+    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
+    currentState: { ...issueState, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86, linkedPr: 88 }, ownership: DEV_LOOP_ACTOR.COPILOT },
+  });
+  assert.equal(linkedPr.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
+  assert.equal(linkedPr.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
+
   // A bundle that asks for UX refinement on a PR canonical state selects no write-capable strategy.
   const bundle = resolveAuthoritativeStartupResumeBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
