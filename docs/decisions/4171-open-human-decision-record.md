@@ -12,7 +12,7 @@ A gate round that stops with `spec_cannot_decide` leaves no findings log and no 
 
 ## Decision
 
-1. Location. `judge-pass.mjs` writes `gate-human-decisions/<repo slug>/pr-<n>/<gate>-<head>.json` under its ledger root (`--tmp-root`) when it stops at the human-spec-decision state. The record holds `repo`, `pr`, `gate`, `headSha`, the pinned `specDigest` and the fingerprint and rationale of each `spec_cannot_decide` finding. It is written to a temporary file and renamed into place.
+1. Location. `judge-pass.mjs` writes `gate-human-decisions/<repo slug>/pr-<n>/<gate>-<head>.json` under its ledger root (`--tmp-root`) when a `draft_gate` or `pre_approval_gate` round stops at the human-spec-decision state. The record holds `repo`, `pr`, `gate`, `headSha`, the pinned `specDigest` and the fingerprint and rationale of each `spec_cannot_decide` finding. It is written to a temporary file and renamed into place.
 2. Reader. `write-gate-findings-log.mjs` reads every record of the PR on a `draft_gate` or `pre_approval_gate` write that carries `--spec-authority`. A record is open when its `specDigest` equals the digest of that identity. An open record refuses the write with exit 1 and no findings log.
 3. Closing condition. The spec digest changes. The operator answers the decision in an Acceptance criteria, Definition of done, Non-goals or scope row. The head relation plays no part.
 4. Recovery. The refusal `recovery` starts with `operator:` and names no command.
