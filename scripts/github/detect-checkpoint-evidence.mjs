@@ -48,6 +48,7 @@ import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalReq
 import { computePatchIdWhenIntegrated } from "./_patch-id.mjs";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
+import { readLightTrack } from "./_light-track-grant.mjs";
 const USAGE = `Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <number>
 Fetch the live PR head SHA and visible PR issue comments, then summarize the
 latest valid draft-gate and pre-approval checkpoint verdict comments. Always fail
@@ -428,7 +429,9 @@ export function evaluateInlineFanoutMode(gate, fanoutEnforcement) {
     && typeof gate.inlineReason === "string"
     && gate.inlineReason.trim().length > 0;
   if (gate.executionMode !== "fanout_fanin" && !lightAccepted) {
-    return `${gate.name}: requireFanoutEvidence is enabled but executionMode is "${gate.executionMode ?? "unset"}" (expected "fanout_fanin"); inline gate verdicts are not accepted`;
+    // An over-threshold inline verdict without a verified light-track grant names how to get one (GATE-EXEC-PROPORTIONALITY).
+    const recovery = gate.lightTrack?.granted === false && gate.lightTrack.recovery ? `. Recovery: ${gate.lightTrack.recovery}.` : "";
+    return `${gate.name}: requireFanoutEvidence is enabled but executionMode is "${gate.executionMode ?? "unset"}" (expected "fanout_fanin"); inline gate verdicts are not accepted${recovery}`;
   }
   return null;
 }
@@ -1012,6 +1015,12 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
  * and the reviewed head's merge-base diff is genuinely under threshold — which
  * lets the pre-merge check accept an inline single-agent verdict for a
  * small-scope PR instead of always rejecting inline evidence.
+ *
+ * Light track (GATE-EXEC-PROPORTIONALITY): `readLightTrack`, when given, returns
+ * `{ granted, source, recovery }` for the PR. It is called at most once, and only
+ * for an inline verdict whose merge-base diff is `over_threshold`. A grant lifts
+ * that one check and every floor is recomputed; each gate then records
+ * `lightTrack` so a refusal can name the recovery.
  */
 // isSizeOutcomeT1Clean: the ONE shared T1-clean predicate for the
 // GATE-EXEC-PROPORTIONALITY size-outcome floor now lives in
@@ -1020,7 +1029,7 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };
 
-export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [] }) {
+export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null }) {
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
@@ -1090,6 +1099,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     { name: "pre_approval_gate", marker: preApprovalGateMarker, required: preApprovalGateConfig.required },
   ].filter((spec) => spec.required && spec.marker.visible);
   const gates = [];
+  let lightTrackRead = null;
   for (const spec of gateSpecs) {
     // A converged draft_gate marker maps to the fixed head; its ledger is the reviewed head's (body-only converged post).
     const headSha = spec.marker.convergedFromHeadSha ?? spec.marker.headSha ?? currentHeadSha;
@@ -1116,6 +1126,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     // pattern: a recorded light-mode decision whose diff was not eligible
     // fails closed regardless of what it claims.
     let scopeUnderThreshold = false;
+    let lightTrack = null;
     if (lightMode && !hasFullLabel && baseRef && spec.marker.executionMode === "inline_single_agent") {
       // The ONE shared resolver (resolveGateDispatchMode) decides the weighted
       // LOC + non-doc file cap, risk-path and T1 floors from the merge-base
@@ -1129,12 +1140,21 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
           sizeOutcome = null; // fails CLOSED on a size-budget computation error
         }
       }
-      scopeUnderThreshold = resolveGateDispatchMode(config, spec.name === "draft_gate" ? "draft" : "preApproval", {
+      const dispatchFacts = {
         changedFiles: changedFilesResult.ok === true ? changedFilesResult.files : undefined,
         sizeOutcome,
         hasFullLabel,
         versionOnlyManifests: detectVersionOnlyManifests({ base: baseRef, head: scopeHeadSha, cwd: repoRoot }),
-      }).mode === "inline";
+      };
+      const dispatchGate = spec.name === "draft_gate" ? "draft" : "preApproval";
+      let dispatch = resolveGateDispatchMode(config, dispatchGate, dispatchFacts);
+      // Lazy grant read (GATE-EXEC-PROPORTIONALITY): only an over-threshold verdict reads it, once per call; every floor is measured again with the grant.
+      if (dispatch.reason === "over_threshold" && typeof readLightTrack === "function") {
+        lightTrackRead ??= readLightTrack();
+        lightTrack = await lightTrackRead;
+        if (lightTrack.granted) dispatch = resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true, lightTrackSource: lightTrack.source });
+      }
+      scopeUnderThreshold = dispatch.mode === "inline";
     }
     // Read ledger provenance for ANY fanout_fanin gate (not just when
     // requireProvenance is on): angle-coverage enforcement re-validates
@@ -1157,6 +1177,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       executionMode: spec.marker.executionMode ?? null,
       inlineReason: spec.marker.inlineReason ?? null,
       scopeUnderThreshold,
+      ...(lightTrack ? { lightTrack } : {}),
       ledgerPath,
       ledgerExists: await ledgerExistsInAny(checkouts, ledgerPath),
       provenance,
@@ -1337,6 +1358,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     hasFullLabel,
     baseRef,
     headDeclaredKeys: bindHeadDeclaredKeys(options.headDeclaredKeys, options.headDeclaredKeysSha, currentHeadSha),
+    readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload }),
   });
   return {
     ok: true,

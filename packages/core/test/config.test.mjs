@@ -4563,11 +4563,11 @@ test("every light-mode caller feeds the same inputs (AC5)", async () => {
   const context = await readFile(new URL("scripts/github/write-gate-context.mjs", root), "utf8");
   const merge = await readFile(new URL("scripts/github/detect-checkpoint-evidence.mjs", root), "utf8");
   // resolve-gate-dispatch and write-gate-context: resolveReviewProportionality with changedFiles + sizeOutcome.
-  assert.match(dispatch, /resolveReviewProportionality\(config, opts\.gate, \{[^}]*changedFiles,\s*sizeOutcome/s);
+  assert.match(dispatch, /const facts = \{[^}]*changedFiles,\s*sizeOutcome[\s\S]*resolveReviewProportionality\(config, opts\.gate, facts\)/);
   // write-gate-context: the CLI call site passes diff, checkFloors and sizeOutcome to resolveGateAnglesDynamic.
   assert.match(context, /await resolveHeadAngles\(config, options\.gate, \{\s*diff,[^}]*sizeOutcome,\s*checkFloors: Boolean\(options\.base\)/s);
   // merge gate: the same resolver with merge-base changedFiles + sizeOutcome.
-  assert.match(merge, /resolveGateDispatchMode\(config, spec\.name === "draft_gate" \? "draft" : "preApproval", \{[^}]*changedFiles:[^}]*sizeOutcome/s);
+  assert.match(merge, /const dispatchFacts = \{[^}]*changedFiles:[^}]*sizeOutcome[\s\S]*resolveGateDispatchMode\(config, dispatchGate, dispatchFacts\)/);
 });
 
 test("resolveGateDispatchMode: under threshold, no findings → inline", () => {

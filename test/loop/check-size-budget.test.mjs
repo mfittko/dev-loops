@@ -701,6 +701,18 @@ test("a mostly-JS diff with a little unknown source still computes normally (no 
   assert.equal(result.wholeLogicLoc, 300);
 });
 
+test("the outcome lists each unknown-category path with changed lines as unclassifiedPaths", () => {
+  const result = computeSizeBudget({
+    nameStatusOutput: "M\tsrc/foo.mjs\nM\tweird/thing.xyz\nR100\told/mode.xyz\tnew/mode.xyz\n",
+    diffOutput: MIXED_DIFF,
+    numstatOutput: numstatZ([[300, 0, "src/foo.mjs"], [10, 0, "weird/thing.xyz"], [0, 0, "new/mode.xyz"]]),
+    sizeConfig: SIZE_CONFIG,
+  });
+  // A rename with no changed lines adds no content to review, so it is not listed.
+  assert.deepEqual(result.unclassifiedPaths, ["weird/thing.xyz"]);
+  assert.deepEqual(computeSizeBudget({ nameStatusOutput: "M\tsrc/foo.mjs\n", diffOutput: MIXED_DIFF, numstatOutput: numstatZ([[3, 0, "src/foo.mjs"]]), sizeConfig: SIZE_CONFIG }).unclassifiedPaths, []);
+});
+
 test("a substantially-unclassified diff still escalates when padded with docs+config (docs/config must not dilute the unclassified ratio)", () => {
   // Same shape as the pure-unknown-source case above, but padded with docs/config
   // lines that contribute 0 logicLoc and are NOT source-like: the ratio
