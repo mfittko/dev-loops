@@ -55,7 +55,7 @@ test("decision-page renders every option's artboards at their sizes with callout
     assert.equal(html.match(/width="1280" height="800"/g).length, 2);
     assert.equal(html.match(/<iframe sandbox="" /g).length, 4);
     assert.match(html, /<li value="1">Label is unclear<\/li>/);
-    assert.match(html, /Judge counts: 2 screens, 3 states, 1 concepts/);
+    assert.match(html, /Counts \(checked by the simplicity judge\): 2 screens, 3 states, 1 concepts/);
     assert.match(html, /Cost: three days/);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -127,6 +127,89 @@ test("decision-page refuses an unknown field at each level", async () => {
   assert.match((await refusal({ options: [option("A")], extra: 1 })).error, /extra is an unknown field/);
   assert.match((await refusal({ options: [option("A", { bonus: 1 })] })).error, /options\[0\]\.bonus is an unknown field/);
   assert.match((await refusal({ options: [option("A", { artboards: [board({ html: "x" })] })] })).error, /artboards\[0\]\.html is an unknown field/);
+});
+
+test("decision-page refuses unknown fields at the counts and callouts levels", async () => {
+  assert.match((await refusal({ options: [option("A", { counts: { screens: 1, states: 1, concepts: 1, extra: 1 } })] })).error, /counts\.extra is an unknown field/);
+  const withCallout = board({ callouts: [{ n: 1, text: "x", color: "red" }] });
+  assert.match((await refusal({ options: [option("A", { artboards: [withCallout] })] })).error, /callouts\[0\]\.color is an unknown field/);
+});
+
+test("decision-page refuses malformed and empty options.json with a recovery that fits", async () => {
+  const malformed = await refusal({ options: [] }, (dir) => writeFile(path.join(dir, "options.json"), "{ not json"));
+  assert.match(malformed.error, /not valid JSON/);
+  assert.match(malformed.recovery, /fix options\.json/);
+  const empty = await refusal({ options: [] }, (dir) => writeFile(path.join(dir, "options.json"), ""));
+  assert.match(empty.error, /not valid JSON/);
+  const missing = await refusal({ options: [] }, (dir) => rm(path.join(dir, "options.json")));
+  assert.match(missing.recovery, /write options\.json/);
+});
+
+test("decision-page accepts a symlinked run directory and refuses a symlinked options.json", async () => {
+  const dir = await makeRunDir({ options: [option("A")] });
+  const linkParent = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ux-link-"));
+  try {
+    const link = path.join(linkParent, "run");
+    await symlink(dir, link);
+    const result = await runCli(["--run-dir", link]);
+    assert.equal(result.code, 0, result.stderr);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(linkParent, { recursive: true, force: true });
+  }
+  const outside = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ux-outside-"));
+  try {
+    await writeFile(path.join(outside, "options.json"), JSON.stringify({ options: [option("A")] }));
+    const parsed = await refusal({ options: [] }, async (d) => {
+      await rm(path.join(d, "options.json"));
+      await symlink(path.join(outside, "options.json"), path.join(d, "options.json"));
+    });
+    assert.match(parsed.error, /options\.json resolves outside the run directory/);
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("decision-page refuses a decision.html that is a symlink and leaves its target alone", async () => {
+  const outside = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ux-outside-"));
+  try {
+    const target = path.join(outside, "victim.txt");
+    await writeFile(target, "keep");
+    const parsed = await refusal({ options: [option("A")] }, (dir) => symlink(target, path.join(dir, "decision.html")));
+    assert.match(parsed.error, /not a regular file/);
+    assert.match(parsed.recovery, /remove or fix decision\.html/);
+    assert.equal(await readFile(target, "utf8"), "keep");
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("decision-page refuses an artboard that is a directory", async () => {
+  const parsed = await refusal({ options: [option("A", { artboards: [board({ path: "a" })] })] });
+  assert.match(parsed.error, /not a regular file/);
+});
+
+test("decision-page accepts empty callouts and an artboard file named ..foo.html", async () => {
+  const dir = await makeRunDir({ options: [option("A", { artboards: [board({ path: "..foo.html", callouts: [] })] })] });
+  try {
+    await writeFile(path.join(dir, "..foo.html"), "<p>dots</p>");
+    const result = await runCli(["--run-dir", dir]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(!(await readFile(path.join(dir, "decision.html"), "utf8")).includes('class="callouts"'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("decision-page prints an absolute output path for a relative --run-dir", async () => {
+  const dir = await makeRunDir({ options: [option("A")] });
+  try {
+    const result = await runNode(cliPath, ["refine", "decision-page", "--run-dir", path.relative(process.cwd(), dir)]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout.trim()).output, path.join(dir, "decision.html"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("decision-page refuses a missing options.json and a bad device and a missing --run-dir", async () => {

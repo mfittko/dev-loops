@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -10,7 +10,7 @@ import { escapeHtml } from "../loop/inspect-run-viewer/shared.mjs";
 const USAGE = `Usage:
   dev-loops refine decision-page --run-dir <dir>
 Render <dir>/decision.html from <dir>/options.json: each option's artboards in
-sandboxed frames at their sizes, the numbered callouts, the judge counts and the costs.
+sandboxed frames at their sizes, the numbered callouts, the counts (checked by the simplicity judge) and the costs.
 Reads only --run-dir. Each refusal prints a recovery.
 
 Required:
@@ -76,7 +76,8 @@ function validateOptions(doc) {
         const where = `${at}.artboards[${j}]`;
         expectObject(board, where, ["screen", "device", "path", "callouts"]);
         if (!Object.hasOwn(FRAME_SIZES, board.device)) throw refuse(`${where}.device must be one of: ${Object.keys(FRAME_SIZES).join(", ")}`);
-        const callouts = board.callouts === undefined ? [] : expectArray(board.callouts, `${where}.callouts`);
+        if (board.callouts !== undefined && !Array.isArray(board.callouts)) throw refuse(`${where}.callouts must be an array`);
+        const callouts = board.callouts ?? [];
         return {
           screen: expectString(board.screen, `${where}.screen`),
           device: board.device,
@@ -93,20 +94,42 @@ function validateOptions(doc) {
   });
 }
 
+// shortcut: a hardlink to an outside file passes this check (it has no distinct real path); the run directory is operator-local, so accept it.
+function relativeInside(realRunDir, real) {
+  const rel = path.relative(realRunDir, real);
+  return rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? null : rel;
+}
+
 // The real path (symlinks resolved) must stay inside the real run directory; one check covers absolute paths, `..` and symlinks.
 async function resolveArtboard(realRunDir, runDir, board) {
   const recovery = `point ${board.where}.path at an artboard file inside the run directory, then rerun refine decision-page --run-dir <dir>`;
   let real;
   try {
     real = await realpath(path.resolve(runDir, board.path));
-  } catch {
-    throw refuse(`${board.where}.path "${board.path}" does not exist`, `write the artboard file or fix ${board.where}.path, then rerun refine decision-page --run-dir <dir>`);
+  } catch (error) {
+    const reason = error.code === "ENOENT" || error.code === "ENOTDIR" ? "does not exist" : `cannot be read (${error.code ?? error.message})`;
+    throw refuse(`${board.where}.path "${board.path}" ${reason}`, `write the artboard file or fix ${board.where}.path, then rerun refine decision-page --run-dir <dir>`);
   }
-  const rel = path.relative(realRunDir, real);
-  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
-    throw refuse(`${board.where}.path "${board.path}" resolves outside the run directory`, recovery);
-  }
+  const rel = relativeInside(realRunDir, real);
+  if (rel === null) throw refuse(`${board.where}.path "${board.path}" resolves outside the run directory`, recovery);
+  if (!(await stat(real)).isFile()) throw refuse(`${board.where}.path "${board.path}" is not a regular file`, recovery);
   return rel.split(path.sep).map(encodeURIComponent).join("/");
+}
+
+async function readOptionsDoc(runDir) {
+  const file = path.join(runDir, "options.json");
+  try {
+    const realRunDir = await realpath(runDir);
+    if (relativeInside(realRunDir, await realpath(file)) === null) {
+      throw refuse("options.json resolves outside the run directory", "replace options.json with a regular file inside the run directory, then rerun refine decision-page --run-dir <dir>");
+    }
+    return { doc: JSON.parse(await readFile(file, "utf8")), realRunDir };
+  } catch (error) {
+    if (error.recovery) throw error;
+    if (error instanceof SyntaxError) throw refuse(`options.json in ${runDir} is not valid JSON: ${error.message}`, RECOVERY_OPTIONS_JSON);
+    const recovery = error.code === "ENOENT" ? "write options.json in the run directory, then rerun refine decision-page --run-dir <dir>" : `fix the ${error.code ?? "read"} error on options.json or the run directory, then rerun refine decision-page --run-dir <dir>`;
+    throw refuse(`cannot read options.json in ${runDir}: ${error.code ?? error.message}`, recovery);
+  }
 }
 
 function renderBoard(board, src) {
@@ -119,21 +142,15 @@ function renderBoard(board, src) {
 }
 
 export async function renderDecisionPage(runDir) {
-  let doc;
-  try {
-    doc = JSON.parse(await readFile(path.join(runDir, "options.json"), "utf8"));
-  } catch (error) {
-    throw refuse(`cannot read options.json in ${runDir}: ${error.message}`, "write options.json in the run directory, then rerun refine decision-page --run-dir <dir>");
-  }
+  const { doc, realRunDir } = await readOptionsDoc(runDir);
   const options = validateOptions(doc);
-  const realRunDir = await realpath(runDir);
   const sections = [];
   for (const option of options) {
     const boards = [];
     for (const board of option.artboards) boards.push(renderBoard(board, await resolveArtboard(realRunDir, runDir, board)));
     sections.push(`<section class="option"><h2>${escapeHtml(option.title)} <small>(${escapeHtml(option.id)})</small></h2>`
       + `<p class="cost">Cost: ${escapeHtml(option.cost)}</p>`
-      + `<p class="counts">Judge counts: ${option.counts.screens} screens, ${option.counts.states} states, ${option.counts.concepts} concepts</p>`
+      + `<p class="counts">Counts (checked by the simplicity judge): ${option.counts.screens} screens, ${option.counts.states} states, ${option.counts.concepts} concepts</p>`
       + `<div class="boards">${boards.join("")}</div></section>`);
   }
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>UX decision page</title>`
@@ -171,8 +188,15 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     return { ok: true, help: true };
   }
   const html = await renderDecisionPage(options.runDir);
-  const output = path.join(options.runDir, "decision.html");
-  await writeFile(output, html);
+  const output = path.resolve(options.runDir, "decision.html");
+  const recovery = "remove or fix decision.html in the run directory, then rerun refine decision-page --run-dir <dir>";
+  try {
+    const existing = await lstat(output).catch((error) => (error.code === "ENOENT" ? null : Promise.reject(error)));
+    if (existing && !existing.isFile()) throw refuse(`decision.html in ${options.runDir} exists and is not a regular file`, recovery);
+    await writeFile(output, html);
+  } catch (error) {
+    throw error.recovery ? error : refuse(`cannot write decision.html in ${options.runDir}: ${error.code ?? error.message}`, recovery);
+  }
   const payload = { ok: true, output };
   stdout.write(`${JSON.stringify(payload)}\n`);
   return payload;
