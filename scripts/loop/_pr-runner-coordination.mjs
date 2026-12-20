@@ -326,6 +326,8 @@ export async function loadRunnerCoordinationState({ repo, pr, cwd = process.cwd(
     state: normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr }),
   };
 }
+// Optional publish runs after acquisition under the same PR lock and returns null on
+// success, or a refusal to return after rollback. It must not acquire the PR lock again.
 export async function claimRunnerOwnership({
   repo,
   pr,
@@ -337,6 +339,7 @@ export async function claimRunnerOwnership({
   expectPreviousRunId = null,
   expectPreviousClaim = null,
   maxAgeMs,
+  publish = null,
 } = {}) {
   const normalizedRepo = normalizeRepoSlug(repo);
   const normalizedPr = normalizePr(pr);
@@ -402,6 +405,28 @@ export async function claimRunnerOwnership({
       ? createRunnerCoordinationState({ repo: normalizedRepo, pr: normalizedPr })
       : normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
     const activeRun = state.activeRun;
+    async function finishClaim(status, nextState) {
+      await saveRunnerStateFile(resolvedPath, nextState);
+      const claim = {
+        ok: true, status, repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId,
+        activeRun: nextState.activeRun, previousRun: nextState.previousRun,
+        exitSignals: nextState.exitSignals, filePath: resolvedPath,
+      };
+      if (publish === null) return claim;
+      let published = false;
+      try {
+        const refusal = await publish(claim);
+        published = refusal === null;
+        return published ? claim : refusal;
+      } finally {
+        // The live PR lock proves no successor can intervene; timestamps do not.
+        if (!published && status === "claimed_new") {
+          await saveRunnerStateFile(resolvedPath, releasedClaimState(nextState, normalizedRunId, now));
+        } else if (!published && status === "taken_over") {
+          await saveRunnerStateFile(resolvedPath, raw);
+        }
+      }
+    }
     if (activeRun === null) {
       const nextState = {
         ...state,
@@ -414,18 +439,7 @@ export async function claimRunnerOwnership({
         },
         history: [...state.history, { type: "claim", runId: normalizedRunId, at: now }],
       };
-      await saveRunnerStateFile(resolvedPath, nextState);
-      return {
-        ok: true,
-        status: "claimed_new",
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
-        activeRun: nextState.activeRun,
-        previousRun: nextState.previousRun,
-        exitSignals: nextState.exitSignals,
-        filePath: resolvedPath,
-      };
+      return finishClaim("claimed_new", nextState);
     }
     if (activeRun.runId === normalizedRunId) {
       const nextState = {
@@ -437,18 +451,7 @@ export async function claimRunnerOwnership({
         },
         history: [...state.history, { type: "refresh", runId: normalizedRunId, at: now }],
       };
-      await saveRunnerStateFile(resolvedPath, nextState);
-      return {
-        ok: true,
-        status: "refreshed",
-        repo: normalizedRepo,
-        pr: normalizedPr,
-        runId: normalizedRunId,
-        activeRun: nextState.activeRun,
-        previousRun: nextState.previousRun,
-        exitSignals: nextState.exitSignals,
-        filePath: resolvedPath,
-      };
+      return finishClaim("refreshed", nextState);
     }
     if (mode !== "takeover") {
       return buildConflict({
@@ -515,18 +518,7 @@ export async function claimRunnerOwnership({
         at: now,
       }],
     };
-    await saveRunnerStateFile(resolvedPath, nextState);
-    return {
-      ok: true,
-      status: "taken_over",
-      repo: normalizedRepo,
-      pr: normalizedPr,
-      runId: normalizedRunId,
-      activeRun: nextState.activeRun,
-      previousRun: nextState.previousRun,
-      exitSignals: nextState.exitSignals,
-      filePath: resolvedPath,
-    };
+    return finishClaim("taken_over", nextState);
   });
 }
 /**
@@ -795,6 +787,15 @@ export async function recordWatchClaim({
     };
   });
 }
+function releasedClaimState(state, runId, now) {
+  return {
+    ...state,
+    activeRun: null,
+    previousRun: { runId, replacedAt: now, replacedByRunId: null },
+    history: [...state.history, { type: "release", runId, at: now }],
+  };
+}
+
 export async function releaseRunnerOwnership({
   repo,
   pr,
@@ -802,7 +803,6 @@ export async function releaseRunnerOwnership({
   cwd = process.cwd(),
   filePath = null,
   now = new Date().toISOString(),
-  expectNewClaim = null,
 } = {}) {
   const normalizedRepo = normalizeRepoSlug(repo);
   const normalizedPr = normalizePr(pr);
@@ -835,14 +835,6 @@ export async function releaseRunnerOwnership({
     }
     const state = normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
     const activeRun = state.activeRun;
-    // Roll back only the unrefreshed claim that startup acquired. The history
-    // check also detects refreshes that share the acquisition's timestamp.
-    if (expectNewClaim !== null && (activeRun?.runId !== normalizedRunId
-      || activeRun.claimedAt !== expectNewClaim.claimedAt
-      || activeRun.updatedAt !== expectNewClaim.updatedAt
-      || state.history.at(-1)?.type !== "claim")) {
-      return { ok: true, status: "release_noop", repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, activeRun, exitSignals: state.exitSignals, filePath: resolvedPath };
-    }
     if (activeRun?.runId !== normalizedRunId) {
       return buildConflict({
         error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
@@ -857,16 +849,7 @@ export async function releaseRunnerOwnership({
           : `Cannot release PR ${normalizedRepo}#${normalizedPr}: no active owner record remains for ${normalizedRunId}.`,
       });
     }
-    const nextState = {
-      ...state,
-      activeRun: null,
-      previousRun: {
-        runId: normalizedRunId,
-        replacedAt: now,
-        replacedByRunId: null,
-      },
-      history: [...state.history, { type: "release", runId: normalizedRunId, at: now }],
-    };
+    const nextState = releasedClaimState(state, normalizedRunId, now);
     await saveRunnerStateFile(resolvedPath, nextState);
     return {
       ok: true,

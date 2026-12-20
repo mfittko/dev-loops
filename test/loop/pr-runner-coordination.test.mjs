@@ -33,6 +33,7 @@ import {
   NATIVE_PI_PARENT_SESSION_MARKER,
   NATIVE_PI_SESSION_MARKER,
   resolveRunId,
+  runContextPath,
   RUN_ID_MARKERS,
   synthesizePiRunId,
   writeRunContext,
@@ -1834,7 +1835,7 @@ test("runner coordination --help distinguishes Pi claimant order, writer order a
   assert.match(help, /handoff uses the verified runtime identity or the lane's run id when one exists \(a mismatching --run-id is ownership_lost\)/);
 });
 
-test("implicit Pi claim and takeover refuse a foreign session while assert and release use the lane file", async () => {
+test("implicit Pi claims and takeovers publish for assert and handoff, but refuse a live foreign owner", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "runner-pi-claimant-"));
   try {
     await writeFile(path.join(root, ".git"), "gitdir: .git-common/worktrees/lane\n");
@@ -1866,6 +1867,33 @@ test("implicit Pi claim and takeover refuse a foreign session while assert and r
     const released = await runPrRunnerCoordination({ ...target, command: "release" }, { env, cwd: root });
     assert.equal(released.status, "released");
     assert.equal(released.runId, runId);
+    assert.equal(await readFile(file, "utf8"), laneBefore);
+
+    const run = (command) => runPrRunnerCoordination({ ...target, command }, { env, cwd: root });
+    for (const [command, status] of [["claim", "claimed_new"], ["takeover", "taken_over"]]) {
+      if (command === "takeover") {
+        const stale = await claimRunnerOwnership({ ...target, runId, cwd: root });
+        assert.equal(stale.status, "claimed_new");
+        const exit = await recordExitSignalForRunner({ ...target, runId, cwd: root, now: stale.activeRun.claimedAt });
+        assert.equal(exit.status, "exit_signal_recorded");
+        const before = await readFile(stale.filePath, "utf8");
+        await mkdir(runContextPath(root));
+        await assert.rejects(run(command), /must be a regular file/);
+        assert.deepEqual(JSON.parse(await readFile(stale.filePath, "utf8")), JSON.parse(before));
+        await rm(runContextPath(root), { recursive: true });
+        writeRunContext({ runId, root });
+      }
+      const successor = await run(command);
+      assert.equal(successor.status, status);
+      assert.equal(successor.runId, "pi-session-competitor");
+      const confirmed = await run("assert");
+      assert.equal(confirmed.status, "owner_confirmed");
+      assert.equal(confirmed.runId, successor.runId);
+      const handed = await run("handoff");
+      assert.equal(handed.status, "handoff_recorded");
+      assert.equal(handed.runId, successor.runId);
+      await assert.rejects(readFile(file), { code: "ENOENT" });
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

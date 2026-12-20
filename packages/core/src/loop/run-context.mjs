@@ -497,10 +497,8 @@ function readVerifiedLaneContext(file, fs) {
   if (!parent.isDirectory()) return null;
   const sameEntry = (a, b) => a.dev === b.dev && a.ino === b.ino;
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (!sameEntry(parent, fs.lstatSync(dir))) return null;
-    const entry = fs.lstatSync(file);
-    if (!entry.isFile()) return null;
+  const readSnapshot = (entry) => {
+    if (!entry.isFile() || !sameEntry(parent, fs.lstatSync(dir))) return null;
     const fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     try {
       const opened = fs.fstatSync(fd);
@@ -510,13 +508,34 @@ function readVerifiedLaneContext(file, fs) {
       // O_NOFOLLOW covers only the final segment. A heartbeat may replace the file,
       // but never trust a redirected parent or retry anything except a regular replacement.
       if (!current.isFile() || !sameEntry(parent, fs.lstatSync(dir))) return null;
-      if (raw !== null && sameEntry(opened, current)) return raw;
+      if (raw !== null && sameEntry(opened, current)) return { raw, current: null };
       if (sameEntry(entry, current)) return null;
+      return { raw, current };
     } finally {
       fs.closeSync(fd);
     }
-  }
-  return null;
+  };
+  const first = readSnapshot(fs.lstatSync(file));
+  if (!first?.current) return first?.raw ?? null;
+  const second = readSnapshot(first.current);
+  if (!second?.current) return second?.raw ?? null;
+  // Two verified displaced snapshots naming the same valid owner are consistent
+  // with heartbeat activity. Confirm the live entry once, never use a displaced id.
+  const runId = parseRunContext(first.raw)?.runId;
+  if (!runId || !FILE_RUN_ID_PATTERN.test(runId) || parseRunContext(second.raw)?.runId !== runId) return null;
+  const live = readSnapshot(second.current);
+  return live?.current === null ? live.raw : null;
+}
+
+function parseRunContext(raw) {
+  if (raw === null) return null;
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed.runId !== "string" || !parsed.runId.trim()) return null;
+  return {
+    runId: parsed.runId.trim(),
+    mintedAt: parsed.mintedAt ?? null,
+    ...(typeof parsed.lastHeartbeatAt === "string" ? { lastHeartbeatAt: parsed.lastHeartbeatAt } : {}),
+  };
 }
 
 /**
@@ -531,16 +550,7 @@ function readVerifiedLaneContext(file, fs) {
 export function readRunContext({ root, fs = fsDefault, verifyPath = false }) {
   const file = runContextPath(root);
   try {
-    const raw = verifyPath ? readVerifiedLaneContext(file, fs) : fs.readFileSync(file, "utf8");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.runId === "string" && parsed.runId.trim().length > 0) {
-      return {
-        runId: parsed.runId.trim(),
-        mintedAt: parsed.mintedAt ?? null,
-        ...(typeof parsed.lastHeartbeatAt === "string" ? { lastHeartbeatAt: parsed.lastHeartbeatAt } : {}),
-      };
-    }
-    return null;
+    return parseRunContext(verifyPath ? readVerifiedLaneContext(file, fs) : fs.readFileSync(file, "utf8"));
   } catch {
     return null;
   }
@@ -583,8 +593,9 @@ export function refreshRunContextHeartbeat({ env = process.env, cwd, expectedSta
   if (root === null) return null;
   const file = runContextPath(root);
   if (expectedStatePath !== null && file !== expectedStatePath) return null;
-  const current = readRunContext({ root, fs });
-  if (current === null || current.runId !== resolveRunId(env, { cwd, fs })) return null;
+  const pi = resolveRuntimeHarness(env) === "pi";
+  const current = readRunContext({ root, fs, verifyPath: pi });
+  if (current === null || (pi && !FILE_RUN_ID_PATTERN.test(current.runId)) || current.runId !== resolveRunId(env, { cwd, fs })) return null;
   assertUsableRunContextPath(file, fs);
   const lastHeartbeatAt = now.toISOString();
   const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
@@ -657,8 +668,9 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, deferPi
   if (expectedStatePath !== null && file !== expectedStatePath) {
     throw Object.assign(new Error(`Could not publish the run-context file at ${expectedStatePath}`), { code: "RUN_CONTEXT_PATH_CHANGED" });
   }
-  const envRunId = resolveRunId(env, { claimant: true });
-  const existing = envRunId ?? resolveRunId(env, { cwd, fs });
+  // Outside a linked lane the startup id must be resolvable by ordinary writers without a file.
+  const envRunId = resolveRunId(env, { claimant: root !== null });
+  const existing = envRunId ?? (root === null ? null : resolveRunId(env, { cwd, fs }));
   if (harness === "pi" && file !== null) {
     if (existing !== null && !FILE_RUN_ID_PATTERN.test(existing)) {
       throw Object.assign(new Error("Invalid Pi run id for the lane file (expected 1–128 ASCII letters, digits, dots, underscores, colons or hyphens)"), { code: "RUN_CONTEXT_INVALID_ID" });
@@ -687,6 +699,14 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, deferPi
   if (result.minted) excludeRunContextFile(root, fs);
   // A lost race reports no path, but the winner's file holds the id.
   return result.statePath === null ? { ...result, statePath: runContextPath(root) } : result;
+}
+
+/** Publish the prepared Pi identity under the runner lock, pinned to its original worktree path. */
+export function publishPiLaneRunContext(prepared, { env, cwd }) {
+  const published = ensureLaneRunContext({
+    env: { ...env, ...runContextEnv(prepared.runId) }, cwd, expectedStatePath: prepared.statePath,
+  });
+  return { ...published, minted: prepared.minted };
 }
 
 // Keep the lane file out of `git add` in a consumer repo with no ignore entry: one line in the common git dir's info/exclude.

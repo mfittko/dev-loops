@@ -506,7 +506,7 @@ test("Pi writer resolution rejects a lane directory or file redirected after lst
 });
 
 for (const timing of ["before open", "after read", "twice"]) {
-  test(`Pi verified lane read tolerates one heartbeat replacement (${timing})`, () => {
+  test(`Pi verified lane read retains the same owner across heartbeat replacement (${timing})`, () => {
     const runId = "pi-session-coordinator";
     const { root, nested } = laneWorktree(runId);
     const file = runContextPath(root);
@@ -529,10 +529,30 @@ for (const timing of ["before open", "after read", "twice"]) {
       assert.ok(refreshRunContextHeartbeat({ cwd: root, env: { DEVLOOPS_RUN_ID: runId } }));
     }
     const env = nativePiEnv({ PI_SESSION_ID: "reviewer" });
-    assert.equal(resolveRunId(env, { cwd: nested, fs: racingFs }), timing === "twice" ? "pi-session-reviewer" : runId);
+    assert.equal(resolveRunId(env, { cwd: nested, fs: racingFs }), runId);
     assert.equal(replacements, timing === "twice" ? 2 : 1);
   });
 }
+
+test("Pi verified lane read uses the live owner after consecutive replacements", () => {
+  const { root, nested } = laneWorktree("pi-session-first");
+  let reads = 0;
+  const racingFs = {
+    ...fs,
+    readFileSync(candidate, ...args) {
+      const raw = fs.readFileSync(candidate, ...args);
+      if (typeof candidate === "number") {
+        reads++;
+        if (reads === 1) writeRunContext({ runId: "pi-session-first", root, atomic: "replace" });
+        if (reads === 2) writeRunContext({ runId: "pi-session-next", root, atomic: "replace" });
+      }
+      return raw;
+    },
+  };
+  const env = nativePiEnv({ PI_SESSION_ID: "reviewer" });
+  assert.equal(resolveRunId(env, { cwd: nested, fs: racingFs }), "pi-session-next");
+  assert.equal(reads, 3);
+});
 
 test("resolveRunId accepts only a well-formed run id from the run-context file", () => {
   for (const runId of ["devloops-3f2c1e84-1a2b-4c3d-8e9f-0a1b2c3d4e5f", "pi:session.abc-123"]) {

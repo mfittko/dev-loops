@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { resolveRunId as resolveEnvRunId, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
+import { ensureLaneRunContext, publishPiLaneRunContext, resolveRunContextRoot, resolveRunId as resolveEnvRunId, resolveRuntimeHarness, runContextEnv, runContextPath, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import {
   assertRunnerOwnership,
@@ -26,8 +26,10 @@ const USAGE = `Usage:
 Durable one-runner-per-PR coordination helper.
 Without --run-id, claim/takeover and assert/release use the runtime identity.
 On Pi, ${RUN_ID_MARKERS.join(" and ")} win first. Claim/takeover then use the
-claimant's Pi session identity before the lane file. Assert/release use the linked worktree's
-.pi/dev-loop-run-context.json before native Pi synthesis (the file is never read in the main checkout).
+claimant's Pi session identity before the lane file. In a linked worktree, implicit claim/takeover
+without a carrier publishes that id under the PR lock when ordinary writers would resolve a different id or none.
+Assert/release use the linked worktree's .pi/dev-loop-run-context.json before native Pi synthesis
+(the file is never read in the main checkout).
 The routed form is \`dev-loops loop runner-coordination <command> ...\`.
 status reports stale (true|false) and staleReason for the active owner.
 takeover refuses a live (non-stale) foreign owner.
@@ -141,10 +143,26 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
   if (options.command === "handoff") {
     return handoffRunnerOwnership({ repo: options.repo, pr: options.pr, runId: options.runId, env, cwd });
   }
-  const runId = resolveRunId(options.runId, env, cwd, options.command === "claim" || options.command === "takeover");
+  const claimant = options.command === "claim" || options.command === "takeover";
+  const runId = resolveRunId(options.runId, env, cwd, claimant);
   const maxAgeMs = resolveStaleRunnerMaxAgeMs({}, env);
+  const explicit = typeof options.runId === "string" && Boolean(options.runId.trim());
+  const implicitPi = claimant && !explicit && resolveRuntimeHarness(env) === "pi"
+    && !RUN_ID_MARKERS.some((marker) => env[marker]?.trim?.())
+    && runId !== null && resolveEnvRunId(env, { claimant: true }) === runId;
+  const root = implicitPi ? resolveRunContextRoot(cwd) : null;
+  const publish = root === null ? null : () => {
+    // Compare the file-first identity while holding the same PR lock as handoff.
+    if (resolveEnvRunId(env, { cwd }) !== runId) {
+      const prepared = ensureLaneRunContext({
+        env: { ...env, ...runContextEnv(runId) }, cwd, deferPiWrite: true, expectedStatePath: runContextPath(root),
+      });
+      publishPiLaneRunContext(prepared, { env, cwd });
+    }
+    return null;
+  };
   if (options.command === "claim") {
-    return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs });
+    return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs, publish });
   }
   if (options.command === "takeover") {
     // A missing run id is refused before the liveness pre-check, so the error does not depend on owner state.
@@ -169,7 +187,7 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
     }
     // No owner at the pre-read: claim mode refuses an owner that appears before the locked write.
     if (!active) {
-      return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs });
+      return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs, publish });
     }
     // The observed owner (foreign or own) is pinned (run id and generation; a missing timestamp pins as null)
     // so a heartbeat or a new claim before the locked write is not displaced.
@@ -180,6 +198,7 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
       mode: "takeover",
       cwd,
       maxAgeMs,
+      publish,
       ...pinObservedClaim(active),
     });
   }

@@ -5809,7 +5809,7 @@ test("a competing Pi --pr --claim leaves the incumbent's lane file and runner cl
   }, { prefix: "resolve-dev-loop-pi-runner-contender-" });
 });
 
-async function runLinkedIssueStartup(lane, env) {
+async function runLinkedIssueStartup(lane, env, flags = []) {
   const stub = await writeGhStubHelper(await mkdtemp(path.join(lane, "stub-")), [
     { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
     { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] }) },
@@ -5817,7 +5817,7 @@ async function runLinkedIssueStartup(lane, env) {
     viewerEntry,
     parentEntry(735),
   ], { matchMode: "claims" });
-  const result = await runNode(["--issue", "735", "--claim"], { cwd: lane, env: { ...claimEnv(stub), [NATIVE_PI_SESSION_MARKER]: undefined, DEVLOOPS_RUN_ID: undefined, ...env } });
+  const result = await runNode(["--issue", "735", "--claim", ...flags], { cwd: lane, env: { ...claimEnv(stub), [NATIVE_PI_SESSION_MARKER]: undefined, DEVLOOPS_RUN_ID: undefined, ...env } });
   assert.equal(result.code, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
@@ -5892,14 +5892,16 @@ test("foreground Pi --claim neither mints nor heartbeats a lane before PR owners
   });
 });
 
-function assertClaimRetry(nextAction, targetFlag, targetNumber) {
+function assertClaimRetry(nextAction, targetFlag, targetNumber, flags = []) {
   const retry = /re-run `loop startup ([^`]+)`/u.exec(nextAction);
   assert.ok(retry, nextAction);
   const args = retry[1].split(" ");
-  assert.deepEqual(args, [targetFlag, String(targetNumber), "--claim"]);
+  assert.deepEqual(args, [targetFlag, String(targetNumber), "--claim", ...flags]);
   const options = parseResolveDevLoopStartupCliArgs(args);
   assert.equal(options.claim, true);
   assert.equal(options[targetFlag.slice(2)], targetNumber);
+  assert.equal(options.lightweight, flags.includes("--lightweight"));
+  assert.equal(shouldRunStartupReconcile(options), !flags.includes("--no-reconcile"));
 }
 
 for (const kind of ["directory", "symlink"]) {
@@ -5911,14 +5913,16 @@ for (const kind of ["directory", "symlink"]) {
       if (kind === "directory") await mkdir(file);
       else symlinkSync(path.join(tempDir, "elsewhere"), file);
       const env = piClaimEnv("claimant");
-      for (const [start, flag, n] of [
-        [() => runPrStartup(lane, undefined, undefined, env), "--pr", 740],
-        [() => runLinkedIssueStartup(lane, env), "--issue", 735],
+      const issueFlags = ["--lightweight", "--no-reconcile"];
+      const prFlags = ["--no-reconcile"];
+      for (const [start, flag, n, flags] of [
+        [() => runPrStartup(lane, undefined, ["--pr", "740", "--claim", ...prFlags], env), "--pr", 740, prFlags],
+        [() => runLinkedIssueStartup(lane, env, issueFlags), "--issue", 735, issueFlags],
       ]) {
         const result = await start();
         assert.equal(result.bundleKind, "needs_reconcile");
         assert.match(result.nextAction, kind === "directory" ? /must be a regular file.*Move or remove/ : /Remove the symlink/);
-        assertClaimRetry(result.nextAction, flag, n);
+        assertClaimRetry(result.nextAction, flag, n, flags);
         assert.throws(() => readFileSync(runnerStatePath(lane)), { code: "ENOENT" });
       }
     });
@@ -5993,7 +5997,7 @@ test("Pi publication failure releases only a newly acquired PR runner claim", as
   }
 });
 
-test("Pi publication rollback preserves a concurrently refreshed same-ID runner claim", async () => {
+test("Pi publication failure rolls back before the first unlock and leaves a later same-timestamp owner intact", async () => {
   await withTempDir(async (tempDir) => {
     const lane = await initPrClaimWorktree(tempDir);
     const claimFile = runnerStatePath(lane);
@@ -6001,23 +6005,24 @@ test("Pi publication rollback preserves a concurrently refreshed same-ID runner 
     const runId = "pi-session-claimant";
     const stub = await writeGhStubHelper(tempDir, ownedPrEntries(), { matchMode: "claims" });
     const lockPath = `${claimFile}.lock`;
-    let publicationFailed = false;
+    let claimedAt;
+    let stateAtUnlock;
     const rename = spyOn(fs, "renameSync").mockImplementation((_source, dest) => {
       assert.equal(dest, laneFile);
       assert.ok(fs.existsSync(lockPath), "hold the PR lock during lane publication");
-      publicationFailed = true;
+      claimedAt = JSON.parse(readFileSync(claimFile, "utf8")).activeRun.claimedAt;
       throw new Error("injected lane publication failure");
     });
     const remove = fsPromises.rm;
     const unlock = spyOn(fsPromises, "rm").mockImplementation(async (file, options) => {
+      if (file !== lockPath) return remove(file, options);
+      stateAtUnlock = JSON.parse(readFileSync(claimFile, "utf8"));
       await remove(file, options);
-      if (file !== lockPath || !publicationFailed) return;
       unlock.mockRestore();
-      const state = JSON.parse(readFileSync(claimFile, "utf8"));
-      // The refresh can have the same timestamp as the original claim. It wins
-      // after the publishing lock is released and before the rollback takes it.
-      const refreshed = await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId, cwd: lane, now: state.activeRun.updatedAt });
-      assert.equal(refreshed.status, "refreshed");
+      if (stateAtUnlock.activeRun === null) {
+        const successor = await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId, cwd: lane, now: claimedAt });
+        assert.equal(successor.status, "claimed_new");
+      }
     });
     try {
       const result = await runNode(["--pr", "740", "--claim"], { cwd: lane, env: { ...claimEnv(stub), DEVLOOPS_RUN_ID: undefined, ...piClaimEnv("claimant") } });
@@ -6029,8 +6034,9 @@ test("Pi publication rollback preserves a concurrently refreshed same-ID runner 
     }
     const state = JSON.parse(readFileSync(claimFile, "utf8"));
     assert.equal(state.activeRun?.runId, runId);
-    assert.equal(state.activeRun.updatedAt, state.activeRun.claimedAt);
-    assert.deepEqual(state.history.map(({ type }) => type), ["claim", "refresh"]);
+    assert.equal(stateAtUnlock.activeRun, null);
+    assert.equal(state.activeRun.claimedAt, claimedAt);
+    assert.deepEqual(state.history.map(({ type }) => type), ["claim", "release", "claim"]);
   });
 });
 
@@ -6048,10 +6054,10 @@ test("Pi startup rolls back a new claim without publishing to an enclosing lane 
       return statSync(target, options);
     });
     try {
-      const result = await runPrStartup(lane, undefined, ["--pr", "740", "--claim"], piClaimEnv("claimant"));
+      const result = await runPrStartup(lane, undefined, ["--pr", "740", "--claim", "--no-reconcile"], piClaimEnv("claimant"));
       assert.equal(result.bundleKind, "needs_reconcile");
       assert.match(result.nextAction, /run-context file.*Restore the lane/i);
-      assertClaimRetry(result.nextAction, "--pr", 740);
+      assertClaimRetry(result.nextAction, "--pr", 740, ["--no-reconcile"]);
       assert.equal(result.runnerClaim, undefined);
     } finally {
       stat.mockRestore();
@@ -6064,16 +6070,18 @@ test("Pi startup rolls back a new claim without publishing to an enclosing lane 
   });
 });
 
-test("Pi startup cannot publish after handoff and a successor's successful startup", async () => {
+test("Pi startup finishes publication before the first unlock and leaves a successor's lane intact", async () => {
   await withTempDir(async (tempDir) => {
     const lane = await initPrClaimWorktree(tempDir);
     const claimFile = runnerStatePath(lane);
     const laneFile = runContextPath(lane);
     const remove = fsPromises.rm;
     let successor;
+    let firstPublished;
     const unlock = spyOn(fsPromises, "rm").mockImplementation(async (file, options) => {
+      if (file !== `${claimFile}.lock`) return remove(file, options);
+      firstPublished = fs.existsSync(laneFile) ? JSON.parse(readFileSync(laneFile, "utf8")) : null;
       await remove(file, options);
-      if (file !== `${claimFile}.lock` || successor) return;
       unlock.mockRestore();
       const handoff = await handoffRunnerOwnership({ repo: RUNNER_REPO, pr: 740, cwd: lane, env: piClaimEnv("first") });
       assert.equal(handoff.status, "handoff_recorded", handoff.message);
@@ -6082,11 +6090,10 @@ test("Pi startup cannot publish after handoff and a successor's successful start
       successor = { lane: readFileSync(laneFile, "utf8"), claim: readFileSync(claimFile, "utf8") };
     });
     try {
-      const refused = await runPrStartup(lane, undefined, undefined, piClaimEnv("first"));
-      assert.ok(successor, "the successor must start before the first claimant resumes");
-      assert.equal(refused.bundleKind, "needs_reconcile");
-      assert.equal(refused.reason, "active_run_exists");
-      assert.equal(refused.runnerClaim, undefined);
+      const first = await runPrStartup(lane, undefined, undefined, piClaimEnv("first"));
+      assert.equal(first.runnerClaim?.runId, "pi-session-first");
+      assert.equal(firstPublished?.runId, first.runnerClaim.runId);
+      assert.ok(firstPublished.lastHeartbeatAt);
       assert.equal(readFileSync(laneFile, "utf8"), successor.lane);
       assert.equal(readFileSync(claimFile, "utf8"), successor.claim);
     } finally {
@@ -6096,30 +6103,33 @@ test("Pi startup cannot publish after handoff and a successor's successful start
 });
 
 for (const replacement of ["released", "reclaimed with the same id"]) {
-  test(`Pi startup does not publish from an acquisition that was ${replacement}`, async () => {
+  test(`Pi startup publishes before its acquisition is ${replacement}`, async () => {
     await withTempDir(async (tempDir) => {
       const lane = await initPrClaimWorktree(tempDir);
       const claimFile = runnerStatePath(lane);
       const lockPath = `${claimFile}.lock`;
       const opts = { repo: RUNNER_REPO, pr: 740, cwd: lane, runId: "pi-session-first" };
       let after;
+      let published;
+      const laneFile = runContextPath(lane);
       const remove = fsPromises.rm;
       const unlock = spyOn(fsPromises, "rm").mockImplementation(async (file, options) => {
+        if (file !== lockPath) return remove(file, options);
+        const { claimedAt } = JSON.parse(readFileSync(claimFile, "utf8")).activeRun;
+        published = fs.existsSync(laneFile) ? readFileSync(laneFile, "utf8") : null;
         await remove(file, options);
-        if (file !== lockPath) return;
         unlock.mockRestore();
         assert.equal((await releaseRunnerOwnership(opts)).status, "released");
         if (replacement !== "released") {
-          assert.equal((await claimRunnerOwnership({ ...opts, now: "2026-01-01T00:00:00.000Z" })).status, "claimed_new");
+          assert.equal((await claimRunnerOwnership({ ...opts, now: claimedAt })).status, "claimed_new");
         }
         after = readFileSync(claimFile, "utf8");
       });
       try {
         const result = await runPrStartup(lane, undefined, undefined, piClaimEnv("first"));
-        assert.equal(result.bundleKind, "needs_reconcile");
-        assert.equal(result.reason, "active_run_exists");
-        assert.equal(result.runnerClaim, undefined);
-        assert.throws(() => readFileSync(runContextPath(lane)), { code: "ENOENT" });
+        assert.equal(result.runnerClaim?.runId, opts.runId);
+        assert.equal(JSON.parse(published)?.runId, opts.runId);
+        assert.equal(readFileSync(laneFile, "utf8"), published);
         assert.equal(readFileSync(claimFile, "utf8"), after);
       } finally {
         unlock.mockRestore();
@@ -6157,6 +6167,29 @@ test("--pr --claim with no resolvable run id stops with needs_reconcile and writ
   }, { prefix: "resolve-dev-loop-runner-claim-norunid-" });
 });
 
+test("Pi main-checkout startup claims only identities ordinary writers can resolve", async () => {
+  for (const [env, runId] of [
+    [{ [NATIVE_PI_SESSION_MARKER]: "foreground" }, null],
+    [{ DEVLOOPS_RUN_ID: "lane-740" }, "lane-740"],
+    [piClaimEnv("child", "parent"), "pi-session-child"],
+  ]) {
+    await withTempDir(async (cwd) => {
+      await initRepoWithOrigin(cwd);
+      await writeFile(path.join(cwd, ".devloops"), "version: 1\nworkflow:\n  asyncStartMode: allowed\n");
+      const result = await runPrStartup(cwd, undefined, undefined, env);
+      assert.throws(() => readFileSync(runContextPath(cwd)), { code: "ENOENT" });
+      if (runId === null) {
+        assert.match(result.nextAction, /loop ensure-worktree/);
+        assert.equal(result.runnerClaim, undefined);
+        assert.throws(() => readFileSync(runnerStatePath(cwd)), { code: "ENOENT" });
+      } else {
+        assert.deepEqual(result.runContext, { runId, minted: false, statePath: null });
+        assert.equal(result.runnerClaim.runId, runId);
+      }
+    });
+  }
+});
+
 test("a --pr start without --claim writes no runner state", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -6164,6 +6197,108 @@ test("a --pr start without --claim writes no runner state", async () => {
     assert.equal(parsed.runnerClaim, undefined);
     assert.throws(() => readFileSync(runnerStatePath(tempDir), "utf8"), { code: "ENOENT" });
   }, { prefix: "resolve-dev-loop-runner-claim-noflag-" });
+});
+
+test("Pi unlinked issue claims heartbeat only after accepting the lane id and path", async () => {
+  await withTempDir(async (cwd) => {
+    const lane = await initPrClaimWorktree(cwd);
+    const file = runContextPath(lane);
+    const start = async (id) => {
+      const stub = await writeGhStubHelper(await mkdtemp(path.join(cwd, "stub-")), [
+        { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
+        noLinkedPrGraphqlEntry(),
+        { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
+        { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
+        viewerEntry,
+        parentEntry(511),
+      ], { matchMode: "claims" });
+      const result = await runNode(["--issue", "511", "--claim", "--no-reconcile"], { cwd: lane, env: { ...claimEnv(stub), ...piClaimEnv("claimant"), DEVLOOPS_RUN_ID: id } });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const mintedAt = "2026-11-16T00:00:00Z";
+    writeRunContext({ runId: "pi-session-claimant", root: lane, mintedAt });
+    const accepted = await start("pi-session-claimant");
+    assert.equal(accepted.runContext?.runId, "pi-session-claimant");
+    const refreshed = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(refreshed.mintedAt, mintedAt);
+    assert.ok(refreshed.lastHeartbeatAt);
+
+    writeRunContext({ runId: "bad id", root: lane, mintedAt });
+    const before = readFileSync(file, "utf8");
+    const refused = await start("bad id");
+    assert.match(refused.nextAction, /Invalid Pi run id/);
+    assert.equal(readFileSync(file, "utf8"), before);
+
+    // A non-regular entry must reach the path check without any path read. Simulate
+    // the metadata instead of opening a real FIFO, which could hang the test.
+    const actualLstat = fs.lstatSync;
+    const lstat = spyOn(fs, "lstatSync").mockImplementation((target, options) => {
+      const stat = actualLstat(target, options);
+      if (target === file) Object.assign(stat, { isFile: () => false, isFIFO: () => true });
+      return stat;
+    });
+    const actualRead = fs.readFileSync;
+    let readIncompatible = false;
+    const read = spyOn(fs, "readFileSync").mockImplementation((target, options) => {
+      if (target === file) readIncompatible = true;
+      return actualRead(target, options);
+    });
+    try {
+      const incompatible = await start("pi-session-claimant");
+      assert.match(incompatible.nextAction, /must be a regular file/);
+      assert.equal(readIncompatible, false);
+    } finally { read.mockRestore(); lstat.mockRestore(); }
+    assert.throws(() => readFileSync(runnerStatePath(lane)), { code: "ENOENT" });
+  });
+});
+
+test("Pi ordinary PR startup heartbeats only its own lane, under the PR lock and without refreshing the runner claim", async () => {
+  await withTempDir(async (cwd) => {
+    const lane = await initPrClaimWorktree(cwd);
+    const first = piClaimEnv("first");
+    const other = piClaimEnv("other");
+    const started = await runPrStartup(lane, undefined, undefined, first);
+    const file = started.runContext.statePath;
+    const claimFile = runnerStatePath(lane);
+    const claimBefore = readFileSync(claimFile, "utf8");
+    // Fix the starting bytes so detecting a heartbeat does not depend on clock resolution.
+    writeRunContext({ runId: started.runContext.runId, root: lane });
+    const before = readFileSync(file, "utf8");
+    const preview = (env) => runPrStartup(lane, undefined, ["--pr", "740", "--no-reconcile"], env);
+    assert.equal((await preview(other)).runnerClaim, undefined);
+    assert.equal(readFileSync(file, "utf8"), before);
+    assert.equal((await preview({ ...first, DEVLOOPS_OWNERSHIP_BYPASS: "1" })).runnerClaim, undefined);
+    assert.equal(readFileSync(file, "utf8"), before);
+
+    const realRename = fs.renameSync;
+    let locked;
+    let handingOff;
+    let heartbeat;
+    let claimDuringHeartbeat;
+    const rename = spyOn(fs, "renameSync").mockImplementation((source, dest) => {
+      if (dest !== file) return realRename(source, dest);
+      locked = fs.existsSync(`${claimFile}.lock`);
+      handingOff = handoffRunnerOwnership({ repo: RUNNER_REPO, pr: 740, cwd: lane, env: first });
+      realRename(source, dest);
+      heartbeat = JSON.parse(readFileSync(file, "utf8")).lastHeartbeatAt;
+      claimDuringHeartbeat = readFileSync(claimFile, "utf8");
+    });
+    try {
+      assert.equal((await preview(first)).runnerClaim, undefined);
+      assert.equal(locked, true);
+      assert.ok(heartbeat);
+      assert.equal(claimDuringHeartbeat, claimBefore);
+    } finally { rename.mockRestore(); }
+    assert.equal((await handingOff).status, "handoff_recorded");
+    const successor = await runPrStartup(lane, undefined, undefined, other);
+    const successorFile = readFileSync(file, "utf8");
+    const successorClaim = readFileSync(claimFile, "utf8");
+    assert.equal(successor.runnerClaim.runId, "pi-session-other");
+    assert.equal((await preview(first)).runnerClaim, undefined);
+    assert.equal(readFileSync(file, "utf8"), successorFile);
+    assert.equal(readFileSync(claimFile, "utf8"), successorClaim);
+  });
 });
 
 test("--issue --claim writes no runner state", async () => {
