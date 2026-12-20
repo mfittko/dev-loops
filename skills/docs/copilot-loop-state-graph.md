@@ -197,7 +197,7 @@ Auto-detect must fail closed when review-thread state cannot be captured or pars
 ### Reply/resolve must precede re-request
 
 <!-- rule: COPILOT-STATE-REPLY-BEFORE-REREQUEST -->
-`COPILOT-STATE-REPLY-BEFORE-REREQUEST`: `already_fixed_needs_reply_resolve` MUST transition only to `ready_to_rerequest_review`, never directly to `waiting_for_copilot_review`; the agent MUST explicitly resolve threads on GitHub (via `scripts/github/reply-resolve-review-thread.mjs`) before triggering the next Copilot pass.
+`COPILOT-STATE-REPLY-BEFORE-REREQUEST`: `already_fixed_needs_reply_resolve` MUST transition only to `ready_to_rerequest_review`, never directly to `waiting_for_copilot_review`; the agent MUST explicitly resolve threads on GitHub (via `scripts/github/reply-resolve-review-thread.mjs`) before triggering the next Copilot pass. Exception: when the verdict poster reports `operatorClosedGateThreadsOnly` (every open thread is a gate thread of a fingerprint that the operator focus file defers or rejects), the Copilot re-request may precede the resolve, and the clean post replies to and resolves those threads (`GATE-EXEC-OPERATOR-FOCUS`).
 
 ### Green validation precondition before follow-up re-request
 

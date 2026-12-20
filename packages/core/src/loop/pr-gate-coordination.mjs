@@ -1837,7 +1837,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  // Operator-closed threads in this state take the READY_TO_REREQUEST_REVIEW checks (CI hold, Copilot re-request) below before the round is admitted.
+  // Operator-closed threads in this state take the READY_TO_REREQUEST_REVIEW checks (CI hold, Copilot re-request) below before the round is admitted. This is the stated exception to COPILOT-STATE-REPLY-BEFORE-REREQUEST: the clean post resolves these threads (GATE-EXEC-OPERATOR-FOCUS).
   const operatorClosedReplyResolve = effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && operatorClosedOnly;
 
   if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && !operatorClosedReplyResolve) {
