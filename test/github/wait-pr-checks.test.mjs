@@ -6,7 +6,7 @@ import { test } from "bun:test";
 import { runNode as runNodeHelper } from "../_helpers.mjs";
 
 import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli } from "../../scripts/github/wait-pr-checks.mjs";
-import { ensureAsyncRunnerOwnership, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
 const scriptPath = path.resolve("scripts/github/wait-pr-checks.mjs");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
@@ -1012,8 +1012,10 @@ test("Claude Code shape: --no-claim refreshes the claim of the shared lane run i
     const heartbeats = await pendingWaitAs("lane", cwd, ["--no-claim"]);
     assert.ok(heartbeats.length > 0);
     for (const r of heartbeats) assert.equal(r.status, "owner_confirmed");
-    // updatedAt is real wall-clock time, so a heartbeat in the same millisecond as the claim ties; the heartbeat count above proves the refresh ran.
+    // owner_confirmed also comes back from a read-only check, so the written heartbeat entry in the state file proves the refresh.
     assert.ok(Date.parse(heartbeats.at(-1).activeRun.updatedAt) >= Date.parse(claim.activeRun.updatedAt));
+    const { state } = await loadRunnerCoordinationState({ repo: "owner/repo", pr: 7, cwd, filePath: claim.filePath });
+    assert.ok(state.history.some((e) => e.type === "heartbeat" && e.runId === "lane"));
     const foreign = await pendingWaitAs("fixer-1", cwd, ["--no-claim"]);
     assert.ok(foreign.length > 0);
     assert.ok(foreign.every((r) => r.error === "ownership_lost"));
