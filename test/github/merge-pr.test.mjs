@@ -160,6 +160,40 @@ test("parse: --human-approved-by is mandatory and login-validated", () => {
   assert.equal(parseMergePrCliArgs(["--repo", "o/r", "--pr", "5", "--human-approved-by", "mfittko", "--stable-release=0"]).stableRelease, false);
 });
 
+test("parse: --operator-focus-file takes a value and refuses an empty one", () => {
+  const base = ["--repo", "o/r", "--pr", "5", "--human-approved-by", "mfittko"];
+  assert.equal(parseMergePrCliArgs(base).operatorFocusFile, undefined);
+  assert.equal(parseMergePrCliArgs([...base, "--operator-focus-file", "tmp/focus.json"]).operatorFocusFile, "tmp/focus.json");
+  assert.throws(() => parseMergePrCliArgs([...base, "--operator-focus-file", ""]), /Missing value for --operator-focus-file/);
+  assert.throws(() => parseMergePrCliArgs([...base, "--operator-focus-file", "   "]), /Missing value for --operator-focus-file/);
+  assert.throws(() => parseMergePrCliArgs([...base, "--operator-focus-file"]), /Missing value for --operator-focus-file/);
+});
+
+test("a missing or malformed operator focus file refuses before any merge write, also under --check, with the recovery", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-focus-"));
+  try {
+    const malformed = path.join(dir, "bad.json");
+    await writeFile(malformed, "{not json");
+    for (const file of [path.join(dir, "missing.json"), malformed]) {
+      for (const check of [false, true]) {
+        const { runtime, calls } = makeRuntime();
+        let threw = null;
+        try { await mergePr(baseOptions({ operatorFocusFile: file, check }), runtime); } catch (e) { threw = e; }
+        assert.match(threw?.message, /operator focus file/);
+        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(file)}, fix the file, then run merge-pr again`);
+        assert.equal(mergeCalls(calls).length, 0);
+        assert.equal(calls.ghJson.length, 0);
+      }
+    }
+    const { runtime } = makeRuntime();
+    const stderr = captureStream();
+    assert.equal(await main(["--repo", "mfittko/dev-loops", "--pr", "5", "--human-approved-by", "mfittko", "--operator-focus-file", malformed], { ...runtime, stderr }), 1);
+    assert.match(JSON.parse(stderr.get().trim().split("\n").pop()).recovery, /gate check-operator-focus --operator-focus-file/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 const mergeCalls = (calls) => calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge");
 
 test("adr_tripwire refuses a block, never merging", async () => {
