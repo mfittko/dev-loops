@@ -13,6 +13,7 @@ const USAGE = `Usage:
 Render <dir>/decision.html from <dir>/options.json: each option's artboards in
 sandboxed frames at their sizes, the numbered callouts, the counts (checked by the simplicity judge) and the costs.
 Reads only --run-dir. Each refusal prints a recovery.
+options.json shape: {options:[{id,title,cost,counts:{screens,states,concepts},artboards:[{screen,device,path,callouts?:[{n,text}]}]}]}
 
 Required:
   --run-dir <dir>  Run directory (tmp/ux-refine/<issue>/<run-id>/) that holds options.json and the artboards
