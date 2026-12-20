@@ -55,6 +55,8 @@ Before creating an issue, including a retro follow-up, ask the operator with the
 priority and Yes/No options. Use the ask tool or a direct question if that tool is unavailable.
 The five recurring issues in [RELEASE-POST-RELEASE-RECURRING-STEPS](release-runbook.md) have standing authorization. So does the `merge-pr.mjs` last-slice follow-up issue, which runs under the operator's merge approval (ADR 4122).
 
+Resolved deferrals (ADR 4137): when the operator confirms that a deferred finding is resolved, the orchestrator posts a record on the closing issue with `scripts/github/comment-issue.mjs --body-file <path>`. The first line is `<!-- dev-loops:deferral-resolved -->`. Each bullet has the form `` - `<16 hex fingerprint>` <text> `` and links the evidence of the resolution. The orchestrator posts it after the operator confirms and at the latest before the merge of the last slice PR. The record is append-only, and a retried post that repeats a fingerprint changes nothing. `merge-pr.mjs` then leaves those bullets out of the follow-up issue. When the orchestrator stops between the confirmation and the post, or posts the record after the merge, the bullet is filed; recover by closing that follow-up issue as not planned. A record posted in error is recovered by the operator deleting that comment before the last slice PR merges.
+
 When creating GitHub issues via `dev-loops-run --repo-root <checkout> scripts/github/create-issue.mjs`, always include `--assignee @me`.
 
 ## Questions to the operator
