@@ -27,9 +27,11 @@
  * CODEX_THREAD_ID is only a lookup key.
  *
  * Startup persists the lane's run id in `<worktree>/.pi/dev-loop-run-context.json`
- * (`ensureLaneRunContext`). It serves Claude Code calls that lose exported env vars
- * and Pi descendants whose session ids differ from the lane coordinator's. Pi
- * claimants prefer their own session identity; Pi writers prefer the lane file.
+ * (`ensureLaneRunContext`). Implicit Pi runner claim and takeover without a carrier
+ * share that publisher under the PR lock. The file serves Claude Code calls that lose
+ * exported env vars and Pi descendants whose session ids differ from the coordinator's.
+ * In a linked worktree Pi claimants prefer their own session identity; Pi writers
+ * prefer the verified lane file to session synthesis.
  */
 
 import crypto from "node:crypto";
@@ -520,10 +522,11 @@ function readVerifiedLaneContext(file, fs) {
   if (!first?.current) return first?.raw ?? null;
   const second = readSnapshot(first.current);
   if (!second?.current) return second?.raw ?? null;
-  // Two verified displaced snapshots naming the same valid owner are consistent
-  // with heartbeat activity. Confirm the live entry once, never use a displaced id.
-  const runId = parseRunContext(first.raw)?.runId;
-  if (!runId || !FILE_RUN_ID_PATTERN.test(runId) || parseRunContext(second.raw)?.runId !== runId) return null;
+  // A regular replacement before open has no displaced bytes to compare. For
+  // snapshots we could read, still refuse invalid or inconsistent owners. Only
+  // the final stable live entry can supply the lane identity.
+  const owners = [first.raw, second.raw].filter((raw) => raw !== null).map((raw) => parseRunContext(raw)?.runId);
+  if (owners.some((owner) => !owner || !FILE_RUN_ID_PATTERN.test(owner) || owner !== owners[0])) return null;
   const live = readSnapshot(second.current);
   return live?.current === null ? live.raw : null;
 }
@@ -582,10 +585,12 @@ export function clearRunContextForRun({ runId, cwd, fs = fsDefault }) {
 
 /**
  * Stamp `lastHeartbeatAt` on this lane's run-context file (stale-lane report, issue 1963).
- * Writes only in a linked worktree whose file `runId` equals the resolved run id, so the
- * read-only startup preview that `loop info` spawns never counts as lane activity. Keeps
- * `runId` and `mintedAt`; publishes with temp file plus rename. Startup passes its
- * prepared `expectedStatePath` so a changed checkout root cannot redirect the heartbeat.
+ * Writes only in a linked worktree whose file `runId` equals the resolved run id. The
+ * read-only startup preview that `loop info` spawns uses a non-matching identity.
+ * Pi PR startup callers check the live PR claim under its lock; this helper does not
+ * update the claim. It keeps `runId` and `mintedAt` and publishes with temp file plus
+ * rename. A caller can pin `expectedStatePath` to prevent redirecting the heartbeat
+ * if the checkout root changes.
  *
  * @returns {string|null} The time written, or null when nothing was written.
  */
@@ -644,17 +649,18 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
 /**
  * Give a claiming lane a run id that later commands resolve without an env var.
  *
- * `loop startup --claim` resolves the claimant before looking at the lane file, so a
- * competing Pi session keeps its own id. Explicit carriers still win. Reuse a matching
- * lane file, persist the claimant's id for writers, or mint if no identity is available.
- * Native Codex never mints or writes here.
+ * In a linked worktree, `loop startup --claim` and implicit Pi runner acquisition
+ * resolve the claimant before looking at the file, so a competing Pi session keeps
+ * its own id. Explicit carriers still win. Reuse a verified matching Pi lane file,
+ * persist the claimant's id for writers, or mint at startup if no identity is
+ * available. Native Codex never mints or writes here.
  *
  * @param {object} params
  * @param {Record<string, string|undefined>} [params.env]
  * @param {string} params.cwd
  * @param {string} [params.mintedAt]
  * @param {boolean} [params.deferPiWrite] - Prepare the Pi run id and expected lane path
- *   without writing; startup publishes that identity after checking PR runner ownership.
+ *   without writing; the caller publishes after checking PR runner ownership.
  * @param {string|null} [params.expectedStatePath] - Prepared publication path; refuse if it has moved.
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {{ runId: string, minted: boolean, statePath: string|null }|null} `statePath` is the
@@ -702,7 +708,7 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, deferPi
   return result.statePath === null ? { ...result, statePath: runContextPath(root) } : result;
 }
 
-/** Publish the prepared Pi identity under the runner lock, pinned to its original worktree path. */
+/** Shared startup and runner publisher: reuse a verified matching Pi file or publish at the pinned path under the PR lock. */
 export function publishPiLaneRunContext(prepared, { env, cwd }) {
   const published = ensureLaneRunContext({
     env: { ...env, ...runContextEnv(prepared.runId) }, cwd, expectedStatePath: prepared.statePath,
