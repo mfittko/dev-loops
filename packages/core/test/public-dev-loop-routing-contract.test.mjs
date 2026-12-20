@@ -74,6 +74,11 @@ test("public dev-loop routing exposes an explicit gate contract for the current 
         selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW,
       },
       {
+        gate: DEV_LOOP_GATE.UX_REFINE,
+        routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
+        selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE,
+      },
+      {
         gate: DEV_LOOP_GATE.REVIEW,
         routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
         selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.REVIEW,

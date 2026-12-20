@@ -54,6 +54,7 @@ const STRATEGY_DEFAULT_STOP_RULES = Object.freeze({
     "ack-destructive-migrations",
     "merge",
   ],
+  [INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE]: ["read-only"],
   [INTERNAL_DEV_LOOP_STRATEGY.REVIEW]: [
     "read-only",
     "one-review-round",
@@ -222,6 +223,7 @@ for (const s of [
   INTERNAL_DEV_LOOP_STRATEGY.ISSUE_INTAKE,
   INTERNAL_DEV_LOOP_STRATEGY.EXTERNAL_PR_FOLLOWUP,
   INTERNAL_DEV_LOOP_STRATEGY.REVIEWER_FIXER,
+  INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE,
 ]) {
   if (![...ACCEPTANCE_TEMPLATES.keys()].some((k) => k.startsWith(`${s}::`))) {
     registerGeneric(s);
@@ -637,6 +639,7 @@ export const UNIT_BOUNDARY = Object.freeze({
 export const STATELESS_UNIT_STRATEGIES = Object.freeze([
   INTERNAL_DEV_LOOP_STRATEGY.REVIEW,
   INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW,
+  INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE,
   INTERNAL_DEV_LOOP_STRATEGY.WAIT_WATCH,
 ]);
 

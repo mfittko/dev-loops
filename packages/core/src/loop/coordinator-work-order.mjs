@@ -33,19 +33,19 @@ export class CoordinatorWorkOrderRefusal extends Error {
   constructor(message, recovery) { super(message); this.recovery = recovery; }
 }
 
-/** The route flags a fresh entry carries as `startup`: `review`, `uiReview` and `lightweight` are `loop startup` flags; `auto` is the operator's autonomy request (`loop startup` has no `--auto`). */
-export const FRESH_STARTUP_FLAGS = ["review", "uiReview", "lightweight", "auto"];
+/** The route flags a fresh entry carries as `startup`: `review`, `uiReview`, `uxRefine` and `lightweight` are `loop startup` flags; `auto` is the operator's autonomy request (`loop startup` has no `--auto`). */
+export const FRESH_STARTUP_FLAGS = ["review", "uiReview", "uxRefine", "lightweight", "auto"];
 /** The start identities that are a value, not a flag: `spike` and `planFile` are the `--spike` and `--plan-file` paths; `lightweightText` is the emitter-only text of an issue-less `--lightweight` start (`loop startup` takes none). */
 export const FRESH_STARTUP_VALUES = ["spike", "planFile", "lightweightText"];
 
-const FRESH_FORMS = "exactly one of --issue <n> [--lightweight], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)";
+const FRESH_FORMS = "exactly one of --issue <n> [--lightweight | --ux-refine], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)";
 
 /**
  * The context of a fresh coordinator entry (ADR 2482): a target, the route flags of `startup` and no handoff envelope. The
  * coordinator resolves state with `loop startup` itself (the fresh entry of its role template). The start identity is one of
  * `issue`, `pr`, `startup.spike`, `startup.planFile` or the issue-less `startup.lightweight` with its `startup.lightweightText`
  * (the target then names the repository only). Throws CoordinatorWorkOrderRefusal, with a recovery, for a start that `loop startup`
- * rejects: two identities, `review` and `uiReview` without `pr` or together, `lightweight` with anything but `issue` or the
+ * rejects: two identities, `review` and `uiReview` without `pr` or together, `uxRefine` without `issue` or with `lightweight`, `lightweight` with anything but `issue` or the
  * issue-less start, and for a missing or blank text of an issue-less start or a text anywhere else.
  */
 export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} } = {}) {
@@ -58,6 +58,7 @@ export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }
   const identities = [issue, pr, startup.spike, startup.planFile].filter((value) => value !== undefined).length;
   if (identities > 1) throw refuse("--issue, --pr, --spike and --plan-file are mutually exclusive; provide exactly one");
   if ((startup.review || startup.uiReview) && (pr === undefined || (startup.review && startup.uiReview))) throw refuse("--review and --ui-review take a pull request target and exclude each other");
+  if (startup.uxRefine && (issue === undefined || startup.lightweight || startup.review || startup.uiReview)) throw refuse("--ux-refine takes --issue <n> and no other selector (not --lightweight, --review, --ui-review, --pr, --spike or --plan-file)");
   if (startup.lightweight && startup.planFile !== undefined) throw refuse("--lightweight and --plan-file are opposites; provide only one");
   if (startup.lightweight && identities > 0 && issue === undefined) throw refuse("--lightweight is a modifier for --issue, or stands alone with --lightweight-text for an issue-less start");
   const issueless = identities === 0;

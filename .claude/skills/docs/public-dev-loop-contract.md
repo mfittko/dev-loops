@@ -141,6 +141,7 @@ The public router currently maps to these deterministic internal strategies:
 | `wait_watch` | waiting/watch states | `dev-loop` |
 | `final_approval` | approval-ready gate, or merge-ready with explicit merge authorization | none (canonical procedure lives in [Copilot PR Follow-up](../copilot-pr-followup/SKILL.md) + [Copilot Loop Operations](./copilot-loop-operations.md) Human approval checkpoint; [Final Approval](../final-approval/SKILL.md) is a thin redirect) |
 | `ui_review` | explicit UI-review "prove it in the running app" pass on the current PR | `dev-loop` (the deterministic selector is `loop startup --pr <n> --ui-review`; see [UI Review](../ui-review/SKILL.md)) |
+| `ux_refine` | read-only UX persona study of the grill on one issue whose grill is not clean | `dev-loop` via `loop startup --issue <n> --ux-refine` (intent `refine_issue_ux`; no other selector, so not with `--claim`, `--lightweight`, `--pr`, `--review`, `--ui-review`, `--input`, `--plan-file`, `--spike` or `--base`; no claim, assignee, board, worktree, branch or PR write; an issue with an open linked PR refuses; required reads `skills/loop-grill/SKILL.md` and `skills/docs/main-agent-contract.md`; see [Loop Grill](../loop-grill/SKILL.md)) |
 | `review` | plain read-only review gate on the current PR | `dev-loop` via `loop startup --pr <n> --review`, and the sanctioned separately invocable read-only [Review](../review/SKILL.md) entrypoint |
 
 `waiting_for_merge_authorization` is part of the gate contract below as a stop gate rather than an internal strategy. Normal orchestration always starts from `dev-loop`.
@@ -176,7 +177,7 @@ Fail closed if those readiness/assignment facts are missing or invalid.
 
 ## Single-contributor ownership gate (resolve-dev-loop-startup)
 
-The ownership gate (`STRATEGY_OWNERSHIP_GATE`, sole human owner, `--claim`) is owned by the [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup). `review`, `ui_review` and `wait_watch` are exempt, and every write-capable route stays gated.
+The ownership gate (`STRATEGY_OWNERSHIP_GATE`, sole human owner, `--claim`) is owned by the [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup). `review`, `ui_review`, `ux_refine` and `wait_watch` are exempt, and every write-capable route stays gated.
 
 ## Authoritative gate contract
 
@@ -200,6 +201,7 @@ The shared machine-checkable gate contract is exported from `packages/core/src/l
 | `reviewer_fixer` | `route` | `reviewer_fixer` | reviewer-owned or reviewer-next PR state routes to reviewer/fixer |
 | `copilot_pr_followup` | `route` | `copilot_pr_followup` | Copilot-owned PR state routes to Copilot PR follow-up |
 | `ui_review` | `route` | `ui_review` | an explicit UI-review request on a PR target routes to the ui_review running-app review strategy |
+| `ux_refine` | `route` | `ux_refine` | an explicit UX-refinement request on an issue target routes to the read-only ux_refine strategy |
 | `review` | `route` | `review` | a plain-review request on a PR target routes to the read-only review strategy |
 | `fail_closed_reconcile` | `needs_reconcile` | `null` | ambiguous, conflicting, or unsupported canonical state fails closed to reconcile; `none` is only the startup wrapper's display key |
 
@@ -221,13 +223,14 @@ First-match-wins routing posture:
 5. waiting -> `wait_watch`
 6. local branch / local phase -> `local_implementation`
 7. issue target with `linkedPr` -> route as the linked PR with the same ownership/actor state
-8. issue target without `linkedPr` -> `issue_intake`
-9. explicit plain-review request (`review_pr` intent) on a PR target -> `review`
-10. explicit UI-review request (`review_pr_ui` intent) on a PR target -> `ui_review`
-11. PR owned by external human -> `external_pr_followup`
-12. PR owned by reviewer or next actor reviewer -> `reviewer_fixer`
-13. PR owned by Copilot -> `copilot_pr_followup`
-14. anything else -> fail closed to `needs_reconcile`
+8. explicit UX-refinement request (`refine_issue_ux` intent) on an issue target without `linkedPr` -> `ux_refine`
+9. issue target without `linkedPr` -> `issue_intake`
+10. explicit plain-review request (`review_pr` intent) on a PR target -> `review`
+11. explicit UI-review request (`review_pr_ui` intent) on a PR target -> `ui_review`
+12. PR owned by external human -> `external_pr_followup`
+13. PR owned by reviewer or next actor reviewer -> `reviewer_fixer`
+14. PR owned by Copilot -> `copilot_pr_followup`
+15. anything else -> fail closed to `needs_reconcile`
 
 ## Required transitions
 
@@ -241,6 +244,7 @@ The gate graph is stateless per cycle: each `evaluatePublicDevLoopRouting` call 
 - `reviewer_fixer` -> any dev-loop gate
 - `copilot_pr_followup` -> any dev-loop gate
 - `ui_review` -> any dev-loop gate
+- `ux_refine` -> any dev-loop gate
 - `review` -> any dev-loop gate
 
 Terminal gates (`stop_blocked_or_not_authorized`, `stop_done_terminal`, `waiting_for_merge_authorization`, `fail_closed_reconcile`) have no outgoing transitions; reaching one ends the current evaluation cycle. Their route kind (`stop` / `needs_reconcile`) is the authoritative terminal marker. `validate-state-machine-conformance.mjs` checks this list.
