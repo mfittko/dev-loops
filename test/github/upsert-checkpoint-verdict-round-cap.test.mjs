@@ -566,6 +566,7 @@ test("an inline clean draft_gate post with only --findings-summary is refused pa
   const postedFindings = { ...visibleCleanDraft, body: visibleCleanDraft.body.replace("**Verdict:** clean", "**Verdict:** findings_present") };
   const withVerdict = await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"], { issueComments: [postedFindings] });
   assert.match(withVerdict.error ?? "", /round_cap_reached.*--converged-json.*bodyOnly: true/);
+  assert.doesNotMatch(withVerdict.error ?? "", /rerun the round/);
   await seedPrior(repoRoot, priorHeads);
   assert.equal(verdictOf(await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"])), "clean");
 });
@@ -720,7 +721,10 @@ test("past the ceiling the pre_approval_gate poster accepts the body-only rerun 
       };
       const out = await postPreApprovalRound(tempDir, [finding("low", "reject")], 0, { setup });
       if (refused) assert.match(out.error ?? "", /^round_cap_reached: this would be pre_approval_gate round 5 and the ceiling is 4/);
-      else assert.doesNotMatch(out.error ?? "", /round_cap_reached/, out.error);
+      else {
+        assert.equal(out.error, undefined, out.error);
+        assert.ok(out.body, "the body-only rerun is posted");
+      }
     }
   }, { prefix: "dev-loops-pre-bodyonly-rerun-" });
 });
