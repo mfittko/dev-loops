@@ -286,7 +286,11 @@ export function parseMergePrCliArgs(argv) {
     if (token.name === "stable-release") { options.stableRelease = flagValueTrue(token); continue; }
     if (token.name === "standing-authorization") { options.standingAuthorization = flagValueTrue(token); continue; }
     if (token.name === "lightweight") { options.lightweight = flagValueTrue(token); continue; }
-    if (token.name === "operator-focus-file") { options.operatorFocusFile = requireTokenValue(token, parseError).trim(); continue; }
+    if (token.name === "operator-focus-file") {
+      options.operatorFocusFile = requireTokenValue(token, parseError).trim();
+      if (!options.operatorFocusFile) throw parseError("Missing value for --operator-focus-file");
+      continue;
+    }
     if (token.name === "check") { options.check = flagValueTrue(token); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
@@ -967,7 +971,7 @@ export async function mergePr(options, runtime = {}) {
       const error = new Error(`merge refused: ${cause instanceof Error ? cause.message : String(cause)}`);
       error.mergePrFailure = {
         ok: false, merged: false, repo: options.repo, pr: options.pr, approvedBy: options.humanApprovedBy,
-        recovery: `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${options.operatorFocusFile}, fix the file, then run merge-pr again`,
+        recovery: `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(options.operatorFocusFile)}, fix the file, then run merge-pr again`,
       };
       throw error;
     }

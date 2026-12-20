@@ -165,6 +165,7 @@ test("parse: --operator-focus-file takes a value and refuses an empty one", () =
   assert.equal(parseMergePrCliArgs(base).operatorFocusFile, undefined);
   assert.equal(parseMergePrCliArgs([...base, "--operator-focus-file", "tmp/focus.json"]).operatorFocusFile, "tmp/focus.json");
   assert.throws(() => parseMergePrCliArgs([...base, "--operator-focus-file", ""]), /Missing value for --operator-focus-file/);
+  assert.throws(() => parseMergePrCliArgs([...base, "--operator-focus-file", "   "]), /Missing value for --operator-focus-file/);
   assert.throws(() => parseMergePrCliArgs([...base, "--operator-focus-file"]), /Missing value for --operator-focus-file/);
 });
 
@@ -179,7 +180,7 @@ test("a missing or malformed operator focus file refuses before any merge write,
         let threw = null;
         try { await mergePr(baseOptions({ operatorFocusFile: file, check }), runtime); } catch (e) { threw = e; }
         assert.match(threw?.message, /operator focus file/);
-        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${file}, fix the file, then run merge-pr again`);
+        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(file)}, fix the file, then run merge-pr again`);
         assert.equal(mergeCalls(calls).length, 0);
         assert.equal(calls.ghJson.length, 0);
       }

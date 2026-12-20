@@ -13,7 +13,7 @@ ADR 4122 decision 4 makes the `deferralFollowUp` step file every trusted deferra
 ## Decision
 
 1. `merge-pr` takes an optional `--operator-focus-file <path>`. The orchestrator passes the focus file it gave the gate rounds of the PR, to the `--check` run and to the merge.
-2. `merge-pr` reads the file with `readOperatorFocusFile` before any other read or write, also under `--check`. A missing, unreadable or malformed file refuses with exit 1 and the recovery `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file <path>, fix the file, then run merge-pr again`.
+2. `merge-pr` reads the file with `readOperatorFocusFile` before any GitHub read or write, also under `--check`. A missing, unreadable or malformed file refuses with exit 1 and the recovery `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file <path>, fix the file, then run merge-pr again`.
 3. The rejected set (`rejectedFingerprints`) rides the post-merge context. The step drops each bullet whose fingerprint is in the set. A `defer` decision keeps the bullet.
 4. When the rejected set empties the bullets, the step creates no issue, posts no link comment and skips with the reason that the operator rejected every remaining deferred finding on the closing issue. A later closing PR of the same issue reads those bullets again unless its merge also passes the focus file.
 5. A merge without the flag behaves as ADR 4122 decision 4 says.
