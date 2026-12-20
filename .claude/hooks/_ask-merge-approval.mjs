@@ -341,7 +341,7 @@ export function buildLightTrackComment({ repo, targetType, pr }) {
   return `approve light-track ${repo} ${targetType} #${pr}\n${LIGHT_TRACK_COMMENT_MARKER}`;
 }
 
-const countApproveLines =(body) => (typeof body === "string" ? (body.match(APPROVE_LINE_RE)?.length ?? 0) : 0);
+const countApproveLines = (body) => (typeof body === "string" ? (body.match(APPROVE_LINE_RE)?.length ?? 0) : 0);
 
 /** The `approve merge <sha> patch-id <id>` facts and the record id of a marked comment body, else null. */
 export function parseMarkedComment(body) {
