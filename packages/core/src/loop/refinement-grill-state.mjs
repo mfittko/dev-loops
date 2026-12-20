@@ -154,8 +154,9 @@ function timestampOrNull(value) {
 
 /**
  * True when the spec changed after the latest `🔬 Grill / refinement results`
- * comment: a counted (not loop-owned) comment was posted after it, or the body
- * `lastEditedAt` is after it. No results comment means false (the
+ * comment: a counted (not loop-owned) comment was posted after it, or any comment
+ * but a results comment in the `comments-through` window of the latest results
+ * comment, or the body `lastEditedAt` is after it. No results comment means false (the
  * provenance check owns that case). A results comment with no parseable `createdAt`, with none dated, fails closed, as does a
  * `commentsTruncated` window (the grill may be among the older comments). Pure.
  *
@@ -191,11 +192,13 @@ export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = 
 }
 
 // The `comments-through: <ISO 8601 timestamp>|none` line of a results comment, as epoch ms.
-// No line gives null (no window); `none` or an unparseable value gives -Infinity (fail closed).
+// No mention gives null (no window). `none`, a non-ISO or unparseable value, or a mention without a strict
+// line (bullet, upper-case, bold, indented) gives -Infinity (fail closed). Several lines: the earliest wins.
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 function commentsThroughOf(body) {
-  const match = /^comments-through:[ \t]*(.*?)\s*$/m.exec(body ?? "");
-  if (!match) return null;
-  return timestampOrNull(match[1]) ?? Number.NEGATIVE_INFINITY;
+  const lines = [...(body ?? "").matchAll(/^comments-through:[ \t]*(.*?)\s*$/gm)];
+  if (lines.length === 0) return /comments-through/i.test(body ?? "") ? Number.NEGATIVE_INFINITY : null;
+  return Math.min(...lines.map(([, value]) => (ISO_TIMESTAMP.test(value) ? timestampOrNull(value) : null) ?? Number.NEGATIVE_INFINITY));
 }
 
 // shortcut: reads the last 100 comments only; a window with no results comment but older comments fails closed (changed), page the connection if that false positive becomes common.
@@ -381,8 +384,8 @@ export function normalizeGrillSnapshot(raw) {
     // never a standalone shortcut to grill_clean.
     provenanceRecorded: Boolean(raw.provenanceRecorded),
     provenanceBypass: Boolean(raw.provenanceRecorded) && Boolean(raw.provenanceBypass),
-    // a counted comment or a body edit after the latest results comment
-    // (detectSpecChangedSinceGrill), or a truncated window with no results comment.
+    // a counted comment or a body edit after the latest results comment, or any comment but a
+    // results comment in its comments-through window (detectSpecChangedSinceGrill), or a truncated window with no results comment.
     specChangedSinceGrill: Boolean(raw.specChangedSinceGrill),
     // DESIGN-SIMPLEST-FIRST: a `## Simplest design` body section and a
     // `simplicity-review:` line in the latest results comment.

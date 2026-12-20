@@ -1681,7 +1681,7 @@ export function decideEnqueueRefinementGate({ artifact, targetIsPickup, auto = f
   if (artifact.finding === null) {
     if (!specChangedSinceGrill) return { action: "enqueue" };
     const reason =
-      `Issue spec changed after the latest grill (${SPEC_CHANGED_SINCE_GRILL_REASON}): a comment or a body edit is newer than the latest "🔬 Grill / refinement results" comment. ` +
+      `Issue spec changed after the latest grill (${SPEC_CHANGED_SINCE_GRILL_REASON}): a comment or body edit came after what the latest "🔬 Grill / refinement results" comment covers.` +
       "Re-grill the issue so the new content is folded into the body and its AC / DoD matrix " +
       "(rule GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL; e.g. run `/dev-loops:loop-grill <issue> --auto` (or `/loop-grill <issue> --auto` in the dev-loops repo itself)) — refusing to enqueue a spec the grill has not seen.";
     return { action: auto ? "divert" : "block", reason, missing: ["grill pass after the latest spec change"] };

@@ -31,8 +31,9 @@ Options (body-file mode only):
                                   Read the target's comments (with the truncation flag) and GraphQL
                                   body "lastEditedAt" (issue or PR). The fetched comments replace
                                   --comments-file, so the grill and startup read the same window.
-                                  A counted comment or a body edit after the latest results comment
-                                  returns detect_gaps / spec_changed_since_grill. On an issue, a body
+                                  A counted comment or a body edit after the latest results comment,
+                                  or any comment but a results comment in the comments-through window
+                                  of the latest results comment, returns detect_gaps / spec_changed_since_grill. On an issue, a body
                                   without a "## Simplest design" section returns detect_gaps /
                                   simplest_design_missing, and a latest results comment without a
                                   balanced "simplicity-review: <n> finding(s), <n> corrected, <n> rejected"

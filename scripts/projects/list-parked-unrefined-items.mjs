@@ -178,7 +178,7 @@ async function main(args, { env = process.env, runChild = _runChild, cwd = proce
       return {
         ...entry,
         finding: SPEC_CHANGED_SINCE_GRILL_REASON,
-        reason: "A comment or a body edit is newer than the latest \"🔬 Grill / refinement results\" comment.",
+        reason: "A comment or body edit came after what the latest \"🔬 Grill / refinement results\" comment covers.",
         missing: ["grill pass after the latest spec change"],
       };
     }
