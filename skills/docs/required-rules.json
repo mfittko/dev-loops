@@ -203,6 +203,10 @@
       "id": "COPILOT-STATE-WATCH-PERSISTENCE"
     },
     {
+      "id": "CROSS-HARNESS-PI-ONLY-MIRROR",
+      "enforcement": "doc"
+    },
+    {
       "id": "DESIGN-SIMPLEST-FIRST",
       "enforcement": "doc"
     },
