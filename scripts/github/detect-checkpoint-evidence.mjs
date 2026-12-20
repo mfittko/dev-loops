@@ -48,7 +48,7 @@ import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalReq
 import { computePatchIdWhenIntegrated } from "./_patch-id.mjs";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
-import { isLightTrackAuditAuthor, readLightTrack } from "./_gate-light-track-grant.mjs";
+import { readLightTrack } from "./_gate-light-track-grant.mjs";
 const USAGE = `Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <number>
 Fetch the live PR head SHA and visible PR issue comments, then summarize the
 latest valid draft-gate and pre-approval checkpoint verdict comments. Always fail
@@ -1361,7 +1361,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     hasFullLabel,
     baseRef,
     headDeclaredKeys: bindHeadDeclaredKeys(options.headDeclaredKeys, options.headDeclaredKeysSha, currentHeadSha),
-    readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload, isTrusted: isLightTrackAuditAuthor }),
+    readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload }),
   });
   return {
     ok: true,

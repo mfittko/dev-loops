@@ -32,8 +32,10 @@ export function lightTrackTargets(prFacts, repo, pr) {
 // The keyless trust predicate: a maintainer association and no bot, as the gate-evidence workflow trigger requires. A configured reviewer or bot grants nothing.
 export const isLightTrackAuditAuthor = (comment) => isTrustedAssociation(comment?.author_association) && comment?.user?.type !== "Bot";
 
-// The keyless input: the operator's two-line audit comment for exactly this target, from an author `isTrusted` accepts.
-const isAuditComment = (comment, repo, target, isTrusted) => typeof comment?.body === "string" && isTrusted(comment)
+const NO_KEY_RECOVERY = "this host holds no light-track key, so it reads no grant: run the gate on the host where the operator answers the light-track question, or use the full gates";
+
+// The keyless input: the operator's two-line audit comment for exactly this target, from an author `isLightTrackAuditAuthor` accepts.
+const isAuditComment = (comment, repo, target) => typeof comment?.body === "string" && isLightTrackAuditAuthor(comment)
   && comment.body.replace(/\r\n/gu, "\n").trim().toLowerCase() === buildLightTrackComment({ repo, targetType: target.targetType, pr: target.number }).toLowerCase();
 
 // One complete paginated read; a failed page throws, so a partial read never counts.
@@ -44,13 +46,14 @@ const GRANT_READ_TIMEOUT_MS = 30_000;
 /**
  * Whether a verified light-track grant binds this PR. `boundary` is `dispatch`, `post` or `merge`. A keyed host (the ADR 0315 key exists) always
  * uses the keyed reader. A host without the key grants nothing at dispatch and post time; at merge time it accepts the trusted audit comment on a
- * bound target. `prComments` is the PR's complete REST comment list when the caller already holds it. `isTrusted` is the caller's
- * comment-trust predicate for a REST comment (an entry script that loaded the trust config passes it); without it the keyless read grants nothing.
+ * bound target. `prComments` is the PR's complete REST comment list when the caller already holds it.
  * @returns {Promise<{ granted: boolean, source: string|null, recovery: string|null }>}
  */
-export async function readLightTrack({ repo, pr, boundary, env = process.env, ghCommand, runChild, prComments = null, isTrusted = null }) {
+export async function readLightTrack({ repo, pr, boundary, env = process.env, ghCommand, runChild, prComments = null }) {
   const run = { env, ghCommand, timeoutMs: GRANT_READ_TIMEOUT_MS, ...(runChild ? { runChild } : {}) };
   const none = (recovery) => ({ granted: false, source: null, recovery });
+  const keyed = approvalKeyPresent(env);
+  if (!keyed && boundary !== "merge") return none(NO_KEY_RECOVERY);
   let fork;
   let targets;
   try {
@@ -63,7 +66,7 @@ export async function readLightTrack({ repo, pr, boundary, env = process.env, gh
   const [first] = targets;
   const askAgain = `ask the light-track question${boundary === "merge" ? " again" : ""} for ${first.targetType} #${first.number}: "${buildLightTrackQuestion({ repo, targetType: first.targetType, pr: first.number })}" (options Yes and No, under Claude Code)`;
   const granted = (target) => ({ granted: true, source: `${target.targetType} #${target.number}`, recovery: null });
-  if (approvalKeyPresent(env)) {
+  if (keyed) {
     for (const target of targets) {
       const read = readLightTrackGrant({ repo, targetType: target.targetType, number: target.number }, env);
       if (read.keyProblem) return none(`${read.keyProblem}. ${ASK_APPROVAL_KEY_RECOVERY}`);
@@ -71,11 +74,10 @@ export async function readLightTrack({ repo, pr, boundary, env = process.env, gh
     }
     return none(askAgain);
   }
-  if (boundary !== "merge" || typeof isTrusted !== "function") return none("this host holds no light-track key, so it reads no grant: run the gate on the host where the operator answers the light-track question, or use the full gates");
   try {
     for (const target of targets) {
       const comments = target.targetType === "PR" && Array.isArray(prComments) ? prComments : await readComments(repo, target.number, run);
-      if (comments.some((comment) => isAuditComment(comment, repo, target, isTrusted))) return granted(target);
+      if (comments.some((comment) => isAuditComment(comment, repo, target))) return granted(target);
     }
   } catch (error) {
     return none(`the light-track audit comments could not be read completely (${error?.message ?? error}); rerun the check`);

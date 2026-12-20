@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, execSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -446,10 +446,14 @@ function grantEnv(grants) {
   const dir = path.join(root, ".config", "dev-loops", "merge-approvals");
   mkdirSync(path.dirname(dir), { recursive: true });
   const env = { DEVLOOPS_APPROVAL_DIR: dir, DEVLOOPS_APPROVAL_TEST_MODE: "1" };
-  for (const { targetType, pr } of grants) {
-    const text = buildLightTrackQuestion({ repo: "o/n", targetType, pr });
+  for (const { targetType, pr, repo = "o/n", tamper = false } of grants) {
+    const text = buildLightTrackQuestion({ repo, targetType, pr });
     const q = { question: text, header: "Light track", options: GRANT_OPTIONS, multiSelect: false };
-    writeApprovalRecord({ approval: extractYesLightTrack({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }), session: "s1" }, { ...process.env, ...env });
+    const { id } = writeApprovalRecord({ approval: extractYesLightTrack({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }), session: "s1" }, { ...process.env, ...env });
+    if (tamper) {
+      const file = path.join(dir, `${id}.json`);
+      writeFileSync(file, readFileSync(file, "utf8").replace("Yes", "Yes "));
+    }
   }
   return { env, root };
 }
@@ -499,6 +503,8 @@ for (const [title, grants, facts, source] of [
 
 for (const [title, facts, grants, recovery] of [
   ["no grant", LINKED_ISSUE, [{ targetType: "issue", pr: 99 }], /ask the light-track question for issue #42: "Approve light track for o\/n issue #42\?"/],
+  ["a record that does not verify", LINKED_ISSUE, [{ targetType: "issue", pr: 42, tamper: true }], /ask the light-track question for issue #42/],
+  ["a grant for another repo", LINKED_ISSUE, [{ targetType: "issue", pr: 42, repo: "x/y" }], /ask the light-track question for issue #42/],
   ["a grant for another PR", { body: "", closingIssuesReferences: [], isCrossRepository: false }, [{ targetType: "PR", pr: 8 }], /Approve light track for o\/n PR #7\?/],
   ["two linked issues and no grant on the PR", { body: "", closingIssuesReferences: [ref(42), ref(43)], isCrossRepository: false }, [{ targetType: "issue", pr: 42 }], /Approve light track for o\/n PR #7\?/],
   ["a closing reference to an issue in another repo", { body: "", closingIssuesReferences: [ref(42, "x/y")], isCrossRepository: false }, [{ targetType: "issue", pr: 42 }], /Approve light track for o\/n PR #7\?/],

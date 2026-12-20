@@ -10,11 +10,8 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { buildLightTrackComment, buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 import { buildFanoutEnforcement, buildPreMergeGateCheck, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { enforcePostTimeFanoutMode } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { isLightTrackAuditAuthor, readLightTrack as readGrant } from "../../scripts/github/_gate-light-track-grant.mjs";
+import { readLightTrack } from "../../scripts/github/_gate-light-track-grant.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
-
-// detect-checkpoint-evidence.mjs passes its trust predicate for the keyless audit-comment read (pinned by the wiring test below).
-const readLightTrack = (options) => readGrant({ isTrusted: isLightTrackAuditAuthor, ...options });
 
 const REPO = "owner/repo";
 const PR = 17;
@@ -240,12 +237,10 @@ test("the keyless merge-time check refuses without the comment, with an untruste
   assert.match((await mergeCheck(fx, { readLightTrack: keyless(fx, { comments: { 42: new Error("HTTP 502") } }) })).failure, /could not be read completely/);
 });
 
-test("the keyless merge-time check refuses a bot-authored audit comment, and detect passes the bot-excluding predicate", async () => {
+test("the keyless merge-time check refuses a bot-authored audit comment", async () => {
   const fx = repoFixture();
   const bot = audit("issue", 42, { user: { login: "gate-bot[bot]", type: "Bot" } });
   assert.match((await mergeCheck(fx, { readLightTrack: keyless(fx, { comments: { 42: [bot] } }) })).failure, /Recovery: ask the light-track question again/);
-  // Production wiring: the entry script must hand the reader this predicate, not the broader REST-comment trust.
-  assert.match(fs.readFileSync(new URL("../../scripts/github/detect-checkpoint-evidence.mjs", import.meta.url), "utf8"), /isTrusted: isLightTrackAuditAuthor\b/);
 });
 
 test("the keyless merge-time check still refuses a floor with the comment present", async () => {

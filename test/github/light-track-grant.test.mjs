@@ -6,11 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { buildLightTrackComment, buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { isLightTrackAuditAuthor, lightTrackTargets, readLightTrack as readGrant } from "../../scripts/github/_gate-light-track-grant.mjs";
+import { lightTrackTargets, readLightTrack } from "../../scripts/github/_gate-light-track-grant.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
-
-// The entry scripts that read the keyless audit comment pass the trust predicate, as detect-checkpoint-evidence.mjs does.
-const readLightTrack = (options) => readGrant({ isTrusted: isLightTrackAuditAuthor, ...options });
 
 const REPO = "example/fixture";
 const PR = 7;
@@ -113,7 +110,9 @@ test("a record that does not verify reads no grant", async () => {
   const { id } = grant(f.env);
   const file = path.join(f.dir, `${id}.json`);
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("Yes", "Yes "));
-  assert.equal((await read(f, LINKED, "dispatch")).granted, false);
+  const result = await read(f, LINKED, "dispatch");
+  assert.equal(result.granted, false);
+  assert.match(result.recovery, /ask the light-track question for issue #42/);
 });
 
 test("two linked issues and no grant on the PR name the PR question", async () => {
@@ -214,12 +213,6 @@ test("the keyless merge-time read matches the repo case-insensitively and tolera
   assert.equal(result.granted, true);
 });
 
-test("the keyless merge-time read grants nothing when the caller passes no trust predicate", async () => {
-  const result = await readGrant({ repo: REPO, pr: PR, boundary: "merge", env: NO_APPROVAL_KEY_ENV, ...runner(prFacts()), prComments: [audit("PR", PR)] });
-  assert.equal(result.granted, false);
-  assert.match(result.recovery, /holds no light-track key/);
-});
-
 test("a failed comment read gives no grant and names the failed read", async () => {
   const result = await readLightTrack({ repo: REPO, pr: PR, boundary: "merge", env: NO_APPROVAL_KEY_ENV, ...runner(LINKED, { 42: new Error("HTTP 502") }), prComments: [] });
   assert.equal(result.granted, false);
@@ -228,10 +221,21 @@ test("a failed comment read gives no grant and names the failed read", async () 
 
 test("a failed PR facts read gives no grant and names the failed read", async () => {
   const runChild = async () => ({ code: 1, stdout: "", stderr: "HTTP 500" });
-  const result = await readLightTrack({ repo: REPO, pr: PR, boundary: "dispatch", env: NO_APPROVAL_KEY_ENV, runChild });
+  const result = await readLightTrack({ repo: REPO, pr: PR, boundary: "merge", env: NO_APPROVAL_KEY_ENV, runChild });
   assert.equal(result.granted, false);
   assert.match(result.recovery, /PR facts for the light-track grant could not be read/);
 });
+
+for (const boundary of ["dispatch", "post"]) {
+  test(`a keyless ${boundary} call names the missing key and runs no gh call, even when the PR facts read would fail`, async () => {
+    const calls = [];
+    const runChild = async (_command, args) => { calls.push(args); return { code: 1, stdout: "", stderr: "HTTP 500" }; };
+    const result = await readLightTrack({ repo: REPO, pr: PR, boundary, env: NO_APPROVAL_KEY_ENV, runChild });
+    assert.equal(result.granted, false);
+    assert.match(result.recovery, /this host holds no light-track key/);
+    assert.deepEqual(calls, []);
+  });
+}
 
 test("the keyless read of a fork PR refuses even with a trusted audit comment", async () => {
   const result = await readLightTrack({ repo: REPO, pr: PR, boundary: "merge", env: NO_APPROVAL_KEY_ENV, ...runner(prFacts({ isCrossRepository: true })), prComments: [audit("PR", PR)] });
