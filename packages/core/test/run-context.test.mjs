@@ -433,8 +433,7 @@ test("isClaudeHarness is true only when CLAUDECODE is exactly \"1\"", () => {
   assert.equal(isClaudeHarness({}), false);
 });
 
-// Issue 3224: a lane's run id persists in the worktree run-context file, which resolveRunId
-// reads as its last fallback when the caller passes its cwd.
+// Writer calls with a cwd can resolve the run id persisted at the linked-worktree root.
 function laneWorktree(runId = "devloops-lane") {
   const root = makeTempRoot();
   fs.writeFileSync(path.join(root, ".git"), "gitdir: ./.git-common/worktrees/lane\n");
@@ -444,17 +443,26 @@ function laneWorktree(runId = "devloops-lane") {
   return { root, nested };
 }
 
-test("resolveRunId reads the worktree run-context file last, from any directory of the worktree", () => {
+test("resolveRunId reads the lane file from any directory of the worktree, behind env carriers", () => {
   const { root, nested } = laneWorktree();
   assert.equal(resolveRunId({}, { cwd: root }), "devloops-lane");
   assert.equal(resolveRunId({}, { cwd: nested }), "devloops-lane");
-  // Every env carrier and the native Pi synthesis keep precedence over the file.
   assert.equal(resolveRunId({ DEVLOOPS_RUN_ID: "env-run" }, { cwd: nested }), "env-run");
   assert.equal(resolveRunId({ PI_SUBAGENT_RUN_ID: "pi-run" }, { cwd: nested }), "pi-run");
-  assert.equal(resolveRunId(nativePiEnv(), { cwd: nested }), "pi-session-session-abc");
   // A caller without cwd (hook guards, ensureRunId) stays env-only.
   assert.equal(resolveRunId({}), null);
   assert.equal(resolveRunId({}, { cwd: null }), null);
+});
+
+test("Pi children and deeper descendants use the lane file before their own synthesis", () => {
+  const { nested } = laneWorktree("pi-session-coordinator");
+  for (const [parent, child] of [["coordinator", "gate"], ["gate", "reviewer"]]) {
+    const env = nativePiEnv({ PI_SUBAGENT_PARENT_SESSION: parent, PI_SESSION_ID: child });
+    assert.equal(resolveRunId(env, { cwd: nested }), "pi-session-coordinator");
+    assert.equal(resolveRunId(env), `pi-session-${child}`);
+    assert.equal(resolveRunId(env, { cwd: laneWorktree("bad id").nested }), `pi-session-${child}`);
+    assert.equal(resolveRunId({ CLAUDECODE: "1", ...env }, { cwd: nested }), `pi-session-${child}`);
+  }
 });
 
 test("resolveRunId accepts only a well-formed run id from the run-context file", () => {
@@ -533,6 +541,34 @@ test("ensureLaneRunContext mints into the worktree once and then reuses the file
   const outside = makeTempRoot();
   fs.mkdirSync(path.join(outside, ".git")); // a main checkout, independent of any ancestor of os.tmpdir()
   assert.equal(ensureLaneRunContext({ env: {}, cwd: outside }), null);
+});
+
+test("ensureLaneRunContext persists the Pi claimant's synthesized id and reuses it on repeat", () => {
+  const env = nativePiEnv({ PI_SESSION_ID: "coordinator" });
+  const mintedAt = "2026-11-16T00:00:00Z";
+  for (const prior of [null, "pi-session-previous"]) {
+    const { root, nested } = laneWorktree(prior);
+    const expected = { runId: "pi-session-coordinator", minted: false, statePath: runContextPath(root) };
+    assert.deepEqual(ensureLaneRunContext({ env, cwd: nested, mintedAt }), expected);
+    assert.deepEqual(ensureLaneRunContext({ env, cwd: nested, mintedAt: "later" }), expected);
+    assert.deepEqual(readRunContext({ root }), { runId: expected.runId, mintedAt });
+    assert.deepEqual(fs.readdirSync(path.dirname(expected.statePath)), [path.basename(expected.statePath)]);
+  }
+  const main = makeTempRoot();
+  fs.mkdirSync(path.join(main, ".git"));
+  assert.deepEqual(ensureLaneRunContext({ env, cwd: main }), { runId: "pi-session-coordinator", minted: false, statePath: null });
+  assert.equal(fs.existsSync(runContextPath(main)), false);
+});
+
+test("ensureLaneRunContext can resolve a competing Pi claim without replacing the lane file", () => {
+  const { root, nested } = laneWorktree("pi-session-incumbent");
+  const file = runContextPath(root);
+  const before = fs.readFileSync(file, "utf8");
+  const env = nativePiEnv({ PI_SESSION_ID: "competitor" });
+  assert.deepEqual(ensureLaneRunContext({ env, cwd: nested, deferPiWrite: true }), {
+    runId: "pi-session-competitor", minted: false, statePath: null,
+  });
+  assert.equal(fs.readFileSync(file, "utf8"), before);
 });
 
 test("resolveRunContextRoot accepts only a .git file naming a worktrees/<name> git dir", () => {
@@ -619,6 +655,7 @@ test("a symlinked .pi dir or run-context file is rejected, never written through
   assert.throws(() => writeRunContext({ runId: "x", root: fileLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
   assert.throws(() => ensureLaneRunContext({ env: {}, cwd: fileLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
   assert.throws(() => ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: fileLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
+  assert.throws(() => ensureLaneRunContext({ env: nativePiEnv(), cwd: fileLink.root, deferPiWrite: true }), { code: "RUN_CONTEXT_SYMLINK" });
   // Reuse refuses too: a symlinked run-context file holding valid JSON is not reported as the lane file.
   const reuseLink = laneWorktree(null);
   fs.mkdirSync(path.join(reuseLink.root, ".pi"));

@@ -30,8 +30,9 @@ import {
   OPERATOR_BRIEFING,
 } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
 import { buildDevLoopHandoffEnvelope, resolveWorktreePath, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
+import { NATIVE_PI_CHILD_MARKER, NATIVE_PI_PARENT_SESSION_MARKER, NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { ISSUE_PARENT_QUERY, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
-import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, ensureAsyncRunnerOwnership, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
 // Every ok:true startup result carries the static operatorBriefing pointer.
 function assertOperatorBriefing(parsed) {
@@ -5696,6 +5697,69 @@ test("--pr --claim with a foreign runner owner stops with active_run_exists and 
     assert.equal(parsed.runnerClaim, undefined);
     assert.equal(readFileSync(runnerStatePath(tempDir), "utf8"), before);
   }, { prefix: "resolve-dev-loop-runner-claim-foreign-" });
+});
+
+async function initPrClaimWorktree(root) {
+  const main = path.join(root, "main");
+  const lane = path.join(root, "lane");
+  await mkdir(main);
+  await initFeatureBranchRepo(main);
+  const opts = { cwd: main, stdio: "ignore", timeout: 10_000 };
+  execFileSync("git", ["remote", "add", "origin", `git@github.com:${RUNNER_REPO}.git`], opts);
+  execFileSync("git", ["worktree", "add", "-b", "pr-740", lane], opts);
+  return lane;
+}
+
+const piClaimEnv = (id, parent = "main-session") => ({
+  [NATIVE_PI_SESSION_MARKER]: id,
+  [NATIVE_PI_CHILD_MARKER]: "1",
+  [NATIVE_PI_PARENT_SESSION_MARKER]: parent,
+});
+
+test("Pi --pr --claim persists and reuses the run id that a nested writer uses to heartbeat", async () => {
+  await withTempDir(async (tempDir) => {
+    const lane = await initPrClaimWorktree(tempDir);
+    const argv = ["--pr", "740", "--claim"];
+    const env = piClaimEnv("coordinator");
+    const runId = "pi-session-coordinator";
+    const file = path.join(lane, ".pi", "dev-loop-run-context.json");
+    const first = await runPrStartup(lane, undefined, argv, env);
+    assert.deepEqual(first.runnerClaim, { status: "claimed_new", runId });
+    assert.deepEqual(first.runContext, { runId, minted: false, statePath: file });
+    const { mintedAt } = JSON.parse(readFileSync(file, "utf8"));
+    const repeat = await runPrStartup(lane, undefined, argv, env);
+    assert.deepEqual(repeat.runnerClaim, { status: "refreshed", runId });
+    assert.deepEqual(repeat.runContext, first.runContext);
+    const retained = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(retained.mintedAt, mintedAt);
+    assert.ok(retained.lastHeartbeatAt);
+    const writer = await ensureAsyncRunnerOwnership({ repo: RUNNER_REPO, pr: 740, cwd: lane, requireExisting: true, env: piClaimEnv("reviewer", "gate") });
+    assert.equal(writer.status, "owner_confirmed", writer.message);
+    assert.equal(writer.runId, runId);
+  }, { prefix: "resolve-dev-loop-pi-runner-claim-" });
+});
+
+test("a competing Pi --pr --claim leaves the incumbent's lane file and runner claim unchanged", async () => {
+  await withTempDir(async (tempDir) => {
+    const lane = await initPrClaimWorktree(tempDir);
+    const owner = "pi-session-incumbent";
+    const claimFile = runnerStatePath(lane);
+    const laneFile = path.join(lane, ".pi", "dev-loop-run-context.json");
+    const claimed = await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId: owner, cwd: lane });
+    assert.equal(claimed.status, "claimed_new");
+    const contextBefore = JSON.stringify({ runId: owner, mintedAt: "2026-11-16T00:00:00Z" });
+    await mkdir(path.dirname(laneFile), { recursive: true });
+    await writeFile(laneFile, contextBefore);
+    const claimBefore = readFileSync(claimFile, "utf8");
+    const parsed = await runPrStartup(lane, undefined, ["--pr", "740", "--claim"], piClaimEnv("competitor"));
+    assert.equal(parsed.bundleKind, "needs_reconcile");
+    assert.equal(parsed.reason, "active_run_exists");
+    assert.match(parsed.nextAction, /already owned by run pi-session-incumbent/);
+    assert.equal(parsed.runnerClaim, undefined);
+    assert.equal(parsed.runContext, undefined);
+    assert.equal(readFileSync(laneFile, "utf8"), contextBefore);
+    assert.equal(readFileSync(claimFile, "utf8"), claimBefore);
+  }, { prefix: "resolve-dev-loop-pi-runner-contender-" });
 });
 
 test("--pr --claim with a corrupt runner state file fails closed with exit 1 and no started result", async () => {

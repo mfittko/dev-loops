@@ -9,7 +9,7 @@ import {
   resolveCheckpointStateFromArtifact,
 } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { CHECKPOINT_FILE, resolveCheckpointRepoRoot } from "./checkpoint-contract.mjs";
-import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { ensureLaneRunContext, isNativePiAsyncContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRunId, resolveRuntimeHarness, runContextEnv } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
 import { shellWord } from "../lib/timeout-flag.mjs";
@@ -1799,17 +1799,18 @@ export function buildResolveDevLoopStartupResult(input, {
 }
 /**
  * `--claim` gives the lane a run id that later commands resolve without `DEVLOOPS_RUN_ID`
- * (a Claude Code Bash call drops exported env vars): reuse a resolvable run id, else mint
- * one into `<worktree>/.pi/dev-loop-run-context.json`. Native Codex is left untouched. Outside a
- * linked worktree no file can be written, so the claim refuses with the command that creates the
- * lane worktree, instead of leaving later writers on `skipped_no_async_run_id`.
+ * (a Claude Code Bash call drops exported env vars, and Pi children have their own sessions).
+ * Reuse a resolvable id or mint one into `<worktree>/.pi/dev-loop-run-context.json`. For PR
+ * claims, publish a Pi-synthesized id only after the runner claim succeeds. Native Codex is
+ * unchanged. Without a resolvable id outside a linked worktree, return the command that
+ * creates the lane worktree instead of leaving writers on `skipped_no_async_run_id`.
  */
 export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, issue, pr }) {
   // A needs_reconcile stop or a no-strategy route is not a started lane: keep its own nextAction and write no file.
   if (!claim || result?.ok !== true || result.bundleKind === "needs_reconcile" || result.selectedStrategy === "none") return result;
   let runContext;
   try {
-    runContext = ensureLaneRunContext({ env, cwd });
+    runContext = ensureLaneRunContext({ env, cwd, deferPiWrite: pr !== undefined && result.runnerClaim === undefined });
   } catch (error) {
     if (error?.code !== "RUN_CONTEXT_SYMLINK") throw error;
     return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${error.message}. Remove the symlink at ${error.path} (\`rm ${shellWord(error.path)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives);
@@ -1994,15 +1995,22 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       env: adapter.getEnv(),
     });
   }
-  try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
+  const env = adapter.getEnv();
+  const claimContext = { claim: options.claim, env, cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr };
+  // A Pi claimant must only heartbeat its own lane file, not borrow an incumbent's id.
+  const piClaimId = options.claim && resolveRuntimeHarness(env) === "pi" && isNativePiAsyncContext(env) ? resolveRunId(env) : null;
+  try { refreshRunContextHeartbeat({ env: piClaimId === null ? env : runContextEnv(piClaimId), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
   let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
     asyncStartMode,
     adapter,
     config: devLoopConfig,
     claim: options.claim,
-  }), { claim: options.claim, env: adapter.getEnv(), cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr });
+  }), claimContext);
   if (options.claim && result.ok === true) {
     result = await withPrRunnerClaim(result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
+    if (piClaimId !== null && result.runnerClaim && result.runContext.statePath === null) {
+      result = withClaimRunContext(result, claimContext);
+    }
   }
   if (options.issue !== undefined && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
     result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv() });

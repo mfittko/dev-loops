@@ -6,8 +6,8 @@
  * human-comment gating), and provides a mint-and-propagate path only on the dispatch surfaces
  * that can carry an env — e.g. the Claude Code harness, where dev-loops itself mints and sets
  * `DEVLOOPS_RUN_ID` when it spawns the async subagent. The Pi `subagent` tool exposes no env
- * parameter, so dev-loops cannot inject a run id into a Pi child; a Pi native child's id is
- * synthesized from `PI_SESSION_ID` instead (see below).
+ * parameter, so dev-loops cannot inject a run id into a Pi child. A native Pi lane
+ * claims with an id synthesized from `PI_SESSION_ID` instead (see below).
  *
  * Other harnesses may already inject their own run-id var: pi-subagents <= 0.64 injected
  * `PI_SUBAGENT_RUN_ID` (not `DEVLOOPS_RUN_ID`) into each async subagent's child env, so that
@@ -19,16 +19,15 @@
  * `PI_`-prefixed subprocess-env block entirely, so that legacy alias is no longer injected.
  * The native async runner instead marks a child with `PI_SUBAGENT_CHILD=1` plus a non-empty
  * `PI_SUBAGENT_PARENT_SESSION` (see `NATIVE_PI_ASYNC_MARKERS`). Those markers carry no run id,
- * so `resolveRunId` synthesizes a stable one from the child's `PI_SESSION_ID` when available,
- * falling back to the parent session when it is absent (same parent session -> same id),
- * rather than returning null and degrading run-id consumers (runner ownership, checkpoint verdicts).
+ * so without a carrier or lane file, `resolveRunId` synthesizes a stable id from the child's
+ * `PI_SESSION_ID` when available, falling back to the parent session when it is absent.
  *
  * Native Codex context uses bounded first-record metadata IO via resolveNativeCodexContext;
- * CODEX_THREAD_ID is only a lookup key. Pi/Claude retain their existing marker precedence.
+ * CODEX_THREAD_ID is only a lookup key.
  *
- * A Claude Code Bash call does not keep an exported env var for the next call, so a lane's
- * run id also persists in `<worktree>/.pi/dev-loop-run-context.json` (`ensureLaneRunContext`),
- * which `resolveRunId` reads as its last fallback when the caller passes its cwd.
+ * Startup persists the lane's run id in `<worktree>/.pi/dev-loop-run-context.json`
+ * (`ensureLaneRunContext`). It serves Claude Code calls that lose exported env vars
+ * and Pi descendants whose session ids differ from the lane coordinator's.
  */
 
 import crypto from "node:crypto";
@@ -319,12 +318,10 @@ function resolveNativePiChildSessionId(env) {
  * Resolve the active run id; native Codex performs bounded metadata IO.
  *
  * Verified native Codex identity takes precedence over inherited carriers and fails closed.
- * Outside Codex, a run-id carrier wins when present. With none present, a native Pi async context synthesizes
- * a stable id: the child's own session id when available, else the parent session id.
- * When `cwd` is given, the last fallback is the run-context file at the linked-worktree root of
- * `cwd`, which `loop startup --claim` writes for a lane whose harness carries no env
- * across tool calls (Claude Code). Callers that own a runner claim pass their cwd; a caller
- * without `cwd` (hook guards, `ensureRunId`) stays env-only. No run id at all returns null.
+ * Outside Codex, a run-id carrier wins when present. On Pi, writers that pass `cwd`
+ * use the live lane file at the linked-worktree root before native session synthesis.
+ * Synthesis uses the child's session id when available, else the parent session id.
+ * Callers without `cwd` (hook guards, `ensureRunId`) stay env-only. No id returns null.
  *
  * @param {Record<string, string|undefined>} [env]
  * @param {{ cwd?: string|null, fs?: typeof import("node:fs") }} [options]
@@ -341,14 +338,15 @@ export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault } =
       return value.trim();
     }
   }
-  if (isNativePiAsyncContext(env)) {
-    const childSessionId = resolveNativePiChildSessionId(env);
-    return synthesizePiRunId(childSessionId ?? env[NATIVE_PI_PARENT_SESSION_MARKER]);
+  const nativePiAsync = isNativePiAsyncContext(env);
+  // Keep the existing precedence on Claude even if its environment carries Pi markers.
+  if (typeof cwd === "string" && cwd.length > 0 && !(nativePiAsync && isClaudeHarness(env))) {
+    const root = resolveRunContextRoot(cwd, { fs });
+    const fileRunId = root === null ? null : readRunContext({ root, fs })?.runId ?? null;
+    // The file can arrive with PR content, so only a well-formed id becomes the lane identity.
+    if (fileRunId !== null && FILE_RUN_ID_PATTERN.test(fileRunId)) return fileRunId;
   }
-  const root = typeof cwd === "string" && cwd.length > 0 ? resolveRunContextRoot(cwd, { fs }) : null;
-  const fileRunId = root === null ? null : readRunContext({ root, fs })?.runId ?? null;
-  // The file can arrive with PR content, so only a well-formed id becomes the lane identity.
-  return fileRunId !== null && FILE_RUN_ID_PATTERN.test(fileRunId) ? fileRunId : null;
+  return nativePiAsync ? synthesizePiRunId(resolveNativePiChildSessionId(env) ?? env[NATIVE_PI_PARENT_SESSION_MARKER]) : null;
 }
 
 const FILE_RUN_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -436,8 +434,8 @@ function assertNoRedirectedRunContext(file, fs) {
  * @param {string} params.root
  * @param {string} [params.mintedAt] - ISO timestamp; defaults to now. Tests pass a fixed
  *   value for determinism; real runs get a useful inspection/recovery timestamp.
- * @param {boolean} [params.atomic] - Publish with a hard link so a concurrent startup that already
- *   won keeps its file; an unusable existing file is replaced.
+ * @param {boolean|"replace"} [params.atomic] - `true` publishes with a hard link so a concurrent
+ *   mint that won keeps its file; `"replace"` publishes a claimed id by atomic replacement.
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {string|null} The path written, or null when `atomic` found a usable concurrent winner.
  */
@@ -458,8 +456,12 @@ export function writeRunContext({ runId, root, mintedAt, atomic = false, fs = fs
     return file;
   }
   const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  fs.writeFileSync(tmp, body, "utf8");
   try {
+    fs.writeFileSync(tmp, body, "utf8");
+    if (atomic === "replace") {
+      fs.renameSync(tmp, file);
+      return file;
+    }
     try {
       fs.linkSync(tmp, file);
     } catch (error) {
@@ -585,35 +587,44 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
 /**
  * Give a claiming lane a run id that later commands resolve without an env var.
  *
- * `loop startup --claim` calls this with its working directory. A run id that already
- * resolves (env, Pi synthesis, or the worktree's run-context file) is reused; otherwise
- * `ensureRunId` mints one and writes `<worktree>/.pi/dev-loop-run-context.json`. Native
- * Codex keeps its verified thread identity, so this never mints or writes there.
+ * `loop startup --claim` resolves the claimant before looking at the lane file, so a
+ * competing Pi session keeps its own id. Persist the Pi synthesis or a carrier for later
+ * writers; otherwise reuse the file or mint through `ensureRunId`. Native Codex never
+ * mints or writes here.
  *
  * @param {object} params
  * @param {Record<string, string|undefined>} [params.env]
  * @param {string} params.cwd
  * @param {string} [params.mintedAt]
+ * @param {boolean} [params.deferPiWrite] - Resolve and check the Pi path without publishing a
+ *   new synthesized id; PR startup publishes it only after the runner claim succeeds.
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {{ runId: string, minted: boolean, statePath: string|null }|null} `statePath` is the
  *   run-context file path when that file holds the id (minted, persisted or reused), else null.
- *   The result is null on native Codex, in the main checkout, or outside a checkout.
+ *   The result is null on native Codex or when outside a linked worktree with no env identity.
  */
-export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fsDefault } = {}) {
-  if (resolveRuntimeHarness(env) === "codex") return null;
-  const existing = resolveRunId(env, { cwd, fs });
+export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, deferPiWrite = false, fs = fsDefault } = {}) {
+  const harness = resolveRuntimeHarness(env);
+  if (harness === "codex") return null;
+  const envRunId = resolveRunId(env);
+  const existing = envRunId ?? resolveRunId(env, { cwd, fs });
   const root = resolveRunContextRoot(cwd, { fs });
   if (existing) {
-    // An env-supplied id is persisted so later env-free writers share the coordinator's identity.
-    const envId = RUN_ID_MARKERS.map((marker) => env?.[marker]?.trim?.()).find(Boolean);
     if (root === null) return { runId: existing, minted: false, statePath: null };
-    // Reuse of the id the lane file holds reports that file, so a repeat startup shows the reuse.
+    // The live lane file wins for writers; a repeat claim reuses it without rewriting it.
+    const file = runContextPath(root);
     if (readRunContext({ root, fs })?.runId === existing) {
-      assertNoRedirectedRunContext(runContextPath(root), fs);
-      return { runId: existing, minted: false, statePath: runContextPath(root) };
+      assertNoRedirectedRunContext(file, fs);
+      return { runId: existing, minted: false, statePath: file };
     }
-    if (envId !== existing || !FILE_RUN_ID_PATTERN.test(existing)) return { runId: existing, minted: false, statePath: null };
-    const statePath = writeRunContext({ runId: existing, root, mintedAt, fs });
+    const envId = RUN_ID_MARKERS.map((marker) => env?.[marker]?.trim?.()).find(Boolean);
+    const synthesizedPi = harness === "pi" && envRunId !== null && envId === undefined;
+    if ((envId !== existing && !synthesizedPi) || !FILE_RUN_ID_PATTERN.test(existing)) return { runId: existing, minted: false, statePath: null };
+    if (synthesizedPi && deferPiWrite) {
+      assertNoRedirectedRunContext(file, fs);
+      return { runId: existing, minted: false, statePath: null };
+    }
+    const statePath = writeRunContext({ runId: existing, root, mintedAt, fs, atomic: synthesizedPi ? "replace" : false });
     excludeRunContextFile(root, fs);
     return { runId: existing, minted: false, statePath };
   }
