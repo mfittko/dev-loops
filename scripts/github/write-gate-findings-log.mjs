@@ -880,7 +880,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   const [hasEmitPlan, hasReviewsDir] = await Promise.all([exists(emitPlanPath), exists(reviewsDir)]);
   const fanoutEvidence = hasEmitPlan ? `emit plan ${emitPlanPath}` : hasReviewsDir ? `per-angle findings dir ${reviewsDir}` : null;
   if (fanoutEvidence && options.executionMode === "inline_single_agent") {
-    throw parseError(`--execution-mode inline_single_agent is refused: ${fanoutEvidence} exists at this head, so the round is fanout_fanin`);
+    throw parseError(`--execution-mode inline_single_agent is refused: ${fanoutEvidence} exists at this head, so the round is fanout_fanin. Recovery: a round that started as fan-out stays fan-out at this head, so finish it with --execution-mode fanout_fanin`);
   }
   if (hasReviewsDir && !hasEmitPlan && options.executionMode === undefined) {
     throw parseError(`--execution-mode is required: per-angle findings dir ${reviewsDir} exists at this head but no emit plan does, so pass --execution-mode fanout_fanin`);

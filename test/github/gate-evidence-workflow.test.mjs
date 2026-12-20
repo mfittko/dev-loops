@@ -103,8 +103,10 @@ test("gate-evidence workflow re-fires on review submission, review comments, and
       "(github.event_name == 'issue_comment' && github.event.issue.pull_request && " +
       "(startsWith(github.event.comment.body, '### Gate review:') || " +
       "startsWith(github.event.comment.body, 'approve merge ') || " +
+      "startsWith(github.event.comment.body, 'approve light-track ') || " +
       "startsWith(github.event.comment.body, '<!-- dev-loops:carried-heads:v1') || " +
-      "startsWith(github.event.changes.body.from, 'approve merge ')) && " +
+      "startsWith(github.event.changes.body.from, 'approve merge ') || " +
+      "startsWith(github.event.changes.body.from, 'approve light-track ')) && " +
       "contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), github.event.comment.author_association))",
   );
   // #2189: the approve-merge marker must be a re-fire trigger, not just the
@@ -121,6 +123,16 @@ test("gate-evidence workflow re-fires on review submission, review comments, and
   assert.ok(
     collapsedIf.includes("startsWith(github.event.changes.body.from, 'approve merge ')"),
     "edit-away retraction of an approve-merge marker must re-fire gate-evidence (fail-closed)",
+  );
+  // The operator's light-track audit comment re-fires the check, so a grant posted on the PR reaches the keyless merge-time check; the
+  // exact-composition pin above keeps it under the author_association guard.
+  assert.ok(
+    collapsedIf.includes("startsWith(github.event.comment.body, 'approve light-track ')"),
+    "a trusted light-track audit comment must re-fire gate-evidence",
+  );
+  assert.ok(
+    collapsedIf.includes("startsWith(github.event.changes.body.from, 'approve light-track ')"),
+    "an edit-away of a light-track audit comment must re-fire gate-evidence (fail-closed)",
   );
   // Carried-heads record comment re-fires the check (ADR 0186); the exact-composition
   // pin above keeps it under the author_association guard and anchored with startsWith

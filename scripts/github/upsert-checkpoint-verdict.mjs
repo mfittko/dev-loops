@@ -24,6 +24,7 @@ import { applyTick } from "./tick-verified-checkboxes.mjs";
 import { editPr } from "./edit-pr.mjs";
 import { editIssue } from "./edit-issue.mjs";
 import { buildFanoutEnforcement, detectCheckpointEvidence, evaluateInlineFanoutMode } from "./detect-checkpoint-evidence.mjs";
+import { readLightTrack } from "./_gate-light-track-grant.mjs";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { deriveLoopCiStatusFromRollup } from "@dev-loops/core/loop/copilot-ci-status";
@@ -1897,7 +1898,8 @@ function hideCommentDelimiters(text) {
 function renderExecutionModeLine(executionMode, inlineReason) {
   const mode = executionMode ?? DEFAULT_EXECUTION_MODE;
   if (mode === "inline_single_agent") {
-    const reason = typeof inlineReason === "string" ? collapseWhitespace(inlineReason) : "";
+    // The light-track source names its target as a type word and a number, with no hash, so the comment id guard stays quiet.
+    const reason = typeof inlineReason === "string" ? collapseWhitespace(neutralizeBareIssuePrIds(inlineReason)) : "";
     return reason.length > 0
       ? `**Execution mode:** inline_single_agent — ${reason}`
       : "**Execution mode:** inline_single_agent";
@@ -2418,7 +2420,7 @@ export function buildCoordinationEvaluatorInput({
 // acceptance predicate (buildFanoutEnforcement + evaluateInlineFanoutMode) so
 // the two boundaries can never drift apart. Throws when the candidate does
 // not qualify; resolves silently otherwise.
-async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inlineReason, headSha, convergedFixerCommit = null, config }, { env, ghCommand, repoRoot, runChild, prViewMemo }) {
+export async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inlineReason, headSha, convergedFixerCommit = null, config }, { env, ghCommand, repoRoot, runChild, prViewMemo }) {
   let hasFullLabel = false;
   let baseRef = null;
   // Light-mode facts only matter for an inline candidate under active
@@ -2468,6 +2470,8 @@ async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inline
     cwd: repoRoot,
     hasFullLabel,
     baseRef,
+    // Post time reads the keyed grant only: a host without the key runs the full track.
+    readLightTrack: () => readLightTrack({ repo, pr, boundary: "post", env, ghCommand, runChild }),
   });
   if (!fanoutEnforcement.required) return fanoutEnforcement;
   for (const gateResult of fanoutEnforcement.gates) {

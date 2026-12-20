@@ -420,6 +420,8 @@ export function computeSizeBudget({
     ambiguous: diffAnalysis.ambiguous,
     fullDiffMissing: diffAnalysis.fullDiffMissing,
     configErrorCount,
+    // Unknown-category files with changed lines; the light-track floor of resolveGateDispatchMode reads this list.
+    unclassifiedPaths,
     reasons,
   };
 }
