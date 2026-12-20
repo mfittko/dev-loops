@@ -1262,9 +1262,25 @@ test("a failed audit comment post removes the just-written record, names the pos
   fs.writeFileSync(f.stub, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${f.out}"\nif [ "$1" = api ]; then printf 'open false\\n'; else exit 1; fi\n`, { mode: 0o755 });
   const text = hookText(runHook(POST_HOOK, ltPayload(), f.env));
   assert.match(text, /light track not recorded: the post step failed/);
-  assert.match(text, /No grant was kept\./);
+  assert.match(text, /The record was removed, but the audit comment may still exist on the target\. Check the target before asking again\./);
   assert.deepEqual(recordFiles(f), [], "the record is removed");
   assert.equal(lightGranted(f.env).granted, false);
+});
+
+test("a failed record removal after a failed post reports only the error code, never the record path or id", { skip: process.getuid?.() === 0 }, () => {
+  const f = ltFixture();
+  // The stub makes the approval directory read-only during the post, so the removal that follows fails with EACCES.
+  fs.writeFileSync(f.stub, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${f.out}"\nif [ "$1" = api ]; then printf 'open false\\n'; else chmod 500 "${f.dir}"; exit 1; fi\n`, { mode: 0o755 });
+  try {
+    const text = hookText(runHook(POST_HOOK, ltPayload(), f.env));
+    const [id] = recordFiles(f).map((name) => name.replace(/\.json$/, ""));
+    assert.ok(id, "the record remains");
+    assert.match(text, /A record remains on this machine \(EACCES\)/);
+    assert.equal(text.includes(id), false, "the output holds no record id");
+    assert.equal(text.includes(f.dir), false, "the output holds no approval directory path");
+  } finally {
+    fs.chmodSync(f.dir, 0o700);
+  }
 });
 
 test("the keyed reader grants only the one repo, target type and number that the signed question names", () => {
