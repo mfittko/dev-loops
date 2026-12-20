@@ -30,6 +30,11 @@ Definitions:
 - **No-op**: the existing test suite for the other harness passes unmodified — no assertion needed to change, no new test required, because the seam does not fire for that harness.
 - **Explicitly validated**: a new or updated test directly asserts the other harness's resulting behavior (not merely "did not throw"), covering both the case where the seam is inert and the case where it participates.
 
+## Pi-only prose in shared docs
+
+<!-- rule: CROSS-HARNESS-PI-ONLY-MIRROR -->
+`CROSS-HARNESS-PI-ONLY-MIRROR`: In a shared doc with a `.claude/` mirror, authors MUST wrap prose that applies only to the Pi runtime between &lt;!-- pi-only --&gt; and &lt;!-- /pi-only --&gt;. Keep shared comparisons and Claude-specific guidance outside those blocks.
+
 ## Claude-Code-path test inventory
 
 When a change targets a Claude-Code-specific seam, the following suites are the baseline that MUST stay green, and are the first place to add coverage for a Pi-originated change that MUST NOT regress Claude Code:
