@@ -127,7 +127,9 @@ Inputs:
                                a follow-up issue after the merge). The result carries
                                closingRelationship { issue, released, reason, recovery }.
   --tmp-root <path>            Ledger root for the round count and prior-round reads; pass the
-                               ledger writer's --tmp-root. Default: the main checkout's tmp/.
+                               ledger writer's --tmp-root. A stop for a human spec decision
+                               writes gate-human-decisions/<repo slug>/pr-<n>/<gate>-<head>.json
+                               under this root. Default: the main checkout's tmp/.
   --context-tmp-root <path>    Root of the round's gate-context bundle and keyed emit plan; pass the
                                ledger writer's --context-tmp-root. Default: tmp/.
   --repo-root <path>           Root used to resolve relative --findings-file /
