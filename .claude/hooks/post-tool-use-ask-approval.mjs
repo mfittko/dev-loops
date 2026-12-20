@@ -69,7 +69,7 @@ if (hasHookCommitQuestion(input)) {
     // A record without its audit comment would be a live grant, so a failed post removes the record the write just made.
     let removal = "";
     if (step === "post" && recordId) {
-      try { rmSync(path.join(approvalDir(process.env), `${recordId}.json`), { force: true }); removal = " No grant was kept."; } catch (rmError) { removal = ` A record remains on this machine (${rmError?.message ?? rmError}).`; }
+      try { rmSync(path.join(approvalDir(process.env), `${recordId}.json`), { force: true }); removal = " The record was removed, but the audit comment may still exist on the target. Check the target before asking again."; } catch (rmError) { removal = ` A record remains on this machine (${rmError?.code ?? "removal failed"}).`; }
     }
     tell(`GATE-EXEC-PROPORTIONALITY: light track not recorded: the ${step} step failed (${error?.message ?? error}).${removal} ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : LIGHT_TRACK_ASK_AGAIN}`);
   }
