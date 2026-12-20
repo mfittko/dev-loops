@@ -216,13 +216,13 @@ For issue targets, authoritative issue↔PR linkage resolution remains part of s
 
 First-match-wins routing posture:
 
-1. blocked or not-authorized state -> stop and ask for a human decision
-2. done -> terminal stop
-3. merge-ready + `authorization=needs_confirmation` -> `waiting_for_merge_authorization`
-4. approval-ready with explicit current-head `pre_approval_gate` evidence, or merge-ready + `authorization=authorized` with the same evidence -> `final_approval`
-5. waiting -> `wait_watch`
-6. local branch / local phase -> `local_implementation`
-7. explicit UX-refinement request (`refine_issue_ux` intent) on an issue target with `linkedPr` -> fail closed to `needs_reconcile`
+1. explicit UX-refinement request (`refine_issue_ux` intent) on a non-issue target or an issue target with `linkedPr` -> fail closed to `needs_reconcile`, checked before every stop below
+2. blocked or not-authorized state -> stop and ask for a human decision
+3. done -> terminal stop
+4. merge-ready + `authorization=needs_confirmation` -> `waiting_for_merge_authorization`
+5. approval-ready with explicit current-head `pre_approval_gate` evidence, or merge-ready + `authorization=authorized` with the same evidence -> `final_approval`
+6. waiting -> `wait_watch`
+7. local branch / local phase -> `local_implementation`
 8. issue target with `linkedPr` -> route as the linked PR with the same ownership/actor state
 9. explicit UX-refinement request (`refine_issue_ux` intent) on an issue target without `linkedPr` -> `ux_refine`
 10. issue target without `linkedPr` -> `issue_intake`
