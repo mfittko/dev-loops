@@ -5455,6 +5455,35 @@ test("withClaimRunContext refuses outside a linked worktree except on native Cod
   }
 });
 
+test("issue and PR worktree retries preserve the original optional repo check and modifiers", async () => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd, { remote: "git@github.com:org/b.git", commit: null });
+    const started = { ok: true, selectedStrategy: "copilot_pr_followup", bundle: {} };
+    for (const [target, flags] of [
+      [{ issue: 511, lightweight: true }, ["--issue", "511", "--claim", "--lightweight", "--no-reconcile"]],
+      [{ pr: 740 }, ["--pr", "740", "--claim", "--no-reconcile"]],
+    ]) {
+      for (const repo of [undefined, " Org/A ", "org/a'b"]) {
+        const refusal = withClaimRunContext(started, { ...target, claim: true, env: {}, cwd, repo, reconcile: false });
+        const retry = refusal.nextAction.match(/then re-run `loop startup ([^`]+)`/u)?.[1];
+        assert.ok(retry, refusal.nextAction);
+        // Tokenize at the shell boundary without running startup through the shell.
+        const words = execFileSync("/bin/sh", ["-c", `set -- ${retry}; printf '%s\\0' "$@"`], { encoding: "utf8", timeout: 5000 }).split("\0").slice(0, -1);
+        const parsed = parseResolveDevLoopStartupCliArgs(words);
+        assert.equal(parsed.repo, repo);
+        assert.deepEqual(words, repo === undefined ? flags : [...flags, `--repo=${repo}`]);
+        if (repo !== undefined) {
+          const rejected = await runNode(words, { cwd, env: {} });
+          assert.equal(rejected.code, 1);
+          assert.match(rejected.stderr, /does not match the resolved repository org\/b/);
+          assert.throws(() => readFileSync(runContextPath(cwd)), { code: "ENOENT" });
+          assert.equal(fs.existsSync(path.join(cwd, ".pi")), false);
+        }
+      }
+    }
+  });
+});
+
 test("--claim refuses with a remedy when the run-context file is a symlink (PR 3235)", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "startup-claim-symlink-"));
   try {
@@ -5469,7 +5498,7 @@ test("--claim refuses with a remedy when the run-context file is a symlink (PR 3
   }
 });
 
-test("loop startup refreshes lastHeartbeatAt only when the resolved run id matches the file (issue 1963)", async () => {
+test("Claude loop startup refreshes lastHeartbeatAt only when the resolved run id matches the file (issue 1963)", async () => {
   await withTempDir(async (tempDir) => {
     writeFileSync(path.join(tempDir, ".git"), "gitdir: ./.git-common/worktrees/lane\n");
     mkdirSync(path.join(tempDir, ".pi"));
@@ -5482,11 +5511,11 @@ test("loop startup refreshes lastHeartbeatAt only when the resolved run id match
       issueLinkageResolution: "not_applicable",
     });
     // A foreign run id (the loop info preview) writes nothing.
-    await runNode(["--input", inputPath], { cwd: tempDir, env: { DEVLOOPS_RUN_ID: "info-readonly-placeholder" } });
+    await runNode(["--input", inputPath], { cwd: tempDir, env: { CLAUDECODE: "1", DEVLOOPS_RUN_ID: "info-readonly-placeholder" } });
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), stamped);
     // Two matching startups keep runId and mintedAt, move only lastHeartbeatAt, and leave no temp file.
     for (let i = 0; i < 2; i++) {
-      await runNode(["--input", inputPath], { cwd: tempDir, env: { DEVLOOPS_RUN_ID: "devloops-lane" } });
+      await runNode(["--input", inputPath], { cwd: tempDir, env: { CLAUDECODE: "1", DEVLOOPS_RUN_ID: "devloops-lane" } });
       const after = JSON.parse(readFileSync(file, "utf8"));
       assert.equal(after.runId, stamped.runId);
       assert.equal(after.mintedAt, stamped.mintedAt);
@@ -5720,12 +5749,18 @@ async function initPrClaimWorktree(root, { enclosing = false } = {}) {
   return lane;
 }
 
-test("PR claim fixture ignores ambient Git directory, worktree and index overrides", async () => {
+function initPrClaimMain(cwd) {
+  initGitFixture(cwd, { remote: `git@github.com:${RUNNER_REPO}.git`, commit: null });
+}
+
+test("PR claim fixtures ignore ambient Git directory, worktree and index overrides", async () => {
   await withTempDir(async (tempDir) => {
     const foreign = path.join(tempDir, "foreign");
     const fixture = path.join(tempDir, "fixture");
+    const main = path.join(tempDir, "main-only");
     await mkdir(foreign);
     await mkdir(fixture);
+    await mkdir(main);
     initGitFixture(foreign, { branch: "foreign", commit: null });
     await writeFile(path.join(foreign, "tracked"), "foreign\n");
     runGitFixture(foreign, ["add", "tracked"]);
@@ -5744,6 +5779,7 @@ test("PR claim fixture ignores ambient Git directory, worktree and index overrid
     try {
       Object.assign(process.env, overrides);
       lane = await initPrClaimWorktree(fixture);
+      initPrClaimMain(main);
     } finally {
       for (const [name, value] of Object.entries(previous)) {
         if (value === undefined) delete process.env[name];
@@ -5752,6 +5788,7 @@ test("PR claim fixture ignores ambient Git directory, worktree and index overrid
       assert.deepEqual(snapshot(), before);
     }
     assert.equal(runGitFixture(lane, ["branch", "--show-current"]), "pr-740");
+    assert.equal(runGitFixture(main, ["remote", "get-url", "origin"]), `git@github.com:${RUNNER_REPO}.git`);
   });
 });
 
@@ -6174,7 +6211,7 @@ test("Pi main-checkout startup claims only identities ordinary writers can resol
     [piClaimEnv("child", "parent"), "pi-session-child"],
   ]) {
     await withTempDir(async (cwd) => {
-      await initRepoWithOrigin(cwd);
+      initPrClaimMain(cwd);
       await writeFile(path.join(cwd, ".devloops"), "version: 1\nworkflow:\n  asyncStartMode: allowed\n");
       const result = await runPrStartup(cwd, undefined, undefined, env);
       assert.throws(() => readFileSync(runContextPath(cwd)), { code: "ENOENT" });
@@ -6253,7 +6290,7 @@ test("Pi unlinked issue claims heartbeat only after accepting the lane id and pa
   });
 });
 
-test("Pi ordinary PR startup heartbeats only its own lane, under the PR lock and without refreshing the runner claim", async () => {
+for (const source of ["--pr", "--input"]) test(`Pi ${source} startup heartbeats only its own lane, under the PR lock and without refreshing the runner claim`, async () => {
   await withTempDir(async (cwd) => {
     const lane = await initPrClaimWorktree(cwd);
     const first = piClaimEnv("first");
@@ -6265,7 +6302,22 @@ test("Pi ordinary PR startup heartbeats only its own lane, under the PR lock and
     // Fix the starting bytes so detecting a heartbeat does not depend on clock resolution.
     writeRunContext({ runId: started.runContext.runId, root: lane });
     const before = readFileSync(file, "utf8");
-    const preview = (env) => runPrStartup(lane, undefined, ["--pr", "740", "--no-reconcile"], env);
+    const inputFor = (pr, extra = {}) => ({
+      currentState: { target: { kind: "pr", pr }, ownership: "copilot", nextActor: "copilot", status: "active", authorization: "authorized" },
+      artifactState: "open", issueLinkageResolution: "not_applicable", loopState: "pr_followup_start", ...extra,
+    });
+    const inputPath = await writeTempJson(cwd, "preview.json", inputFor(740));
+    const args = source === "--input" ? [source, inputPath] : ["--pr", "740", "--no-reconcile"];
+    const preview = (env) => runPrStartup(lane, undefined, args, env);
+    if (source === "--input") {
+      for (const [pr, extra] of [[0, {}], ["740/other", {}], [740, { intent: "review_pr" }], [740, { intent: "inspect_state" }]]) {
+        await writeTempJson(cwd, "preview.json", inputFor(pr, extra));
+        assert.equal((await preview(first)).runnerClaim, undefined);
+        assert.equal(readFileSync(file, "utf8"), before);
+        assert.equal(readFileSync(claimFile, "utf8"), claimBefore);
+      }
+      await writeTempJson(cwd, "preview.json", inputFor(740));
+    }
     assert.equal((await preview(other)).runnerClaim, undefined);
     assert.equal(readFileSync(file, "utf8"), before);
     assert.equal((await preview({ ...first, DEVLOOPS_OWNERSHIP_BYPASS: "1" })).runnerClaim, undefined);
@@ -6285,8 +6337,9 @@ test("Pi ordinary PR startup heartbeats only its own lane, under the PR lock and
       claimDuringHeartbeat = readFileSync(claimFile, "utf8");
     });
     try {
-      assert.equal((await preview(first)).runnerClaim, undefined);
-      assert.equal(locked, true);
+      const previewResult = await preview(first);
+      assert.equal(previewResult.runnerClaim, undefined);
+      assert.equal(locked, true, previewResult.nextAction);
       assert.ok(heartbeat);
       assert.equal(claimDuringHeartbeat, claimBefore);
     } finally { rename.mockRestore(); }
@@ -6298,6 +6351,46 @@ test("Pi ordinary PR startup heartbeats only its own lane, under the PR lock and
     assert.equal((await preview(first)).runnerClaim, undefined);
     assert.equal(readFileSync(file, "utf8"), successorFile);
     assert.equal(readFileSync(claimFile, "utf8"), successorClaim);
+  });
+});
+
+test("Pi UI review updates only its matching owner's lane heartbeat", async () => {
+  await withTempDir(async (cwd) => {
+    const lane = await initPrClaimWorktree(cwd);
+    const first = piClaimEnv("first");
+    const owner = { ...first, DEVLOOPS_RUN_ID: "pi-session-first" };
+    const started = await runPrStartup(lane, undefined, undefined, first);
+    const file = started.runContext.statePath;
+    const claimFile = runnerStatePath(lane);
+    const claimBefore = readFileSync(claimFile, "utf8");
+    writeRunContext({ runId: owner.DEVLOOPS_RUN_ID, root: lane, mintedAt: "2026-01-01T00:00:00Z" });
+    const before = readFileSync(file, "utf8");
+    const preview = (flag, env) => runPrStartup(lane, undefined, ["--pr", "740", flag], env);
+    for (const [flag, env] of [
+      ["--ui-review", piClaimEnv("foreign")],
+      ["--ui-review", { ...owner, DEVLOOPS_OWNERSHIP_BYPASS: "1" }],
+      ["--review", owner],
+    ]) {
+      assert.equal((await preview(flag, env)).runnerClaim, undefined);
+      assert.equal(readFileSync(file, "utf8"), before);
+      assert.equal(readFileSync(claimFile, "utf8"), claimBefore);
+    }
+    assert.equal((await preview("--ui-review", owner)).runnerClaim, undefined);
+    const { lastHeartbeatAt, ...rest } = JSON.parse(readFileSync(file, "utf8"));
+    assert.ok(Date.parse(lastHeartbeatAt) > 0);
+    assert.deepEqual(rest, JSON.parse(before));
+    assert.equal(readFileSync(claimFile, "utf8"), claimBefore);
+    writeRunContext({ runId: "pi-session-foreign", root: lane });
+    const mismatched = readFileSync(file, "utf8");
+    assert.equal((await preview("--ui-review", owner)).runnerClaim, undefined);
+    assert.equal(readFileSync(file, "utf8"), mismatched);
+    assert.equal(readFileSync(claimFile, "utf8"), claimBefore);
+    await releaseRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId: owner.DEVLOOPS_RUN_ID, cwd: lane });
+    const released = readFileSync(claimFile, "utf8");
+    writeFileSync(file, before);
+    assert.equal((await preview("--ui-review", owner)).runnerClaim, undefined);
+    assert.equal(readFileSync(file, "utf8"), before);
+    assert.equal(readFileSync(claimFile, "utf8"), released);
   });
 });
 

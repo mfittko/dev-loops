@@ -114,8 +114,10 @@ Optional modifier:
                  --plan-file/--spike and with no target. Outside native Codex, a
                  started --claim also reports runContext. A Pi claimant uses a
                  run-id carrier first, then its own session identity before the
-                 linked worktree's .pi/dev-loop-run-context.json. It reuses a
-                 matching file or publishes the claimant's id for later writers.
+                 linked worktree's .pi/dev-loop-run-context.json. Startup and
+                 implicit Pi runner acquisition share the publisher: it reuses
+                 a verified matching file or publishes the claimant's id for
+                 later writers.
                  Pi writers without a carrier use the lane file before session
                  synthesis. With no available identity, startup mints one in a
                  linked worktree or returns needs_reconcile with loop ensure-worktree.
@@ -1804,17 +1806,19 @@ export function buildResolveDevLoopStartupResult(input, {
 /**
  * `--claim` gives the lane a run id that later commands resolve without `DEVLOOPS_RUN_ID`
  * (a Claude Code Bash call drops exported env vars, and Pi children have their own sessions).
- * Pi claimants prefer their carrier or session identity to the lane file. Reuse a matching
- * file or defer publishing a new identity until PR ownership is settled. Native Codex is
+ * Pi claimants prefer their carrier or session identity to the lane file. Startup and
+ * implicit Pi runner acquisition share the publisher, which reuses a verified matching
+ * file or publishes at the prepared path after checking PR ownership. Native Codex is
  * unchanged. Without a resolvable id outside a linked worktree, return the command that
  * creates the lane worktree instead of leaving writers on `skipped_no_async_run_id`.
  */
-export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, issue, pr, lightweight, reconcile, deferPiWrite = false, prepared = null }) {
+export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, issue, pr, repo, lightweight, reconcile, deferPiWrite = false, prepared = null }) {
   // A needs_reconcile stop or a no-strategy route is not a started lane: keep its own nextAction and write no file.
   if (!claim || result?.ok !== true || result.bundleKind === "needs_reconcile" || result.selectedStrategy === "none") return result;
   const [flag, kind, n] = issue !== undefined ? ["--issue", "issue", issue] : ["--pr", "pr", pr];
   const modifiers = `${issue !== undefined && lightweight ? " --lightweight" : ""}${reconcile === false ? " --no-reconcile" : ""}`;
-  const retry = `\`loop startup ${flag} ${n} --claim${modifiers}\``;
+  const repoCheck = repo === undefined ? "" : ` --repo=${shellWord(repo)}`;
+  const retry = `\`loop startup ${flag} ${n} --claim${modifiers}${repoCheck}\``;
   let runContext;
   try {
     runContext = prepared === null
@@ -2047,10 +2051,26 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     try { refreshRunContextHeartbeat({ env: heartbeatEnv, cwd: sessionCwd, expectedStatePath }); } catch { /* best-effort lane heartbeat (#1963) */ }
   };
   if (!pi) heartbeat(env);
-  if (pi && !options.claim && !options.review && !options.uiReview && !ownershipGateBypassed(env)) {
-    const previewPr = options.pr ?? linkedPr;
-    if (previewPr === null) heartbeat(env);
-    else {
+  let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
+    asyncStartMode,
+    adapter,
+    config: devLoopConfig,
+    claim: options.claim,
+  }), { ...claimContext, deferPiWrite });
+  if (pi && !options.claim && !options.review && !ownershipGateBypassed(env)) {
+    const state = result.canonicalStateSummary;
+    const target = state?.target;
+    // Only an admitted canonical PR from --input can select a lock. A malformed,
+    // non-PR or read-only payload must not fall through to an unlocked heartbeat.
+    const inputReview = typeof input?.intent === "string" && input.intent.trim().toLowerCase() === "review_pr";
+    const inputPr = options.inputPath !== undefined && result.bundleKind === "resolved"
+      && state?.routeKind === "route" && !inputReview
+      && target?.kind === "pr" && target.pr === input?.currentState?.target?.pr
+      && Number.isSafeInteger(target.pr) && target.pr > 0 ? target.pr : null;
+    const previewPr = options.pr ?? linkedPr ?? inputPr;
+    if (previewPr === null) {
+      if (options.inputPath === undefined) heartbeat(env);
+    } else {
       const root = resolveRunContextRoot(sessionCwd);
       const runId = resolveRunId(env, { claimant: true });
       if (root !== null && runId !== null) {
@@ -2058,20 +2078,15 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
           const repo = detectRepoSlug(repoRoot);
           const filePath = defaultRunnerCoordinationFilePathForTarget({ repo, pr: previewPr }, sessionCwd);
           await withStateFileLock(filePath, async () => {
-            // The live PR owner wins. The lane file alone does not identify this session.
-            const owner = await assertRunnerOwnership({ repo, pr: previewPr, runId, filePath, readOnly: true });
+            // The live PR owner wins. Neither the input nor the lane file can
+            // identify this session. Even UI review changes no runner record.
+            const owner = await assertRunnerOwnership({ repo, pr: previewPr, runId, filePath, requireExisting: true, readOnly: true });
             if (owner.ok) heartbeat({ ...env, ...runContextEnv(runId) }, runContextPath(root));
           });
         } catch { /* best-effort lane heartbeat (#1963) */ }
       }
     }
   }
-  let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
-    asyncStartMode,
-    adapter,
-    config: devLoopConfig,
-    claim: options.claim,
-  }), { ...claimContext, deferPiWrite });
   if (options.claim && result.ok === true) {
     result = await withPrRunnerClaim(result, {
       pr: options.pr, linkedPr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd,

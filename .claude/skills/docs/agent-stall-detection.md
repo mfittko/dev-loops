@@ -39,8 +39,14 @@ Defaults: `enabled: true`, `thresholdMinutes: 5`, `laneThresholdMinutes: 120`. R
 `loop info --issue <n>` and `loop info --pr <n>` print `Last activity: <ISO> (<age> min ago)` and a
 `lane` object in `--json` output (`lastActivityAt`, `ageMinutes`, `thresholdMinutes`, `stale`, `resume`).
 Last activity is the newer of the lane worktree's run-context `lastHeartbeatAt` (else `mintedAt`) and
-the PR runner claim `activeRun.updatedAt`. Every `loop startup` run in the lane worktree whose resolved
-run id equals the file's `runId` refreshes `lastHeartbeatAt`. When no activity is newer than
+the PR runner claim `activeRun.updatedAt`. In a linked worktree, a startup heartbeat refreshes only
+`lastHeartbeatAt` when the resolved run id matches the file. On Pi, a started `--claim` heartbeats
+after publication. Without `--claim`, ordinary Pi startup for a PR (including an issue with a
+resolved PR, or a validated PR from `--input`) and `--ui-review` may heartbeat under the PR lock
+only when the caller's carrier or session identity matches both the live PR owner and the verified
+lane file. This does not acquire or refresh the PR claim. Plain `--review`, read-only or invalid
+`--input`, and ownership-bypass previews do not heartbeat on Pi. Ordinary non-PR startup can
+still refresh its matching lane file. When no activity is newer than
 `laneThresholdMinutes`, `loop info` also prints `Stale lane: ... Resume: loop startup --issue <n>` (or `--pr <n>`).
 A lane with no timestamp prints `Last activity: unknown` and is never stale. `enabled: false` prints no lane line, and `--json` output carries `lane: null`.
 The lane check reports only: it never refreshes the heartbeat, dispatches or resumes a lane, and dev-loops ships no watchdog.

@@ -505,7 +505,7 @@ test("Pi writer resolution rejects a lane directory or file redirected after lst
   }
 });
 
-for (const timing of ["before open", "after read", "twice"]) {
+for (const timing of ["before open", "after read", "twice", "before open then after read"]) {
   test(`Pi verified lane read retains the same owner across heartbeat replacement (${timing})`, () => {
     const runId = "pi-session-coordinator";
     const { root, nested } = laneWorktree(runId);
@@ -515,12 +515,12 @@ for (const timing of ["before open", "after read", "twice"]) {
       ...fs,
       lstatSync(candidate, options) {
         const stat = fs.lstatSync(candidate, options);
-        if (timing === "before open" && candidate === file && replacements === 0) replace();
+        if (timing.startsWith("before open") && candidate === file && replacements === 0) replace();
         return stat;
       },
       readFileSync(candidate, ...args) {
         const raw = fs.readFileSync(candidate, ...args);
-        if (typeof candidate === "number" && timing !== "before open" && replacements < (timing === "twice" ? 2 : 1)) replace();
+        if (typeof candidate === "number" && replacements < (timing === "twice" || timing === "before open then after read" ? 2 : 1)) replace();
         return raw;
       },
     };
@@ -530,7 +530,47 @@ for (const timing of ["before open", "after read", "twice"]) {
     }
     const env = nativePiEnv({ PI_SESSION_ID: "reviewer" });
     assert.equal(resolveRunId(env, { cwd: nested, fs: racingFs }), runId);
-    assert.equal(replacements, timing === "twice" ? 2 : 1);
+    assert.equal(replacements, timing === "twice" || timing === "before open then after read" ? 2 : 1);
+  });
+}
+
+for (const finalEntry of ["new owner", "symlink", "still replacing"]) {
+  test(`Pi verified lane read checks the final entry after a pre-open replacement (${finalEntry})`, () => {
+    const runId = "pi-session-first";
+    const { root, nested } = laneWorktree(runId);
+    const file = runContextPath(root);
+    const redirected = finalEntry === "symlink" ? runContextPath(laneWorktree("redirected").root) : null;
+    let replacedBeforeOpen = false;
+    let reads = 0;
+    const racingFs = {
+      ...fs,
+      openSync(candidate, ...args) {
+        if (candidate === file && !replacedBeforeOpen) {
+          replacedBeforeOpen = true;
+          writeRunContext({ runId, root, atomic: "replace" });
+        }
+        return fs.openSync(candidate, ...args);
+      },
+      readFileSync(candidate, ...args) {
+        const raw = fs.readFileSync(candidate, ...args);
+        if (typeof candidate === "number") {
+          reads++;
+          if (reads === 1) {
+            writeRunContext({ runId: "pi-session-next", root, atomic: "replace" });
+            if (redirected !== null) {
+              fs.unlinkSync(file);
+              fs.symlinkSync(redirected, file);
+            }
+          } else if (finalEntry === "still replacing") {
+            writeRunContext({ runId: "pi-session-next", root, atomic: "replace" });
+          }
+        }
+        return raw;
+      },
+    };
+    const env = nativePiEnv({ PI_SESSION_ID: "reviewer" });
+    assert.equal(resolveRunId(env, { cwd: nested, fs: racingFs }), finalEntry === "new owner" ? "pi-session-next" : "pi-session-reviewer");
+    assert.equal(reads, redirected === null ? 2 : 1);
   });
 }
 

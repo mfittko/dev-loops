@@ -25,9 +25,10 @@ const USAGE = `Usage:
   pr-runner-coordination.mjs handoff --repo <owner/name> --pr <number> [--run-id <id>]
 Durable one-runner-per-PR coordination helper.
 Without --run-id, claim/takeover and assert/release use the runtime identity.
-On Pi, ${RUN_ID_MARKERS.join(" and ")} win first. Claim/takeover then use the
-claimant's Pi session identity before the lane file. In a linked worktree, implicit claim/takeover
-without a carrier publishes that id under the PR lock when ordinary writers would resolve a different id or none.
+On Pi, ${RUN_ID_MARKERS.join(" and ")} win first. In a linked worktree, claim/takeover then use the
+claimant's Pi session identity before the lane file. An implicit claim/takeover without a carrier
+reuses a verified matching file or publishes the claimant's id under the PR lock. Outside a linked
+worktree, an implicit claimant needs a carrier or native async identity, just like ordinary writers.
 Assert/release use the linked worktree's .pi/dev-loop-run-context.json before native Pi synthesis
 (the file is never read in the main checkout).
 The routed form is \`dev-loops loop runner-coordination <command> ...\`.
@@ -120,11 +121,6 @@ function parseCliArgs(argv) {
   }
   return options;
 }
-function resolveRunId(explicitRunId, env, cwd, claimant) {
-  return typeof explicitRunId === "string" && explicitRunId.trim().length > 0
-    ? explicitRunId.trim()
-    : resolveEnvRunId(env, { cwd, claimant });
-}
 export async function runPrRunnerCoordination(options, { env = process.env, cwd = process.cwd() } = {}) {
   if (options.command === "status") {
     const { filePath, state } = await loadRunnerCoordinationState({ repo: options.repo, pr: options.pr, cwd });
@@ -144,21 +140,20 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
     return handoffRunnerOwnership({ repo: options.repo, pr: options.pr, runId: options.runId, env, cwd });
   }
   const claimant = options.command === "claim" || options.command === "takeover";
-  const runId = resolveRunId(options.runId, env, cwd, claimant);
-  const maxAgeMs = resolveStaleRunnerMaxAgeMs({}, env);
-  const explicit = typeof options.runId === "string" && Boolean(options.runId.trim());
-  const implicitPi = claimant && !explicit && resolveRuntimeHarness(env) === "pi"
+  const explicit = typeof options.runId === "string" ? options.runId.trim() : "";
+  const piClaimantId = claimant && !explicit && resolveRuntimeHarness(env) === "pi"
     && !RUN_ID_MARKERS.some((marker) => env[marker]?.trim?.())
-    && runId !== null && resolveEnvRunId(env, { claimant: true }) === runId;
-  const root = implicitPi ? resolveRunContextRoot(cwd) : null;
+    ? resolveEnvRunId(env, { claimant: true }) : null;
+  const root = piClaimantId === null ? null : resolveRunContextRoot(cwd);
+  const runId = root !== null ? piClaimantId : (explicit || resolveEnvRunId(env, { cwd }));
+  const maxAgeMs = resolveStaleRunnerMaxAgeMs({}, env);
   const publish = root === null ? null : () => {
-    // Compare the file-first identity while holding the same PR lock as handoff.
-    if (resolveEnvRunId(env, { cwd }) !== runId) {
-      const prepared = ensureLaneRunContext({
-        env: { ...env, ...runContextEnv(runId) }, cwd, deferPiWrite: true, expectedStatePath: runContextPath(root),
-      });
-      publishPiLaneRunContext(prepared, { env, cwd });
-    }
+    // Under the PR lock, the shared publisher reuses only a verified matching
+    // file. The claimant's native session fallback cannot stand in for that file.
+    const prepared = ensureLaneRunContext({
+      env: { ...env, ...runContextEnv(runId) }, cwd, deferPiWrite: true, expectedStatePath: runContextPath(root),
+    });
+    publishPiLaneRunContext(prepared, { env, cwd });
     return null;
   };
   if (options.command === "claim") {

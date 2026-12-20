@@ -1826,11 +1826,35 @@ test("runner coordination claim succeeds from a native Pi async-runner env with 
   }
 });
 
+for (const command of ["claim", "takeover"]) {
+  test(`implicit Pi ${command} outside a linked lane requires an id ordinary writers can resolve`, async () => {
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "runner-pi-main-"));
+    try {
+      await mkdir(path.join(cwd, ".git"));
+      const target = { repo: "owner/repo", pr: 740 };
+      const run = (cmd, env) => runPrRunnerCoordination({ ...target, command: cmd }, { cwd, env });
+      const foreground = { [NATIVE_PI_SESSION_MARKER]: "foreground" };
+      assert.equal((await run(command, foreground)).error, "run_id_required");
+      assert.equal((await run("status", foreground)).state, null);
+      for (const [env, runId] of [
+        [{ ...foreground, DEVLOOPS_RUN_ID: "lane-740" }, "lane-740"],
+        [{ [NATIVE_PI_CHILD_MARKER]: "1", [NATIVE_PI_PARENT_SESSION_MARKER]: "parent", [NATIVE_PI_SESSION_MARKER]: "child" }, "pi-session-child"],
+      ]) {
+        assert.equal((await run(command, env)).runId, runId);
+        assert.equal((await run("assert", env)).status, "owner_confirmed");
+        assert.equal((await run("release", env)).status, "released");
+      }
+      await assert.rejects(readFile(runContextPath(cwd)), { code: "ENOENT" });
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+  });
+}
+
 test("runner coordination --help distinguishes Pi claimant order, writer order and handoff checks", async () => {
   const { code, stdout, stderr } = await runNode(cliScript, ["--help"]);
   assert.equal(code, 0, stderr);
   const help = stdout.replace(/\s+/gu, " ");
-  assert.ok(help.includes(`On Pi, ${RUN_ID_MARKERS.join(" and ")} win first. Claim/takeover then use the claimant's Pi session identity before the lane file.`));
+  assert.ok(help.includes(`On Pi, ${RUN_ID_MARKERS.join(" and ")} win first. In a linked worktree, claim/takeover then use the claimant's Pi session identity before the lane file.`));
+  assert.match(help, /without a carrier reuses a verified matching file or publishes the claimant's id under the PR lock/);
   assert.match(help, /Assert\/release use the linked worktree's \.pi\/dev-loop-run-context\.json before native Pi synthesis/);
   assert.match(help, /handoff uses the verified runtime identity or the lane's run id when one exists \(a mismatching --run-id is ownership_lost\)/);
 });
@@ -1839,7 +1863,7 @@ test("implicit Pi claims and takeovers publish for assert and handoff, but refus
   const root = await mkdtemp(path.join(os.tmpdir(), "runner-pi-claimant-"));
   try {
     await writeFile(path.join(root, ".git"), "gitdir: .git-common/worktrees/lane\n");
-    const runId = "pi-session-incumbent";
+    const runId = "pi-session-A";
     const file = writeRunContext({ runId, root });
     const target = { repo: "owner/repo", pr: 17 };
     const owner = await claimRunnerOwnership({ ...target, runId, cwd: root });
@@ -1856,7 +1880,7 @@ test("implicit Pi claims and takeovers publish for assert and handoff, but refus
         assert.equal(await readFile(file, "utf8"), laneBefore);
       }
     }
-    const env = { [NATIVE_PI_SESSION_MARKER]: "competitor" };
+    const env = { [NATIVE_PI_SESSION_MARKER]: "B" };
     const explicit = await runPrRunnerCoordination({ ...target, command: "claim", runId }, { env, cwd: root });
     assert.equal(explicit.status, "refreshed");
     const carrier = await runPrRunnerCoordination({ ...target, command: "claim" }, { env: { ...env, DEVLOOPS_RUN_ID: runId }, cwd: root });
@@ -1885,7 +1909,13 @@ test("implicit Pi claims and takeovers publish for assert and handoff, but refus
       }
       const successor = await run(command);
       assert.equal(successor.status, status);
-      assert.equal(successor.runId, "pi-session-competitor");
+      assert.equal(successor.runId, "pi-session-B");
+      const published = await readFile(file, "utf8");
+      assert.equal(JSON.parse(published).runId, successor.runId);
+      const laneStamp = { runId: successor.runId, mintedAt: "2026-01-01T00:00:00Z" };
+      await writeFile(file, JSON.stringify(laneStamp));
+      assert.equal((await run(command)).status, "refreshed");
+      assert.equal(await readFile(file, "utf8"), JSON.stringify(laneStamp));
       const confirmed = await run("assert");
       assert.equal(confirmed.status, "owner_confirmed");
       assert.equal(confirmed.runId, successor.runId);
@@ -1894,6 +1924,15 @@ test("implicit Pi claims and takeovers publish for assert and handoff, but refus
       assert.equal(handed.runId, successor.runId);
       await assert.rejects(readFile(file), { code: "ENOENT" });
     }
+    const asyncPi = { [NATIVE_PI_CHILD_MARKER]: "1", [NATIVE_PI_PARENT_SESSION_MARKER]: "parent", [NATIVE_PI_SESSION_MARKER]: "B" };
+    const claimed = await runPrRunnerCoordination({ ...target, command: "claim" }, { env: asyncPi, cwd: root });
+    assert.equal(claimed.status, "claimed_new");
+    assert.equal(JSON.parse(await readFile(file, "utf8")).runId, "pi-session-B");
+    const child = await runPrRunnerCoordination({ ...target, command: "assert", requireExisting: true }, {
+      env: { ...asyncPi, [NATIVE_PI_SESSION_MARKER]: "child", [NATIVE_PI_PARENT_SESSION_MARKER]: "B" }, cwd: root,
+    });
+    assert.equal(child.status, "owner_confirmed");
+    assert.equal(child.runId, claimed.runId);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
