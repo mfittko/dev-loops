@@ -2745,6 +2745,7 @@ export function countLightModeFiles(config, changedFiles) {
  *   2. light mode disabled / no threshold      → full_fanout
  *   3. over threshold: weighted `sizeOutcome.wholeLogicLoc` > maxLines OR
  *      non-doc file count (countLightModeFiles) > maxFiles → full_fanout
+ *      (skipped under `hasLightTrack`, which adds the unclassified-path floor after step 8)
  *   4. `changedFiles` unavailable (ambiguous)  → full_fanout
  *   5. a changed file touches a risk path      → full_fanout
  *      or is a dev-loop config source (`config_source_touch`: a PR can
@@ -2777,9 +2778,11 @@ export function countLightModeFiles(config, changedFiles) {
  * @param {boolean} [facts.hasFullLabel]           `gate:full` label present on the PR
  * @param {string[]} [facts.inlineFindingSeverities] severities from the inline pass (escalation phase)
  * @param {string[]} [facts.versionOnlyManifests] changed `package.json` paths proven version-only (see touchesRiskPath); absent means no exemption
- * @returns {{ mode: "inline"|"full_fanout", reason: string, threshold: ({maxFiles:number,maxLines:number,riskPaths:string[]})|null }}
+ * @param {boolean} [facts.hasLightTrack] a verified operator light-track grant binds this PR (GATE-EXEC-PROPORTIONALITY): step 3 is skipped, and the size outcome must list zero `unclassifiedPaths` (a missing list is ambiguity); every other floor applies unchanged. An inline result then carries the reason `operator_light_track`
+ * @param {string|null} [facts.lightTrackSource] the grant's target (`issue #<n>` or `PR #<n>`), returned as `source` on an `operator_light_track` result
+ * @returns {{ mode: "inline"|"full_fanout", reason: string, threshold: ({maxFiles:number,maxLines:number,riskPaths:string[]})|null, source?: string|null }}
  */
-export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities, versionOnlyManifests } = {}) {
+export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities, versionOnlyManifests, hasLightTrack = false, lightTrackSource = null } = {}) {
   if (hasFullLabel) {
     return { mode: "full_fanout", reason: "gate_full_label", threshold: null };
   }
@@ -2788,7 +2791,8 @@ export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcom
     return { mode: "full_fanout", reason: "light_mode_disabled", threshold: null };
   }
   const { over, locValid } = lightModeCapState(config, threshold, { changedFiles, sizeOutcome });
-  if (over) {
+  // A verified light-track grant lifts only this check; every floor below still applies.
+  if (over && !hasLightTrack) {
     return { mode: "full_fanout", reason: "over_threshold", threshold };
   }
   if (!Array.isArray(changedFiles)) {
@@ -2821,6 +2825,11 @@ export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcom
     const reason = typeof t1 === "number" && Number.isFinite(t1) && t1 > 0 ? "size_outcome_t1" : "size_outcome_unavailable";
     return { mode: "full_fanout", reason, threshold };
   }
+  // The grant replaces the size cap, so the lifted case also needs a size outcome that names its unclassified paths: a missing list is ambiguity.
+  if (hasLightTrack) {
+    if (!Array.isArray(sizeOutcome.unclassifiedPaths)) return { mode: "full_fanout", reason: "size_outcome_unavailable", threshold };
+    if (sizeOutcome.unclassifiedPaths.length > 0) return { mode: "full_fanout", reason: "size_outcome_unclassified_path", threshold };
+  }
   if (Array.isArray(inlineFindingSeverities) && inlineFindingSeverities.length > 0) {
     // Both sides normalize legacy spellings so a "defer" finding still
     // compares against a "low" blocking entry and vice versa.
@@ -2829,7 +2838,9 @@ export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcom
       return { mode: "full_fanout", reason: "escalated", threshold };
     }
   }
-  return { mode: "inline", reason: "under_threshold", threshold };
+  return hasLightTrack
+    ? { mode: "inline", reason: "operator_light_track", threshold, source: lightTrackSource }
+    : { mode: "inline", reason: "under_threshold", threshold };
 }
 
 /**
@@ -3294,7 +3305,9 @@ function selectFloorPlusJustifiedAngles(config, gate, changedFiles) {
  * @param {boolean} [facts.hasFullLabel]
  * @param {string[]} [facts.inlineFindingSeverities]
  * @param {string[]} [facts.versionOnlyManifests] reaches the dispatch floor only; tier matching still sees every changed `package.json`
- * @returns {{ mode: "inline"|"full_fanout", angles: string[]|null, groups: { name: string, angles: string[] }[], reason: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
+ * @param {boolean} [facts.hasLightTrack] a verified light-track grant; see {@link resolveGateDispatchMode}
+ * @param {string|null} [facts.lightTrackSource] the grant's target, echoed as `source` on an `operator_light_track` plan
+ * @returns {{ mode: "inline"|"full_fanout", angles: string[]|null, groups: { name: string, angles: string[] }[], reason: string, source?: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
  */
 export function resolveReviewProportionality(config, gate, {
   scope,
@@ -3303,8 +3316,10 @@ export function resolveReviewProportionality(config, gate, {
   hasFullLabel = false,
   inlineFindingSeverities,
   versionOnlyManifests,
+  hasLightTrack = false,
+  lightTrackSource = null,
 } = {}) {
-  const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities, versionOnlyManifests });
+  const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities, versionOnlyManifests, hasLightTrack, lightTrackSource });
   const tier = resolveGateTier(config, gate, {
     changedFiles,
     filesChanged: scope?.rawFilesChanged ?? scope?.filesChanged,
@@ -3347,6 +3362,7 @@ export function resolveReviewProportionality(config, gate, {
     groups,
     reason,
     floors,
+    ...(dispatch.source ? { source: dispatch.source } : {}),
   });
 }
 

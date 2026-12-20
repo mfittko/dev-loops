@@ -6,6 +6,8 @@ Accepted, 2026-11-20 ([issue 3300](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [0258](./0258-operator-owned-line-registry.md) for the `approve merge`, `adr-tripwire:allow` and Copilot `operator` entries from slice 2 on. Record 0258 stays unedited.
 
+Amended by [ADR 4190](./4190-operator-light-track-grant-lifts-the-light-mode-threshold.md): the recorder gets no `light-track` kind; the light-track grant uses the shared ADR 0315 writer.
+
 ## Context
 
 Every operator decision that a gate needs on GitHub ends in a manual step today. The operator types a `!` command or posts a comment or body line in the GitHub UI. The Claude Code auto-mode classifier denies an agent post that relays an operator approval, so the loop deadlocks until the operator posts by hand. The operator and the agents share one GitHub credential, so a recorder comment already carries the operator's login and author association, and the existing readers accept a recorder-written line.

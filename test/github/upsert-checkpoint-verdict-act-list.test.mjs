@@ -89,11 +89,11 @@ function makeRunChild(posted, threadNodes = []) {
   };
 }
 
-async function post(ledgerPath, verdict, high = 0) {
+async function post(ledgerPath, verdict, high = 0, reason = "act list test") {
   const args = [
     "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD,
     "--findings-summary", "act list test", "--findings-ledger", ledgerPath,
-    "--next-action", "follow the verdict", "--inline-reason", "act list test",
+    "--next-action", "follow the verdict", "--inline-reason", reason,
     "--findings-severity-counts", JSON.stringify({ high, medium: high ? 0 : 1, low: high ? 0 : 1, question: 0, nit: 0 }),
   ];
   if (verdict) args.push("--verdict", verdict);
@@ -673,4 +673,15 @@ test("3297: the writer keeps the re-derived reject when a hand-edited ledger-out
     const log = JSON.parse(await readFile(written.path, "utf8"));
     assert.equal(log.findings[1].judgeDisposition, "reject");
   }, { prefix: "dev-loops-act-list-tamper-" });
+});
+
+test("an inline reason naming a light-track source posts without --allowed-refs for an issue and a PR source", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeLedger(tempDir, { overallVerdict: "clean", findings: [finding("low", "reject")] });
+    for (const [source, rendered] of [["issue #42", "issue 42"], ["PR #7", "PR 7"]]) {
+      const posted = await post(ledgerPath, undefined, 0, `operator_light_track (${source})`);
+      assert.equal(posted.error, undefined);
+      assert.ok(posted.body.includes(`inline_single_agent — operator_light_track (${rendered})`));
+    }
+  }, { prefix: "dev-loops-act-list-lt-" });
 });
