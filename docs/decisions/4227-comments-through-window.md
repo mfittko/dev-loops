@@ -16,7 +16,7 @@ Issue 4225 went through a grill while an agent posted three operator additions t
 
 1. Grill Step 4 tells the caller to fetch the comments again right before the write-back and to fold in or stop on a newer comment. The caller writes the line `comments-through: <ISO 8601 timestamp>|none` into the results comment. The timestamp is the `createdAt` of the newest re-fetched comment.
 2. `detectSpecChangedSinceGrill` reads the line from the latest results comment. A comment created after the `comments-through` timestamp and before that results comment counts, with or without a loop marker, unless it is a results comment. The reason stays `spec_changed_since_grill`.
-3. A latest results comment without the line has no window and keeps the earlier result. A value that is neither `none` nor a parseable timestamp reads as `none`. A timestamp later than its own results comment hides no comment posted after that results comment.
+3. A latest results comment without the line has no window and keeps the earlier result. `none`, a value that is not an ISO 8601 timestamp with a time and zone, and a line-shaped variant of the line (bullet, quote marker, upper case, bold, code span or indent) read as `none`. A timestamp later than its own results comment hides no comment posted after that results comment.
 4. Comments after the latest results comment and body edits keep the rule of ADR 0281 and ADR 3962.
 
 ## Rejected alternatives
