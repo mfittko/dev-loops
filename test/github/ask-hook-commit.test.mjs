@@ -491,6 +491,30 @@ test("a Yes with a missing or changed diff file commits nothing and names the st
   assert.match(outcome(f, payload(p)), /committed/u);
 });
 
+test("writeProposalDiffFile replaces a symlink at the diff file path", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  const target = path.join(f.root, "victim.txt");
+  fs.writeFileSync(target, "keep\n");
+  fs.mkdirSync(path.dirname(p.diffFile), { recursive: true });
+  fs.symlinkSync(target, p.diffFile);
+  writeProposalDiffFile(p);
+  assert.equal(fs.lstatSync(p.diffFile).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(target, "utf8"), "keep\n");
+  assert.deepEqual(fs.readFileSync(p.diffFile), Buffer.from(p.diffBytes));
+});
+
+test("a Yes with an unreadable diff file refuses with its own code, not stale_proposal", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  fs.mkdirSync(p.diffFile, { recursive: true }); // a directory at the path reads as EISDIR
+  const text = outcome(f, payload(p));
+  assert.match(text, /\(diff_file_unreadable\).*EISDIR/u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
+});
+
 test("--commit commits without a diff file", () => {
   const f = fixture();
   editHooks(f);
@@ -518,6 +542,7 @@ test("--commit with the reviewed digest commits exactly that proposal and prints
   write(f.root, "scripts/security/scan-staged-diff.mjs", "process.exit(0);\n");
   const cli = cliRunner(f);
   const proposal = (await cli(["--lane", "issue-1"])).json;
+  fs.rmSync(proposal.diffFile);
   const done = await cli(["--lane", "issue-1", "--commit", proposal.digest]);
   assert.equal(done.code, 0);
   assert.deepEqual(Object.keys(done.json), ["ok", "sha", "branch", "paths"]);

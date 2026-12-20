@@ -140,6 +140,7 @@ function proposalIn(ctx, env) {
 /** Write the raw diff bytes that the digest covers to the proposal's diff file; a partial file fails the answer-time digest check. */
 export function writeProposalDiffFile({ diffFile, diffBytes }) {
   fs.mkdirSync(path.dirname(diffFile), { recursive: true });
+  fs.rmSync(diffFile, { force: true }); // replace a symlink at the path instead of writing through it
   fs.writeFileSync(diffFile, diffBytes);
 }
 
@@ -241,7 +242,11 @@ export function hookCommitOutcome(payload, { mainCheckout, scanScript }) {
   try {
     // The operator read the diff in this file, so its bytes must still hash to the answered digest.
     let fileDigest = null;
-    try { fileDigest = `sha256:${createHash("sha256").update(fs.readFileSync(diffFilePath(mainCheckout, answer.facts.lane, answer.facts.digest))).digest("hex")}`; } catch { /* a missing file stays null */ }
+    const diffFile = diffFilePath(mainCheckout, answer.facts.lane, answer.facts.digest);
+    try { fileDigest = `sha256:${createHash("sha256").update(fs.readFileSync(diffFile)).digest("hex")}`; } catch (error) {
+      // Only a missing file is a stale proposal; any other errno refuses with its own text.
+      if (error?.code !== "ENOENT") throw new HookCommitRefusal("diff_file_unreadable", `the diff file ${diffFile} cannot be read (${error?.code ?? error})`, HOOK_COMMIT_STALE_RECOVERY);
+    }
     if (fileDigest !== answer.facts.digest) throw new HookCommitRefusal("stale_proposal", "stale proposal: the diff file is missing or differs from the answered digest", HOOK_COMMIT_STALE_RECOVERY);
     const { sha, branch, paths } = commitApprovedHookDiff({ ...answer, mainCheckout, ...(scanScript ? { scanScript } : {}) });
     return `${tag} committed ${sha} on ${branch} (${paths.length} path${paths.length === 1 ? "" : "s"} under ${HOOK_DIR}/). Nothing was pushed. Resume the lane.`;

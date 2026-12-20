@@ -27,4 +27,4 @@ On a `Yes` the hook keeps every check of ADR 4092 and also requires that the sha
 
 ## Consequences
 
-The operator reads the diff in a file, and the dialog description stays short enough to retype exactly. Recovery after a rebuild at the same head writes identical bytes to the same path.
+The operator reads the diff in a file, and the dialog description stays short enough to retype exactly. Recovery after a rebuild at the same head writes identical bytes to the same path. The digest check binds the file bytes at answer time only, so the file can change while the dialog is open.
