@@ -686,7 +686,7 @@ test("a check-less pushed head refuses ci_pending when the order head ran CI, na
       assert.match(error.message, /^ci_pending: /);
       assert.ok(error.message.includes(`wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`));
       assert.match(error.message, /then rerun this verifier command unchanged/);
-      assert.ok(error.message.includes(`--timeout ${DELIVERY_WAIT_SECONDS} `));
+      assert.ok(error.message.includes(`--timeout ${DELIVERY_WAIT_SECONDS} --no-claim `));
       return true;
     });
     assert.equal(hasPost(mock.calls), false);

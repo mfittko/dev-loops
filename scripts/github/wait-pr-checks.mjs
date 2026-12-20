@@ -27,7 +27,7 @@ const BACKOFF_MAX_MS = 120_000;
 
 const DEFAULT_POLL_SECONDS = Math.floor(DEFAULT_POLL_INTERVAL_MS / 1000);
 
-const USAGE = `Usage: wait-pr-checks.mjs --repo <owner/name> --pr <number> [--timeout <seconds>] [--poll <seconds>]
+const USAGE = `Usage: wait-pr-checks.mjs --repo <owner/name> --pr <number> [--timeout <seconds>] [--poll <seconds>] [--no-claim]
 Block until the current head SHA's CI checks/statuses settle, or the wait
 budget elapses. Replaces hand-rolled \`until [ "$(gh pr checks | grep -c pending)" = 0 ]\`
 shell loops with a single deterministic call.
@@ -38,6 +38,10 @@ Optional:
   --timeout <seconds>     Total wait budget (default ${DEFAULT_TIMEOUT_SECONDS}; 0 = single
                           immediate check, no wait; fractions allowed)
   --poll <seconds>        Delay between polls (default ${DEFAULT_POLL_SECONDS})
+  --no-claim              Heartbeats refresh the caller's own runner claim but never take
+                          a missing one. A fixer passes it so it leaves no claim for its
+                          conductor to hit; recovery for a fixer that still owns the claim:
+                          resume that worker to run pr-runner-coordination.mjs handoff.
 One call waits at most ${WAIT_CAP_MS / 1000} seconds (GATE-EXEC-BOUNDED-WAIT-CAP). A longer --timeout
 returns status "timeout" with outcome "pending" (exit 2) and a "reissue" command
 carrying the remaining --timeout; run it.
@@ -118,6 +122,7 @@ export function parseWaitPrChecksCliArgs(argv) {
       pr: { type: "string" },
       timeout: { type: "string" },
       poll: { type: "string" },
+      "no-claim": { type: "boolean" },
       "baseline-sha": { type: "string" },
       "stall-started-at-ms": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
@@ -159,6 +164,10 @@ export function parseWaitPrChecksCliArgs(argv) {
     }
     if (token.name === "poll") {
       options.pollIntervalMs = parsePositiveInteger(requireTokenValue(token, parseError), "--poll", parseError) * 1000;
+      continue;
+    }
+    if (token.name === "no-claim") {
+      options.noClaim = true;
       continue;
     }
     // Internal: a re-issued capped wait carries the first call's baseline head and stall start.
@@ -213,7 +222,7 @@ export async function runCli(
     now = Date.now,
     runChild: runChildImpl = defaultRunChild,
     random = Math.random,
-    ensureOwnershipImpl = ensureAsyncRunnerOwnership,
+    ensureOwnershipImpl: ensureOwnershipBase = ensureAsyncRunnerOwnership,
     headsNeverCheckless = undefined,
   } = {},
 ) {
@@ -222,6 +231,10 @@ export async function runCli(
     stdout.write(`${USAGE}\n`);
     return 0;
   }
+  // --no-claim: heartbeats refresh the caller's own claim but never take a missing one.
+  const ensureOwnershipImpl = requested.noClaim
+    ? (args) => ensureOwnershipBase({ ...args, claimIfMissing: false })
+    : ensureOwnershipBase;
   // One call waits at most the cap (GATE-EXEC-BOUNDED-WAIT-CAP); a longer request returns a pending result.
   const { timeoutMs: cappedMs, remainingMs: capRemainingMs } = capWait(requested.timeoutMs);
   const options = { ...requested, timeoutMs: cappedMs };
