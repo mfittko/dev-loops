@@ -974,7 +974,7 @@ async function pendingWaitAs(runId, cwd, extraArgs) {
   await withPollingGh(routes, async (runChild) => {
     let t = 0;
     await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "60", "--timeout", "100", ...extraArgs], {
-      stdout: makeStream(), stderr: makeStream(), runChild, ghCommand: "gh", now: () => t, delayImpl: async (ms) => { t += ms; },
+      stdout: makeStream(), stderr: makeStream(), runChild, ghCommand: "gh", now: () => t, delayImpl: async (ms) => { t += ms; }, headsNeverCheckless: false,
       ensureOwnershipImpl: async (args) => { const r = await ensureAsyncRunnerOwnership({ ...args, cwd, env: { DEVLOOPS_RUN_ID: runId } }); heartbeats.push(r); return r; },
     });
   });
@@ -1008,12 +1008,14 @@ test("Pi and Codex shape: a fixer wait claims the PR and blocks its conductor, -
 test("Claude Code shape: --no-claim refreshes the claim of the shared lane run id and leaves a foreign claim alone", async () => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), "dev-loops-wait-claim-"));
   try {
-    await assertAs("lane", cwd, true);
+    const claim = await assertAs("lane", cwd, true);
     const heartbeats = await pendingWaitAs("lane", cwd, ["--no-claim"]);
     assert.ok(heartbeats.length > 0);
     for (const r of heartbeats) assert.equal(r.status, "owner_confirmed");
-    assert.ok(heartbeats.at(-1).activeRun.updatedAt >= heartbeats[0].activeRun.updatedAt);
+    // updatedAt is real wall-clock time, so a heartbeat in the same millisecond as the claim ties; the heartbeat count above proves the refresh ran.
+    assert.ok(Date.parse(heartbeats.at(-1).activeRun.updatedAt) >= Date.parse(claim.activeRun.updatedAt));
     const foreign = await pendingWaitAs("fixer-1", cwd, ["--no-claim"]);
+    assert.ok(foreign.length > 0);
     assert.ok(foreign.every((r) => r.error === "ownership_lost"));
     assert.equal((await assertAs("lane", cwd)).status, "owner_confirmed");
   } finally {
