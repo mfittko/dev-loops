@@ -590,3 +590,96 @@ test("followUp: a merge through mergePr reports postMerge.deferralFollowUp and a
   assert.equal(failed.postMerge.deferralFollowUp.ok, false);
   assert.match(failed.postMerge.deferralFollowUp.recovery, /create-issue\.mjs/);
 }));
+
+// ADR 4137: a trusted deferral-resolved comment drops the named bullets.
+const resolvedRecord = (bullets, createdAt, extra = {}) => ({ body: ["<!-- dev-loops:deferral-resolved -->", "", ...bullets].join("\n"), created_at: createdAt, author_association: "OWNER", user: { login: "mfittko", type: "User" }, ...extra });
+
+test("followUp: replaying PR 4111, a resolved fingerprint is dropped, a repeated fingerprint changes nothing, an unresolved bullet is still filed", async () => {
+  const pr4111 = "e95937bf7694acae";
+  const question = `- \`${pr4111}\` **question** (\`scope\`): is the guard intended for slice PRs`;
+  const h = followUp({
+    comments: [
+      deferral(7, [question, bullet("2", "second")], "2026-12-01T00:00:00Z"),
+      resolvedRecord([`- \`${pr4111}\` fixed in a later slice`], "2026-12-02T00:00:00Z"),
+      resolvedRecord([`- \`${pr4111}\` fixed again`], "2026-12-02T01:00:00Z"),
+    ],
+  });
+  const result = await h.run();
+  assert.equal(result.issue, 900);
+  const body = arg(created(h.runs)[0], "--body");
+  assert.doesNotMatch(body, new RegExp(pr4111));
+  assert.match(body, /second/);
+});
+
+test("followUp: every bullet resolved, or resolved with the rest rejected, files nothing and reports the resolved-or-rejected reason", async () => {
+  const all = followUp({ comments: [OWN, resolvedRecord([bullet("1", "a"), bullet("2", "b")], "2026-12-02T00:00:00Z")] });
+  const result = await all.run();
+  assert.equal(result.issue, null);
+  assert.equal(result.reason, "skipped: every remaining deferred finding on issue 41 is resolved or rejected by the operator");
+  assert.equal(created(all.runs).length + linked(all.runs).length, 0);
+  const mixed = followUp({ comments: [OWN, resolvedRecord([bullet("1", "a")], "2026-12-02T00:00:00Z")] });
+  mixed.context.rejected = new Set(["2".repeat(16)]);
+  assert.match((await mixed.run()).reason, /is resolved or rejected by the operator$/);
+});
+
+test("followUp: a deferral-resolved comment from an untrusted author changes nothing", async () => {
+  const h = followUp({ comments: [OWN, resolvedRecord([bullet("1", "a"), bullet("2", "b")], "2026-12-02T00:00:00Z", { author_association: "NONE", user: { login: "stranger", type: "User" } })] });
+  assert.equal((await h.run()).issue, 900);
+  assert.match(arg(created(h.runs)[0], "--body"), /first/);
+});
+
+test("followUp: a resolved record older than the newest link comment does not apply to the next bullet window", async () => {
+  const h = followUp({ comments: [OWN, resolvedRecord([bullet("3", "a")], "2026-12-02T00:00:00Z"), linkComment("2026-12-03T00:00:00Z"), deferral(7, [bullet("3", "again")], "2026-12-04T00:00:00Z")] });
+  assert.equal((await h.run()).issue, 900);
+  assert.match(arg(created(h.runs)[0], "--body"), /again/);
+});
+
+// ADR 4242: --operator-focus-file drops the rejected fingerprints from the follow-up issue.
+async function mergeWithFocus(repo, items) {
+  const focusFile = path.join(repo.base, "focus.json");
+  writeFileSync(focusFile, JSON.stringify({ items }));
+  const runtime = makeRuntime(repo, { prView: { closingIssuesReferences: [{ number: 41 }] } });
+  const ghJson = runtime.ghJson;
+  runtime.ghJson = async (args) => {
+    const p = args.find((a) => String(a).startsWith("repos/")) ?? "";
+    if (p.endsWith("/issues/41/comments?per_page=100")) return [OWN];
+    if (p === `repos/${REPO}/issues/41`) return { milestone: null };
+    return ghJson(args);
+  };
+  const runs = [];
+  const run = runtime.runChild;
+  runtime.runChild = async (cmd, args, env) => {
+    runs.push(args);
+    if (args[0] === "issue" && args[1] === "create") return { code: 0, stdout: `https://github.com/${REPO}/issues/900\n`, stderr: "" };
+    if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `https://github.com/${REPO}/issues/41#issuecomment-1\n`, stderr: "" };
+    return run(cmd, args, env);
+  };
+  const result = await mergePr({ ...OPTIONS, operatorFocusFile: focusFile }, runtime);
+  return { result, runs };
+}
+
+test("followUp: a fingerprint the operator rejected is not filed through mergePr, the other bullet is", withRepo({}, async (repo) => {
+  const { result, runs } = await mergeWithFocus(repo, [{ fingerprint: "1".repeat(16), decision: "reject: not a defect" }]);
+  assert.equal(result.postMerge.deferralFollowUp.issue, 900);
+  const body = arg(created(runs)[0], "--body");
+  assert.doesNotMatch(body, /first/);
+  assert.match(body, /second/);
+}));
+
+test("followUp: a defer decision keeps the bullet", withRepo({}, async (repo) => {
+  const { runs } = await mergeWithFocus(repo, [{ fingerprint: "1".repeat(16), decision: "defer" }]);
+  const body = arg(created(runs)[0], "--body");
+  assert.match(body, /first/);
+  assert.match(body, /second/);
+}));
+
+test("followUp: every fingerprint rejected files no issue and no link comment and reports why", withRepo({}, async (repo) => {
+  const { result, runs } = await mergeWithFocus(repo, [
+    { fingerprint: "1".repeat(16), decision: "reject: no" },
+    { fingerprint: "2".repeat(16), decision: "Reject: no" },
+  ]);
+  assert.equal(result.postMerge.deferralFollowUp.ok, true);
+  assert.equal(result.postMerge.deferralFollowUp.issue, null);
+  assert.match(result.postMerge.deferralFollowUp.reason, /^skipped: the operator rejected every remaining deferred finding on issue 41/);
+  assert.equal(created(runs).length + linked(runs).length, 0);
+}));

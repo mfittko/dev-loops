@@ -732,7 +732,7 @@ test("a fresh coordinator context carries the route flags as a typed startup fie
     assert.equal(context.status, 0, context.stdout + context.stderr);
     assert.match(context.stdout, /"startup": \{\s+"review": true,\s+"auto": true\s+\}/);
     const template = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
-    assert.match(template.stdout, /--review` for `review`, `--ui-review` for `uiReview` and `--lightweight` for `lightweight`/);
+    assert.match(template.stdout, /--review` for `review`, `--ui-review` for `uiReview`, `--ux-refine` for `uxRefine` and `--lightweight` for `lightweight`/);
     assert.match(template.stdout, /## Claude CLI invocation/);
     // The flags `loop startup` rejects refuse before any write.
     for (const args of [["--issue", "7", "--review"], ["--pr", "7", "--review", "--ui-review"], ["--pr", "7", "--lightweight"]]) {

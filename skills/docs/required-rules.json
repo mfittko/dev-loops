@@ -730,6 +730,16 @@
       "id": "GRILL-SUBLOOP-STATE-MACHINE"
     },
     {
+      "id": "GRILL-UX-PERSONA-STUDY",
+      "enforcement": "agent",
+      "enforcementNote": "The grill agent runs the persona study and applies the disposition; no script checks it. The config load validates the persona entries."
+    },
+    {
+      "id": "GRILL-UX-DESIGN-STAGE",
+      "enforcement": "agent",
+      "enforcementNote": "The coordinator lane runs the design stage and the grill caller records the pick; no script checks it. The renderer refuses unsafe artboard paths and malformed options.json."
+    },
+    {
       "id": "INTAKE-LINKED-PR-HELPER-DELEGATION"
     },
     {

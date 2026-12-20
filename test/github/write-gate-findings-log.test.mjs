@@ -2138,6 +2138,22 @@ test("a keyed emit plan with no provenance.perAngle fails through parseError and
   }
 });
 
+test("an inline write beside a fan-out emit plan is refused and names --execution-mode fanout_fanin as the recovery", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-findings-inline-beside-fanout-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    const contextDir = path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-52");
+    await mkdir(contextDir, { recursive: true });
+    await writeFile(path.join(contextDir, `draft_gate-${headSha}.emit-plan.json`), JSON.stringify({ ok: true, repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, count: 1, units: [{ angles: ["scope"], group: null }] }), "utf8");
+    await assert.rejects(
+      () => writeGateFindingsLog({ repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, verdict: "clean", findings: "[]", executionMode: "inline_single_agent", inlineReason: "operator_light_track" }, { repoRoot }),
+      /so the round is fanout_fanin\. Recovery: a round that started as fan-out stays fan-out at this head, so finish it with --execution-mode fanout_fanin/,
+    );
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("writeGateFindingsLog rejects a fanout_fanin ledger missing a mandatory angle (AC1, write time)", async () => {
   await withAngleContractRepo(async (repoRoot) => {
     await assert.rejects(
@@ -4578,6 +4594,13 @@ test("writeGateFindingsLog records a review follow-up's carried angles, priorIte
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("--help names the open human-decision refusal and its recovery (issue 4171)", async () => {
+  const result = await runNodeHelper(writeGateFindingsLogScript, ["--help"]);
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /open\s+human-decision records/);
+  assert.match(result.stdout, /operator: answer\s+the decision in an Acceptance criteria, Definition of done,\s+Non-goals or scope row of the spec, then rerun the round/);
 });
 
 test("writeGateFindingsLog records followUpFromHead of a review follow-up round that holds no earlier item", async () => {

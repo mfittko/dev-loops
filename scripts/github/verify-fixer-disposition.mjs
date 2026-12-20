@@ -649,7 +649,7 @@ async function verifyFixerDispositionCore(
       const code = orderHeadRunsCi || state === "pending" || neverCheckless ? "ci_pending" : "ci_unknown";
       const shown = code === "ci_pending" ? "pending" : state;
       const recovery = code === "ci_pending"
-        ? `; recovery: run ${scriptCommand(new URL("./wait-pr-checks.mjs", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
+        ? `; recovery: run ${scriptCommand(new URL("./wait-pr-checks.mjs", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} --no-claim (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
         : "";
       const orderRead = orderCiUnreadable ? ` (the CI of order head ${orderHeadSha} could not be read)` : "";
       throw Object.assign(new Error(`${code}: checks at ${options.headSha} are ${shown}${orderRead}, not settled green; resolve no thread, hand back ${code}${recovery}`), code === "ci_pending" ? { ciPending: true } : {});

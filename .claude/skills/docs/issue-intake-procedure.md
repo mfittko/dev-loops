@@ -218,7 +218,9 @@ interactive-confirmation boundary. Gate verdicts remain COMMENT reviews.
 
 The merge is gated by [Merge Preconditions](./merge-preconditions.md) through the sanctioned wrapper `scripts/github/merge-pr.mjs`; a raw `gh pr merge` is forbidden (`RAW-GH-PR-MERGE-BYPASS`). The coordinator reports merge-ready evidence to the orchestrator. With `autonomy.humanMergeOnly: true`, the operator uses the manual path defined in Merge Preconditions. Otherwise the orchestrator runs the sanctioned wrapper with explicit authorization, including recorded standing authorization for an eligible drain (`--standing-authorization`):
 ```sh
-node scripts/github/merge-pr.mjs --repo <resolved-repo> --pr <pr-number> --human-approved-by <login>
+node scripts/github/merge-pr.mjs --repo <resolved-repo> --pr <pr-number> --human-approved-by <login> [--operator-focus-file <path>]
 ```
+
+Pass the operator focus file of the PR's gate rounds, when one exists, to both the `--check` run and the merge. The deferral follow-up then skips each finding the operator rejected (ADR 4242).
 
 Bootstrap-wait interpretation stays fail-closed: `timed_out` is observational first; refresh authoritative state and apply the Phase 2 still-waiting versus seam-exit branching above.

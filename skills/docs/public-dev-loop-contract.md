@@ -141,6 +141,7 @@ The public router currently maps to these deterministic internal strategies:
 | `wait_watch` | waiting/watch states | `dev-loop` |
 | `final_approval` | approval-ready gate, or merge-ready with explicit merge authorization | none (canonical procedure lives in [Copilot PR Follow-up](../copilot-pr-followup/SKILL.md) + [Copilot Loop Operations](./copilot-loop-operations.md) Human approval checkpoint; [Final Approval](../final-approval/SKILL.md) is a thin redirect) |
 | `ui_review` | explicit UI-review "prove it in the running app" pass on the current PR | `dev-loop` (the deterministic selector is `loop startup --pr <n> --ui-review`; see [UI Review](../ui-review/SKILL.md)) |
+| `ux_refine` | read-only UX persona study of the grill on one issue whose grill is not clean | `dev-loop` via `loop startup --issue <n> --ux-refine` (intent `refine_issue_ux`; no other selector, so not with `--claim`, `--lightweight`, `--pr`, `--review`, `--ui-review`, `--input`, `--plan-file`, `--spike` or `--base`; no claim, assignee, board, worktree, branch or PR write; an issue with an open linked PR refuses; required reads `skills/loop-grill/SKILL.md` and `skills/docs/main-agent-contract.md`; see [Loop Grill](../loop-grill/SKILL.md)) |
 | `review` | plain read-only review gate on the current PR | `dev-loop` via `loop startup --pr <n> --review`, and the sanctioned separately invocable read-only [Review](../review/SKILL.md) entrypoint |
 
 `waiting_for_merge_authorization` is part of the gate contract below as a stop gate rather than an internal strategy. Normal orchestration always starts from `dev-loop`.
@@ -176,7 +177,7 @@ Fail closed if those readiness/assignment facts are missing or invalid.
 
 ## Single-contributor ownership gate (resolve-dev-loop-startup)
 
-The ownership gate (`STRATEGY_OWNERSHIP_GATE`, sole human owner, `--claim`) is owned by the [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup). `review`, `ui_review` and `wait_watch` are exempt, and every write-capable route stays gated.
+The ownership gate (`STRATEGY_OWNERSHIP_GATE`, sole human owner, `--claim`) is owned by the [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup). `review`, `ui_review`, `ux_refine` and `wait_watch` are exempt, and every write-capable route stays gated.
 
 ## Authoritative gate contract
 
@@ -200,6 +201,7 @@ The shared machine-checkable gate contract is exported from `packages/core/src/l
 | `reviewer_fixer` | `route` | `reviewer_fixer` | reviewer-owned or reviewer-next PR state routes to reviewer/fixer |
 | `copilot_pr_followup` | `route` | `copilot_pr_followup` | Copilot-owned PR state routes to Copilot PR follow-up |
 | `ui_review` | `route` | `ui_review` | an explicit UI-review request on a PR target routes to the ui_review running-app review strategy |
+| `ux_refine` | `route` | `ux_refine` | an explicit UX-refinement request on an issue target routes to the read-only ux_refine strategy |
 | `review` | `route` | `review` | a plain-review request on a PR target routes to the read-only review strategy |
 | `fail_closed_reconcile` | `needs_reconcile` | `null` | ambiguous, conflicting, or unsupported canonical state fails closed to reconcile; `none` is only the startup wrapper's display key |
 
@@ -207,27 +209,29 @@ For issue targets, authoritative issue↔PR linkage resolution remains part of s
 
 - when canonical issue state includes `linkedPr`, route selection first uses that linked PR as the authoritative routable artifact
 - when canonical issue state does **not** include `linkedPr`, status/reporting consumers must still require explicit authoritative linkage resolution before asserting there is no open linked PR
-- <!-- rule: FACADE-LINKED-PR-SINGLE-ARTIFACT --> `FACADE-LINKED-PR-SINGLE-ARTIFACT`: when authoritative linkage resolves an already-open linked PR, that PR is the only canonical active artifact for the issue during follow-up; startup/status/follow-up MUST reuse it and MUST fail closed against opening another PR until the prior state is explicitly reconciled; a body whose single `Closes #<n> [slice: <id>]` line names the issue skips the sibling check, and `pr create` still fails closed without that line
+- <!-- rule: FACADE-LINKED-PR-SINGLE-ARTIFACT --> `FACADE-LINKED-PR-SINGLE-ARTIFACT`: when authoritative linkage resolves an already-open linked PR, that PR is the only canonical active artifact for the issue during follow-up; startup/status/follow-up MUST reuse it and MUST fail closed against opening another PR until the prior state is explicitly reconciled; a body whose single slice line (`Closes #<n> [slice: <id>]` or `Refs #<n> [slice: <id>]`) names the issue skips the sibling check, and `pr create` still fails closed without that line
   Issue and PR startup reuse the same PR route and derive ownership from its author. For coordinator startup, a single GitHub `closingIssuesReferences` issue populates the existing target issue field; several closing issues refuse with the candidate list unless `--issue <n>` names one of them, which startup then binds, and the refusal's `recovery` names `loop startup --issue <lowest candidate>`. Emission reads no `--issue`: it accepts the startup-recorded issue while that issue is still one of the live closing issues, and a secondary closing issue linked after startup is ownership-checked at the next startup. Zero, with no lone slice line, keeps the existing issue-less authority (a promoted plan file or the validated lightweight PR-body spec) and binds no target issue. `--issue` startup refuses when the linked PR's single closing issue is not the requested issue, including when the PR closes no issue, except that a lone `Refs #N [slice: <id>]` line with an empty same-repository closing list counts as closing N for this comparison. Authorized human linked drafts carry the same draft-gate continuation through either entrypoint. Lifecycle umbrella refinement keeps its existing multi-issue resolver. The target is the issue; a same-repository GitHub sub-issue parent is carried as the optional informational `parentIssue` number on the startup and envelope target (one read; a foreign or absent parent omits it; no authority, and not part of `unitBoundaries.resume`). When GitHub links no same-repository closing issue, a body with no closing keyword and exactly one `Refs #N [slice: <id>]` line binds issue N as the target issue, under the same condition as the draft gate's slice branch; a bare `Refs #N`, two slice lines or any closing keyword bind none, and a non-empty closing list ignores the slice line. Emission rechecks the live binding, so a removed slice line or one that now names another issue refuses with "PR closing issue changed since startup"; recovery is a fresh `loop startup --pr <n>`. Startup and emission ignore closing references to another repository, so a foreign-only PR takes the zero-issue path. Coordinator startup refuses a closed or merged PR with `pr_not_open` (`detail.state`, recovery `operator`) before any selection, ownership read or claim, and emission refuses `pr_not_open` with recovery `operator: reopen the PR or start a new target` when the PR is no longer open; `--review` and `--ui-review` startup on a closed or merged PR refuses with the same reason before any ownership read, and the message states that there is nothing to review (ADR 4140). After the foreign-ownership guard and before any claim, startup refuses `closing_reference_disagreement` (recovery `pr edit`) when the body closes a same-repository issue that GitHub does not link, including a PR on a non-default base; a GitHub link absent from the body is accepted. See ADR 0264 (`docs/decisions/0264-single-closing-issue-coordinator-startup.md`), ADR 3181 (`docs/decisions/3181-loop-target-model-edge-cases.md`), ADR 3893 (`docs/decisions/3893-refs-slice-line-binds-target-issue.md`) and ADR 4140 (`docs/decisions/4140-review-start-refuses-closed-pr.md`).
 
 ## Deterministic routing order
 
 First-match-wins routing posture:
 
-1. blocked or not-authorized state -> stop and ask for a human decision
-2. done -> terminal stop
-3. merge-ready + `authorization=needs_confirmation` -> `waiting_for_merge_authorization`
-4. approval-ready with explicit current-head `pre_approval_gate` evidence, or merge-ready + `authorization=authorized` with the same evidence -> `final_approval`
-5. waiting -> `wait_watch`
-6. local branch / local phase -> `local_implementation`
-7. issue target with `linkedPr` -> route as the linked PR with the same ownership/actor state
-8. issue target without `linkedPr` -> `issue_intake`
-9. explicit plain-review request (`review_pr` intent) on a PR target -> `review`
-10. explicit UI-review request (`review_pr_ui` intent) on a PR target -> `ui_review`
-11. PR owned by external human -> `external_pr_followup`
-12. PR owned by reviewer or next actor reviewer -> `reviewer_fixer`
-13. PR owned by Copilot -> `copilot_pr_followup`
-14. anything else -> fail closed to `needs_reconcile`
+1. explicit UX-refinement request (`refine_issue_ux` intent) on a non-issue target or an issue target with `linkedPr` -> fail closed to `needs_reconcile`, checked before every stop below; an explicit plain-review (`review_pr`) or UI-review (`review_pr_ui`) request on a non-PR target fails closed to `needs_reconcile` at the same point
+2. blocked or not-authorized state -> stop and ask for a human decision
+3. done -> terminal stop
+4. merge-ready + `authorization=needs_confirmation` -> `waiting_for_merge_authorization`
+5. approval-ready with explicit current-head `pre_approval_gate` evidence, or merge-ready + `authorization=authorized` with the same evidence -> `final_approval`
+6. waiting -> `wait_watch`
+7. local branch / local phase -> `local_implementation`
+8. issue target with `linkedPr` -> route as the linked PR with the same ownership/actor state
+9. explicit UX-refinement request (`refine_issue_ux` intent) on an issue target without `linkedPr` -> `ux_refine`
+10. issue target without `linkedPr` -> `issue_intake`
+11. explicit plain-review request (`review_pr` intent) on a PR target -> `review`
+12. explicit UI-review request (`review_pr_ui` intent) on a PR target -> `ui_review`
+13. PR owned by external human -> `external_pr_followup`
+14. PR owned by reviewer or next actor reviewer -> `reviewer_fixer`
+15. PR owned by Copilot -> `copilot_pr_followup`
+16. anything else -> fail closed to `needs_reconcile`
 
 ## Required transitions
 
@@ -241,6 +245,7 @@ The gate graph is stateless per cycle: each `evaluatePublicDevLoopRouting` call 
 - `reviewer_fixer` -> any dev-loop gate
 - `copilot_pr_followup` -> any dev-loop gate
 - `ui_review` -> any dev-loop gate
+- `ux_refine` -> any dev-loop gate
 - `review` -> any dev-loop gate
 
 Terminal gates (`stop_blocked_or_not_authorized`, `stop_done_terminal`, `waiting_for_merge_authorization`, `fail_closed_reconcile`) have no outgoing transitions; reaching one ends the current evaluation cycle. Their route kind (`stop` / `needs_reconcile`) is the authoritative terminal marker. `validate-state-machine-conformance.mjs` checks this list.

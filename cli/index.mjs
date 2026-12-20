@@ -358,6 +358,7 @@ export const SUBCOMMAND_ROUTES = {
   },
   refine: {
     verify: "scripts/refine/verify.mjs",
+    "decision-page": "scripts/refine/ux-decision-page.mjs",
   },
 };
 
@@ -493,6 +494,7 @@ export const SUBCOMMAND_DESCRIPTIONS = {
   },
   refine: {
     verify: "Verify epic tree refinement integrity",
+    "decision-page": "Render the static UX decision page from a run directory",
   },
 };
 

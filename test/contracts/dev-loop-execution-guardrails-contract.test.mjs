@@ -99,6 +99,24 @@ test("loop-grill skill enforces the count-based AC unit + dispatch-mode guardrai
 
 });
 
+test("loop-grill owns GRILL-UX-PERSONA-STUDY and the registry marks it an agent rule", async () => {
+  assertRulePresent("GRILL-UX-PERSONA-STUDY");
+  assertRuleOwned("GRILL-UX-PERSONA-STUDY", "skills/loop-grill/SKILL.md");
+  const registry = JSON.parse(await readRepo("skills/docs/required-rules.json"));
+  const entry = registry.requiredRules.find((rule) => rule.id === "GRILL-UX-PERSONA-STUDY");
+  assert.equal(entry?.enforcement, "agent");
+  assert.ok(entry.enforcementNote);
+});
+
+test("loop-grill owns GRILL-UX-DESIGN-STAGE and the registry marks it an agent rule", async () => {
+  assertRulePresent("GRILL-UX-DESIGN-STAGE");
+  assertRuleOwned("GRILL-UX-DESIGN-STAGE", "skills/loop-grill/SKILL.md");
+  const registry = JSON.parse(await readRepo("skills/docs/required-rules.json"));
+  const entry = registry.requiredRules.find((rule) => rule.id === "GRILL-UX-DESIGN-STAGE");
+  assert.equal(entry?.enforcement, "agent");
+  assert.ok(entry.enforcementNote);
+});
+
 test("dev-loop agent contract broadens the blocking-wait invariant to CI/Copilot waits and states orchestrator-owned + fresh-context invariants (#2176)", async () => {
   const agent = await readRepo("agents/templates/coordinator.md");
   // AC1: the blocking-wait invariant enumerates CI-green and Copilot-review alongside judge/fixer/reviewer,

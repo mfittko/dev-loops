@@ -188,7 +188,7 @@ flowchart LR
 
 Type: `mindmap`
 
-The skills tree. `dev-loop` is the only public entry. It loads a route pack only after the startup resolver has chosen `selectedStrategy`. The route table lists 8 strategies. The code enum `INTERNAL_DEV_LOOP_STRATEGY` also has `ui_review`, which the route table does not list; the `ui-review` pack is reached through the `/loop-review-ui` intent. `final-approval` is a stub, because its procedure now lives in `copilot-pr-followup`. `review`, `loop-grill` and `pi-session-audit` are standalone and run outside the gate lifecycle. `pi-session-audit` is not copied to `.claude/skills`. Derived from `skills/*/SKILL.md` (frontmatter and the route table in `skills/dev-loop/SKILL.md`), `packages/core/src/loop/public-dev-loop-routing-contract.mjs`, `ls skills/dev-loop` and `ls .claude/skills`.
+The skills tree. `dev-loop` is the only public entry. It loads a route pack only after the startup resolver has chosen `selectedStrategy`. The route table lists 8 strategies. The code enum `INTERNAL_DEV_LOOP_STRATEGY` also has `ui_review` and `ux_refine`, which the route table does not list; the `ui-review` pack is reached through the `/loop-review-ui` intent, and `ux_refine` runs the UX persona study of the `loop-grill` skill. `final-approval` is a stub, because its procedure now lives in `copilot-pr-followup`. `review`, `loop-grill` and `pi-session-audit` are standalone and run outside the gate lifecycle. `pi-session-audit` is not copied to `.claude/skills`. Derived from `skills/*/SKILL.md` (frontmatter and the route table in `skills/dev-loop/SKILL.md`), `packages/core/src/loop/public-dev-loop-routing-contract.mjs`, `ls skills/dev-loop` and `ls .claude/skills`.
 
 ```mermaid
 mindmap
@@ -206,6 +206,7 @@ mindmap
         review
       enum only
         ui_review
+        ux_refine
       templates and scripts folders
     Routed packs
       local-implementation

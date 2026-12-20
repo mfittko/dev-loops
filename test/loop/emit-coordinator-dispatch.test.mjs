@@ -208,6 +208,59 @@ test("fresh Codex issue dispatch pins the three required bootstrap contracts", a
   });
 });
 
+test("4225: a fresh --ux-refine emission carries startup.uxRefine on every harness", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    for (const harness of ["claude", "pi", "codex"]) {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", harness, "--repo", "o/r", "--issue", "42", "--ux-refine", "--auto", "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 0, `${harness}: ${result.stderr}`);
+      const { workOrder } = JSON.parse(await readFile(JSON.parse(result.stdout).planPath, "utf8"));
+      assert.deepEqual(workOrder.startup, { uxRefine: true, auto: true }, harness);
+      assert.deepEqual(workOrder.target, { repo: "o/r", issue: 42 }, harness);
+    }
+  });
+});
+
+test("4237: a --ux-refine unit is keyed ux-<n>, leaves the issue unit current, and a second one supersedes the first", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    const emit = async (...extra) => {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", ...extra, "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const pullCode = async (out) => (await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmp], { cwd: dir })).code;
+    const impl = await emit();
+    const ux1 = await emit("--ux-refine");
+    assert.equal(impl.workOrderRef.includes("#42:"), true);
+    assert.match(ux1.workOrderRef, /^coordinator:o\/r#ux-42:fresh:[0-9a-f]{12}$/);
+    assert.equal(await pullCode(impl), 0, "the implementation unit stays current");
+    assert.equal(await pullCode(ux1), 0, "the ux-<n> ref pulls");
+    const ux2 = await emit("--ux-refine", "--auto");
+    assert.notEqual(await pullCode(ux1), 0, "a second --ux-refine start supersedes the first");
+    assert.equal(await pullCode(ux2), 0);
+  });
+});
+
+test("4225: a fresh --ux-refine emission refuses without --issue and with --lightweight, each with a recovery", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    for (const extra of [["--pr", "7"], ["--issue", "42", "--lightweight"]]) {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--ux-refine", ...extra, "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 1, JSON.stringify(extra));
+      const refusal = JSON.parse(result.stdout);
+      assert.equal(refusal.ok, false);
+      assert.match(refusal.error, /--ux-refine takes --issue <n> and no other selector/);
+      assert.match(refusal.recovery, /--issue <n> \[--lightweight \| --ux-refine\]/);
+    }
+  });
+});
+
+test("4225: --ux-refine applies only to --entry fresh", async () => {
+  await withDirs(async (ctx) => {
+    const result = await runNode(script, ["--input", ctx.input, "--repo", "o/r", "--harness", "claude", "--entry", "direct", "--ux-refine", "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stdout).error, /--ux-refine.*apply only to --entry fresh/);
+  });
+});
+
 test("coordinator pulls deliver only the current entry and harness with the hand-back contract", async () => {
   const harnessHeading = { claude: "Claude CLI invocation", pi: "Pi CLI invocation", codex: "Codex bootstrap" };
   await withDirs(async (ctx) => {
