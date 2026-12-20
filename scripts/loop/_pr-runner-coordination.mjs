@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { normalizeRepoSlug as coreNormalizeRepoSlug, parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
-import { clearRunContextForRun, resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { clearRunContextForRun, resolveRunContextRoot, resolveRunId, resolveRuntimeHarness, runContextPath } from "@dev-loops/core/loop/run-context";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { WATCH_KINDS } from "@dev-loops/core/loop/watcher-exclusivity";
 import {
@@ -326,6 +326,55 @@ export async function loadRunnerCoordinationState({ repo, pr, cwd = process.cwd(
     state: normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr }),
   };
 }
+// The lane file is worktree-wide, even though its current publisher holds only
+// the requested PR's lock. Use live coordination records, not file age, to
+// decide whether a different verified id is still needed by another target.
+export function checkPiLaneReplacement({ repo, pr, prepared, cwd, env }) {
+  const root = resolveRunContextRoot(cwd);
+  if (root === null || runContextPath(root) !== prepared.statePath) return null;
+  // An empty Pi environment yields only the verified file identity (no carrier
+  // or synthesis). Never use it as the claimant's id.
+  const incumbent = resolveRunId({}, { cwd: root });
+  if (incumbent === null || incumbent === prepared.runId) return null;
+  const requestedPath = defaultRunnerCoordinationFilePathForTarget({ repo, pr }, cwd);
+  const coordinationRoot = path.join(resolveRepoCoordinationRoot(cwd), ".pi", "runner-coordination");
+  let entries;
+  try {
+    entries = fs.readdirSync(coordinationRoot, { recursive: true, withFileTypes: true });
+  } catch (error) {
+    if (isMissingDirError(error)) return null;
+    throw error;
+  }
+  const files = entries.filter((entry) => entry.isFile() && /^pr-[1-9]\d*\.json$/u.test(entry.name))
+    .map((entry) => path.join(entry.parentPath, entry.name)).sort();
+  const maxAgeMs = resolveStaleRunnerMaxAgeMs({}, env);
+  const now = Date.now();
+  for (const filePath of files) {
+    if (filePath === requestedPath || path.relative(coordinationRoot, filePath).split(path.sep).length !== 3) continue;
+    let raw;
+    try {
+      raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    if (raw?.activeRun?.runId !== incumbent) continue;
+    const state = normalizeRunnerCoordinationState(raw);
+    if (defaultRunnerCoordinationFilePathForTarget(state.target, cwd) !== filePath) continue;
+    if (describeRunnerLiveness(state, { now, maxAgeMs }).stale) continue;
+    return buildConflict({
+      error: RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS,
+      ...state.target,
+      runId: prepared.runId,
+      activeRun: state.activeRun,
+      filePath,
+      exitSignals: state.exitSignals,
+      message: `This lane's run context is still used by a live owner of PR ${state.target.repo}#${state.target.pr}. Wait for that owner to release the claim or use the intended linked worktree.`,
+    });
+  }
+  return null;
+}
+
 // Optional publish runs after acquisition under the same PR lock and returns null on
 // success, or a refusal to return after rollback. It must not acquire the PR lock again.
 export async function claimRunnerOwnership({

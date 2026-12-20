@@ -9,6 +9,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import {
   assertRunnerOwnership,
   buildConflict,
+  checkPiLaneReplacement,
   claimRunnerOwnership,
   handoffRunnerOwnership,
   loadRunnerCoordinationState,
@@ -27,8 +28,9 @@ Durable one-runner-per-PR coordination helper.
 Without --run-id, claim/takeover and assert/release use the runtime identity.
 On Pi, ${RUN_ID_MARKERS.join(" and ")} win first. In a linked worktree, claim/takeover then use the
 claimant's Pi session identity before the lane file. An implicit claim/takeover without a carrier
-reuses a verified matching file or publishes the claimant's id under the PR lock. Outside a linked
-worktree, an implicit claimant needs a carrier or native async identity, just like ordinary writers.
+reuses a verified matching file or publishes the claimant's id under the PR lock. It refuses to
+replace a lane id still used by a live owner of another PR. Outside a linked worktree, an implicit
+claimant needs a carrier or native async identity, just like ordinary writers.
 Assert/release use the linked worktree's .pi/dev-loop-run-context.json before native Pi synthesis
 (the file is never read in the main checkout).
 The routed form is \`dev-loops loop runner-coordination <command> ...\`.
@@ -153,6 +155,8 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
     const prepared = ensureLaneRunContext({
       env: { ...env, ...runContextEnv(runId) }, cwd, deferPiWrite: true, expectedStatePath: runContextPath(root),
     });
+    const conflict = checkPiLaneReplacement({ ...options, prepared, cwd, env });
+    if (conflict !== null) return conflict;
     publishPiLaneRunContext(prepared, { env, cwd });
     return null;
   };

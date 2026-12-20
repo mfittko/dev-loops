@@ -1936,6 +1936,43 @@ test("implicit Pi claims and takeovers publish for assert and handoff, but refus
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+for (const command of ["claim", "takeover"]) test(`implicit Pi ${command} cannot replace another PR's live lane id`, async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "runner-pi-cross-target-"));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const repo = "owner/repo";
+    const a = { [NATIVE_PI_SESSION_MARKER]: "A" };
+    const b = { [NATIVE_PI_SESSION_MARKER]: "B" };
+    const run = (command, pr, env) => runPrRunnerCoordination({ command, repo, pr, requireExisting: true }, { env, cwd });
+    const incumbent = await run("claim", 740, a);
+    assert.equal(incumbent.status, "claimed_new");
+    const file = runContextPath(cwd);
+    const before = await readFile(file, "utf8");
+    const claimBefore = await readFile(incumbent.filePath, "utf8");
+
+    const sameTarget = await run(command, 740, b);
+    assert.equal(sameTarget.error, "active_run_exists");
+    assert.match(sameTarget.message, /(?:already owned|Takeover refused)/);
+    const refusal = await run(command, 741, b);
+    assert.equal(refusal.error, "active_run_exists");
+    assert.match(refusal.message, /#740.*Wait/);
+    assert.equal(await readFile(file, "utf8"), before);
+    assert.equal(await readFile(incumbent.filePath, "utf8"), claimBefore);
+    assert.equal((await run("status", 741, b)).state.activeRun, null);
+
+    const child = await run("assert", 740, {
+      [NATIVE_PI_CHILD_MARKER]: "1", [NATIVE_PI_PARENT_SESSION_MARKER]: "A", [NATIVE_PI_SESSION_MARKER]: "child",
+    });
+    assert.equal(child.status, "owner_confirmed");
+    assert.equal(child.runId, incumbent.runId);
+    assert.equal((await run("release", 740, a)).status, "released");
+    const successor = await run(command, 741, b);
+    assert.equal(successor.status, "claimed_new");
+    assert.equal(JSON.parse(await readFile(file, "utf8")).runId, successor.runId);
+    assert.equal(successor.runId, "pi-session-B");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test("native Codex runner claims and CLI handoff require the shared child identity", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "runner-codex-"));
   try {

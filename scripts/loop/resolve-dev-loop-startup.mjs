@@ -38,7 +38,7 @@ import {
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
 import { buildIssueParentGhArgs, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
-import { assertRunnerOwnership, claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mjs";
+import { assertRunnerOwnership, checkPiLaneReplacement, claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mjs";
 import { withStateFileLock } from "./_steering-state-file.mjs";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
 import { closingRefs } from "./_slice-linkage.mjs";
@@ -124,7 +124,8 @@ Optional modifier:
                  --pr --claim takes the PR runner claim (reported as runnerClaim).
                  Pi --issue --claim checks a resolved linked PR without taking
                  or refreshing its claim. Both ownership checks can return
-                 needs_reconcile with reason active_run_exists for a foreign owner.
+                 needs_reconcile with reason active_run_exists for a foreign owner,
+                 including a live owner using the lane file for another PR.
   --review       With --pr only: route the PR to the read-only review strategy
                  instead of the default continue_on_pr path. Requires no
                  ownership. Rejected without --pr, or combined with --issue/
@@ -1875,7 +1876,7 @@ export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, i
  * it). A Pi linked-issue start checks but does not take that claim. A foreign owner
  * stops either ownership check with `active_run_exists`; startup never takes over.
  */
-async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, publish }) {
+async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, env, publish }) {
   const runId = result?.runContext?.runId;
   if (typeof runId !== "string") return result;
   const refused = (message) => ({
@@ -1889,7 +1890,10 @@ async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, publish }) {
     // must not acquire or refresh the PR claim, even when it can publish its id.
     return withStateFileLock(filePath, async () => {
       const owner = await assertRunnerOwnership({ repo, pr: linkedPr, runId, filePath, readOnly: true });
-      if (owner.ok) return publish(result);
+      if (owner.ok) {
+        const conflict = checkPiLaneReplacement({ repo, pr: linkedPr, prepared: result.runContext, cwd, env });
+        return conflict === null ? publish(result) : refused(conflict.message);
+      }
       if (owner.error === RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST) return refused(owner.message);
       throw new Error(owner.message);
     });
@@ -1898,6 +1902,8 @@ async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, publish }) {
   const claim = await claimRunnerOwnership({
     repo, pr, runId, cwd,
     publish: publish === null || result.runContext.statePath === null ? null : () => {
+      const conflict = checkPiLaneReplacement({ repo, pr, prepared: result.runContext, cwd, env });
+      if (conflict !== null) return conflict;
       outcome = publish(result);
       return outcome.bundleKind === "needs_reconcile" ? outcome : null;
     },
@@ -2079,14 +2085,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const heartbeat = (heartbeatEnv, expectedStatePath) => {
     try { refreshRunContextHeartbeat({ env: heartbeatEnv, cwd: sessionCwd, expectedStatePath }); } catch { /* best-effort lane heartbeat (#1963) */ }
   };
-  if (!pi) heartbeat(env);
+  if (!pi && !options.uxRefine) heartbeat(env);
   let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
     asyncStartMode,
     adapter,
     config: devLoopConfig,
     claim: options.claim,
   }), { ...claimContext, deferPiWrite });
-  if (pi && !options.claim && !options.review && !ownershipGateBypassed(env)) {
+  if (pi && !options.uxRefine && !options.claim && !options.review && !ownershipGateBypassed(env)) {
     const state = result.canonicalStateSummary;
     const target = state?.target;
     // Only an admitted canonical PR from --input can select a lock. A malformed,
@@ -2094,8 +2100,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const inputReview = typeof input?.intent === "string" && input.intent.trim().toLowerCase() === "review_pr";
     const inputPr = options.inputPath !== undefined && result.bundleKind === "resolved"
       && state?.routeKind === "route" && !inputReview
-      && target?.kind === "pr" && target.pr === input?.currentState?.target?.pr
-      && Number.isSafeInteger(target.pr) && target.pr > 0 ? target.pr : null;
+      && target?.kind === "pr" && Number.isSafeInteger(target.pr) && target.pr > 0 ? target.pr : null;
     const previewPr = options.pr ?? linkedPr ?? inputPr;
     if (previewPr === null) {
       if (options.inputPath === undefined) heartbeat(env);
@@ -2118,7 +2123,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }
   if (options.claim && result.ok === true) {
     result = await withPrRunnerClaim(result, {
-      pr: options.pr, linkedPr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd,
+      pr: options.pr, linkedPr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd, env,
       publish: deferPiWrite ? (started) => {
         const prepared = started.runContext;
         if (prepared.statePath === null) return started; // env-only start outside a linked worktree
