@@ -1837,24 +1837,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && operatorClosedOnly) {
-    pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
-    pushUnique(forbiddenActions, [
-      PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-      PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-      PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-    ]);
-    return result({
-      lifecycleState: effectiveLifecycleState,
-      loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
-      gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-      nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      reason: "Every open thread is a gate-authored thread of a finding that the operator focus file defers or rejects, so the gate round itself is next: the clean post replies to and resolves each of those threads.",
-    });
-  }
+  // Operator-closed threads in this state take the READY_TO_REREQUEST_REVIEW checks (CI hold, Copilot re-request) below before the round is admitted.
+  const operatorClosedReplyResolve = effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && operatorClosedOnly;
 
-  if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE) {
+  if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && !operatorClosedReplyResolve) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS]);
     pushUnique(forbiddenActions, postDraftForbidden);
     return result({
@@ -1866,7 +1852,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  if (effectiveLifecycleState === STATE.READY_TO_REREQUEST_REVIEW) {
+  if (effectiveLifecycleState === STATE.READY_TO_REREQUEST_REVIEW || operatorClosedReplyResolve) {
     const windowCiHold = ciHold({
       blockedReason: ciStatus === "crediblyGreen"
         ? "The current head has unconfirmed CI (credibly green), so gate progression remains blocked until CI is confirmed green."
@@ -1900,6 +1886,23 @@ function evaluatePrGateCoordinationCore(input = {}) {
         reason: roundCapNewCycleRequired
           ? "The previous Copilot cycle converged at the round cap, but significant post-convergence changes landed on a newer head; start a new Copilot review cycle and re-request review before `pre_approval_gate`."
           : "The review loop is between passes, but the current head does not yet have a clean settled Copilot convergence point, so `pre_approval_gate` is still forbidden. If a Copilot round just landed at this head, it may not be visible to the evaluator yet; re-check after a short propagation wait before treating this as a needed re-request.",
+      });
+    }
+
+    if (operatorClosedReplyResolve) {
+      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
+      pushUnique(forbiddenActions, [
+        PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
+        PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
+        PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
+        PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
+      ]);
+      return result({
+        lifecycleState: effectiveLifecycleState,
+        loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
+        gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
+        nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
+        reason: "Every open thread is a gate-authored thread of a finding that the operator focus file defers or rejects, so the gate round itself is next: the clean post replies to and resolves each of those threads.",
       });
     }
 
