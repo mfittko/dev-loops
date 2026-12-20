@@ -265,7 +265,15 @@ async function roundStartedAtCurrentBase(options, headSha, repoRoot, base) {
   return false;
 }
 
-const roundCapReachedError = (round, cap, fingerprints, grant, gate) => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. When every open act item is a PR-body item, edit the PR body and run \`--converged-json\` with \`{ fixerCommit, actList, bodyOnly: true }\` instead (ADR 0271).`), {
+// The converged post's own preconditions (the `existing` comment and the already-clean-or-converged check), read from the loaded evidence.
+const convergedPostRunnable = (evidence, headSha) => {
+  if (!evidence) return false;
+  const gateEvidence = selectGateEvidence(evidence, "draft_gate");
+  const existing = summarizeExistingComment({ ...gateEvidence, headSha });
+  return existing?.verdict === "findings_present" && !(gateEvidence.strict?.converged || gateEvidence.marker?.converged || gateEvidence.marker?.convergedFromHeadSha);
+};
+
+const roundCapReachedError = (round, cap, fingerprints, grant, gate, convergedRunnable = false) => Object.assign(new Error(`round_cap_reached: this would be ${gate} round ${round} and the ceiling is ${cap + 2} (cap ${cap} and its two scoped rounds) (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${ROUND_CAP_ONCE_RULE}. ${convergedRunnable ? "When every open act item is a PR-body item, edit the PR body and run `--converged-json` with `{ fixerCommit, actList, bodyOnly: true }` instead (ADR 0271, ADR 0332)." : "When every open act item is a PR-body item, edit the PR body and rerun the round; the rerun of the body-reading units is no cap round (GATE-EXEC-BODY-ONLY-RERUN)."}`), {
   recovery: roundCapRecovery(fingerprints, isFocusFileSpent(round, cap), grant),});
 
 const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --head-sha <sha> --verdict <clean|findings_present|blocked> (--findings-summary <text> | --findings-file <path> | --findings-json <path>; on every gate, --findings-ledger alone suffices; a draft_gate post requires --findings-ledger carrying overallVerdict while gates.draft.maxReviewRounds > 0) [--next-action <text> (required except on --gate review or with --findings-ledger)] [--gate <draft_gate|pre_approval_gate|review>] [--findings-ledger <path>]
@@ -370,7 +378,7 @@ Required:
                                             without --findings-ledger still requires the flag, ignores its
                                             value and derives "mark ready for review".)
 Optional:
-  --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES) and is accepted on a pre_approval_gate post. An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate or pre_approval_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item.
+  --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES) and is accepted on a pre_approval_gate post. An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate or pre_approval_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item. On a ready PR, entry is admitted while those gate threads are the only open review threads, and a closed item holds back no verified AC or DoD row.
   --converged-json <path>                   draft_gate body-only post
                                             { fixerCommit, actList, bodyOnly: true }.
                                             A round whose open act items are
@@ -2365,6 +2373,7 @@ export function buildCoordinationEvaluatorInput({
   draftGateConfig,
   preApprovalGateConfig,
   reviewMode,
+  operatorClosedGateThreadsOnly = false,
 }) {
   return {
     repo: coordinationContext.repo,
@@ -2396,6 +2405,8 @@ export function buildCoordinationEvaluatorInput({
     postConvergenceReviewSuppressed: coordinationContext.postConvergenceReviewSuppressed === true,
     // The detector's flag (GATE-EXEC-THREAD-DISPOSITION): only stale judge-act gate threads are open, so the routed round may post.
     staleGateRoundThreadsOnly: coordinationContext.staleGateRoundThreadsOnly === true,
+    // GATE-EXEC-OPERATOR-FOCUS: computed by the poster from its own focus file; the detector never sets it.
+    operatorClosedGateThreadsOnly: operatorClosedGateThreadsOnly === true,
     // Independent gate-ENTRY re-check: fed alongside (not derived from)
     // sameHeadCleanConverged, so an outstanding request on the current head refuses
     // RUN_PRE_APPROVAL_GATE even if sameHeadCleanConverged were somehow stale/wrong.
@@ -3373,12 +3384,24 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       // Non-fatal: internal-only detection failure is best-effort.
       // Proceed with the default (external Copilot review) mode.
     }
+    // GATE-EXEC-OPERATOR-FOCUS: on a ready PR whose open threads are all gate threads of operator-closed fingerprints, the round may post; the clean post resolves them. A failed read leaves the flag false.
+    let operatorClosedGateThreadsOnly = false;
+    if (deferred.size > 0 && !coordinationContext.prData?.isDraft && [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE].includes(coordinationContext.interpretation?.state)) {
+      try {
+        const login = await resolveAuthenticatedLogin(gh);
+        const open = (await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh)).threads.filter((t) => !t.isResolved);
+        operatorClosedGateThreadsOnly = open.length > 0 && open.every((t) => t.author === login && isDeferredGateThread(t.body, deferred));
+      } catch {
+        operatorClosedGateThreadsOnly = false;
+      }
+    }
     coordination = evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
       coordinationContext,
       maxCopilotRounds,
       draftGateConfig,
       preApprovalGateConfig,
       reviewMode,
+      operatorClosedGateThreadsOnly,
     }));
     if (!options.gate) {
       if (coordination.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE)) {
@@ -3523,7 +3546,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       const roundNo = options.convergedJson ? 0 : await countCapRounds(roundOptions, { repoRoot, prBase: roundBase });
       const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot).catch(() => null);
       if (await refusesPastScopedRound(roundOptions, { repoRoot, cap: draftGateConfig.maxReviewRounds, round: roundNo, bodySha256: reviewedBodySha, env })) {
-        throw roundCapReachedError(roundNo, draftGateConfig.maxReviewRounds, await latestActFingerprints(roundOptions, { repoRoot }), readOperatorRoundGrant(roundOptions, { round: roundNo, env }), options.gate);
+        throw roundCapReachedError(roundNo, draftGateConfig.maxReviewRounds, await latestActFingerprints(roundOptions, { repoRoot }), readOperatorRoundGrant(roundOptions, { round: roundNo, env }), options.gate, convergedPostRunnable(evidence, canonicalHeadSha));
       }
       const inlineVerdictOnlyClean = !options.findingsJson && !options.findingsLedger && !options.findingsFile && options.verdict === "clean"
         && (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "inline_single_agent";
@@ -3826,7 +3849,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     // An open act item names a row by its label text or by a spec id (`ac:<n>` / `dod:<n>`); see tickReviewerVerifiedItems.
     // An evidence_only act item also holds its row: its remedy is evidence, but the judge still says the row is unproven.
     const namedCriteria = [...(preloadedFindingsLedger.findings ?? []), ...enrichedActItems, ...jsonUnactedFindings]
-      .filter((f) => f?.judgeDisposition === "act")
+      // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected holds back no verified row.
+      .filter((f) => f?.judgeDisposition === "act" && !deferred.has(fingerprintFinding(f)))
       .flatMap((f) => [f.defectKey, f.judgeCriterion, ...(Array.isArray(f.checkedCriteria) ? f.checkedCriteria : [])])
       .filter((c) => typeof c === "string").map((c) => c.trim()).filter(Boolean);
     coordinationContext.refinementArtifact = await tickReviewerVerifiedItems({

@@ -6,8 +6,9 @@ import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { DEFAULT_TEST_PR_BODY, NO_APPROVAL_KEY_ENV, makeRoundGrantEnv, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 import { buildGrantQuestion } from "@dev-loops/core/github/ask-merge-approval";
-import { actFingerprintSet } from "../../scripts/github/write-gate-context.mjs";
+import { actFingerprintSet, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
@@ -98,7 +99,7 @@ function makeRunChild(posted, { isDraft = true, state = "OPEN", calls = [], body
 // The poster env of a test with no grant: the approval directory is absent, so a host approval directory is never read.
 const keylessEnv = () => ({ ...runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ...NO_APPROVAL_KEY_ENV });
 
-async function post(extraArgs, { root = repoRoot, noSummary = false, env = keylessEnv() } = {}) {
+async function post(extraArgs, { root = repoRoot, noSummary = false, env = keylessEnv(), issueComments = [] } = {}) {
   const args = [
     "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD,
     "--findings-summary", "round cap test", "--next-action", "follow the verdict", "--inline-reason", "round cap test",
@@ -110,7 +111,7 @@ async function post(extraArgs, { root = repoRoot, noSummary = false, env = keyle
     const options = parseUpsertCheckpointVerdictCliArgs(args);
     if (noSummary) options.findingsSummary = undefined;
     const result = await upsertCheckpointVerdict(options, {
-      env, ghCommand: "gh", repoRoot: root, runChild: makeRunChild(posted),
+      env, ghCommand: "gh", repoRoot: root, runChild: makeRunChild(posted, { issueComments }),
     });
     return { result, body: posted.join("\n") };
   } catch (error) {
@@ -558,6 +559,19 @@ test("an inline clean draft_gate post with only --findings-summary is refused pa
   const refused = await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"]);
   assert.match(refused.error ?? "", /round_cap_reached.*round 7 .*ceiling is 6/);
   assert.equal(refused.body, undefined, "nothing is posted");
+  // No draft_gate verdict is posted at the head, so the converged post is not runnable: the refusal names the body-only rerun (GATE-EXEC-BODY-ONLY-RERUN).
+  assert.match(refused.error ?? "", /rerun the round.*GATE-EXEC-BODY-ONLY-RERUN/);
+  assert.doesNotMatch(refused.error ?? "", /--converged-json/);
+  // A posted unconverged findings_present verdict at the head makes the converged post runnable: the refusal names it.
+  const postedFindings = { ...visibleCleanDraft, body: visibleCleanDraft.body.replace("**Verdict:** clean", "**Verdict:** findings_present") };
+  const withVerdict = await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"], { issueComments: [postedFindings] });
+  assert.match(withVerdict.error ?? "", /round_cap_reached.*--converged-json.*bodyOnly: true/);
+  assert.doesNotMatch(withVerdict.error ?? "", /rerun the round/);
+  // A posted findings_present verdict that already carries a converged block is not runnable again: the refusal names the rerun.
+  const convergedFindings = { ...postedFindings, body: `${postedFindings.body}\n**Converged:** fixer \`${"c".repeat(40)}\` delta \`sha256:${"c".repeat(64)}\`` };
+  const alreadyConverged = await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"], { issueComments: [convergedFindings] });
+  assert.match(alreadyConverged.error ?? "", /rerun the round.*GATE-EXEC-BODY-ONLY-RERUN/);
+  assert.doesNotMatch(alreadyConverged.error ?? "", /--converged-json/);
   await seedPrior(repoRoot, priorHeads);
   assert.equal(verdictOf(await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"])), "clean");
 });
@@ -690,7 +704,34 @@ test("pre_approval_gate refuses a post past the ceiling with round_cap_reached a
     // Four closed prior rounds make round 5 (cap+3): refused for the operator.
     const past = await postPreApprovalRound(tempDir, [act], 0, { priorAct: true, setup: async () => ({ head: HEAD, priors: [...priorHeads, extraPriors[0]] }) });
     assert.match(past.error ?? "", /round_cap_reached: this would be pre_approval_gate round 5 and the ceiling is 4 \(cap 2/);
+    assert.match(past.error ?? "", /edit the PR body and rerun the round.*\(GATE-EXEC-BODY-ONLY-RERUN\)/);
+    assert.doesNotMatch(past.error ?? "", /--converged-json/);
   }, { prefix: "dev-loops-pre-ceiling-" });
+});
+
+// Past the ceiling the pre_approval_gate poster accepts the body-only rerun of a retained PR-body round after a body edit, and refuses it when the body did not change.
+test("past the ceiling the pre_approval_gate poster accepts the body-only rerun after a PR-body edit and refuses it when the body did not change", async () => {
+  await withTempDir(async (tempDir) => {
+    const bodyAct = { ...finding("medium", "act", { judgeFix: "edit the PR body" }), remedyKind: "pr_body", file: "README.md", line: 1 };
+    const retainedBody = "the body the retained round read";
+    for (const [reviewedBody, refused] of [[DEFAULT_TEST_PR_BODY, false], [retainedBody, true]]) {
+      const setup = async (root) => {
+        const dir = path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17");
+        await mkdir(dir, { recursive: true });
+        await writeFile(path.join(dir, `pre_approval_gate-${HEAD}.round-1.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: HEAD, verdict: "findings_present", loggedAt: "2026-11-06T00:00:00.000Z", prBodySha256: prBodySha256(retainedBody), findings: [bodyAct] }), "utf8");
+        const ctx = path.join(root, buildGateContextPath({ repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" }));
+        await mkdir(path.dirname(ctx), { recursive: true });
+        await writeFile(ctx, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(reviewedBody) }] }), "utf8");
+        return { head: HEAD, priors: priorHeads };
+      };
+      const out = await postPreApprovalRound(tempDir, [finding("low", "reject")], 0, { setup });
+      if (refused) assert.match(out.error ?? "", /^round_cap_reached: this would be pre_approval_gate round 5 and the ceiling is 4/);
+      else {
+        assert.equal(out.error, undefined, out.error);
+        assert.ok(out.body, "the body-only rerun is posted");
+      }
+    }
+  }, { prefix: "dev-loops-pre-bodyonly-rerun-" });
 });
 
 test("an operator-deferred act item on a ready PR posts clean on pre_approval_gate with the focus file", async () => {

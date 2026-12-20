@@ -5359,6 +5359,33 @@ test("ready PR whose only open threads are judge-act threads from an older ances
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
 });
 
+test("operatorClosedGateThreadsOnly admits the pre_approval_gate on a ready PR whose open threads all belong to operator-closed findings, and an absent or false flag refuses", () => {
+  const admitted = evaluatePrGateCoordination(staleRoundInput({ operatorClosedGateThreadsOnly: true }));
+  assert.equal(admitted.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert.match(admitted.reason, /operator focus file defers or rejects/);
+  assert(!admitted.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
+  for (const extra of [{}, { operatorClosedGateThreadsOnly: false }]) {
+    const refused = evaluatePrGateCoordination(staleRoundInput(extra));
+    assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+    assert(!refused.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+  }
+});
+
+test("operatorClosedGateThreadsOnly admits the pre_approval_gate in already_fixed_needs_reply_resolve, and an absent flag still routes to reply/resolve", () => {
+  const state = { lifecycleState: STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE };
+  const admitted = evaluatePrGateCoordination(staleRoundInput({ ...state, operatorClosedGateThreadsOnly: true, ciStatus: "success", sameHeadCleanConverged: true }));
+  assert.equal(admitted.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, admitted.reason);
+  assert.match(admitted.reason, /operator focus file defers or rejects/);
+  assert.equal(evaluatePrGateCoordination(staleRoundInput(state)).nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+});
+
+test("operatorClosedGateThreadsOnly in already_fixed_needs_reply_resolve keeps the CI hold and the Copilot re-request check", () => {
+  const input = { lifecycleState: STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE, operatorClosedGateThreadsOnly: true, ciStatus: "success", sameHeadCleanConverged: true };
+  assert.equal(evaluatePrGateCoordination(staleRoundInput({ ...input, ciStatus: "failure" })).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.equal(evaluatePrGateCoordination(staleRoundInput({ ...input, ciStatus: "pending" })).nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert.equal(evaluatePrGateCoordination(staleRoundInput({ ...input, sameHeadCleanConverged: false, copilotReviewOnCurrentHead: false })).nextAction, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW);
+});
+
 test("3651: a ready PR whose every open pre_approval_gate act item is declined names the clean-verdict poster; open threads or no list do not", () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
