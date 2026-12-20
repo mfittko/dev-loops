@@ -567,6 +567,11 @@ test("an inline clean draft_gate post with only --findings-summary is refused pa
   const withVerdict = await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"], { issueComments: [postedFindings] });
   assert.match(withVerdict.error ?? "", /round_cap_reached.*--converged-json.*bodyOnly: true/);
   assert.doesNotMatch(withVerdict.error ?? "", /rerun the round/);
+  // A posted findings_present verdict that already carries a converged block is not runnable again: the refusal names the rerun.
+  const convergedFindings = { ...postedFindings, body: `${postedFindings.body}\n**Converged:** fixer \`${"c".repeat(40)}\` delta \`sha256:${"c".repeat(64)}\`` };
+  const alreadyConverged = await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"], { issueComments: [convergedFindings] });
+  assert.match(alreadyConverged.error ?? "", /rerun the round.*GATE-EXEC-BODY-ONLY-RERUN/);
+  assert.doesNotMatch(alreadyConverged.error ?? "", /--converged-json/);
   await seedPrior(repoRoot, priorHeads);
   assert.equal(verdictOf(await post(["--verdict", "clean", "--execution-mode", "inline_single_agent"])), "clean");
 });
@@ -704,7 +709,7 @@ test("pre_approval_gate refuses a post past the ceiling with round_cap_reached a
   }, { prefix: "dev-loops-pre-ceiling-" });
 });
 
-// Issue 4194: past the ceiling the pre_approval_gate poster accepts the body-only rerun of a retained PR-body round after a body edit, and refuses it when the body did not change.
+// Past the ceiling the pre_approval_gate poster accepts the body-only rerun of a retained PR-body round after a body edit, and refuses it when the body did not change.
 test("past the ceiling the pre_approval_gate poster accepts the body-only rerun after a PR-body edit and refuses it when the body did not change", async () => {
   await withTempDir(async (tempDir) => {
     const bodyAct = { ...finding("medium", "act", { judgeFix: "edit the PR body" }), remedyKind: "pr_body", file: "README.md", line: 1 };
