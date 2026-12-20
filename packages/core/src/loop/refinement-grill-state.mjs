@@ -165,6 +165,7 @@ function timestampOrNull(value) {
 export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = null, commentsTruncated = false } = {}) {
   const list = Array.isArray(comments) ? comments : [];
   let latestGrill = null;
+  let latestGrillBody = null;
   let undatedResults = false;
   for (const comment of list) {
     const body = commentBody(comment);
@@ -172,16 +173,29 @@ export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = 
     if (body !== null && time === null && isResultsComment(body)) undatedResults = true;
     if (body !== null && time !== null && isResultsComment(body) && (latestGrill === null || time > latestGrill)) {
       latestGrill = time;
+      latestGrillBody = body;
     }
   }
   if (latestGrill === null) return undatedResults || commentsTruncated === true;
   const edited = timestampOrNull(bodyLastEditedAt);
   if (edited !== null && edited > latestGrill) return true;
+  const through = commentsThroughOf(latestGrillBody);
   return list.some((comment) => {
     const body = commentBody(comment);
     const time = timestampOrNull(comment?.createdAt);
-    return body !== null && time !== null && time > latestGrill && !isLoopOwnedComment(body);
+    if (body === null || time === null) return false;
+    if (time > latestGrill) return !isLoopOwnedComment(body);
+    // The `comments-through` window: any comment but a results comment, marked or not (ADR 4227).
+    return through !== null && time > through && !isResultsComment(body);
   });
+}
+
+// The `comments-through: <ISO 8601 timestamp>|none` line of a results comment, as epoch ms.
+// No line gives null (no window); `none` or an unparseable value gives -Infinity (fail closed).
+function commentsThroughOf(body) {
+  const match = /^comments-through:[ \t]*(.*?)\s*$/m.exec(body ?? "");
+  if (!match) return null;
+  return timestampOrNull(match[1]) ?? Number.NEGATIVE_INFINITY;
 }
 
 // shortcut: reads the last 100 comments only; a window with no results comment but older comments fails closed (changed), page the connection if that false positive becomes common.
@@ -388,7 +402,7 @@ const PROVENANCE_MISSING_NEXT_ACTION =
 const SIMPLICITY_NEXT_ACTION =
   "Re-grill: add the \"## Simplest design\" section to the body, run the fresh simplicity review, then post a results comment with the \"simplicity-review: <n> findings, <n> corrected, <n> rejected\" line";
 const SPEC_CHANGED_NEXT_ACTION =
-  "Re-grill: read the comments and body edits after the latest \"🔬 Grill / refinement results\" comment, fold the accepted content into the body and its AC / DoD matrix, then post a new results comment";
+  "Re-grill: read the comments after the `comments-through` timestamp of the latest \"🔬 Grill / refinement results\" comment (or after that comment when it has no such line) and the body edits after it, fold the accepted content into the body and its AC / DoD matrix, then post a new results comment";
 const REASON_NEXT_ACTIONS = {
   provenance_missing: PROVENANCE_MISSING_NEXT_ACTION,
   simplest_design_missing: SIMPLICITY_NEXT_ACTION,
