@@ -120,6 +120,10 @@ const EXCLUDED = new Map([
     "CI checker: its contract is the exit code with a stderr violation list and a one-line stdout status; JSON.stringify only formats the committed baseline file under --write-baseline, so --jq/--silent have no tool-result payload to apply to.",
   ],
   [
+    "refine/ux-decision-page.mjs",
+    "Static-page generator (refine decision-page): its product is the decision.html file it writes; stdout is a one-line { ok, output } status naming that file, nothing for a caller to filter with --jq — same class as pages/render-article.mjs.",
+  ],
+  [
     "pages/render-article.mjs",
     "Derived-artifact generator (npm run articles:render): emits HTML files; JSON.stringify appears only inside thrown error messages, and stdout is a one-line human status — nothing for a caller to filter with --jq.",
   ],
