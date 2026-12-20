@@ -18,7 +18,7 @@ const fixMarker = `<!-- dev-loops:copilot-body-disposition review=9 head=${SHA} 
 test("registry: exact entry ids and standingAuthorization values", () => {
   assert.deepEqual(
     OPERATOR_OWNED_LINES.map((e) => [e.id, e.standingAuthorization]),
-    [["approve-merge", false], ["approve-release", false], ["adr-tripwire-allow", false], ["copilot-body-disposition-operator", true]],
+    [["approve-merge", false], ["approve-light-track", false], ["approve-release", false], ["adr-tripwire-allow", false], ["copilot-body-disposition-operator", true]],
   );
   assert.ok(Object.isFrozen(OPERATOR_OWNED_LINES));
 });
@@ -32,6 +32,7 @@ test("findOperatorOwnedLineRefusal: null for a body with no entry or a non-strin
 // A deny that is removed must fail here: every entry refuses its own sample.
 const SAMPLES = {
   "approve-merge": `approve merge ${SHA}`,
+  "approve-light-track": "approve light-track o/n issue 7",
   "approve-release": "approve release v1.2.3",
   "adr-tripwire-allow": "adr-tripwire:allow hand written reason",
   "copilot-body-disposition-operator": operatorMarker(),
