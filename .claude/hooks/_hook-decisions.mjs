@@ -916,7 +916,7 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
       : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null);
   if (pointerRole && !isDispatchPointer(prompt, pointerRole)) {
     const emitter = pointerRole === "coordinator"
-      ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
+      ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight | --ux-refine] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
       : pointerRole === FIXER_AGENT_TYPE
         ? "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`"
         : pointerRole === GATE_COORDINATOR_AGENT_TYPE

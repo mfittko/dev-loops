@@ -2188,7 +2188,7 @@ test("the review-route recovery chain ends in an allow: the denied prose dispatc
   // The prose dispatch it replaces is denied with the same emitter in the coordinator denial, and the emitted pointer passes.
   const prose = dispatch(null, "dev-loop", "Run `loop startup --pr 7 --review`, and --auto.");
   assert.equal(prose.decision, "deny");
-  assert.ok(prose.reason.includes("(--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]"), prose.reason);
+  assert.ok(prose.reason.includes("(--issue <n> [--lightweight | --ux-refine] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]"), prose.reason);
   for (const target of ["dev-loop", "dev-loops:dev-loop"]) assert.equal(dispatch(null, target, pointerOf("dev-loop")).decision, "allow", target);
 });
 

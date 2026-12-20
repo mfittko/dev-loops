@@ -220,6 +220,26 @@ test("4225: a fresh --ux-refine emission carries startup.uxRefine on every harne
   });
 });
 
+test("4237: a --ux-refine unit is keyed ux-<n>, leaves the issue unit current, and a second one supersedes the first", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    const emit = async (...extra) => {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", ...extra, "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const pullCode = async (out) => (await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmp], { cwd: dir })).code;
+    const impl = await emit();
+    const ux1 = await emit("--ux-refine");
+    assert.equal(impl.workOrderRef.includes("#42:"), true);
+    assert.match(ux1.workOrderRef, /^coordinator:o\/r#ux-42:fresh:[0-9a-f]{12}$/);
+    assert.equal(await pullCode(impl), 0, "the implementation unit stays current");
+    assert.equal(await pullCode(ux1), 0, "the ux-<n> ref pulls");
+    const ux2 = await emit("--ux-refine", "--auto");
+    assert.notEqual(await pullCode(ux1), 0, "a second --ux-refine start supersedes the first");
+    assert.equal(await pullCode(ux2), 0);
+  });
+});
+
 test("4225: a fresh --ux-refine emission refuses without --issue and with --lightweight, each with a recovery", async () => {
   await withDirs(async ({ dir, tmp }) => {
     for (const extra of [["--pr", "7"], ["--issue", "42", "--lightweight"]]) {
