@@ -13,7 +13,7 @@ A gate finding that was deferred and then fixed before the merge stays listed as
 ## Decision
 
 1. A trusted comment on the closing issue records resolved deferrals. Its first line is `<!-- dev-loops:deferral-resolved -->`. Each bullet has the deferral bullet form `` - `<16 hex fingerprint>` <text> ``, and links the evidence of the resolution.
-2. The orchestrator writes the record with `scripts/github/comment-issue.mjs --body-file <path>`. It writes only after the operator confirms that the finding is resolved, and at the latest before the merge of the last slice PR. The record is append-only. Only the operator removes a record, by deleting its comment.
+2. The orchestrator writes the record with `dev-loops-run --repo-root <checkout> scripts/github/comment-issue.mjs --repo <owner/name> --issue <N> --body-file <path>`, where `<N>` is the closing issue. It writes only after the operator confirms that the finding is resolved, and at the latest before the merge of the last slice PR. The record is append-only. Only the operator removes a record, by deleting its comment.
 3. The step reads these comments from the same trusted, windowed set as the deferral bullets: trusted, and newer than the newest trusted follow-up link comment. It drops each bullet whose fingerprint a record names. It does not check the evidence link, because the operator-confirmed trusted writer is the gate. A repeated fingerprint changes nothing.
 4. When resolved records, alone or with operator rejects, empty the list, the step files no issue, posts no link comment and skips with the reason `every remaining deferred finding on issue <N> is resolved or rejected by the operator`. When only operator rejects empty the list, the ADR 4242 reason stays.
 

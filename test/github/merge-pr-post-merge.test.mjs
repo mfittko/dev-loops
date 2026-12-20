@@ -594,12 +594,20 @@ test("followUp: a merge through mergePr reports postMerge.deferralFollowUp and a
 // ADR 4137: a trusted deferral-resolved comment drops the named bullets.
 const resolvedRecord = (bullets, createdAt, extra = {}) => ({ body: ["<!-- dev-loops:deferral-resolved -->", "", ...bullets].join("\n"), created_at: createdAt, author_association: "OWNER", user: { login: "mfittko", type: "User" }, ...extra });
 
-test("followUp: a resolved fingerprint is dropped, a repeated fingerprint changes nothing, an unresolved bullet is still filed", async () => {
-  const h = followUp({ comments: [OWN, resolvedRecord([bullet("1", "fixed in 4112")], "2026-12-02T00:00:00Z"), resolvedRecord([bullet("1", "fixed again")], "2026-12-02T01:00:00Z")] });
+test("followUp: replaying PR 4111, a resolved fingerprint is dropped, a repeated fingerprint changes nothing, an unresolved bullet is still filed", async () => {
+  const pr4111 = "e95937bf7694acae";
+  const question = `- \`${pr4111}\` **question** (\`scope\`): is the guard intended for slice PRs`;
+  const h = followUp({
+    comments: [
+      deferral(7, [question, bullet("2", "second")], "2026-12-01T00:00:00Z"),
+      resolvedRecord([`- \`${pr4111}\` fixed in a later slice`], "2026-12-02T00:00:00Z"),
+      resolvedRecord([`- \`${pr4111}\` fixed again`], "2026-12-02T01:00:00Z"),
+    ],
+  });
   const result = await h.run();
   assert.equal(result.issue, 900);
   const body = arg(created(h.runs)[0], "--body");
-  assert.doesNotMatch(body, /first/);
+  assert.doesNotMatch(body, new RegExp(pr4111));
   assert.match(body, /second/);
 });
 
