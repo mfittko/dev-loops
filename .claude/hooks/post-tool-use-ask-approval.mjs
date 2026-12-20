@@ -7,12 +7,13 @@
  * not an agent, writes the signed record and posts the marked `approve merge` comment. Never
  * blocks: always exits 0, and tells the model the outcome through `additionalContext`.
  * A yes to the round-grant question (GATE-EXEC-CAP-BRAKES) writes the same kind of signed record and posts nothing.
+ * A yes to the light-track question (GATE-EXEC-PROPORTIONALITY) writes the same kind of signed record for an open target and posts one `approve light-track` audit comment on it.
  * `DEVLOOPS_GH_COMMAND` replaces `gh` so tests run a stub, only when `DEVLOOPS_APPROVAL_TEST_MODE` is "1".
  */
 import { execFileSync } from "node:child_process";
 import { readHookInput } from "./_hook-io.mjs";
 import { hasHookCommitQuestion, hookCommitOutcome, resolveMainCheckout } from "./_ask-hook-commit.mjs";
-import { extractYesApproval, extractYesGrant, classifyApprovalOutcome, classifyGrantOutcome, writeApprovalRecord, buildApprovalComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY } from "./_ask-merge-approval.mjs";
+import { extractYesApproval, extractYesGrant, extractYesLightTrack, classifyApprovalOutcome, classifyGrantOutcome, classifyLightTrackOutcome, writeApprovalRecord, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY } from "./_ask-merge-approval.mjs";
 
 // A hook imports only node: modules and its own hook files; a test asserts this equals GRANT_KEY_RECOVERY_TEXT in review-round-cap.mjs.
 const GRANT_KEY_RECOVERY_TEXT = "After the key fix, ask the grant question again (not the merge approval question), and run the script that printed the refusal where it can read the approval directory.";
@@ -24,6 +25,19 @@ const approval = extractYesApproval(input);
 const grant = extractYesGrant(input);
 const grantOutcome = classifyGrantOutcome(input);
 const GRANT_ASK_AGAIN = `Ask the operator \`${GRANT_QUESTION_TEMPLATE}\` with ${GRANT_OPTIONS_TEXT}, the facts filled in from the refusal.`;
+const lightTrack = extractYesLightTrack(input);
+const lightTrackOutcome = classifyLightTrackOutcome(input);
+const LIGHT_TRACK_ASK_AGAIN = `Ask the operator \`${LIGHT_TRACK_QUESTION_TEMPLATE}\` with ${LIGHT_TRACK_OPTIONS_TEXT}, for an open target.`;
+// The binary override applies only under the test flag, like the directory override: an agent-set variable cannot swap the poster.
+const ghBinary = () => (process.env.DEVLOOPS_APPROVAL_TEST_MODE === "1" && process.env.DEVLOOPS_GH_COMMAND ? process.env.DEVLOOPS_GH_COMMAND : "gh");
+const runGh = (args) => execFileSync(ghBinary(), args, { stdio: ["ignore", "pipe", "pipe"], timeout: 60_000, encoding: "utf8" });
+
+/** Refuse a target that is closed, or whose number is a PR when the question says issue (or the reverse). The issues endpoint answers for both kinds. */
+function assertLightTrackTarget({ repo, targetType, pr }) {
+  const [state, isPr] = runGh(["api", `repos/${repo}/issues/${pr}`, "--jq", '"\\(.state) \\(.pull_request != null)"']).trim().split(" ");
+  if (state !== "open") throw new Error(`${repo} ${targetType} #${pr} is not open`);
+  if ((isPr === "true") !== (targetType === "PR")) throw new Error(`#${pr} in ${repo} is ${isPr === "true" ? "a PR, not an issue" : "an issue, not a PR"}`);
+}
 // HOOK-COMMIT-ASK-APPROVAL (ADR 4002): a yes to the hook commit question commits the approved hook diff.
 if (hasHookCommitQuestion(input)) {
   let outcome;
@@ -38,6 +52,16 @@ if (hasHookCommitQuestion(input)) {
     tell(`GATE-EXEC-CAP-BRAKES: round grant recorded for ${grant.gate} round ${grant.round} of ${grant.repo}#${grant.pr} at head ${grant.headSha}. It opens that one round on this machine; the next round needs a new grant.`);
   } catch (error) {
     tell(`GATE-EXEC-CAP-BRAKES: round grant not recorded (${error?.message ?? error}). ${error?.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} ${GRANT_KEY_RECOVERY_TEXT}` : GRANT_ASK_AGAIN}`);
+  }
+} else if (lightTrack) {
+  // GATE-EXEC-PROPORTIONALITY: the signed record and the audit comment are the light-track grant. No record id is printed and the comment names none.
+  try {
+    assertLightTrackTarget(lightTrack);
+    writeApprovalRecord({ approval: lightTrack, session: input?.session_id ?? null }, process.env);
+    runGh([lightTrack.targetType === "PR" ? "pr" : "issue", "comment", String(lightTrack.pr), "--repo", lightTrack.repo, "--body", buildLightTrackComment(lightTrack)]);
+    tell(`GATE-EXEC-PROPORTIONALITY: light track recorded for ${lightTrack.repo} ${lightTrack.targetType} #${lightTrack.pr} and the audit comment posted.`);
+  } catch (error) {
+    tell(`GATE-EXEC-PROPORTIONALITY: light track not recorded or not posted (${error?.message ?? error}). ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : LIGHT_TRACK_ASK_AGAIN}`);
   }
 } else if (approval) {
   try {
@@ -59,6 +83,14 @@ if (hasHookCommitQuestion(input)) {
     other: `the answer was not exactly "Yes" to a grant question whose options are exactly Yes and No (single select). ${GRANT_ASK_AGAIN}`,
   };
   tell(`GATE-EXEC-CAP-BRAKES: round grant not recorded: ${reasons[grantOutcome]}.`);
+} else if (lightTrackOutcome !== null) {
+  const reasons = {
+    declined: "the operator declined the light track, so the PR runs the full gates. Do not ask again; report the decline and wait for the operator",
+    unknown_shape: "the AskUserQuestion payload has no string answer for the light-track question, so asking again cannot help",
+    near_miss: `the question does not equal the light-track template. ${LIGHT_TRACK_ASK_AGAIN}`,
+    other: `the answer was not exactly "Yes" to a light-track question whose options are exactly Yes and No (single select). ${LIGHT_TRACK_ASK_AGAIN}`,
+  };
+  tell(`GATE-EXEC-PROPORTIONALITY: light track not recorded: ${reasons[lightTrackOutcome]}.`);
 } else {
   const outcome = classifyApprovalOutcome(input);
   if (outcome === "declined") {

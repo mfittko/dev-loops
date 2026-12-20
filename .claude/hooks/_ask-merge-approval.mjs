@@ -13,7 +13,8 @@
  * realpath-resolved) and this repository's project settings add permission and sandbox read denies
  * (a plugin consumer gets the guard hook alone). A process
  * that bypasses the hooks can still read the key. The patch-id is optional end to end.
- * A second record kind lives in the same directory: the grant of one past-cap gate round (GATE-EXEC-CAP-BRAKES, `readRoundGrant`).
+ * Two more record kinds live in the same directory: the grant of one past-cap gate round (GATE-EXEC-CAP-BRAKES, `readRoundGrant`)
+ * and the operator's light-track grant for one issue or PR (GATE-EXEC-PROPORTIONALITY, `readLightTrackGrant`).
  * Each reader accepts only a record whose signed question parses as its own template.
  * Only node: imports, so the hook bundle vendors this file unchanged.
  */
@@ -140,19 +141,47 @@ export const hasGrantQuestion = (payload) => Array.isArray(payload?.tool_input?.
 const namesGrant = (text) => typeof text === "string" && /^Grant\b/u.test(text) && /\bround\b/iu.test(text) && /\bPR\b|#\d+/u.test(text);
 
 /**
- * What a payload with a grant question and no yes grant means: "declined" (the answer is exactly No), "unknown_shape"
- * (no string answer for the question) or "other" (any other answer or option set). "near_miss" when no question parses
+ * What a payload with a question of one signed kind and no yes answer means: "declined" (the answer is exactly No),
+ * "unknown_shape" (no string answer for the question) or "other" (any other answer or option set). "near_miss" when no question parses
  * as the template but one opens like it. Null otherwise.
  */
-export function classifyGrantOutcome(payload) {
+function classifyKind(payload, parse, names, descriptions) {
   const questions = payload?.tool_input?.questions;
-  const q = Array.isArray(questions) ? questions.find((x) => parseGrantQuestion(x?.question) !== null) : undefined;
-  if (!q) return Array.isArray(questions) && questions.some((x) => namesGrant(x?.question)) ? "near_miss" : null;
+  const q = Array.isArray(questions) ? questions.find((x) => parse(x?.question) !== null) : undefined;
+  if (!q) return Array.isArray(questions) && questions.some((x) => names(x?.question)) ? "near_miss" : null;
   const answers = payload?.tool_response?.answers;
   const answer = answers !== null && typeof answers === "object" && !Array.isArray(answers) ? answers[q.question] : undefined;
   if (typeof answer !== "string") return "unknown_shape";
-  return answer === "No" && isYesNoSingleSelect(q, GRANT_OPTION_DESCRIPTIONS) ? "declined" : "other";
+  return answer === "No" && isYesNoSingleSelect(q, descriptions) ? "declined" : "other";
 }
+
+export const classifyGrantOutcome = (payload) => classifyKind(payload, parseGrantQuestion, namesGrant, GRANT_OPTION_DESCRIPTIONS);
+
+/** The light-track question as the docs and refusals print it, and its fixed options. */
+export const LIGHT_TRACK_QUESTION_TEMPLATE = "Approve light track for <owner/name> <issue|PR> #<n>?";
+export const LIGHT_TRACK_OPTIONS_TEXT = "the options `Yes` (description `Approve the light track`) and `No` (description `Do not approve`), single select, with no other option field";
+
+/** The one question that grants the light gate track to one issue or PR (GATE-EXEC-PROPORTIONALITY). It binds no head, so the grant outlives pushes. `pr` is the target number, issue or PR, because the record field has that name. */
+export function buildLightTrackQuestion({ repo, targetType, pr }) {
+  return `Approve light track for ${repo} ${targetType} #${pr}?`;
+}
+
+/** Parse the bound facts out of a light-track question. Null unless the text is exactly the question: a slug without `.` or `..` segments, `issue` or `PR`, and a positive safe-integer number. */
+export function parseLightTrackQuestion(text) {
+  const m = typeof text === "string" ? /^Approve light track for ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+) (issue|PR) #(\d+)\?$/u.exec(text) : null;
+  if (!m) return null;
+  const facts = { repo: m[1], targetType: m[2], pr: Number(m[3]), headSha: null, patchId: null };
+  if (!Number.isSafeInteger(facts.pr) || facts.pr <= 0 || facts.repo.split("/").some((s) => s === "." || s === "..")) return null;
+  // The rebuilt text must equal the input: a leading zero or any other spelling of a number records nothing.
+  return text === buildLightTrackQuestion(facts) ? facts : null;
+}
+
+/** True when the payload carries a light-track question, whatever the answer. */
+export const hasLightTrackQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseLightTrackQuestion(q?.question) !== null);
+
+// A question that opens like the light-track question in any wording; it only triggers feedback, never a record.
+const namesLightTrack = (text) => typeof text === "string" && /^Approve\b/u.test(text) && /\blight[ -]?track\b/iu.test(text);
+export const classifyLightTrackOutcome = (payload) => classifyKind(payload, parseLightTrackQuestion, namesLightTrack, LIGHT_TRACK_OPTION_DESCRIPTIONS);
 
 // A question that mentions a merge and a PR reference in any wording; it only triggers feedback, never a record.
 const namesMergeApproval = (text) => typeof text === "string" && /\bmerg(?:e|es|ed|ing)\b/iu.test(text) && /\bPR\b|\bpull request\b|#\d+/iu.test(text);
@@ -182,6 +211,7 @@ export function hasApprovalQuestion(payload) {
 // The operator sees the option text, so the agent may not reword it: each option carries exactly a label and its fixed description.
 const OPTION_DESCRIPTIONS = { Yes: "Approve this merge", No: "Do not merge" };
 const GRANT_OPTION_DESCRIPTIONS = { Yes: "Grant this round", No: "Do not grant" };
+const LIGHT_TRACK_OPTION_DESCRIPTIONS = { Yes: "Approve the light track", No: "Do not approve" };
 const isFixedOption = (o, label, descriptions) => o !== null && typeof o === "object" && o.label === label && o.description === descriptions[label] && Object.keys(o).length === 2;
 const isYesNoSingleSelect = (q, descriptions = OPTION_DESCRIPTIONS) => {
   const o = q?.options;
@@ -213,6 +243,9 @@ export const extractYesApproval = (payload) => extractYes(payload, parseApproval
 
 /** The yes answer to one round-grant question (GATE-EXEC-CAP-BRAKES). `headSha` is the record's head; `patchId` is null. @returns {{ gate, round, repo, pr, headSha, patchId, question, answer }|null} */
 export const extractYesGrant = (payload) => extractYes(payload, parseGrantQuestion, GRANT_OPTION_DESCRIPTIONS);
+
+/** The yes answer to one light-track question. `headSha` and `patchId` are null. @returns {{ repo, targetType, pr, headSha, patchId, question, answer }|null} */
+export const extractYesLightTrack = (payload) => extractYes(payload, parseLightTrackQuestion, LIGHT_TRACK_OPTION_DESCRIPTIONS);
 
 function canonical(record) {
   const { repo, pr, headSha, patchId, question, answer, time, session } = record;
@@ -301,7 +334,14 @@ export function buildApprovalComment({ id, headSha, patchId }) {
   return `${approveMergeLine({ headSha, patchId })}\n${COMMENT_MARKER_PREFIX}${id} -->`;
 }
 
-const countApproveLines = (body) => (typeof body === "string" ? (body.match(APPROVE_LINE_RE)?.length ?? 0) : 0);
+export const LIGHT_TRACK_COMMENT_MARKER = "<!-- dev-loops:ask-approval kind=light-track -->";
+
+/** The audit comment the hook posts on the target: the operator line, then a marker that names no record id. */
+export function buildLightTrackComment({ repo, targetType, pr }) {
+  return `approve light-track ${repo} ${targetType} #${pr}\n${LIGHT_TRACK_COMMENT_MARKER}`;
+}
+
+const countApproveLines =(body) => (typeof body === "string" ? (body.match(APPROVE_LINE_RE)?.length ?? 0) : 0);
 
 /** The `approve merge <sha> patch-id <id>` facts and the record id of a marked comment body, else null. */
 export function parseMarkedComment(body) {
@@ -339,17 +379,38 @@ function verifyRecord(id, { repo, pr }, env, key) {
  * @returns {{ granted: boolean, keyProblem: string|null }}
  */
 export function readRoundGrant({ gate, round, repo, pr, headSha }, env = process.env) {
+  const want = { gate, round, pr: Number(pr), repo: String(repo).toLowerCase(), headSha: String(headSha).trim().toLowerCase() };
+  return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
+    const facts = parseGrantQuestion(record.question);
+    return facts !== null && facts.repo.toLowerCase() === want.repo && [facts.gate, facts.round, facts.pr, facts.headSha].join() === [want.gate, want.round, want.pr, want.headSha].join() && record.headSha === want.headSha;
+  });
+}
+
+/**
+ * Whether this machine holds a signed light-track grant for one issue or PR (GATE-EXEC-PROPORTIONALITY). The signed question must parse as
+ * the light-track question for exactly this repo (case-insensitive), target type and number; a merge approval or round grant record is no
+ * light-track grant, and a light-track record is neither. Keyless and unusable-key outcomes are those of `readRoundGrant`.
+ * @returns {{ granted: boolean, keyProblem: string|null }}
+ */
+export function readLightTrackGrant({ repo, targetType, number }, env = process.env) {
+  const want = { repo: String(repo).toLowerCase(), targetType, pr: Number(number) };
+  return readSignedGrant({ repo, pr: want.pr }, env, (record) => {
+    const facts = parseLightTrackQuestion(record.question);
+    return facts !== null && facts.repo.toLowerCase() === want.repo && facts.targetType === want.targetType && facts.pr === want.pr;
+  });
+}
+
+/** The shared directory reader: a verified, exact-`Yes` `<id>.json` record that `accepts` (the caller's own question parse) grants. */
+function readSignedGrant({ repo, pr }, env, accepts) {
   const none = { granted: false, keyProblem: null };
   if (!approvalKeyPresent(env)) return none;
-  const want = { gate, round, pr: Number(pr), repo: String(repo).toLowerCase(), headSha: String(headSha).trim().toLowerCase() };
   try {
     const dir = approvalDir(env);
     const key = loadApprovalHmacKey(dir, { create: false });
     for (const name of fs.readdirSync(dir)) {
       const id = /^([0-9a-f]{64})\.json$/u.exec(name)?.[1];
-      const record = id ? verifyRecord(id, { repo, pr: want.pr }, env, key) : null;
-      const facts = record?.answer === "Yes" ? parseGrantQuestion(record.question) : null;
-      if (facts && facts.repo.toLowerCase() === want.repo && [facts.gate, facts.round, facts.pr, facts.headSha].join() === [want.gate, want.round, want.pr, want.headSha].join() && record.headSha === want.headSha) return { granted: true, keyProblem: null };
+      const record = id ? verifyRecord(id, { repo, pr }, env, key) : null;
+      if (record?.answer === "Yes" && accepts(record)) return { granted: true, keyProblem: null };
     }
   } catch (error) {
     return { granted: false, keyProblem: error?.keyProblem ? error.message : `approval directory is not readable (${error?.code ?? error?.message})` };
