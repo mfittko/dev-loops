@@ -379,7 +379,7 @@ test("4227 row 5: a malformed comments-through value is read as none", () => {
   }
 });
 
-test("4227 L1: a comments-through value without an ISO date, time and zone is read as none", () => {
+test("a comments-through value without an ISO date, time and zone is read as none", () => {
   for (const value of ["2026-11-06", "2026-11-06 09:45:00Z", "Nov 6 2026 09:45 UTC", "2026-11-06T09:45:00"]) {
     assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, through(value)] }), true, value);
   }
@@ -388,20 +388,33 @@ test("4227 L1: a comments-through value without an ISO date, time and zone is re
   }
 });
 
-test("4227 M1: a comments-through mention without a strict line (bullet, upper-case, bold, indented) is read as none", () => {
+test("a line-shaped comments-through variant (bullet, upper-case, bold, indented) is read as none", () => {
   for (const line of [`- comments-through: ${MIDDLE}`, `COMMENTS-THROUGH: ${MIDDLE}`, `**comments-through:** ${MIDDLE}`, `  comments-through: ${MIDDLE}`]) {
     assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, resultsComment(GRILL_AT, `\n${line}`)] }), true, line);
   }
 });
 
-test("4227 L2: with several comments-through lines the earliest value wins, and a malformed one reads as none", () => {
+test("a prose mention of comments-through in a results comment keeps today's result", () => {
+  for (const line of ["The `comments-through` line records the newest re-fetched comment.", "A re-grill reads the comments after comments-through."]) {
+    assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, resultsComment(GRILL_AT, `\n${line}`)] }), false, line);
+  }
+});
+
+test("two results comments with the same createdAt: the later one decides the comments-through line", () => {
+  const first = through("none");
+  const second = through(MIDDLE);
+  assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, first, second] }), false);
+  assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, second, first] }), true);
+});
+
+test("with several comments-through lines the earliest value wins, and a malformed one reads as none", () => {
   const several = (...values) => resultsComment(GRILL_AT, values.map((value) => `\ncomments-through: ${value}`).join(""));
   assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, several(BEFORE, MIDDLE)] }), true);
   assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, several(MIDDLE, MIDDLE)] }), false);
   assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, several(MIDDLE, "soon")] }), true);
 });
 
-test("4227 nit: the pr surface reads the comments-through window", () => {
+test("the pr surface reads the comments-through window", () => {
   const out = grillStateFor({ comments: [MARKED, through(BEFORE)], surface: "pr" });
   assert.equal(out.reason, SPEC_CHANGED_SINCE_GRILL_REASON);
 });

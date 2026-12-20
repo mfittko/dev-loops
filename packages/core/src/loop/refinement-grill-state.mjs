@@ -166,21 +166,17 @@ function timestampOrNull(value) {
 export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = null, commentsTruncated = false } = {}) {
   const list = Array.isArray(comments) ? comments : [];
   let latestGrill = null;
-  let latestGrillBody = null;
   let undatedResults = false;
   for (const comment of list) {
     const body = commentBody(comment);
     const time = timestampOrNull(comment?.createdAt);
     if (body !== null && time === null && isResultsComment(body)) undatedResults = true;
-    if (body !== null && time !== null && isResultsComment(body) && (latestGrill === null || time > latestGrill)) {
-      latestGrill = time;
-      latestGrillBody = body;
-    }
+    if (body !== null && time !== null && isResultsComment(body) && (latestGrill === null || time > latestGrill)) latestGrill = time;
   }
   if (latestGrill === null) return undatedResults || commentsTruncated === true;
   const edited = timestampOrNull(bodyLastEditedAt);
   if (edited !== null && edited > latestGrill) return true;
-  const through = commentsThroughOf(latestGrillBody);
+  const through = commentsThroughOf(latestResultsBody(list));
   return list.some((comment) => {
     const body = commentBody(comment);
     const time = timestampOrNull(comment?.createdAt);
@@ -192,12 +188,12 @@ export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = 
 }
 
 // The `comments-through: <ISO 8601 timestamp>|none` line of a results comment, as epoch ms.
-// No mention gives null (no window). `none`, a non-ISO or unparseable value, or a mention without a strict
-// line (bullet, upper-case, bold, indented) gives -Infinity (fail closed). Several lines: the earliest wins.
+// No line gives null (no window), and so does a prose mention. `none`, a non-ISO or unparseable value, or a
+// line-shaped variant (bullet, quote, upper-case, bold, code, indented) gives -Infinity (fail closed). Several lines: the earliest wins.
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 function commentsThroughOf(body) {
   const lines = [...(body ?? "").matchAll(/^comments-through:[ \t]*(.*?)\s*$/gm)];
-  if (lines.length === 0) return /comments-through/i.test(body ?? "") ? Number.NEGATIVE_INFINITY : null;
+  if (lines.length === 0) return /^[ \t>*+\-`_]*comments-through[ \t`*_]*:/im.test(body ?? "") ? Number.NEGATIVE_INFINITY : null;
   return Math.min(...lines.map(([, value]) => (ISO_TIMESTAMP.test(value) ? timestampOrNull(value) : null) ?? Number.NEGATIVE_INFINITY));
 }
 
