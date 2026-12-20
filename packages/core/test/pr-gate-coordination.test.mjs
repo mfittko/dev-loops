@@ -5371,6 +5371,14 @@ test("operatorClosedGateThreadsOnly admits the pre_approval_gate on a ready PR w
   }
 });
 
+test("operatorClosedGateThreadsOnly admits the pre_approval_gate in already_fixed_needs_reply_resolve, and an absent flag still routes to reply/resolve", () => {
+  const state = { lifecycleState: STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE };
+  const admitted = evaluatePrGateCoordination(staleRoundInput({ ...state, operatorClosedGateThreadsOnly: true }));
+  assert.equal(admitted.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert.match(admitted.reason, /operator focus file defers or rejects/);
+  assert.equal(evaluatePrGateCoordination(staleRoundInput(state)).nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+});
+
 test("3651: a ready PR whose every open pre_approval_gate act item is declined names the clean-verdict poster; open threads or no list do not", () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };

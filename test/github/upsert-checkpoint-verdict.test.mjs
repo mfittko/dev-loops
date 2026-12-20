@@ -11422,7 +11422,7 @@ const COMPOSITION_UNCHECKED_AC_PR_BODY = [
   "- none", "",
 ].join("\n");
 
-function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBody = TICKED_AC_ISSUE_BODY, failBodyEdit = false, failIssueViewAfter = null, failIssueViewCount, closingIssues = [900], extraIssueBodies = {}, reviewThreadNodes } = {}) {
+function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBody = TICKED_AC_ISSUE_BODY, failBodyEdit = false, failIssueViewAfter = null, failIssueViewCount, closingIssues = [900], extraIssueBodies = {}, reviewThreadNodes, copilotOnEarlierHead = false } = {}) {
   return makeAcRunChild({
     reviewThreadNodes,
     isDraft: false,
@@ -11437,7 +11437,7 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
     reviews: [1, 2, 3, 4, 5].map((i) => ({
       author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED",
       // Open threads with a Copilot review on the current head read as unresolved feedback; without it they read as already fixed.
-      submittedAt: `2026-06-01T20:0${i}:00Z`, commit: { oid: reviewThreadNodes?.length && i === 5 ? GATE_FULL_HEAD : `${i}`.repeat(40) },
+      submittedAt: `2026-06-01T20:0${i}:00Z`, commit: { oid: reviewThreadNodes?.length && !copilotOnEarlierHead && i === 5 ? GATE_FULL_HEAD : `${i}`.repeat(40) },
     })),
     issueComments: [{
       id: 91,
@@ -11456,14 +11456,14 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
 // fresh acceptance-criteria (or pr-checklist) review.
 const TICK_PROVENANCE = { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] };
 
-async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes }, fn) {
+async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes, copilotOnEarlierHead }, fn) {
   const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence, { lightMode });
   try {
     const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
     const ledgerBefore = await readFile(ledgerPath, "utf8");
     const { runChild, calls, editedBodies, control } = gate === "draft_gate"
       ? makeAcRunChild({ isDraft: true, prBody })
-      : makeCompositionRunChild(prBody, extraComments, { prFiles, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, reviewThreadNodes });
+      : makeCompositionRunChild(prBody, extraComments, { prFiles, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, reviewThreadNodes, copilotOnEarlierHead });
     const post = (overrides = {}, deps = {}) => upsertCheckpointVerdict({
       repo: "owner/repo", pr: 17, gate, headSha: GATE_FULL_HEAD,
       findingsSummary: "review round summary",
@@ -15132,10 +15132,10 @@ test("entry: a ready PR whose only open thread is the gate thread of a deferred 
     return outcome;
   };
   assert.equal(await admit([gateThreadNode(FOCUS_FP)]), "admitted");
-  assert.match(await admit([gateThreadNode(FOCUS_FP), gateThreadNode("1111111111111111", "gate-bot", "T-other")]), /address_review_feedback|unresolved/i);
-  assert.match(await admit([gateThreadNode(FOCUS_FP), gateThreadNode(FOCUS_FP, "someone-else", "T-foreign")]), /address_review_feedback|unresolved/i);
-  assert.match(await admit([gateThreadNode("1111111111111111")]), /address_review_feedback|unresolved/i);
-  assert.match(await admit([gateThreadNode(FOCUS_FP)], false), /address_review_feedback|unresolved/i);
+  assert.match(await admit([gateThreadNode(FOCUS_FP), gateThreadNode("1111111111111111", "gate-bot", "T-other")]), /Actionable unresolved feedback/);
+  assert.match(await admit([gateThreadNode(FOCUS_FP), gateThreadNode(FOCUS_FP, "someone-else", "T-foreign")]), /Actionable unresolved feedback/);
+  assert.match(await admit([gateThreadNode("1111111111111111")]), /Actionable unresolved feedback/);
+  assert.match(await admit([gateThreadNode(FOCUS_FP)], false), /Actionable unresolved feedback/);
   // A failed thread read after the coordination load leaves the flag false, so the refusal stands.
   await withFocusRound(items, { reviewThreadNodes: [gateThreadNode(FOCUS_FP)] }, async ({ post, focus, control }) => {
     control.failThreadsAfter = 1;
@@ -15146,5 +15146,15 @@ test("entry: a ready PR whose only open thread is the gate thread of a deferred 
   await withFocusRound(items, { reviewThreadNodes: [gateThreadNode(FOCUS_FP)] }, async ({ post, focus, control }) => {
     control.failUser = true;
     await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus }), /Actionable unresolved feedback/);
+  });
+});
+
+test("entry: a Copilot review on an earlier head (already_fixed_needs_reply_resolve) admits a round whose only open thread is the gate thread of a deferred fingerprint", async () => {
+  const items = [{ fingerprint: FOCUS_FP, decision: "defer" }];
+  await withFocusRound(items, { reviewThreadNodes: [gateThreadNode(FOCUS_FP)], copilotOnEarlierHead: true }, async ({ post, focus }) => {
+    await post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus });
+  });
+  await withFocusRound(items, { reviewThreadNodes: [gateThreadNode("1111111111111111")], copilotOnEarlierHead: true }, async ({ post, focus }) => {
+    await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus }), /reply\/resolve/);
   });
 });
