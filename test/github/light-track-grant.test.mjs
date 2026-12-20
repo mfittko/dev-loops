@@ -6,12 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { buildLightTrackComment, buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
-import { lightTrackTargets, readLightTrack as readGrant } from "../../scripts/github/_gate-light-track-grant.mjs";
+import { isLightTrackAuditAuthor, lightTrackTargets, readLightTrack as readGrant } from "../../scripts/github/_gate-light-track-grant.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 // The entry scripts that read the keyless audit comment pass the trust predicate, as detect-checkpoint-evidence.mjs does.
-const readLightTrack = (options) => readGrant({ isTrusted: isTrustedRestComment, ...options });
+const readLightTrack = (options) => readGrant({ isTrusted: isLightTrackAuditAuthor, ...options });
 
 const REPO = "example/fixture";
 const PR = 7;
@@ -37,6 +36,10 @@ test("two linked issues leave the PR itself as the only target", () => {
 
 test("a closing reference to an issue in another repo leaves the PR itself as the only target", () => {
   assert.deepEqual(types(prFacts({ closingIssuesReferences: [ref(42, "other/repo")], body: "Refs #50 [slice: s1]" })), ["PR #7"]);
+});
+
+test("one same-repo and one cross-repo closing reference bind the same-repo issue", () => {
+  assert.deepEqual(types(prFacts({ closingIssuesReferences: [ref(42), ref(50, "other/repo")] })), ["issue #42", "PR #7"]);
 });
 
 test("a fork PR has no target", () => {
@@ -192,6 +195,7 @@ test("the keyless merge-time read accepts a trusted audit comment on the linked 
 for (const [title, comment] of [
   ["an untrusted author", audit("issue", 42, { author_association: "NONE" })],
   ["a contributor without maintainer association", audit("issue", 42, { author_association: "CONTRIBUTOR" })],
+  ["a maintainer-association bot", audit("issue", 42, { user: { login: "gate-bot[bot]", type: "Bot" } })],
   ["another target", audit("issue", 43)],
   ["another repo", { ...audit("issue", 42), body: buildLightTrackComment({ repo: "other/repo", targetType: "issue", pr: 42 }) }],
   ["a body with the line but no marker", { ...audit("issue", 42), body: "approve light-track example/fixture issue #42" }],

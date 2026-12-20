@@ -521,12 +521,27 @@ test("a host without the key dispatches full_fanout and the output names the rec
   });
 });
 
-test("a granted PR that touches a floor still dispatches full_fanout", async () => {
-  await withFixture({ ...OVER_FILES, "scripts/loop/some-gate-helper.mjs": "export const x = 1;\n" }, [{ targetType: "issue", pr: 42 }], async ({ fixture, env }) => {
-    const { result } = await runGranted(fixture, env, dispatchStub(LINKED_ISSUE));
-    assert.deepEqual([result.mode, result.reason, result.lightTrack.granted], ["full_fanout", "risk_path_touch", true]);
+// An over-threshold PR that another floor stops reports that floor and reads no grant, so the output never asks for a grant that cannot help.
+for (const [floor, devloops, headFiles, reason] of [
+  ["a risk path", TWO_FILE_DEVLOOPS, { ...OVER_FILES, "scripts/loop/some-gate-helper.mjs": "export const x = 1;\n" }, "risk_path_touch"],
+  ["a config source", TWO_FILE_DEVLOOPS, { ...OVER_FILES, ".devloops": `${TWO_FILE_DEVLOOPS}# changed\n` }, "config_source_touch"],
+  ["an escalate size outcome", `${TWO_FILE_DEVLOOPS}gates:\n  size:\n    absoluteHardLoc: 1\n`, OVER_FILES, "size_outcome_escalate"],
+  ["a block size outcome", `${TWO_FILE_DEVLOOPS}gates:\n  size:\n    tiers:\n      t1:\n        patterns:\n          - notes/readme.md\n        sliceHardLoc: 1000\n`, { ...OVER_FILES, "notes/readme.md": "x\n" }, "size_outcome_block"],
+]) {
+  test(`an over-threshold PR that touches ${floor} dispatches ${reason} and reads no grant`, async () => {
+    const { tmp, fixture } = await makeFixture({ devloops, headFiles });
+    const { root, env } = grantEnv([{ targetType: "issue", pr: 42 }]);
+    const calls = [];
+    try {
+      const { result } = await runGranted(fixture, env, dispatchStub(LINKED_ISSUE, calls));
+      assert.deepEqual([result.mode, result.reason, "lightTrack" in result], ["full_fanout", reason, false]);
+      assert.deepEqual(calls.filter((c) => c.includes("closingIssuesReferences")), []);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
   });
-});
+}
 
 test("an under-threshold PR and an over-threshold run without --repo and --pr read no grant", async () => {
   const calls = [];

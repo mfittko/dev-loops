@@ -8,6 +8,7 @@ import {
   buildLightTrackQuestion,
   readLightTrackGrant,
 } from "@dev-loops/core/github/ask-merge-approval";
+import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { extractLoneRefsIssue } from "@dev-loops/core/github/closing-ref-guard";
 import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 
@@ -27,12 +28,17 @@ export function lightTrackTargets(prFacts, repo, pr) {
   return { fork: false, targets: [...(issue ? [{ targetType: "issue", number: issue }] : []), { targetType: "PR", number: pr }] };
 }
 
+// The keyless trust predicate: a maintainer association and no bot, as the gate-evidence workflow trigger requires. A configured reviewer or bot grants nothing.
+export const isLightTrackAuditAuthor = (comment) => isTrustedAssociation(comment?.author_association) && comment?.user?.type !== "Bot";
+
 // The keyless input: the operator's two-line audit comment for exactly this target, from an author `isTrusted` accepts.
 const isAuditComment = (comment, repo, target, isTrusted) => typeof comment?.body === "string" && isTrusted(comment)
   && comment.body.replace(/\r\n/gu, "\n").trim().toLowerCase() === buildLightTrackComment({ repo, targetType: target.targetType, pr: target.number }).toLowerCase();
 
 // One complete paginated read; a failed page throws, so a partial read never counts.
 const readComments = async (repo, number, run) => (await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${number}/comments?per_page=100`], run)).flat();
+
+const GRANT_READ_TIMEOUT_MS = 30_000;
 
 /**
  * Whether a verified light-track grant binds this PR. `boundary` is `dispatch`, `post` or `merge`. A keyed host (the ADR 0315 key exists) always
@@ -42,7 +48,7 @@ const readComments = async (repo, number, run) => (await ghJson(["api", "--pagin
  * @returns {Promise<{ granted: boolean, source: string|null, recovery: string|null }>}
  */
 export async function readLightTrack({ repo, pr, boundary, env = process.env, ghCommand, runChild, prComments = null, isTrusted = null }) {
-  const run = { env, ghCommand, ...(runChild ? { runChild } : {}) };
+  const run = { env, ghCommand, timeoutMs: GRANT_READ_TIMEOUT_MS, ...(runChild ? { runChild } : {}) };
   const none = (recovery) => ({ granted: false, source: null, recovery });
   let facts;
   try {

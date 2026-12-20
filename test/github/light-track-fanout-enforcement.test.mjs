@@ -118,19 +118,23 @@ test("merge time refuses the same verdict without a grant and prints the recover
 });
 
 // Every floor still gives full_fanout with a grant, at both boundaries. Each variant adds to the three over-threshold code files.
+// A floor that a grant cannot lift is reported as itself: the merge-time test asserts the grant is never read for it.
 const FLOORS = [
   ["a risk-path touch", { headFiles: { ...Object.fromEntries(CSS.map((f) => [f, "a{}\n"])), "scripts/loop/some-gate-helper.mjs": "export const x = 1;\n" } }],
   ["a config-source touch", { headFiles: { ...Object.fromEntries(CSS.map((f) => [f, "a{}\n"])), ".devloops": `${devloops()}# changed\n` } }],
   ["an escalate size outcome", { config: devloops({ size: "  size:\n    absoluteHardLoc: 1\n" }) }],
+  ["a block size outcome", { headFiles: { ...Object.fromEntries(CSS.map((f) => [f, "a{}\n"])), "notes/readme.md": "x\n" }, config: devloops({ size: "  size:\n    tiers:\n      t1:\n        patterns:\n          - notes/readme.md\n        sliceHardLoc: 1000\n" }) }],
   ["a nonzero T1 slice", { config: devloops({ size: "  size:\n    tiers:\n      t1:\n        patterns:\n          - src/b.css\n        sliceHardLoc: 1000\n" }) }],
   ["an unclassified path", { headFiles: { ...Object.fromEntries(CSS.map((f) => [f, "a{}\n"])), "weird/thing.xyz": "x\n" } }],
 ];
 for (const [floor, fixtureOptions] of FLOORS) {
   test(`merge time still refuses ${floor} with a verified grant`, async () => {
     const fx = repoFixture(fixtureOptions);
-    const { enforcement, failure } = await mergeCheck(fx, { readLightTrack: async () => granted });
+    let reads = 0;
+    const { enforcement, failure } = await mergeCheck(fx, { readLightTrack: async () => { reads += 1; return granted; } });
     assert.equal(enforcement.gates[0].scopeUnderThreshold, false);
-    assert.match(failure, /inline gate verdicts are not accepted$/, "a granted PR that another floor stops gets no recovery text");
+    assert.equal(reads, 0, "an over-threshold PR that another floor stops reads no grant");
+    assert.match(failure, /inline gate verdicts are not accepted$/, "a PR that another floor stops gets no recovery text");
   });
   test(`post time still refuses ${floor} with a verified grant`, async () => {
     const fx = repoFixture(fixtureOptions);

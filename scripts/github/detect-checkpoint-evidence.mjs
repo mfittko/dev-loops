@@ -27,7 +27,7 @@ import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-
 import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
-import { isTrustedAssociation, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
+import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mjs";
@@ -48,7 +48,7 @@ import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalReq
 import { computePatchIdWhenIntegrated } from "./_patch-id.mjs";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
-import { readLightTrack } from "./_gate-light-track-grant.mjs";
+import { isLightTrackAuditAuthor, readLightTrack } from "./_gate-light-track-grant.mjs";
 const USAGE = `Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <number>
 Fetch the live PR head SHA and visible PR issue comments, then summarize the
 latest valid draft-gate and pre-approval checkpoint verdict comments. Always fail
@@ -1148,11 +1148,17 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       };
       const dispatchGate = spec.name === "draft_gate" ? "draft" : "preApproval";
       let dispatch = resolveGateDispatchMode(config, dispatchGate, dispatchFacts);
-      // Lazy grant read (GATE-EXEC-PROPORTIONALITY): only an over-threshold verdict reads it, once per call; every floor is measured again with the grant.
+      // Lazy grant read (GATE-EXEC-PROPORTIONALITY): only an over-threshold verdict that a grant could lift reads it, once per call; another floor is
+      // reported as itself, and every floor is measured again with the grant.
       if (dispatch.reason === "over_threshold" && typeof readLightTrack === "function") {
-        lightTrackRead ??= readLightTrack();
-        lightTrack = await lightTrackRead;
-        if (lightTrack.granted) dispatch = resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true, lightTrackSource: lightTrack.source });
+        const lifted = resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true });
+        if (lifted.mode === "inline") {
+          lightTrackRead ??= readLightTrack();
+          lightTrack = await lightTrackRead;
+          if (lightTrack.granted) dispatch = resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true, lightTrackSource: lightTrack.source });
+        } else {
+          dispatch = lifted;
+        }
       }
       scopeUnderThreshold = dispatch.mode === "inline";
     }
@@ -1358,8 +1364,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     hasFullLabel,
     baseRef,
     headDeclaredKeys: bindHeadDeclaredKeys(options.headDeclaredKeys, options.headDeclaredKeysSha, currentHeadSha),
-    // The keyless audit-comment read takes this entry's trust predicate, which main() loads the trust config for.
-    readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload, isTrusted: isTrustedRestComment }),
+    readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload, isTrusted: isLightTrackAuditAuthor }),
   });
   return {
     ok: true,

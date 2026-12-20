@@ -245,11 +245,17 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
       versionOnlyManifests: detectVersionOnlyManifests({ base: opts.base, head: opts.head, cwd: process.cwd() }),
     };
     let decision = resolveReviewProportionality(config, opts.gate, facts);
-    // Lazy grant read: only an over-threshold PR with a known repo and number reads it. A granted PR is decided again with every floor.
+    // Lazy grant read: only an over-threshold PR with a known repo and number reads it, and only when a grant could lift it (the pure predicate
+    // with the grant assumed returns inline). Another floor is reported as itself, so the recovery never asks for a grant that cannot help.
     let lightTrack = null;
     if (decision.reason === "over_threshold" && opts.repo != null) {
-      lightTrack = await readLightTrack({ repo: opts.repo, pr: opts.pr, boundary: "dispatch", env, runChild: runner });
-      if (lightTrack.granted) decision = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true, lightTrackSource: lightTrack.source });
+      const lifted = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true });
+      if (lifted.mode === "inline") {
+        lightTrack = await readLightTrack({ repo: opts.repo, pr: opts.pr, boundary: "dispatch", env, runChild: runner });
+        if (lightTrack.granted) decision = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true, lightTrackSource: lightTrack.source });
+      } else {
+        decision = lifted;
+      }
     }
     process.exitCode = emitResult(
       { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, ...(decision.source ? { source: decision.source } : {}), threshold, angles: decision.angles, groups: decision.groups, floors: decision.floors, ...(lightTrack ? { lightTrack } : {}) },
