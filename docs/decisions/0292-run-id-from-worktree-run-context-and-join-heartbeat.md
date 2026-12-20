@@ -6,7 +6,7 @@ Accepted, 2026-11-18 ([issue 3224](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 0129](./0129-claude-code-gate-join-is-wait-for-units.md) and builds on [ADR 0289](./0289-gate-join-default-tmp-root-and-session-transcript-retro-input.md). ADR 0129 calls the Claude Code join read-only. This record adds one write to it: the runner-claim heartbeat. Every other decision of those records stays in force, and the records stay unedited.
 
-Amended by [3857](3857-run-id-lane-file-before-pi-synthesis.md): Pi writers prefer the lane file to session synthesis; startup claims keep synthesis first and persist the claimed Pi id.
+Amended by [3857](3857-run-id-lane-file-before-pi-synthesis.md): Pi writers prefer the lane file to session synthesis; Pi startup and runner-coordination claimants prefer their own session identity. Startup publishes the claimed Pi id after checking ownership.
 
 ## Context
 

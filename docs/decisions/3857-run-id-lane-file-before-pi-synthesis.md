@@ -4,7 +4,7 @@
 
 Accepted — 2026-12-20 ([issue 3857](https://github.com/mfittko/dev-loops/issues/3857))
 
-Amends [ADR 0292](./0292-run-id-from-worktree-run-context-and-join-heartbeat.md) for decision item 1: lane writers prefer the lane file to Pi session synthesis, but startup claims prefer the claimant's own synthesized id. Item 2's startup persistence follows that exception on Pi.
+Amends [ADR 0292](./0292-run-id-from-worktree-run-context-and-join-heartbeat.md) for decision item 1: Pi lane writers prefer the lane file to session synthesis, but claimants prefer their own session identity to the lane file. Item 2's startup persistence follows that exception on Pi.
 
 ## Context
 
@@ -14,7 +14,7 @@ In [issue 3857](https://github.com/mfittko/dev-loops/issues/3857), Pi descendant
 
 For Pi writers, environment carriers keep precedence, then the run-context file at the linked-worktree root wins over native Pi synthesis. Native Codex and Claude Code resolution stay unchanged.
 
-Startup `--claim` uses the Pi session synthesis ahead of the lane file when no carrier is set. PR startup persists a new synthesized id only after the runner claim succeeds; a refusal leaves the incumbent's lane file and claim unchanged. Repeating startup in the same Pi session reuses the matching file.
+With no carrier, startup `--claim` and runner-coordination `claim` or `takeover` without `--run-id` use the Pi claimant's own session identity ahead of the lane file. This applies to foreground sessions admitted by startup and does not change async eligibility. The runner-coordination commands do not publish a file. PR startup confirms the acquired claim under the PR lock and holds the lock while it publishes and heartbeats the prepared lane file. Linked-issue startup checks for a foreign owner under the same lock without taking or refreshing the PR claim. A foreign-owner refusal leaves both records unchanged. Repeating startup in the same Pi session reuses the matching file.
 
 ## Consequences
 

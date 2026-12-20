@@ -33,7 +33,9 @@ import {
   NATIVE_PI_PARENT_SESSION_MARKER,
   NATIVE_PI_SESSION_MARKER,
   resolveRunId,
+  RUN_ID_MARKERS,
   synthesizePiRunId,
+  writeRunContext,
 } from "@dev-loops/core/loop/run-context";
 
 const releaseClaimsFromKnownRoot = (options) => releaseRunClaimsOnExit({
@@ -1821,6 +1823,50 @@ test("runner coordination claim succeeds from a native Pi async-runner env with 
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+});
+
+test("runner coordination --help distinguishes Pi claimant order, writer order and handoff checks", async () => {
+  const { code, stdout, stderr } = await runNode(cliScript, ["--help"]);
+  assert.equal(code, 0, stderr);
+  const help = stdout.replace(/\s+/gu, " ");
+  assert.ok(help.includes(`On Pi, ${RUN_ID_MARKERS.join(" and ")} win first. Claim/takeover then use the claimant's Pi session identity before the lane file.`));
+  assert.match(help, /Assert\/release use the linked worktree's \.pi\/dev-loop-run-context\.json before native Pi synthesis/);
+  assert.match(help, /handoff uses the verified runtime identity or the lane's run id when one exists \(a mismatching --run-id is ownership_lost\)/);
+});
+
+test("implicit Pi claim and takeover refuse a foreign session while assert and release use the lane file", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "runner-pi-claimant-"));
+  try {
+    await writeFile(path.join(root, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const runId = "pi-session-incumbent";
+    const file = writeRunContext({ runId, root });
+    const target = { repo: "owner/repo", pr: 17 };
+    const owner = await claimRunnerOwnership({ ...target, runId, cwd: root });
+    const claimBefore = await readFile(owner.filePath, "utf8");
+    const laneBefore = await readFile(file, "utf8");
+    for (const env of [{ [NATIVE_PI_SESSION_MARKER]: "competitor" }, {
+      [NATIVE_PI_SESSION_MARKER]: "competitor", [NATIVE_PI_CHILD_MARKER]: "1", [NATIVE_PI_PARENT_SESSION_MARKER]: "parent",
+    }]) {
+      for (const command of ["claim", "takeover"]) {
+        const result = await runPrRunnerCoordination({ ...target, command }, { env, cwd: root });
+        assert.equal(result.error, "active_run_exists");
+        assert.equal(result.runId, "pi-session-competitor");
+        assert.equal(await readFile(owner.filePath, "utf8"), claimBefore);
+        assert.equal(await readFile(file, "utf8"), laneBefore);
+      }
+    }
+    const env = { [NATIVE_PI_SESSION_MARKER]: "competitor" };
+    const explicit = await runPrRunnerCoordination({ ...target, command: "claim", runId }, { env, cwd: root });
+    assert.equal(explicit.status, "refreshed");
+    const carrier = await runPrRunnerCoordination({ ...target, command: "claim" }, { env: { ...env, DEVLOOPS_RUN_ID: runId }, cwd: root });
+    assert.equal(carrier.status, "refreshed");
+    const asserted = await runPrRunnerCoordination({ ...target, command: "assert" }, { env, cwd: root });
+    assert.equal(asserted.status, "owner_confirmed");
+    assert.equal(asserted.runId, runId);
+    const released = await runPrRunnerCoordination({ ...target, command: "release" }, { env, cwd: root });
+    assert.equal(released.status, "released");
+    assert.equal(released.runId, runId);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("native Codex runner claims and CLI handoff require the shared child identity", async () => {

@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { resolveRunId as resolveEnvRunId } from "@dev-loops/core/loop/run-context";
+import { resolveRunId as resolveEnvRunId, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import {
   assertRunnerOwnership,
@@ -24,9 +24,10 @@ const USAGE = `Usage:
   pr-runner-coordination.mjs release --repo <owner/name> --pr <number> [--run-id <id>]
   pr-runner-coordination.mjs handoff --repo <owner/name> --pr <number> [--run-id <id>]
 Durable one-runner-per-PR coordination helper.
-If --run-id is omitted for claim/assert/release/takeover, the lane's run id is used:
-DEVLOOPS_RUN_ID, the Pi run id variable, the native Pi synthesis, then the linked worktree's
-.pi/dev-loop-run-context.json that \`loop startup --claim\` writes (never read in the main checkout).
+Without --run-id, claim/takeover and assert/release use the runtime identity.
+On Pi, ${RUN_ID_MARKERS.join(" and ")} win first. Claim/takeover then use the
+claimant's Pi session identity before the lane file. Assert/release use the linked worktree's
+.pi/dev-loop-run-context.json before native Pi synthesis (the file is never read in the main checkout).
 The routed form is \`dev-loops loop runner-coordination <command> ...\`.
 status reports stale (true|false) and staleReason for the active owner.
 takeover refuses a live (non-stale) foreign owner.
@@ -117,10 +118,10 @@ function parseCliArgs(argv) {
   }
   return options;
 }
-function resolveRunId(explicitRunId, env, cwd) {
+function resolveRunId(explicitRunId, env, cwd, claimant) {
   return typeof explicitRunId === "string" && explicitRunId.trim().length > 0
     ? explicitRunId.trim()
-    : resolveEnvRunId(env, { cwd });
+    : resolveEnvRunId(env, { cwd, claimant });
 }
 export async function runPrRunnerCoordination(options, { env = process.env, cwd = process.cwd() } = {}) {
   if (options.command === "status") {
@@ -140,7 +141,7 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
   if (options.command === "handoff") {
     return handoffRunnerOwnership({ repo: options.repo, pr: options.pr, runId: options.runId, env, cwd });
   }
-  const runId = resolveRunId(options.runId, env, cwd);
+  const runId = resolveRunId(options.runId, env, cwd, options.command === "claim" || options.command === "takeover");
   const maxAgeMs = resolveStaleRunnerMaxAgeMs({}, env);
   if (options.command === "claim") {
     return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs });

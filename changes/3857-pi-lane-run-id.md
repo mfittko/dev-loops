@@ -1,3 +1,3 @@
 ### Fixed
 
-- Pi gate, review and fixer children use their lane coordinator's run id for runner claims and heartbeats (#3857)
+- Pi child writers retain the lane's run id during heartbeats. Pi claimants use their own session identity without changing a foreign owner's claim or lane file (#3857)

@@ -505,6 +505,35 @@ test("Pi writer resolution rejects a lane directory or file redirected after lst
   }
 });
 
+for (const timing of ["before open", "after read", "twice"]) {
+  test(`Pi verified lane read tolerates one heartbeat replacement (${timing})`, () => {
+    const runId = "pi-session-coordinator";
+    const { root, nested } = laneWorktree(runId);
+    const file = runContextPath(root);
+    let replacements = 0;
+    const racingFs = {
+      ...fs,
+      lstatSync(candidate, options) {
+        const stat = fs.lstatSync(candidate, options);
+        if (timing === "before open" && candidate === file && replacements === 0) replace();
+        return stat;
+      },
+      readFileSync(candidate, ...args) {
+        const raw = fs.readFileSync(candidate, ...args);
+        if (typeof candidate === "number" && timing !== "before open" && replacements < (timing === "twice" ? 2 : 1)) replace();
+        return raw;
+      },
+    };
+    function replace() {
+      replacements++;
+      assert.ok(refreshRunContextHeartbeat({ cwd: root, env: { DEVLOOPS_RUN_ID: runId } }));
+    }
+    const env = nativePiEnv({ PI_SESSION_ID: "reviewer" });
+    assert.equal(resolveRunId(env, { cwd: nested, fs: racingFs }), timing === "twice" ? "pi-session-reviewer" : runId);
+    assert.equal(replacements, timing === "twice" ? 2 : 1);
+  });
+}
+
 test("resolveRunId accepts only a well-formed run id from the run-context file", () => {
   for (const runId of ["devloops-3f2c1e84-1a2b-4c3d-8e9f-0a1b2c3d4e5f", "pi:session.abc-123"]) {
     assert.equal(resolveRunId({}, { cwd: laneWorktree(runId).root }), runId);
@@ -573,8 +602,9 @@ test("ensureLaneRunContext mints into the worktree once and then reuses the file
   assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: root }), { runId: "env-run", minted: false, statePath: runContextPath(root) });
   assert.equal(readRunContext({ root }).runId, "env-run");
   assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: root }), { runId: "env-run", minted: false, statePath: runContextPath(root) });
-  // A malformed env id is never persisted and reports no file.
-  assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "bad id" }, cwd: root }), { runId: "bad id", minted: false, statePath: null });
+  // A malformed Pi carrier is refused before publishing or reusing a file.
+  assert.throws(() => ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "bad id" }, cwd: root }), { code: "RUN_CONTEXT_INVALID_ID" });
+  assert.deepEqual(ensureLaneRunContext({ env: { CLAUDECODE: "1", DEVLOOPS_RUN_ID: "bad id" }, cwd: root }), { runId: "bad id", minted: false, statePath: null });
   const fresh = laneWorktree(null);
   ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: fresh.nested });
   assert.equal(readRunContext({ root: fresh.root }).runId, "env-run");
@@ -756,6 +786,25 @@ test("refreshRunContextHeartbeat stamps lastHeartbeatAt, keeps runId and mintedA
   assert.equal(refreshRunContextHeartbeat({ env: {}, cwd: nested, now }), "2026-11-30T10:00:00.000Z");
   assert.deepEqual(readRunContext({ root }), { runId: "devloops-lane", mintedAt: "2026-11-16T00:00:00Z", lastHeartbeatAt: "2026-11-30T10:00:00.000Z" });
   assert.deepEqual(fs.readdirSync(path.join(root, ".pi")), ["dev-loop-run-context.json"]);
+});
+
+test("a heartbeat pinned to a prepared lane does not fall back to its enclosing lane", () => {
+  const { root, nested } = laneWorktree();
+  const runId = "devloops-lane";
+  const outerFile = runContextPath(root);
+  const innerGit = path.join(nested, ".git");
+  const expectedStatePath = runContextPath(nested);
+  const now = new Date("2026-11-30T10:00:00.000Z");
+  const options = { cwd: nested, env: { DEVLOOPS_RUN_ID: runId }, now, expectedStatePath };
+  // Use matching ids so identity alone cannot protect a different destination.
+  const before = fs.readFileSync(outerFile, "utf8");
+  fs.writeFileSync(innerGit, "gitdir: ./.git-common/worktrees/inner\n");
+  writeRunContext({ runId, root: nested });
+  assert.equal(refreshRunContextHeartbeat(options), now.toISOString());
+  assert.equal(readRunContext({ root: nested }).lastHeartbeatAt, now.toISOString());
+  fs.unlinkSync(innerGit);
+  assert.equal(refreshRunContextHeartbeat(options), null);
+  assert.equal(fs.readFileSync(outerFile, "utf8"), before);
 });
 
 test("refreshRunContextHeartbeat writes nothing for a foreign run id, the main checkout or a missing or corrupt file (issue 1963)", () => {
