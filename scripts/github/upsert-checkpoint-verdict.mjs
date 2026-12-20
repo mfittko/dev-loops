@@ -1898,7 +1898,7 @@ function hideCommentDelimiters(text) {
 function renderExecutionModeLine(executionMode, inlineReason) {
   const mode = executionMode ?? DEFAULT_EXECUTION_MODE;
   if (mode === "inline_single_agent") {
-    // The light-track source reads `issue #42` / `PR #7`; a bare `#<n>` would trip the comment id guard (neutralized to `issue 42` / `PR 7`).
+    // The light-track source names its target as a type word and a number, with no hash, so the comment id guard stays quiet.
     const reason = typeof inlineReason === "string" ? collapseWhitespace(neutralizeBareIssuePrIds(inlineReason)) : "";
     return reason.length > 0
       ? `**Execution mode:** inline_single_agent — ${reason}`
