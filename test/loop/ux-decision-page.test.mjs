@@ -135,6 +135,32 @@ test("decision-page refuses unknown fields at the counts and callouts levels", a
   assert.match((await refusal({ options: [option("A", { artboards: [withCallout] })] })).error, /callouts\[0\]\.color is an unknown field/);
 });
 
+test("decision-page refuses two options that share an id and names both indexes", async () => {
+  const parsed = await refusal({ options: [option("A"), option("A", { title: "Redesign" })] });
+  assert.match(parsed.error, /options\[1\]\.id "A" repeats options\[0\]\.id/);
+  assert.match(parsed.recovery, /fix options\.json/);
+});
+
+test("decision-page refuses a missing title, a negative count and a callout number below 1", async () => {
+  const noTitle = option("A");
+  delete noTitle.title;
+  assert.match((await refusal({ options: [noTitle] })).error, /options\[0\]\.title must be a non-empty string/);
+  assert.match((await refusal({ options: [option("A", { counts: { screens: -1, states: 1, concepts: 1 } })] })).error, /counts\.screens must be a non-negative integer/);
+  const zero = board({ callouts: [{ n: 0, text: "x" }] });
+  assert.match((await refusal({ options: [option("A", { artboards: [zero] })] })).error, /callouts\[0\]\.n must be a positive integer/);
+});
+
+test("decision-page --jq .output prints the decision.html path", async () => {
+  const dir = await makeRunDir({ options: [option("A")] });
+  try {
+    const result = await runCli(["--run-dir", dir, "--jq", ".output"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout.trim(), path.join(dir, "decision.html"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("decision-page refuses malformed and empty options.json with a recovery that fits", async () => {
   const malformed = await refusal({ options: [] }, (dir) => writeFile(path.join(dir, "options.json"), "{ not json"));
   assert.match(malformed.error, /not valid JSON/);

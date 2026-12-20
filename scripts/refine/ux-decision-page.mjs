@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
 import { escapeHtml } from "../loop/inspect-run-viewer/shared.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
   dev-loops refine decision-page --run-dir <dir>
@@ -16,7 +17,9 @@ Reads only --run-dir. Each refusal prints a recovery.
 Required:
   --run-dir <dir>  Run directory (tmp/ux-refine/<issue>/<run-id>/) that holds options.json and the artboards
 Optional:
-  --help           Show this help`.trim();
+  --help           Show this help
+
+${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = buildParseError(USAGE);
 
@@ -59,12 +62,16 @@ function validateOptions(doc) {
   if (options.length > MAX_OPTIONS) {
     throw refuse(`options has ${options.length} entries; at most ${MAX_OPTIONS} are allowed`, `drop options in options.json until at most ${MAX_OPTIONS} remain, then rerun refine decision-page --run-dir <dir>`);
   }
+  const seenIds = new Map();
   return options.map((option, i) => {
     const at = `options[${i}]`;
     expectObject(option, at, ["id", "title", "cost", "counts", "artboards"]);
     const counts = expectObject(option.counts, `${at}.counts`, ["screens", "states", "concepts"]);
+    const id = expectString(option.id, `${at}.id`);
+    if (seenIds.has(id)) throw refuse(`${at}.id "${id}" repeats options[${seenIds.get(id)}].id; the pick record names an option by its id`);
+    seenIds.set(id, i);
     return {
-      id: expectString(option.id, `${at}.id`),
+      id,
       title: expectString(option.title, `${at}.title`),
       cost: expectString(option.cost, `${at}.cost`),
       counts: {
@@ -161,7 +168,7 @@ export async function renderDecisionPage(runDir) {
 export function parseDecisionPageCliArgs(argv) {
   const { tokens } = parseArgs({
     args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, "run-dir": { type: "string" } },
+    options: { help: { type: "boolean", short: "h" }, "run-dir": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
     allowPositionals: true,
     strict: false,
     tokens: true,
@@ -175,6 +182,7 @@ export function parseDecisionPageCliArgs(argv) {
       options.runDir = requireTokenValue(token, parseError, { flagPattern: /^-/u });
       continue;
     }
+    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (!options.runDir) throw parseError("--run-dir <dir> is required");
@@ -198,7 +206,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     throw error.recovery ? error : refuse(`cannot write decision.html in ${options.runDir}: ${error.code ?? error.message}`, recovery);
   }
   const payload = { ok: true, output };
-  stdout.write(`${JSON.stringify(payload)}\n`);
+  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
   return payload;
 }
 
