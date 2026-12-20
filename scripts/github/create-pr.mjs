@@ -8,6 +8,7 @@ import {
   detectClosingKeyword,
   extractClosingIssueNumber,
   extractIssueFromBranchSlug,
+  extractLoneRefsIssue,
   extractSliceRef,
   resolveClosingRefMismatch,
 } from "@dev-loops/core/github/closing-ref-guard";
@@ -47,7 +48,8 @@ Behavior:
   - rejects \`--ready\` before invoking \`gh\`
   - accepts \`--issue <n>\` (consumed here, never forwarded to \`gh\`): declares the
     tracker link this PR closes and makes a missing or mismatched closing
-    reference in \`--body\`/\`--body-file\` FATAL (refused before \`gh\` is invoked).
+    reference in \`--body\`/\`--body-file\` FATAL (refused before \`gh\` is invoked). A non-final slice PR
+    names its issue with a lone \`Refs #<n> [slice: <id>]\` line instead, which satisfies \`--issue <n>\`.
     The closing reference is recognized across GitHub's full closing-keyword
     vocabulary (\`close\`/\`closes\`/\`closed\`, \`fix\`/\`fixes\`/\`fixed\`,
     \`resolve\`/\`resolves\`/\`resolved\`, any case), not only \`Closes\`/\`Fixes\`, and
@@ -100,7 +102,7 @@ Notes:
   - Run \`scripts/github/ready-for-review.mjs\` later to leave draft state; this wrapper never opens a ready PR.
   - Wrapper-owned validation: \`--ready\` (rejected), literal \`--base\` branch names (before fetch), \`--issue\` closing-reference enforcement, the tracker-backed PR-body spec contract (same \`validate-pr-body-spec\` the ready boundary runs — a non-conformant body warns at create and fails closed at the ready flip), and the linked-PR duplicate guard; all other argument validation is left to \`gh pr create\`.
   - A tracker-backed PR (a closing issue via \`--issue\`/\`Closes #N\`) must carry the spec-of-record sections (Objective, In scope, Acceptance criteria + Definition of done checklists, explicit Non-goals) or create warns and the ready flip refuses; issue-less \`--lightweight\` PRs carry no closing reference and are exempt. Canonical skeleton: \`skills/dev-loop/templates/pr-body.md\`.
-  - \`--issue <n>\` makes the closing reference a MUST (refused if missing or mismatched); without \`--issue\` the closing keyword is not enforced.
+  - \`--issue <n>\` makes the closing reference (or a lone \`Refs #<n> [slice: <id>]\` line) a MUST (refused if missing or mismatched); without \`--issue\` the closing keyword is not enforced.
   - The linked-PR duplicate guard runs for any closing keyword/\`--issue\` and fails closed on ambiguity when the probe cannot run.
 Exit codes:
   0  \`gh pr create\` succeeded
@@ -349,7 +351,7 @@ export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, bo
   // A slice PR names its issue on a slice line, so sibling slice PRs are expected.
   // A requested replacement is never swallowed by the skip.
   const slice = extractSliceRef(body);
-  if (allowReplacementPr === null && slice?.keyword === "Closes" && slice.issue === issue) return { refusal: null };
+  if (allowReplacementPr === null && slice?.issue === issue) return { refusal: null };
   // Treat an absent OR empty/whitespace repo slug as missing — an empty
   // `--repo=`/`--repo ""` would otherwise reach the network probe and be
   // misreported as "API unavailable" instead of the honest fail-closed
@@ -609,12 +611,12 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   // there is nothing to enforce (issue-less lightweight PRs intentionally
   // carry no closing keyword).
   if (issue !== null) {
-    const closingNumber = extractClosingIssueNumber(body);
+    const closingNumber = extractClosingIssueNumber(body) ?? extractLoneRefsIssue(body);
     if (closingNumber === null) {
-      throw parseError(`--issue ${issue} requires a closing reference (Closes #${issue} or Fixes #${issue}) in --body/--body-file, but none was found — GitHub will not auto-close the linked issue on merge`);
+      throw parseError(`--issue ${issue} requires a closing reference (Closes #${issue}, Fixes #${issue} or Refs #${issue} [slice: <id>]) in --body/--body-file, but none was found — GitHub will not auto-close the linked issue on merge`);
     }
     if (closingNumber !== issue) {
-      throw parseError(`--issue ${issue} requires the closing reference to match, but the body closes #${closingNumber} — refusing a mismatched closing reference`);
+      throw parseError(`--issue ${issue} requires the closing reference to match, but the body closes or refs #${closingNumber} — refusing a mismatched closing reference`);
     }
     // The first reference matches, but GitHub closes EVERY reference — refuse a
     // later disagreeing one too so a swapped body can't smuggle a second wrong
