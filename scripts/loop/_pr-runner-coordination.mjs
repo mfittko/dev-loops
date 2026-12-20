@@ -295,7 +295,7 @@ function ownerVerdictSuffix(state, repo, pr, runId, { now, maxAgeMs } = {}) {
   });
   return stale
     ? ` ${staleReason}. Run: pr-runner-coordination.mjs takeover --repo ${repo} --pr ${pr} --run-id ${runId}.`
-    : ` ${staleReason}. Wait for it or ask the operator.`;
+    : ` ${staleReason}. Wait for it or ask the operator. When the owner is a worker you dispatched and joined, resume that worker to run pr-runner-coordination.mjs handoff --repo ${repo} --pr ${pr}, then retry.`;
 }
 export function buildConflict({ error, repo, pr, runId, activeRun, filePath, message, exitSignals = null }) {
   const payload = {
