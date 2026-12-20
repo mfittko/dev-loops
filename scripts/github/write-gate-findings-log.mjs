@@ -29,7 +29,7 @@ import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/sp
 import { SPEC_AUTHORITY_OUTCOMES, rejectFindingConflicts, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildHumanDecisionPath, buildLogPath } from "./_gate-artifact-paths.mjs";
 import { GATE_NAMES, normalizeGate, normalizeVerdict } from "./_gate-names.mjs";
 import { fingerprintFinding, normalizePriorItems } from "./_gate-finding-surface.mjs";
 import { MAX_GATE_COMMENT_TEXT_LENGTH } from "./_gate-finding-text.mjs";
@@ -137,6 +137,13 @@ Optional:
                                   (issue 2008 / ADR 0061 AC1). When supplied, stamps the log
                                   with the pinned revision identity via the ONE shared stamp
                                   helper. Pure no-op (byte-identical log) when absent.
+                                  On draft_gate and pre_approval_gate it also reads the open
+                                  human-decision records of the PR (gate-human-decisions/ under
+                                  the ledger root, written by judge-pass at a human spec
+                                  decision stop). A record that pins the same specDigest
+                                  refuses the write (exit 1, no log, recovery "operator: answer
+                                  the decision in an Acceptance criteria, Definition of done,
+                                  Non-goals or scope row of the spec, then rerun the round").
 
 ${JQ_OUTPUT_USAGE}
 `.trim();
@@ -852,6 +859,22 @@ function dispatchUnitsFromFanout(fanout, config) {
   return expandDispatchUnits(fanout.groups, configuredGroupNames, fanout.unitBound).map(({ name, angles }) => ({ name, angles }));
 }
 
+// Issue 4171: a record that pins the round's spec digest is an open human decision, whatever its gate or head. Another digest means the spec changed, so the record is inert. Unreadable records are skipped (non-goal: no refusal on them).
+async function refuseOpenHumanDecision(options, repoRoot, specDigest) {
+  const dir = path.dirname(path.resolve(repoRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) })));
+  const names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith(".json")).sort();
+  const open = [];
+  for (const name of names) {
+    try {
+      const record = JSON.parse(await readFile(path.join(dir, name), "utf8"));
+      if (record.specDigest === specDigest) open.push(...record.findings.map((f) => `${record.gate} at ${record.headSha}: ${f.fingerprint} ${f.rationale}`));
+    } catch { /* unreadable record: skipped */ }
+  }
+  if (open.length === 0) return;
+  const message = `an open human spec decision blocks this round (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT); no findings log is written. ${open.join("; ")}`;
+  throw Object.assign(new Error(message), { recovery: "operator: answer the decision in an Acceptance criteria, Definition of done, Non-goals or scope row of the spec, then rerun the round" });
+}
+
 export async function writeGateFindingsLog(options, { repoRoot = process.cwd() } = {}) {
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
@@ -945,6 +968,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     options.specAuthority !== undefined ? path.resolve(repoRoot, options.specAuthority) : undefined,
     parseError,
   );
+  if (specAuthorityIdentity !== undefined && options.gate !== "review") await refuseOpenHumanDecision(options, repoRoot, specAuthorityIdentity.specDigest);
   // `priorOptions` and the round-cap state are shared by the judge coercion and the cap-closed record below.
   const priorOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot };
   // The round and execution identity stamped on this ledger: the emit-plan round id and the judge execution directory (`.../<j-id>/judge-verdict.json`), `null` when absent.

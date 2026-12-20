@@ -1292,6 +1292,31 @@ test("judgePassCli fails closed when a finding needs a human spec decision", asy
   assert.deepEqual(payload.specAuthority.humanDecisionIndices, [0]);
 });
 
+test("judgePassCli writes the open human-decision record at the stop and replaces it at the same gate and head (issue 4171)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-human-record-"));
+  await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [finding()] }));
+  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict()));
+  const stop = async (spec) => {
+    const { contentDigest, specDigest, body } = await specVerdictFor(spec, "spec_cannot_decide");
+    await writeFile(path.join(tmpDir, "spec.json"), JSON.stringify(spec));
+    await writeFile(path.join(tmpDir, "spec-authority.json"), body);
+    const payload = await judgePassCli({ repo: "mfittko/dev-loops", pr: "2000", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", specFile: "./spec.json", contentDigest, specAuthorityVerdict: "./spec-authority.json", tmpRoot: "./ledger-root" }, { repoRoot: tmpDir });
+    assert.equal(payload.humanDecisionRequired, true);
+    return specDigest;
+  };
+  const dir = path.join(tmpDir, "ledger-root", "gate-human-decisions", "mfittko-dev-loops", "pr-2000");
+  const first = await stop(SPEC_FIXTURE);
+  const record = JSON.parse(await readFile(path.join(dir, `pre_approval_gate-${HEAD}.json`), "utf8"));
+  assert.deepEqual({ ...record, findings: undefined }, { repo: "mfittko/dev-loops", pr: 2000, gate: "pre_approval_gate", headSha: HEAD, specDigest: first, findings: undefined });
+  assert.equal(record.findings.length, 1);
+  assert.match(record.findings[0].fingerprint, /^[0-9a-f]{16}$/);
+  assert.equal(record.findings[0].rationale, "spec is internally contradictory on voice vs dedup");
+  const second = await stop({ ...SPEC_FIXTURE, nonGoals: ["Do not flatten the decks' voice, amended"] });
+  assert.notEqual(second, first);
+  assert.equal(JSON.parse(await readFile(path.join(dir, `pre_approval_gate-${HEAD}.json`), "utf8")).specDigest, second);
+  assert.deepEqual(await readdir(dir), [`pre_approval_gate-${HEAD}.json`]);
+});
+
 // A spec-authority verdict for one finding, pinned to `spec`.
 async function specVerdictFor(spec, outcome) {
   const { computeSpecDigest, computeContentDigest, specCriterionIds } = await import("@dev-loops/core/loop/spec-authority");

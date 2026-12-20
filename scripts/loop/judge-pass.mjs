@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -33,7 +33,7 @@ import {
 import { commentDeferredFindings, fingerprintFinding } from "../github/_gate-finding-surface.mjs";
 import { resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
-import { buildGateEmitPlanPath } from "../github/_gate-artifact-paths.mjs";
+import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mjs";
 import { resolveFindingsInput } from "../github/_findings-input.mjs";
 import { raiseVerdictForActedCopilotBlock, withPinnedCopilotBodyCluster, withoutCopilotBodyDecision } from "../github/_copilot-body-disposition.mjs";
@@ -721,6 +721,9 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
     outcomeCounts: validated.outcomeCounts,
     humanDecisionRequired: validated.humanDecisionRequired,
     humanDecisionIndices: validated.humanDecisionIndices,
+    humanDecisionFindings: validated.decisions
+      .filter((d) => d.requiresHumanDecision)
+      .map((d) => ({ fingerprint: fingerprintFinding(findings[d.index]), rationale: d.rationale })),
     findingConflictIndices,
     remediationConflictIndices,
     invalidation,
@@ -914,6 +917,15 @@ export async function judgePassCli(
     throw new Error(`--spec-file/--content-digest (${specAuthority.specDigest}, ${specAuthority.contentDigest}) differ from the judge work order's pinned authority (${pinned.specDigest}, ${pinned.contentDigest}); re-emit the judge work order and re-run the judge`);
   }
   if (specAuthority && specAuthority.humanDecisionRequired) {
+    // Ledger root wins over the worktree: the record outlives a lost linked worktree. A temp file plus rename leaves no half record; a same-head rerun stops again and rewrites it.
+    // The reader skips the review gate, so a review stop writes no record.
+    if (options.gate !== "review") {
+      const recordPath = path.resolve(resolvedRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot) }));
+      await mkdir(path.dirname(recordPath), { recursive: true });
+      const tempPath = `${recordPath}.${process.pid}.tmp`;
+      await writeFile(tempPath, `${JSON.stringify({ repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha, specDigest: specAuthority.specDigest, findings: specAuthority.humanDecisionFindings }, null, 2)}\n`, "utf8");
+      await rename(tempPath, recordPath);
+    }
     return {
       ok: false,
       humanDecisionRequired: true,
