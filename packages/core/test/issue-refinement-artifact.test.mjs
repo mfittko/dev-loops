@@ -741,6 +741,13 @@ test("decideEnqueueRefinementGate enqueues a matrix-refined issue into the picku
   assert.deepEqual(decision, { action: "enqueue" });
 });
 
+test("decideEnqueueRefinementGate separates the covers sentence from the re-grill sentence in its reason", () => {
+  const artifact = detectIssueRefinementArtifact({ body: "## Problem\n\nX\n" + MATRIX + NGOALS });
+  const decision = decideEnqueueRefinementGate({ artifact, targetIsPickup: true, auto: false, specChangedSinceGrill: true });
+  assert.equal(decision.action, "block");
+  assert.match(decision.reason, /comment covers\. Re-grill the issue/);
+});
+
 test("decideEnqueueRefinementGate enqueues a linked-doc-only refined issue into the pickup column", () => {
   const artifact = detectIssueRefinementArtifact({
     body: "## Plan\n\nSee tmp/refinement/10-plan.md for details.\n" + NGOALS,

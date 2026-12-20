@@ -998,7 +998,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         });
         // ADR 4135 (r26): a spec change after the grill warns here and stops nothing; every later check still runs.
         if (snapshot.specChangedSinceGrill) {
-          warnings.push(`grill: GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL (${SPEC_CHANGED_SINCE_GRILL_REASON}): the spec changed after the latest grill results comment. Run the delta re-grill with ${regrillCommand(issue)}.`);
+          warnings.push(`grill: GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL (${SPEC_CHANGED_SINCE_GRILL_REASON}): a comment or body edit came after what the latest grill results comment covers. Run the delta re-grill with ${regrillCommand(issue)}.`);
         }
         const grill = interpretRefinementGrillState({ ...snapshot, specChangedSinceGrill: false });
         grillState = { state: grill.state, reason: grill.reason ?? null };
