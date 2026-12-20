@@ -146,7 +146,7 @@ export function writeProposalDiffFile({ diffFile, diffBytes }) {
 
 /**
  * Proposal for a lane that writes nothing: the facts, the diff, the diff file path and the exact AskUserQuestion input.
- * @returns {{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, diffFile, ask, tree, preview, yesDescription }}
+ * @returns {{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, diffBytes, diffFile, ask, tree, preview, yesDescription }}
  */
 export function computeProposal(mainCheckout, lane) {
   const ctx = laneContext(mainCheckout, lane);
@@ -245,7 +245,7 @@ export function hookCommitOutcome(payload, { mainCheckout, scanScript }) {
     const diffFile = diffFilePath(mainCheckout, answer.facts.lane, answer.facts.digest);
     try { fileDigest = `sha256:${createHash("sha256").update(fs.readFileSync(diffFile)).digest("hex")}`; } catch (error) {
       // Only a missing file is a stale proposal; any other errno refuses with its own text.
-      if (error?.code !== "ENOENT") throw new HookCommitRefusal("diff_file_unreadable", `the diff file ${diffFile} cannot be read (${error?.code ?? error})`, HOOK_COMMIT_STALE_RECOVERY);
+      if (error?.code !== "ENOENT") throw new HookCommitRefusal("diff_file_unreadable", `the diff file ${diffFile} cannot be read (${error?.code ?? error})`, `Recovery: remove whatever sits at ${diffFile}, then run \`${PROPOSE}\` again and ask the printed question once.`);
     }
     if (fileDigest !== answer.facts.digest) throw new HookCommitRefusal("stale_proposal", "stale proposal: the diff file is missing or differs from the answered digest", HOOK_COMMIT_STALE_RECOVERY);
     const { sha, branch, paths } = commitApprovedHookDiff({ ...answer, mainCheckout, ...(scanScript ? { scanScript } : {}) });

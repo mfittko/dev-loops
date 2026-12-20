@@ -512,6 +512,7 @@ test("a Yes with an unreadable diff file refuses with its own code, not stale_pr
   fs.mkdirSync(p.diffFile, { recursive: true }); // a directory at the path reads as EISDIR
   const text = outcome(f, payload(p));
   assert.match(text, /\(diff_file_unreadable\).*EISDIR/u);
+  assert.ok(text.includes(`remove whatever sits at ${p.diffFile}`));
   assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
 });
 
