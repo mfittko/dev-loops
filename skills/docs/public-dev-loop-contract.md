@@ -216,7 +216,7 @@ For issue targets, authoritative issue↔PR linkage resolution remains part of s
 
 First-match-wins routing posture:
 
-1. explicit UX-refinement request (`refine_issue_ux` intent) on a non-issue target or an issue target with `linkedPr` -> fail closed to `needs_reconcile`, checked before every stop below
+1. explicit UX-refinement request (`refine_issue_ux` intent) on a non-issue target or an issue target with `linkedPr` -> fail closed to `needs_reconcile`, checked before every stop below; an explicit plain-review (`review_pr`) or UI-review (`review_pr_ui`) request on a non-PR target fails closed to `needs_reconcile` at the same point
 2. blocked or not-authorized state -> stop and ask for a human decision
 3. done -> terminal stop
 4. merge-ready + `authorization=needs_confirmation` -> `waiting_for_merge_authorization`

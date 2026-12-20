@@ -33,7 +33,7 @@ xychart-beta
 
 Type: `stateDiagram-v2`
 
-`selectGateForState` maps the canonical `status`, `authorization`, `target.kind` and `ownership` to one of 14 gates. The order matters. Lifecycle stops (blocked, done, merge authorization, approval, waiting) win before any target or ownership check, so an explicit `--review`, `--ui-review` or `--ux-refine` request can never bypass them. Anything that falls through ends at `fail_closed_reconcile`. Derived from `packages/core/src/loop/public-dev-loop-routing.mjs` and `packages/core/src/loop/public-dev-loop-routing-contract.mjs`.
+`selectGateForState` maps the canonical `status`, `authorization`, `target.kind` and `ownership` to one of 14 gates. The order matters. `routeForState` runs the fail-closed target checks first: an explicit `--review` or `--ui-review` request on a non-PR target, or a `--ux-refine` request on a non-issue target or an issue with a linked PR, returns `needs_reconcile` before any lifecycle stop. Inside `selectGateForState`, the lifecycle stops (blocked, done, merge authorization, approval, waiting) win before any other target or ownership check, so an explicit `--review`, `--ui-review` or `--ux-refine` request that passes those target checks can never bypass them. Anything that falls through ends at `fail_closed_reconcile`. Derived from `packages/core/src/loop/public-dev-loop-routing.mjs` and `packages/core/src/loop/public-dev-loop-routing-contract.mjs`.
 
 ```mermaid
 stateDiagram-v2
