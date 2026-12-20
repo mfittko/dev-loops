@@ -1095,10 +1095,10 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     // Scoped single-contributor ownership gate (ADR 0042): peek the strategy
     // the pure routing evaluator would select for this exact canonical
     // state, then enforce ownership only when that strategy is gated
-    // (STRATEGY_OWNERSHIP_GATE). Every strategy reachable from the --issue
-    // path today is gated, so this peek is defensive/future-proofing — but
-    // it is the one mechanism, shared with the --pr path below, so a future
-    // issue-reachable exempt strategy is covered for free. Bypassed
+    // (STRATEGY_OWNERSHIP_GATE). The peek skips the ownership check for the
+    // exempt ux_refine strategy on the --issue path, so a --ux-refine start
+    // runs on an issue assigned to another user or to no one. It is the one
+    // mechanism, shared with the --pr path below. Bypassed
     // (read-only inspection, e.g. info.mjs) skips enforcement entirely,
     // regardless of strategy — resolveAuthoritativeStartupResumeBundle itself
     // never shells out, so this peek costs no extra gh calls.

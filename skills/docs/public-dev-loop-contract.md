@@ -222,15 +222,16 @@ First-match-wins routing posture:
 4. approval-ready with explicit current-head `pre_approval_gate` evidence, or merge-ready + `authorization=authorized` with the same evidence -> `final_approval`
 5. waiting -> `wait_watch`
 6. local branch / local phase -> `local_implementation`
-7. issue target with `linkedPr` -> route as the linked PR with the same ownership/actor state
-8. explicit UX-refinement request (`refine_issue_ux` intent) on an issue target without `linkedPr` -> `ux_refine` (on an issue target with `linkedPr` it fails closed to `needs_reconcile`)
-9. issue target without `linkedPr` -> `issue_intake`
-10. explicit plain-review request (`review_pr` intent) on a PR target -> `review`
-11. explicit UI-review request (`review_pr_ui` intent) on a PR target -> `ui_review`
-12. PR owned by external human -> `external_pr_followup`
-13. PR owned by reviewer or next actor reviewer -> `reviewer_fixer`
-14. PR owned by Copilot -> `copilot_pr_followup`
-15. anything else -> fail closed to `needs_reconcile`
+7. explicit UX-refinement request (`refine_issue_ux` intent) on an issue target with `linkedPr` -> fail closed to `needs_reconcile`
+8. issue target with `linkedPr` -> route as the linked PR with the same ownership/actor state
+9. explicit UX-refinement request (`refine_issue_ux` intent) on an issue target without `linkedPr` -> `ux_refine`
+10. issue target without `linkedPr` -> `issue_intake`
+11. explicit plain-review request (`review_pr` intent) on a PR target -> `review`
+12. explicit UI-review request (`review_pr_ui` intent) on a PR target -> `ui_review`
+13. PR owned by external human -> `external_pr_followup`
+14. PR owned by reviewer or next actor reviewer -> `reviewer_fixer`
+15. PR owned by Copilot -> `copilot_pr_followup`
+16. anything else -> fail closed to `needs_reconcile`
 
 ## Required transitions
 
