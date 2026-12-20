@@ -81,7 +81,7 @@ export function buildCoordinatorWorkOrder(input) {
   if (!valid.ok) throw new CoordinatorWorkOrderRefusal(`handoff envelope is invalid: ${valid.errors.map((e) => e.field).join(", ")}`);
   if (envelope.overrides !== undefined) throw new CoordinatorWorkOrderRefusal("handoff envelope overrides are not a coordinator source; re-resolve without overrides");
   // A unit needs an issue number; the PR number serves a lightweight (specSource pr_body) unit or a stateless route
-  // (review, ui_review, wait_watch: no unitBoundaries and no routeKind), which is ownership-exempt.
+  // (review, ui_review, ux_refine, wait_watch: no unitBoundaries and no routeKind), which is ownership-exempt.
   const stateless = envelope.unitBoundaries === undefined && envelope.routeKind === undefined;
   const n = envelope.target?.issue ?? (envelope.specSource === "pr_body" || stateless ? envelope.target?.pr : undefined);
   if (!Number.isInteger(n) || n < 1) {

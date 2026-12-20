@@ -153,6 +153,7 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--no-reconcile"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--no-reconcile"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--review"])), false);
+  assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"])), false);
   assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--help"]), {
     help: true,
     inputPath: undefined,
@@ -1964,6 +1965,25 @@ test("4225: --ux-refine routes an ungrilled issue assigned to another user to ux
     const calls = await loggedCalls(stub);
     assert.equal(calls.some((args) => args.includes("edit") || args.includes("--add-assignee")), false, JSON.stringify(calls));
   }, { prefix: "resolve-dev-loop-ux-refine-" });
+});
+
+test("4225: runCli --issue --ux-refine emits the ux_refine route and makes no board or assignee write", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const result = await runNode(["--issue", "735", "--ux-refine"], {
+      cwd: tempDir,
+      env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).selectedStrategy, "ux_refine");
+    const calls = await loggedCalls(stub);
+    assert.equal(calls.some((args) => args.includes("project") || args.includes("edit") || args.includes("--add-assignee")), false, JSON.stringify(calls));
+  }, { prefix: "resolve-dev-loop-ux-refine-runcli-" });
 });
 
 test("4225: --ux-refine refuses an issue that already has an open linked PR", async () => {

@@ -206,6 +206,17 @@ register(INTERNAL_DEV_LOOP_STRATEGY.REVIEW, "default", {
   activeNoticeAfterMs: DEFAULT_ACTIVE_NOTICE_MS,
 });
 
+// ux_refine — the read-only UX persona study of the grill. It writes no repository file, branch or PR.
+register(INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE, "default", {
+  criteria: [
+    { id: "read-only", must: "Run the UX persona study without a claim, assignee, board, worktree, branch or PR write, and return findings and owner questions in the hand-back.", severity: "required" },
+  ],
+  evidence: ["review-findings", "manual-notes"],
+  maxFinalizationTurns: 1,
+  needsAttentionAfterMs: DEFAULT_NEEDS_ATTENTION_MS,
+  activeNoticeAfterMs: DEFAULT_ACTIVE_NOTICE_MS,
+});
+
 // Remaining strategies get a generic acceptance template
 function registerGeneric(strategy) {
   register(strategy, "default", {
@@ -223,7 +234,6 @@ for (const s of [
   INTERNAL_DEV_LOOP_STRATEGY.ISSUE_INTAKE,
   INTERNAL_DEV_LOOP_STRATEGY.EXTERNAL_PR_FOLLOWUP,
   INTERNAL_DEV_LOOP_STRATEGY.REVIEWER_FIXER,
-  INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE,
 ]) {
   if (![...ACCEPTANCE_TEMPLATES.keys()].some((k) => k.startsWith(`${s}::`))) {
     registerGeneric(s);
@@ -627,9 +637,9 @@ export const UNIT_BOUNDARY = Object.freeze({
   GATE_VERDICT_POSTED: "gate_verdict_posted",
 });
 
-// Routes that own no phase to report from: `review` and `ui_review` run one
+// Routes that own no phase to report from: `review`, `ui_review` and `ux_refine` run one
 // read-only round and produce no lifecycle gate evidence, and `wait_watch`
-// produces no unit at all. This is an explicit, named list — the same three
+// produces no unit at all. This is an explicit, named list — the same
 // read/observe strategies the routing contract's ownership map exempts
 // (`STRATEGY_OWNERSHIP_GATE` in `scripts/loop/resolve-dev-loop-startup.mjs`) — not a
 // derivation from that map, so adding a read-only route means adding it here too.
@@ -838,7 +848,9 @@ export function buildDevLoopHandoffEnvelope(resolverOutput, settings, gateState 
     ? ["reconcile", ...(resolveHumanMergeOnly(settings) ? ["merge"] : [])]
     : deriveStopRules(settings, strategy);
   const gateConfig = deriveGateConfig(settings, subGate);
-  const derivedCwd = deriveCwd(bundle, { repoRoot: options.repoRoot, worktreeCwd: options.worktreeCwd });
+  // ux_refine is read-only and runs in no worktree, so it names no implementation cwd.
+  const isUxRefine = strategy === INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE;
+  const derivedCwd = isUxRefine ? null : deriveCwd(bundle, { repoRoot: options.repoRoot, worktreeCwd: options.worktreeCwd });
   const template = isReconciliation
     ? RECONCILIATION_ACCEPTANCE_TEMPLATE
     : lookupAcceptanceTemplate(strategy, subGate);
@@ -891,7 +903,7 @@ export function buildDevLoopHandoffEnvelope(resolverOutput, settings, gateState 
     requireDraftFirst: settings?.workflow?.requireDraftFirst ?? false,
 
     cwd: derivedCwd,
-    worktreeRequired: !isReconciliation,
+    worktreeRequired: !isReconciliation && !isUxRefine,
 
     acceptance: {
       criteria: acceptanceCriteria,

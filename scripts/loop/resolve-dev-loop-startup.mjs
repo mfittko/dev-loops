@@ -109,7 +109,7 @@ Optional modifier:
                  assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim runs separately for every started lane in a board-configured repo, with or without --claim. An issue without a clean grill stops first, before any claim write. Pass it
                  only when the user explicitly asked to start or continue that
                  exact target. With --pr, an unreadable linked issue refuses
-                 the claim. Rejected with --review/--ui-review/--input/
+                 the claim. Rejected with --review/--ui-review/--ux-refine/--input/
                  --plan-file/--spike and with no target. Outside native Codex, a
                  started --claim also reports runContext: it reuses the lane's
                  run id, or mints one into <linked worktree>/.pi/dev-loop-run-context.json
@@ -132,7 +132,8 @@ Optional modifier:
   --ux-refine    With --issue <n> alone: route the issue to the read-only ux_refine
                  strategy (the UX persona study of the grill) on an issue whose grill is
                  not clean. It makes no claim, assignee, board, worktree, branch or PR
-                 write and needs no ownership. Rejected with --claim, --lightweight, --review,
+                 write and needs no ownership. An issue that has a linked PR is refused
+                 (the grill study belongs to the issue before its PR). Rejected with --claim, --lightweight, --review,
                  --ui-review, --base, --pr, --input, --plan-file, --spike and without
                  --issue; rerun with --issue <n> --ux-refine and no other selector.
   --lightweight  With --issue: use the PR body as the spec-of-record
@@ -186,10 +187,11 @@ const raceStartupBudget = (work) => Promise.race([
 
 // The post-emit board self-heal is a WRITE path with its own `gh` fan-out. It
 // runs only for a target-resolving invocation, and never for the read-only
-// review route or a caller that passed --no-reconcile (the inspect viewer's
+// review and ux_refine routes or a caller that passed --no-reconcile (the inspect viewer's
 // handoff-envelope preview).
 export function shouldRunStartupReconcile(options) {
   return options.review !== true
+    && options.uxRefine !== true
     && options.reconcile !== false
     && (options.issue !== undefined || options.pr !== undefined);
 }
