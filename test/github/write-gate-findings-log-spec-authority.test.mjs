@@ -260,6 +260,72 @@ test("a sibling spec-authority verdict that also decides the pinned Copilot clus
   }
 });
 
+// Issue 4171: an open human-decision record blocks every later round while the spec digest is unchanged.
+const OTHER_HEAD = "def4567890abcdef000000000000000000000000";
+async function writeRecord(tmpDir, { gate = "pre_approval_gate", headSha = OTHER_HEAD, digest = specDigest } = {}) {
+  const dir = path.join(tmpDir, "gate-human-decisions", "owner-repo", "pr-42");
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, `${gate}-${headSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 42, gate, headSha, specDigest: digest, findings: [{ fingerprint: "0123456789abcdef", rationale: "spec contradicts itself" }] }));
+}
+const identityFile = async (tmpDir, digest = specDigest) => {
+  const file = path.join(tmpDir, "identity.json");
+  await writeFile(file, JSON.stringify({ specDigest: digest, headSha: HEAD, contentDigest, checkedCriteria: criterionIds }));
+  return file;
+};
+const skippedRound = async (tmpDir, { gate = "draft_gate", digest, specAuthority = true } = {}) => writeGateFindingsLog({
+  repo: "owner/repo", pr: 42, gate, headSha: HEAD, verdict: "clean", findings: "[]", tmpRoot: tmpDir,
+  ...(specAuthority ? { specAuthority: await identityFile(tmpDir, digest) } : {}),
+});
+async function assertRefused(promise, tmpDir, { recordGate, recordHead, writeGate = "draft_gate" }) {
+  const error = await promise.then(() => null, (e) => e);
+  assert.ok(error, "the write is refused");
+  assert.match(error.message, new RegExp(`${recordGate} at ${recordHead}: 0123456789abcdef spec contradicts itself`));
+  assert.match(error.recovery, /^operator: answer the decision in an Acceptance criteria, Definition of done, Non-goals or scope row of the spec, then rerun the round$/);
+  assert.doesNotMatch(error.recovery, /dev-loops-run|--/);
+  await assert.rejects(access(path.join(tmpDir, "gate-findings", "owner-repo", "pr-42", `${writeGate}-${HEAD}.json`)));
+}
+
+for (const [label, head] of [["another head", OTHER_HEAD], ["its own head", HEAD]]) {
+  test(`an open human-decision record at ${label} refuses a skipped-judge round, and an answered spec writes the log (issue 4171)`, async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-human-decision-"));
+    try {
+      await writeRecord(tmpDir, { headSha: head });
+      await assertRefused(skippedRound(tmpDir), tmpDir, { recordGate: "pre_approval_gate", recordHead: head });
+      // The spec answered: another digest is inert, and the findings log is written (the rejudge path).
+      assert.ok((await skippedRound(tmpDir, { digest: `sha256:${"a".repeat(64)}` })).path);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test(`an open human-decision record at ${label} refuses a judged round and writes no log (issue 4171)`, async () => {
+    await withCase({ siblingVerdict: VERDICT }, async ({ run, tmpDir }) => {
+      await writeRecord(tmpDir, { headSha: head });
+      await assertRefused(run(), tmpDir, { recordGate: "pre_approval_gate", recordHead: head });
+    });
+  });
+}
+
+test("a draft_gate record blocks a pre_approval_gate write (issue 4171)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-human-decision-"));
+  try {
+    await writeRecord(tmpDir, { gate: "draft_gate" });
+    await assertRefused(skippedRound(tmpDir, { gate: "pre_approval_gate" }), tmpDir, { recordGate: "draft_gate", recordHead: OTHER_HEAD, writeGate: "pre_approval_gate" });
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("a review write reads no human-decision record (issue 4171)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-human-decision-"));
+  try {
+    await writeRecord(tmpDir);
+    assert.ok((await skippedRound(tmpDir, { gate: "review", specAuthority: true })).path);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("withoutCopilotBodyDecision drops only the pinned cluster index, so any other out-of-range decision is still refused (issue 3148)", () => {
   const read = { kind: "copilot-body-feedback", path: "body.json", sha256: "0".repeat(64) };
   const valid = { authorizedRemediation: "fix it", defectClass: "c", siteQuery: "q" };
