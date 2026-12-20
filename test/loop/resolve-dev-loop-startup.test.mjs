@@ -141,6 +141,7 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
     spike: undefined,
     lightweight: false,
     uiReview: false,
+    uxRefine: false,
     review: false,
     claim: false,
     reconcile: true,
@@ -152,6 +153,7 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--no-reconcile"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--no-reconcile"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--review"])), false);
+  assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"])), false);
   assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--help"]), {
     help: true,
     inputPath: undefined,
@@ -161,6 +163,7 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
     spike: undefined,
     lightweight: false,
     uiReview: false,
+    uxRefine: false,
     review: false,
     claim: false,
     reconcile: true,
@@ -1924,6 +1927,89 @@ test("3462: an ungrilled issue assigned to another human keeps the ownership ref
       /assigned to someone-else/,
     );
   }, { prefix: "resolve-dev-loop-grill-foreign-" });
+});
+
+test("4225: --issue <n> --ux-refine parses alone and every other selector refuses with the recovery", () => {
+  const opts = parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"]);
+  assert.equal(opts.uxRefine, true);
+  assert.equal(opts.issue, 7);
+  for (const args of [
+    ["--ux-refine"],
+    ["--issue", "7", "--ux-refine", "--claim"],
+    ["--issue", "7", "--ux-refine", "--lightweight"],
+    ["--pr", "7", "--ux-refine"],
+    ["--pr", "7", "--review", "--ux-refine"],
+    ["--input", "state.json", "--ux-refine"],
+  ]) {
+    assert.throws(() => parseResolveDevLoopStartupCliArgs(args), /rerun with --issue <n> --ux-refine and no other selector/, JSON.stringify(args));
+  }
+});
+
+test("4225: --ux-refine routes an ungrilled issue assigned to another user to ux_refine with no write call", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "someone-else" }] }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const input = buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    assert.equal(input.intent, "refine_issue_ux");
+    assert.equal(input.issueReadinessReason, undefined);
+    const result = buildResolveDevLoopStartupResult(input, { env: resolverTestEnv(), cwd: os.tmpdir() });
+    assert.equal(result.ok, true);
+    assert.equal(result.selectedStrategy, "ux_refine");
+    assert.deepEqual(result.requiredReads, ["skills/loop-grill/SKILL.md", "skills/docs/main-agent-contract.md"]);
+    assert.equal(result.canonicalStateSummary.requiresAsyncDispatch, false);
+    // Only the linkage, assignee and parent reads ran: no assignee, board or issue edit.
+    const calls = await loggedCalls(stub);
+    assert.equal(calls.some((args) => args.includes("edit") || args.includes("--add-assignee")), false, JSON.stringify(calls));
+  }, { prefix: "resolve-dev-loop-ux-refine-" });
+});
+
+test("4225: --ux-refine in a prefer_local phase-docs repository still routes to refine_issue_ux", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const input = buildAutoResolvedInput({ issue: 735, uxRefine: true, targetPreference: "prefer_local", inputSource: "phase-docs", cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    assert.equal(input.intent, "refine_issue_ux");
+  }, { prefix: "resolve-dev-loop-ux-refine-localfirst-" });
+});
+
+test("4225: runCli --issue --ux-refine emits the ux_refine route and makes no board or assignee write", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const result = await runNode(["--issue", "735", "--ux-refine"], {
+      cwd: tempDir,
+      env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).selectedStrategy, "ux_refine");
+    const calls = await loggedCalls(stub);
+    assert.equal(calls.some((args) => args.includes("project") || args.includes("edit") || args.includes("--add-assignee")), false, JSON.stringify(calls));
+  }, { prefix: "resolve-dev-loop-ux-refine-runcli-" });
+});
+
+test("4225: --ux-refine refuses an issue that already has an open linked PR", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+    ], { matchMode: "claims" });
+    assert.throws(
+      () => buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } }),
+      /--ux-refine refused: issue #735 already has open linked PR #740/,
+    );
+  }, { prefix: "resolve-dev-loop-ux-refine-linked-" });
 });
 
 test("local-first phase-doc intake fires no tracker artifact / Copilot call before promotion (#953 AC3)", async () => {

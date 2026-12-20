@@ -2002,6 +2002,19 @@ test("invariant: ui_review locks its review-boundary stopRules and acceptance cr
   );
 });
 
+test("ux_refine envelope is read-only: no worktree, no cwd, a read-only acceptance and no unit boundaries", () => {
+  const env = buildDevLoopHandoffEnvelope(
+    issueBundle(42, { strategy: INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE }),
+    defaultSettings,
+    {},
+    { ...defaultOptions, repoRoot: "/repo" },
+  );
+  assert.equal(env.worktreeRequired, false);
+  assert.equal(env.cwd, null);
+  assert.deepEqual(env.acceptance.criteria.map((c) => c.id), ["read-only"]);
+  assert.equal(env.unitBoundaries, undefined);
+  assert.equal(validateHandoffEnvelope(env).ok, true);
+});
 
 // ===========================================================================
 // Advisory retrospective findings (issue #1077, Reading B)
