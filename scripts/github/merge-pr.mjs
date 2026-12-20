@@ -230,9 +230,10 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   merged head SHA, file one follow-up issue (assigned to @me, next open milestone,
   Backlog board item) that holds the trusted deferral bullets on the closing issue
   since its last follow-up link comment, minus each finding the --operator-focus-file
-  rejects, and post the link comment there (ADR 4122, ADR 4242; skips when no bullet
-  remains, with a reason that names an all-rejected set; a failure carries a manual
-  recovery),
+  rejects and each finding a trusted deferral-resolved comment on the closing issue
+  names, and post the link comment there (ADR 4122, ADR 4242, ADR 4137; skips when no
+  bullet remains, with a reason that names an all-rejected set or a resolved-or-rejected
+  set; a failure carries a manual recovery),
   move the board card of each same-repo closing issue (the PR
   when it closes none) to the Done column when a board is configured (a board
   failure is a skipped entry with its reason), and run the repo's
