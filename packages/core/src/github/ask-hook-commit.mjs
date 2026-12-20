@@ -141,7 +141,7 @@ function proposalIn(ctx, env) {
 export function writeProposalDiffFile({ diffFile, diffBytes }) {
   fs.mkdirSync(path.dirname(diffFile), { recursive: true });
   fs.rmSync(diffFile, { force: true }); // replace a symlink at the path instead of writing through it
-  fs.writeFileSync(diffFile, diffBytes);
+  fs.writeFileSync(diffFile, diffBytes, { flag: "wx" }); // exclusive create refuses an entry that reappears after the removal
 }
 
 /**
