@@ -604,7 +604,8 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   if (waiverRefusal) {
     throw parseError(waiverRefusal);
   }
-  // With --issue <n> the closing reference is a MUST. A warning is
+  // With --issue <n> the issue link is a MUST (a closing keyword or a lone
+  // `Refs #<n> [slice: <id>]` slice line). A warning is
   // invisible under --jq (which the repo's token-discipline contract
   // mandates), so a missing or mismatched reference is refused before gh is
   // invoked. Without --issue the caller has not declared a tracker link, so
@@ -613,7 +614,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   if (issue !== null) {
     const closingNumber = extractClosingIssueNumber(body) ?? extractLoneRefsIssue(body);
     if (closingNumber === null) {
-      throw parseError(`--issue ${issue} requires a closing reference (Closes #${issue}, Fixes #${issue} or Refs #${issue} [slice: <id>]) in --body/--body-file, but none was found — GitHub will not auto-close the linked issue on merge`);
+      throw parseError(`--issue ${issue} requires a closing reference (Closes #${issue}, Fixes #${issue} or Refs #${issue} [slice: <id>]) in --body/--body-file, but none was found — a closing keyword is what makes GitHub auto-close the linked issue on merge`);
     }
     if (closingNumber !== issue) {
       throw parseError(`--issue ${issue} requires the closing reference to match, but the body closes or refs #${closingNumber} — refusing a mismatched closing reference`);

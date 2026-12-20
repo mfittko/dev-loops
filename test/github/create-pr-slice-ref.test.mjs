@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -66,9 +66,10 @@ test("create-pr --issue <n> accepts a body whose only link is a Refs slice line"
 });
 
 test("create-pr --issue <n> refuses a Refs slice line naming another issue", async () => {
-  await withStub(async ({ env }) => {
+  await withStub(async ({ env, ghLogPath }) => {
     const result = await run(["--issue", "123", "--body", "Refs #124 [slice: s1]"], { env });
     assert.equal(result.code, 1);
     assert.match(JSON.parse(result.stderr).error, /body closes or refs #124/);
+    assert.equal((await readFile(ghLogPath, "utf8")).trim(), "");
   });
 });
