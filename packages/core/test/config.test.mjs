@@ -8316,3 +8316,54 @@ describe("version-only manifest exemption (GATE-EXEC-PROPORTIONALITY)", () => {
     assert.equal(resolveReviewProportionality(lightConfig(), "draft", { ...facts, versionOnlyManifests: ["package.json"] }).floors.riskPath, false);
   });
 });
+
+describe("refinement.personas", () => {
+  const load = async (devloops) => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-personas-"));
+    try {
+      await writeFile(path.join(tmpDir, ".devloops"), devloops);
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      return await loadDevLoopConfig({ repoRoot: tmpDir });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  };
+  const persona = (id, extra = "") => `    - id: ${id}\n      device: desktop\n      brief: Uses it.${extra}\n`;
+
+  test("a config without the key resolves to the three shipped personas", async () => {
+    const result = await load("version: 1\n");
+    assert.deepEqual(result.errors, []);
+    const personas = result.config.refinement.personas;
+    assert.deepEqual(personas.map((p) => p.id), ["desktop-user", "phone-user", "screen-reader-user"]);
+    assert.match(personas[2].brief, /screen reader or keyboard only/);
+  });
+
+  test("a repository layer replaces the whole default list", async () => {
+    const result = await load(`version: 1\nrefinement:\n  personas:\n${persona("a")}${persona("b")}`);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.refinement.personas.map((p) => p.id), ["a", "b"]);
+  });
+
+  test("an empty list loads", async () => {
+    const result = await load("version: 1\nrefinement:\n  personas: []\n");
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.refinement.personas, []);
+  });
+
+  const invalid = {
+    "an unknown field (assistiveTech)": [persona("a", "\n      assistiveTech: nvda"), "refinement.personas.0"],
+    "a missing id": ["    - device: desktop\n      brief: x\n", "refinement.personas.0.id"],
+    "a missing device": ["    - id: a\n      brief: x\n", "refinement.personas.0.device"],
+    "a missing brief": ["    - id: a\n      device: desktop\n", "refinement.personas.0.brief"],
+    "a device other than desktop or phone": ["    - id: a\n      device: tablet\n      brief: x\n", "refinement.personas.0.device"],
+    "a duplicate id": [`${persona("a")}${persona("a")}`, "refinement.personas.1.id"],
+    "more than 10 entries": [Array.from({ length: 11 }, (_, i) => persona(`p${i}`)).join(""), "refinement.personas"],
+  };
+  for (const [name, [body, keyPath]] of Object.entries(invalid)) {
+    test(`${name} fails the load with the key path`, async () => {
+      const result = await load(`version: 1\nrefinement:\n  personas:\n${body}`);
+      assert.ok(result.errors.length > 0, "expected a load error");
+      assert.ok(JSON.stringify(result.errors).includes(keyPath), `errors: ${JSON.stringify(result.errors)}`);
+    });
+  }
+});

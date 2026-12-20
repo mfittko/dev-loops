@@ -184,12 +184,25 @@ const LowSignalConfig = z.strictObject({
   maxComments: z.number().int().nonnegative().default(2).describe("A round with at most this many comments counts as low-signal."),
 });
 
+const RefinementPersonaConfig = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "persona id must be lowercase letters, digits and hyphens, starting with a letter or digit").describe("Unique persona id."),
+  device: z.enum(["desktop", "phone"]).describe("Device the persona uses."),
+  brief: z.string().trim().min(1).describe("Instructions that describe how the persona uses the product."),
+});
+
 const RefinementConfig = z.strictObject({
   fanOut: z.number().int().min(1).max(10).describe("Parallel reviewers per refinement round."),
   mode: z.enum(["parallel", "sequential"]).describe("Whether refinement reviewers run in parallel or one after another."),
   maxCopilotRounds: z.number().int().nonnegative().default(5).describe("Automated Copilot review rounds before converging; 0 disables Copilot review."),
   lowSignal: LowSignalConfig.optional().describe("Early-stop policy for low-signal Copilot rounds."),
   roles: z.array(z.string().trim().min(1)).describe("Angle names whose prompts the grill gives to its one fresh review agent (the simplicity review).").optional(),
+  personas: z.array(RefinementPersonaConfig).max(10).superRefine((list, ctx) => {
+    const seen = new Set();
+    list.forEach((p, i) => {
+      if (seen.has(p.id)) ctx.addIssue({ code: "custom", path: [i, "id"], message: `duplicate persona id "${p.id}"; fix or remove the entry` });
+      seen.add(p.id);
+    });
+  }).describe("Personas the grill UX study runs, one fresh review agent each; an empty list skips the study.").optional(),
 });
 
 // Per-angle surface scope: how much of the gate-context bundle an angle needs

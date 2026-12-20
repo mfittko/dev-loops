@@ -730,6 +730,11 @@
       "id": "GRILL-SUBLOOP-STATE-MACHINE"
     },
     {
+      "id": "GRILL-UX-PERSONA-STUDY",
+      "enforcement": "agent",
+      "enforcementNote": "The grill agent runs the persona study and applies the disposition; no script checks it. The config load validates the persona entries."
+    },
+    {
       "id": "INTAKE-LINKED-PR-HELPER-DELEGATION"
     },
     {
