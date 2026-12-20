@@ -11,9 +11,11 @@
  * `DEVLOOPS_GH_COMMAND` replaces `gh` so tests run a stub, only when `DEVLOOPS_APPROVAL_TEST_MODE` is "1".
  */
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import path from "node:path";
 import { readHookInput } from "./_hook-io.mjs";
 import { hasHookCommitQuestion, hookCommitOutcome, resolveMainCheckout } from "./_ask-hook-commit.mjs";
-import { extractYesApproval, extractYesGrant, extractYesLightTrack, classifyApprovalOutcome, classifyGrantOutcome, classifyLightTrackOutcome, writeApprovalRecord, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY } from "./_ask-merge-approval.mjs";
+import { extractYesApproval, extractYesGrant, extractYesLightTrack, classifyApprovalOutcome, classifyGrantOutcome, classifyLightTrackOutcome, writeApprovalRecord, approvalDir, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY } from "./_ask-merge-approval.mjs";
 
 // A hook imports only node: modules and its own hook files; a test asserts this equals GRANT_KEY_RECOVERY_TEXT in review-round-cap.mjs.
 const GRANT_KEY_RECOVERY_TEXT = "After the key fix, ask the grant question again (not the merge approval question), and run the script that printed the refusal where it can read the approval directory.";
@@ -55,22 +57,28 @@ if (hasHookCommitQuestion(input)) {
   }
 } else if (lightTrack) {
   // GATE-EXEC-PROPORTIONALITY: the signed record and the audit comment are the light-track grant. No record id is printed and the comment names none.
+  let step = "write";
+  let recordId = null;
   try {
     assertLightTrackTarget(lightTrack);
-    writeApprovalRecord({ approval: lightTrack, session: input?.session_id ?? null }, process.env);
+    ({ id: recordId } = writeApprovalRecord({ approval: lightTrack, session: input?.session_id ?? null }, process.env));
+    step = "post";
     runGh([lightTrack.targetType === "PR" ? "pr" : "issue", "comment", String(lightTrack.pr), "--repo", lightTrack.repo, "--body", buildLightTrackComment(lightTrack)]);
     tell(`GATE-EXEC-PROPORTIONALITY: light track recorded for ${lightTrack.repo} ${lightTrack.targetType} #${lightTrack.pr} and the audit comment posted.`);
   } catch (error) {
-    tell(`GATE-EXEC-PROPORTIONALITY: light track not recorded or not posted (${error?.message ?? error}). ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : LIGHT_TRACK_ASK_AGAIN}`);
+    // A record without its audit comment would be a live grant, so a failed post removes the record the write just made.
+    let removal = "";
+    if (step === "post" && recordId) {
+      try { rmSync(path.join(approvalDir(process.env), `${recordId}.json`), { force: true }); removal = " No grant was kept."; } catch (rmError) { removal = ` A record remains on this machine (${rmError?.message ?? rmError}).`; }
+    }
+    tell(`GATE-EXEC-PROPORTIONALITY: light track not recorded: the ${step} step failed (${error?.message ?? error}).${removal} ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : LIGHT_TRACK_ASK_AGAIN}`);
   }
 } else if (approval) {
   try {
     // The real process env, so the hook resolves the same directory as the merge verifier (the test override never applies here).
     const { id } = writeApprovalRecord({ approval, session: input?.session_id ?? null }, process.env);
     const body = buildApprovalComment({ id, headSha: approval.headSha, patchId: approval.patchId });
-    // The binary override applies only under the test flag, like the directory override: an agent-set variable cannot swap the poster.
-    const gh = process.env.DEVLOOPS_APPROVAL_TEST_MODE === "1" && process.env.DEVLOOPS_GH_COMMAND ? process.env.DEVLOOPS_GH_COMMAND : "gh";
-    execFileSync(gh, ["pr", "comment", String(approval.pr), "--repo", approval.repo, "--body", body], { stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+    runGh(["pr", "comment", String(approval.pr), "--repo", approval.repo, "--body", body]);
     tell(`MERGE-ASK-APPROVAL: recorded the yes answer and posted the approve-merge line for ${approval.repo}#${approval.pr} at head ${approval.headSha}.`);
   } catch (error) {
     tell(`MERGE-ASK-APPROVAL: could not record or post the approval (${error?.message ?? error}). ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : ASK_APPROVAL_RECOVERY}`);
