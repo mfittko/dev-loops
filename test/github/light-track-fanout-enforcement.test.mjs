@@ -10,8 +10,12 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { buildLightTrackComment, buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 import { buildFanoutEnforcement, buildPreMergeGateCheck, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { enforcePostTimeFanoutMode } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { readLightTrack } from "../../scripts/github/_light-track-grant.mjs";
+import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
+import { readLightTrack as readGrant } from "../../scripts/github/_gate-light-track-grant.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
+
+// detect-checkpoint-evidence.mjs passes its trust predicate for the keyless audit-comment read.
+const readLightTrack = (options) => readGrant({ isTrusted: isTrustedRestComment, ...options });
 
 const REPO = "owner/repo";
 const PR = 17;

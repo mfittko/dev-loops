@@ -6,8 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { buildLightTrackComment, buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { lightTrackTargets, readLightTrack } from "../../scripts/github/_light-track-grant.mjs";
+import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
+import { lightTrackTargets, readLightTrack as readGrant } from "../../scripts/github/_gate-light-track-grant.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
+
+// The entry scripts that read the keyless audit comment pass the trust predicate, as detect-checkpoint-evidence.mjs does.
+const readLightTrack = (options) => readGrant({ isTrusted: isTrustedRestComment, ...options });
 
 const REPO = "example/fixture";
 const PR = 7;
@@ -204,6 +208,12 @@ test("the keyless merge-time read matches the repo case-insensitively and tolera
   const body = buildLightTrackComment({ repo: "Example/Fixture", targetType: "PR", pr: PR }).replace("\n", "\r\n");
   const result = await readLightTrack({ repo: REPO, pr: PR, boundary: "merge", env: NO_APPROVAL_KEY_ENV, ...runner(prFacts()), prComments: [audit("PR", PR, { body })] });
   assert.equal(result.granted, true);
+});
+
+test("the keyless merge-time read grants nothing when the caller passes no trust predicate", async () => {
+  const result = await readGrant({ repo: REPO, pr: PR, boundary: "merge", env: NO_APPROVAL_KEY_ENV, ...runner(prFacts()), prComments: [audit("PR", PR)] });
+  assert.equal(result.granted, false);
+  assert.match(result.recovery, /holds no light-track key/);
 });
 
 test("a failed comment read gives no grant and names the failed read", async () => {

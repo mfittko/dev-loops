@@ -12,7 +12,7 @@ import {
 import { detectScope, detectVersionOnlyManifests } from "./detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
 import { DIFF_ISOLATION_FLAGS, readFullLabel } from "../github/write-gate-context.mjs";
-import { readLightTrack } from "../github/_light-track-grant.mjs";
+import { readLightTrack } from "../github/_gate-light-track-grant.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { formatCliError } from "../_core-helpers.mjs";
