@@ -64,7 +64,7 @@ test("a suffixed, prefixed or redirected fixer pull line is denied with the exac
       const { decision, reason } = bash(root, command);
       assert.equal(decision, "deny", command);
       assert.ok(reason.includes(`\`${LINE}\``), reason);
-      assert.match(reason, /alone, exactly as dispatched, with no suffix, redirect/);
+      assert.match(reason, /alone, with no prefix, suffix, redirect/);
       assert.equal(existsSync(markersDir(root)) && readdirSync(markersDir(root)).length > 0, false, command);
     }
   });

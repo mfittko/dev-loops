@@ -122,7 +122,8 @@ test("the fixer boundary allows the plain forms and the root forms with an index
     assert.match(decision.reason, /FIXER_PULL_LINE/);
     assert.ok(decision.reason.includes(`\`dev-loops-run ${PULL} ${id}\``), decision.reason);
     assert.ok(decision.reason.includes(`\`dev-loops-run ${PULL} --role fixer ${id}\``), decision.reason);
-    assert.match(decision.reason, /Run the dispatched pull line again, alone, exactly as dispatched/);
+    assert.match(decision.reason, /Run the dispatched pull line again exactly as dispatched, alone/);
+    assert.match(decision.reason, /it also takes the dispatched `--repo-root <root>`/);
     assert.equal(decision.reason.includes("The denied command carried a `--repo-root`"), /\/nowhere\/root|\/\.\.\//.test(command), command);
   }
 });
