@@ -308,6 +308,7 @@ export async function runCli(
       error,
       recovery: `Staging failed. Hand the operator ${htmlPath} and ${reviewFile}. ` +
         `GitHub may have accepted the POST, so check the PR for an own pending review before you rerun the report. ` +
+        (hosting.gist ? `Rerun with --hosted-url ${hosting.gist.url} and a new --out path, and keep this result for teardown, because only it names the gist. ` : "") +
         `To clean up, run loop ui-review-teardown --repo-root <p> --provision-result <p> --report-result ${reportResult} [--drive-result <p>]. ` +
         `--confirm also drops the drive's rows, removes the worktree and prunes a published gist, so first copy any artifact out of the worktree.`,
     }),

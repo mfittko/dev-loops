@@ -676,6 +676,7 @@ test("runCli: a refused staging keeps the artifacts and returns a recovery resul
   assert.match(result.recovery, /loop ui-review-teardown --repo-root <p> --provision-result <p> --report-result /);
   assert.ok(result.recovery.includes(`--report-result '${dir}/it'\\''s out.json' [--drive-result <p>]`));
   assert.match(result.recovery, /check the PR for an own pending review before .*rerun/i);
+  assert.ok(result.recovery.includes("Rerun with --hosted-url https://gist.github.com/o/abc123 and a new --out path, and keep this result for teardown"));
 
   const bare = await run([], new Error("spawn failed"));
   assert.equal(bare.exitCode, 1);
