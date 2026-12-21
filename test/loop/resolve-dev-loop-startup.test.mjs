@@ -33,7 +33,7 @@ import {
 import { buildDevLoopHandoffEnvelope, resolveWorktreePath, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { CLAUDE_HARNESS_MARKER, NATIVE_PI_CHILD_MARKER, NATIVE_PI_PARENT_SESSION_MARKER, NATIVE_PI_SESSION_MARKER, runContextPath, writeRunContext } from "@dev-loops/core/loop/run-context";
 import { ISSUE_PARENT_QUERY, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
-import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, ensureAsyncRunnerOwnership, handoffRunnerOwnership, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, ensureAsyncRunnerOwnership, handoffRunnerOwnership, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
 // Every ok:true startup result carries the static operatorBriefing pointer.
 function assertOperatorBriefing(parsed) {
@@ -5998,6 +5998,24 @@ test("Pi --issue --claim honors a linked PR's existing owner without taking a PR
   }, { prefix: "resolve-dev-loop-pi-linked-pr-owner-" });
 });
 
+test("a linked Pi issue with an env-only run id still checks the linked PR owner", async () => {
+  await withTempDir(async (cwd) => {
+    await initRepoWithOrigin(cwd);
+    const target = { repo: RUNNER_REPO, pr: 740, cwd, runId: "pi-session-A" };
+    const owner = await claimRunnerOwnership(target);
+    const before = readFileSync(owner.filePath, "utf8");
+    const refused = await runLinkedIssueStartup(cwd, { ...piClaimEnv("B"), DEVLOOPS_RUN_ID: "pi-session-B" });
+    assert.equal(refused.reason, "active_run_exists");
+    assert.match(refused.nextAction, /pi-session-A.*Wait for it/);
+    const matched = await runLinkedIssueStartup(cwd, { ...piClaimEnv("A"), DEVLOOPS_RUN_ID: target.runId });
+    assert.equal(matched.runContext.runId, target.runId);
+    assert.equal(matched.runContext.statePath, null);
+    assert.equal(matched.runnerClaim, undefined);
+    assert.equal(readFileSync(owner.filePath, "utf8"), before);
+    assert.throws(() => readFileSync(runContextPath(cwd)), { code: "ENOENT" });
+  });
+});
+
 for (const source of ["--pr", "--issue"]) test(`Pi ${source} --claim preserves a live lane for another PR`, async () => {
   await withTempDir(async (cwd) => {
     const lane = await initPrClaimWorktree(cwd);
@@ -6146,13 +6164,14 @@ for (const runId of ["pi-session-claimant", "bad id"]) {
   });
 }
 
-test("Pi publication failure releases only a newly acquired PR runner claim", async () => {
+test("Pi publication failure releases a new claim and restores a refreshed claim", async () => {
   for (const alreadyOwned of [false, true]) {
     await withTempDir(async (tempDir) => {
       const lane = await initPrClaimWorktree(tempDir);
       const runId = "pi-session-claimant";
       const laneFile = path.join(lane, ".pi", "dev-loop-run-context.json");
       if (alreadyOwned) await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId, cwd: lane });
+      const before = alreadyOwned ? readFileSync(runnerStatePath(lane), "utf8") : null;
       const stub = await writeGhStubHelper(tempDir, [
         { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", assignees: [{ login: "test-viewer" }], closingIssuesReferences: [] }) },
         viewerEntry,
@@ -6171,7 +6190,8 @@ test("Pi publication failure releases only a newly acquired PR runner claim", as
       }
       const state = JSON.parse(readFileSync(runnerStatePath(lane), "utf8"));
       assert.equal(state.activeRun?.runId ?? null, alreadyOwned ? runId : null);
-      assert.deepEqual(state.history.map(({ type }) => type), ["claim", alreadyOwned ? "refresh" : "release"]);
+      if (alreadyOwned) assert.equal(readFileSync(runnerStatePath(lane), "utf8"), before);
+      else assert.deepEqual(state.history.map(({ type }) => type), ["claim", "release"]);
       assert.throws(() => readFileSync(laneFile), { code: "ENOENT" });
     });
   }
@@ -6190,6 +6210,7 @@ test("Pi publication failure rolls back before the first unlock and leaves a lat
     const rename = spyOn(fs, "renameSync").mockImplementation((_source, dest) => {
       assert.equal(dest, laneFile);
       assert.ok(fs.existsSync(lockPath), "hold the PR lock during lane publication");
+      assert.ok(fs.existsSync(`${laneFile}.lock`), "hold the lane lock during lane publication");
       claimedAt = JSON.parse(readFileSync(claimFile, "utf8")).activeRun.claimedAt;
       throw new Error("injected lane publication failure");
     });
@@ -6430,6 +6451,33 @@ test("Pi unlinked issue claims heartbeat only after accepting the lane id and pa
       assert.equal(readIncompatible, false);
     } finally { read.mockRestore(); lstat.mockRestore(); }
     assert.throws(() => readFileSync(runnerStatePath(lane)), { code: "ENOENT" });
+
+    const a = piClaimEnv("A");
+    const incumbent = await runPrStartup(lane, undefined, undefined, a);
+    const ownedFile = readFileSync(file, "utf8");
+    const claimFile = runnerStatePath(lane);
+    const ownedClaim = readFileSync(claimFile, "utf8");
+    const conflict = await start("pi-session-B");
+    assert.equal(conflict.reason, "active_run_exists");
+    assert.match(conflict.nextAction, /#740.*Wait.*intended linked worktree/);
+    assert.equal(conflict.runnerClaim, undefined);
+    assert.equal(conflict.runContext, undefined);
+    assert.equal(readFileSync(file, "utf8"), ownedFile);
+    assert.equal(readFileSync(claimFile, "utf8"), ownedClaim);
+    const reused = await start(incumbent.runnerClaim.runId);
+    assert.deepEqual(reused.runContext, incumbent.runContext);
+    assert.equal(reused.runnerClaim, undefined);
+    assert.equal(readFileSync(claimFile, "utf8"), ownedClaim);
+    const child = await ensureAsyncRunnerOwnership({ repo: RUNNER_REPO, pr: 740, cwd: lane, requireExisting: true, env: piClaimEnv("child", "A") });
+    assert.equal(child.status, "owner_confirmed");
+    assert.equal(child.runId, incumbent.runnerClaim.runId);
+    await releaseRunnerOwnership({ repo: RUNNER_REPO, pr: 740, cwd: lane, runId: child.runId });
+    const released = readFileSync(claimFile, "utf8");
+    const successor = await start("pi-session-B");
+    assert.equal(successor.runContext?.runId, "pi-session-B", successor.nextAction);
+    assert.equal(successor.runnerClaim, undefined);
+    assert.equal(readFileSync(claimFile, "utf8"), released);
+    assert.deepEqual(readdirSync(path.dirname(claimFile)), [path.basename(claimFile)]);
   });
 });
 
@@ -6472,6 +6520,25 @@ for (const source of ["--pr", "--input PR", "--input linked issue"]) test(`Pi ${
     assert.equal(readFileSync(file, "utf8"), before);
     assert.equal((await preview({ ...first, DEVLOOPS_OWNERSHIP_BYPASS: "1" })).runnerClaim, undefined);
     assert.equal(readFileSync(file, "utf8"), before);
+
+    if (linkedIssue) {
+      const opts = { repo: RUNNER_REPO, pr, cwd: lane, runId: started.runnerClaim.runId };
+      const expired = JSON.parse(claimBefore);
+      expired.activeRun.claimedAt = expired.activeRun.updatedAt = new Date(Date.now() - 60_000).toISOString();
+      await writeFile(claimFile, JSON.stringify(expired));
+      const expiredBytes = readFileSync(claimFile, "utf8");
+      assert.equal((await preview({ ...first, DEVLOOPS_STALE_RUNNER_MAX_AGE_MS: "30000" })).runnerClaim, undefined);
+      assert.equal(readFileSync(file, "utf8"), before, "expired matching owner must not heartbeat");
+      assert.equal(readFileSync(claimFile, "utf8"), expiredBytes);
+      await writeFile(claimFile, claimBefore);
+      const signal = await recordExitSignalForRunner({ ...opts, now: JSON.parse(claimBefore).activeRun.claimedAt });
+      assert.equal(signal.status, "exit_signal_recorded");
+      const signaled = readFileSync(claimFile, "utf8");
+      assert.equal((await preview(first)).runnerClaim, undefined);
+      assert.equal(readFileSync(file, "utf8"), before, "matching owner with an exit signal must not heartbeat");
+      assert.equal(readFileSync(claimFile, "utf8"), signaled);
+      await writeFile(claimFile, claimBefore);
+    }
 
     const realRename = fs.renameSync;
     let locked;

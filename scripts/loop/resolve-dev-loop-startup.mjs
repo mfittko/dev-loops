@@ -38,7 +38,8 @@ import {
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
 import { buildIssueParentGhArgs, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
-import { assertRunnerOwnership, checkPiLaneReplacement, claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mjs";
+import { assertRunnerOwnership, claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, RUNNER_OWNERSHIP_ERROR, withCheckedPiLanePublication, withPiLaneLock } from "./_pr-runner-coordination.mjs";
+import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mjs";
 import { withStateFileLock } from "./_steering-state-file.mjs";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
 import { closingRefs } from "./_slice-linkage.mjs";
@@ -1837,7 +1838,7 @@ export function buildResolveDevLoopStartupResult(input, {
  * (a Claude Code Bash call drops exported env vars, and Pi children have their own sessions).
  * Pi claimants prefer their carrier or session identity to the lane file. Startup and
  * implicit Pi runner acquisition share the publisher, which reuses a verified matching
- * file or publishes at the prepared path after checking PR ownership. Native Codex is
+ * file or publishes at the prepared path after checking the lane's live owners. Native Codex is
  * unchanged. Without a resolvable id outside a linked worktree, return the command that
  * creates the lane worktree instead of leaving writers on `skipped_no_async_run_id`.
  */
@@ -1873,8 +1874,8 @@ export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, i
 }
 /**
  * `--pr --claim` also takes the PR runner claim for the lane run id (a handoff may have released
- * it). A Pi linked-issue start checks but does not take that claim. A foreign owner
- * stops either ownership check with `active_run_exists`; startup never takes over.
+ * it). A Pi issue start never takes a PR claim, even when it checks a linked PR.
+ * Every Pi publication checks the shared lane for a live foreign owner; startup never takes over.
  */
 async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, env, publish }) {
   const runId = result?.runContext?.runId;
@@ -1883,17 +1884,21 @@ async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, env, publish
     ...buildNeedsReconcileStartupResult(result.bundle ?? {}, message, result.bundle?.pendingRetrospectives),
     reason: RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS,
   });
+  const prepared = result.runContext;
   if (pr === undefined) {
-    if (linkedPr === null || publish === null) return result;
+    if (publish === null) return result;
+    const publishIssue = async () => {
+      if (prepared.statePath === null) return result; // No file to publish outside a linked lane.
+      const checked = await withCheckedPiLanePublication({ repo, pr: linkedPr, prepared, cwd, env }, () => publish(result));
+      return checked.error === RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS ? refused(checked.message) : checked;
+    };
+    if (linkedPr === null) return publishIssue();
     const filePath = defaultRunnerCoordinationFilePathForTarget({ repo, pr: linkedPr }, cwd);
     // Use the live PR owner under the same lock as --pr --claim. An issue start
     // must not acquire or refresh the PR claim, even when it can publish its id.
     return withStateFileLock(filePath, async () => {
       const owner = await assertRunnerOwnership({ repo, pr: linkedPr, runId, filePath, readOnly: true });
-      if (owner.ok) {
-        const conflict = checkPiLaneReplacement({ repo, pr: linkedPr, prepared: result.runContext, cwd, env });
-        return conflict === null ? publish(result) : refused(conflict.message);
-      }
+      if (owner.ok) return publishIssue();
       if (owner.error === RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST) return refused(owner.message);
       throw new Error(owner.message);
     });
@@ -1901,12 +1906,11 @@ async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, env, publish
   let outcome;
   const claim = await claimRunnerOwnership({
     repo, pr, runId, cwd,
-    publish: publish === null || result.runContext.statePath === null ? null : () => {
-      const conflict = checkPiLaneReplacement({ repo, pr, prepared: result.runContext, cwd, env });
-      if (conflict !== null) return conflict;
-      outcome = publish(result);
-      return outcome.bundleKind === "needs_reconcile" ? outcome : null;
-    },
+    publish: publish === null || prepared.statePath === null ? null : () =>
+      withCheckedPiLanePublication({ repo, pr, prepared, cwd, env }, () => {
+        outcome = publish(result);
+        return outcome.bundleKind === "needs_reconcile" ? outcome : null;
+      }),
   });
   if (outcome?.bundleKind === "needs_reconcile") return outcome;
   if (!claim.ok) {
@@ -2079,9 +2083,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const env = adapter.getEnv();
   const claimContext = { ...options, env, cwd: sessionCwd, repoRoot };
   const pi = resolveRuntimeHarness(env) === "pi";
-  const piClaim = options.claim && pi;
   const linkedPr = options.issue === undefined ? null : input.currentState?.target?.pr ?? null;
-  const deferPiWrite = piClaim && (options.pr !== undefined || linkedPr !== null);
+  const deferPiWrite = options.claim && pi;
   const heartbeat = (heartbeatEnv, expectedStatePath) => {
     try { refreshRunContextHeartbeat({ env: heartbeatEnv, cwd: sessionCwd, expectedStatePath }); } catch { /* best-effort lane heartbeat (#1963) */ }
   };
@@ -2102,31 +2105,37 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       && state?.routeKind === "route" && !inputReview
       && target?.kind === "pr" && Number.isSafeInteger(target.pr) && target.pr > 0 ? target.pr : null;
     const previewPr = options.pr ?? linkedPr ?? inputPr;
-    if (previewPr === null) {
-      if (options.inputPath === undefined) heartbeat(env);
-    } else {
+    try {
       const root = resolveRunContextRoot(sessionCwd);
-      const runId = resolveRunId(env, { claimant: true });
-      if (root !== null && runId !== null) {
-        try {
-          const repo = detectRepoSlug(repoRoot);
-          const filePath = defaultRunnerCoordinationFilePathForTarget({ repo, pr: previewPr }, sessionCwd);
-          await withStateFileLock(filePath, async () => {
-            // The live PR owner wins. Neither the input nor the lane file can
-            // identify this session. Even UI review changes no runner record.
-            const owner = await assertRunnerOwnership({ repo, pr: previewPr, runId, filePath, requireExisting: true, readOnly: true });
-            if (owner.ok) heartbeat({ ...env, ...runContextEnv(runId) }, runContextPath(root));
-          });
-        } catch { /* best-effort lane heartbeat (#1963) */ }
+      // Do not create a lane directory just to preview. The heartbeat rechecks
+      // the verified file inside the lane lock before its atomic replacement.
+      if (root !== null && resolveRunId({}, { cwd: root }) !== null) {
+        const statePath = runContextPath(root);
+        if (previewPr === null) {
+          if (options.inputPath === undefined) await withPiLaneLock(statePath, () => heartbeat(env, statePath));
+        } else {
+          const runId = resolveRunId(env, { claimant: true });
+          if (runId !== null) {
+            const repo = detectRepoSlug(repoRoot);
+            const filePath = defaultRunnerCoordinationFilePathForTarget({ repo, pr: previewPr }, sessionCwd);
+            await withStateFileLock(filePath, () => withPiLaneLock(statePath, async () => {
+              // Neither the input nor the lane file can identify this session.
+              // Confirm liveness without refreshing the runner record.
+              const owner = await assertRunnerOwnership({ repo, pr: previewPr, runId, filePath, requireExisting: true, readOnly: true });
+              if (owner.ok && !describeRunnerLiveness(owner, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) }).stale) {
+                heartbeat({ ...env, ...runContextEnv(runId) }, statePath);
+              }
+            }));
+          }
+        }
       }
-    }
+    } catch { /* best-effort lane heartbeat (#1963) */ }
   }
   if (options.claim && result.ok === true) {
     result = await withPrRunnerClaim(result, {
       pr: options.pr, linkedPr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd, env,
       publish: deferPiWrite ? (started) => {
         const prepared = started.runContext;
-        if (prepared.statePath === null) return started; // env-only start outside a linked worktree
         const outcome = withClaimRunContext(started, { ...claimContext, prepared });
         if (outcome.bundleKind !== "needs_reconcile") {
           heartbeat({ ...env, ...runContextEnv(prepared.runId) }, prepared.statePath);
@@ -2134,10 +2143,6 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         return outcome;
       } : null,
     });
-    if (piClaim && !deferPiWrite && result.runContext?.statePath) {
-      const { runId, statePath } = result.runContext;
-      heartbeat({ ...env, ...runContextEnv(runId) }, statePath);
-    }
   }
   if (options.issue !== undefined && !options.uxRefine && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
     result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv() });

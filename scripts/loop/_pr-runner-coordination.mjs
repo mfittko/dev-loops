@@ -326,17 +326,22 @@ export async function loadRunnerCoordinationState({ repo, pr, cwd = process.cwd(
     state: normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr }),
   };
 }
-// The lane file is worktree-wide, even though its current publisher holds only
-// the requested PR's lock. Use live coordination records, not file age, to
-// decide whether a different verified id is still needed by another target.
-export function checkPiLaneReplacement({ repo, pr, prepared, cwd, env }) {
+// When both locks are needed, acquire the target PR lock first. While holding
+// the lane lock, read other PR records atomically without taking their locks.
+export function withPiLaneLock(statePath, callback) {
+  return withSharedStateFileLock(statePath, callback);
+}
+
+// Call only under the worktree-wide lane lock. The verified live file and live
+// coordination records win; neither a prepared id nor file age proves ownership.
+function checkPiLaneReplacement({ repo, pr, prepared, cwd, env }) {
   const root = resolveRunContextRoot(cwd);
   if (root === null || runContextPath(root) !== prepared.statePath) return null;
   // An empty Pi environment yields only the verified file identity (no carrier
   // or synthesis). Never use it as the claimant's id.
   const incumbent = resolveRunId({}, { cwd: root });
   if (incumbent === null || incumbent === prepared.runId) return null;
-  const requestedPath = defaultRunnerCoordinationFilePathForTarget({ repo, pr }, cwd);
+  const requestedPath = pr === null ? null : defaultRunnerCoordinationFilePathForTarget({ repo, pr }, cwd);
   const coordinationRoot = path.join(resolveRepoCoordinationRoot(cwd), ".pi", "runner-coordination");
   let entries;
   try {
@@ -358,7 +363,7 @@ export function checkPiLaneReplacement({ repo, pr, prepared, cwd, env }) {
       if (error?.code === "ENOENT") continue;
       throw error;
     }
-    if (raw?.activeRun?.runId !== incumbent) continue;
+    if (normalizeRunId(raw?.activeRun?.runId) !== incumbent) continue;
     const state = normalizeRunnerCoordinationState(raw);
     if (defaultRunnerCoordinationFilePathForTarget(state.target, cwd) !== filePath) continue;
     if (describeRunnerLiveness(state, { now, maxAgeMs }).stale) continue;
@@ -373,6 +378,10 @@ export function checkPiLaneReplacement({ repo, pr, prepared, cwd, env }) {
     });
   }
   return null;
+}
+
+export function withCheckedPiLanePublication({ repo, pr, prepared, cwd, env }, publish) {
+  return withPiLaneLock(prepared.statePath, () => checkPiLaneReplacement({ repo, pr, prepared, cwd, env }) ?? publish());
 }
 
 // Optional publish runs after acquisition under the same PR lock and returns null on
@@ -471,8 +480,9 @@ export async function claimRunnerOwnership({
         // The live PR lock proves no successor can intervene; timestamps do not.
         if (!published && status === "claimed_new") {
           await saveRunnerStateFile(resolvedPath, releasedClaimState(nextState, normalizedRunId, now));
-        } else if (!published && status === "taken_over") {
-          await saveRunnerStateFile(resolvedPath, raw);
+        } else if (!published) {
+          // Restore the raw record, including its original history and generation.
+          await saveSharedStateFile(resolvedPath, raw);
         }
       }
     }
