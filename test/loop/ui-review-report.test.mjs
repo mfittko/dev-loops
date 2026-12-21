@@ -16,6 +16,7 @@ import { buildDraftReviewPayload } from "@dev-loops/core/loop/reviewer-loop-stat
 import { containsBareCopilotSummon } from "@dev-loops/core/github/copilot-helpers";
 import { parseUiReviewReportCliArgs, loadScreenshot, loadStateScreenshots, publishGist, runCli } from "../../scripts/loop/ui-review-report.mjs";
 import { makeGhMock } from "../_helpers.mjs";
+import { driveIncompleteReason } from "../../scripts/loop/ui-review-diagnose.mjs";
 
 const HEAD_SHA = "a".repeat(40);
 
@@ -491,6 +492,16 @@ test("runCli --dry-run: a driveIncomplete diagnose writes a COMMENT review input
   const written = JSON.parse(readFileSync(reviewFile, "utf8"));
   assert.equal(written.verdict, "COMMENT");
   assert.match(written.summaryFindings[0].message, /^UI drive incomplete: the drive ran 0 steps/);
+});
+
+test("buildReviewInput: a light-profile missing-cell reason writes UI drive incomplete with verdict COMMENT", () => {
+  const reason = driveIncompleteReason({
+    steps: [{ flow: "f", step: "s" }],
+    coverage: { expected: [{}, {}], captured: [{}], missing: [{ state: "Cart", viewport: { width: 390, height: 844 }, locale: "de-DE" }] },
+  });
+  const input = buildReviewInput({ findings: [], headSha: HEAD_SHA, driveIncomplete: reason });
+  assert.equal(input.verdict, "COMMENT");
+  assert.match(input.summaryFindings[0].message, /^UI drive incomplete: light profile captured 1 of 2 expected cell\(s\); 1 missing \(Cart 390x844 de-DE\)\./);
 });
 
 test("loadScreenshot: raw-file cap agrees with the data-URI budget (no read-then-drop)", () => {

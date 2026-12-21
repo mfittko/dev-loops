@@ -20,6 +20,17 @@ test("driveIncompleteReason: a drive with no steps is incomplete, with its stop 
   assert.equal(driveIncompleteReason({ ok: true, steps: [{ flow: "f", step: "s" }] }), null);
 });
 
+test("driveIncompleteReason: a light-profile drive with a missing cell is incomplete and names it; a full cell set is not", () => {
+  const cell = (state, locale = null) => ({ state, viewport: { width: 390, height: 844 }, locale });
+  const steps = [{ flow: "f", step: "s" }];
+  const reason = driveIncompleteReason({ ok: true, steps, coverage: { expected: [cell("A", "de-DE"), cell("B")], captured: [cell("B")], missing: [cell("A", "de-DE")] } });
+  assert.equal(reason, "light profile captured 1 of 2 expected cell(s); 1 missing (A 390x844 de-DE)");
+  assert.equal(driveIncompleteReason({ ok: true, steps, coverage: { expected: [cell("B")], captured: [cell("B")], missing: [] } }), null);
+  assert.equal(driveIncompleteReason({ ok: true, steps }), null, "a full drive carries no coverage field");
+  const many = Array.from({ length: 7 }, (_, i) => cell(`S${i}`));
+  assert.match(driveIncompleteReason({ ok: true, steps, coverage: { expected: many, captured: [], missing: many } }), /7 missing \(S0 .*S4 390x844, \.\.\.\)$/);
+});
+
 // A synthetic PR diff over two changed files. Added (RIGHT-side) head lines:
 //   app/models/user.rb  -> {11, 12, 14}   (line 13 is an unchanged context line)
 //   app/assets/widget.js -> {2, 3, 5}     (lines 1, 4 are context)

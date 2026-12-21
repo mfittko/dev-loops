@@ -670,6 +670,43 @@ describe("schema validation", () => {
     }).success);
   });
 
+  describe("uiReview.light (issue 4191)", () => {
+    const light = (over = {}) => ({
+      states: [{ name: "summary", path: "/{locale}/summary" }],
+      viewports: [{ width: 1280, height: 800 }],
+      ...over,
+    });
+    const parse = (l) => DevLoopConfigSchema.safeParse({ version: 1, uiReview: { light: l } });
+    const failsAt = (l, ...keyPath) => {
+      const r = parse(l);
+      assert.ok(!r.success);
+      assert.ok(r.error.issues.some((i) => keyPath.every((k, n) => i.path[n + 2] === k)), JSON.stringify(r.error.issues));
+    };
+
+    test("a matrix with states, viewports and locales loads", () => {
+      assert.ok(parse(light({ locales: ["en-US", "de-DE"] })).success);
+      assert.ok(parse(light()).success);
+    });
+    test("an empty states list fails at states", () => failsAt(light({ states: [] }), "states"));
+    test("an empty viewports list fails at viewports", () => failsAt(light({ viewports: [] }), "viewports"));
+    test("a duplicate state name fails at the second state", () => failsAt(light({ states: [{ name: "a", path: "/a" }, { name: "a", path: "/b" }] }), "states", 1));
+    test("a duplicate locale fails at the second locale", () => failsAt(light({ locales: ["en-US", "en-US"] }), "locales", 1));
+    test("state names with one slug fail at the second state", () => failsAt(light({ states: [{ name: "Checkout Summary", path: "/a" }, { name: "checkout-summary", path: "/b" }] }), "states", 1));
+    test("locales with one slug fail at the second locale", () => failsAt(light({ locales: ["en-US", "en_US"] }), "locales", 1));
+    test("a state name with an empty slug fails at its name", () => failsAt(light({ states: [{ name: "概要", path: "/a" }] }), "states", 0, "name"));
+    test("two state names with an empty slug fail as empty slugs, not duplicates", () => {
+      const r = parse(light({ states: [{ name: "概要", path: "/a" }, { name: "---", path: "/b" }] }));
+      assert.ok(!r.success);
+      assert.ok(r.error.issues.every((i) => /ASCII letter or digit/.test(i.message)), JSON.stringify(r.error.issues));
+    });
+    test("a locale with an empty slug fails at the locale", () => failsAt(light({ locales: ["---"] }), "locales", 0));
+    test("a name with spaces and an ASCII letter still loads", () => assert.ok(parse(light({ states: [{ name: "checkout summary", path: "/a" }, { name: "a", path: "/b" }], locales: ["en-US"] })).success));
+    test("a state plus locale pair that collides with another pair fails", () => failsAt(light({ states: [{ name: "a b", path: "/a" }, { name: "a", path: "/b" }], locales: ["c", "b c"] }), "states"));
+    test("two distinct state names and locales load", () => assert.ok(parse(light({ states: [{ name: "checkout summary", path: "/a" }, { name: "cart", path: "/b" }], locales: ["en-US", "de-DE"] })).success));
+    test("an unknown key under light fails",() => assert.ok(!parse(light({ flows: [] })).success));
+    test("an unknown key on a state fails", () => assert.ok(!parse(light({ states: [{ name: "a", path: "/a", click: "#x" }] })).success));
+  });
+
   test("S35: uiReview.flows steps require a known action", () => {
     assert.ok(DevLoopConfigSchema.safeParse({
       version: 1,

@@ -930,6 +930,40 @@ const UiReviewCapsConfig = z.strictObject({
   maxStepsPerFlow: z.number().int().min(1).optional(),
 });
 
+/** Light profile matrix (ADR 4190 grant): named states x viewports x optional locales, each state one `goto`. */
+const UiReviewLightConfig = z.strictObject({
+  states: z.array(z.strictObject({ name: z.string().trim().min(1), path: z.string().trim().min(1) })).min(1),
+  viewports: z.array(z.strictObject({ width: z.number().int().positive(), height: z.number().int().positive() })).min(1),
+  locales: z.array(z.string().trim().min(1)).min(1).optional(),
+}).superRefine((light, ctx) => {
+  // The capture directory keys on this slug (normalizeUiStateSegment in scripts/loop/ui-review-capture.mjs), so compare slugs, not raw names.
+  const slug = (v) => v.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "");
+  let emptySlug = false;
+  const dup = (items, key, field) => {
+    const seen = new Set();
+    items.forEach((item, i) => {
+      const k = key(item);
+      if (slug(k) === "") {
+        emptySlug = true;
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: field === "states" ? [field, i, "name"] : [field, i], message: `${field} entry "${k}" needs at least one ASCII letter or digit` });
+        return;
+      }
+      if (seen.has(slug(k)))ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field, i], message: `duplicate ${field} entry "${k}"` });
+      seen.add(slug(k));
+    });
+  };
+  dup(light.states, (s) => s.name, "states");
+  dup(light.locales ?? [], (l) => l, "locales");
+  if (emptySlug) return;
+  // A state plus locale step name ("<state> <locale>") must not collide with another pair's.
+  const steps = new Set();
+  light.states.forEach((s, i) => (light.locales ?? [""]).forEach((l) => {
+    const k = slug(`${s.name} ${l}`);
+    if (steps.has(k)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["states", i], message: `state "${s.name}" and locale "${l}" write the same capture directory as another pair` });
+    steps.add(k);
+  }));
+});
+
 /**
  * UI-review route config: the generic, per-project provision+boot recipe (Stage
  * 1) plus the drive recipe (Stage 2: login, interstitials, changed-flow
@@ -943,6 +977,7 @@ const UiReviewConfig = z.strictObject({
   interstitials: z.array(UiReviewInterstitialConfig).optional(),
   flows: z.array(UiReviewFlowConfig).optional(),
   caps: UiReviewCapsConfig.optional(),
+  light: UiReviewLightConfig.optional(),
   // Filesystem path (worktree-relative or absolute) to the project's server log.
   // The drive stage tails it so a swallowed 500 the UI hid is still recorded.
   serverLogPath: z.string().trim().min(1).optional(),
@@ -3925,6 +3960,7 @@ export function resolveUiReviewDriveRecipe(config) {
       : [],
     flows: Array.isArray(ui.flows) ? ui.flows : [],
     caps: ui.caps ?? {},
+    light: ui.light ?? null,
     serverLogPath,
     serverLogExceptionPattern:
       typeof ui.serverLogExceptionPattern === "string" && ui.serverLogExceptionPattern.trim().length > 0
