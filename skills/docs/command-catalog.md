@@ -88,7 +88,7 @@ Output filtering:
 - `scripts/github/verify-fresh-review-context.mjs`: ` Usage: verify-fresh-review-context.mjs [--help] [--scope <name>] [--context-path <path>] `
 - `scripts/github/view-issue.mjs`: ` Usage: view-issue.mjs --repo <owner/name> --issue <number> [--json <fields>] `
 - `scripts/github/view-pr.mjs`: ` Usage: view-pr.mjs --repo <owner/name> --pr <number> [--json <fields>] `
-- `scripts/github/wait-pr-checks.mjs`: ` Usage: wait-pr-checks.mjs --repo <owner/name> --pr <number> [--timeout <seconds>] [--poll <seconds>] `
+- `scripts/github/wait-pr-checks.mjs`: ` Usage: wait-pr-checks.mjs --repo <owner/name> --pr <number> [--timeout <seconds>] [--poll <seconds>] [--no-claim] `
 - `scripts/github/withdraw-copilot-review-request.mjs`: ` Usage: node scripts/github/withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>] `
 - `scripts/github/write-gate-context.mjs`: ` Usage: write-gate-context.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--harness <pi|claude|codex>] [--angles <json>] [--base <ref>] [--acceptance-criteria <pointer>] [--pr-body <text>] [--issue-body <text>] [--prefix-file <path>] [--validation-posture <text>] [--tmp-root <path>] [--operator-focus-file <path>] `
 - `scripts/github/write-gate-findings-log.mjs` (`gate write-findings-log`: Write disposition ledger): ` Usage: write-gate-findings-log.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--verdict <clean|findings_present|blocked>] (--findings <json> | --findings-file <path>) [--tmp-root <path>] [--context-tmp-root <path>] `

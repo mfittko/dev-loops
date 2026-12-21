@@ -4596,6 +4596,13 @@ test("writeGateFindingsLog records a review follow-up's carried angles, priorIte
   }
 });
 
+test("--help names the open human-decision refusal and its recovery (issue 4171)", async () => {
+  const result = await runNodeHelper(writeGateFindingsLogScript, ["--help"]);
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /open\s+human-decision records/);
+  assert.match(result.stdout, /operator: answer\s+the decision in an Acceptance criteria, Definition of done,\s+Non-goals or scope row of the spec, then rerun the round/);
+});
+
 test("writeGateFindingsLog records followUpFromHead of a review follow-up round that holds no earlier item", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-follow-up-no-items-"));
   const from = "b".repeat(40);

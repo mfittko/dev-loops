@@ -230,9 +230,10 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   merged head SHA, file one follow-up issue (assigned to @me, next open milestone,
   Backlog board item) that holds the trusted deferral bullets on the closing issue
   since its last follow-up link comment, minus each finding the --operator-focus-file
-  rejects, and post the link comment there (ADR 4122, ADR 4242; skips when no bullet
-  remains, with a reason that names an all-rejected set; a failure carries a manual
-  recovery),
+  rejects and each finding a trusted deferral-resolved comment on the closing issue
+  names, and post the link comment there (ADR 4122, ADR 4242, ADR 4137; skips when no
+  bullet remains, with a reason that names an all-rejected set or a resolved-or-rejected
+  set; a failure carries a manual recovery),
   move the board card of each same-repo closing issue (the PR
   when it closes none) to the Done column when a board is configured (a board
   failure is a skipped entry with its reason), and run the repo's
@@ -680,9 +681,12 @@ function nextMilestoneTitle(current, openTitles) {
 // Issue N is the closing issue holding a trusted deferral comment from this PR. The bullets are the trusted deferral bullets on N posted after the newest trusted link comment, deduplicated by fingerprint.
 // The link comment on N is the replacement record: it ends the bullet window, so a reopened issue that closes again files no duplicate. A step failure leaves the created follow-up issue in place (its body names N and the PR) and reports the manual recovery.
 // ADR 4242: `rejected` holds the fingerprints the operator rejected in the focus file passed to merge-pr; their bullets are not filed.
+// ADR 4137: a trusted `deferral-resolved` comment on the closing issue names deferred findings that a later change fixed; their bullets are not filed.
+const DEFERRAL_RESOLVED_MARKER = "<!-- dev-loops:deferral-resolved -->";
 export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssues, env, ghCommand = "gh", runChild, ghJson, rejected = new Set() }, { enqueueBoard = enqueueBoardItem } = {}) {
   const skipped = (reason) => ({ ok: true, issue: null, board: null, reason: `skipped: ${reason}`, recovery: null });
   let droppedRejected = false;
+  let droppedResolved = false;
   let created = null;
   let board = null;
   let issue = null;
@@ -696,13 +700,16 @@ export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssue
       if (!trusted.some((comment) => isDeferralCommentFromPr(comment.body, { repo, pr }))) continue;
       issue = candidate;
       const cutoff = Math.max(0, ...trusted.filter((comment) => comment.body.startsWith(FOLLOW_UP_LINK_MARKER)).map((comment) => Date.parse(comment.created_at) || 0));
+      const windowed = trusted.filter((c) => (Date.parse(c.created_at) || 0) > cutoff);
+      const resolved = new Set(windowed.filter((c) => c.body.startsWith(DEFERRAL_RESOLVED_MARKER)).flatMap((c) => [...c.body.matchAll(LISTED_FINGERPRINT_RE)].map((m) => m[1])));
       const seen = new Set();
-      for (const comment of trusted.filter((c) => c.body.startsWith(DEFERRED_SUMMARY_MARKER) && (Date.parse(c.created_at) || 0) > cutoff)) {
+      for (const comment of windowed.filter((c) => c.body.startsWith(DEFERRED_SUMMARY_MARKER))) {
         // A bullet runs from its fingerprint line to the next bullet or the end of the comment, so a multi-line summary stays whole.
         const matches = [...comment.body.matchAll(LISTED_FINGERPRINT_RE)];
         matches.forEach((match, i) => {
           if (seen.has(match[1])) return;
           seen.add(match[1]);
+          if (resolved.has(match[1])) { droppedResolved = true; return; }
           if (rejected.has(match[1])) { droppedRejected = true; return; }
           bullets.push(comment.body.slice(match.index, matches[i + 1]?.index).trimEnd());
         });
@@ -710,6 +717,7 @@ export async function runDeferralFollowUp({ repo, pr, mainCheckout, closingIssue
       break;
     }
     if (issue === null) return skipped("no closing issue holds a trusted deferral comment from this PR");
+    if (bullets.length === 0 && droppedResolved) return skipped(`every remaining deferred finding on issue ${issue} is resolved or rejected by the operator`);
     if (bullets.length === 0 && droppedRejected) return skipped(`the operator rejected every remaining deferred finding on issue ${issue}`);
     if (bullets.length === 0) return skipped(`no deferred finding on issue ${issue} is newer than its last follow-up link comment`);
 
