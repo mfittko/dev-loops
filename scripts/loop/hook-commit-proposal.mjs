@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { HOOK_COMMIT_STALE_RECOVERY, HookCommitRefusal, SCRIPT_ROUTE, commitApprovedHookDiff, computeProposal, resolveMainCheckout } from "@dev-loops/core/github/ask-hook-commit";
+import { HOOK_COMMIT_STALE_RECOVERY, HookCommitRefusal, SCRIPT_ROUTE, commitApprovedHookDiff, computeProposal, resolveMainCheckout, writeProposalDiffFile } from "@dev-loops/core/github/ask-hook-commit";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/u;
 const USAGE = `Usage: hook-commit-proposal.mjs --lane <kind>-<n> [--commit <digest>] [--jq <filter>] [--silent]
 
-Without --commit it is read-only (HOOK-COMMIT-ASK-APPROVAL, ADR 4002). It resolves the lane worktree from the main checkout and prints
-{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, ask } for every change under .claude/hooks/.
-Pass \`ask\` to AskUserQuestion unchanged. The PostToolUse hook commits the approved diff on a Yes.
+Without --commit it changes no repository state (HOOK-COMMIT-ASK-APPROVAL, ADR 4002) and writes the diff file
+<main checkout>/tmp/hook-commit-proposals/<lane>-<64-hex>.diff. It resolves the lane worktree from the main checkout and prints
+{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, diffFile, ask } for every change under .claude/hooks/.
+Tell the operator to open diffFile before answering. Pass \`ask\` to AskUserQuestion unchanged. The PostToolUse hook commits the approved diff on a Yes
+when the diff file still hashes to the digest.
 --commit <digest> is the operator route without the ask dialog: it recomputes the proposal and commits it (secret scan, parent-pinned
 ref update, index sync) only when its digest equals <digest>, then prints { ok: true, sha, branch, paths }. Run it in a terminal after
 you review the --lane output. A digest mismatch commits nothing (stale_proposal).
@@ -59,8 +61,9 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
   try {
     const proposal = computeProposal(mainCheckout, args.lane);
     if (args.commit === undefined) {
-      const { ok, repo, lane, branch, parentSha, paths, digest, diff, ask } = proposal;
-      result = { ok, repo, lane, branch, parentSha, paths, digest, diff, ask };
+      writeProposalDiffFile(proposal);
+      const { ok, repo, lane, branch, parentSha, paths, digest, diff, diffFile, ask } = proposal;
+      result = { ok, repo, lane, branch, parentSha, paths, digest, diff, diffFile, ask };
     } else {
       // Typing the digest of the reviewed proposal is the consent: a different recomputed digest commits nothing.
       if (proposal.digest !== args.commit) throw new HookCommitRefusal("stale_proposal", `stale proposal: the recomputed digest ${proposal.digest} differs from ${args.commit}`, HOOK_COMMIT_STALE_RECOVERY);

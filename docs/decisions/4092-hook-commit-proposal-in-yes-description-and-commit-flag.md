@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-15 ([PR 4092](https://github.com/mfittko/dev-loops/pull/4092)).
+Accepted, 2026-12-15 ([PR 4092](https://github.com/mfittko/dev-loops/pull/4092)). Amended by [4221](./4221-hook-commit-diff-file.md) for the `Yes` description content.
 
 Amends [4002](./4002-ask-dialog-hook-commit.md): the canonical proposal moves from the `Yes` option `preview` into the `Yes` option description, and the proposal command gains `--commit <digest>` as the route without the ask dialog.
 

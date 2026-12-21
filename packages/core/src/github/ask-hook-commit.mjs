@@ -65,9 +65,12 @@ export function parseHookCommitQuestion(text) {
   return buildHookCommitQuestion(facts) === text ? facts : null;
 }
 
-/** The canonical proposal text. The `Yes` description holds it after a fixed prefix; the hook recomputes it and compares byte for byte. */
-export function buildHookCommitPreview({ repo, lane, branch, parentSha, digest, paths, diff }) {
-  return `Repository: ${repo}\nLane: ${lane}\nBranch: ${branch}\nParent: ${parentSha}\nDigest: ${digest}\nPaths:\n${paths.map((p) => `- ${p}`).join("\n")}\n\nDiff:\n${diff}`;
+/** The diff file of a proposal, named by the real main checkout path, the lane and the digest. */
+const diffFilePath = (mainCheckout, lane, digest) => path.join(fs.realpathSync(mainCheckout), "tmp", "hook-commit-proposals", `${lane}-${digest.slice("sha256:".length)}.diff`);
+
+/** The canonical proposal text. The `Yes` description holds it after a fixed prefix; the hook recomputes it and compares byte for byte. The diff itself lives in `diffFile`. */
+export function buildHookCommitPreview({ repo, lane, branch, parentSha, digest, paths, diffFile }) {
+  return `Repository: ${repo}\nLane: ${lane}\nBranch: ${branch}\nParent: ${parentSha}\nDigest: ${digest}\nPaths:\n${paths.map((p) => `- ${p}`).join("\n")}\n\nDiff file: ${diffFile}`;
 }
 
 function laneContext(mainCheckout, lane) {
@@ -129,13 +132,21 @@ function proposalIn(ctx, env) {
   const badPath = names.find((n) => CONTROL_RE.test(n) || n.includes("\n"));
   if (badPath !== undefined || CONTROL_RE.test(diffText)) throw new HookCommitRefusal("control_characters", `the hook ${badPath === undefined ? "diff" : `path ${JSON.stringify(badPath)}`} holds a terminal control character that the approval dialog could hide`, "Remove the control characters from the hook file (only tab and newline are allowed), then run the proposal again.");
   const facts = { repo: ctx.repo, lane: ctx.lane, branch: ctx.branch, parentSha, digest: `sha256:${createHash("sha256").update(diff).digest("hex")}` };
-  const preview = buildHookCommitPreview({ ...facts, paths: names, diff: diffText });
-  return { ...facts, paths: names, diff: diffText, tree, preview, yesDescription: `${YES_PREFIX}${preview}` };
+  const diffFile = diffFilePath(ctx.mainCheckout, ctx.lane, facts.digest);
+  const preview = buildHookCommitPreview({ ...facts, paths: names, diffFile });
+  return { ...facts, paths: names, diff: diffText, diffBytes: diff, diffFile, tree, preview, yesDescription: `${YES_PREFIX}${preview}` };
+}
+
+/** Write the raw diff bytes that the digest covers to the proposal's diff file; a partial file fails the answer-time digest check. */
+export function writeProposalDiffFile({ diffFile, diffBytes }) {
+  fs.mkdirSync(path.dirname(diffFile), { recursive: true });
+  fs.rmSync(diffFile, { force: true }); // replace a symlink at the path instead of writing through it
+  fs.writeFileSync(diffFile, diffBytes, { flag: "wx" }); // exclusive create refuses an entry that reappears after the removal
 }
 
 /**
- * Read-only proposal for a lane: the facts, the diff and the exact AskUserQuestion input.
- * @returns {{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, ask, tree, preview, yesDescription }}
+ * Proposal for a lane that writes nothing: the facts, the diff, the diff file path and the exact AskUserQuestion input.
+ * @returns {{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, diffBytes, diffFile, ask, tree, preview, yesDescription }}
  */
 export function computeProposal(mainCheckout, lane) {
   const ctx = laneContext(mainCheckout, lane);
@@ -229,6 +240,14 @@ export function hookCommitOutcome(payload, { mainCheckout, scanScript }) {
   if (answer.outcome === "malformed_options") return `${tag} nothing committed. The operator answered "Yes", but the question did not carry the fixed Yes (with the proposal in its description, no \`preview\`) and No options, single select. Ask the unchanged \`ask\` input printed by \`${PROPOSE}\` once.`;
   if (answer.outcome !== "approved") return `${tag} nothing committed. The answer was not exactly "Yes" to a question with the fixed Yes (with the proposal in its description) and No options, single select, or the payload has an unknown shape. Asking again cannot help. ${SCRIPT_ROUTE}`;
   try {
+    // The operator read the diff in this file, so its bytes must still hash to the answered digest.
+    let fileDigest = null;
+    const diffFile = diffFilePath(mainCheckout, answer.facts.lane, answer.facts.digest);
+    try { fileDigest = `sha256:${createHash("sha256").update(fs.readFileSync(diffFile)).digest("hex")}`; } catch (error) {
+      // Only a missing file is a stale proposal; any other errno refuses with its own text.
+      if (error?.code !== "ENOENT") throw new HookCommitRefusal("diff_file_unreadable", `the diff file ${diffFile} cannot be read (${error?.code ?? error})`, `Recovery: remove whatever sits at ${diffFile}, then run \`${PROPOSE}\` again and ask the printed question once.`);
+    }
+    if (fileDigest !== answer.facts.digest) throw new HookCommitRefusal("stale_proposal", "stale proposal: the diff file is missing or differs from the answered digest", HOOK_COMMIT_STALE_RECOVERY);
     const { sha, branch, paths } = commitApprovedHookDiff({ ...answer, mainCheckout, ...(scanScript ? { scanScript } : {}) });
     return `${tag} committed ${sha} on ${branch} (${paths.length} path${paths.length === 1 ? "" : "s"} under ${HOOK_DIR}/). Nothing was pushed. Resume the lane.`;
   } catch (error) {
