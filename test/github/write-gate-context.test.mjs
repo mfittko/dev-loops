@@ -10876,7 +10876,7 @@ test("a PR-own commit after a clean cap+2 round requires a cap change or route r
   }
 });
 
-test("a pre_approval_gate round forced by a pure base merge does not count toward the cap and is refused scoped as an empty PR-own delta", async () => {
+test("a pre_approval_gate round forced by a pure base merge does not count toward the cap and is refused scoped as an empty PR-own delta unless the posted verdict at fromHead is clean", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["checkout", "-q", "-b", "mainline", baseSha]);
@@ -10897,6 +10897,10 @@ test("a pre_approval_gate round forced by a pure base merge does not count towar
     assert.equal(exitCode, 1);
     assert.match(out, /closure_delta_no_pr_own_change.*empty/);
     assert.match(JSON.parse(out.trim().split("\n").at(-1)).recovery, /^rerun loop gate-coordination --repo owner\/repo --pr 64 to route the act items of [0-9a-f]{40} to the fixer;/);
+    const posted = await runPreApprovalContext(repoRoot, 64, mergedHead, "origin/main", "pre_approval_gate", [], { loadCoordination: postedVerdictLoader("pre_approval_gate", "clean", headSha) });
+    assert.notEqual(posted.exitCode, 1, posted.out);
+    const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-64", `pre_approval_gate-${mergedHead}.json`), "utf8"));
+    assert.equal(artifact.scope.closureRound.baseMerge, true);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
