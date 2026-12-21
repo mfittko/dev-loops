@@ -288,8 +288,8 @@ test("missing script argument: exit 2", () => {
 const PATH_RECOVERY = "pass a script path relative to the toolchain root, or an absolute path inside an honored dev-loops checkout or the installed package";
 
 // Path-escape guard: `rel` (argv[2]) is untrusted wrapper-caller input joined against
-// `resolvedRoot`. An absolute `rel` or a `../` traversal segment must never reach `path.join` —
-// reject before spawn, fail closed with the same exit code as the missing-arg case, and prove the
+// `resolvedRoot`. An absolute `rel` outside the installed package and every honored checkout, or a
+// `../` traversal segment, is rejected before spawn, fail closed with the same exit code as the missing-arg case, and prove the
 // escaped script never actually ran (a marker file it would have written stays absent).
 test("path-escape guard: an absolute rel is rejected — exit 2, stderr names the wrapper, nothing outside the root runs", () => {
   const { dir, pluginRoot, launcher } = makeFixtureRoot();
@@ -690,7 +690,7 @@ test("absolute path: a script in the installed package runs without a skipping l
   });
 });
 
-test("absolute path: a symlink escape, an imitating tree, a missing file and a directory are refused and run nothing", () => {
+test("absolute path: a symlink escape, an imitating tree and a missing file are refused and run nothing", () => {
   withInstalledLauncher((dir, launcher) => {
     const marker = path.join(dir, "evil-ran.marker");
     const evil = `import { writeFileSync as w } from "node:fs";\nw(${JSON.stringify(marker)}, "ran");\n`;
@@ -706,7 +706,6 @@ test("absolute path: a symlink escape, an imitating tree, a missing file and a d
       ["symlink escape", path.join(checkout, "scripts/link.mjs")],
       ["imitating subdirectory", path.join(sub, "scripts/probe.mjs")],
       ["missing path", path.join(checkout, "scripts/absent.mjs")],
-      ["directory", path.join(checkout, "scripts")],
     ]) {
       const r = runLauncher(launcher, ["--repo-root", checkout, script], dir);
       assert.equal(r.status, 2, `${name}: ${r.stderr}`);

@@ -131,7 +131,11 @@ How the Claude Code plugin launcher picks the toolchain root. The plugin ships w
 flowchart TD
   A["dev-loops-run [--repo-root dir] path args"] --> V{"--repo-root given<br/>and not a directory?"}
   V -- yes --> E2["exit 2"]
-  V -- no --> B{"checkout found walking<br/>up from cwd or --repo-root?"}
+  V -- no --> ABS{"absolute script path?"}
+  ABS -- yes --> TR{"real path inside installed package<br/>or honored checkout?"}
+  TR -- yes --> RUN
+  TR -- no --> E2
+  ABS -- no --> B{"checkout found walking<br/>up from cwd or --repo-root?"}
   B -- yes --> P
   B -- no --> C{"checkout found walking up<br/>from the launcher's real path?"}
   C -- yes --> P
