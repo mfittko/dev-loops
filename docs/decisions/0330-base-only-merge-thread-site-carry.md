@@ -6,6 +6,8 @@ Accepted — 2026-11-26 ([issue 3601](https://github.com/mfittko/dev-loops/issue
 
 Amends [0214](./0214-deliver-open-threads-at-unchanged-descendant-sites.md) for the nonlinear-history refusal. The rest of that record stays unedited.
 
+Amended by [4195](./4195-drop-the-gate-tooling-rule-from-the-base-merge-carry.md): the gate-tooling rule this record mentions is gone.
+
 ## Context
 
 ADR 0214 delivers open threads at a live head H that descends from the pushed candidate X. It refuses every nonlinear commit in X..H as `thread_site_unverifiable` and names `pre_approval_gate` as the exit. A merge of the base branch into the PR branch after a delta-verified fixer commit always trips that refusal. On a draft PR, `pre_approval_gate` is not legal and ADR 0088 blocks the ready flip while the threads stay open, so the fixer delivery strands. The only exit was `gate close-sequence`, an abandonment proof for delivered work.

@@ -111,7 +111,7 @@ is validated by `validateBaseMergeCarryEvidence`, which recomputes the decision 
 derived field and can bind the record to the expected heads; a malformed or internally
 inconsistent record is a full re-gate. The validator never re-derives blob facts or paths from
 git, so a consumer re-runs `computeBaseMergeCarry` for the bound heads and compares before
-trusting the recorded facts. A base delta that touches gate tooling or config forces no re-gate: a carried verdict judged the same PR bytes, and the `pre_approval_gate` still refreshes the base before every round that runs (ADR 4195 removes the gate-tooling rule of ADR 0156 and ADR 0296). ADR 0156 and ADR 0186 record this rule. A carried-heads entry recorded before that change holds the old evidence shape, differs from the recomputation and runs one full round.
+trusting the recorded facts. ADR 0156 and ADR 0186 record this rule. A base delta that touches gate tooling or config forces no re-gate: a carried verdict judged the same PR bytes, and the `pre_approval_gate` still refreshes the base before every round that runs (ADR 4195 removes the gate-tooling rule of ADR 0156 and ADR 0296). A carried-heads entry recorded before that change holds the old evidence shape, differs from the recomputation and runs one full round.
 
 <!-- rule: GATE-REVIEW-SIBLING-SWEEP -->
 `GATE-REVIEW-SIBLING-SWEEP`: After a finding in a function, check the opposite direction, concurrent invocation and alternate input forms for that function, and check that a fix covers every call site. The review role template inlines this clause, so every reviewer reads it from its pulled template (ADR 0221, ADR 2482).

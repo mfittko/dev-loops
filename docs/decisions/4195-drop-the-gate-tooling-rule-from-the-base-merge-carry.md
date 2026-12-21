@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-21 ([issue 4195](https://github.com/mfittko/dev-loops/issues/4195)).
 
-Amends [0156](./0156-carry-gate-verdict-across-base-only-merge.md), [0282](./0282-fixer-emit-verdict-carry-ignores-gate-tooling.md) and [0296](./0296-narrow-base-merge-carry-gate-tooling-rule.md) for the gate-tooling rule. Records 0156, 0282 and 0296 stay unedited except for their `Status` section. The amendments of 0156 by [0294](./0294-converged-draft-gate-record-carries-from-its-fixer-commit.md) and [0303](./0303-same-file-partial-carry-by-hunk-digest.md) stay in force.
+Amends [0156](./0156-carry-gate-verdict-across-base-only-merge.md), [0282](./0282-fixer-emit-verdict-carry-ignores-gate-tooling.md), [0294](./0294-converged-draft-gate-record-carries-from-its-fixer-commit.md), [0296](./0296-narrow-base-merge-carry-gate-tooling-rule.md) and [0330](./0330-base-only-merge-thread-site-carry.md) for the gate-tooling rule. Records 0156, 0282, 0294, 0296 and 0330 stay unedited except for their `Status` section. The amendments of 0156 by [0294](./0294-converged-draft-gate-record-carries-from-its-fixer-commit.md) and [0303](./0303-same-file-partial-carry-by-hunk-digest.md) stay in force.
 
 ## Context
 
@@ -31,6 +31,7 @@ The replay of the 33 rounds with a clean origin at this change yields `carry_ver
 
 ## Consequences
 
+- `partial_carry` and `resolution_delta` now also apply when the base delta touches a former gate-outcome path.
 - A base refresh whose base delta only touches gate tooling carries the clean verdict and runs no round.
 - A change to a gate-tooling path that would have changed a review outcome carries the verdict that judged the same PR bytes. The `pre_approval_gate` of a head that changes the PR's own content still runs on the current base.
 - A carried-heads entry recorded before this change holds `gateToolingPaths` and the old reason. Its digest differs from the recomputed evidence, so `carryGateMarker` returns the uncarried marker and that head runs one full round. Later heads carry from the new clean verdict.

@@ -165,18 +165,10 @@ test("buildPreMergeGateCheck rejects a recorded entry whose evidence differs fro
   assert.deepEqual(result, m);
   const pre = { ...result, sizeOutcome: "pass", sizeTouchesT1: false };
   assert.equal(buildPreMergeGateCheck({ currentHeadSha: cur, draftGate: { visible: true, verdict: "clean" }, preApprovalGateMarker: pre }, 0).ok, false);
-});
-
-test("a recorded entry whose digest covers the pre-4195 evidence shape does not carry, so that head runs a full round", async () => {
-  const s = setup();
-  const origin = s.head();
-  const cur = s.mergeBase("scripts/github/write-gate-context.mjs");
+  // An entry recorded before ADR 4195 holds the old evidence shape and reason; its digest differs, so that head runs a full round.
   const { pathIntersection, decision, reason, ...rest } = await computeBaseMergeCarry({ prevHead: origin, headSha: cur, baseRef: "main", repoRoot: s.dir });
-  // The removed evidence key is built from parts so a grep for the deleted name stays empty.
-  const oldKey = ["gate", "Tooling", "Paths"].join("");
-  const old = { ...rest, pathIntersection, [oldKey]: ["scripts/github/write-gate-context.mjs"], decision, reason: "PR blobs identical, no overlap, no gate tooling in base delta" };
+  const old = { ...rest, pathIntersection, gateToolingPaths: [], decision, reason: "PR blobs identical, no overlap, no gate tooling in base delta" };
   const stale = [{ gate: GATE, originHead: origin, headSha: cur, decision, evidenceDigest: evidenceDigest(old) }];
-  const m = marker(origin);
   assert.deepEqual(await carry(s, m, cur, { recorded: stale }), m);
 });
 
