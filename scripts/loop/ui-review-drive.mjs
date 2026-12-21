@@ -393,7 +393,7 @@ export async function runCli(argv = process.argv.slice(2), {
   const stopped = (stopReason, extra = {}) => {
     const result = {
       ok: false, stopped: true, stopReason, steps: [], captures: [], failures: [], caps: {},
-      appUrl: options.appUrl ?? null, driveSession: null, rowManifest: [], logs: [], ...extra,
+      appUrl: options.appUrl ?? null, driveSession: null, rowManifest: [], logs: [], recovery: "operator", ...extra,
     };
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
   };
@@ -407,7 +407,7 @@ export async function runCli(argv = process.argv.slice(2), {
     const grant = await readLightTrack({ repo, pr: options.pr, boundary: "dispatch" });
     if (!grant.granted) {
       // No `failures` entry: a missing grant is no defect in the PR (see the unavailable-runner stop below).
-      stopped(`no verified light-track grant for PR #${options.pr} in ${repo}; run the drive without --profile for the full flow walk`, { recovery: grant.recovery ?? null });
+      stopped(`no verified light-track grant for PR #${options.pr} in ${repo}; run the drive without --profile for the full flow walk`, { recovery: grant.recovery ?? "operator" });
       return;
     }
   }
