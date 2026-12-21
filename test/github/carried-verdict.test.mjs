@@ -129,6 +129,17 @@ test("the posted record round-trips evidence text containing a comment terminato
   assert.deepEqual(parseCarriedHeads([{ body }]), entries);
 });
 
+test("the posted record starts with the marker and shows one plain sentence", () => {
+  const body = renderCarriedHeadsBody([]);
+  assert.ok(body.startsWith("<!-- dev-loops:carried-heads:v1 "));
+  assert.equal(body.slice(body.indexOf("-->") + 3).trim(), "An earlier gate review still applies to the newer commits of this PR, because they only merged the base branch.");
+});
+
+test("a record posted with the old visible line still parses", () => {
+  const body = `<!-- dev-loops:carried-heads:v1 {"entries":[{"gate":"draft_gate","originHead":"a","headSha":"b"}]} -->\nCarried gate verdict heads (machine record, see ADR 0186).`;
+  assert.deepEqual(parseCarriedHeads([{ body }]), [{ gate: GATE, originHead: "a", headSha: "b" }]);
+});
+
 test("buildPreMergeGateCheck passes with a carried marker and fails with an uncarried stale-head marker", async () => {
   const s = setup();
   const origin = s.head();
