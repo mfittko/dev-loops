@@ -693,6 +693,14 @@ describe("schema validation", () => {
     test("a duplicate locale fails at the second locale", () => failsAt(light({ locales: ["en-US", "en-US"] }), "locales", 1));
     test("state names with one slug fail at the second state", () => failsAt(light({ states: [{ name: "Checkout Summary", path: "/a" }, { name: "checkout-summary", path: "/b" }] }), "states", 1));
     test("locales with one slug fail at the second locale", () => failsAt(light({ locales: ["en-US", "en_US"] }), "locales", 1));
+    test("a state name with an empty slug fails at its name", () => failsAt(light({ states: [{ name: "概要", path: "/a" }] }), "states", 0, "name"));
+    test("two state names with an empty slug fail as empty slugs, not duplicates", () => {
+      const r = parse(light({ states: [{ name: "概要", path: "/a" }, { name: "---", path: "/b" }] }));
+      assert.ok(!r.success);
+      assert.ok(r.error.issues.every((i) => /ASCII letter or digit/.test(i.message)), JSON.stringify(r.error.issues));
+    });
+    test("a locale with an empty slug fails at the locale", () => failsAt(light({ locales: ["---"] }), "locales", 0));
+    test("a name with spaces and an ASCII letter still loads", () => assert.ok(parse(light({ states: [{ name: "checkout summary", path: "/a" }, { name: "a", path: "/b" }], locales: ["en-US"] })).success));
     test("a state plus locale pair that collides with another pair fails", () => failsAt(light({ states: [{ name: "a b", path: "/a" }, { name: "a", path: "/b" }], locales: ["c", "b c"] }), "states"));
     test("two distinct state names and locales load", () => assert.ok(parse(light({ states: [{ name: "checkout summary", path: "/a" }, { name: "cart", path: "/b" }], locales: ["en-US", "de-DE"] })).success));
     test("an unknown key under light fails",() => assert.ok(!parse(light({ flows: [] })).success));
