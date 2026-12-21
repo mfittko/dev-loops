@@ -23,7 +23,7 @@ const RECORD_RE = /<!-- dev-loops:carried-heads:v1 (\{.*\}) -->/s;
 
 export function renderCarriedHeadsBody(entries) {
   // `>` is escaped so the JSON can never close the HTML comment early.
-  return `<!-- dev-loops:carried-heads:v1 ${JSON.stringify({ entries }).replace(/>/g, "\\u003e")} -->\nCarried gate verdict heads (machine record, see ADR 0186).`;
+  return `<!-- dev-loops:carried-heads:v1 ${JSON.stringify({ entries }).replace(/>/g, "\\u003e")} -->\nAn earlier gate review still applies to the newer commits of this PR, because they only merged the base branch.`;
 }
 
 function recordComment(comments) {
