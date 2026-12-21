@@ -237,8 +237,8 @@ export function decideBashGate({
     };
   }
   // The fixer's binding is recorded only for the exact pull line (ADR 0107), so a modified one denies with the fix.
-  // The plain template forms (ADR 2482) pass too; the fixer rule stays plain-only (ADR 3887).
-  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command)) {
+  // The plain template forms (ADR 2482) pass too, and so do the root forms anchored on an execution index entry (a loop in a second repository).
+  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command)) {
     const identity = command.match(FIXER_IDENTITY_TOKEN_RE)[0];
     return {
       decision: "deny",
@@ -246,7 +246,8 @@ export function decideBashGate({
         "Fixer pull boundary (agents/fixer.agent.md, ADR 0107): the fixer's grant binding is recorded only for the exact " +
         `dispatched pull line. Run it again exactly as dispatched: \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, ` +
         "alone, with no prefix, suffix, redirect, chaining or `cd`. " +
-        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way.`),
+        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way. ` +
+        "Either line also takes the `--repo-root <root>` prefix, with an absolute safe root that holds the execution index entry."),
     };
   }
   if (typeof command !== "string") {

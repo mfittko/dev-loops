@@ -68,7 +68,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType, parseRoleTemplatePullLine, workerContextRole } from "./_hook-decisions.mjs";
+import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType, parseRoleTemplatePullLine, parseRootContextPullLine, workerContextRole } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { indexedPullBinding, listCheckouts, parseFixerPullCommand, parseTemplatePullBinding, parseWorkerContextPull, recordFixerAgentBinding } from "./_fixer-grants.mjs";
 import {
@@ -104,7 +104,7 @@ const fixerAttempt = isFixer && isFixerPullAttempt(command);
 const workerContext = parseWorkerContextPull(command, agentType);
 const templatePull = parseRoleTemplatePullLine(command);
 // A pull that names `--repo-root` lists the checkouts of that repository, which may differ from the session's.
-const namedRoot = workerContext?.root ?? templatePull?.root ?? null;
+const namedRoot = workerContext?.root ?? templatePull?.root ?? (fixerAttempt ? parseRootContextPullLine(command)?.root : null) ?? null;
 const checkouts = fixerAttempt || workerContext || templatePull?.executionIdentity ? listCheckouts(namedRoot ?? cwd) : [];
 const mainRoot = checkouts[0]?.root ?? null;
 const binding = fixerAttempt ? parseFixerPullCommand(command, mainRoot)

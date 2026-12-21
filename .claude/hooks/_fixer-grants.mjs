@@ -87,14 +87,14 @@ const bindingPath = (mainRoot, workOrderRef, workOrderDigest, executionIdentity,
 
 /**
  * `{ workOrderRef, workOrderDigest, executionIdentity }` of an exact sanctioned fixer pull line, plus `template: true`
- * for the plain bound template pull `--role fixer <executionIdentity>` (ADR 2482). The
- * short line (ADR 0115) resolves them through the execution index under `<mainRoot>/tmp`. Null for any
- * other command (the lookup and root forms record nothing), an `r`/`j` identity, a missing or unreadable entry, an entry for another execution or a
+ * for the bound template pull `--role fixer <executionIdentity>` (ADR 2482), each plain or with the `--repo-root` prefix. The
+ * short line (ADR 0115) resolves them through the execution index under `<mainRoot>/tmp`, the main checkout of the repository the hook listed. Null for any
+ * other command (the lookup form records nothing), an `r`/`j` identity, a missing or unreadable entry, an entry for another execution or a
  * non-`fixer:` ref.
  */
 export function parseFixerPullCommand(command, mainRoot) {
   const template = parseRoleTemplatePullLine(command);
-  const executionIdentity = template ? (template.root === null ? template.executionIdentity : null) : parseSanctionedPullLine(command)?.executionIdentity;
+  const executionIdentity = template ? template.executionIdentity : (parseRootContextPullLine(command) ?? parseSanctionedPullLine(command))?.executionIdentity;
   if (!isFixerExecution(executionIdentity)) return null;
   const binding = indexedBinding(mainRoot, executionIdentity, "fixer");
   return binding && template ? { ...binding, template: true } : binding;
