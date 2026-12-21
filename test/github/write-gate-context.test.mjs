@@ -10827,8 +10827,24 @@ test("without a posted clean verdict at fromHead the base-merge round refuses wi
       assert.equal(exitCode, 1, label);
       const payload = JSON.parse(out.trim().split("\n").at(-1));
       assert.match(payload.error, /closure_delta_no_pr_own_change/, label);
-      assert.equal(payload.recovery, `rerun loop gate-coordination --repo owner/repo --pr 79 to route the act items of ${fromHead} to the fixer; or operator: close them with --operator-focus-file <path> (GATE-EXEC-CAP-BRAKES)`, label);
+      assert.equal(payload.recovery, `rerun loop gate-coordination --repo owner/repo --pr 79 to route the act items of ${fromHead} to the fixer; if it names no fixer step, run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --phase full --repo owner/repo --pr 79 --gate pre_approval_gate --head-sha ${mergedHead} --act-list-file <judge-pass --out of the ${fromHead} round>; or operator: close them with --operator-focus-file <path> (GATE-EXEC-CAP-BRAKES)`, label);
     }
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a clean round followed by a non-merge commit with no PR-own change refuses with the operator recovery", async () => {
+  const { repoRoot, fromHead } = await postedCleanBaseMergeRepo(81, "pre_approval_gate");
+  try {
+    git(repoRoot, ["checkout", "-q", "--detach", fromHead]);
+    git(repoRoot, ["commit", "-q", "--allow-empty", "-m", "retrigger CI"]);
+    const head = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    const { out, exitCode } = await runPreApprovalContext(repoRoot, 81, head, "origin/main", "pre_approval_gate", [], { loadCoordination: postedVerdictLoader("pre_approval_gate", "clean", fromHead) });
+    assert.equal(exitCode, 1, out);
+    const payload = JSON.parse(out.trim().split("\n").at(-1));
+    assert.match(payload.error, /closure_delta_no_pr_own_change/);
+    assert.equal(payload.recovery, "stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
