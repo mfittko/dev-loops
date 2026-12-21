@@ -63,7 +63,7 @@ Under `COORDINATOR-CONTINUITY-SOFT-CAP` in the main-agent contract, 150K peak in
 
 ### Releasing the PR claim at a terminal stop
 
-The automatic release at a terminal stop (`loop handoff`, `loop gate-coordination`) resolves the same run id. When a terminal result carries `runnerRelease.status: skipped_no_async_run_id` and you claimed the PR, run the explicit handoff below and record its status in the hand-back (the handoff writes nothing when you hold no claim: status `handoff_noop` with no owner, `ownership_lost` with exit 1 when another run holds the claim) (`RUNNER-HANDOFF-TEARDOWN`).
+The automatic release at a terminal stop (`loop handoff`, `loop gate-coordination`) resolves the same run id. When a terminal result carries `runnerRelease.status: skipped_no_async_run_id` and you claimed the PR, run the explicit handoff below and record its status in the hand-back (the handoff does not write PR state when you hold no claim: status `handoff_noop` with no owner, `ownership_lost` with exit 1 when another run holds the claim) (`RUNNER-HANDOFF-TEARDOWN`).
 
 ### Releasing the PR claim before the hand-back
 
@@ -73,7 +73,7 @@ A unit that owns a PR claim and returns its hand-back before a terminal stop mus
 node <dev-loops-package-root>/cli/index.mjs loop runner-coordination handoff --repo <owner/name> --pr <number>
 ```
 
-It appends your exit signal and clears the claim in one locked write, so the successor's pre-flight finds no claim to recover: it claims fresh with no `recovery` field. A `recovery` field appears only when the successor actually displaces a claim. Statuses: `handoff_recorded` (signal written, claim cleared), `handoff_noop` (nothing to hand off, no state write), `ownership_lost` and `run_id_required` (exit 1, no state write). The lane's resolved run id (env, Pi or the run-context file) is the identity when one exists. Without one, add `--run-id <the id used at claim>`; that explicit id is the identity, and the handoff succeeds only when it equals the active owner (`RUNNER-HANDOFF-TEARDOWN`).
+It appends your exit signal and clears the claim in one locked write, so the successor's pre-flight finds no claim to recover: it claims fresh with no `recovery` field. A `recovery` field appears only when the successor actually displaces a claim. Statuses: `handoff_recorded` (signal written, claim cleared), `handoff_noop` (nothing to hand off, no PR state write), `ownership_lost` and `run_id_required` (exit 1, no state write). The lane's resolved run id (env, Pi or the run-context file) is the identity when one exists. Without one, add `--run-id <the id used at claim>`; that explicit id is the identity, and the handoff succeeds only when it equals the active owner (`RUNNER-HANDOFF-TEARDOWN`).
 
 Your successor's recovery is evidence-gated and typed: the handoff `runnerOwnership` result carries `recovery: { evidence: "exit_signal" | "stale_max_age", displacedRunId, maxAgeMs }` when a competing claim was actually displaced, and carries no `recovery` field otherwise. Report a recovery only from that field, never from a fresh claim, and never weaken the one-runner guard: a genuinely live owner still blocks. The detailed procedure is "Stale runner-coordination lock held by a completed run" in `skills/copilot-pr-followup/SKILL.md`.
 

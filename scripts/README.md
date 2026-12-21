@@ -519,16 +519,17 @@ Subcommands:
 
 Explicit completion handoff (routed form: `dev-loops loop runner-coordination handoff ...`):
 - `handoff --repo <owner/name> --pr <number> [--run-id <id>]` uses the verified runtime
-  identity when one exists (resolution order: `DEVLOOPS_RUN_ID`, the Pi run id variable, the native Pi
-  synthesis, then the linked worktree's `.pi/dev-loop-run-context.json`, never read in the main
-  checkout; or a verified native Codex child session);
+  identity when one exists (on Pi: `DEVLOOPS_RUN_ID`, `PI_SUBAGENT_RUN_ID`, the linked worktree's
+  `.pi/dev-loop-run-context.json`, then native Pi synthesis; on native Codex: the verified child session);
   a mismatching `--run-id` is `ownership_lost`. With no verified id, `--run-id <the id used at
   claim>` is the identity and releases the claim only when it equals the active owner. Native
   Codex still requires its verified thread identity; an explicit `--run-id` alone is refused
   with `run_id_required`. With neither id, `run_id_required` names the remedy.
-- Returns `handoff_recorded`, or `handoff_noop` without a state write when no active owner
-  remains. Both exit 0 with JSON stdout containing `repo`, `pr`, `runId`, `activeRun: null`,
-  `previousRun`, `exitSignals` and `filePath`. Unverified identity (`run_id_required`) or
+- Returns `handoff_recorded`, or `handoff_noop` without a PR state write when no active owner
+  remains. Either result can remove the matching lane file. On Pi, handoff keeps the file if
+  another live PR claim still uses it or the cleanup check fails. Both exit 0 with JSON stdout
+  containing `repo`, `pr`, `runId`, `activeRun: null`, `previousRun`, `exitSignals` and `filePath`.
+  Unverified identity (`run_id_required`) or
   mismatched/foreign ownership (`ownership_lost`) exits 1 with JSON stderr and no state write.
   Existing `--jq`/`--silent` output filtering applies.
 - This command is explicit; existing automatic release paths do not write new exit signals.

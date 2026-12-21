@@ -423,14 +423,14 @@ A fresh claim heartbeat alone is insufficient; a completed/control run may have 
 
 An async owner that will not reach a terminal stop runs the owner-only `loop runner-coordination handoff` before it returns its handback (`RUNNER-HANDOFF-TEARDOWN` in [Copilot loop operations](../docs/copilot-loop-operations.md#runner-handoff-teardown)).
 
-If a stale claim still blocks the merge because the completing run could not release it (crash, killed process, or a pre-#1109 run), the sanctioned recovery for a lock held by a COMPLETED run is an explicit takeover by the merge run:
+If a stale claim still blocks the merge because the completing run could not release it (crash, killed process, or a pre-#1109 run), the sanctioned recovery for a lock held by a COMPLETED run is a takeover by the merge run:
 
 ```sh
 dev-loops-run cli/index.mjs loop runner-coordination takeover \
-  --repo <owner/name> --pr <number> --run-id <the merge run's id>
+  --repo <owner/name> --pr <number>
 ```
 
-`takeover` seizes ownership for the given run id and records the displaced run under `previousRun`. Its refusal policy lives in `RUNNER-HANDOFF-TEARDOWN` ([Copilot loop operations](../docs/copilot-loop-operations.md#runner-handoff-teardown)). Only take over when the prior owner is genuinely completed/dead. A genuinely active (non-stale) run must still be allowed to block — do not take over to race a live run.
+Add `--run-id <the merge run's id>` unless the merge run is a carrier-free Pi claimant in the linked worktree whose session resolves the intended run id. In that case the implicit takeover publishes the claimant's id. `takeover` seizes ownership for the resolved run id and records the displaced run under `previousRun`. Its refusal policy lives in `RUNNER-HANDOFF-TEARDOWN` ([Copilot loop operations](../docs/copilot-loop-operations.md#runner-handoff-teardown)). Only take over when the prior owner is genuinely completed/dead. A genuinely active (non-stale) run must still be allowed to block — do not take over to race a live run.
 
 ## Validation policy
 

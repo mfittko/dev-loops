@@ -5954,6 +5954,44 @@ test("a competing Pi --pr --claim leaves the incumbent's lane file and runner cl
   }, { prefix: "resolve-dev-loop-pi-runner-contender-" });
 });
 
+test("a carrier-free Pi successor can follow stale startup recovery and publish for its child", async () => {
+  await withTempDir(async (cwd) => {
+    const lane = await initPrClaimWorktree(cwd);
+    const a = piClaimEnv("A");
+    const b = piClaimEnv("B");
+    const started = await runPrStartup(lane, undefined, undefined, a);
+    const { runId, statePath } = started.runContext;
+    await recordExitSignalForRunner({ repo: RUNNER_REPO, pr: 740, cwd: lane, runId });
+    const refused = await runPrStartup(lane, undefined, undefined, b);
+    assert.equal(refused.reason, "active_run_exists");
+    assert.equal(JSON.parse(readFileSync(statePath, "utf8")).runId, runId);
+    const remedy = /Run: pr-runner-coordination\.mjs (takeover --repo [\w/-]+ --pr 740(?: --run-id pi-session-B)?)\./u.exec(refused.nextAction);
+    assert.ok(remedy, refused.nextAction);
+    const runner = (args, env) => runNodeHelper(path.resolve("scripts/loop/pr-runner-coordination.mjs"), args, {
+      cwd: lane, env: resolverTestEnv({ DEVLOOPS_RUN_ID: undefined, ...env }),
+    });
+    const args = ["--repo", RUNNER_REPO, "--pr", "740"];
+    for (const [extra, env] of [[[], { ...b, DEVLOOPS_RUN_ID: "pi-session-B" }], [["--run-id", "pi-session-B"], b]]) {
+      const refusedExplicit = await runner(["claim", ...args, ...extra], env);
+      assert.equal(refusedExplicit.code, 1, refusedExplicit.stderr);
+      assert.match(JSON.parse(refusedExplicit.stderr).message, /takeover --repo mfittko\/dev-loops --pr 740 --run-id pi-session-B\./u);
+    }
+    const takeover = await runner(remedy[1].split(" "), b);
+    assert.equal(takeover.code, 0, takeover.stderr);
+    assert.equal(JSON.parse(takeover.stdout).status, "taken_over");
+    assert.equal(JSON.parse(takeover.stdout).runId, "pi-session-B");
+    assert.equal(JSON.parse(readFileSync(statePath, "utf8")).runId, "pi-session-B");
+    const child = await runner(["assert", ...args, "--require-existing"], piClaimEnv("child", "B"));
+    assert.equal(child.code, 0, child.stderr);
+    assert.equal(JSON.parse(child.stdout).status, "owner_confirmed");
+    assert.equal(JSON.parse(child.stdout).runId, "pi-session-B");
+    const handed = await runner(["handoff", ...args], b);
+    assert.equal(handed.code, 0, handed.stderr);
+    assert.equal(JSON.parse(handed.stdout).status, "handoff_recorded");
+    assert.throws(() => readFileSync(statePath), { code: "ENOENT" });
+  });
+});
+
 async function runLinkedIssueStartup(lane, env, flags = [], pr = 740) {
   const stub = await writeGhStubHelper(await mkdtemp(path.join(lane, "stub-")), [
     { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(pr) },
@@ -6399,6 +6437,39 @@ test("a --pr start without --claim writes no runner state", async () => {
     assert.throws(() => readFileSync(runnerStatePath(tempDir), "utf8"), { code: "ENOENT" });
   }, { prefix: "resolve-dev-loop-runner-claim-noflag-" });
 });
+
+for (const [session, refreshes] of [["A", true], ["B", false]]) {
+  test(`Pi unlinked issue preview as ${session} ${refreshes ? "refreshes only its lane" : "preserves the other session's lane"}`, async () => {
+    await withTempDir(async (cwd) => {
+      const lane = await initPrClaimWorktree(cwd);
+      const owner = await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, cwd: lane, runId: "pi-session-A" });
+      const original = { runId: owner.runId, mintedAt: "2026-01-01T00:00:00Z", lastHeartbeatAt: "2026-01-01T00:01:00Z" };
+      const file = writeRunContext({ runId: owner.runId, root: lane });
+      await writeFile(file, JSON.stringify(original));
+      const claimBefore = readFileSync(owner.filePath, "utf8");
+      const stub = await writeGhStubHelper(await mkdtemp(path.join(cwd, "stub-")), [
+        { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
+        noLinkedPrGraphqlEntry(),
+        { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
+        { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
+        viewerEntry,
+        parentEntry(511),
+      ], { matchMode: "claims" });
+      const result = await runNode(["--issue", "511", "--no-reconcile"], { cwd: lane, env: {
+        ...claimEnv(stub), DEVLOOPS_RUN_ID: undefined, [NATIVE_PI_SESSION_MARKER]: session,
+      } });
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).runnerClaim, undefined);
+      assert.equal(readFileSync(owner.filePath, "utf8"), claimBefore);
+      const after = readFileSync(file, "utf8");
+      if (refreshes) {
+        const { lastHeartbeatAt, ...rest } = JSON.parse(after);
+        assert.ok(Date.parse(lastHeartbeatAt) > Date.parse(original.lastHeartbeatAt));
+        assert.deepEqual(rest, { runId: original.runId, mintedAt: original.mintedAt });
+      } else assert.equal(after, JSON.stringify(original));
+    });
+  });
+}
 
 test("Pi unlinked issue claims heartbeat only after accepting the lane id and path", async () => {
   await withTempDir(async (cwd) => {

@@ -49,6 +49,8 @@ test("RUNNER-HANDOFF-TEARDOWN names the routed handoff form and the stale-claim 
     const rule = text.split("<!-- rule: RUNNER-HANDOFF-TEARDOWN -->")[1].split("\n\n")[0];
     assert.ok(rule.includes(`\`${prefix} loop runner-coordination handoff --repo <owner/name> --pr <number>\``), rel);
     assert.match(rule, /with no `--run-id`, no `DEVLOOPS_RUN_ID=` prefix and no `export`/, rel);
-    assert.match(rule, /Stale-claim recovery: .*takeover --repo <owner\/name> --pr <number> --run-id/, rel);
+    const takeover = `${prefix} loop runner-coordination takeover --repo <owner/name> --pr <number>`;
+    assert.ok(rule.includes(`carrier-free Pi claimant in the linked worktree whose session resolves the intended run id runs \`${takeover}\` without \`--run-id\``), rel);
+    assert.ok(rule.includes(`Other callers run \`${takeover} --run-id <runContext.runId>\``), rel);
   }
 });

@@ -1897,7 +1897,7 @@ async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, env, publish
     // Use the live PR owner under the same lock as --pr --claim. An issue start
     // must not acquire or refresh the PR claim, even when it can publish its id.
     return withStateFileLock(filePath, async () => {
-      const owner = await assertRunnerOwnership({ repo, pr: linkedPr, runId, filePath, readOnly: true });
+      const owner = await assertRunnerOwnership({ repo, pr: linkedPr, runId, cwd, env, filePath, readOnly: true });
       if (owner.ok) return publishIssue();
       if (owner.error === RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST) return refused(owner.message);
       throw new Error(owner.message);
@@ -1905,7 +1905,7 @@ async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, env, publish
   }
   let outcome;
   const claim = await claimRunnerOwnership({
-    repo, pr, runId, cwd,
+    repo, pr, runId, cwd, env,
     publish: publish === null || prepared.statePath === null ? null : () =>
       withCheckedPiLanePublication({ repo, pr, prepared, cwd, env }, () => {
         outcome = publish(result);
@@ -2105,28 +2105,27 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       && state?.routeKind === "route" && !inputReview
       && target?.kind === "pr" && Number.isSafeInteger(target.pr) && target.pr > 0 ? target.pr : null;
     const previewPr = options.pr ?? linkedPr ?? inputPr;
+    // Neither the input nor the lane file can identify this session.
+    const runId = resolveRunId(env, { claimant: true });
     try {
       const root = resolveRunContextRoot(sessionCwd);
       // Do not create a lane directory just to preview. The heartbeat rechecks
       // the verified file inside the lane lock before its atomic replacement.
-      if (root !== null && resolveRunId({}, { cwd: root }) !== null) {
+      if (runId !== null && root !== null && resolveRunId({}, { cwd: root }) !== null) {
         const statePath = runContextPath(root);
+        const heartbeatEnv = { ...env, ...runContextEnv(runId) };
         if (previewPr === null) {
-          if (options.inputPath === undefined) await withPiLaneLock(statePath, () => heartbeat(env, statePath));
+          if (options.inputPath === undefined) await withPiLaneLock(statePath, () => heartbeat(heartbeatEnv, statePath));
         } else {
-          const runId = resolveRunId(env, { claimant: true });
-          if (runId !== null) {
-            const repo = detectRepoSlug(repoRoot);
-            const filePath = defaultRunnerCoordinationFilePathForTarget({ repo, pr: previewPr }, sessionCwd);
-            await withStateFileLock(filePath, () => withPiLaneLock(statePath, async () => {
-              // Neither the input nor the lane file can identify this session.
-              // Confirm liveness without refreshing the runner record.
-              const owner = await assertRunnerOwnership({ repo, pr: previewPr, runId, filePath, requireExisting: true, readOnly: true });
-              if (owner.ok && !describeRunnerLiveness(owner, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) }).stale) {
-                heartbeat({ ...env, ...runContextEnv(runId) }, statePath);
-              }
-            }));
-          }
+          const repo = detectRepoSlug(repoRoot);
+          const filePath = defaultRunnerCoordinationFilePathForTarget({ repo, pr: previewPr }, sessionCwd);
+          await withStateFileLock(filePath, () => withPiLaneLock(statePath, async () => {
+            // Confirm liveness without refreshing the runner record.
+            const owner = await assertRunnerOwnership({ repo, pr: previewPr, runId, filePath, requireExisting: true, readOnly: true });
+            if (owner.ok && !describeRunnerLiveness(owner, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) }).stale) {
+              heartbeat(heartbeatEnv, statePath);
+            }
+          }));
         }
       }
     } catch { /* best-effort lane heartbeat (#1963) */ }

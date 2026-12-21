@@ -1962,6 +1962,9 @@ for (const command of ["claim", "takeover"]) test(`implicit Pi ${command} cannot
     assert.equal(await readFile(file, "utf8"), before);
     assert.equal(await readFile(incumbent.filePath, "utf8"), claimBefore);
     assert.equal((await run("status", 741, b)).state.activeRun, null);
+    assert.equal((await run("handoff", 741, b)).status, "handoff_noop");
+    assert.equal(await readFile(file, "utf8"), before);
+    assert.equal(await readFile(incumbent.filePath, "utf8"), claimBefore);
 
     const child = await run("assert", 740, {
       [NATIVE_PI_CHILD_MARKER]: "1", [NATIVE_PI_PARENT_SESSION_MARKER]: "A", [NATIVE_PI_SESSION_MARKER]: "child",
@@ -1973,6 +1976,71 @@ for (const command of ["claim", "takeover"]) test(`implicit Pi ${command} cannot
     assert.equal(successor.status, "claimed_new");
     assert.equal(JSON.parse(await readFile(file, "utf8")).runId, successor.runId);
     assert.equal(successor.runId, "pi-session-B");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("Pi recorded handoff keeps the lane until its last live PR releases", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "runner-pi-shared-handoff-"));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const env = { [NATIVE_PI_SESSION_MARKER]: "A", DEVLOOPS_STALE_RUNNER_MAX_AGE_MS: "600000" };
+    const run = (command, pr) => runPrRunnerCoordination({ command, repo: "owner/repo", pr }, { cwd, env });
+    const owner = await run("claim", 740);
+    const shared = await run("claim", 741);
+    assert.equal(owner.status, "claimed_new");
+    assert.equal(shared.status, "claimed_new");
+    const file = runContextPath(cwd);
+    const laneBefore = await readFile(file, "utf8");
+    const claimBefore = await readFile(owner.filePath, "utf8");
+    // Use fixed evidence within this test's explicit liveness window.
+    const clock = spyOn(Date, "now").mockReturnValue(Date.parse(owner.activeRun.updatedAt) + 1);
+    try {
+      assert.equal((await run("handoff", 741)).status, "handoff_recorded");
+      assert.equal(await readFile(file, "utf8"), laneBefore);
+      assert.equal(await readFile(owner.filePath, "utf8"), claimBefore);
+      const released = await readFile(shared.filePath, "utf8");
+      await writeFile(shared.filePath, "{"); // A failed live-user scan is not permission to delete.
+      assert.equal((await run("handoff", 740)).status, "handoff_recorded");
+      assert.equal(await readFile(file, "utf8"), laneBefore);
+      await writeFile(shared.filePath, released);
+      assert.equal((await run("handoff", 740)).status, "handoff_noop");
+      await assert.rejects(readFile(file), { code: "ENOENT" });
+    } finally { clock.mockRestore(); }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+for (const code of ["EACCES", "EIO"]) test(`Pi publication rolls back on incumbent ${code}`, async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "runner-pi-unreadable-"));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const run = (pr, id) => runPrRunnerCoordination({ command: "claim", repo: "owner/repo", pr }, {
+      cwd, env: { [NATIVE_PI_SESSION_MARKER]: id },
+    });
+    const owner = await run(740, "A"); // ENOENT on the initial read admits the first claim.
+    assert.equal(owner.status, "claimed_new");
+    const file = runContextPath(cwd);
+    const laneBefore = await readFile(file, "utf8");
+    const claimBefore = await readFile(owner.filePath, "utf8");
+    const ioError = Object.assign(new Error(`Injected lane ${code}`), { code });
+    const openSync = fs.openSync;
+    const readFileSync = fs.readFileSync;
+    let fd;
+    const openSpy = spyOn(fs, "openSync").mockImplementation((target, ...args) => {
+      if (target !== file) return openSync(target, ...args);
+      if (code === "EACCES") throw ioError;
+      fd = openSync(target, ...args);
+      return fd;
+    });
+    const readSpy = spyOn(fs, "readFileSync").mockImplementation((target, ...args) => {
+      if (fd !== undefined && target === fd) throw ioError;
+      return readFileSync(target, ...args);
+    });
+    try {
+      await assert.rejects(run(741, "B"), new RegExp(`Injected lane ${code}`));
+    } finally { readSpy.mockRestore(); openSpy.mockRestore(); }
+    assert.equal(await readFile(file, "utf8"), laneBefore);
+    assert.equal(await readFile(owner.filePath, "utf8"), claimBefore);
+    assert.equal((await loadRunnerCoordinationState({ repo: "owner/repo", pr: 741, cwd })).state.activeRun, null);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
@@ -2051,6 +2119,80 @@ test("overlapping Pi claims in two processes leave one live lane identity and no
       release();
       await first.catch(() => {});
       await barrier.close();
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+const overlapOrders = [["renewal", "helper"], ["publication", "cli"], ["publication", "helper"]];
+for (const [first, entry] of overlapOrders) test(`overlapping Pi claim renewal and publication serialize (${first} first, ${entry})`, async () => {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-pi-renewal-")));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const file = writeRunContext({ runId: "pi-session-A", root: cwd });
+    const repo = "owner/repo";
+    const owner = await claimRunnerOwnership({ repo, pr: 740, cwd, runId: "pi-session-A", now: "2000-01-01T00:00:00.000Z" });
+    const original = await readFile(owner.filePath, "utf8");
+    const childEnv = { [NATIVE_PI_SESSION_MARKER]: "child" };
+    const renew = () => entry === "cli"
+      ? runPrRunnerCoordination({ command: "assert", repo, pr: 740, requireExisting: true }, { cwd, env: childEnv })
+      : ensureAsyncRunnerOwnership({ repo, pr: 740, cwd, env: childEnv, requireExisting: true, supersedeStale: true });
+    const publish = () => runPrRunnerCoordination({ command: "claim", repo, pr: 741 }, {
+      cwd, env: { [NATIVE_PI_SESSION_MARKER]: "B", DEVLOOPS_STALE_RUNNER_MAX_AGE_MS: "600000" },
+    });
+    const clock = spyOn(Date, "now").mockReturnValue(Date.parse(new Date().toISOString()));
+    const parked = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const competing = Promise.withResolvers();
+    const realMkdir = fsPromises.mkdir;
+    const realRename = fsPromises.rename;
+    const mkdirSpy = spyOn(fsPromises, "mkdir").mockImplementation((target, options) => {
+      if (target === `${first === "renewal" ? file : owner.filePath}.lock` && fs.existsSync(target)) competing.resolve();
+      return realMkdir(target, options);
+    });
+    const renameSpy = spyOn(fsPromises, "rename").mockImplementation(async (src, dest) => {
+      if (first === "renewal" && dest === owner.filePath) {
+        parked.resolve();
+        await resume.promise;
+      }
+      return realRename(src, dest);
+    });
+    const initial = first === "renewal" ? renew() : withStateFileLock(owner.filePath, () => {
+      parked.resolve();
+      return resume.promise;
+    });
+    let renewal;
+    let publication;
+    try {
+      await Promise.race([parked.promise, initial]);
+      if (first === "renewal") {
+        renewal = initial;
+        publication = publish();
+        await Promise.race([competing.promise, publication]);
+        resume.resolve();
+      } else {
+        renewal = renew();
+        await Promise.race([competing.promise, renewal]);
+        publication = publish();
+        assert.equal((await publication).status, "claimed_new");
+        resume.resolve();
+      }
+      const [asserted, claim] = await Promise.all([renewal, publication]);
+      if (first === "renewal") {
+        assert.equal(asserted.status, "owner_confirmed");
+        assert.equal(claim.error, "active_run_exists");
+        assert.notEqual(await readFile(owner.filePath, "utf8"), original);
+        assert.equal(JSON.parse(await readFile(file, "utf8")).runId, "pi-session-A");
+      } else {
+        assert.equal(asserted.error, "ownership_lost");
+        assert.equal(await readFile(owner.filePath, "utf8"), original);
+        assert.equal(JSON.parse(await readFile(file, "utf8")).runId, "pi-session-B");
+      }
+    } finally {
+      resume.resolve();
+      await Promise.allSettled([initial, renewal, publication]);
+      renameSpy.mockRestore();
+      mkdirSpy.mockRestore();
+      clock.mockRestore();
     }
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });

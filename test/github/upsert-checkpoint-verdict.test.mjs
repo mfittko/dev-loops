@@ -31,8 +31,9 @@ import {
 import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { runPrRunnerCoordination } from "../../scripts/loop/pr-runner-coordination.mjs";
 import { detectStaleRunner } from "../../scripts/loop/_stale-runner-detection.mjs";
-import { writeRunContext } from "@dev-loops/core/loop/run-context";
+import { NATIVE_PI_SESSION_MARKER, writeRunContext } from "@dev-loops/core/loop/run-context";
 import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, detectCheckpointEvidence, EVIDENCE_STATE, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
@@ -5698,6 +5699,32 @@ test("upsert-checkpoint-verdict renews the lane's aged claim through the run-con
     assert.ok(Date.now() - Date.parse(persisted.activeRun.updatedAt) < 1_800_000, "the claim is fresh again");
     assert.ok(!persisted.history.some((entry) => entry.type === "takeover"));
   }, { prefix: "dev-loops-upsert-run-context-" });
+});
+
+test("upsert-checkpoint-verdict does not renew an aged Pi claim after another PR replaces its lane id", async () => {
+  await withTempDir(async (cwd) => {
+    await writeFile(path.join(cwd, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const repo = "owner/repo";
+    const file = writeRunContext({ runId: "pi-session-A", root: cwd });
+    const aged = await claimRunnerOwnership({ repo, pr: 17, cwd, runId: "pi-session-A", now: "2000-01-01T00:00:00.000Z" });
+    const before = await readFile(aged.filePath, "utf8");
+    let replacement;
+    const detectStale = async (args) => {
+      const observed = await detectStaleRunner(args);
+      replacement = await runPrRunnerCoordination({ command: "claim", repo, pr: 18 }, {
+        cwd, env: { [NATIVE_PI_SESSION_MARKER]: "B" },
+      });
+      return observed;
+    };
+    await upsertWithCap({ repo, pr: 17, gate: "draft_gate" }, {
+      env: runIdFreeEnv({ [NATIVE_PI_SESSION_MARKER]: "child" }), repoRoot: cwd, detectStale,
+      runChild: async () => { throw new Error("stop after the stale preamble"); },
+    }).catch(() => {});
+    assert.equal(replacement?.status, "claimed_new");
+    assert.equal(JSON.parse(await readFile(file, "utf8")).runId, "pi-session-B");
+    assert.equal(await readFile(aged.filePath, "utf8"), before);
+  });
 });
 
 // #2884 ac:2: a heartbeat between the stale read and the locked write keeps the owner (the takeover pins the observed generation).

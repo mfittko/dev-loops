@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { ensureLaneRunContext, publishPiLaneRunContext, resolveRunContextRoot, resolveRunId as resolveEnvRunId, resolveRuntimeHarness, runContextEnv, runContextPath, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
+import { ensureLaneRunContext, publishPiLaneRunContext, resolveRunId as resolveEnvRunId, runContextEnv, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import {
   assertRunnerOwnership,
@@ -14,6 +14,8 @@ import {
   loadRunnerCoordinationState,
   pinObservedClaim,
   releaseRunnerOwnership,
+  resolveImplicitPiClaimant,
+  resolveRunnerAssertionIdentity,
   withCheckedPiLanePublication,
 } from "./_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mjs";
@@ -141,19 +143,24 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
   if (options.command === "handoff") {
     return handoffRunnerOwnership({ repo: options.repo, pr: options.pr, runId: options.runId, env, cwd });
   }
-  const claimant = options.command === "claim" || options.command === "takeover";
   const explicit = typeof options.runId === "string" ? options.runId.trim() : "";
-  const piClaimantId = claimant && !explicit && resolveRuntimeHarness(env) === "pi"
-    && !RUN_ID_MARKERS.some((marker) => env[marker]?.trim?.())
-    ? resolveEnvRunId(env, { claimant: true }) : null;
-  const root = piClaimantId === null ? null : resolveRunContextRoot(cwd);
-  const runId = root !== null ? piClaimantId : (explicit || resolveEnvRunId(env, { cwd }));
+  const remedyEnv = explicit ? null : env;
   const maxAgeMs = resolveStaleRunnerMaxAgeMs({}, env);
-  const publish = root === null ? null : () => {
+  if (options.command === "assert") {
+    const identity = explicit ? { runId: explicit } : resolveRunnerAssertionIdentity(env, cwd);
+    return assertRunnerOwnership({
+      repo: options.repo, pr: options.pr, ...identity, requireExisting: options.requireExisting,
+      cwd, maxAgeMs, env: remedyEnv,
+    });
+  }
+  const claimant = options.command === "claim" || options.command === "takeover";
+  const piClaimant = claimant && !explicit ? resolveImplicitPiClaimant(env, cwd) : null;
+  const runId = piClaimant?.runId ?? (explicit || resolveEnvRunId(env, { cwd }));
+  const publish = piClaimant === null ? null : () => {
     // Under the PR lock, the shared publisher reuses only a verified matching
     // file. The claimant's native session fallback cannot stand in for that file.
     const prepared = ensureLaneRunContext({
-      env: { ...env, ...runContextEnv(runId) }, cwd, deferPiWrite: true, expectedStatePath: runContextPath(root),
+      env: { ...env, ...runContextEnv(runId) }, cwd, deferPiWrite: true, expectedStatePath: piClaimant.statePath,
     });
     return withCheckedPiLanePublication({ ...options, prepared, cwd, env }, () => {
       publishPiLaneRunContext(prepared, { env, cwd });
@@ -161,7 +168,7 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
     });
   };
   if (options.command === "claim") {
-    return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs, publish });
+    return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs, env: remedyEnv, publish });
   }
   if (options.command === "takeover") {
     // A missing run id is refused before the liveness pre-check, so the error does not depend on owner state.
@@ -186,7 +193,7 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
     }
     // No owner at the pre-read: claim mode refuses an owner that appears before the locked write.
     if (!active) {
-      return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs, publish });
+      return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs, env: remedyEnv, publish });
     }
     // The observed owner (foreign or own) is pinned (run id and generation; a missing timestamp pins as null)
     // so a heartbeat or a new claim before the locked write is not displaced.
@@ -199,16 +206,6 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
       maxAgeMs,
       publish,
       ...pinObservedClaim(active),
-    });
-  }
-  if (options.command === "assert") {
-    return assertRunnerOwnership({
-      repo: options.repo,
-      pr: options.pr,
-      runId,
-      requireExisting: options.requireExisting,
-      cwd,
-      maxAgeMs,
     });
   }
   if (options.command === "release") {

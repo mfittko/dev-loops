@@ -28,8 +28,7 @@ import { readLightTrack } from "./_gate-light-track-grant.mjs";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { deriveLoopCiStatusFromRollup } from "@dev-loops/core/loop/copilot-ci-status";
-import { resolveRunId } from "@dev-loops/core/loop/run-context";
-import { assertRunnerOwnership, claimRunnerOwnership, pinObservedClaim } from "../loop/_pr-runner-coordination.mjs";
+import { assertRunnerOwnership, claimRunnerOwnership, pinObservedClaim, resolveRunnerAssertionIdentity } from "../loop/_pr-runner-coordination.mjs";
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mjs";
 import { checkBaseFreshness as defaultCheckBaseFreshness, staleBaseReason } from "../loop/pre-write-remote-freshness-guard.mjs";
 import { convergedCarryAccepts } from "./_carried-verdict.mjs";
@@ -3129,7 +3128,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // Root cause 1: allow resurrected sessions to claim ownership when the previous
   // run's coordination record is stale. Without this, a new run ID is rejected even
   // though the old run is dead, forcing manual file deletion.
-  const envRunId = resolveRunId(env, { cwd: repoRoot }) ?? "";
+  const runnerIdentity = resolveRunnerAssertionIdentity(env, repoRoot);
+  const envRunId = runnerIdentity.runId;
   if (envRunId) {
     try {
       const staleCheck = await detectStale({ repo: options.repo, pr: options.pr, cwd: repoRoot });
@@ -3138,7 +3138,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         const observed = staleCheck.activeRun;
         if (observed?.runId === envRunId) {
           // The owner refreshes its own aged claim with a heartbeat, never a takeover.
-          await assertRunnerOwnership({ repo: options.repo, pr: options.pr, runId: envRunId, cwd: repoRoot, requireExisting: true });
+          await assertRunnerOwnership({ repo: options.repo, pr: options.pr, ...runnerIdentity, cwd: repoRoot, requireExisting: true });
         } else await claimRunnerOwnership({
           repo: options.repo,
           pr: options.pr,
