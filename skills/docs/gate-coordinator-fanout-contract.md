@@ -296,14 +296,14 @@ an error is not passed to `planDispatchRetry` as a 429. This holds for the judge
 as well as for reviewer units. On a hard 4xx or a capacity error the gate coordinator MUST
 dispatch nothing more, join the units already running, then stop with the typed observation
 `dispatch_escalated`, which names the role (`review` or `judge`), the gate, the head and the
-error text verbatim. For role `review` it also names the failed units.
+error text verbatim.
 Recovery: the stopped round posts no verdict and writes no findings log, so it consumes no gate
 round and `loop gate-coordination` keeps the same gate as the next action at that head. After
 capacity returns, a new gate coordinator runs the same gate at the same head. It resumes through
 the `--pending` rule of `GATE-EXEC-ROUND-RETIREMENT` (a keyed emit plan and no findings log
 resume through `--pending` and fan-in), so the finished reviewer units are not re-run. A
-reviewer unit that failed after it started resumes with `--pending --retry-crashed <unit>`
-(see "Sanctioned same-head retry" below). The
+reviewer unit that failed after it started resumes with `--pending --retry-pending`, which
+retries every unfinished unit and needs no unit name (see "Sanctioned same-head retry" below). The
 reviewer findings artifacts and the fan-in ledger stay valid for that head only. A judge plan
 with no verdict keeps the findings log refused with `judge_verdict_required` until the next judge
 emission replaces `judge-emit-plan.json` and `judge-pass` runs.
