@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { carryFromPostedVerdict, carryGateMarker, fixerEmitCarryAccepts, parseCarriedHeads, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
+import { carryFromPostedVerdict, carryGateMarker, evidenceDigest, fixerEmitCarryAccepts, parseCarriedHeads, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
+import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mjs";
 import { fetchDraftGateEvidence } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
@@ -128,6 +129,17 @@ test("the posted record round-trips evidence text containing a comment terminato
   assert.deepEqual(parseCarriedHeads([{ body }]), entries);
 });
 
+test("the posted record starts with the marker and shows one plain sentence", () => {
+  const body = renderCarriedHeadsBody([]);
+  assert.ok(body.startsWith("<!-- dev-loops:carried-heads:v1 "));
+  assert.equal(body.slice(body.indexOf("-->") + 3).trim(), "An earlier gate review still applies to the newer commits of this PR, because they only merged the base branch.");
+});
+
+test("a record posted with the old visible line still parses", () => {
+  const body = `<!-- dev-loops:carried-heads:v1 {"entries":[{"gate":"draft_gate","originHead":"a","headSha":"b"}]} -->\nCarried gate verdict heads (machine record, see ADR 0186).`;
+  assert.deepEqual(parseCarriedHeads([{ body }]), [{ gate: GATE, originHead: "a", headSha: "b" }]);
+});
+
 test("buildPreMergeGateCheck passes with a carried marker and fails with an uncarried stale-head marker", async () => {
   const s = setup();
   const origin = s.head();
@@ -138,9 +150,9 @@ test("buildPreMergeGateCheck passes with a carried marker and fails with an unca
   assert.equal(buildPreMergeGateCheck(evidence(marker(origin)), 0).ok, false);
 });
 
-// ADR 0296: a base delta that used to count as gate tooling (a lockfile, a non-outcome script) now carries and merge accepts it.
+// A base delta that once counted as gate tooling (a lockfile, a script, a gate contract) carries and merge accepts it.
 test("buildPreMergeGateCheck accepts a carry whose base delta touches a formerly-tooling path", async () => {
-  for (const file of ["package-lock.json", "scripts/github/edit-pr.mjs"]) {
+  for (const file of ["package-lock.json", "scripts/github/edit-pr.mjs", "skills/docs/gate-review-sub-loop-contract.md"]) {
     const s = setup();
     const origin = s.head();
     const cur = s.mergeBase(file);
@@ -164,20 +176,25 @@ test("buildPreMergeGateCheck rejects a recorded entry whose evidence differs fro
   assert.deepEqual(result, m);
   const pre = { ...result, sizeOutcome: "pass", sizeTouchesT1: false };
   assert.equal(buildPreMergeGateCheck({ currentHeadSha: cur, draftGate: { visible: true, verdict: "clean" }, preApprovalGateMarker: pre }, 0).ok, false);
+  // An entry recorded before ADR 4195 holds the old evidence shape and reason; its digest differs, so that head runs a full round.
+  const { pathIntersection, decision, reason, ...rest } = await computeBaseMergeCarry({ prevHead: origin, headSha: cur, baseRef: "main", repoRoot: s.dir });
+  const old = { ...rest, pathIntersection, gateToolingPaths: [], decision, reason: "PR blobs identical, no overlap, no gate tooling in base delta" };
+  const stale = [{ gate: GATE, originHead: origin, headSha: cur, decision, evidenceDigest: evidenceDigest(old) }];
+  assert.deepEqual(await carry(s, m, cur, { recorded: stale }), m);
 });
 
-// Issue 2752 slice 4: the fixer-emit seam accepts a tooling base delta, but gate-round carry and merge acceptance keep the tooling rule.
-test("fixerEmitCarryAccepts accepts a gate-script base delta that carryGateMarker and merge acceptance refuse", async () => {
+test("fixerEmitCarryAccepts, carryGateMarker and merge acceptance all carry a gate-script base delta", async () => {
   const s = setup();
   const origin = s.head();
   const cur = s.mergeBase("scripts/github/write-gate-context.mjs");
   assert.equal(await fixerEmitCarryAccepts({ originHead: origin, headSha: cur, baseRef: "main", repoRoot: s.dir }), true);
   const m = marker(origin);
   const written = [];
-  assert.deepEqual(await carry(s, m, cur, { written }), m);
-  assert.deepEqual(written, []);
-  const pre = { ...(await carry(s, m, cur, { written })), sizeOutcome: "pass", sizeTouchesT1: false };
-  assert.equal(buildPreMergeGateCheck({ currentHeadSha: cur, draftGate: { visible: true, verdict: "clean" }, preApprovalGateMarker: pre }, 0).ok, false);
+  const carried = await carry(s, m, cur, { written });
+  assert.equal(carried.carriedFrom, origin);
+  assert.equal(written.length, 1);
+  const pre = { ...carried, sizeOutcome: "pass", sizeTouchesT1: false };
+  assert.equal(buildPreMergeGateCheck({ currentHeadSha: cur, draftGate: { visible: true, verdict: "clean" }, preApprovalGateMarker: pre }, 0).ok, true);
 });
 
 test("fixerEmitCarryAccepts fails closed on a changed PR blob, a non-ancestor origin head and a missing base ref", async () => {
@@ -305,12 +322,14 @@ test("a converged field on a non-draft_gate marker does not redirect the carry o
   assert.equal(carried.convergedFromHeadSha, undefined);
 });
 
-test("a converged marker with a gate-tooling base delta after its fixer commit does not carry", async () => {
+test("a converged marker with a gate-tooling base delta after its fixer commit carries", async () => {
   const s = setup();
   const fixer = s.head();
   const cur = s.mergeBase("scripts/github/write-gate-context.mjs");
   const m = convergedMarker("a".repeat(40), fixer);
-  assert.deepEqual(await carry(s, m, cur, { written: [] }), m);
+  const carried = await carry(s, m, cur, { written: [] });
+  assert.equal(carried.headSha, cur);
+  assert.equal(carried.carriedFrom, fixer);
 });
 
 // Issue 3346: the stale-base line is not a marker field, so the verdict stays clean and carries across a base-only merge.
