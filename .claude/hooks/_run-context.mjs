@@ -330,10 +330,10 @@ function resolveNativePiChildSessionId(env) {
  * Callers without `cwd` (hook guards, `ensureRunId`) stay env-only. No id returns null.
  *
  * @param {Record<string, string|undefined>} [env]
- * @param {{ cwd?: string|null, fs?: typeof import("node:fs"), claimant?: boolean }} [options]
+ * @param {{ cwd?: string|null, fs?: typeof import("node:fs"), claimant?: boolean, strictLaneRead?: boolean }} [options]
  * @returns {string|null} The trimmed run id, or null when no identity is available.
  */
-export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault, claimant = false } = {}) {
+export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault, claimant = false, strictLaneRead = false } = {}) {
   const harness = resolveRuntimeHarness(env);
   if (harness === "codex") {
     const native = resolveNativeCodexContext({ env });
@@ -352,7 +352,7 @@ export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault, cl
   if (typeof cwd === "string" && cwd.length > 0 && !(nativePiAsync && harness === "claude")) {
     const root = resolveRunContextRoot(cwd, { fs });
     if (root !== null) {
-      const fileRunId = readRunContext({ root, fs, verifyPath: harness === "pi" })?.runId ?? null;
+      const fileRunId = readRunContext({ root, fs, verifyPath: harness === "pi", strictLaneRead })?.runId ?? null;
       // The file can arrive with PR content, so only a well-formed id becomes the lane identity.
       if (fileRunId !== null && FILE_RUN_ID_PATTERN.test(fileRunId)) return fileRunId;
     }
@@ -549,13 +549,15 @@ function parseRunContext(raw) {
  * @param {string} params.root
  * @param {typeof import("node:fs")} [params.fs]
  * @param {boolean} [params.verifyPath] - Reject a redirected Pi lane identity.
+ * @param {boolean} [params.strictLaneRead] - A locked mutation distinguishes an I/O failure from an absent or invalid identity.
  * @returns {{ runId: string, mintedAt: string|null }|null}
  */
-export function readRunContext({ root, fs = fsDefault, verifyPath = false }) {
+export function readRunContext({ root, fs = fsDefault, verifyPath = false, strictLaneRead = false }) {
   const file = runContextPath(root);
   try {
     return parseRunContext(verifyPath ? readVerifiedLaneContext(file, fs) : fs.readFileSync(file, "utf8"));
-  } catch {
+  } catch (error) {
+    if (strictLaneRead && error?.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
     return null;
   }
 }
@@ -692,7 +694,9 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, deferPi
     const piEnvId = harness === "pi" && envRunId !== null;
     // Preflight before reusing a file or taking a PR claim. Publication rechecks the path.
     assertUsableRunContextPath(file, fs);
-    if (readRunContext({ root, fs, verifyPath: harness === "pi" })?.runId === existing) return { runId: existing, minted: false, statePath: file };
+    if (readRunContext({ root, fs, verifyPath: harness === "pi", strictLaneRead: harness === "pi" && expectedStatePath !== null })?.runId === existing) {
+      return { runId: existing, minted: false, statePath: file };
+    }
     const carrierId = RUN_ID_MARKERS.map((marker) => env?.[marker]?.trim?.()).find(Boolean);
     const persist = (piEnvId || carrierId === existing) && FILE_RUN_ID_PATTERN.test(existing);
     if (!persist) return { runId: existing, minted: false, statePath: null };
