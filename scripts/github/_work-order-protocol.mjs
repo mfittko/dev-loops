@@ -86,7 +86,7 @@ export const filterTemplateSections = (text, keys = []) => text.replace(SECTION_
 
 /**
  * Publish one emitted unit (the last step of an emission, after its context is on disk): write its execution index entry
- * and return the compact dispatch pointer. `rooted: false` names the plain launcher (the fixer boundary takes no root form).
+ * and return the compact dispatch pointer. `rooted: false` names the plain launcher.
  */
 export async function publishExecution({ tmpRoot, identity, rooted = true }) {
   const dispatchPrompt = buildDispatchPointer({ ...identity, ...(rooted ? { tmpRoot } : {}) });

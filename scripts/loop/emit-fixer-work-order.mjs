@@ -248,7 +248,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind === "act-list" ? `; pass the plan's pinned act-list copy ${pinned[0].path} as --act-list-file` : ""}`);
   assertBranchHeadClean(cwd, prState.headRefName, candidate);
   try { gitIn(cwd, "merge-base", "--is-ancestor", prior.headSha, candidate); } catch { refuse(`the local HEAD ${candidate} is not a descendant of the plan head ${prior.headSha}; run a full gate round`); }
-  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only", ...harnessKeys(harness)], rooted: false, config });
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only", ...harnessKeys(harness)], config });
   const workOrder = { ...prior, roleTemplate, operation: "complete", completesExecution: root, headSha, candidateHead: candidate, executionRules: { contract: fileURLToPath(new URL("agents/fixer.agent.md", PACKAGE_ROOT)), phase: prior.phase },mutationAuthority: { ...prior.mutationAuthority, allowedPaths: [] }, outputRefs: [path.join(dir, executionIdentity, "fixer-disposition.json")],
     requiredReads: prior.requiredReads.map((read) => ({ ...read, before: "push" })), suggestedReads: [], planPath, prBodyFingerprints: undefined,
     contracts: await Promise.all(FIXER_CONTRACTS.map(async (rel) => ({ path: rel, digest: sha256(await readFile(new URL(rel, PACKAGE_ROOT))) }))) };
@@ -261,7 +261,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   await capture.preserve(planPath, path.resolve(tmpRoot), receiptTmpRoot);
   const promptPath = path.join(dir, "work-orders", `${executionIdentity}.md`);
   await capture.write(promptPath, text);
-  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple, rooted: false });
+  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple });
   const plan = { ...identityTriple, materializationHash: materializationHash(text), promptPath, dispatchPrompt, workOrder };
   const tempPath = `${planPath}.tmp-${executionIdentity}`;
   await capture.write(tempPath, `${JSON.stringify(plan, null, 2)}\n`);
@@ -500,7 +500,7 @@ async function emitPlan({
     fullLabel: prState.labels?.some((label) => (label?.name ?? label) === GATE_FULL_LABEL),
     seamInput: { repo, pr, headSha },
   }, repoRoot);
-  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: [`mode:${FIXER_MODES[source.read.kind]}`, ...harnessKeys(harness)], rooted: false, config, angleSelection });
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: [`mode:${FIXER_MODES[source.read.kind]}`, ...harnessKeys(harness)], config, angleSelection });
   const workOrder = {
     role: "fixer",
     roleTemplate,
@@ -533,7 +533,7 @@ async function emitPlan({
   const text = renderWorkOrder(workOrder, executionIdentity);
   const promptPath = path.join(dir, "work-orders", `${executionIdentity}.md`);
   await capture.write(promptPath, text);
-  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple, rooted: false });
+  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple });
   const plan = { ...identityTriple, materializationHash: materializationHash(text), promptPath, dispatchPrompt, workOrder };
   // Atomic: a concurrent pull never reads a half-written plan. One plan per PR names the only current unit.
   const tempPath = `${planPath}.tmp-${executionIdentity}`;
@@ -553,8 +553,8 @@ export function buildFixerDispatchPayload({ harness, plan, cwd = process.cwd(), 
 }
 
 /** Refuses a payload that is not exactly the harness adapter payload for the plan's pointer (same keys, same values). */
-export function assertFixerDispatchPayload({ harness, payload, plan, cwd = process.cwd(), model = null }) {
-  assertDispatchPayload({ role: "fixer", harness, payload, identity: plan, cwd, model, rooted: false });
+export function assertFixerDispatchPayload({ harness, payload, plan, tmpRoot, cwd = process.cwd(), model = null }) {
+  assertDispatchPayload({ role: "fixer", harness, payload, identity: plan, cwd, model, tmpRoot });
 }
 
 const emittedAt = (executionIdentity) => Number(/^f(\d+)-/.exec(executionIdentity ?? "")?.[1]) || 0;

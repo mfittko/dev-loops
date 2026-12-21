@@ -70,9 +70,16 @@ test("a suffixed, prefixed or redirected fixer pull line is denied with the exac
   });
 });
 
-test("a root form of the pull line with a fixer identity is denied with FIXER_PULL_LINE and records no binding", async () => {
+test("a root form of the pull line with a fixer identity is allowed and records the binding when the root holds the index entry", async () => {
   await withRepo(async (root) => {
-    const { decision, reason } = bash(root, `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${ID}`);
+    assert.equal(bash(root, `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${ID}`).decision, "allow");
+    assert.equal(JSON.parse(readFileSync(markerPath(root, ENTRY), "utf8")).agentId, "agent-a");
+  });
+});
+
+test("a root form of the pull line whose root holds no index entry is denied with FIXER_PULL_LINE and records no binding", async () => {
+  await withRepo(async (root) => {
+    const { decision, reason } = bash(root, `dev-loops-run --repo-root ${root}/nowhere scripts/github/pull-work-order.mjs ${ID}`);
     assert.equal(decision, "deny");
     assert.match(reason, /FIXER_PULL_LINE/);
     assert.equal(existsSync(markersDir(root)) && readdirSync(markersDir(root)).length > 0, false);
