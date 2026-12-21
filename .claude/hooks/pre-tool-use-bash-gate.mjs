@@ -96,8 +96,8 @@ const agentType = typeof input?.agent_type === "string" ? input.agent_type : nul
 const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd();
 
 // Fixer grant binding (ADR 0107): the sanctioned pull line binds the pull's grant to this fixer's
-// agent_id (see _fixer-grants.mjs); the Write/Edit guard honors only a bound grant. The plain bound
-// template pull `--role fixer <executionIdentity>` records a second, template binding (ADR 2482).
+// agent_id (see _fixer-grants.mjs); the Write/Edit guard honors only a bound grant. The bound template
+// pull `--role fixer <executionIdentity>`, plain or with `--repo-root`, records a second, template binding (ADR 2482).
 const isFixer = normalizeAgentType(agentType) === FIXER_AGENT_TYPE;
 // Bound template pulls record any role. Editing workers record both pulls.
 const fixerAttempt = isFixer && isFixerPullAttempt(command);
