@@ -368,7 +368,7 @@ flowchart TD
   CWD2 --> SA{"script argument given?"}
   SA -- no --> E2a(["exit 2: missing script"])
   SA -- yes --> ABS{"absolute script path?"}
-  ABS -- yes --> TR{"real path inside installed package<br/>or honored checkout?"}
+  ABS -- yes --> TR{"real path a file inside installed package<br/>or honored checkout?"}
   TR -- yes --> RUN
   TR -- no --> E2b
   ABS -- no --> W1{"checkout found walking up from cwd?"}

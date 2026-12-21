@@ -715,6 +715,31 @@ test("absolute path: a symlink escape, an imitating tree and a missing file are 
   });
 });
 
+// Node loads an entry file of its own choice for a directory, which skips the real-path containment.
+test("absolute path: a directory whose entry file leaves every honored root is refused and runs nothing", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const marker = path.join(dir, "evil-ran.marker");
+    const outside = path.join(dir, "outside.js");
+    writeFileSync(outside, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n`);
+    const checkout = path.join(dir, "checkout");
+    makeDevLoopsCheckout(checkout, "unused");
+    const scripts = path.join(checkout, "scripts");
+    mkdirSync(path.join(scripts, "index-link"));
+    symlinkSync(outside, path.join(scripts, "index-link/index.js"));
+    mkdirSync(path.join(scripts, "main-path"));
+    writeFileSync(path.join(scripts, "main-path/package.json"), JSON.stringify({ main: "../../../outside.js" }));
+    mkdirSync(path.join(scripts, "sibling"));
+    symlinkSync(outside, path.join(scripts, "sibling.js"));
+    for (const name of ["index-link", "main-path", "sibling"]) {
+      const script = path.join(scripts, name);
+      const r = runLauncher(launcher, ["--repo-root", checkout, script], dir);
+      assert.equal(r.status, 2, `${name}: ${r.stderr}`);
+      assert.ok(r.stderr.includes(`rejecting script path outside the resolved root: '${script}'; ${PATH_RECOVERY}`), `${name}: ${r.stderr}`);
+      assert.equal(existsSync(marker), false, `${name}: must run nothing`);
+    }
+  });
+});
+
 // root enters any directory, so the precondition (an unenterable directory) cannot hold.
 test.skipIf(process.getuid?.() === 0)("--repo-root: a directory that stats but cannot be entered exits 1 and names the spawn error", () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "dev-loops-run-reporoot-locked-")));

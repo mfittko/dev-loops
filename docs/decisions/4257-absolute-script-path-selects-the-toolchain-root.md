@@ -12,7 +12,7 @@ The fixer role template names its guards, scanner, CI wait, verifier and CI re-r
 
 ## Decision
 
-1. The launcher accepts an absolute script path when its real path is inside the installed package `<pluginRoot>/node_modules/dev-loops` or inside a checkout that the trust rule of ADR 3920 honors. It tests the installed package first, then walks up from the directory of the real path.
+1. The launcher accepts an absolute script path when its real path is a file inside the installed package `<pluginRoot>/node_modules/dev-loops` or inside a checkout that the trust rule of ADR 3920 honors. It tests the installed package first, then walks up from the directory of the real path.
 2. That root is selected independently of `--repo-root` and of the working directory. `--repo-root` sets only the cwd of the script.
 3. Any other absolute path is refused with exit 2, and the refusal names the recovery.
 4. A relative script path resolves as before (ADR 0117, as amended by ADR 0124 and ADR 0285). `dev-loops-run --repo-root <checkout> <script>` stays the only named launcher form (ADR 0285).

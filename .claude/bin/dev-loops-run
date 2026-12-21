@@ -98,11 +98,13 @@ const rel = argv[0];
 if (!rel) { console.error("dev-loops-run: missing script argument"); process.exit(2); }
 const installed = path.join(pluginRoot, "node_modules", "dev-loops");
 
-// The real path of an absolute script when it is inside the installed package or an honored
+// The real path of an absolute script when it is a file inside the installed package or an honored
 // checkout, else null. The installed package is tested first: the trust rule would skip it.
+// For a directory, Node picks an entry file that this containment check never sees.
 function absoluteTarget(script) {
   try {
     const real = realpathSync(script);
+    if (!statSync(real).isFile()) return null;
     if (existsSync(installed) && real.startsWith(realpathSync(installed) + path.sep)) return real;
     return findCheckout(path.dirname(real)) ? real : null;
   } catch { return null; }
