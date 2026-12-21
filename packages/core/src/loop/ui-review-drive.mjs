@@ -395,3 +395,75 @@ export async function driveUiReview(
     ...base(),
   };
 }
+
+/**
+ * Light profile drive (ADR 4190 grant): the matrix of named states x viewports x
+ * locales, each cell one `goto` + capture. One `driveUiReview` per locale, each on
+ * its own session from `openSession(locale)` (a fresh browser context with that
+ * locale, so it logs in once); results are merged. `coverage` lists every cell the
+ * matrix expects, which it captured and which it did not (a cap drop, a failed
+ * `goto` and a capture without a screenshot all land in `missing`).
+ *
+ * @param {object} input - `light` is `{states, viewports, locales?}`; the rest is `driveUiReview` input minus flows and changedPaths.
+ * @param {{openSession: (locale:string|null)=>Promise<{seams:object, dispose?:()=>Promise<void>}>, log?:(msg:string)=>void}} deps
+ */
+export async function driveUiReviewLight({ light, appUrl, login, interstitials = [], serverLogExceptionPattern, caps = {}, driveSession = null }, { openSession, log = () => {} }) {
+  const locales = light.locales?.length ? light.locales : [null];
+  const cellOf = (state, viewport, locale) => ({ state, viewport: { width: viewport.width, height: viewport.height }, locale });
+  const expected = locales.flatMap((locale) => light.states.flatMap((s) => light.viewports.map((v) => cellOf(s.name, v, locale))));
+  const keyOf = (cell) => JSON.stringify([cell.state, cell.viewport.width, cell.viewport.height, cell.locale]);
+  const captured = new Set();
+  const merged = { steps: [], captures: [], failures: [], logs: [], screensSkipped: 0 };
+  let first = null;
+  let stopped = null;
+  for (const locale of locales) {
+    const session = await openSession(locale);
+    try {
+      const flows = light.states.map((s) => ({
+        name: s.name,
+        steps: light.viewports.map((viewport) => ({
+          name: locale ? `${s.name} ${locale}` : s.name,
+          action: "goto",
+          path: locale ? s.path.replaceAll("{locale}", locale) : s.path,
+          viewport,
+          cell: keyOf(cellOf(s.name, viewport, locale)),
+        })),
+      }));
+      const runStep = async (args) => {
+        const outcome = await session.seams.runStep(args);
+        if (outcome?.ok !== false && outcome?.screenshotPath) captured.add(args.step.cell);
+        return outcome;
+      };
+      const r = await driveUiReview(
+        { appUrl, login, flows, interstitials, serverLogExceptionPattern, caps, driveSession },
+        { ...session.seams, runStep, log },
+      );
+      first ??= r;
+      for (const k of ["steps", "captures", "failures", "logs"]) merged[k].push(...r[k]);
+      merged.screensSkipped += r.screensSkipped ?? 0;
+      if (r.stopped) stopped = r;
+    } finally {
+      await session.dispose?.();
+    }
+    if (stopped) break; // a failed login stops the walk; the unvisited locales stay missing
+  }
+  return {
+    ok: !stopped && merged.failures.length === 0,
+    stopped: Boolean(stopped),
+    stopReason: stopped?.stopReason ?? null,
+    steps: merged.steps,
+    captures: merged.captures,
+    failures: merged.failures,
+    caps: first.caps,
+    screensSkipped: merged.screensSkipped,
+    rowManifest: [],
+    appUrl: appUrl ?? null,
+    logs: merged.logs,
+    driveSession: trimmedOrNull(driveSession),
+    coverage: {
+      expected,
+      captured: expected.filter((c) => captured.has(keyOf(c))),
+      missing: expected.filter((c) => !captured.has(keyOf(c))),
+    },
+  };
+}

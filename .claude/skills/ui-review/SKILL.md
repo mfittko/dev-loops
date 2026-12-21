@@ -97,6 +97,21 @@ screenshots, screens skipped, the fixed no-retry policy) is logged.
 
 Flow selection is a bounded heuristic over an explicit allowlist, never an unbounded crawl. The project declares the drive recipe (`uiReview.login`, `interstitials`, `flows`, `caps`, `serverLogPath`) as described in the [UI-Review Run/Auth Recipe Contract](../docs/ui-review-recipe-contract.md#uireviewlogin--dev-login-recipe).
 
+### Light profile
+
+A PR with a verified light-track grant (ADR 4190) can run the light profile in place of the flow walk:
+`dev-loops-run cli/index.mjs loop ui-review-drive --repo-root <p> --app-url <url> --output-dir <p> --profile light --pr <n> [--repo <slug>] [--out <p>]`.
+The coordinator or operator passes the flag; a grant never selects the profile. Before it launches a browser, the drive reads the grant (`readLightTrack`, `dispatch` boundary). Without one it stops with `ok: false`, `stopped: true`, the reader's `recovery` and no browser. The recovery is to run the drive without `--profile`. Pi and Codex hold no grant at this boundary and keep the full route.
+
+The matrix is `uiReview.light` in `.devloops`: named `states` (`{ name, path }`), `viewports` and optional `locales` ([contract](../docs/ui-review-recipe-contract.md#uireviewlight--light-profile-matrix)). For each locale the drive opens one context with that `locale`, logs in once and captures every state at every viewport through a `goto` (the `{locale}` token in `path` is replaced). It ignores `uiReview.flows` and `--changed-path` and runs no step but `goto`. The result carries `coverage: { expected, captured, missing }`. A cell that a cap drops, a failed `goto` or a capture without a screenshot is `missing`, and a missing cell makes diagnose emit `driveIncomplete` (report: `UI drive incomplete:`, verdict `COMMENT`). When cells are missing, shrink the matrix (states, viewports or locales) and rerun the drive.
+
+Run the [vision template](../dev-loop/templates/ui-vision-review.md) over the captured named states, limited to the `layout-geometry` and `visual` lenses. The two fixed acceptance criteria are:
+
+1. Every text in each captured state fits its container (no clipping, truncation, overflow or overlap).
+2. Each listed state renders the change that the linked issue or PR describes.
+
+Converge the findings with `loop ui-review-converge --input <file>`; the converge seam accepts the two-lens set. Submit with `loop ui-review-submit`. The summary file names the profile `light`, the coverage (captured of expected cells, each missing cell) and the two lenses that ran. A light converge outcome is never designer review evidence (ADR 0041).
+
 ## Diagnose + anchor
 
 Map each captured failure to a source line and then to a PR diff anchor via
@@ -151,6 +166,8 @@ appended (the hand-back split of ADR 3878). The command refuses a changed head, 
 of another author, a review that is not pending and a body that carries an
 operator-owned line. It re-reads the review after the submit and exits 1 with
 `verification_failed` on a mismatch. It sends only the `COMMENT` event.
+
+Order, for both profiles: submit the pending UI review with `loop ui-review-submit`, or discard it, before the next gate verdict post. A verdict post that meets the one-pending-review limit submits an own tool draft as a `COMMENT` review.
 
 The stage always produces a CSP-safe, fully inlined HTML artifact. The hosting path per harness and its fail-closed case are in [Artifact hosting (Stage 4)](../docs/ui-review-recipe-contract.md#artifact-hosting-stage-4). The review body links a hosted artifact when one exists and otherwise states the artifact is unhosted with the reason, so the review never blocks on hosting.
 

@@ -670,6 +670,31 @@ describe("schema validation", () => {
     }).success);
   });
 
+  describe("uiReview.light (issue 4191)", () => {
+    const light = (over = {}) => ({
+      states: [{ name: "summary", path: "/{locale}/summary" }],
+      viewports: [{ width: 1280, height: 800 }],
+      ...over,
+    });
+    const parse = (l) => DevLoopConfigSchema.safeParse({ version: 1, uiReview: { light: l } });
+    const failsAt = (l, ...keyPath) => {
+      const r = parse(l);
+      assert.ok(!r.success);
+      assert.ok(r.error.issues.some((i) => keyPath.every((k, n) => i.path[n + 2] === k)), JSON.stringify(r.error.issues));
+    };
+
+    test("a matrix with states, viewports and locales loads", () => {
+      assert.ok(parse(light({ locales: ["en-US", "de-DE"] })).success);
+      assert.ok(parse(light()).success);
+    });
+    test("an empty states list fails at states", () => failsAt(light({ states: [] }), "states"));
+    test("an empty viewports list fails at viewports", () => failsAt(light({ viewports: [] }), "viewports"));
+    test("a duplicate state name fails at the second state", () => failsAt(light({ states: [{ name: "a", path: "/a" }, { name: "a", path: "/b" }] }), "states", 1));
+    test("a duplicate locale fails at the second locale", () => failsAt(light({ locales: ["en-US", "en-US"] }), "locales", 1));
+    test("an unknown key under light fails", () => assert.ok(!parse(light({ flows: [] })).success));
+    test("an unknown key on a state fails", () => assert.ok(!parse(light({ states: [{ name: "a", path: "/a", click: "#x" }] })).success));
+  });
+
   test("S35: uiReview.flows steps require a known action", () => {
     assert.ok(DevLoopConfigSchema.safeParse({
       version: 1,
