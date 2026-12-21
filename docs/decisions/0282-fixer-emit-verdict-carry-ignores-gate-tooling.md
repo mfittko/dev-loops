@@ -6,6 +6,8 @@ Accepted, 2026-11-16 ([issue 2752](https://github.com/mfittko/dev-loops/issues/2
 
 Amends [0156](./0156-carry-gate-verdict-across-base-only-merge.md). Cites [0197](./0197-closure-round-survives-a-base-only-merge.md), as amended by [0225](./0225-delta-input-authenticates-cap-round-log-across-fixer-chain.md), for the base-only cap-round handling this seam sits beside. Records 0156, 0197 and 0225 stay unedited.
 
+Amended by [ADR 4195](./4195-drop-the-gate-tooling-rule-from-the-base-merge-carry.md): the gate-tooling rule no longer exists, so the fixer-emit seam has no rule to ignore and shares the one carry predicate.
+
 Amended by [ADR 3793](./3793-one-round-ceiling-replaces-the-cap-clear-machinery.md): the sentence "A round after the cap round stays refused" lapses; rounds N+1 and N+2 reach the fixer and a round past N+2 is refused.
 
 ## Context
