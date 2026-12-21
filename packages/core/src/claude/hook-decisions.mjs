@@ -239,6 +239,9 @@ export function decideBashGate({
   // The plain template forms (ADR 2482) pass too, and so do the root forms anchored on an execution index entry (a loop in a second repository).
   if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command)) {
     const identity = command.match(FIXER_IDENTITY_TOKEN_RE)[0];
+    // Only the exact root shapes can be denied for their root alone; any other line was denied for how it was modified.
+    const templatePull = TEMPLATE_PULL_RE.exec(command.trim());
+    const rootDenied = SANCTIONED_ROOT_PULL_RE.test(command.trim()) || (Boolean(templatePull?.[1]) && templatePull[2] === FIXER_AGENT_TYPE);
     return {
       decision: "deny",
       reason: withHookMarker("FIXER_PULL_LINE",
@@ -247,7 +250,7 @@ export function decideBashGate({
         `It is \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, or the same line with \`--repo-root <root>\` ` +
         "(an absolute safe root with no `..` that holds the execution index entry). " +
         `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way.` +
-        (/--repo-root/.test(command) ? " The denied command carried a `--repo-root`: its root holds no execution index entry or has a `..` segment, so run the dispatched root form with the root it names." : "")),
+        (rootDenied ? " The denied command carried a `--repo-root`: its root holds no execution index entry or has a `..` segment, so run the dispatched root form with the root it names." : "")),
     };
   }
   if (typeof command !== "string") {

@@ -116,14 +116,14 @@ test("the fixer boundary allows the plain forms and the root forms with an index
   for (const command of [`dev-loops-run ${PULL} ${id}`, `dev-loops-run ${PULL} --role fixer ${id}`, `dev-loops-run ${PULL} --role fixer`, `dev-loops-run --repo-root ${root} ${PULL} ${id}`, `dev-loops-run --repo-root ${root} ${PULL} --role fixer ${id}`]) {
     assert.equal(decideBashGate({ command, agentType: "fixer" }).decision, "allow", command);
   }
-  for (const command of [`dev-loops-run ${PULL} --role review ${id}`, `dev-loops-run ${PULL} --role fixer ${id}; id`, `cd ${root} && dev-loops-run ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root /nowhere/root ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root /nowhere/root ${PULL} ${id}`, `dev-loops-run --repo-root ${root}/../root ${PULL} ${id}`, `dev-loops-run --repo-root ${root}/../root ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root ${root} ${PULL} --role review ${id}`]) {
+  for (const command of [`dev-loops-run ${PULL} --role review ${id}`, `dev-loops-run ${PULL} --role fixer ${id}; id`, `cd ${root} && dev-loops-run ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root /nowhere/root ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root /nowhere/root ${PULL} ${id}`, `dev-loops-run --repo-root ${root}/../root ${PULL} ${id}`, `dev-loops-run --repo-root ${root}/../root ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root ${root} ${PULL} --role review ${id}`, `dev-loops-run --repo-root ${root} ${PULL} ${id}; :`]) {
     const decision = decideBashGate({ command, agentType: "fixer" });
     assert.equal(decision.decision, "deny", command);
     assert.match(decision.reason, /FIXER_PULL_LINE/);
     assert.ok(decision.reason.includes(`\`dev-loops-run ${PULL} ${id}\``), decision.reason);
     assert.ok(decision.reason.includes(`\`dev-loops-run ${PULL} --role fixer ${id}\``), decision.reason);
     assert.match(decision.reason, /Run the dispatched pull line again, alone, exactly as dispatched/);
-    assert.equal(decision.reason.includes("The denied command carried a `--repo-root`"), command.includes("--repo-root"), command);
+    assert.equal(decision.reason.includes("The denied command carried a `--repo-root`"), /\/nowhere\/root|\/\.\.\//.test(command), command);
   }
 });
 
