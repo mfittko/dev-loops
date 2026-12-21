@@ -5,6 +5,7 @@ import { normalizeRepoSlug as coreNormalizeRepoSlug, parseRepoSlugParts } from "
 import { clearRunContextForRun, resolveRunContextRoot, resolveRunId, resolveRuntimeHarness, runContextPath, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { WATCH_KINDS } from "@dev-loops/core/loop/watcher-exclusivity";
+import { shellWord } from "../lib/timeout-flag.mjs";
 import {
   loadStateFile as loadSharedStateFile,
   saveStateFile as saveSharedStateFile,
@@ -83,9 +84,10 @@ async function saveRunnerStateFile(filePath, state) {
     throw new Error(`Failed to write runner coordination state file '${filePath}': ${message}`);
   }
 }
-async function withRunnerStateFileLock(filePath, callback) {
+async function withRunnerStateFileLock(filePath, callback, laneStatePath = null) {
   try {
-    return await withSharedStateFileLock(filePath, callback);
+    return await withSharedStateFileLock(filePath, () =>
+      laneStatePath === null ? callback() : withPiLaneLock(laneStatePath, callback));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Failed to acquire runner coordination state lock for '${filePath}': ${message}`);
@@ -314,7 +316,7 @@ function ownerVerdictSuffix(state, repo, pr, runId, { now, maxAgeMs, cwd, env })
     maxAgeMs: resolveStaleRunnerMaxAgeMs({ staleRunnerMaxAgeMs: maxAgeMs }),
   });
   if (!stale) return ` ${staleReason}. Wait for it or ask the operator. When the owner is a worker you dispatched and joined, resume that worker to run pr-runner-coordination.mjs handoff --repo ${repo} --pr ${pr}, then retry.`;
-  const identityArg = resolveImplicitPiClaimant(env, cwd)?.runId === runId ? "" : ` --run-id ${runId}`;
+  const identityArg = resolveImplicitPiClaimant(env, cwd)?.runId === runId ? "" : ` --run-id ${shellWord(runId)}`;
   return ` ${staleReason}. Run: pr-runner-coordination.mjs takeover --repo ${repo} --pr ${pr}${identityArg}.`;
 }
 export function buildConflict({ error, repo, pr, runId, activeRun, filePath, message, exitSignals = null }) {
@@ -360,27 +362,47 @@ function resolvePinnedPiLaneId(cwd, statePath, { strictLaneRead = false } = {}) 
     ? resolveRunId({}, { cwd: root, strictLaneRead }) : null;
 }
 
+// Return the existing ownership conflict when a writer's verified file pin is displaced.
+// Call under the PR and lane locks and keep both through the save.
+function checkPinnedPiLaneWrite({ cwd, laneStatePath, repo, pr, runId, filePath, state }) {
+  if (laneStatePath === null || resolvePinnedPiLaneId(cwd, laneStatePath) === runId) return null;
+  return buildConflict({
+    error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST, repo, pr, runId, filePath,
+    activeRun: state.activeRun, exitSignals: state.exitSignals,
+    message: `PR ${repo}#${pr} no longer has a verified Pi lane identity for run ${runId}; that run must stop.`,
+  });
+}
+
 // Call under the worktree-wide lane lock. Read the live records, excluding
 // only the target whose PR lock is held (or none for an unlinked issue).
 function findLivePiLaneUser({ repo, pr, runId, cwd, env }) {
   const requestedPath = pr === null ? null : defaultRunnerCoordinationFilePathForTarget({ repo, pr }, cwd);
   const coordinationRoot = path.join(resolveRepoCoordinationRoot(cwd), ".pi", "runner-coordination");
-  let entries;
+  const list = (dir) => fs.readdirSync(dir, { withFileTypes: true });
+  let owners;
   try {
-    entries = fs.readdirSync(coordinationRoot, { recursive: true, withFileTypes: true });
+    owners = list(coordinationRoot);
   } catch (error) {
-    if (isMissingDirError(error)) return null;
+    if (error?.code === "ENOENT") return null;
     throw error;
   }
-  const files = entries.filter((entry) => entry.isFile() && /^pr-[1-9]\d*\.json$/u.test(entry.name))
-    .map((entry) => path.join(entry.parentPath, entry.name)).sort();
+  // The canonical layout is owner/repo/pr-N.json. Never descend into PR lock directories.
+  const directories = (parent, entries) => entries.filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(parent, entry.name));
+  const files = directories(coordinationRoot, owners).flatMap((owner) =>
+    directories(owner, list(owner)).flatMap((repoDir) => list(repoDir)
+      .filter((entry) => /^pr-[1-9]\d*\.json$/u.test(entry.name))
+      .map((entry) => path.join(repoDir, entry.name)))).sort();
   const maxAgeMs = resolveStaleRunnerMaxAgeMs({}, env);
   const now = Date.now();
   for (const filePath of files) {
-    if (filePath === requestedPath || path.relative(coordinationRoot, filePath).split(path.sep).length !== 3) continue;
+    if (filePath === requestedPath) continue;
     let raw;
     try {
-      raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (!fs.lstatSync(filePath).isFile()) {
+        throw new Error(`Cannot scan runner coordination record ${filePath}: expected a regular file (no symlinks).`);
+      }
+      raw = JSON.parse(fs.readFileSync(filePath, { encoding: "utf8", flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW }));
     } catch (error) {
       if (error?.code === "ENOENT") continue;
       throw error;
@@ -415,8 +437,10 @@ export function withCheckedPiLanePublication({ repo, pr, prepared, cwd, env }, p
   return withPiLaneLock(prepared.statePath, () => checkPiLaneReplacement({ repo, pr, prepared, cwd, env }) ?? publish());
 }
 
-// Optional publish runs after acquisition under the same PR lock and returns null on
-// success, or a refusal to return after rollback. It must not acquire the PR lock again.
+// A file-derived writer pins laneStatePath; an implicit claimant instead supplies
+// publish to write its new lane id after acquisition. Both run under the PR lock.
+// publish marks success inside the lane lock (before unlock) and returns null on
+// success or a refusal to return after rollback.
 export async function claimRunnerOwnership({
   repo,
   pr,
@@ -429,6 +453,7 @@ export async function claimRunnerOwnership({
   expectPreviousClaim = null,
   maxAgeMs,
   env = null,
+  laneStatePath = null,
   publish = null,
 } = {}) {
   const normalizedRepo = normalizeRepoSlug(repo);
@@ -496,6 +521,10 @@ export async function claimRunnerOwnership({
       : normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
     const activeRun = state.activeRun;
     async function finishClaim(status, nextState) {
+      const displaced = checkPinnedPiLaneWrite({
+        cwd, laneStatePath, repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath, state,
+      });
+      if (displaced !== null) return displaced;
       await saveRunnerStateFile(resolvedPath, nextState);
       const claim = {
         ok: true, status, repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId,
@@ -505,9 +534,8 @@ export async function claimRunnerOwnership({
       if (publish === null) return claim;
       let published = false;
       try {
-        const refusal = await publish(claim);
-        published = refusal === null;
-        return published ? claim : refusal;
+        const refusal = await publish(() => { published = true; });
+        return refusal ?? claim;
       } finally {
         // The live PR lock proves no successor can intervene; timestamps do not.
         if (!published && status === "claimed_new") {
@@ -610,7 +638,7 @@ export async function claimRunnerOwnership({
       }],
     };
     return finishClaim("taken_over", nextState);
-  });
+  }, laneStatePath);
 }
 /**
  * Verify the caller still owns the PR's runner claim.
@@ -727,18 +755,10 @@ export async function assertRunnerOwnership({
             : `PR ${normalizedRepo}#${normalizedPr} no longer has an active runner ownership record; run ${normalizedRunId} must stop.`,
         });
       }
-      if (laneStatePath !== null && resolvePinnedPiLaneId(cwd, laneStatePath) !== normalizedRunId) {
-        return buildConflict({
-          error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
-          repo: normalizedRepo,
-          pr: normalizedPr,
-          runId: normalizedRunId,
-          activeRun: lockedState.activeRun,
-          filePath: resolvedPath,
-          exitSignals: lockedState.exitSignals,
-          message: `PR ${normalizedRepo}#${normalizedPr} no longer has a verified Pi lane identity for run ${normalizedRunId}; that run must stop.`,
-        });
-      }
+      const displaced = checkPinnedPiLaneWrite({
+        cwd, laneStatePath, repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath, state: lockedState,
+      });
+      if (displaced !== null) return displaced;
       const nextState = {
         ...lockedState,
         activeRun: {
@@ -760,8 +780,7 @@ export async function assertRunnerOwnership({
         filePath: resolvedPath,
       };
     };
-    return withRunnerStateFileLock(resolvedPath, () =>
-      laneStatePath === null ? refresh() : withPiLaneLock(laneStatePath, refresh));
+    return withRunnerStateFileLock(resolvedPath, refresh, laneStatePath);
   }
   return buildConflict({
     error: RUNNER_OWNERSHIP_ERROR.OWNERSHIP_LOST,
@@ -785,7 +804,8 @@ export async function assertRunnerOwnership({
  * claim is only written when THIS run is the current active owner. No record,
  * no active run, or an active run owned by another run all return an
  * `ownership_*` conflict and write nothing — a run that does not own the PR
- * lease can never register itself as the boundary's watch owner.
+ * lease can never register itself as the boundary's watch owner. A file-derived
+ * Pi caller must also match the live lane identity when it writes.
  *
  * On success `activeRun.watch = { head, waitKind, updatedAt }` and
  * `activeRun.updatedAt` is refreshed (the write doubles as a heartbeat). The
@@ -801,6 +821,7 @@ export async function recordWatchClaim({
   waitKind,
   cwd = process.cwd(),
   filePath = null,
+  laneStatePath = null,
   now = new Date().toISOString(),
 } = {}) {
   const normalizedRepo = normalizeRepoSlug(repo);
@@ -869,6 +890,10 @@ export async function recordWatchClaim({
           : `Cannot record watch claim: PR ${normalizedRepo}#${normalizedPr} has no active owner.`,
       });
     }
+    const displaced = checkPinnedPiLaneWrite({
+      cwd, laneStatePath, repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath, state,
+    });
+    if (displaced !== null) return displaced;
     const watch = { head: normalizedHead, waitKind, updatedAt: now };
     const nextState = {
       ...state,
@@ -892,7 +917,7 @@ export async function recordWatchClaim({
       exitSignals: nextState.exitSignals,
       filePath: resolvedPath,
     };
-  });
+  }, laneStatePath);
 }
 function releasedClaimState(state, runId, now) {
   return {
@@ -1183,7 +1208,7 @@ export async function ensureAsyncRunnerOwnership({
     return asserted;
   }
   if (asserted.ok && asserted.status === "no_owner_record") {
-    return claimRunnerOwnership({ repo, pr, runId, cwd, mode: "claim" });
+    return claimRunnerOwnership({ repo, pr, ...identity, cwd, mode: "claim" });
   }
   if (asserted.error !== RUNNER_OWNERSHIP_ERROR.OWNERSHIP_MISSING) {
     // A competing run holds the claim. With supersedeStale (handoff), a
@@ -1206,7 +1231,7 @@ export async function ensureAsyncRunnerOwnership({
         const takenOver = await claimRunnerOwnership({
           repo,
           pr,
-          runId,
+          ...identity,
           cwd,
           mode: "takeover",
           ...pinObservedClaim(stale.activeRun),
@@ -1226,7 +1251,7 @@ export async function ensureAsyncRunnerOwnership({
     }
     return asserted;
   }
-  return claimRunnerOwnership({ repo, pr, runId, cwd, mode: "claim" });
+  return claimRunnerOwnership({ repo, pr, ...identity, cwd, mode: "claim" });
 }
 /**
  * Takeover pin for an observed claim (run id and generation). A non-string member pins as

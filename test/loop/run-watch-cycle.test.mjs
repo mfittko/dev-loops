@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, test } from "bun:test";
+import { afterAll, beforeAll, spyOn, test } from "bun:test";
+import * as fsPromises from "node:fs/promises";
 import { runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -14,6 +15,9 @@ import {
   watchWorkflowRun,
 } from "../../scripts/loop/run-watch-cycle.mjs";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
+import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { runPrRunnerCoordination } from "../../scripts/loop/pr-runner-coordination.mjs";
+import { NATIVE_PI_SESSION_MARKER, writeRunContext } from "@dev-loops/core/loop/run-context";
 import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "@dev-loops/core/loop/timeout-policy";
 
 // Config-hermeticity (issue #2055): the integration tests that exercise the real
@@ -1054,6 +1058,47 @@ test("watcher-exclusivity claims under the run id from the run-context file with
     );
     assert.deepEqual(claimed, [runId]);
     assert.equal(result.watcherExclusivity?.blocked ?? false, false);
+  });
+});
+
+test("Pi watcher can register only while its pinned lane id still matches", async () => {
+  await withLaneRunContext(async ({ cwd }) => {
+    const target = { repo: "owner/repo", pr: 17 };
+    writeRunContext({ runId: "pi-session-A", root: cwd, atomic: "replace" });
+    const owner = await claimRunnerOwnership({ ...target, cwd, runId: "pi-session-A" });
+    let watches = 0;
+    const watch = () => runWatchCycle(target, {
+      cwd, env: { [NATIVE_PI_SESSION_MARKER]: "child" },
+      runHandoffImpl: copilotWatchHandoffWithHead("abc123"),
+      watchCopilotReviewImpl: async () => {
+        watches++;
+        return { ok: true, status: "idle", newComments: [], newReviews: [], newIssueComments: [] };
+      },
+    });
+    assert.equal((await watch()).watchStatus, "idle");
+    assert.equal(watches, 1);
+    // Age the registered claim so another PR can publish while this watch is waiting.
+    const current = JSON.parse(await readFile(owner.filePath, "utf8"));
+    assert.equal(current.activeRun.watch.head, "abc123");
+    current.activeRun.claimedAt = current.activeRun.updatedAt = "2000-01-01T00:00:00.000Z";
+    const before = JSON.stringify(current);
+    await writeFile(owner.filePath, before);
+    const mkdirReal = fsPromises.mkdir;
+    const mkdirSpy = spyOn(fsPromises, "mkdir").mockImplementation(async (dir, options) => {
+      if (dir === `${owner.filePath}.lock`) {
+        assert.equal((await runPrRunnerCoordination({ ...target, pr: 18, command: "claim" }, {
+          cwd, env: { [NATIVE_PI_SESSION_MARKER]: "B" },
+        })).status, "claimed_new");
+      }
+      return mkdirReal(dir, options);
+    });
+    try {
+      const refused = await watch();
+      assert.equal(refused.watcherExclusivity?.blocked, true);
+      assert.equal(refused.watcherExclusivity.reason, "ownership_lost");
+      assert.equal(watches, 1, "the displaced caller never started another watcher");
+      assert.equal(await readFile(owner.filePath, "utf8"), before, "neither the heartbeat nor watch was written");
+    } finally { mkdirSpy.mockRestore(); }
   });
 });
 

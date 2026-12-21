@@ -5861,40 +5861,46 @@ function initPrClaimMain(cwd) {
   initGitFixture(cwd, { remote: `git@github.com:${RUNNER_REPO}.git`, commit: null });
 }
 
+async function withForeignGitOverrides(tempDir, setup) {
+  const foreign = path.join(tempDir, "foreign");
+  await mkdir(foreign);
+  initGitFixture(foreign, { branch: "foreign", commit: null });
+  await writeFile(path.join(foreign, "tracked"), "foreign\n");
+  runGitFixture(foreign, ["add", "tracked"]);
+  runGitFixture(foreign, ["commit", "-qm", "foreign"]);
+  const gitDir = path.join(foreign, ".git");
+  const snapshot = () => ({
+    config: readFileSync(path.join(gitDir, "config"), "utf8"),
+    index: readFileSync(path.join(gitDir, "index")),
+    head: runGitFixture(foreign, ["symbolic-ref", "HEAD"]),
+    refs: runGitFixture(foreign, ["show-ref"]),
+  });
+  const before = snapshot();
+  const overrides = { GIT_DIR: gitDir, GIT_WORK_TREE: foreign, GIT_INDEX_FILE: path.join(gitDir, "index") };
+  const previous = Object.fromEntries(Object.keys(overrides).map((name) => [name, process.env[name]]));
+  try {
+    Object.assign(process.env, overrides);
+    return await setup();
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    assert.deepEqual(snapshot(), before);
+  }
+}
+
 test("PR claim fixtures ignore ambient Git directory, worktree and index overrides", async () => {
   await withTempDir(async (tempDir) => {
-    const foreign = path.join(tempDir, "foreign");
     const fixture = path.join(tempDir, "fixture");
     const main = path.join(tempDir, "main-only");
-    await mkdir(foreign);
     await mkdir(fixture);
     await mkdir(main);
-    initGitFixture(foreign, { branch: "foreign", commit: null });
-    await writeFile(path.join(foreign, "tracked"), "foreign\n");
-    runGitFixture(foreign, ["add", "tracked"]);
-    runGitFixture(foreign, ["commit", "-qm", "foreign"]);
-    const gitDir = path.join(foreign, ".git");
-    const snapshot = () => ({
-      config: readFileSync(path.join(gitDir, "config"), "utf8"),
-      index: readFileSync(path.join(gitDir, "index")),
-      head: runGitFixture(foreign, ["symbolic-ref", "HEAD"]),
-      refs: runGitFixture(foreign, ["show-ref"]),
-    });
-    const before = snapshot();
-    const overrides = { GIT_DIR: gitDir, GIT_WORK_TREE: foreign, GIT_INDEX_FILE: path.join(gitDir, "index") };
-    const previous = Object.fromEntries(Object.keys(overrides).map((name) => [name, process.env[name]]));
-    let lane;
-    try {
-      Object.assign(process.env, overrides);
-      lane = await initPrClaimWorktree(fixture);
+    const lane = await withForeignGitOverrides(tempDir, async () => {
+      const lane = await initPrClaimWorktree(fixture);
       initPrClaimMain(main);
-    } finally {
-      for (const [name, value] of Object.entries(previous)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-      assert.deepEqual(snapshot(), before);
-    }
+      return lane;
+    });
     assert.equal(runGitFixture(lane, ["branch", "--show-current"]), "pr-740");
     assert.equal(runGitFixture(main, ["remote", "get-url", "origin"]), `git@github.com:${RUNNER_REPO}.git`);
   });
@@ -5992,7 +5998,7 @@ test("a carrier-free Pi successor can follow stale startup recovery and publish 
   });
 });
 
-async function runLinkedIssueStartup(lane, env, flags = [], pr = 740) {
+async function runLinkedIssueStartup(lane, env, flags = [], pr = 740, { claim = true } = {}) {
   const stub = await writeGhStubHelper(await mkdtemp(path.join(lane, "stub-")), [
     { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(pr) },
     { assertArgs: ["pr", "view", String(pr)], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] }) },
@@ -6000,7 +6006,7 @@ async function runLinkedIssueStartup(lane, env, flags = [], pr = 740) {
     viewerEntry,
     parentEntry(735),
   ], { matchMode: "claims" });
-  const result = await runNode(["--issue", "735", "--claim", ...flags], { cwd: lane, env: { ...claimEnv(stub), [NATIVE_PI_SESSION_MARKER]: undefined, DEVLOOPS_RUN_ID: undefined, ...env } });
+  const result = await runNode(["--issue", "735", ...(claim ? ["--claim"] : []), ...flags], { cwd: lane, env: { ...claimEnv(stub), [NATIVE_PI_SESSION_MARKER]: undefined, DEVLOOPS_RUN_ID: undefined, ...env } });
   assert.equal(result.code, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
@@ -6037,8 +6043,10 @@ test("Pi --issue --claim honors a linked PR's existing owner without taking a PR
 });
 
 test("a linked Pi issue with an env-only run id still checks the linked PR owner", async () => {
-  await withTempDir(async (cwd) => {
-    await initRepoWithOrigin(cwd);
+  await withTempDir(async (root) => {
+    const cwd = path.join(root, "claim-fixture");
+    await mkdir(cwd);
+    await withForeignGitOverrides(root, () => initPrClaimMain(cwd));
     const target = { repo: RUNNER_REPO, pr: 740, cwd, runId: "pi-session-A" };
     const owner = await claimRunnerOwnership(target);
     const before = readFileSync(owner.filePath, "utf8");
@@ -6233,6 +6241,26 @@ test("Pi publication failure releases a new claim and restores a refreshed claim
       assert.throws(() => readFileSync(laneFile), { code: "ENOENT" });
     });
   }
+});
+
+test("Pi PR startup keeps the published claim when cleaning up the lane lock fails", async () => {
+  await withTempDir(async (cwd) => {
+    const lane = await initPrClaimWorktree(cwd);
+    const file = runContextPath(lane);
+    const stub = await writeGhStubHelper(cwd, ownedPrEntries(), { matchMode: "claims" });
+    const remove = fsPromises.rm;
+    const unlock = spyOn(fsPromises, "rm").mockImplementation((target, options) => {
+      if (target === `${file}.lock`) throw Object.assign(new Error("injected lane unlock failure"), { code: "EIO" });
+      return remove(target, options);
+    });
+    try {
+      const result = await runNode(["--pr", "740", "--claim"], { cwd: lane, env: { ...claimEnv(stub), DEVLOOPS_RUN_ID: undefined, ...piClaimEnv("claimant") } });
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /injected lane unlock failure/u);
+    } finally { unlock.mockRestore(); }
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).runId, "pi-session-claimant");
+    assert.equal(JSON.parse(readFileSync(runnerStatePath(lane), "utf8")).activeRun?.runId, "pi-session-claimant");
+  });
 });
 
 test("Pi publication failure rolls back before the first unlock and leaves a later same-timestamp owner intact", async () => {
@@ -6549,6 +6577,25 @@ test("Pi unlinked issue claims heartbeat only after accepting the lane id and pa
     assert.equal(successor.runnerClaim, undefined);
     assert.equal(readFileSync(claimFile, "utf8"), released);
     assert.deepEqual(readdirSync(path.dirname(claimFile)), [path.basename(claimFile)]);
+  });
+});
+
+test("Pi --issue preview of a discovered open PR leaves a released owner and matching lane untouched", async () => {
+  await withTempDir(async (cwd) => {
+    const lane = await initPrClaimWorktree(cwd);
+    const env = piClaimEnv("claimant");
+    const started = await runPrStartup(lane, undefined, ["--pr", "740", "--claim"], env);
+    const { runId, statePath } = started.runContext;
+    writeRunContext({ runId, root: lane, atomic: "replace" });
+    const laneBefore = readFileSync(statePath, "utf8");
+    const released = await releaseRunnerOwnership({ repo: RUNNER_REPO, pr: 740, cwd: lane, runId });
+    assert.equal(released.status, "released");
+    const before = readFileSync(released.filePath, "utf8");
+    const preview = await runLinkedIssueStartup(lane, env, [], 740, { claim: false });
+    assert.equal(preview.canonicalStateSummary.target.pr, 740);
+    assert.equal(preview.runnerClaim, undefined);
+    assert.equal(readFileSync(statePath, "utf8"), laneBefore);
+    assert.equal(readFileSync(released.filePath, "utf8"), before);
   });
 });
 

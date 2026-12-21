@@ -1906,10 +1906,12 @@ async function withPrRunnerClaim(result, { pr, linkedPr, repo, cwd, env, publish
   let outcome;
   const claim = await claimRunnerOwnership({
     repo, pr, runId, cwd, env,
-    publish: publish === null || prepared.statePath === null ? null : () =>
+    publish: publish === null || prepared.statePath === null ? null : (markPublished) =>
       withCheckedPiLanePublication({ repo, pr, prepared, cwd, env }, () => {
         outcome = publish(result);
-        return outcome.bundleKind === "needs_reconcile" ? outcome : null;
+        if (outcome.bundleKind === "needs_reconcile") return outcome;
+        markPublished();
+        return null;
       }),
   });
   if (outcome?.bundleKind === "needs_reconcile") return outcome;

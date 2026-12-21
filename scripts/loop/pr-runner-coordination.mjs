@@ -156,17 +156,17 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
   const claimant = options.command === "claim" || options.command === "takeover";
   const piClaimant = claimant && !explicit ? resolveImplicitPiClaimant(env, cwd) : null;
   const runId = piClaimant?.runId ?? (explicit || resolveEnvRunId(env, { cwd }));
-  const publish = piClaimant === null ? null : () => {
-    // Under the PR lock, the shared publisher reuses only a verified matching
-    // file. The claimant's native session fallback cannot stand in for that file.
-    const prepared = ensureLaneRunContext({
-      env: { ...env, ...runContextEnv(runId) }, cwd, deferPiWrite: true, expectedStatePath: piClaimant.statePath,
-    });
-    return withCheckedPiLanePublication({ ...options, prepared, cwd, env }, () => {
+  // Validate a Pi claimant before touching PR ownership. Publication rechecks
+  // the prepared path and the live lane under the PR and lane locks.
+  const prepared = piClaimant === null ? null : ensureLaneRunContext({
+    env: { ...env, ...runContextEnv(runId) }, cwd, deferPiWrite: true, expectedStatePath: piClaimant.statePath,
+  });
+  const publish = prepared === null ? null : (markPublished) =>
+    withCheckedPiLanePublication({ ...options, prepared, cwd, env }, () => {
       publishPiLaneRunContext(prepared, { env, cwd });
+      markPublished();
       return null;
     });
-  };
   if (options.command === "claim") {
     return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs, env: remedyEnv, publish });
   }

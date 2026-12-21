@@ -3142,7 +3142,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         } else await claimRunnerOwnership({
           repo: options.repo,
           pr: options.pr,
-          runId: envRunId,
+          ...runnerIdentity,
           cwd: repoRoot,
           mode: "takeover",
           ...pinObservedClaim(observed),

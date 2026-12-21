@@ -5701,17 +5701,19 @@ test("upsert-checkpoint-verdict renews the lane's aged claim through the run-con
   }, { prefix: "dev-loops-upsert-run-context-" });
 });
 
-test("upsert-checkpoint-verdict does not renew an aged Pi claim after another PR replaces its lane id", async () => {
+for (const incumbent of ["pi-session-A", "old-owner"]) test(`upsert-checkpoint-verdict keeps the aged ${incumbent} claim when another PR replaces its lane id`, async () => {
   await withTempDir(async (cwd) => {
     await writeFile(path.join(cwd, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");
     await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
     const repo = "owner/repo";
     const file = writeRunContext({ runId: "pi-session-A", root: cwd });
-    const aged = await claimRunnerOwnership({ repo, pr: 17, cwd, runId: "pi-session-A", now: "2000-01-01T00:00:00.000Z" });
+    const aged = await claimRunnerOwnership({ repo, pr: 17, cwd, runId: incumbent, now: "2000-01-01T00:00:00.000Z" });
     const before = await readFile(aged.filePath, "utf8");
     let replacement;
+    let staleStatus;
     const detectStale = async (args) => {
       const observed = await detectStaleRunner(args);
+      staleStatus = observed.status;
       replacement = await runPrRunnerCoordination({ command: "claim", repo, pr: 18 }, {
         cwd, env: { [NATIVE_PI_SESSION_MARKER]: "B" },
       });
@@ -5721,6 +5723,7 @@ test("upsert-checkpoint-verdict does not renew an aged Pi claim after another PR
       env: runIdFreeEnv({ [NATIVE_PI_SESSION_MARKER]: "child" }), repoRoot: cwd, detectStale,
       runChild: async () => { throw new Error("stop after the stale preamble"); },
     }).catch(() => {});
+    assert.equal(staleStatus, "stale_runner");
     assert.equal(replacement?.status, "claimed_new");
     assert.equal(JSON.parse(await readFile(file, "utf8")).runId, "pi-session-B");
     assert.equal(await readFile(aged.filePath, "utf8"), before);

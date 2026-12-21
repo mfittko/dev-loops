@@ -2044,6 +2044,196 @@ for (const code of ["EACCES", "EIO"]) test(`Pi publication rolls back on incumbe
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test("Pi takeover preserves both published records when lane unlock fails", async () => {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-pi-unlock-")));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const target = { repo: "owner/repo", pr: 740, cwd };
+    await claimRunnerOwnership({ ...target, runId: "pi-session-A", now: "2000-01-01T00:00:00.000Z" });
+    const file = writeRunContext({ runId: "pi-session-A", root: cwd });
+    const remove = fsPromises.rm;
+    const unlock = spyOn(fsPromises, "rm").mockImplementation((target, options) => {
+      if (target === `${file}.lock`) throw Object.assign(new Error("injected lane unlock failure"), { code: "EIO" });
+      return remove(target, options);
+    });
+    try {
+      await assert.rejects(runPrRunnerCoordination({ ...target, command: "takeover" }, {
+        cwd, env: { [NATIVE_PI_SESSION_MARKER]: "B" },
+      }), /injected lane unlock failure/);
+    } finally { unlock.mockRestore(); }
+    assert.equal(JSON.parse(await readFile(file, "utf8")).runId, "pi-session-B");
+    assert.equal((await loadRunnerCoordinationState(target)).state.activeRun.runId, "pi-session-B");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+for (const command of ["claim", "takeover"]) test(`invalid implicit Pi ${command} leaves a vacant or released PR untouched`, async () => {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-pi-invalid-id-")));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const target = { repo: "owner/repo", pr: 740, cwd };
+    const file = writeRunContext({ runId: "pi-session-old", root: cwd });
+    const laneBefore = await readFile(file, "utf8");
+    const run = (id) => runPrRunnerCoordination({ ...target, command }, { cwd, env: { [NATIVE_PI_SESSION_MARKER]: id } });
+    const invalid = () => assert.rejects(run("bad id"), /Invalid Pi run id for the lane file/u);
+    const claimFile = defaultRunnerCoordinationFilePathForTarget(target, cwd);
+    await invalid();
+    await assert.rejects(readFile(claimFile), { code: "ENOENT" });
+    await claimRunnerOwnership({ ...target, runId: "pi-session-old" });
+    await releaseRunnerOwnership({ ...target, runId: "pi-session-old" });
+    const before = await readFile(claimFile, "utf8");
+    await invalid();
+    assert.equal(await readFile(claimFile, "utf8"), before);
+    assert.equal(await readFile(file, "utf8"), laneBefore);
+    assert.equal((await run("claimant")).runId, "pi-session-claimant");
+    assert.equal(JSON.parse(await readFile(file, "utf8")).runId, "pi-session-claimant");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+for (const recordType of ["file", "symlink"]) test(`Pi publication and handoff retain a live lane with a canonical ${recordType} record`, async () => {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-pi-record-type-")));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const target = { repo: "owner/repo", pr: 740, cwd };
+    const owner = await claimRunnerOwnership({ ...target, runId: "pi-session-A" });
+    const file = writeRunContext({ runId: "pi-session-A", root: cwd });
+    const before = await readFile(file, "utf8");
+    if (recordType === "symlink") {
+      const redirected = path.join(cwd, "redirected.json");
+      await rename(owner.filePath, redirected);
+      await symlink(redirected, owner.filePath);
+    }
+    assert.equal((await loadRunnerCoordinationState(target)).state.activeRun.runId, "pi-session-A");
+    const contender = runPrRunnerCoordination({ ...target, pr: 741, command: "claim" }, {
+      cwd, env: { [NATIVE_PI_SESSION_MARKER]: "B" },
+    });
+    if (recordType === "symlink") await assert.rejects(contender, /runner coordination.*symlink/iu);
+    else assert.equal((await contender).error, "active_run_exists");
+    assert.equal(await readFile(file, "utf8"), before);
+    assert.equal((await handoffRunnerOwnership({ ...target, pr: 741, env: { [NATIVE_PI_SESSION_MARKER]: "A" } })).status, "handoff_noop");
+    assert.equal(await readFile(file, "utf8"), before);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+for (const failure of ["sibling unlock", "root ENOENT", "nested ENOENT", "root ENOTDIR"]) test(`Pi live owner scan handles ${failure}`, async () => {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-pi-scan-")));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const target = { repo: "owner/repo", pr: 740, cwd };
+    const file = writeRunContext({ runId: "pi-session-A", root: cwd });
+    const before = await readFile(file, "utf8");
+    const repoDir = path.dirname(defaultRunnerCoordinationFilePathForTarget(target, cwd));
+    const root = path.dirname(path.dirname(repoDir));
+    const siblingLock = `${defaultRunnerCoordinationFilePathForTarget({ ...target, pr: 742 }, cwd)}.lock`;
+    if (failure !== "root ENOENT") await claimRunnerOwnership({ ...target, runId: "pi-session-A" });
+    if (failure === "sibling unlock") await mkdir(siblingLock);
+    const readdir = fs.readdirSync;
+    const scan = spyOn(fs, "readdirSync").mockImplementation((dir, options) => {
+      const fail = (code) => { throw Object.assign(new Error(`injected scan ${code}`), { code }); };
+      if (dir === root && failure.startsWith("root ")) fail(failure.split(" ")[1]);
+      if (failure === "nested ENOENT" && (dir === repoDir || (dir === root && options?.recursive))) fail("ENOENT");
+      if (failure === "sibling unlock" && (dir === repoDir || (dir === root && options?.recursive))) {
+        fs.rmSync(siblingLock, { recursive: true, force: true });
+        if (options?.recursive) fail("ENOENT"); // Simulate the descent losing a lock it already listed.
+      }
+      return readdir(dir, options);
+    });
+    try {
+      const contender = runPrRunnerCoordination({ ...target, pr: 741, command: "claim" }, {
+        cwd, env: { [NATIVE_PI_SESSION_MARKER]: "B" },
+      });
+      if (failure === "root ENOENT") assert.equal((await contender).status, "claimed_new");
+      else {
+        // Handoff also uses the scan; restore the sibling lock to simulate a second unlock.
+        try {
+          if (failure === "sibling unlock") assert.equal((await contender).error, "active_run_exists");
+          else await assert.rejects(contender, /injected scan ENO/u);
+        } finally {
+          if (failure === "sibling unlock") await mkdir(siblingLock, { recursive: true });
+          await handoffRunnerOwnership({ ...target, pr: 741, env: { [NATIVE_PI_SESSION_MARKER]: "A" } });
+          assert.equal(await readFile(file, "utf8"), before);
+        }
+      }
+    } finally { scan.mockRestore(); }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+for (const requireExisting of [false, true]) test(`Pi first writer refuses an id displaced before the PR lock (requireExisting=${requireExisting})`, async () => {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-pi-first-writer-")));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const target = { repo: "owner/repo", pr: 740, cwd };
+    writeRunContext({ runId: "pi-session-A", root: cwd });
+    const claimFile = defaultRunnerCoordinationFilePathForTarget(target, cwd);
+    const probe = () => ensureAsyncRunnerOwnership({ ...target, requireExisting, env: { [NATIVE_PI_SESSION_MARKER]: "child" } });
+    const realMkdir = fsPromises.mkdir;
+    const mkdirSpy = spyOn(fsPromises, "mkdir").mockImplementation(async (dir, options) => {
+      if (dir === `${claimFile}.lock`) {
+        assert.equal((await runPrRunnerCoordination({ ...target, pr: 741, command: "claim" }, {
+          cwd, env: { [NATIVE_PI_SESSION_MARKER]: "B" },
+        })).status, "claimed_new");
+      }
+      return realMkdir(dir, options);
+    });
+    try {
+      const refused = await probe();
+      assert.equal(refused.error, "ownership_lost");
+      assert.match(refused.message, /no longer has a verified Pi lane identity/u);
+      await assert.rejects(readFile(claimFile), { code: "ENOENT" });
+    } finally { mkdirSpy.mockRestore(); }
+    await releaseRunnerOwnership({ ...target, pr: 741, runId: "pi-session-B" });
+    writeRunContext({ runId: "pi-session-A", root: cwd, atomic: "replace" });
+    const matching = await probe();
+    assert.equal(matching.status, "claimed_new");
+    assert.equal(matching.activeRun.runId, "pi-session-A");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("Pi automatic stale takeover requires its original lane file even with the same PR generation", async () => {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-pi-stale-takeover-")));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: .git-common/worktrees/lane\n");
+    const target = { repo: "owner/repo", pr: 740, cwd };
+    const prior = await claimRunnerOwnership({ ...target, runId: "old-owner", now: "2000-01-01T00:00:00.000Z" });
+    const before = await readFile(prior.filePath, "utf8");
+    writeRunContext({ runId: "pi-session-A", root: cwd });
+    const options = { ...target, env: { [NATIVE_PI_SESSION_MARKER]: "child" }, supersedeStale: true };
+    const refused = await ensureAsyncRunnerOwnership({ ...options, detectStale: async (args) => {
+      const observed = await detectStaleRunner(args);
+      assert.equal(observed.status, "stale_runner");
+      assert.equal((await runPrRunnerCoordination({ ...target, pr: 741, command: "claim" }, {
+        cwd, env: { [NATIVE_PI_SESSION_MARKER]: "B" },
+      })).status, "claimed_new");
+      return observed;
+    } });
+    assert.equal(refused.error, "ownership_lost");
+    assert.equal(await readFile(prior.filePath, "utf8"), before);
+    await releaseRunnerOwnership({ ...target, pr: 741, runId: "pi-session-B" });
+    writeRunContext({ runId: "pi-session-A", root: cwd, atomic: "replace" });
+    const matching = await ensureAsyncRunnerOwnership(options);
+    assert.equal(matching.status, "taken_over");
+    assert.equal(matching.activeRun.runId, "pi-session-A");
+    assert.equal(matching.recovery.displacedRunId, "old-owner");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("stale takeover remedy preserves explicit run ids with spaces and embedded quotes", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "runner-remedy-"));
+  try {
+    const target = { repo: "owner/repo", pr: 740, cwd };
+    const args = ["--repo", target.repo, "--pr", String(target.pr)];
+    for (const id of ["merge run", "merge'run"]) {
+      await claimRunnerOwnership({ ...target, runId: "old-owner", now: "2000-01-01T00:00:00.000Z" });
+      const result = await runNode(cliScript, ["claim", ...args, "--run-id", id], { cwd });
+      assert.equal(result.code, 1);
+      const remedy = /Run: pr-runner-coordination\.mjs (takeover .*?)\.$/u.exec(JSON.parse(result.stderr).message);
+      assert.ok(remedy, result.stderr);
+      const { stdout } = await execFileAsync("sh", ["-c", `exec node "$0" ${remedy[1]}`, path.resolve(cliScript)], { cwd, timeout: 5000 });
+      assert.equal(JSON.parse(stdout).activeRun.runId, id);
+      await releaseRunnerOwnership({ ...target, runId: id });
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test("overlapping Pi claims in two processes leave one live lane identity and no stranded loser", async () => {
   const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-pi-overlap-")));
   try {

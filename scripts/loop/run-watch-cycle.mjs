@@ -13,10 +13,10 @@ import { runHandoff } from "./copilot-pr-handoff.mjs";
 import { STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
 import { detectCopilotSessionActivity } from "./detect-copilot-session-activity.mjs";
-import { ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim } from "./_pr-runner-coordination.mjs";
+import { ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim, resolveRunnerAssertionIdentity } from "./_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mjs";
-import { isClaudeHarness, resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { isClaudeHarness, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { assertNoOverlappingObserver, resolveWatchOwnership } from "@dev-loops/core/loop/watcher-exclusivity";
 import { buildExecutionUnitRecord } from "@dev-loops/core/loop/execution-record";
 import { parseArgs } from "node:util";
@@ -348,7 +348,8 @@ async function gateWatcherExclusivity(
   { repo, pr, head, waitKind, env, cwd },
   { recordWatchClaimImpl = defaultRecordWatchClaim, nowMs = Date.now(), staleAfterMs } = {},
 ) {
-  const runId = resolveRunId(env, { cwd });
+  const identity = resolveRunnerAssertionIdentity(env, cwd);
+  const { runId } = identity;
   if (runId === null) {
     if (resolveRuntimeHarness(env) === "codex") {
       return { engaged: true, ok: false, reason: "unverified_codex_context", target: `${repo}#${pr}`, waitKind };
@@ -359,7 +360,7 @@ async function gateWatcherExclusivity(
   if (typeof head !== "string" || head.trim().length === 0) {
     return { engaged: true, ok: false, reason: "missing_head", target, waitKind };
   }
-  const claim = await recordWatchClaimImpl({ repo, pr, runId, head: head.trim(), waitKind, cwd });
+  const claim = await recordWatchClaimImpl({ repo, pr, ...identity, head: head.trim(), waitKind, cwd });
   if (!claim.ok) {
     // Not the boundary owner — a watcher here would be a second observer.
     let prohibition = null;
