@@ -308,10 +308,15 @@ export async function runCli(
       error,
       recovery: `Staging failed. Hand the operator ${htmlPath} and ${reviewFile}. ` +
         `GitHub may have accepted the POST, so check the PR for an own pending review before you rerun the report. ` +
-        `To clean up, run loop ui-review-teardown --repo-root <p> --provision-result <p> --report-result ${reportResult} ` +
-        `(--confirm also prunes a published gist).`,
+        `To clean up, run loop ui-review-teardown --repo-root <p> --provision-result <p> --report-result ${reportResult} [--drive-result <p>]. ` +
+        `--confirm also drops the drive's rows, removes the worktree and prunes a published gist, so first copy any artifact out of the worktree.`,
     }),
   };
+  // stderr keeps the handoff when --silent, --jq, --fields or a failed --out write drop it from the result.
+  if (error !== null) {
+    const gist = hosting.gist ? ` gist: ${hosting.gist.url}` : "";
+    stderr.write(`[ui-review-report] staging failed: ${error.replace(/\s*[\r\n]+\s*/gu, " ")} ${result.recovery}${gist}\n`);
+  }
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
 }
 

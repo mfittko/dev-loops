@@ -649,18 +649,20 @@ test("runCli: a refused staging keeps the artifacts and returns a recovery resul
   const args = ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", htmlPath];
   const run = async (extra, error) => {
     let text = "";
+    let errText = "";
     const { runChild } = makeGhMock([{ stdout: "https://gist.github.com/o/abc123\n", assertArgs: ["gist", "create"] }]);
     await runCli([...args, ...extra], {
-      stdout: { write: (s) => { text += s; return true; } }, stderr: { write: () => true }, env: {}, run: runChild,
+      stdout: { write: (s) => { text += s; return true; } }, stderr: { write: (s) => { errText += s; return true; } }, env: {}, run: runChild,
       loadLiveHead: () => HEAD_SHA, postReview: () => { throw error; },
     });
     const exitCode = process.exitCode;
     process.exitCode = 0;
-    return { exitCode, result: JSON.parse(text) };
+    return { exitCode, errText, result: JSON.parse(text) };
   };
 
-  const { exitCode, result } = await run(["--out", out], Object.assign(new Error("Command failed"), { stderr: "approval refused\n" }));
+  const { exitCode, errText, result } = await run(["--out", out], Object.assign(new Error("Command failed"), { stderr: "approval refused\n" }));
   assert.equal(exitCode, 1);
+  assert.ok(errText.includes(`[ui-review-report] staging failed: approval refused ${result.recovery} gist: https://gist.github.com/o/abc123\n`));
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), result);
   assert.equal(result.ok, false);
   assert.equal(result.review, null);
@@ -672,7 +674,7 @@ test("runCli: a refused staging keeps the artifacts and returns a recovery resul
   assert.ok(readFileSync(result.htmlPath, "utf8") && readFileSync(result.reviewFile, "utf8"));
   assert.ok(result.recovery.includes(htmlPath) && result.recovery.includes(result.reviewFile));
   assert.match(result.recovery, /loop ui-review-teardown --repo-root <p> --provision-result <p> --report-result /);
-  assert.ok(result.recovery.includes(`--report-result '${dir}/it'\\''s out.json'`));
+  assert.ok(result.recovery.includes(`--report-result '${dir}/it'\\''s out.json' [--drive-result <p>]`));
   assert.match(result.recovery, /check the PR for an own pending review before .*rerun/i);
 
   const bare = await run([], new Error("spawn failed"));

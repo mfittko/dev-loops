@@ -177,11 +177,11 @@ GitHub calls on the Comment path, for the permissions of an approval step:
 - Report: the `loop info` read, a secret gist (`gh gist create`, off Claude Code only, without `--hosted-url`) and the pending-review POST with no `event`.
 - Report with `--dry-run`: the `loop info` read only.
 - Submit without `--confirmed-preview`: reads only.
-- Submit with `--confirmed-preview`: the `COMMENT` event and the read-back.
+- Submit with `--confirmed-preview`: the same reads, the `COMMENT` event and the read-back.
 
 A Comment-only authorization covers the pending-review POST and the `COMMENT` event, because only the `COMMENT` submit publishes the staged review. A pending review is visible only to its author and approves nothing. Under a Comment-only authorization, run the report without `--submit-authorized`, which only records `REQUEST_CHANGES` guidance.
 
-When staging is refused, hand the operator `htmlPath` and `reviewFile`, and run teardown with the report result file as `--report-result`. When an approval step refuses the report command before it runs, rerun it with `--dry-run --out <p>`: that run writes the artifact and the review file and makes no GitHub write. When the poster fails inside the run, the report exits 1 with `ok: false`, `error` and `recovery`. GitHub may have accepted the POST, so check the PR for an own pending review before you rerun the report.
+When staging is refused, hand the operator `htmlPath` and `reviewFile`, and run teardown with the report result file as `--report-result`. Teardown with `--confirm` also drops the drive's rows, removes the worktree and prunes a published gist, so first copy any artifact out of the worktree. When an approval step refuses the report command before it runs, rerun it with `--dry-run --out <p>`: that run writes the artifact and the review file and makes no GitHub write. When the poster fails inside the run, the report exits 1 with `ok: false`, `error` and `recovery`. GitHub may have accepted the POST, so check the PR for an own pending review before you rerun the report.
 
 The stage always produces a CSP-safe, fully inlined HTML artifact. The hosting path per harness and its fail-closed case are in [Artifact hosting (Stage 4)](../docs/ui-review-recipe-contract.md#artifact-hosting-stage-4). The review body links a hosted artifact when one exists and otherwise states the artifact is unhosted with the reason, so the review never blocks on hosting.
 
