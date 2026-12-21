@@ -35,7 +35,7 @@ import {
   normalizeFixerDispositionHandoff,
 } from "@dev-loops/core/loop/fixer-disposition";
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
-import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
+import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
 import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, readOperatorRoundGrant, refusesPastScopedRound } from "../github/write-gate-context.mjs";
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
@@ -1513,7 +1513,7 @@ export function declineClosedActFps(context, logs, items) {
  * `blockers` are the GATE-EXEC-SOFT-CAP blockers: those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer.
  * A hand-edited sealed ledger throws OUT_OF_BAND_WRITE.
  */
-export async function resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge =({ fromHead, head, mainRef, repoRoot: root }) => convergedCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }) {
+export async function resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge =({ fromHead, head, mainRef, repoRoot: root }) => fixerEmitCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const options = { repo: context.repo, pr: context.pr, gate, headSha: head };

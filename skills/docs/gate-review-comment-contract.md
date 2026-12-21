@@ -408,7 +408,7 @@ stands over open judge act items: the `GATE-EXEC-NO-DEAD-END` body-only post bel
 clean current-head `pre_approval_gate`.
 
 A body-only round (`GATE-EXEC-NO-DEAD-END`, ADR 0271, ADR 0332) renders the same line at the reviewed head with
-the fixer commit equal to the PR head, or to a commit that a later base merge carries from under the full base-merge carry classifier (`convergedCarryAccepts`, ADR 0294; see
+the fixer commit equal to the PR head, or to a commit that a later base merge carries from under the full base-merge carry classifier (`fixerEmitCarryAccepts`, ADR 0294; see
 `GATE-EXEC-BASE-MERGE-VERDICT-CARRY` for the converged carry origin); its digest is the sha256 of the body-only evidence (the reviewed and
 live PR-body digests and the act list).
 

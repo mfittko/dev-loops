@@ -6,6 +6,8 @@ Accepted — 2026-10-19 ([PR 2820](https://github.com/mfittko/dev-loops/pull/282
 
 Amends [0096](./0096-integrate-base-before-every-gate-round.md), [0008](./0008-fail-closed-gate-comment-evidence.md) and [0030](./0030-angle-carry-forward-fail-closed.md).
 
+Amended by [ADR 4195](./4195-drop-the-gate-tooling-rule-from-the-base-merge-carry.md): the gate-tooling rule (a base delta that touches gate tooling or config forces `full_regate`) lapses; the base delta paths outside the PR paths no longer matter.
+
 ## Context
 
 ADR 0096 integrates the base branch before every gate round. `GATE-EXEC-REGATE-MANDATORY` then requires a full gate round on every new head, including a head that only merged the base. With several parallel workstreams, every merge to the base restarts gate rounds on every open PR. In a consumer repo, one PR ran nine `draft_gate` rounds in about three hours, and a three-PR stack multiplied each base move across all branches ([issue 2752](https://github.com/mfittko/dev-loops/issues/2752)). ADR 0008 ties gate passage to head-SHA-keyed comment evidence, and ADR 0030 limits carry-forward to named angles. Neither record lets a whole verdict carry across a head that did not change the PR's own patch. Records 0096, 0008 and 0030 stay unedited.

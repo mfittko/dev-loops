@@ -386,7 +386,7 @@ async function emitPlan({
     },
   });
   // Fixer-emit carry seam (issue 2752 slice 4, ADR 0282): the origin head is the head of the latest closed earlier ledger. It is returned only when the gate's
-  // verdict is posted there and every PR blob is unchanged at the PR head (tooling rule ignored, nothing recorded). Any failure returns null (fail closed).
+  // verdict is posted there and every PR blob is unchanged at the PR head (nothing recorded). Any failure returns null (fail closed).
   const verdictPosted = (m) => Boolean(m?.[gate]?.visible && m[gate].contractComplete === true);
   let carryMemo;
   const ledgerPath = (head) => path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate, headSha: head, tmpRoot: tmpRoot || resolveGateArtifactTmpRoot(resolveRepoRoot(cwd)) }));

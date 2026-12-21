@@ -6,6 +6,8 @@ Accepted, 2026-11-20 ([issue 3306](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [0096](./0096-integrate-base-before-every-gate-round.md) and [0156](./0156-carry-gate-verdict-across-base-only-merge.md). Records 0096 and 0156 stay unedited.
 
+Amended by [ADR 4195](./4195-drop-the-gate-tooling-rule-from-the-base-merge-carry.md): the path list, `isGateToolingPath` and the import-graph test lapse with the gate-tooling rule.
+
 ## Context
 
 ADR 0096 keeps gate rounds on current gate tooling. The carry classifier of ADR 0156 enforced that with a broad path list: `skills/`, `scripts/`, `agents/`, `cli/`, `lib/`, `schemas/`, `extension/`, `commands/`, `.claude/`, `.pi/`, `packages/core/src/`, `.github/`, `AGENTS.md` and the lockfiles. In this repo nearly every merge to main touches one of these paths. Nearly every clean base merge therefore classified `full_regate`. On 2026-11-19 and 2026-11-20 base merges made in-flight PRs stale about ten times a day, and each one cost a full gate round with "nothing carried forward". A change to an unrelated script, a test helper or a lockfile cannot change a review outcome.
