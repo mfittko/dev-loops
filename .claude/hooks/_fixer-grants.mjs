@@ -94,8 +94,12 @@ const bindingPath = (mainRoot, workOrderRef, workOrderDigest, executionIdentity,
  */
 export function parseFixerPullCommand(command, mainRoot) {
   const template = parseRoleTemplatePullLine(command);
-  const executionIdentity = template ? template.executionIdentity : (parseRootContextPullLine(command) ?? parseSanctionedPullLine(command))?.executionIdentity;
+  const context = template ? null : parseRootContextPullLine(command) ?? parseSanctionedPullLine(command);
+  const executionIdentity = (template ?? context)?.executionIdentity;
   if (!isFixerExecution(executionIdentity)) return null;
+  // A named root binds only when it is the main checkout that holds the entry, as indexedPullBinding requires of the worker roots.
+  const named = (template ?? context).root;
+  if (named && realpathNearestExisting(named) !== mainRoot) return null;
   const binding = indexedBinding(mainRoot, executionIdentity, "fixer");
   return binding && template ? { ...binding, template: true } : binding;
 }
