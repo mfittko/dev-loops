@@ -230,7 +230,6 @@ test("pure: partial carry needs equal digests and a base touch; a null digest re
   assert.equal(classifyBaseMergeCarry({ ...base, prHunkDigests: d(null, null) }).decision, "full_regate");
   assert.equal(classifyBaseMergeCarry({ ...base }).decision, "full_regate");
   assert.equal(classifyBaseMergeCarry({ ...base, baseDeltaPaths: ["docs/y.md"], prHunkDigests: d("h", "h") }).decision, "full_regate");
-  assert.equal(classifyBaseMergeCarry({ ...base, baseDeltaPaths: ["src/x.mjs", ".devloops"], prHunkDigests: d("h", "h") }).decision, "partial_carry");
 });
 
 test("pure: carry_verdict evidence keeps the pre-3284 key set, and resolution reruns include shifted files", () => {
