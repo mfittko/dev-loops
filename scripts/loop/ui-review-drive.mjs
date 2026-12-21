@@ -61,8 +61,9 @@ Output (stdout, JSON):
   each rowManifest record (a mutating step), so Stage-5 teardown can drop exactly those rows.
   On the walk (non-stopped) path the envelope also carries "screensSkipped": number
   (steps dropped past the maxScreenshots cap).
-  With --profile light, a stopped envelope also carries "recovery": string (the grant reader's
-  recovery on the grant stop, "operator" otherwise).
+  With --profile light, the grant stop and the missing uiReview.light stop also carry
+  "recovery": string (the grant reader's recovery on the grant stop, "operator" on the missing
+  recipe stop).
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
