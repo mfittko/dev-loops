@@ -1825,7 +1825,7 @@ test("decideBashGate denies a fixer pull that is not the exact sanctioned line a
       const d = decideBashGate({ command, agentType });
       assert.equal(d.decision, "deny", command);
       assert.ok(d.reason.includes(`\`${pull}\``), d.reason);
-      assert.match(d.reason, /alone, with no prefix, suffix, redirect/);
+      assert.match(d.reason, /alone, exactly as dispatched, with no suffix, redirect/);
       assert.doesNotMatch(d.reason, /3-flag/);
     }
   }

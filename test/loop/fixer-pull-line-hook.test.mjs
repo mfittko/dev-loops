@@ -64,7 +64,7 @@ test("a suffixed, prefixed or redirected fixer pull line is denied with the exac
       const { decision, reason } = bash(root, command);
       assert.equal(decision, "deny", command);
       assert.ok(reason.includes(`\`${LINE}\``), reason);
-      assert.match(reason, /alone, with no prefix, suffix, redirect/);
+      assert.match(reason, /alone, exactly as dispatched, with no suffix, redirect/);
       assert.equal(existsSync(markersDir(root)) && readdirSync(markersDir(root)).length > 0, false, command);
     }
   });
@@ -83,6 +83,30 @@ test("a root form of the pull line whose root holds no index entry is denied wit
     assert.equal(decision, "deny");
     assert.match(reason, /FIXER_PULL_LINE/);
     assert.equal(existsSync(markersDir(root)) && readdirSync(markersDir(root)).length > 0, false);
+  });
+});
+
+test("a root form naming a subdirectory or a linked worktree of the repository records no binding", async () => {
+  await withRepo(async (root) => {
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, env: env() });
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    const linked = `${root}-linked`;
+    git("worktree", "add", "-q", "--detach", linked);
+    const sub = path.join(root, "src");
+    await mkdir(sub);
+    for (const named of [sub, linked]) {
+      const { decision, reason } = bash(root, `dev-loops-run --repo-root ${named} scripts/github/pull-work-order.mjs ${ID}`);
+      assert.equal(decision, "deny", named);
+      assert.match(reason, /FIXER_PULL_LINE/);
+      assert.equal(existsSync(markersDir(root)) && readdirSync(markersDir(root)).length > 0, false, named);
+    }
+    // Even with an index entry under the named root, the binding is read only for the main checkout.
+    await writeExecutionIndex(path.join(sub, "tmp"), ENTRY);
+    assert.equal(parseFixerPullCommand(`dev-loops-run --repo-root ${sub} scripts/github/pull-work-order.mjs ${ID}`, root), null);
+    assert.equal(parseFixerPullCommand(`dev-loops-run --repo-root ${sub} scripts/github/pull-work-order.mjs --role fixer ${ID}`, root), null);
+    bash(root, `dev-loops-run --repo-root ${sub} scripts/github/pull-work-order.mjs ${ID}`);
+    assert.equal(existsSync(markersDir(root)) && readdirSync(markersDir(root)).length > 0, false, "the passing hook check records nothing");
+    assert.deepEqual(parseFixerPullCommand(`dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${ID}`, root), ENTRY);
   });
 });
 

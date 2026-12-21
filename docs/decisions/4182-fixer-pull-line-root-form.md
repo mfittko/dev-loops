@@ -25,4 +25,6 @@ Rejected alternatives:
 
 ## Consequences
 
-A fixer in a cross-repository loop pulls and binds, and writes in the worktree of B. A fixer that did not pull is still denied. A hand-written root form that names a linked worktree of B passes the hook check when it holds an index entry and records no binding, because the hook reads the index only under the main checkout.
+A fixer in a cross-repository loop pulls and binds, and writes in the worktree of B. A fixer that did not pull is still denied. A root that is not the main checkout holding the entry records no binding: a hand-written root form that names a subdirectory or a linked worktree of B can pass the hook check when it holds an index entry, and `parseFixerPullCommand` returns null unless the realpath of the named root equals the main checkout.
+
+A fixer in any session can now bind a fixer unit of any repository on disk by naming that repository's root and the unit's identity. Replacement re-pulls already trust an agent that knows the identity, so this adds no new kind of privilege.

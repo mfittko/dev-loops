@@ -39,6 +39,7 @@ const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mjs");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
 const HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-write-guard.mjs");
+const LAUNCHER = path.join(REPO_ROOT, ".claude/bin/dev-loops-run");
 const REPO = "o/r";
 const PR = 7;
 // The tmp root of an emitted unit: the dispatch pointer names its checkout with `--repo-root`.
@@ -1764,10 +1765,16 @@ test("F5: a fixer of a second repository writes after its root-form pulls, with 
       await writeFile(target, "x\n");
       assert.equal(hook(sessionRepo, target), "deny", "a fixer that did not pull has no grant");
       assert.equal(bash(sessionRepo, `${contextLine}; :`), "deny", "a modified pull line binds nothing");
+      // Run each printed line itself through the launcher, from the session repository, as the fixer's shell does.
+      const pullLine = (line) => spawnSync(process.execPath, [LAUNCHER, ...line.split(" ").slice(1)], { cwd: sessionRepo, encoding: "utf8", env: gitFreeEnv() }).status;
+      const markerCount = async () => (await readdir(path.join(root, "tmp", "work-order-receipts", "fixer-agents")).catch(() => [])).length;
       assert.equal(bash(sessionRepo, contextLine), "allow");
-      assert.equal(spawnSync("node", [PULL, unit.executionIdentity], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }).status, 0);
+      assert.equal(pullLine(contextLine), 0);
+      const before = await markerCount();
+      assert.equal(bash(sessionRepo, `${templateLine}; :`), "deny", "a modified template line binds nothing");
+      assert.equal(await markerCount(), before, "the modified line left the marker count unchanged");
       assert.equal(bash(sessionRepo, templateLine), "allow");
-      assert.equal(spawnSync("node", [PULL, "--role", "fixer", unit.executionIdentity], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }).status, 0);
+      assert.equal(pullLine(templateLine), 0);
       assert.equal(hook(sessionRepo, target), "allow");
       assert.equal(hook(sessionRepo, target, "agent-b"), "deny", "another agent never pulled");
       const markers = (repo) => readdir(path.join(repo, "tmp", "work-order-receipts", "fixer-agents")).catch(() => []);

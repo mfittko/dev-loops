@@ -243,10 +243,11 @@ export function decideBashGate({
       decision: "deny",
       reason: withHookMarker("FIXER_PULL_LINE",
         "Fixer pull boundary (agents/fixer.agent.md, ADR 0107): the fixer's grant binding is recorded only for the exact " +
-        `dispatched pull line. Run it again exactly as dispatched: \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, ` +
-        "alone, with no prefix, suffix, redirect, chaining or `cd`. " +
-        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way. ` +
-        "Either line also takes the `--repo-root <root>` prefix, with an absolute safe root that holds the execution index entry."),
+        "dispatched pull line. Run the dispatched pull line again, alone, exactly as dispatched, with no suffix, redirect, chaining or `cd`. " +
+        `It is \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, or the same line with \`--repo-root <root>\` ` +
+        "(an absolute safe root with no `..` that holds the execution index entry). " +
+        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way.` +
+        (/--repo-root/.test(command) ? " The denied command carried a `--repo-root`: its root holds no execution index entry or has a `..` segment, so run the dispatched root form with the root it names." : "")),
     };
   }
   if (typeof command !== "string") {
