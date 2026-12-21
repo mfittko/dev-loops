@@ -268,7 +268,7 @@ Optional. The matrix that `loop ui-review-drive --profile light --pr <n> [--repo
 
 Locale support: the drive sets the browser context `locale` and replaces `{locale}` in the state path. An app that picks its locale from a cookie or a stored user setting ignores both, and its locale columns render the same text.
 
-The caps in `uiReview.caps` still apply. A matrix over the caps reports every dropped cell as `missing` in the drive `coverage`, and the review is incomplete. Reduce the states, viewports or locales until no cell is missing.
+The caps in `uiReview.caps` still apply. The drive runs once per locale, so the caps apply to each locale column: the states must fit `maxFlows`, the viewports must fit `maxStepsPerFlow`, and states times viewports must fit `maxScreenshots`. A matrix over the caps reports every dropped cell as `missing` in the drive `coverage`, and the review is incomplete. Reduce the states, viewports or locales until no cell is missing. A cell dropped inside one locale column clears only when the states or viewports shrink.
 
 ```yaml
 uiReview:

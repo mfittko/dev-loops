@@ -691,7 +691,11 @@ describe("schema validation", () => {
     test("an empty viewports list fails at viewports", () => failsAt(light({ viewports: [] }), "viewports"));
     test("a duplicate state name fails at the second state", () => failsAt(light({ states: [{ name: "a", path: "/a" }, { name: "a", path: "/b" }] }), "states", 1));
     test("a duplicate locale fails at the second locale", () => failsAt(light({ locales: ["en-US", "en-US"] }), "locales", 1));
-    test("an unknown key under light fails", () => assert.ok(!parse(light({ flows: [] })).success));
+    test("state names with one slug fail at the second state", () => failsAt(light({ states: [{ name: "Checkout Summary", path: "/a" }, { name: "checkout-summary", path: "/b" }] }), "states", 1));
+    test("locales with one slug fail at the second locale", () => failsAt(light({ locales: ["en-US", "en_US"] }), "locales", 1));
+    test("a state plus locale pair that collides with another pair fails", () => failsAt(light({ states: [{ name: "a b", path: "/a" }, { name: "a", path: "/b" }], locales: ["c", "b c"] }), "states"));
+    test("two distinct state names and locales load", () => assert.ok(parse(light({ states: [{ name: "checkout summary", path: "/a" }, { name: "cart", path: "/b" }], locales: ["en-US", "de-DE"] })).success));
+    test("an unknown key under light fails",() => assert.ok(!parse(light({ flows: [] })).success));
     test("an unknown key on a state fails", () => assert.ok(!parse(light({ states: [{ name: "a", path: "/a", click: "#x" }] })).success));
   });
 

@@ -936,16 +936,25 @@ const UiReviewLightConfig = z.strictObject({
   viewports: z.array(z.strictObject({ width: z.number().int().positive(), height: z.number().int().positive() })).min(1),
   locales: z.array(z.string().trim().min(1)).min(1).optional(),
 }).superRefine((light, ctx) => {
+  // The capture directory keys on this slug (normalizeUiStateSegment in scripts/loop/ui-review-capture.mjs), so compare slugs, not raw names.
+  const slug = (v) => v.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "");
   const dup = (items, key, field) => {
     const seen = new Set();
     items.forEach((item, i) => {
       const k = key(item);
-      if (seen.has(k)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field, i], message: `duplicate ${field} entry "${k}"` });
-      seen.add(k);
+      if (seen.has(slug(k))) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field, i], message: `duplicate ${field} entry "${k}"` });
+      seen.add(slug(k));
     });
   };
   dup(light.states, (s) => s.name, "states");
   dup(light.locales ?? [], (l) => l, "locales");
+  // A state plus locale step name ("<state> <locale>") must not collide with another pair's.
+  const steps = new Set();
+  light.states.forEach((s, i) => (light.locales ?? [""]).forEach((l) => {
+    const k = slug(`${s.name} ${l}`);
+    if (steps.has(k)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["states", i], message: `state "${s.name}" and locale "${l}" write the same capture directory as another pair` });
+    steps.add(k);
+  }));
 });
 
 /**
