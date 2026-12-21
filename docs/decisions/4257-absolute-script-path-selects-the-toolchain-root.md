@@ -26,4 +26,4 @@ The fixer role template names its guards, scanner, CI wait, verifier and CI re-r
 
 ## Consequences
 
-An absolute path into a main worktree runs that worktree's script from a linked worktree. The walk-up from the script continues past a skipped directory, so a file in a skipped tree that lies inside an honored checkout runs when the caller names it by absolute path.
+An absolute path into a main worktree runs that worktree's script from a linked worktree. Any file below an honored checkout runs when the caller names it by absolute path, including files under `tmp/`, under `node_modules/` and in a nested worktree of another repository. A relative path from that checkout already reaches the same files.
