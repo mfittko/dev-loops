@@ -1760,6 +1760,7 @@ test("F5: a fixer of a second repository writes after its root-form pulls, with 
       const contextLine = /`([^`]+)`/.exec(unit.dispatchPrompt)[1];
       const templateLine = `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs --role fixer ${unit.executionIdentity}`;
       assert.equal(contextLine, `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${unit.executionIdentity}`);
+      assert.equal(unit.workOrder.roleTemplate.root, root, "the pinned template carries the loop root, so its pull line names it");
       const target = path.join(wt, "src", "x.mjs");
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, "x\n");

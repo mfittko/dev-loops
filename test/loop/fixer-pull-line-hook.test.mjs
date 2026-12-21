@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, realpath, rm } from "node:fs/promises";
+import { mkdir, realpath, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { isFixerExecution, parseFixerPullCommand } from "../../.claude/hooks/_fixer-grants.mjs";
@@ -73,6 +73,15 @@ test("a suffixed, prefixed or redirected fixer pull line is denied with the exac
 test("a root form of the pull line with a fixer identity is allowed and records the binding when the root holds the index entry", async () => {
   await withRepo(async (root) => {
     assert.equal(bash(root, `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${ID}`).decision, "allow");
+    assert.equal(JSON.parse(readFileSync(markerPath(root, ENTRY), "utf8")).agentId, "agent-a");
+  });
+});
+
+test("a root form naming a symlink to the main checkout binds through realpath equality", async () => {
+  await withRepo(async (root) => {
+    const link = `${root}-link`;
+    await symlink(root, link);
+    assert.equal(bash(root, `dev-loops-run --repo-root ${link} scripts/github/pull-work-order.mjs ${ID}`).decision, "allow");
     assert.equal(JSON.parse(readFileSync(markerPath(root, ENTRY), "utf8")).agentId, "agent-a");
   });
 });
