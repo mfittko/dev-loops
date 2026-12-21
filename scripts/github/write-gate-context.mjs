@@ -4488,7 +4488,7 @@ export async function main(
           diffFrom = options.base;
           options.closureRound = { ...options.closureRound, baseMerge: true };
         } else if (!own.reduced || own.changedFiles.length === 0) {
-          throw Object.assign(new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is ${own.reduced ? "empty (the commits since then only merged the base)" : `unproven (origin/${prBase} does not resolve)`}; refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`), { recovery: !own.reduced ? `fetch origin ${prBase} and rerun this write-gate-context command` : cleanEmpty ? CAP_STOP_RECOVERY : emptyClosureDeltaRecovery(options) });
+          throw Object.assign(new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is ${own.reduced ? "empty" : `unproven (origin/${prBase} does not resolve)`}; refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`), { recovery: !own.reduced ? `fetch origin ${prBase} and rerun this write-gate-context command` : cleanEmpty ? CAP_STOP_RECOVERY : emptyClosureDeltaRecovery(options) });
         } else {
           closurePaths = own.changedFiles;
           // A base merge since fromHead is no PR-own change: diff from fromHead merged with the base (a conflicted merge keeps fromHead).

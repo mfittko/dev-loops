@@ -10844,6 +10844,7 @@ test("a clean round followed by a non-merge commit with no PR-own change refuses
     assert.equal(exitCode, 1, out);
     const payload = JSON.parse(out.trim().split("\n").at(-1));
     assert.match(payload.error, /closure_delta_no_pr_own_change/);
+    assert.doesNotMatch(payload.error, /only merged the base/);
     assert.equal(payload.recovery, "stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
