@@ -110,6 +110,8 @@ Additional gaps discovered through semantic reading of the spec are also recorde
 <!-- rule-ref: REFINE-STATE-RECOVERY-ROWS -->
 `REFINE-STATE-RECOVERY-ROWS`, owned by the refiner template, `agents/templates/refiner.md`: detect a spec that adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) without acceptance rows for recovery after a crash, after a rebuild at the same head and after replacement by a later step. Detect a spec that adds a fail-closed refusal without a named `recovery`. Record each omission as a gap before synthesis. With `--auto`, draft the missing rows into the `## AC / DoD matrix`.
 
+When the change reads persisted state (files, comments, ledgers, config) that an earlier version wrote, ask: "What state from before this change does the new code read, and which matrix row tests it?" An answer that names no matrix row is a gap. With `--auto`, answer the question from the spec and record a gap for each read with no row; do not draft the row.
+
 ### Self-gate path
 
 <!-- rule: GRILL-SELF-HOST-PATH -->
