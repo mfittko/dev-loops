@@ -53,6 +53,7 @@ re-verified live) before the loop may request/dispatch/post another review or
 gate round.
 For an act-list work order the verifier checks the site coverage records a handoff carries;
 an act item without a record is not refused.
+A work order with source: "threads" needs no disposition entry for a pinned thread.
 Required:
   --repo <owner/name>   Repository slug (e.g. owner/repo)
   --pr <number>         Pull request number
@@ -71,9 +72,6 @@ Required:
                         needs the full 40-character SHA for every disposition.
                         partially_fixed and replyNote apply to threadId entries
                         only (a reviewId entry refuses both).
-                        A resolved thread with a replyNote and
-                        no composed reply fails resolved_note_reply_missing:
-                        unresolve the thread, then re-run the verifier.
                         A review-body work order (emit-fixer-work-order.mjs
                         --review-id) takes a { reviewId, fixingCommitSha,
                         disposition } entry written by the fixer; the verifier
@@ -87,9 +85,7 @@ Required:
                         untrusted marker the verifier's own identity posted fails
                         marker_author_untrusted and is never posted again (a
                         foreign untrusted marker does not block the post); a
-                        --check run reports that state as reply_missing. A resolved thread whose replies cite
-                        only a short SHA fails resolved_short_sha_reply; a full-SHA
-                        reply on a resolved thread completes.
+                        --check run reports that state as reply_missing.
                         The handoff counts only with a matching fixer pull receipt,
                         when written at or after that pull. Its candidate head X
                         may precede live --head-sha H only after containment and
@@ -125,9 +121,9 @@ Optional:
 Idempotent: re-entry re-verifies the receipt against the plan, rewrites the
 checkpoint for --head-sha and re-verifies live GitHub state; a thread already
 replied with its commit's evidence is never replied to twice. On a resolved
-thread whose replies cite the fixing commit neither in full nor by short SHA,
-the verifier posts the reply of a tackled entry without a replyNote (step
-replied) and skips the resolve call.
+thread without its evidenced reply (including a thread whose replies cite only a
+short SHA, and a noted entry without its composed reply), the verifier posts the
+composed reply (step replied) and skips the resolve call.
 In --check mode checkpointPath is null and all evidence remains unchanged.
 Output for normal verification or --check (stdout, JSON):
   { "ok": true, "repo": "owner/name", "pr": 17, "headSha": "...", "checkpointPath": "...",
@@ -360,7 +356,8 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   if (threadsRead) {
     const disposed = new Set(handoff.dispositions.map((entry) => entry.threadId));
     const missing = source.threads.filter((thread) => !disposed.has(thread.threadId));
-    if (missing.length) throw new Error(`the handoff has no disposition entry for source thread(s) ${missing.map((thread) => thread.threadId).join(", ")}`);
+    // A gate-fix `threads` order writes no dispositions; the coordinator replies to its threads.
+    if (order.source !== "threads" && missing.length) throw new Error(`the handoff has no disposition entry for source thread(s) ${missing.map((thread) => thread.threadId).join(", ")}`);
     if (complete) {
       const pinned = new Set(source.threads.map((thread) => thread.threadId));
       const extra = [...disposed].filter((id) => !pinned.has(id));

@@ -433,15 +433,14 @@ test("evaluateFixerDisposition reports commit_not_contained, then reply_missing,
   assert.equal(done.ok, true);
 });
 
-test("a resolved thread completes with a full-SHA reply and fails resolved_short_sha_reply with a short-SHA reply", () => {
+test("a resolved thread completes with a full-SHA reply and reports reply_missing with a short-SHA reply", () => {
   const handoff = { headSha: FULL, dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: FULL, disposition: "tackled" }] };
   const run = (body, isResolved = true) => evaluateFixerDisposition({ handoff, containment: { [FULL]: true }, liveThreads: [{ threadId: "PRRT_T1", isResolved, replyBodies: [body] }] });
   assert.equal(run(`Fixed in commit ${FULL}.`).ok, true);
-  const short = run("Fixed in commit ccccccc.");
-  assert.deepEqual(short.incomplete.map((e) => e.failedStep), [FIXER_DISPOSITION_FAILED_STEP.RESOLVED_SHORT_SHA_REPLY]);
-  assert.match(short.reason, /unresolve-review-thread\.mjs/);
-  // An unresolved thread keeps reply_missing: the verifier posts the full-SHA reply itself.
-  assert.deepEqual(run("Fixed in commit ccccccc.", false).incomplete.map((e) => e.failedStep), [FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING]);
+  // Resolved or not, the verifier posts the full-SHA reply itself.
+  for (const isResolved of [true, false]) {
+    assert.deepEqual(run("Fixed in commit ccccccc.", isResolved).incomplete.map((e) => e.failedStep), [FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING]);
+  }
 });
 
 test("partially_fixed needs the full SHA and a replyNote; replyNote is carried; a blank note throws", () => {
@@ -461,18 +460,17 @@ test("evaluate: partially_fixed is checked like tackled; a noted deferred or rej
   assert.equal(evaluateFixerDisposition({ handoff: partial, liveThreads: [{ threadId: "PRRT_T1", isResolved: true, replyBodies: [composeFixerReplyBody(partial.dispositions[0])] }], containment: { [SHA]: true } }).ok, true);
   for (const [kind, body] of [["deferred", "Deferred, no code change in this PR: why"], ["rejected", "Not changed: why"]]) {
     const noted = handoff(kind, "why");
-    assert.deepEqual(steps(evaluateFixerDisposition({ handoff: noted, liveThreads: [{ threadId: "PRRT_T1", isResolved: true, replyBodies: ["Fixed in commit x"] }] })), [[FIXER_DISPOSITION_FAILED_STEP.RESOLVED_NOTE_REPLY_MISSING, null]]);
+    assert.deepEqual(steps(evaluateFixerDisposition({ handoff: noted, liveThreads: [{ threadId: "PRRT_T1", isResolved: true, replyBodies: ["Fixed in commit x"] }] })), [[FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING, null]]);
     assert.deepEqual(steps(evaluateFixerDisposition({ handoff: noted, liveThreads: [{ threadId: "PRRT_T1", isResolved: false, replyBodies: [body] }] })), [[FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED, null]]);
     assert.equal(evaluateFixerDisposition({ handoff: noted, liveThreads: [{ threadId: "PRRT_T1", isResolved: true, replyBodies: [body] }] }).ok, true);
     assert.equal(evaluateFixerDisposition({ handoff: handoff(kind), liveThreads: [] }).ok, true, "no note keeps today's behavior");
   }
 });
 
-test("evaluate: a resolved noted partially_fixed thread with only a bare Fixed in commit reply reports resolved_note_reply_missing", () => {
+test("evaluate: a resolved noted partially_fixed thread with only a bare Fixed in commit reply reports reply_missing", () => {
   const handoff = { headSha: SHA, dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: SHA, disposition: "partially_fixed", replyNote: "the retry" }] };
   const result = evaluateFixerDisposition({ handoff, liveThreads: [{ threadId: "PRRT_T1", isResolved: true, replyBodies: [`Fixed in commit ${SHA}.`] }], containment: { [SHA]: true } });
-  assert.deepEqual(result.incomplete.map((e) => e.failedStep), [FIXER_DISPOSITION_FAILED_STEP.RESOLVED_NOTE_REPLY_MISSING]);
-  assert.match(result.reason, /unresolve-review-thread\.mjs/);
+  assert.deepEqual(result.incomplete.map((e) => e.failedStep), [FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING]);
 });
 
 test("composeFixerReplyBody composes the four bodies; only a tackled entry gets a Fixed in commit body", () => {
@@ -487,13 +485,12 @@ test("composeFixerReplyBody composes the four bodies; only a tackled entry gets 
   for (const kind of ["partially_fixed", "deferred", "rejected"]) assert.throws(() => composeFixedInCommitBody(entry(kind, "n")), /tackled entry only/);
 });
 
-test("evaluate: a noted deferred thread resolved without its composed reply fails with the named step and its unresolve remedy", () => {
+test("evaluate: a noted deferred thread without its composed reply reports reply_missing, resolved or open", () => {
   const handoff = { headSha: SHA, dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: SHA, disposition: "deferred", replyNote: "why" }] };
-  const result = evaluateFixerDisposition({ handoff, liveThreads: [{ threadId: "PRRT_T1", isResolved: true, replyBodies: [] }] });
-  assert.deepEqual(result.incomplete.map((e) => e.failedStep), [FIXER_DISPOSITION_FAILED_STEP.RESOLVED_NOTE_REPLY_MISSING]);
-  assert.match(result.reason, /unresolve-review-thread\.mjs/);
-  const open = evaluateFixerDisposition({ handoff, liveThreads: [{ threadId: "PRRT_T1", isResolved: false, replyBodies: [] }] });
-  assert.deepEqual(open.incomplete.map((e) => e.failedStep), [FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING]);
+  for (const isResolved of [true, false]) {
+    const result = evaluateFixerDisposition({ handoff, liveThreads: [{ threadId: "PRRT_T1", isResolved, replyBodies: [] }] });
+    assert.deepEqual(result.incomplete.map((e) => e.failedStep), [FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING]);
+  }
 });
 
 test("normalize: a replyNote is sanitized, capped at 500 characters and refused when the reply writer would refuse or alter it", () => {

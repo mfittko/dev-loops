@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-02. Amends [ADR 0107](0107-fixer-mutation-authority-bound-to-pulled-work-order.md) (the decision there names two fixer sources; this record adds a third).
 
+Amended by [4335](4335-verifier-replies-on-resolved-short-sha-and-noted-threads.md): the Full-SHA rule.
+
 ## Context
 
 Issue [2548](https://github.com/mfittko/dev-loops/issues/2548) describes feedback that lives only in the body of a PR review. No inline thread exists, so `emit-fixer-work-order.mjs` has no source for it, and the fixer write guard correctly denies the first edit. The deny message does not say how a coordinator obtains a work order.

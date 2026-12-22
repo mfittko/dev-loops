@@ -16,6 +16,8 @@ Slice D5 of issue 2937: deletes `packages/core/src/loop/pre-push-delta-review.mj
 
 Cleanup ([issue 4292](https://github.com/mfittko/dev-loops/issues/4292)): `scripts/github/verify-fixer-disposition.mjs` requires no per-thread disposition entry and no site coverage record for an act-list handoff. It checks the records a handoff carries. This amends the verifier paragraph of [ADR 0144](./0144-reject-close-judge-rejected-medium-and-low-gate-threads.md).
 
+Cleanup ([issue 4296](https://github.com/mfittko/dev-loops/issues/4296)): `scripts/github/verify-fixer-disposition.mjs` requires no disposition entry for a pinned thread of a work order with `source: "threads"`. A work order that declares no `source` still needs one. This amends the THREAD sentence of [ADR 0146](./0146-read-only-active-fixer-obligation-check.md).
+
 ## Context
 
 Every act-list and thread fix pass ran a `commit_only` phase, a delta reviewer, a sealed delta record and a delta decision before the full phase could push. The next gate round reviews the pushed head anyway. The v1.0.12 retro counted three parks that came from delta refusals: a delta that bounded out after three invocations, a delta range that could not bind after a base merge, and a delta that spent all three invocations on missing coverage fields. Seventeen issues describe dead ends of the same mechanism. ADR 0323 already removed the hook that enforced push authority, so the delta no longer protected anything it was built to protect.
