@@ -800,7 +800,7 @@ test("the same fresh spike start emitted again with changed authority supersedes
     assert.equal(textAgain.workOrderRef, text.workOrderRef, "the text is trimmed before it is hashed");
     const keyOf = (unit) => JSON.parse(readFileSync(unit.planPath, "utf8")).workOrder.startup.lightweightKey;
     assert.equal(keyOf(textAgain), keyOf(text), "the same trimmed text gives the same key");
-    assert.notEqual(emit(["--lightweight", "--lightweight-text", "two"]).workOrderRef, text.workOrderRef);
+    assert.notEqual(keyOf(emit(["--lightweight", "--lightweight-text", "two"])), keyOf(text));
   });
 });
 
