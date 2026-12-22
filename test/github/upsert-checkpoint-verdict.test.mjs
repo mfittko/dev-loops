@@ -10619,6 +10619,8 @@ function makeAcRunChild({
       else issueBodies[args[2]] = body;
       return { code: 0, stdout: "", stderr: "" };
     }
+    // edit-issue ownership read; not counted as an issue view.
+    if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: '{"assignees":[]}\n', stderr: "" };
     // gh issue view <n> --json body — the linked-issue spec-of-record fetch.
     if (args[0] === "issue" && args[1] === "view") {
       const issue = args[2];

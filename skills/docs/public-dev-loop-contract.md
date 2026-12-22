@@ -179,6 +179,8 @@ Fail closed if those readiness/assignment facts are missing or invalid.
 
 The ownership gate (`STRATEGY_OWNERSHIP_GATE`, sole human owner, `--claim`) is owned by the [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup). `review`, `ui_review`, `ux_refine` and `wait_watch` are exempt, and every write-capable route stays gated.
 
+Two wrappers apply the same classification at the write, because a standalone grill, an epic-tree refinement and a gate tick run no startup gate. `edit-issue.mjs` checks an edit that carries `--body`, `--body-file`, `--add-label`, `--remove-label` or `--state`. `comment-issue.mjs` checks a grill results comment (first line `## 🔬 Grill / refinement results`). On an issue assigned to another human, alone or alongside the viewer, both refuse with `ASSIGNED_TO_OTHER`, exit 1 and no write. The recovery is to ask the assignee to unassign the issue, or to review its PR through the read-only route `loop startup --pr <pr> --review`. A failed assignee or viewer read also refuses. Assignee-only, title and milestone edits and all other comments read no assignees. The operator's own raw `gh` commands and the GitHub web UI are not checked.
+
 ## Authoritative gate contract
 
 Authoritative route selection is a two-step boundary for this slice:
