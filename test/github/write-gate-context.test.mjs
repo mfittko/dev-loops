@@ -10821,6 +10821,11 @@ for (const gate of ["pre_approval_gate", "draft_gate"]) {
       assert.notEqual(built.exitCode, 1, built.out);
       const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-78", `${gate}-${mergedHead}.json`), "utf8"));
       assert.equal(artifact.scope.closureRound.baseMerge, true);
+      assert.deepEqual(artifact.scope.closureRound.priorActItems.map((item) => item.title), ["Guard is missing"]);
+      const evidence = await readFile(path.resolve(repoRoot, buildGateBriefingEvidencePath({ repo: "owner/repo", pr: 78, gate, headSha: mergedHead })), "utf8");
+      assert.match(evidence, /## Scoped final round/);
+      assert.match(evidence, /was clean and only the base merged since/);
+      assert.doesNotMatch(evidence, /Guard is missing/);
       const diff = await readFile(path.resolve(repoRoot, buildGateDiffPath({ repo: "owner/repo", pr: 78, gate, headSha: mergedHead })), "utf8");
       assert.match(diff, /prOwn/);
     } finally {
