@@ -418,6 +418,7 @@ test("issue 3884: a refused fan-in runs one --pending --retry-pending replacemen
   assert.match(step, /A second refusal stops with `units_stalled`; `missing` names each stdout unit of the replacement emission/);
   assert.match(step, /at most once per round: step 7 with `--pending --retry-pending`, steps 8 and 9 for its stdout `units`, then fan-in again with its `count`/);
   assert.match(step, /The siblings stay `resumed: true`; post no verdict between\./);
+  assert.match(step, /Except: a first-refusal `recovery` emission without `--pending` runs once; step 8\./);
   assert.doesNotMatch(step, /v1\.2\.0|hand[- ]?back|\bask\b|retire|retirement|--retry-crashed/i);
 });
 
