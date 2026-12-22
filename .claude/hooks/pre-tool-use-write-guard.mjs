@@ -43,8 +43,10 @@ import { decideFixerWriteGuard, decideWorkerWriteGuard, FIXER_AGENT_TYPE, worker
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { isMainCheckout, isUnderWorktreePath, parseMainWorktreePath, parseAllWorktreePaths, resolveContainingWorktreeRoot, realpathNearestExisting, resolveTrackedFromCheckIgnore, classifyRepoMutation } from "./_worktree-guard.mjs";
 
-import { readHookInput, emitDeny, emitAllow } from "./_hook-io.mjs";
+import { readHookInput, emitDeny, emitAllow, denyOnThrow } from "./_hook-io.mjs";
 import { loadFixerContext, nearestExistingDir } from "./_fixer-grants.mjs";
+
+denyOnThrow();
 
 const input = readHookInput();
 const filePath = input?.tool_input?.file_path ?? input?.tool_input?.notebook_path;
