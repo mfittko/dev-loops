@@ -25,8 +25,10 @@ const USAGE = `Usage:
   pr-runner-coordination.mjs handoff --repo <owner/name> --pr <number> [--run-id <id>]
 Durable one-runner-per-PR coordination helper.
 If --run-id is omitted for claim/assert/release/takeover, the lane's run id is used:
-DEVLOOPS_RUN_ID, the Pi run id variable, the native Pi synthesis, then the linked worktree's
-.pi/dev-loop-run-context.json that \`loop startup --claim\` writes (never read in the main checkout).
+verified native Codex identity on Codex; otherwise DEVLOOPS_RUN_ID, the Pi run id variable,
+the linked worktree's .pi/dev-loop-run-context.json for a native Pi async descendant of the
+session whose id the file holds, then the native Pi synthesis. Outside native Pi async contexts,
+the file is the fallback after the carriers (never read in the main checkout).
 The routed form is \`dev-loops loop runner-coordination <command> ...\`.
 status reports stale (true|false) and staleReason for the active owner.
 takeover refuses a live (non-stale) foreign owner.
