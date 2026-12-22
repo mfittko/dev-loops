@@ -57,6 +57,12 @@ const otherRepo = (root) => {
   return other;
 };
 
+const otherRepoWithCommit = (root) => {
+  const other = otherRepo(root);
+  git(other, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "init", "--allow-empty");
+  return other;
+};
+
 const assertDenied = (result, label, lane) => {
   assert.equal(result.decision, "deny", label);
   assert.equal(result.reason.split("\n").at(-1), MARKER, label);
@@ -159,6 +165,21 @@ test("a registered worktree with no directory is skipped", async () => {
   await withLanes((root, one, two) => {
     fs.rmSync(two, { recursive: true });
     assert.equal(bash(one, "git commit -am x").decision, "allow");
+  });
+});
+
+test("a submodule whose repository does not track the wrapper allows the commit", async () => {
+  await withLanes((root) => {
+    git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", otherRepoWithCommit(root), "sub");
+    assert.equal(bash(path.join(root, "sub"), "git commit --allow-empty -m x").decision, "allow");
+  });
+});
+
+test("an attribute in a repository without the wrapper allows the commit", async () => {
+  await withLanes((root) => {
+    const other = otherRepo(root);
+    fs.writeFileSync(path.join(other, ".gitattributes"), "* ident\n");
+    assert.equal(bash(other, "git commit --allow-empty -m x").decision, "allow");
   });
 });
 

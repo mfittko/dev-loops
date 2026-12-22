@@ -14,8 +14,8 @@ The consequence line of ADR 3744 is enforced by a state check in the Claude Code
 
 - Trigger: a subagent command that holds the word `commit` after backslash-newlines, quotes and backslashes are removed. `git commit-tree` matches. A stage without a commit passes, and the commit that follows it is denied.
 - Worktrees checked: every worktree of the project repository (the repository that holds the hook) and of the cwd repository. The check infers no worktree from the command words, because that inference cannot be made safe (stepwise `cd`, repeated `-C`, a clean worktree named in a commit message, shell expansions, case variants, symlinks). The project listing also covers a cwd outside any repository and a missing cwd.
-- Skipped: a root whose directory is missing, and the entry that `git worktree list --porcelain` marks `bare`. Every other listed directory with no `.git` entry counts as dirty, so files that fake a git directory in a linked worktree do not exempt it.
-- Attributes: a root counts as dirty when `git check-attr filter working-tree-encoding ident` reports a value other than `unspecified` for the wrapper, because a conversion can commit content that differs from the compared bytes.
+- Skipped: a root whose directory is missing, and the entry that `git worktree list --porcelain` marks `bare`. Every other listed directory with no `.git` entry counts as dirty when its `HEAD` tree holds the merge wrapper or the listing gives no `HEAD`, so files that fake a git directory in a linked worktree do not exempt it. A submodule whose repository does not track the wrapper is not dirty.
+- Attributes: a root whose `HEAD` holds the wrapper counts as dirty when `git check-attr filter working-tree-encoding ident` reports a value other than `unspecified` for it, because a conversion can commit content that differs from the compared bytes.
 - Plumbing: with every checked root clean, a subagent commit command is still denied when its shell words hold one of these: an assignment of `GIT_INDEX_FILE`, `GIT_DIR`, `GIT_WORK_TREE` or `GIT_CONFIG_*`; a word that starts with `--git-dir`, `--work-tree` or `--config-env`; `commit-tree` as a git subcommand; a `git -c` key that starts with `filter.` or equals `core.attributesFile` or `core.worktree`. A commit message never matches. The match also reads substitutions and shell `-c` or `eval` text, and an unterminated quote falls back to the raw text. The deny is recoverable (`policy-hook: MERGE_PR_COMMIT_PLUMBING`): the actor commits with a plain `git -C <worktree> commit`, and passes a message that trips the check with `git commit -F <file>`.
 - State: the raw blob ID of the worktree file and the blob ID of the index entry must both equal `HEAD:scripts/github/merge-pr.mjs`. A symlink at the file or above it never matches. The check does not use `git status`, because `git status` obeys `skip-worktree` and `assume-unchanged`. Every git read ignores replace refs (`GIT_NO_REPLACE_OBJECTS=1`), because a replace ref can make `HEAD` show the staged tree.
 - Project listing: the hook lists the worktrees with `-C` on the directory two levels above itself, so a `git init` under `.claude/` does not replace the project repository.
@@ -52,16 +52,24 @@ Orchestrator decision under maximum autonomy mode, 2026-12-22. The hook steers a
 - The plumbing match does not read a command in a heredoc or pipe that feeds a shell.
 - `HOME=<dir> git commit` and `XDG_CONFIG_HOME=<dir> git commit` with a filter in the config under that directory. The check does not read that config.
 - `GIT_ATTR_SOURCE=<tree>` and `git -c attr.tree=<tree>`. The check does not read attributes from that tree.
-- Over-deny: a submodule lists its main entry as its git directory, with no `.git` entry and no `bare` mark, so a subagent commit from a submodule cwd is denied. This repository has no submodules.
+- Over-deny: a submodule lists its main entry as its git directory, with no `.git` entry and no `bare` mark, so a subagent commit from the cwd of a submodule that tracks the merge wrapper is denied.
 - Over-deny: a git operation that removes or updates a checked worktree while the check runs can cause a false deny. The orchestrator resumes the lane once the listed worktree is clean or gone.
 
 While the merge wrapper is dirty in any checked worktree, the check over-blocks: it denies every subagent command that holds the word `commit`, in every lane, reads included. This covers a commit of any other path and the resolution commit of a conflict on the merge wrapper. The content comparison applies no checkout filter, so a checkout that converts line endings, or a sparse checkout that omits the wrapper, counts as dirty.
 
 ## Guidance-first answers (`PURPOSE-GUIDANCE-FIRST`)
 
+State check:
+
 - Harm: a merge wrapper edit lands in a lane commit with no operator review. The merge wrapper is the merge authorization boundary.
 - Recovery: the subagent escalates, because only the operator commits the edit.
 - Why guidance plus a later check is not enough: a developer followed `WORKTREE-NONINTERACTIVE-FILE-OPS` and still committed the edit, and a later check cannot tell a lane commit from an operator commit.
+
+Plumbing deny, which also applies in a repository without a merge wrapper:
+
+- Harm: such a commit can write a wrapper edit that the state check does not read.
+- Recovery: the subagent recovers alone with a plain `git -C <worktree> commit`.
+- Why guidance plus a later check is not enough: a later check cannot tell a lane commit from an operator commit.
 
 ## Rejected alternatives
 

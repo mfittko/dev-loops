@@ -1374,9 +1374,12 @@ export function commandNamesCommitPlumbing(command) {
     const shell = words.some((w) => /^(?:(?:ba|z|da|k)?sh|eval)$/.test(w.value.split("/").pop()));
     return seg.words.some((w) => walk(w.subs.flatMap((sub) => sub.segments))) || words.some((w, k) => {
       if (message(k)) return false;
-      if (PLUMBING_ENV_RE.test(w.value) || PLUMBING_FLAG_RE.test(w.value)) return true;
-      if (shell && isPayloadWord(words, k) && commandNamesCommitPlumbing(w.value)) return true;
-      if (w.value.split("/").pop() !== "git") return false;
+      // `isPayloadWord` reads the operator words. Here-string text is data here and counts only when a shell runs it.
+      const at = seg.words.indexOf(w);
+      const data = seg.words[at - 1]?.op === "<<<";
+      if (!data && (PLUMBING_ENV_RE.test(w.value) || PLUMBING_FLAG_RE.test(w.value))) return true;
+      if (shell && isPayloadWord(seg.words, at) && commandNamesCommitPlumbing(w.value)) return true;
+      if (data || w.value.split("/").pop() !== "git") return false;
       let i = k + 1;
       for (; words[i]?.value.startsWith("-"); i++) {
         const option = words[i].value;
