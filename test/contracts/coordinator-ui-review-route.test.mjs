@@ -13,8 +13,9 @@ const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "
 test("the coordinator template names the CLI path of the ui_review route for every harness (a)", () => {
   const built = roleTemplateBuilder("coordinator")().text;
   for (const harness of ["claude", "pi", "codex"]) {
-    const text = filterTemplateSections(built, ["entry:fresh", `harness:${harness}`]);
-    for (const needle of ["loop startup --pr <n> --ui-review", "skills/ui-review/SKILL.md", "loop ui-review-converge", "one fresh `review` agent", "vision review"]) {
+    // No entry key: the paragraph must print outside the keyed entry:fresh section.
+    const text = filterTemplateSections(built, [`harness:${harness}`]);
+    for (const needle of ["loop startup --pr <n> --ui-review", "skills/ui-review/SKILL.md", "loop ui-review-converge", "one fresh `review` agent", "vision review", "cli/index.mjs loop build-envelope --input", "`reviewBrief`", "`{ findings, acceptanceCriteria, checkedCriteria }`", "gate wait-for-units --artifact"]) {
       assert.ok(text.includes(needle), `${harness}: ${needle}`);
     }
     assert.doesNotMatch(text, /loop-review-ui/, harness);

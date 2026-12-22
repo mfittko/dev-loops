@@ -121,7 +121,15 @@ A worker, reviewer, judge or fixer dispatches no children and receives no join r
 
 ### UI review in a lane
 
-When the operator or the issue's `## Gate plan` asks for a `--ui-review` run of your lane's PR, run `node <dev-loops-package-root>/cli/index.mjs loop startup --pr <n> --ui-review` from the lane worktree, build and validate its envelope, and run the `loop ui-review-*` stages that its required read `skills/ui-review/SKILL.md` names, in your own shell. The route needs no Skill tool. The route's one model step is the vision review of the light profile: dispatch it to one fresh `review` agent through the harness subagent tool, join it, and pass the returned `findings` to `loop ui-review-converge`. This dispatch takes a prose brief and has no emitted `dispatchPrompt`. The brief says to run `skills/dev-loop/templates/ui-vision-review.md` over the captured named-state bundle, limited to the `layout-geometry` and `visual` lenses of `skills/ui-review/SKILL.md`, and that the full-PR review mode does not apply. After the route, re-run `loop gate-coordination` for the lane.
+When the operator or the issue's `## Gate plan` asks for a `--ui-review` run of your lane's PR, run the route yourself. It needs no Skill tool. From the lane worktree, run `node <dev-loops-package-root>/cli/index.mjs loop startup --pr <n> --ui-review`. This route has its own envelope, also when your execution context has a `handoff`. Build it with `node <dev-loops-package-root>/cli/index.mjs loop build-envelope --input <resolver-output.json>` and validate it. Then run the `loop ui-review-*` stages that its required read `skills/ui-review/SKILL.md` names, in your own shell.
+
+The route's one model step is the vision review of the light profile. Dispatch it to one fresh `review` agent through the harness subagent tool. It has a prose brief and no emitted `dispatchPrompt`. The brief says:
+- Run `skills/dev-loop/templates/ui-vision-review.md` over the captured named-state bundle, limited to the `layout-geometry` and `visual` lenses.
+- Use the two fixed acceptance criteria and the `reviewBrief` that the Light profile section of `skills/ui-review/SKILL.md` names. Copy both into the brief.
+- Write `{ findings, acceptanceCriteria, checkedCriteria }` as JSON to the named output file. `acceptanceCriteria` holds those two criteria.
+- The full-PR review mode does not apply.
+
+Name the output file with an absolute path that does not exist yet. Run the drive with `--out <drive-result>` before the dispatch. In the same turn as the dispatch, run `node <dev-loops-package-root>/cli/index.mjs gate wait-for-units --artifact <output file> --after <drive-result>`. On `pending`, run the returned `reissue` command (`COORDINATOR-SINGLE-CHILD-JOIN`). Then pass the output file to `loop ui-review-converge --input <output file>`. After the route, re-run `loop gate-coordination` for the lane.
 <!-- section: harness:pi -->
 
 ## Pi supervisor communication
