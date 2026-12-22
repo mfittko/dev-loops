@@ -303,7 +303,7 @@ capacity returns, a new gate coordinator runs the same gate at the same head. It
 the `--pending` rule of `GATE-EXEC-ROUND-RETIREMENT` (a keyed emit plan and no findings log
 resume through `--pending` and fan-in), so the finished reviewer units are not re-run. A
 reviewer unit that failed after it started resumes with `--pending --retry-pending`, which
-retries every unfinished unit and needs no unit name (see "Sanctioned same-head retry" below). The
+retries every unfinished unit and needs no unit name (see the "Resumed units under `--pending`" bullet of `GATE-EXEC-FANOUT-DISPATCH-EMIT` above). The
 reviewer findings artifacts and the fan-in ledger stay valid for that head only. A judge plan
 with no verdict keeps the findings log refused with `judge_verdict_required` until the next judge
 emission replaces `judge-emit-plan.json` and `judge-pass` runs.
