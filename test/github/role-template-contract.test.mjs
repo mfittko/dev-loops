@@ -760,7 +760,8 @@ test("a fresh spike, plan-file or issue-less lightweight start emits a keyed con
       const unit = JSON.parse(emitted.stdout);
       assert.match(unit.workOrderRef, new RegExp(`^coordinator:o/r#${key}-[0-9a-f]{16}:fresh:[0-9a-f]{12}$`));
       const { workOrder } = JSON.parse(readFileSync(unit.planPath, "utf8"));
-      assert.deepEqual({ target: workOrder.target, startup: workOrder.startup, handoff: workOrder.handoff }, { target: { repo: "o/r" }, startup, handoff: undefined });
+      const keyed = key === "light" ? { ...startup, lightweightKey: unit.workOrderRef.split("#")[1].split(":")[0] } : startup;
+      assert.deepEqual({ target: workOrder.target, startup: workOrder.startup, handoff: workOrder.handoff }, { target: { repo: "o/r" }, startup: keyed, handoff: undefined });
       const context = contextPull(root, unit);
       assert.equal(context.status, 0, context.stdout + context.stderr);
       assert.ok(context.stdout.includes(Object.keys(startup)[Object.keys(startup).length - 1]), "the context prints its startup field");
@@ -797,8 +798,17 @@ test("the same fresh spike start emitted again with changed authority supersedes
     const text = emit(["--lightweight", "--lightweight-text", "one"]);
     const textAgain = emit(["--lightweight", "--lightweight-text", " one "]);
     assert.equal(textAgain.workOrderRef, text.workOrderRef, "the text is trimmed before it is hashed");
+    const keyOf = (unit) => JSON.parse(readFileSync(unit.planPath, "utf8")).workOrder.startup.lightweightKey;
+    assert.equal(keyOf(textAgain), keyOf(text), "the same trimmed text gives the same key");
     assert.notEqual(emit(["--lightweight", "--lightweight-text", "two"]).workOrderRef, text.workOrderRef);
   });
+});
+
+test("every harness renders the fresh coordinator template with the issue-less key argument", () => {
+  const built = roleTemplateBuilder("coordinator")().text;
+  for (const harness of ["claude", "pi", "codex"]) {
+    assert.ok(filterTemplateSections(built, ["entry:fresh", `harness:${harness}`]).includes("loop startup --lightweight --lightweight-key <startup.lightweightKey>"), harness);
+  }
 });
 
 test("a fresh start that mixes identities, or misuses --lightweight-text, refuses with a recovery before any write (A8)", async () => {

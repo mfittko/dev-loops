@@ -4326,6 +4326,55 @@ test("runCli --input STRIPS an injected canonicalSpecSource (injection guard, en
   }, { prefix: "resolve-dev-loop-injection-e2e-" });
 });
 
+// ── issue-less lane key ───
+const KEY_A = "light-0123456789abcdef";
+const KEY_B = "light-fedcba9876543210";
+
+test("runCli --lightweight-key names one lane per key; no key keeps phase-lightweight-issueless", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    await writeFile(path.join(tempDir, ".devloops"), "version: 1\nlocalImplementation:\n  issueless: true\n", "utf8");
+    const start = async (...key) => {
+      const result = await runNode(["--lightweight", ...key, "--no-reconcile"], { cwd: tempDir });
+      assert.equal(result.code, 0, result.stderr);
+      const parsed = JSON.parse(result.stdout.trim());
+      const envelope = buildDevLoopHandoffEnvelope(parsed, {}, {}, { repoSlug: "owner/repo", repoRoot: tempDir });
+      return { phase: envelope.target.phase, cwd: envelope.cwd };
+    };
+    const a = await start("--lightweight-key", KEY_A);
+    const b = await start("--lightweight-key", KEY_B);
+    assert.equal(a.phase, KEY_A);
+    assert.equal(b.phase, KEY_B);
+    assert.notEqual(a.cwd, b.cwd);
+    assert.ok(a.cwd.endsWith(`phase-${KEY_A}`), a.cwd);
+    assert.ok(b.cwd.endsWith(`phase-${KEY_B}`), b.cwd);
+    assert.deepEqual(await start("--lightweight-key", KEY_A), a, "the same key reuses the lane");
+    assert.equal((await start()).phase, "lightweight-issueless");
+  }, { prefix: "resolve-dev-loop-lightweight-key-" });
+});
+
+test("a malformed --lightweight-key exits non-zero and names the form and the recovery", async () => {
+  for (const args of [["--lightweight-key", ""], ["--lightweight-key="], ["--lightweight-key"], ["--lightweight-key", "../light-0123456789abcdef"], ["--lightweight-key", "light-0123"], ["--lightweight-key", `${KEY_A}0`], ["--lightweight-key", "light-0123456789ABCDEF"]]) {
+    const result = await runNodeHelper(scriptPath, ["--lightweight", ...args], {});
+    assert.notEqual(result.code, 0, args.join(" "));
+    assert.match(result.stderr, /light-<16 lowercase hex>/, args.join(" "));
+    assert.match(result.stderr, /pass startup\.lightweightKey from the work order, or omit --lightweight-key/, args.join(" "));
+  }
+});
+
+test("parseResolveDevLoopStartupCliArgs: --lightweight-key needs --lightweight alone", () => {
+  assert.equal(parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "b", "--lightweight-key", KEY_A]).lightweightKey, KEY_A);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight-key", KEY_A]), /--lightweight-key <key> is only valid/);
+  for (const mode of [["--issue", "1"], ["--pr", "1"], ["--input", "f.json"], ["--plan-file", "p.md"], ["--spike", "s.md"]]) {
+    assert.throws(() => parseResolveDevLoopStartupCliArgs([...mode, "--lightweight", "--lightweight-key", KEY_A]), /--lightweight-key <key> is only valid/, mode[0]);
+  }
+});
+
+test("loop startup --help names --lightweight-key and its form", async () => {
+  const result = await runNode(["--help"]);
+  assert.match(result.stdout, /--lightweight-key <key>[\s\S]*light-<16 lowercase hex>/);
+});
+
 // ---------------------------------------------------------------------------
 // Retrospective checkpoint gate — derived at READ time, on every evaluation
 // (cycle-scoped requireRetrospective). There is no write-time "arming" step
