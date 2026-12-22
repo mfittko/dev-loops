@@ -154,8 +154,8 @@ test("the fixtures cover exactly the registered roles", () => {
 });
 
 for (const role of Object.keys(emitters)) {
-  test(`${role}: emits a context pinning its template; the exact context and template lines pull; acceptance needs both receipts (A1, A3, A5, A7, E5)`, async () => {
-    await withRoot(async (root) => {
+  test(`${role}: emits a context pinning its template; the exact context and template lines pull; acceptance needs both receipts; two executions at one revision name one template and pull byte-identical text; a stored template that changed refuses (A1, A2, A3, A5, A6, A7, A11, E5)`, async () => {
+    await withRoot(async (root) => withRoot(async (rootB) => {
       const unit = await emitters[role](root);
       const pin = unit.workOrder.roleTemplate;
       assert.deepEqual({ role: pin.role, digestShape: /^sha256:[0-9a-f]{64}$/.test(pin.digest), absolute: path.isAbsolute(pin.path), toolchainRoot: path.isAbsolute(pin.toolchainRoot) }, { role, digestShape: true, absolute: true, toolchainRoot: true });
@@ -220,37 +220,30 @@ for (const role of Object.keys(emitters)) {
       // A role other than the identity's refuses.
       const other = Object.values(IDENTITY_ROLES).find((candidate) => candidate !== role);
       assert.equal(refusalOf(run(PULL, ["--role", other, unit.executionIdentity], root)).refusal, "dispatch_identity_mismatch");
-    });
-  });
 
-  test(`${role}: two executions at one revision name one template and pull byte-identical text; a stored template that changed refuses (A2, A6, A11)`, async () => {
-    await withRoot(async (rootA) => withRoot(async (rootB) => {
-      const [a, b] = [await emitters[role](rootA, 0), await emitters[role](rootB, 1)];
-      assert.notEqual(a.workOrderRef, b.workOrderRef);
-      assert.notEqual(a.executionIdentity, b.executionIdentity);
-      assert.equal(a.workOrder.roleTemplate.digest, b.workOrder.roleTemplate.digest);
-      assert.notEqual(a.workOrder.roleTemplate.path, b.workOrder.roleTemplate.path, "each checkout stores its own copy of the same bytes");
-      assert.equal(await readFile(a.workOrder.roleTemplate.path, "utf8"), await readFile(b.workOrder.roleTemplate.path, "utf8"));
-      const text = [];
-      for (const [root, unit] of [[rootA, a], [rootB, b]]) {
-        const context = run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), root);
-        assert.equal(context.status, 0, context.stdout + context.stderr);
-        const pulled = run(PULL, argsOf(firstReadLine(context.stdout)), root);
-        assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
-        text.push(pulled.stdout);
-      }
-      assert.equal(text[0], text[1]);
+      // A second execution in its own checkout, compared with the first.
+      const b = await emitters[role](rootB, 1);
+      assert.notEqual(unit.workOrderRef, b.workOrderRef);
+      assert.notEqual(unit.executionIdentity, b.executionIdentity);
+      assert.equal(pin.digest, b.workOrder.roleTemplate.digest);
+      assert.notEqual(pin.path, b.workOrder.roleTemplate.path, "each checkout stores its own copy of the same bytes");
+      assert.equal(stored, await readFile(b.workOrder.roleTemplate.path, "utf8"));
+      const contextB = run(PULL, b.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), rootB);
+      assert.equal(contextB.status, 0, contextB.stdout + contextB.stderr);
+      const pulledB = run(PULL, argsOf(firstReadLine(contextB.stdout)), rootB);
+      assert.equal(pulledB.status, 0, pulledB.stdout + pulledB.stderr);
+      assert.equal(template.stdout, pulledB.stdout);
 
       // A6: change the stored template after the first pull; the pull refuses, prints no template and keeps the earlier receipt.
-      const pin = b.workOrder.roleTemplate;
-      const before = await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef, b.executionIdentity), "utf8");
-      await writeFile(pin.path, `${await readFile(pin.path, "utf8")}tampered\n`);
+      const pinB = b.workOrder.roleTemplate;
+      const receiptB = await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef, b.executionIdentity), "utf8");
+      await writeFile(pinB.path, `${await readFile(pinB.path, "utf8")}tampered\n`);
       const changed = run(PULL, ["--role", role, b.executionIdentity], rootB);
       const body = refusalOf(changed);
       assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "local_materialization_integrity_failure", recovery: true });
       assert.equal(changed.stdout.includes(`# ${role} role template`), false, "the refusal prints no template bytes");
-      assert.equal(await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef, b.executionIdentity), "utf8"), before);
-      await rm(pin.path);
+      assert.equal(await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef, b.executionIdentity), "utf8"), receiptB);
+      await rm(pinB.path);
       assert.equal(refusalOf(run(PULL, ["--role", role, b.executionIdentity], rootB)).refusal, "local_materialization_integrity_failure");
     }));
   });
