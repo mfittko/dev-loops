@@ -1,0 +1,45 @@
+// A lane coordinator has no Skill tool, so its role template must name the CLI path of the ui_review route.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "bun:test";
+
+import { decideAgentDispatch, decideBashGate } from "@dev-loops/core/claude/hook-decisions";
+import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
+import { roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";
+import "../../scripts/github/pull-work-order.mjs"; // registers the coordinator role
+
+const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+
+test("the coordinator template names the CLI path of the ui_review route for every harness (a)", () => {
+  const built = roleTemplateBuilder("coordinator")().text;
+  for (const harness of ["claude", "pi", "codex"]) {
+    const text = filterTemplateSections(built, ["entry:fresh", `harness:${harness}`]);
+    for (const needle of ["loop startup --pr <n> --ui-review", "skills/ui-review/SKILL.md", "loop ui-review-converge", "one fresh `review` agent", "vision review"]) {
+      assert.ok(text.includes(needle), `${harness}: ${needle}`);
+    }
+    assert.doesNotMatch(text, /loop-review-ui/, harness);
+  }
+});
+
+test("neither dev-loop agent definition grants the Skill tool (b)", () => {
+  for (const file of ["agents/dev-loop.agent.md", ".claude/agents/dev-loop.md"]) {
+    const tools = read(file).match(/^tools:(.*)$/m)?.[1];
+    assert.ok(tools, `${file}: tools line`);
+    assert.doesNotMatch(tools, /skill/i, file);
+  }
+});
+
+test("the Bash gate allows the coordinator the ui_review startup and stage commands (c)", () => {
+  const stages = ["provision", "drive", "diagnose", "report", "submit", "teardown", "converge"].map((stage) => `loop ui-review-${stage}`);
+  for (const form of ["loop startup --pr 7 --ui-review", ...stages]) {
+    const command = `dev-loops-run --repo-root /repo/tmp/worktrees/issue-7 cli/index.mjs ${form}`;
+    const decision = decideBashGate({ command, agentType: "dev-loop", enforceCoordinator: true });
+    assert.equal(decision.decision, "allow", `${command}: ${decision.reason}`);
+  }
+});
+
+test("a dev-loop caller may dispatch review with a prose brief (d)", () => {
+  const prompt = "Run skills/dev-loop/templates/ui-vision-review.md over the captured named-state bundle. The full-PR review mode does not apply.";
+  const decision = decideAgentDispatch({ callerAgentType: "dev-loop", targetAgentType: "review", prompt });
+  assert.equal(decision.decision, "allow", decision.reason);
+});
