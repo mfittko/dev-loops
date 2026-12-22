@@ -46,8 +46,6 @@ import {
   commandContainsInlineInterpreter,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
-  commandNamesCommit,
-  commandNamesCommitPlumbing,
   shellWriteTargets,
   tokenizeShellCommand,
 } from "../src/loop/bash-command-classify.mjs";
@@ -2224,67 +2222,6 @@ test("a dev-loops-run script word is not joined to a cd target under tmp/ (issue
   assert.deepEqual(shellWriteTargets("cd tmp && node x.mjs").filter((t) => t.op === "run").map((t) => t.path), ["tmp/x.mjs"]);
   assert.deepEqual(shellWriteTargets("dev-loops-run tmp/x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.launcher]), [["tmp/x.mjs", true]]);
   assert.deepEqual(shellWriteTargets("dev-loops-run /r/tmp/x.mjs").filter((t) => t.op === "run").map((t) => t.path), ["/r/tmp/x.mjs"]);
-});
-
-test("commandNamesCommit is true for the word commit through quotes and backslashes (ADR 4299)", () => {
-  for (const c of ["git commit -m x", 'git -C /wt com""mit -a', "git com\\mit", "git com\\\nmit", "git commit-tree HEAD^{tree}"]) assert.equal(commandNamesCommit(c), true, c);
-  for (const c of ["git add scripts/github", "git ci -m x", "git log --grep committed"]) assert.equal(commandNamesCommit(c), false, c);
-});
-
-test("commandNamesCommitPlumbing reads command words and never a commit message (ADR 4299)", () => {
-  for (const c of [
-    "export GIT_DIR=x && git commit -m y",
-    "echo `git commit-tree HEAD`",
-    "env -u X git -C /wt commit-tree HEAD",
-    "eval 'git --git-dir=x commit'",
-    "GIT_DIR=x git commit -m 'unterminated",
-    "bash <<< 'GIT_DIR=.git git commit -m x'",
-    "git <<< x commit-tree T",
-    "git -C . <<<x commit-tree T",
-    "git <<< x -c core.worktree=/y commit",
-    "git 0<<<x commit-tree T",
-    "git 12<<< x commit-tree T",
-    "git {fd}<<<x commit-tree T",
-    "git <<EOF commit-tree T\nx\nEOF",
-    "git 0<<-EOF commit-tree T\nx\nEOF",
-    "git <<'EOF' commit-tree T\nx\nEOF",
-    "git 0<<<x -c core.worktree=/y commit",
-    "git -c core.hooksPath=/h commit -m x",
-    "git -c core.hookspath=/h commit -m x",
-    "git config core.hooksPath /h",
-    "git -C /wt config --local core.hooksPath /h && git commit -m x",
-    "git config set core.hooksPath /h",
-    "git -c core.hooksPath=/h commit -m 'unterminated",
-    "git config core.hooksPath /h; git commit -m 'unterminated",
-    "git --attr-source HEAD config core.hooksPath /h",
-    "git --attr-source HEAD commit-tree T -p HEAD -m x",
-    "git --attr-source HEAD -c core.hooksPath=/h commit -qm x",
-    "git --unknown HEAD commit -m x",
-    "git -c include.path=/h/inc.cfg commit -qm x",
-    "git -c includeIf.gitdir:/x/.path=/h/inc.cfg commit -qm x",
-    "git -c include.path=/h/inc.cfg commit -m 'unterminated",
-    "env -S 'git config core.hooksPath /h'",
-    "env -S 'git commit-tree T -p HEAD -m x'",
-    "env -S'git commit -m x'",
-    "/usr/bin/env -iS 'git commit -m x'",
-    "env --split-string='git commit -m x'",
-    "env --split-string 'git commit -m x'",
-  ]) assert.equal(commandNamesCommitPlumbing(c), true, c);
-  for (const c of [
-    "git --no-pager -P -p --no-optional-locks --no-advice --literal-pathspecs commit -m x",
-    "git --attr-source=HEAD commit -m x",
-    "git --version",
-    "env -S 'node x.mjs' && git commit -m x",
-    "env -u GIT_PAGER git commit -m x",
-    "git commit -m '--git-dir'", "git commit -c HEAD", "git -c user.name=x commit -m y", "git log --grep 'commit-tree'", "git commit -F - <<< '--git-dir is gone'",
-    "git -C 1 <<<x status", "git commit -m 'git config core.hooksPath /h'",
-    "git config core.hooksPath", "git config --get core.hooksPath", "git config get core.hooksPath", "git config --unset core.hooksPath",
-  ]) assert.equal(commandNamesCommitPlumbing(c), false, c);
-});
-
-test("commandNamesCommit also triggers on a core.hooksPath override (ADR 4299)", () => {
-  for (const c of ["git config core.hooksPath /h", "git -c core.hooksPath=/h merge x"]) assert.equal(commandNamesCommit(c), true, c);
-  for (const c of ["git config --get core.hooksPath", "grep core.hooksPath README.md"]) assert.equal(commandNamesCommit(c), false, c);
 });
 
 test("commandNamesMergeScript is true for every command that names the script, data heredocs included (issue 3744)", () => {

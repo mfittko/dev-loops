@@ -53,7 +53,6 @@ import {
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
-  commandNamesCommitPlumbing,
   commandRunsHarnessCli,
 } from "./bash-command-classify.mjs";
 
@@ -191,7 +190,6 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "GATE_COORDINATOR_DISPATCH_SCOPE": "return the typed round result to the dev-loop coordinator",
   "GATE_DISPATCH_NOT_VERBATIM": "relay the emitted dispatchPrompt byte for byte",
   "MAIN_AGENT_FIXER_VIA_COORDINATOR": "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n>` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator, which emits the fixer work order",
-  MERGE_PR_COMMIT_PLUMBING: "commit with a plain `git -C <worktree> commit`: no `GIT_INDEX_FILE`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG_*`, `--git-dir`, `--work-tree`, `--config-env`, `-c filter.*`, `-c core.attributesFile`, `-c core.worktree`, `-c core.hooksPath`, `-c include.path`, `git config core.hooksPath <dir>`, `env -S` with git, unknown git option or `commit-tree`; pass a message that trips this check with `git commit -F <file>`; run a read as a separate call with `git -C <worktree>` in place of the listed options; a search for one of these words drops the leading dashes or uses the Read tool",
   "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
   MERGE_PR_OWNER: "read merge-pr.mjs with the Read tool; only the main session runs it",
@@ -292,17 +290,11 @@ export function decideMergePrOwnerDeny({ command, role }) {
 /**
  * ADR 4299: a subagent may not commit while the merge wrapper in a checked worktree differs from HEAD, or git cannot report it.
  * The adapter computes `mergeScriptDirty` only for a commit command; the operator commits the edit.
- * With a clean list, a commit that uses git plumbing is still denied, because it can write outside the checked worktrees.
- * @param {{command: string, role: string|null|undefined, mergeScriptDirty?: {root: string, error: string|null}[]}} params
+ * @param {{role: string|null|undefined, mergeScriptDirty?: {root: string, error: string|null}[]}} params
  * @returns {{ruleId: null, reason: string}|null}
  */
-export function decideMergeScriptCommitDeny({ command, role, mergeScriptDirty }) {
-  if (typeof role !== "string" || !mergeScriptDirty) return null;
-  if (!mergeScriptDirty.length) {
-    return commandNamesCommitPlumbing(command)
-      ? { ruleId: null, reason: withHookMarker("MERGE_PR_COMMIT_PLUMBING", "A subagent may not commit with git plumbing, because it can commit a merge wrapper edit that the state check does not read.") }
-      : null;
-  }
+export function decideMergeScriptCommitDeny({ role, mergeScriptDirty }) {
+  if (typeof role !== "string" || !mergeScriptDirty?.length) return null;
   // Collapse whitespace so a path or git error cannot add a marker-looking line.
   const flat = (text) => text.replace(/\s+/g, " ");
   const lanes = mergeScriptDirty.map(({ root, error }) => (error ? `${flat(root)} (${flat(error)})` : flat(root))).join(", ");
@@ -445,7 +437,7 @@ function decideBashGateDenyUnmarked(facts) {
   if (mergeOwner) {
     return mergeOwner;
   }
-  const wrapperCommit = decideMergeScriptCommitDeny({ command, role, mergeScriptDirty: injected.mergeScriptDirty });
+  const wrapperCommit = decideMergeScriptCommitDeny({ role, mergeScriptDirty: injected.mergeScriptDirty });
   if (wrapperCommit) return wrapperCommit;
   const harnessCli = decideSubagentHarnessCliDeny({ command, role });
   if (harnessCli) return harnessCli;

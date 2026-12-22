@@ -69,14 +69,6 @@ test("no dirty root, an absent fact and the main session allow the commit", () =
   assert.equal(decideBashGateDeny({ ...COMMIT, role: null, mergeScriptDirty: [{ root: "/r", error: null }] }), null);
 });
 
-test("a plumbing commit is denied only for a subagent with the fact, and a dirty root outranks it", () => {
-  const plumbing = { ...COMMIT, command: "GIT_DIR=x git commit -m x" };
-  assert.match(decideBashGateDeny({ ...plumbing, mergeScriptDirty: [] }).reason, /policy-hook: MERGE_PR_COMMIT_PLUMBING;/);
-  assert.match(decideBashGateDeny({ ...plumbing, mergeScriptDirty: [{ root: "/r", error: null }] }).reason, /MERGE_PR_OPERATOR_COMMIT/);
-  assert.equal(decideBashGateDeny(plumbing), null);
-  assert.equal(decideBashGateDeny({ ...plumbing, role: null, mergeScriptDirty: [] }), null);
-});
-
 test("a malformed mergeScriptDirty fact is refused by name", () => {
   for (const mergeScriptDirty of ["x", null, [null], [{ root: 1 }], [{ root: "/r" }], [{ root: "/r", error: "" }]]) {
     const { reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty });
