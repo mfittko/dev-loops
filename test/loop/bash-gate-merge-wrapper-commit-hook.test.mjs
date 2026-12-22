@@ -113,7 +113,7 @@ test("a dirty merge wrapper in the main checkout denies a lane commit and names 
   await withLanes((root, wt) => {
     edit(root);
     const result = bash(wt, "git commit -am x");
-    assertDenied(result, "main checkout", `in ${root}:`);
+    assertDenied(result, "main checkout", `in this state: ${root};`);
   });
 });
 
@@ -323,19 +323,20 @@ test("a git repository initialized under .claude does not replace the project li
 
 test("a check that passes its deadline fails closed", async () => {
   await withLanes((root, wt) => {
-    // Each call stays under the budget; the sum of the listing and the index reads does not.
+    // Each listing stays under the budget; the two listings together do not.
     const stub = stubGit(root, "worktree list", "sleep 5");
     const result = bash(wt, "git commit -m x", "developer", stub.extraEnv);
     assertDenied(result, "deadline", "passed its 8000 ms deadline");
-    const roots = result.reason.split("may not commit in ")[1].split(": scripts/")[0].split(", ").map((entry) => entry.split(" (")[0]);
-    assert.equal(new Set(roots).size, roots.length, result.reason);
   });
 }, 30000);
 
 test("a timed out index read fails closed", async () => {
   await withLanes((root, wt) => {
     const stub = stubGit(root, "ls-files", "exec sleep 10");
-    assertDenied(bash(wt, "git commit -m x", "developer", stub.extraEnv), "index read timeout", "passed its 8000 ms deadline");
+    const result = bash(wt, "git commit -m x", "developer", stub.extraEnv);
+    assertDenied(result, "index read timeout", "passed its 8000 ms deadline");
+    const roots = result.reason.split("in this state: ")[1].split("; scripts/")[0].split(", ").map((entry) => entry.split(" (")[0]);
+    assert.equal(new Set(roots).size, roots.length, result.reason);
   });
 }, 30000);
 

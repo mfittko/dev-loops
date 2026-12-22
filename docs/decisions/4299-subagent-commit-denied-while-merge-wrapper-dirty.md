@@ -31,11 +31,13 @@ The consequence line of ADR 3744 is enforced by a state check in the Claude Code
 3. The operator reviews the edit and commits the merge wrapper in a terminal (`git -C <root> commit`).
 4. The orchestrator resumes the lane. The merge wrapper equals HEAD, so the next commit passes.
 
-A work order for a lane that edits the merge wrapper says to commit every other path before the merge wrapper edit.
+For a worktree with a named error, the orchestrator clears that cause and resumes the lane.
+
+`WORKTREE-NONINTERACTIVE-FILE-OPS` in [worktree guidance](../../skills/docs/worktree-guidance.md) tells a lane that must edit the merge wrapper to commit every other path first.
 
 ## Threat model
 
-Orchestrator decision under maximum autonomy mode, 2026-12-22. The hook steers an honest agent away from an accidental commit of a dirty merge wrapper, such as a directory-level `git add`. Deliberate evasion with git plumbing is out of its scope. The merge step catches it: the orchestrator checks every non-merge commit of a PR for `scripts/github/merge-pr.mjs` and `.claude/hooks/` before a merge, and ADR 3744 makes the wrapper commit operator-owned. Later reviews add residuals and do not reopen the design.
+Orchestrator decision under maximum autonomy mode, 2026-12-22. The hook steers an honest agent away from an accidental commit of a dirty merge wrapper, such as a directory-level `git add`. Deliberate evasion with git plumbing is out of its scope. It is a documented residual with no automated check before a merge. Follow-up `issue 4358` tracks a real pre-merge check. Later reviews add residuals and do not reopen the design.
 
 ## Residuals
 
@@ -51,6 +53,7 @@ Orchestrator decision under maximum autonomy mode, 2026-12-22. The hook steers a
 - `HOME=<dir> git commit` and `XDG_CONFIG_HOME=<dir> git commit` with a filter in the config under that directory. The check does not read that config.
 - `GIT_ATTR_SOURCE=<tree>` and `git -c attr.tree=<tree>`. The check does not read attributes from that tree.
 - Over-deny: a submodule lists its main entry as its git directory, with no `.git` entry and no `bare` mark, so a subagent commit from a submodule cwd is denied. This repository has no submodules.
+- Over-deny: a git operation that removes or updates a checked worktree while the check runs can cause a false deny. The orchestrator resumes the lane once the listed worktree is clean or gone.
 
 While the merge wrapper is dirty in any checked worktree, the check over-blocks: it denies every subagent command that holds the word `commit`, in every lane, reads included. This covers a commit of any other path and the resolution commit of a conflict on the merge wrapper. The content comparison applies no checkout filter, so a checkout that converts line endings, or a sparse checkout that omits the wrapper, counts as dirty.
 

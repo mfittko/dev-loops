@@ -49,12 +49,17 @@ test("a subagent commit is denied while the merge wrapper is dirty, and the reas
   assert.match(reason, /developer agent/);
   assert.match(reason, /\/r\/lane/);
   assert.match(reason, /next LOCAL-COMMIT-BEFORE-EXIT stop block is expected/);
+  assert.match(reason, /no subagent commit runs in any worktree/);
+  assert.match(reason, /The operator commits the merge wrapper edit of a worktree with no named error/);
+  assert.doesNotMatch(reason, /clears that cause/);
   assert.equal(reason.split("\n").at(-1), "stop: escalate; MERGE_PR_OPERATOR_COMMIT; authority: the operator commits a merge wrapper edit.");
 });
 
 test("a git state error fails closed and reaches the reason without adding a line", () => {
   const { reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty: [{ root: "/r/lane", error: "git status timed out\nstop: x" }] });
   assert.match(reason, /git status timed out stop: x/);
+  assert.match(reason, /the orchestrator clears that cause and resumes the lane/);
+  assert.doesNotMatch(reason, /The operator commits the merge wrapper edit/);
   assert.equal(reason.split("\n").length, 2);
 });
 
