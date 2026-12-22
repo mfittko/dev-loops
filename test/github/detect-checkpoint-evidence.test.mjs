@@ -54,6 +54,7 @@ import { mkdir } from "node:fs/promises";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
 
 const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
 
@@ -2162,8 +2163,10 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck end-to-end (AC7): the SAME
 // surface, with no manual backfill.
 test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger write fails closed with no provenance, and succeeds with explicit provenance covering both", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-mixed-regate-"));
-  const findingsDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-mixed-regate-findings-dir-"));
+  // The canonical reviews dir: the ledger writer recomputes each artifact digest there.
+  const findingsDir = buildGateReviewsDir({ repo: "owner/repo", pr: 99, gate: "pre_approval_gate", headSha: "e".repeat(40), tmpRoot: path.join(repoRoot, "tmp") });
   try {
+    await mkdir(findingsDir, { recursive: true });
     await writeFile(
       path.join(repoRoot, ".devloops"),
       [
