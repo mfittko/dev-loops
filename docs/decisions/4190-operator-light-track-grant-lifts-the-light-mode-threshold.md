@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-19 ([issue 4190](https://github.com/mfittko/dev-loops/issues/4190)); operator decisions by comment and by the ask tool on 2026-12-17 and 2026-12-19.
 
+Amended by [4223](./4223-claude-session-grant-route.md): on a host that holds the key, a Pi or Codex refusal names the Claude Code session route (point 11).
+
 Amends [ADR 0026](./0026-light-mode-inline-micro-prs.md) (as amended by [ADR 0108](./0108-light-mode-scope-count-excludes-fragments-and-mirrors.md), which [ADR 0211](./0211-light-mode-weighted-logic-loc-scope.md) amends, and by [ADR 3479](./3479-shipped-defaults-differ-from-code-defaults-for-three-knobs.md)): an inline verdict is accepted at merge when the merge-base diff is under the threshold, or when a verified light-track grant binds the PR and every floor passes.
 
 Amends [ADR 0071](./0071-review-proportionality-non-overridable-floors.md) (as amended by [ADR 0268](./0268-recorded-reviewer-unit-bound-is-the-one-bound-authority.md), [ADR 0278](./0278-size-tier-review-packing.md) (as amended by [ADR 3972](./3972-ship-the-size-tier-and-move-dry-and-yagni-to-draft.md)), [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md) (as amended by [ADR 3783](./3783-logical-decomposition-size-escalation.md), which [ADR 3962](./3962-loop-comment-marker.md), [ADR 3966](./3966-pre-pr-record-takes-no-self-check-file.md) and [ADR 3969](./3969-verdict-poster-derives-size-evidence.md) amend) and [ADR 3943](./3943-version-only-manifest-is-no-risk-path-touch.md)): the floors stay non-overridable, and the lifted case gains the unclassified-path floor.

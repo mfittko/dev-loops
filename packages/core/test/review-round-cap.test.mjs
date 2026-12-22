@@ -53,6 +53,7 @@ describe("decideCapRound (GATE-EXEC-CAP-BRAKES)", () => {
 
 describe("the operator grant exit (GATE-EXEC-CAP-BRAKES)", () => {
   const facts = { gate: "pre_approval_gate", round: 8, repo: "o/r", pr: 12, headSha: "a".repeat(40) };
+  const ROUTE = "On Pi or Codex, on a host that holds the approval key, the operator answers that filled question in a Claude Code session with the dev-loops hooks on the same host and account, and the lane then reruns the refused step";
 
   test("the one-time rule and the spent lead both name the grant question template and its options", () => {
     for (const text of [ROUND_CAP_ONCE_RULE, FOCUS_FILE_SPENT_TEXT]) {
@@ -62,10 +63,19 @@ describe("the operator grant exit (GATE-EXEC-CAP-BRAKES)", () => {
     }
   });
 
+  test("the exit names the Claude Code session route for Pi and Codex next to the filled question and names no grant command", () => {
+    for (const headSha of [facts.headSha, null]) {
+      const text = describeGrantExit({ ...facts, headSha });
+      expect(text).toContain(`at head ${headSha ?? "<40-hex>"}?\``);
+      expect(text).toContain(ROUTE);
+      expect(text).not.toMatch(/--grant|hook-commit-proposal|decision record/);
+    }
+  });
+
   test("the exit fills the question, names the keyless exit, adds the focus file only at cap+3 and names the key recovery for an unusable key", () => {
     const plain = describeGrantExit(facts);
     expect(plain).toContain(`\`Grant pre_approval_gate round 8 for o/r PR #12 at head ${"a".repeat(40)}?\``);
-    expect(plain).toContain("Keyless exit: without the hook key (Pi, Codex, the CI gate-evidence runner) the operator raises `gates.<draft|preApproval>.maxReviewRounds`");
+    expect(plain).toContain("Keyless exit: without the hook key (a keyless Pi or Codex host, the CI gate-evidence runner) the operator raises `gates.<draft|preApproval>.maxReviewRounds`");
     expect(plain).not.toContain("operator focus file");
     expect(plain).not.toContain("unusable");
     expect(describeGrantExit({ ...facts, focusFile: true })).toContain(", or passes an operator focus file that decides each open act fingerprint");
