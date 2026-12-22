@@ -277,10 +277,9 @@ branch, so after it removes the worktree, run
 The `merge-pr.mjs` step also deletes the local head branch, only when no
 worktree (the main checkout and worktrees outside the namespace included) has it
 checked out and its tip is still the merged head SHA. A kept branch is reported
-under `branch`. The command above never deletes a branch. GitHub's
-"Automatically delete head branches" setting deletes the remote head branch.
-Without that setting, the next slice tracks the old remote branch until an
-operator deletes it.
+under `branch`. GitHub's "Automatically delete head branches" setting deletes
+the remote head branch. Without that setting, the next slice tracks the old
+remote branch until an operator deletes it.
 
 ## Default rule: use a worktree for mutating local work
 
