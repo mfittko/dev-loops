@@ -1836,12 +1836,16 @@ export function commandIsSleepLoop(command) {
   // The tokenizer keeps a backtick substitution as text: read its body, with one level of `\` escapes removed, as shell.
   const flatTicks = (list) => {
     for (const tick of list) {
-      const body = tick.slice(1, -1).replace(/\\([`$\\])/g, "$1");
-      const t = tokenizeShellCommand(body);
-      if (!t.incomplete) {
-        flat(t.segments, body);
-        flatTicks(t.ticks);
-      } else if (commandIsSleepLoop(body)) heads.push("while", "sleep");
+      const raw = tick.slice(1, -1);
+      // Inside double quotes the shell also removes the `\` of `\"`, unquoted it does not: read both ways.
+      for (const body of new Set([raw.replace(/\\([`$\\])/g, "$1"), raw.replace(/\\([`$\\"])/g, "$1")])) {
+        const t = tokenizeShellCommand(body);
+        if (!t.incomplete) {
+          flat(t.segments, body);
+          flatTicks(t.ticks);
+        }
+        if (commandIsSleepLoop(body)) heads.push("while", "sleep"); // also covers an executed heredoc in the body
+      }
     }
   };
   flat(segments, command);
