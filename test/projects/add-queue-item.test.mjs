@@ -1383,16 +1383,18 @@ describe("add-queue-item", () => {
       });
     });
 
-    it("stops with CONFIG_ERROR before any gh call on a malformed priorities key", async () => {
-      await withPriorities('{ P4: "later" }', async (cwd) => {
-        const calls = [];
-        await assert.rejects(
-          () => main({ repo: "mfittko/dev-loops", project: "1", item: 10, nextUp: true }, { env: {}, cwd, runChild: mockRunChild([], { calls }) }),
-          (err) => err.code === "CONFIG_ERROR" && /priorities/.test(err.message),
-        );
-        assert.equal(calls.length, 0);
+    for (const target of [{ nextUp: true }, { column: "Next Up" }]) {
+      it(`stops with CONFIG_ERROR before any gh call on a malformed priorities key (${JSON.stringify(target)})`, async () => {
+        await withPriorities('{ P4: "later" }', async (cwd) => {
+          const calls = [];
+          await assert.rejects(
+            () => main({ repo: "mfittko/dev-loops", project: "1", item: 10, ...target }, { env: {}, cwd, runChild: mockRunChild([], { calls }) }),
+            (err) => err.code === "CONFIG_ERROR" && /priorities/.test(err.message),
+          );
+          assert.equal(calls.length, 0);
+        });
       });
-    });
+    }
 
     it("places a present card that has no Status", async () => {
       const calls = [];

@@ -1687,7 +1687,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities."
+      "description": "Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*."
     },
     "tracker": {
       "type": "object",
