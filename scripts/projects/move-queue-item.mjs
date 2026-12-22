@@ -34,7 +34,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — success
   1 — usage or argument error
-  2 — GitHub API error / invalid --jq filter
+  2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
   3 — project, field, column, or item not found
   4 — issue targets the pickup column without a refinement artifact, or whose
       spec changed after its latest grill (spec_changed_since_grill), or is

@@ -83,8 +83,9 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   if (typeof cwd === "string" && cwd.length > 0) {
     const { columnNames, error: columnError } = loadStateColumnMap(cwd);
     pickupColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
-    // Mirror queue add: a malformed `.devloops` must never bypass the pickup refinement gate or
-    // rank by the default labels, for any item type. Moves into other columns are unaffected.
+    // Mirror queue add: on a malformed `.devloops`, stop a move into the pickup column for any item
+    // type. An unparseable file hides a renamed pickup column, so this check covers only the default
+    // name "Next Up". Moves into other columns are unaffected.
     if (columnError && toColumn === pickupColumn) {
       throw Object.assign(
         new Error(`could not resolve the pickup column (config read/parse error: ${columnError})`),

@@ -72,7 +72,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — success (or no-op when already present with a Status)
   1 — usage or argument error
-  2 — GitHub API error / invalid --jq filter
+  2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
   3 — project, field, column, or issue/PR not found
   4 — issue targets the pickup column without a refinement artifact, or whose
       spec changed after its latest grill (spec_changed_since_grill)
@@ -221,6 +221,16 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   const { columnNames, error: configError } = loadStateColumnMap(cwd);
   const nextUpColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
   const explicitColumn = args.column ?? args.status ?? null;
+  // Fail CLOSED on a malformed `.devloops` for the pickup column: the default priority labels could
+  // misplace the card. An unparseable file hides a renamed pickup column, so this covers only
+  // --next-up and the default name "Next Up". It runs before the flag comparison below, which would
+  // otherwise report that fallback name as a conflict.
+  if (configError && (args.nextUp || explicitColumn?.trim() === nextUpColumn)) {
+    throw Object.assign(
+      new Error(`could not resolve next_up column (config read/parse error: ${configError})`),
+      { code: "CONFIG_ERROR" },
+    );
+  }
   if (args.nextUp && explicitColumn != null && explicitColumn.trim() !== nextUpColumn) {
     throw Object.assign(
       new Error(`Conflicting --next-up and --column/--status ("${explicitColumn}") — pass only one.`),
@@ -230,14 +240,6 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   const targetStatus = (args.nextUp ? nextUpColumn : (explicitColumn ?? "Backlog")).trim();
   if (!targetStatus) {
     throw Object.assign(new Error("--column must not be empty"), { code: "INVALID_STATUS" });
-  }
-  // Fail CLOSED on a malformed `.devloops` for the pickup column: the literal "Next Up" and the
-  // default priority labels could misplace the card. Other columns are unaffected.
-  if (configError && targetStatus === nextUpColumn) {
-    throw Object.assign(
-      new Error(`could not resolve next_up column (config read/parse error: ${configError})`),
-      { code: "CONFIG_ERROR" },
-    );
   }
   // Refuses a malformed `priorities` key before any write into the pickup column.
   const priorities = targetStatus === nextUpColumn ? resolvePriorities(readDevloopsSettings(cwd).priorities) : undefined;

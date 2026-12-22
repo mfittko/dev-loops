@@ -1407,6 +1407,17 @@ describe("add-queue-item", () => {
       });
     });
 
+    it("reports an unparseable .devloops, not a flag conflict, with --next-up and --column Ready", async () => {
+      await withPriorities('{ P0: "now"', async (cwd) => {
+        const calls = [];
+        await assert.rejects(
+          () => main({ repo: "mfittko/dev-loops", project: "1", item: 10, nextUp: true, column: "Ready" }, { env: {}, cwd, runChild: mockRunChild([], { calls }) }),
+          (err) => err.code === "CONFIG_ERROR" && /config read\/parse error/.test(err.message),
+        );
+        assert.equal(calls.length, 0);
+      });
+    });
+
     it("places a present card that has no Status", async () => {
       const calls = [];
       const responses = [
