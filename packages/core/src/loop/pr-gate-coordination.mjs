@@ -2056,9 +2056,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // through the shipped callers with a plain thread count, but the gate
   // detector reaches it in the stale-only case at the cap
   // (staleGateRoundThreadsOnly: open stale gate act threads are left out of
-  // the grant), and it leaves operator-closed gate threads out the same way. It also keeps the three fields from disagreeing if a future
-  // caller hands the evaluator a round_cap_reached label alongside facts
-  // that satisfy the grant. The
+  // the grant). Operator-closed gate threads are left out the same way: the
+  // verdict poster reaches that case through operatorClosedGateThreadsOnly,
+  // and the detector through the full-invalidation term of
+  // operatorClosedOnly. The sub-branch also keeps the three fields from
+  // disagreeing if a future caller hands the evaluator a round_cap_reached
+  // label alongside facts that satisfy the grant. The
   // predicate intentionally mirrors every other pre-approval CI boundary in
   // this file (success, or CI not required) — `crediblyGreen` is unconfirmed
   // CI and stays blocked here exactly as it does everywhere else. Any
