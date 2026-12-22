@@ -1,3 +1,3 @@
 ### Fixed
 
-- Nested Pi agents use their lane coordinator's run id so they can write evidence against the same runner claim (#3857)
+- Nested Pi agents inherit the coordinator's run id from a local lane file. Startup replaces lane ids only with file-safe ids from a carrier or the caller's Pi context (#3857)

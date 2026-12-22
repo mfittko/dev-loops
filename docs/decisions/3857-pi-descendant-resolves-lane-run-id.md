@@ -12,8 +12,8 @@ A Pi async child has its own session id. Gate writers nested under a lane coordi
 
 ## Decision
 
-1. After env carriers, a native Pi async descendant uses the linked worktree's lane file id if it is a valid `pi-session-` id and its session header chain reaches the named session within eight headers. Each read is limited to the first line and 128 KiB. Without proof, the child uses its own synthesized id. Other contexts retain their existing resolution order, including native Codex's verified identity.
-2. In a linked worktree, `loop startup --claim` persists a synthesized Pi id as it does an env-carrier id. It reuses a file that holds the resolved id, replaces one that holds a different id, and mints and writes when no id resolves.
+1. After env carriers, a native Pi async descendant uses the linked worktree's lane file id if the path is verifiable and not redirected, the file holds a valid `pi-session-` id, and the session header chain reaches the named session within eight headers. Each header read is limited to the first line and 128 KiB. Without proof, the child uses its own synthesized id. Other contexts retain their existing resolution order, including native Codex's verified identity.
+2. In a linked worktree, `loop startup --claim` reuses a file that holds the resolved id and mints and writes when no id resolves. It writes a missing file or replaces a different id only for a file-safe env-carrier id or an id the caller synthesizes from its own Pi context. A resolved id that cannot be stored, or was learned only from a file that changed or disappeared before reuse, leaves the file alone and reports `runContext.statePath: null`.
 
 ## Consequences
 

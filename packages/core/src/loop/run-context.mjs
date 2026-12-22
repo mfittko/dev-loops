@@ -21,13 +21,13 @@
  * `PI_SUBAGENT_PARENT_SESSION` (see `NATIVE_PI_ASYNC_MARKERS`). Those markers carry no run id,
  * so `resolveRunId` synthesizes a stable one from the child's `PI_SESSION_ID` when available,
  * falling back to the parent session when it is absent (same parent session -> same id).
- * A proven descendant of the session recorded in the lane file uses that lane id instead.
+ * A proven descendant of the session recorded in the local, non-redirected lane file uses that id instead.
  *
  * Native Codex context uses bounded first-record metadata IO via resolveNativeCodexContext;
  * CODEX_THREAD_ID is only a lookup key. Pi/Claude retain their existing marker precedence.
  *
  * A Claude Code Bash call does not keep an exported env var for the next call, so a lane's
- * run id also persists in `<worktree>/.pi/dev-loop-run-context.json` (`ensureLaneRunContext`),
+ * file-safe run id can persist in `<worktree>/.pi/dev-loop-run-context.json` (`ensureLaneRunContext`),
  * which `resolveRunId` reads when the caller passes its cwd.
  */
 
@@ -350,8 +350,8 @@ function resolveNativePiChildSessionId(env) {
  *
  * Verified native Codex identity takes precedence over inherited carriers and fails closed.
  * Outside Codex, a run-id carrier wins when present. In native Pi async contexts, a descendant of
- * the session named in the linked-worktree run-context file uses that id; otherwise Pi synthesizes
- * a stable id from the child's own session id when available, else the parent session id.
+ * the session named in the local, non-redirected linked-worktree run-context file uses that id;
+ * otherwise Pi synthesizes a stable id from the child's own session id, if available, or its parent.
  * Other contexts fall back to the linked-worktree file written by `loop startup --claim`.
  * Without `cwd`, Pi and Claude callers stay env-only. No run id at all returns null.
  *
@@ -375,7 +375,7 @@ export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault } =
     const ownRunId = synthesizePiRunId(childSessionId ?? env[NATIVE_PI_PARENT_SESSION_MARKER]);
     const sessionFile = env.PI_SESSION_FILE;
     if (!sessionFile) return ownRunId;
-    const laneRunId = resolveLaneFileRunId(cwd, fs);
+    const laneRunId = resolveLaneFileRunId(cwd, fs, { rejectRedirects: true });
     if (laneRunId?.startsWith(NATIVE_PI_RUN_ID_PREFIX) && laneRunId !== ownRunId &&
         isPiSessionDescendant(sessionFile, childSessionId, laneRunId.slice(NATIVE_PI_RUN_ID_PREFIX.length), fs)) {
       return laneRunId;
@@ -385,9 +385,14 @@ export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault } =
   return resolveLaneFileRunId(cwd, fs);
 }
 
-function resolveLaneFileRunId(cwd, fs) {
+function resolveLaneFileRunId(cwd, fs, { rejectRedirects = false } = {}) {
   const root = typeof cwd === "string" && cwd.length > 0 ? resolveRunContextRoot(cwd, { fs }) : null;
-  const fileRunId = root === null ? null : readRunContext({ root, fs })?.runId ?? null;
+  if (root === null) return null;
+  if (rejectRedirects) {
+    try { assertNoRedirectedRunContext(runContextPath(root), fs); }
+    catch { return null; } // A redirected or unverifiable path supplies no local ancestry evidence.
+  }
+  const fileRunId = readRunContext({ root, fs })?.runId ?? null;
   // The file can arrive with PR content, so only a well-formed id becomes the lane identity.
   return fileRunId !== null && FILE_RUN_ID_PATTERN.test(fileRunId) ? fileRunId : null;
 }
@@ -458,7 +463,7 @@ export function runContextPath(root) {
   return path.join(root, ".pi", RUN_CONTEXT_FILENAME);
 }
 
-// A symlinked `.pi` dir or run-context file would redirect the write outside the worktree.
+// A symlinked `.pi` dir or run-context file can redirect reads and writes outside the worktree.
 function assertNoRedirectedRunContext(file, fs, { requireRegularFile = false } = {}) {
   for (const target of [path.dirname(file), file]) {
     let stat = null;
@@ -634,10 +639,12 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
 /**
  * Give a claiming lane a run id that later commands resolve without an env var.
  *
- * `loop startup --claim` calls this with its working directory. A run id that already
- * resolves is reused. In a linked worktree, this persists an env-carrier or synthesized
- * Pi id when the file does not already hold it; if no id resolves, `ensureRunId` mints
- * and writes one. Native Codex keeps its verified thread identity without a lane file.
+ * `loop startup --claim` reuses a lane file that already holds the resolved id. In a
+ * linked worktree, a file-safe id supplied independently by a carrier or the caller's
+ * Pi synthesis replaces a different id or fills a missing file. An id that fails the
+ * file format, or an id learned only from a file that has since changed or disappeared,
+ * resolves without a write and reports a null path. If no id resolves, `ensureRunId`
+ * mints and writes one. Native Codex keeps its verified thread identity without a lane file.
  *
  * @param {object} params
  * @param {Record<string, string|undefined>} [params.env]
@@ -646,7 +653,7 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {{ runId: string, minted: boolean, statePath: string|null }|null} `statePath` is the
  *   run-context file path when that file holds the id (minted, persisted or reused), else null.
- *   The result is null on native Codex, in the main checkout, or outside a checkout.
+ *   The result is null on native Codex, or when neither an id nor a linked worktree resolves.
  */
 export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fsDefault } = {}) {
   if (resolveRuntimeHarness(env) === "codex") return null;
@@ -659,8 +666,10 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fs
       assertNoRedirectedRunContext(runContextPath(root), fs);
       return { runId: existing, minted: false, statePath: runContextPath(root) };
     }
-    // Persist the resolved carrier or synthesized id for later lane writers.
-    if (!FILE_RUN_ID_PATTERN.test(existing)) return { runId: existing, minted: false, statePath: null };
+    // Only a file-safe id resolved without the lane file can replace its current contents.
+    if (!FILE_RUN_ID_PATTERN.test(existing) || existing !== resolveRunId(env)) {
+      return { runId: existing, minted: false, statePath: null };
+    }
     const statePath = writeRunContext({ runId: existing, root, mintedAt, fs });
     excludeRunContextFile(root, fs);
     return { runId: existing, minted: false, statePath };
