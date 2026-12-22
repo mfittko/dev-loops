@@ -10,9 +10,10 @@
 //   - the `timeout N <sanctioned command>` wrapper;
 //   - `OPERATOR-OWNED-LINE`: raw comment and review writes, denied with the comment reason;
 //   - one fixture per deny branch of `decideBashGate`, asserting the hook returns the decider's result.
-// Each deny applies to EVERY Claude actor, so it is asserted for the operator/main-agent payload
-// (Claude exposes `agent_type` only inside a subagent, so its absence IS the main agent) and for
-// every worker role.
+// Each deny applies to EVERY Claude actor (Claude exposes `agent_type` only inside a subagent, so its
+// absence IS the main agent). One form per distinct deny reason text is asserted for every actor in
+// `ACTORS`; every other form of the body-write and recorder loops is asserted for one actor per
+// hook/decider path (`GROUP_ACTORS`).
 import assert from "node:assert/strict";
 import { classifyDecisionRecorderCommand } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { POLICY_HOOK_COMPLIANT_FORMS } from "../../packages/core/src/loop/bash-gate-decisions.mjs";
@@ -63,8 +64,11 @@ const withManagedRepo = (fn) => withRepo(fn, { managed: true });
 // below runs, with a different message, so the rule-message assertion could never hold for it.
 const ACTORS = [undefined, "developer", "docs", "fixer", "quality", "refiner", "review", "dev-loop", "gate-coordinator"];
 
-const denyForEveryActor = (root, command, reason) => {
-  for (const agentType of ACTORS) {
+// The main agent, a developer or fixer (the shell-write rule), and any other subagent.
+const GROUP_ACTORS = [undefined, "developer", "review"];
+
+const denyForEveryActor = (root, command, reason, actors = ACTORS) => {
+  for (const agentType of actors) {
     const actor = agentType === undefined ? "operator/main agent" : agentType;
     const { decision, reason: actual } = bash(root, command, agentType);
     assert.equal(decision, "deny", `${command} as ${actor} must be denied`);
@@ -72,7 +76,12 @@ const denyForEveryActor = (root, command, reason) => {
   }
 };
 
-// Each command has its own timeout budget while retaining the complete actor matrix.
+// Each command has its own timeout budget. A representative (one per deny reason text) runs for every
+// actor in `ACTORS` and pins that text; every other command runs for `GROUP_ACTORS`.
+const BODY_WRITE_REPRESENTATIVES = {
+  "gh pr edit 5 --body-file waiver.md": /ADR-TRIPWIRE-STANDING-WAIVER: raw `gh pr edit` body writes/,
+  "stdbuf -oL gh pr create --body x": /ADR-TRIPWIRE-STANDING-WAIVER: this command holds raw PR body-write tokens/,
+};
 // Every `gh pr edit` body form the hook header names is pinned here — the short `-b`/`-F`
 // flags as well as the long ones — together with the two API forms beyond a plain body
 // field (an `--input` payload and a `gh api graphql` `updatePullRequest`), so the header
@@ -209,9 +218,11 @@ for (const command of [
   "gh pr edit 5 --bo{dy,x{y}} hello",
   "gh pr edit 5 --{body,x{y}} hello",
 ]) {
-  test(`PR/issue body write is denied for every Claude actor: ${command}`, async () => {
+  const representative = BODY_WRITE_REPRESENTATIVES[command];
+  const covered = representative ? "every Claude actor" : "the main agent, developer and review";
+  test(`PR/issue body write is denied for ${covered}: ${command}`, async () => {
     await withManagedRepo(async (root) => {
-      denyForEveryActor(root, command, /ADR-TRIPWIRE-STANDING-WAIVER/);
+      denyForEveryActor(root, command, representative ?? /ADR-TRIPWIRE-STANDING-WAIVER/, representative ? ACTORS : GROUP_ACTORS);
     });
   });
 }
@@ -348,10 +359,12 @@ test("quoted validation script and Vitest stay allowed for a fixer together and 
 });
 
 // The --repo-root ask pattern stays unverified in a live session (ADR 0295), so that spelling is denied for every actor.
-// Each command is its own test for its own timeout budget.
+// Each command is its own test for its own timeout budget. The --repo-root spelling runs for every
+// actor in `ACTORS`; every other spelling runs for `GROUP_ACTORS`.
 const RECORDER_TAIL = "decision record --repo o/n --target pr 5 --kind accept --head x --operator-answer-file a.json --body-file b.md";
+const RECORDER_REPRESENTATIVE = `dev-loops-run --repo-root /w/x cli/index.mjs ${RECORDER_TAIL}`;
 for (const command of [
-  `dev-loops-run --repo-root /w/x cli/index.mjs ${RECORDER_TAIL}`,
+  RECORDER_REPRESENTATIVE,
   `node cli/index.mjs ${RECORDER_TAIL}`,
   `bun cli/index.mjs ${RECORDER_TAIL}`,
   `bun run cli/index.mjs ${RECORDER_TAIL}`,
@@ -371,9 +384,11 @@ for (const command of [
   `dev-loops-run  cli/index.mjs ${RECORDER_TAIL}`,
   `dev-loops-run\tcli/index.mjs ${RECORDER_TAIL}`,
 ]) {
-  test(`OPERATOR-DECISION-RECORDER: denied for every Claude actor: ${command}`, async () => {
+  const representative = command === RECORDER_REPRESENTATIVE;
+  const covered = representative ? "every Claude actor" : "the main agent, developer and review";
+  test(`OPERATOR-DECISION-RECORDER: denied for ${covered}: ${command}`, async () => {
     await withManagedRepo(async (root) => {
-      denyForEveryActor(root, command, /OPERATOR-DECISION-RECORDER/);
+      denyForEveryActor(root, command, /OPERATOR-DECISION-RECORDER/, representative ? ACTORS : GROUP_ACTORS);
     });
   });
 }
