@@ -6,6 +6,8 @@ Accepted, 2026-12-21 ([issue 4182](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [3887](./3887-pull-line-launcher-root.md), [2482](./2482-every-persona-pulls-one-work-order.md) and [0267](./0267-short-dispatch-pointer-and-launcher-fixer-agent-type.md) for the fixer pull rule only: the fixer boundary accepts the plain forms and the root forms anchored on the execution index entry. Every other decision of those records stays in force.
 
+Amended by [4278](./4278-fixer-root-form-delivery-was-a-hard-cut.md): the delivery claim of the last Decision bullet.
+
 ## Context
 
 A loop for a pull request in repository B can run from a Claude Code session in repository A. The fixer subagent starts its shell in A. The emitter wrote the fixer's execution index entry under `<B>/tmp`, and the fixer pointer named the plain launcher, so the pull searched only `<A>/tmp` and refused with `dispatch_reference_mismatch`. The Bash hook listed the checkouts of A, so it recorded no binding. The fixer could not recover: ADR 3887 and ADR 2482 recorded that the fixer boundary takes no root form, because "no route needs it". The cross-repository loop is that route.
