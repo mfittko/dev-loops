@@ -96,7 +96,7 @@ function integrityFailure(log, prevHead) {
     // errors are raised before any delta-dependent decision.
     buildCarryForwardPlan({ log, changedFiles: [] });
   } catch (error) {
-    // The one eligibility refusal (verdict not clean/findings_present) is a
+    // An eligibility refusal (an ineligible verdict or an inline round) is a
     // readable, well-formed log: the resolver handles it with a fallback plan.
     if (error?.carryForwardRefusal === true) return null;
     return error instanceof Error ? error.message : String(error);
