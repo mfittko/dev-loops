@@ -622,7 +622,7 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
  * caps) → identical bundle.
  *
  * @param {object} input
- * @param {string[]} input.changedFiles — repo-relative paths from the diff
+ * @param {string[]} input.changedFiles — repo-relative paths from the diff; a C-quoted `--name-status` path is decoded
  * @param {string} [input.repoRoot]
  * @param {string} [input.diffText] — unified diff; drives the adaptive `expansion` and `references`
  * @param {{ maxFiles?: number, maxBytes?: number }} [input.expansion] — per-round caps (gates.contextExpansion)
@@ -631,8 +631,9 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
  */
 export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd(), diffText = "", expansion = {}, runGit = runGitCommand }) {
   const caps = { maxFiles: expansion?.maxFiles ?? DEFAULT_EXPANSION_CAPS.maxFiles, maxBytes: expansion?.maxBytes ?? DEFAULT_EXPANSION_CAPS.maxBytes };
+  // git C-quotes non-ASCII `--name-status` paths; diff headers and `git grep -z` yield them plain.
   const changed = Array.from(
-    new Set((Array.isArray(changedFiles) ? changedFiles : []).map((f) => String(f).replace(/\\/g, "/")).filter((f) => f.length > 0)),
+    new Set((Array.isArray(changedFiles) ? changedFiles : []).map(String).map((f) => (f.startsWith('"') ? decodeGitDiffPathToken(f) : f.replace(/\\/g, "/"))).filter((f) => f.length > 0)),
   ).sort();
 
   // No changed files → empty bundle. Return early so the empty case is O(1) and
@@ -714,9 +715,7 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
 
   // References fill what the expansion entries left of the shared per-round pool.
   if (caps.maxFiles > 0 && caps.maxBytes > 0) {
-    // git C-quotes non-ASCII `--name-status` paths; diff headers and `git grep -z` yield them plain.
-    const plain = (changedFiles ?? []).map(String).map((f) => (f.startsWith('"') ? decodeGitDiffPathToken(f) : f.replace(/\\/g, "/")));
-    const hits = await findReferences({ changed: plain, diffText, repoRoot, held: new Set([...selected.keys(), ...plain]), runGit });
+    const hits = await findReferences({ changed, diffText, repoRoot, held: new Set(selected.keys()), runGit });
     const candidates = [];
     for (const relPath of Array.from(hits.keys()).sort()) {
       const relatedTo = hits.get(relPath);
