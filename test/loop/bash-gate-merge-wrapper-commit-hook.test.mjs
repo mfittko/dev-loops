@@ -162,3 +162,38 @@ test("a failing git worktree list fails closed", async () => {
     assert.ok(result.reason.includes("git worktree list failed"), result.reason);
   });
 });
+
+test("an absolute path in another repository does not stop the cwd checkout check", async () => {
+  await withLanes((root, wt) => {
+    edit(wt);
+    const other = path.join(path.dirname(root), "other");
+    git(path.dirname(root), "init", "-q", other);
+    assertDenied(bash(wt, `${other}/bin/git commit -am x`), "git binary inside another repository");
+  });
+});
+
+test("a bare repository the command names is not checked", async () => {
+  await withLanes((root, wt) => {
+    const bare = path.join(path.dirname(root), "bare.git");
+    git(path.dirname(root), "init", "-q", "--bare", bare);
+    assert.equal(bash(root, `git -C ${wt} commit -m x && git -C ${wt} push ${bare} one`).decision, "allow");
+  });
+});
+
+test("a path word that cannot be read is unmapped and does not fail the hook", async () => {
+  await withLanes((root, wt) => {
+    const command = `git -C ${wt} commit -m x && echo /${"a".repeat(300)}`;
+    assert.equal(bash(root, command).decision, "allow");
+    edit(wt);
+    assertDenied(bash(root, command), "the other word still names the lane");
+  });
+});
+
+test("a lane nested inside an outer repository is found from the outer cwd", async () => {
+  await withLanes((root, wt) => {
+    edit(wt);
+    const outer = path.dirname(root);
+    git(outer, "init", "-q");
+    assertDenied(bash(outer, `git -C ${wt} commit -am x`), "outer repository cwd");
+  });
+});
