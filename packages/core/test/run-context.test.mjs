@@ -583,6 +583,26 @@ test("a native Pi child falls back without reading a non-regular lane file", () 
   for (const flags of laneOpens) assert.ok(flags & fs.constants.O_NONBLOCK);
 });
 
+test("ensureLaneRunContext refuses a non-regular lane file before opening it for writing", () => {
+  const { root, nested: cwd } = laneWorktree(null);
+  const laneFile = runContextPath(root);
+  fs.mkdirSync(laneFile, { recursive: true });
+  const env = piSessionEnv("coordinator", piSessionFile(root, "coordinator"));
+  const trackedFs = {
+    ...fs,
+    openSync(file, flags, ...args) {
+      if (file === laneFile) assert.equal(flags, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+      return fs.openSync(file, flags, ...args);
+    },
+    writeFileSync() { assert.fail("claim attempted to write to a non-regular lane file"); },
+  };
+  assert.throws(() => ensureLaneRunContext({ env, cwd, fs: trackedFs }), {
+    code: "RUN_CONTEXT_NOT_REGULAR_FILE",
+    path: laneFile,
+    message: /remove the non-regular entry and retry the claim/,
+  });
+});
+
 test("native Pi ancestry reaches the eighth header but not the ninth, and stops on a cycle", () => {
   const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
   let parent = piSessionFile(root, "coordinator");
@@ -604,6 +624,7 @@ test("ensureLaneRunContext replaces a foreign Pi lane id and reuses the replacem
   const statePath = runContextPath(root);
   const mintedAt = "2026-12-20T00:00:00Z";
   const expected = { runId: "pi-session-successor", minted: false, statePath };
+  assert.equal(resolveRunId(env, { cwd }), expected.runId);
   assert.deepEqual(ensureLaneRunContext({ env, cwd, mintedAt }), expected);
   assert.deepEqual(readRunContext({ root }), { runId: expected.runId, mintedAt });
   const before = fs.readFileSync(statePath, "utf8");

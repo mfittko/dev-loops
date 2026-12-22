@@ -455,12 +455,16 @@ export function runContextPath(root) {
 }
 
 // A symlinked `.pi` dir or run-context file would redirect the write outside the worktree.
-function assertNoRedirectedRunContext(file, fs) {
+function assertNoRedirectedRunContext(file, fs, { requireRegularFile = false } = {}) {
   for (const target of [path.dirname(file), file]) {
     let stat = null;
     try { stat = fs.lstatSync(target); } catch (error) { if (error?.code !== "ENOENT") throw error; }
     if (stat?.isSymbolicLink()) {
       throw Object.assign(new Error(`run-context path ${target} is a symlink; remove it so the run id is not written through it`), { code: "RUN_CONTEXT_SYMLINK", path: target });
+    }
+    // Only the direct write opens the destination, which could block on a FIFO.
+    if (requireRegularFile && target === file && stat && !stat.isFile()) {
+      throw Object.assign(new Error(`run-context path ${file} is not a regular file; remove the non-regular entry and retry the claim`), { code: "RUN_CONTEXT_NOT_REGULAR_FILE", path: file });
     }
   }
 }
@@ -483,7 +487,7 @@ export function writeRunContext({ runId, root, mintedAt, atomic = false, fs = fs
     throw new TypeError("writeRunContext: runId must be a non-empty string");
   }
   const file = runContextPath(root);
-  assertNoRedirectedRunContext(file, fs);
+  assertNoRedirectedRunContext(file, fs, { requireRegularFile: !atomic });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const payload = {
     runId: runId.trim(),
