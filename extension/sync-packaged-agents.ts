@@ -107,15 +107,15 @@ function isInsideRenderedSet(file: string, projectRoot: string): boolean {
 
 /**
  * Preflight for dev-loops checkouts only. Inspect the live `.pi/agents` set, bounded by the
- * packaged `*.agent.md` names. Missing files pass; raw `search`/`execute` or unreadable files
- * refuse with `agent_set_not_rendered`. Once the set passes, check the selected rendered file
- * if present and its real path is inside the rendered directory, using the same read and
- * tool-list parse. The legacy raw-source check still follows symlinks.
+ * packaged `*.agent.md` names. For workflow launches, inspect only the selected packaged name.
+ * Missing files pass; raw `search`/`execute` or unreadable files refuse with `agent_set_not_rendered`.
+ * The raw-source check follows symlinks, but the selected-file check requires a real path
+ * inside the rendered directory and a complete header. Both use the same read and tool-list parse.
  */
 export function checkAgentSetRendered(
   cwd: string,
   sourceRoot: string = fileURLToPath(PACKAGED_AGENTS_ROOT),
-  selected?: { name: string; check: (agent: RenderedAgent) => string | null },
+  selected?: { name: string; only: boolean; check: (agent: RenderedAgent) => string | null },
 ): string | null {
   const projectRoot = findProjectRoot(cwd);
   if (!isDevLoopsAgentsCheckout(projectRoot)) return null;
@@ -128,7 +128,9 @@ export function checkAgentSetRendered(
   }
   const offenders: string[] = [];
   let selectedAgent: RenderedAgent | undefined;
+  const selectedName = selected && `${selected.name}.agent.md`;
   for (const name of names) {
+    if (selected?.only && name !== selectedName) continue;
     const file = path.join(dir, name);
     let raw: string;
     try {
@@ -140,12 +142,13 @@ export function checkAgentSetRendered(
       offenders.push(`${file} (unreadable)`);
       continue;
     }
-    const frontmatter = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
-    const tools = parseToolList(frontmatter.match(TOOLS_LINE_RE)?.[1] ?? "");
+    const frontmatter = raw.match(/^---\r?\n((?:[^\n]*\n)*?)---[ \t]*(?=\r?\n|$)/)?.[1];
+    const tools = parseToolList(frontmatter?.match(TOOLS_LINE_RE)?.[1] ?? "");
     const bad = tools.filter((tool) => NON_PI_TOOLS.includes(tool));
     if (bad.length > 0) offenders.push(`${file} (${bad.join(", ")})`);
-    if (selected && name === `${selected.name}.agent.md` && isInsideRenderedSet(file, projectRoot)) {
-      selectedAgent = { file, tools, frontmatter };
+    if (name === selectedName && isInsideRenderedSet(file, projectRoot)) {
+      if (frontmatter === undefined) offenders.push(`${file} (unreadable)`);
+      else selectedAgent = { file, tools, frontmatter };
     }
   }
   if (offenders.length === 0) {

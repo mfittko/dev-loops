@@ -72,7 +72,7 @@ function hasAvailableModel(ctx: Partial<ExtensionContext> | undefined, reference
       normalizeModelSegment(provider) === providerPrefix && normalizeModelSegment(id) === normalizeModelSegment(query),
     ).length === 1;
   };
-  // Try the literal ID before peeling off a recognized thinking level.
+  // Try the literal ID first; an unknown suffix stays part of that ID.
   const base = reference.replace(THINKING_SUFFIX, '');
   return matches(reference) || (base !== reference && matches(base));
 }

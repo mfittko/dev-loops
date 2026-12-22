@@ -163,7 +163,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
         const reason = await devLoopDepthRefusal(pi);
         if (reason) return { block: true, reason };
       }
-      if (direct || fresh) {
+      if (direct || (fresh && agent)) {
         const launchCwd = subagentString(sub.options?.cwd, direct) || subagentString(sub.cwd, direct);
         // With explicit machine placement, cwd belongs to the destination; Pi discovers agents from the session cwd.
         const placed = direct && fresh && subagentString(sub.options?.machine, direct) !== undefined;
@@ -173,6 +173,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
         const checkSelected = fresh && !(direct && agentScope === 'user');
         const reason = checkAgentSetRendered(discoveryCwd, undefined, checkSelected && agent ? {
           name: agent,
+          only: !direct,
           check: ({ file, tools, frontmatter }) => {
             const offered = new Set(pi.getAllTools().map(({ name }) => name));
             const missing = tools.filter((name) => !offered.has(name));
@@ -182,7 +183,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
             }
             // Read only the single-line pin this repo's renderer writes, not arbitrary agent metadata.
             const pin = frontmatter.match(/^model:[ \t]*([^\r\n]*)/m)?.[1].trim().replace(/^(['"])(.*)\1$/, '$2');
-            const model = (subagentString(sub.model, direct) ?? pin)?.trim();
+            const model = subagentString(sub.model, direct)?.trim() || pin?.trim();
             if (model && model !== 'inherit' && !ctx.hasAvailableModel(model)) {
               return `model_not_enabled: Pi could not resolve ${JSON.stringify(model)} in its available model catalogue. `
                 + 'Enable its provider in Pi, use an available provider-qualified model, or correct the role model id in `.devloops` and restart Pi to re-render the agents.';

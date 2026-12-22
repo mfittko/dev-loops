@@ -1,3 +1,3 @@
 ### Fixed
 
-- Pi refuses packaged child launches before they start when required tools or the requested model are unavailable, and names what to fix (#2854)
+- Pi checks the selected packaged agent on covered child launches and refuses before the child starts if its required tools or effective model are unavailable (#2854)

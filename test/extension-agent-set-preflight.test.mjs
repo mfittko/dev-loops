@@ -6,6 +6,7 @@ import path from "node:path";
 import { NATIVE_PI_CHILD_MARKER } from "@dev-loops/core/loop/run-context";
 import { initGitFixture, runGitFixture } from "./_helpers.mjs";
 import extension from "../extension/index.ts";
+import { PROJECT_AGENTS_SUBPATH } from "../extension/pi-agent-render.mjs";
 import { findProjectRoot, renderProjectAgents } from "../extension/sync-packaged-agents.ts";
 
 const repoRoot = path.resolve(new URL("../", import.meta.url).pathname);
@@ -311,6 +312,39 @@ for (const {
     }));
 }
 
+for (const toolName of ["subagent", "subagent_launch"]) {
+  for (const override of ["", "   "]) {
+    test(`${toolName}: blank model override ${JSON.stringify(override)} falls back to the rendered pin`, () =>
+      withProject(async (root) => {
+        dl(root);
+        const file = path.join(root, PROJECT_AGENTS_SUBPATH, "quality.agent.md");
+        writeAt(file, RENDERED.replace("\n---\n", '\nmodel: "test/missing"\n---\n'));
+        let starts = 0;
+        let catalogueReads = 0;
+        const input = { ...(toolName === "subagent_launch" ? workflowLaunch.input : {}), agent: "quality" };
+        const invoke = (model) => launch(root, { ...input, model }, toolName, offeredTools, {
+          getAvailable: () => { catalogueReads++; return standardCatalogue; },
+          startChild: () => { starts++; },
+        });
+        const result = await invoke(override);
+        assert.equal(result.block, true);
+        assert.match(result.reason, /^model_not_enabled:.*test\/missing/);
+        assert.match(result.reason, /\.devloops/);
+        assert.equal(starts, 0);
+        assert.equal(catalogueReads, 1);
+
+        assert.deepEqual(await invoke("inherit"), { block: false });
+        assert.equal(catalogueReads, 1);
+        assert.deepEqual(await invoke("test/available"), { block: false });
+        assert.equal(catalogueReads, 2);
+        writeAt(file, RENDERED);
+        assert.deepEqual(await invoke(override), { block: false });
+        assert.equal(catalogueReads, 2);
+        assert.equal(starts, 3);
+      }));
+  }
+}
+
 for (const [label, scope] of [
   ["nested scope", { options: { agentScope: "user" } }],
   ["flat scope", { agentScope: "user" }],
@@ -371,7 +405,9 @@ for (const link of ["file", "directory"]) {
         fs.mkdirSync(path.dirname(dir));
         fs.symlinkSync(external, dir, "dir");
       }
-      assert.deepEqual(await launch(root, { agent: "quality", model: "test/missing" }), { block: false });
+      for (const toolName of ["subagent", "subagent_launch"]) {
+        assert.deepEqual(await launch(root, { agent: "quality", model: "test/missing" }, toolName), { block: false });
+      }
       writeAt(target, RAW);
       assert.match((await launch(root)).reason, /^agent_set_not_rendered:/);
     })));
@@ -388,13 +424,78 @@ test("other packaged files and custom project agents are not checked for launch 
     assert.deepEqual(await launch(root, { agent: "custom", model: "test/missing" }), { block: false });
   }));
 
+test("fresh workflows ignore unrelated raw packaged files but still check the selected file", () =>
+  withProject(async (root) => {
+    dl(root);
+    const dir = path.join(root, PROJECT_AGENTS_SUBPATH);
+    const developer = path.join(dir, "developer.agent.md");
+    const quality = path.join(dir, "quality.agent.md");
+    const valid = RENDERED.replace("name: quality", "name: developer");
+    writeAt(quality, RAW);
+    writeAt(developer, valid);
+    writeAt(path.join(dir, "custom.agent.md"), RAW);
+    let starts = 0;
+    const runtime = { getAvailable: () => standardCatalogue, startChild: () => { starts++; } };
+    const workflow = (agent) => launch(root, { ...workflowLaunch.input, agent }, "subagent_launch", offeredTools, runtime);
+    const direct = await launch(root, { agent: "developer" }, "subagent", offeredTools, runtime);
+    assert.match(direct.reason, /^agent_set_not_rendered:.*quality\.agent\.md.*search/);
+    assert.match((await workflow("quality")).reason, /^agent_set_not_rendered:.*quality\.agent\.md.*search/);
+    assert.equal(starts, 0);
+    assert.deepEqual(await workflow("custom"), { block: false });
+    assert.deepEqual(await workflow("developer"), { block: false });
+
+    writeAt(developer, valid.replace("ls, bash", "unknown"));
+    assert.match((await workflow("developer")).reason, /^unsupported_child_tools:.*developer\.agent\.md.*unknown/);
+    writeAt(developer, valid.replace("\n---\n", '\nmodel: "test/missing"\n---\n'));
+    assert.match((await workflow("developer")).reason, /^model_not_enabled:.*test\/missing/);
+    assert.equal(starts, 2);
+    assert.deepEqual(await launch(root, { ...workflowLaunch.input, agent: "quality", resume: "run-1" }, "subagent_launch", offeredTools, runtime), { block: false });
+    assert.equal(starts, 3);
+  }));
+
+for (const toolName of ["subagent", "subagent_launch"]) {
+  for (const [label, content] of [
+    ["empty file", ""],
+    ["unfinished header", "---\nname: quality\ntools: read\nmodel: test/missing\n"],
+    ["partial closing line", "---\nname: quality\ntools: read\n---partial"],
+  ]) {
+    test(`${toolName}: ${label} refuses the existing selected render before launch`, () =>
+      withProject(async (root) => {
+        dl(root);
+        const file = path.join(root, PROJECT_AGENTS_SUBPATH, "quality.agent.md");
+        let starts = 0;
+        const input = { ...(toolName === "subagent_launch" ? workflowLaunch.input : {}), agent: "quality" };
+        const invoke = () => launch(root, input, toolName, offeredTools, {
+          getAvailable: () => assert.fail("inheritance and incomplete renders must not read the catalogue"),
+          startChild: () => { starts++; },
+        });
+        writeAt(file, content);
+        const result = await invoke();
+        assert.equal(result.block, true);
+        assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(unreadable\)/);
+        assert.match(result.reason, /provision-worktree\.mjs/);
+        assert.equal(starts, 0);
+
+        for (const complete of ["---\nname: quality\ntools: read\n---\nbody\n", "---\r\n---\r\nbody\r\n"]) {
+          writeAt(file, complete);
+          assert.deepEqual(await invoke(), { block: false });
+        }
+        fs.rmSync(file);
+        assert.deepEqual(await invoke(), { block: false });
+        assert.equal(starts, 3);
+      }));
+  }
+}
+
 test("a consumer root with its own raw agents is never blocked", () =>
   withProject(async (root) => {
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "some-consumer" }));
     writeAt(path.join(root, ".pi", "agents", "developer.agent.md"), "---\nname: developer\ntools: read, search, execute\n---\nbody\n");
     writeAt(path.join(root, ".pi", "agents", "my-consumer-agent.agent.md"), RAW);
-    assert.deepEqual(await launch(root, { agent: "developer" }), { block: false });
-    assert.deepEqual(await launch(root, { agent: "my-consumer-agent" }), { block: false });
+    for (const toolName of ["subagent", "subagent_launch"]) {
+      assert.deepEqual(await launch(root, { agent: "developer" }, toolName), { block: false });
+      assert.deepEqual(await launch(root, { agent: "my-consumer-agent" }, toolName), { block: false });
+    }
   }));
 
 test("a symlink to the raw agent sources is refused", () =>
