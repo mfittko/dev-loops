@@ -919,7 +919,8 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
  *   this ref — the commit holds no such file, a legitimate state and not a
- *   failure.
+ *   failure. Limit: a `.devloops` that the tree lists but whose blob is
+ *   missing also reads as absent and adds no layer.
  */
 export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops") {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {

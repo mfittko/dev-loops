@@ -269,7 +269,9 @@ worktree). The config sources of a valid fan-out are split per key:
   base ref or base file that cannot be loaded fails closed with `config_load_failed`: run
   `git fetch origin <baseRefName>` or fix the base `.devloops` or `.pi/dev-loop/defaults`, then call
   `merge-pr` again. A `.pi/dev-loop/defaults` file that the base tree lists but whose blob cannot be
-  read, or a failed tree check, fails closed the same way and never reads as absent.
+  read, or a failed tree check, fails closed the same way and never reads as absent. A base
+  `.devloops` that the base tree lists but whose blob is missing still reads as absent and adds no
+  layer.
   The `gate-evidence` CI workflow and `reconcile-gate-evidence-status.mjs` also pass
   `--base-ref-name`, so a base file that does not load fails them with
   `config_load_failed` too. CI runs with `--skip-fanout-ledger-check` and does not enforce angle

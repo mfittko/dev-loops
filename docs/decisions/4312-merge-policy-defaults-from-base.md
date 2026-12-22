@@ -22,4 +22,4 @@ A PR's committed `.pi/dev-loop/defaults` cannot change the base-sourced policy c
 
 The base defaults file must be a regular file with no symlinked parent directory. A symlinked parent reads as no layer.
 
-A `.pi/dev-loop/defaults` file that the base tree lists but whose blob cannot be read fails closed. A failed tree check fails closed too. Only a path that the tree does not list reads as absent.
+A `.pi/dev-loop/defaults` file that the base tree lists but whose blob cannot be read fails closed. A failed tree check fails closed too. Only a path that the tree does not list reads as absent. This rule covers the defaults file only: a base `.devloops` that the tree lists but whose blob is missing still reads as absent and adds no layer.
