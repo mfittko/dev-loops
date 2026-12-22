@@ -266,7 +266,7 @@ export function buildLiveRoundRecovery({ gate, headSha, tmpRoot, findingsDir = n
 async function readFaninConsumption({ repo, pr, gate, headSha, tmpRoot }) {
   try {
     const file = buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".fanin-ledger.json" });
-    return { angles: new Set(Object.keys(JSON.parse(await readSealed(file)).artifactDigests)), writtenMs: (await stat(file)).mtimeMs };
+    return { angles: new Set(Object.keys(JSON.parse(await readSealed(file)).artifactDigests).map(sanitizeScopeSegment)), writtenMs: (await stat(file)).mtimeMs };
   } catch {
     return null;
   }
@@ -293,7 +293,7 @@ export async function findUnfinishedSentinels({ repo, pr, gate, tmpRoot, finding
       angles = Array.isArray(unit?.angles) && unit.angles.length > 0 ? unit.angles.map(String) : [];
     }
     const fanin = await readFaninConsumption({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
-    const consumed = angles.length > 0 && fanin !== null && angles.every((angle) => fanin.angles.has(angle))
+    const consumed = angles.length > 0 && fanin !== null && angles.every((angle) => fanin.angles.has(sanitizeScopeSegment(angle)))
       && fanin.writtenMs >= (await stat(path.join(tmpRoot, name))).mtimeMs;
     const finished = consumed || (angles.length > 0 && (await Promise.all(angles.map((angle) => isFinishedArtifact({
       file: path.join(findingsDir, `${sanitizeScopeSegment(angle)}.json`), sentinelFile: path.join(tmpRoot, name), wantHead: head, sameAngle: (a) => sanitizeScopeSegment(a) === sanitizeScopeSegment(angle),

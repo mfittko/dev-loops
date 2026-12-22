@@ -890,7 +890,7 @@ async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, head
     try {
       bytes = await readFile(file);
     } catch (err) {
-      changed.push(`${angle} (missing: ${file}, ${err.code ?? err.message})`);
+      changed.push(`${angle} (unreadable: ${file}, ${err.code ?? err.message})`);
       continue;
     }
     if (`sha256:${createHash("sha256").update(bytes).digest("hex")}` !== digest) changed.push(`${angle} (changed: ${file})`);

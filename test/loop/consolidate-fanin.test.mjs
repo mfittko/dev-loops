@@ -5167,7 +5167,7 @@ test("artifactDigests holds one digest per consumed artifact, omits carried angl
 });
 
 test("write-gate-findings-log refuses a changed or missing angle artifact, names the angle and the recovery, and writes no log", async () => {
-  for (const [mutate, state] of [[(file) => writeFile(file, "{}", "utf8"), "changed"], [(file) => rm(file), "missing"]]) {
+  for (const [mutate, state] of [[(file) => writeFile(file, "{}", "utf8"), "changed"], [(file) => rm(file), "unreadable"]]) {
     await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE }, async ({ root, base, ledgerOut }) => {
       await consolidateGateFanin({ ...base, ledgerOut });
       await mutate(path.join(base.findingsDir, "coverage.json"));

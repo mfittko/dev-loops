@@ -154,7 +154,7 @@ for (const [state, damage] of [["missing", (file) => rm(file)], ["truncated", (f
       await damage(path.join(round.findingsDir, "pr-description.json"));
       const refused = round.writeLog();
       assert.notEqual(refused.status, 0);
-      assert.match(refused.stderr, state === "missing" ? /pr-description \(missing: .*ENOENT/ : /pr-description \(changed: /);
+      assert.match(refused.stderr, state === "missing" ? /pr-description \(unreadable:.*ENOENT/ : /pr-description \(changed: /);
       const again = round.emit();
       assert.ok(again.retiredRound);
       assert.equal(again.units.length, 3);

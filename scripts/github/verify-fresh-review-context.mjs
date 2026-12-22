@@ -88,7 +88,7 @@ Options:
                   same-head-retry, set by emit-fanout-dispatch.mjs --pending
                   --retry-crashed/--retry-pending). A missing --context-path or
                   an unreadable emit plan also refuses; its recovery names that
-                  re-run, or a --pending emission.
+                  re-run, or a --pending [--retry-crashed <unit>] emission.
                   When a sentinel already exists for this exact scope+round
                   (the normal contamination trip), this flag permits
                   overwriting it ONLY when the given prefix hash matches the
@@ -310,7 +310,7 @@ async function verifyPrefixRequiredReads(prefixText) {
 async function verifyRetryEmitted(contextPathArg, scope) {
   const join = (plan) => `Do not re-dispatch: join the existing unit with \`dev-loops-run scripts/loop/wait-for-gate-units.mjs --emit-plan ${plan} --tmp-root tmp\`. A unit whose agent ended is re-emitted with emit-fanout-dispatch.mjs --pending --retry-crashed <unit>.`;
   // With no readable plan there is no unit to join; a --pending emission needs none.
-  const reEmit = "Re-emit the round's pending units with `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --pending`, then dispatch the printed units.";
+  const reEmit = "Re-emit the round's pending units with `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --pending` (add `--retry-crashed <unit>` for a unit whose agent ended without a findings artifact), then dispatch the printed units.";
   if (contextPathArg === null) {
     return { reason: "--same-head-retry requires --context-path, which locates the round's keyed emit plan — refusing.", recovery: "Stop and re-run this check with --context-path <gate-context bundle>, the <gate>-<headSha>.json your work order names." };
   }

@@ -10,7 +10,7 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { dropBodyReadingCarriedAngles, parseWriteGateContextCliArgs, prBodySha256, readsPrBody, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
-import { buildRetireCommand, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
+import { buildRetireCommand, findUnfinishedSentinels, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
 const HEAD = "d".repeat(40);
@@ -54,6 +54,17 @@ test("a round with a fan-in ledger and no findings log retires on a full call an
     assert.equal(result.refusal, undefined);
     assert.equal(result.retiredRound.retired, 1);
     assert.equal(existsSync(path.join(tmpRoot, `checkpoint-context-sentinel-draft-gate-coverage-${HEAD}.json`)), false);
+  });
+});
+
+test("a fan-in digest key that differs from the sentinel scope only in sanitized characters still counts as consumed", async () => {
+  await withRound(async (tmpRoot) => {
+    const name = `checkpoint-context-sentinel-draft-gate-input-validation-${HEAD}.json`;
+    await writeFile(path.join(tmpRoot, name), "{}");
+    const ledger = buildGateFaninLedgerPath({ ...KEY, tmpRoot });
+    await mkdir(path.dirname(ledger), { recursive: true });
+    await writeFile(ledger, JSON.stringify({ artifactDigests: { input_validation: `sha256:${"a".repeat(64)}` } }));
+    assert.deepEqual(await findUnfinishedSentinels({ ...KEY, tmpRoot, names: [name] }), []);
   });
 });
 

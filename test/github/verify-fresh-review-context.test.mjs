@@ -608,6 +608,7 @@ test("--same-head-retry fails closed without --context-path, or with a missing o
     const reEmit = /emit-fanout-dispatch\.mjs --repo <owner\/name> --pr <n> --gate <gate> --head-sha <sha> --pending`/;
     expectRefusal(run(), /requires --context-path/, /re-run this check with --context-path/);
     expectRefusal(run("--context-path", "tmp/ctx.json"), /no readable emit plan at "tmp\/ctx\.emit-plan\.json"/, reEmit);
+    expectRefusal(run("--context-path", "tmp/ctx.json"), /no readable emit plan/, /--retry-crashed <unit>/);
     await writeFile(path.join(tmpDir, "tmp", "ctx.emit-plan.json"), "not json", "utf8");
     expectRefusal(run("--context-path", "tmp/ctx.json"), /no readable emit plan/, reEmit);
     assert.deepEqual((await readdir(path.join(tmpDir, "tmp"))).filter((name) => name.startsWith("checkpoint-context-sentinel")), []);
