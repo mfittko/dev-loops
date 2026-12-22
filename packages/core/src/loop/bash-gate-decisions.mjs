@@ -213,6 +213,7 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   "MERGE-ASK-APPROVAL": { class: "escalate", reason: "authority: only the operator answers the approval question." },
   SUBAGENT_HARNESS_CLI: { class: "escalate", reason: "authority: a nested harness session counts as the main session, so only the main session starts one." },
   HOOK_GUARD_FAILED: { class: "process-change", reason: "the hook failed or lacked a fact, so the hook or its caller needs a fix." },
+  MERGE_PR_OPERATOR_COMMIT: { class: "escalate", reason: "authority: the operator commits a merge wrapper edit." },
 });
 
 /**
@@ -260,6 +261,11 @@ const ADAPTER_FACTS = Object.freeze([
     value === null || value === undefined
     || (typeof value === "object" && typeof value.passed === "boolean"
       && (value.error === null || (typeof value.error === "string" && value.error.length > 0)))],
+  // Optional (ADR 4299): an absent key means the adapter does not check the merge wrapper state.
+  ["mergeScriptDirty", (value) =>
+    value === undefined
+    || (Array.isArray(value) && value.every((entry) => typeof entry?.root === "string"
+      && (entry.error === null || (typeof entry.error === "string" && entry.error.length > 0))))],
 ]);
 
 /**
@@ -278,6 +284,25 @@ export function decideMergePrOwnerDeny({ command, role }) {
     reason: withHookMarker("MERGE_PR_OWNER",
       `The ${normalizeAgentType(role).replace(/\s+/g, " ")} agent may not run merge-pr: scripts/github/merge-pr.mjs, \`--check\` included, is owned by the orchestrator (main agent). ` +
       "Hand back the merge-ready evidence instead; the orchestrator runs `merge-pr.mjs --check` and the merge."),
+  };
+}
+
+/**
+ * ADR 4299: a subagent may not commit while the merge wrapper in a checked worktree differs from HEAD, or git cannot report it.
+ * The adapter computes `mergeScriptDirty` only for a commit command; the operator commits the edit.
+ * @param {{role: string|null|undefined, mergeScriptDirty?: {root: string, error: string|null}[]}} params
+ * @returns {{ruleId: null, reason: string}|null}
+ */
+export function decideMergeScriptCommitDeny({ role, mergeScriptDirty }) {
+  if (typeof role !== "string" || !mergeScriptDirty?.length) return null;
+  // Collapse whitespace so a path or git error cannot add a marker-looking line.
+  const flat = (text) => text.replace(/\s+/g, " ");
+  const lanes = mergeScriptDirty.map(({ root, error }) => (error ? `${flat(root)} (${flat(error)})` : flat(root))).join(", ");
+  return {
+    ruleId: null,
+    reason: withHookMarker("MERGE_PR_OPERATOR_COMMIT",
+      `The ${flat(normalizeAgentType(role))} agent may not commit in ${lanes}: scripts/github/merge-pr.mjs there differs from HEAD, or git cannot report its state. ` +
+      "The operator commits the merge wrapper edit. Hand back with the edit uncommitted. The next LOCAL-COMMIT-BEFORE-EXIT stop block is expected, and the second stop passes."),
   };
 }
 
@@ -335,6 +360,8 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *   boundary (`DEVLOOPS_COORDINATOR_READONLY=1`). Default fail-open.
  * @param {{passed: boolean, error: string|null}|null} [params.readyGate] - Draft-gate evidence
  *   probe result for the command's PR; null when the adapter did not probe.
+ * @param {{root: string, error: string|null}[]} [params.mergeScriptDirty] - Checked worktrees whose merge wrapper differs
+ *   from HEAD (ADR 4299); absent when the adapter does not check.
  * @returns {{ruleId: string|null, reason: string}|null} The deny decision, or null to allow.
  *   `ruleId` is null for the three inline denies that carry no registered rule ID and for the
  *   missing-facts deny. A deny with a rule ID gets its marker line from `withHookMarker` as the last
@@ -408,6 +435,8 @@ function decideBashGateDenyUnmarked(facts) {
   if (mergeOwner) {
     return mergeOwner;
   }
+  const wrapperCommit = decideMergeScriptCommitDeny({ role, mergeScriptDirty: injected.mergeScriptDirty });
+  if (wrapperCommit) return wrapperCommit;
   const harnessCli = decideSubagentHarnessCliDeny({ command, role });
   if (harnessCli) return harnessCli;
 

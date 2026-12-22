@@ -1,0 +1,47 @@
+# 4299. A subagent cannot commit while the merge wrapper differs from HEAD
+
+## Status
+
+Accepted — 2026-12-22 ([issue 4299](https://github.com/mfittko/dev-loops/issues/4299)). Amends [ADR 3744](3744-merge-owner-literal-allowlist-and-redirect-tokens.md).
+
+## Context
+
+ADR 3744 records that a lane which edits `scripts/github/merge-pr.mjs` cannot stage it with `git add` from Bash, so the operator commits such edits. Only the name check enforced it. A directory path, `-A`, `-u`, `.`, a glob or `commit -a` does not name the script, and one such edit landed in a lane commit.
+
+## Decision
+
+The consequence line of ADR 3744 is enforced by a state check in the Claude Code PreToolUse Bash hook. The check parses no `git add` or `git commit` form.
+
+- Trigger: a subagent command that holds the word `commit` after backslash-newlines, quotes and backslashes are removed. `git commit-tree` matches. A stage without a commit passes, and the commit that follows it is denied.
+- Worktrees checked: each absolute path word of the command maps to the listed worktree that contains it. When no word maps, the check reads the worktree that contains the cwd.
+- State: `git status --porcelain -- scripts/github/merge-pr.mjs` with a 5 s timeout. Any output denies. A failed or timed-out `git status` or `git worktree list` denies too.
+- Fact: the hook passes `mergeScriptDirty` to the shared decision. An adapter that does not supply it behaves as before.
+- Escalation: the deny ends with `stop: escalate; MERGE_PR_OPERATOR_COMMIT`. The next `LOCAL-COMMIT-BEFORE-EXIT` stop block is expected, and the second stop passes.
+
+## Recovery
+
+1. The subagent stops and hands back the lane with the edit uncommitted.
+2. The orchestrator reports the lane and the root from the deny reason to the operator once.
+3. The operator reviews the edit and commits the merge wrapper in a terminal (`git -C <root> commit`).
+4. The orchestrator resumes the lane. The merge wrapper equals HEAD, so the next commit passes.
+
+A work order for a lane that edits the merge wrapper says to commit every other path before the merge wrapper edit.
+
+## Residuals
+
+- A commit created without the trigger word: a git alias, `git am`, a commit brought in by `git pull`, `git fetch` plus `git merge`, `git cherry-pick` or `git reset`, plumbing with no `commit` word, a path spelling that the root mapping does not resolve (`//`, `/./`, a case variant), and `GIT_DIR` pointed at a lane's git directory.
+- `git commit -a && git -C <worktree> ...`: the command names a listed root, so the cwd root is not checked.
+- A worktree named only at run time: a variable, a command substitution, a glob or `~`.
+- Pi and Codex do not run the check.
+
+While the merge wrapper is dirty, the check also denies a commit of any other path and the resolution commit of a conflict on the merge wrapper.
+
+## Guidance-first answers (`PURPOSE-GUIDANCE-FIRST`)
+
+- Harm: a merge wrapper edit lands in a lane commit with no operator review. The merge wrapper is the merge authorization boundary.
+- Recovery: the subagent escalates, because only the operator commits the edit.
+- Why guidance plus a later check is not enough: a developer followed `WORKTREE-NONINTERACTIVE-FILE-OPS` and still committed the edit, and a later check cannot tell a lane commit from an operator commit.
+
+## Rejected alternatives
+
+A grammar for every staging form (ADR 3744 records that such a grammar failed five gate rounds), an index check at commit time (the hook runs before the command), a git `pre-commit` hook (it changes the operator's commit path), a check of every worktree (one lane would block all others) and a check at push, gate or merge time.

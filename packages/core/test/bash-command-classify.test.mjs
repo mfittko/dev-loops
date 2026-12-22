@@ -46,6 +46,7 @@ import {
   commandContainsInlineInterpreter,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
+  commandNamesCommit,
   shellWriteTargets,
   tokenizeShellCommand,
 } from "../src/loop/bash-command-classify.mjs";
@@ -2180,6 +2181,11 @@ test("a dev-loops-run script word is not joined to a cd target under tmp/ (issue
   assert.deepEqual(shellWriteTargets("cd tmp && node x.mjs").filter((t) => t.op === "run").map((t) => t.path), ["tmp/x.mjs"]);
   assert.deepEqual(shellWriteTargets("dev-loops-run tmp/x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.launcher]), [["tmp/x.mjs", true]]);
   assert.deepEqual(shellWriteTargets("dev-loops-run /r/tmp/x.mjs").filter((t) => t.op === "run").map((t) => t.path), ["/r/tmp/x.mjs"]);
+});
+
+test("commandNamesCommit is true for the word commit through quotes and backslashes (ADR 4299)", () => {
+  for (const c of ["git commit -m x", 'git -C /wt com""mit -a', "git com\\mit", "git com\\\nmit", "git commit-tree HEAD^{tree}"]) assert.equal(commandNamesCommit(c), true, c);
+  for (const c of ["git add scripts/github", "git ci -m x", "git log --grep committed"]) assert.equal(commandNamesCommit(c), false, c);
 });
 
 test("commandNamesMergeScript is true for every command that names the script, data heredocs included (issue 3744)", () => {

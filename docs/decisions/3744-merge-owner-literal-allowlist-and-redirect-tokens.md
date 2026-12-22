@@ -6,6 +6,8 @@ Accepted — 2026-12-07 ([issue 3744](https://github.com/mfittko/dev-loops/issue
 
 Amended by [3897](3897-merge-owner-grant-in-the-merge-wrapper.md): a runtime guard in the merge script is the merge-owner boundary.
 
+Amended by [4299](4299-subagent-commit-denied-while-merge-wrapper-dirty.md): a state check enforces that the operator commits a merge script edit.
+
 The filename keeps the original slug so that existing links stay valid. The literal-grammar exemption it names is superseded (decision 1).
 
 ## Context

@@ -1346,6 +1346,15 @@ export function commandNamesMergeScript(command) {
 }
 
 /**
+ * Whether the command text holds the word `commit` once backslash-newlines, quotes and backslashes are removed (ADR 4299).
+ * The trigger of the merge wrapper state check; `git commit-tree` matches too. No shell parsing.
+ * @param {string} command @returns {boolean}
+ */
+export function commandNamesCommit(command) {
+  return /\bcommit\b/.test(command.replace(/\\\n|['"\\]/g, ""));
+}
+
+/**
  * Whether a command word is `claude` or `pi` (bare or by path), also behind a wrapper (`env`, `timeout`, `nohup`), in `$(...)`, backticks or `-c`/`eval` text.
  * A nested harness session sends no subagent fields, so it would count as the main session (ADR 3897).
  * shortcut: a command-word check, not a boundary; the forms it misses are listed under Residual risk in ADR 3897. Extend when a lane shows one.

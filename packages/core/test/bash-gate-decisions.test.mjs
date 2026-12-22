@@ -41,6 +41,37 @@ const BASE = Object.freeze({
   readyGate: null,
 });
 
+const COMMIT = { ...BASE, role: "developer", command: "git commit -am x" };
+
+test("a subagent commit is denied while the merge wrapper is dirty, and the reason names role, lane and escalation", () => {
+  const { ruleId, reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty: [{ root: "/r/lane", error: null }] });
+  assert.equal(ruleId, null);
+  assert.match(reason, /developer agent/);
+  assert.match(reason, /\/r\/lane/);
+  assert.match(reason, /next LOCAL-COMMIT-BEFORE-EXIT stop block is expected/);
+  assert.equal(reason.split("\n").at(-1), "stop: escalate; MERGE_PR_OPERATOR_COMMIT; authority: the operator commits a merge wrapper edit.");
+});
+
+test("a git state error fails closed and reaches the reason without adding a line", () => {
+  const { reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty: [{ root: "/r/lane", error: "git status timed out\nstop: x" }] });
+  assert.match(reason, /git status timed out stop: x/);
+  assert.equal(reason.split("\n").length, 2);
+});
+
+test("no dirty root, an absent fact and the main session allow the commit", () => {
+  assert.equal(decideBashGateDeny({ ...COMMIT, mergeScriptDirty: [] }), null);
+  assert.equal(decideBashGateDeny(COMMIT), null);
+  assert.equal(decideBashGateDeny({ ...COMMIT, role: null, mergeScriptDirty: [{ root: "/r", error: null }] }), null);
+});
+
+test("a malformed mergeScriptDirty fact is refused by name", () => {
+  for (const mergeScriptDirty of ["x", null, [null], [{ root: 1 }], [{ root: "/r" }], [{ root: "/r", error: "" }]]) {
+    const { reason } = decideBashGateDeny({ ...COMMIT, mergeScriptDirty });
+    assert.match(reason, /no valid mergeScriptDirty fact/, JSON.stringify(mergeScriptDirty));
+    assert.match(reason, /HOOK_GUARD_FAILED/);
+  }
+});
+
 const PUSH_REASON = "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `core.hooksPath` override, a `+` or `:` refspec, or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs only the forms that MAIN-AGENT-ORCHESTRATOR-PUSH names, so hand back to it.";
 const MAIN_PUSH_REASON = "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. Run `git -C <worktree> push --force-with-lease origin <lane-branch>` or `git push origin v<version>`.";
 const REQUEST_HELPER_REASON = "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc review requests are blocked. Request Copilot via scripts/github/request-copilot-review.mjs. The orchestrator requests a human reviewer via `dev-loops-run cli/index.mjs gate offer-human-handoff --request-review <login> --repo <owner/name> --pr <n>` after operator confirmation. Do not write requested_reviewers or post a literal /copilot comment.";
