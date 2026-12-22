@@ -2436,8 +2436,26 @@ test("commandContainsDetachedWaitTool keeps the deny for every sleep loop that i
     // Endpoints above 2^53 lose precision.
     "for i in {9223372036854775000..9223372036854775200}; do sleep 170; done",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
-  // A loop wholly inside backticks is the accepted gap of the sleep-loop ban; it is still no bounded loop.
   assert.equal(commandIsBoundedSleepLoop(`echo \`${BOUNDED_EXAMPLE}\``), false);
+});
+
+test("commandContainsDetachedWaitTool denies a sleep loop inside a backtick substitution", () => {
+  for (const cmd of [
+    `echo \`${BOUNDED_EXAMPLE}\``,
+    "echo `while true; do sleep 1; done`",
+    "x=`until false; do sleep 1; done`",
+    'echo "`while true; do sleep 1; done`"',
+    "echo $(echo `while true; do sleep 1; done`)",
+    "echo `echo \\`while true; do sleep 1; done\\``",
+    "bash -c 'echo `while true; do sleep 1; done`'",
+    "while true; do echo `sleep 1`; done",
+  ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
+  for (const cmd of [
+    "echo `date`",
+    "echo `sleep 1`",
+    "echo '`while true; do sleep 1; done`'",
+    "echo \\`while true\\; do sleep 1\\; done\\`",
+  ]) assert.equal(commandContainsDetachedWaitTool(cmd), false, cmd);
 });
 
 test("commandContainsDetachedWaitTool denies a detached wait inside a bounded loop", () => {

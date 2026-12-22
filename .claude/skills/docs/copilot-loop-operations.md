@@ -215,7 +215,7 @@ or local notes to determine "where we left off."
 
 ## Hard rule: no agent-authored shell polling
 
-Helper-owned sleep inside `run-watch-cycle.mjs`, `probe-copilot-review.mjs`, or `watch-initial-copilot-pr.mjs` is allowed and is not a blocker. Agent-authored shell polling (`sleep`, `for`, `while`, `timeout` wrappers around tool invocations) is a contract breach. This rule applies to ALL repos using the dev-loop workflow.
+Helper-owned sleep inside `run-watch-cycle.mjs`, `probe-copilot-review.mjs`, or `watch-initial-copilot-pr.mjs` is allowed and is not a blocker. Agent-authored shell polling (`sleep`, `for`, `while`, `timeout` wrappers around tool invocations) is a contract breach. The one exception is the bounded local loop of `COPILOT-FOLLOWUP-WAIT-TOOLS`; the [copilot-pr-followup skill](../copilot-pr-followup/SKILL.md) owns its limits. This rule applies to ALL repos using the dev-loop workflow.
 
 ## Runner handoff teardown
 

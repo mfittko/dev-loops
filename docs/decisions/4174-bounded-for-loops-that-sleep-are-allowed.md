@@ -33,6 +33,7 @@ ADR 0244 denies every shell loop that sleeps. A loop with a fixed end cannot pol
    - A `break` or `sleep` argument that is not a positive integer. `break` without an argument stays allowed.
    - A brace endpoint with more than 9 digits. A larger number can lose precision and give a wrong number of rounds.
 5. The deny reason and the `policy-hook` compliant form name the bounded form. The operator confirmed both texts on 2026-12-21.
+6. A loop that sleeps inside a backtick substitution is denied. This closes the gap that ADR 0244 accepted. The operator decided this on 2026-12-22.
 
 ## Guidance first
 
