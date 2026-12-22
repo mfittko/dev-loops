@@ -161,6 +161,10 @@ Optional modifier:
                  <branch> (the parent branch of a stacked local branch) instead
                  of the default branch. It must be an existing local or remote
                  branch other than the current branch.
+  --lightweight-key <key> With --lightweight used alone: name the lane
+                 phase-<key> in place of phase-lightweight-issueless. The key
+                 has the form light-<16 lowercase hex>; pass
+                 startup.lightweightKey from the work order.
   --no-reconcile Skip the board claim that runs before the bundle and the
                  best-effort board self-heal that normally runs after
                  the bundle is emitted. For read-only callers (e.g. the inspect
@@ -316,6 +320,7 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
       spike: { type: "string" },
       lightweight: { type: "boolean" },
       base: { type: "string" },
+      "lightweight-key": { type: "string" },
       "ui-review": { type: "boolean" },
       "ux-refine": { type: "boolean" },
       review: { type: "boolean" },
@@ -368,6 +373,14 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
       if (options.base.startsWith("-")) throw parseError("--base <branch> must not start with '-'.");
       continue;
     }
+    if (token.name === "lightweight-key") {
+      // Not requireTokenValue: a missing or empty value must name the form and the recovery too.
+      if (!/^light-[0-9a-f]{16}$/.test(token.value ?? "")) {
+        throw parseError("--lightweight-key must have the form light-<16 lowercase hex>: pass startup.lightweightKey from the work order, or omit --lightweight-key.");
+      }
+      options.lightweightKey = token.value;
+      continue;
+    }
     if (token.name === "ui-review") {
       options.uiReview = true;
       continue;
@@ -402,8 +415,12 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
   if (options.uxRefine && (options.issue === undefined || options.pr !== undefined || options.inputPath !== undefined || options.planFile !== undefined || options.spike !== undefined || options.claim || options.lightweight || options.review || options.uiReview || options.base !== undefined)) {
     throw parseError("--ux-refine is only valid with --issue <n> alone (rejected with --claim, --lightweight, --review, --ui-review, --base, --pr, --input, --plan-file, --spike, or with no --issue): rerun with --issue <n> --ux-refine and no other selector.");
   }
-  if (options.base !== undefined && (!options.lightweight || options.issue !== undefined || options.pr !== undefined || options.inputPath !== undefined || options.planFile !== undefined || options.spike !== undefined)) {
+  const lightweightAlone = options.lightweight && [options.issue, options.pr, options.inputPath, options.planFile, options.spike].every((v) => v === undefined);
+  if (options.base !== undefined && !lightweightAlone) {
     throw parseError("--base <branch> is only valid with --lightweight used alone (issue-less PR-first).");
+  }
+  if (options.lightweightKey !== undefined && !lightweightAlone) {
+    throw parseError("--lightweight-key <key> is only valid with --lightweight used alone (issue-less PR-first): rerun with --lightweight --lightweight-key <key> and no other selector, or omit --lightweight-key.");
   }
   const modeCount = [options.inputPath, options.issue, options.pr, options.planFile, options.spike].filter(v => v !== undefined).length;
   if (modeCount > 1) {
@@ -1564,7 +1581,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
  * worktree-isolation guard like the plan-file/spike paths: there is no issue
  * number to key a worktree on.
  */
-export function buildLightweightIssuelessInput({ config, cwd, base }) {
+export function buildLightweightIssuelessInput({ config, cwd, base, key }) {
   // localImplementation.issueless sanctions issue-less PR-first at ANY
   // change scope — for consumers whose spec of record lives in an external
   // tracker and who cannot mint a GitHub issue for big work. Review depth is
@@ -1610,7 +1627,7 @@ export function buildLightweightIssuelessInput({ config, cwd, base }) {
     canonicalSpecSource: "pr_body",
     planFileExempt: true,
     currentState: {
-      target: { kind: "local_phase", issue: null, pr: null, linkedPr: null, branch: null, phase: "lightweight-issueless" },
+      target: { kind: "local_phase", issue: null, pr: null, linkedPr: null, branch: null, phase: key ?? "lightweight-issueless" },
       ownership: "local",
       nextActor: "local",
       status: "active",
@@ -2011,7 +2028,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
   } else if (options.lightweight) {
     // --lightweight used ALONE (no other mode flag): issue-less PR-first.
-    input = buildLightweightIssuelessInput({ config: devLoopConfig, cwd: repoRoot, base: options.base });
+    input = buildLightweightIssuelessInput({ config: devLoopConfig, cwd: repoRoot, base: options.base, key: options.lightweightKey });
   } else {
     input = buildAutoResolvedInput({
       pr: options.pr,
