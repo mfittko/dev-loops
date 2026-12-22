@@ -109,7 +109,7 @@ test("v2 input rule names the tag, the epic comment and the roadmap refresh", ()
 });
 
 test("combined release retro names inputs, required metrics and the skipped link-back", () => {
-  const body = doc.slice(doc.indexOf("`RELEASE-COMBINED-RETRO`:"));
+  const body = ruleParagraph("RELEASE-COMBINED-RETRO");
   for (const term of ["per-merge retros", "round data", "findings logs", "active minutes", "gate rounds", "parks by cause", "size-class approvals", "skipped"]) {
     assert.ok(body.includes(term), term);
   }
