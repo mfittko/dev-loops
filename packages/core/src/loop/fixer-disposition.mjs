@@ -65,10 +65,6 @@ export const FIXER_DISPOSITION_FAILED_STEP = Object.freeze({
   COMMIT_NOT_CONTAINED: "commit_not_contained",
   REPLY_MISSING: "reply_missing",
   NOT_RESOLVED: "not_resolved",
-  // The thread is resolved and its replies cite only a short SHA of the fixing commit.
-  RESOLVED_SHORT_SHA_REPLY: "resolved_short_sha_reply",
-  // A thread with a replyNote is resolved and carries no composed reply, so the verifier cannot post one.
-  RESOLVED_NOTE_REPLY_MISSING: "resolved_note_reply_missing",
   // A delivered tackled handoff for the live head with no verification checkpoint: verify-fixer-disposition never completed.
   NOT_VERIFIED: "not_verified",
   // A review-body marker comment exists for the fixing commit, but its author is not a trusted one (OWNER, MEMBER or COLLABORATOR human).
@@ -315,18 +311,9 @@ function formatIncompleteReason(incomplete) {
   const parts = incomplete.map((entry) => (
     `${entry.reviewId ? `review ${entry.reviewId}` : `thread ${entry.threadId}`} (expected commit ${entry.expectedCommit ?? "unknown"}, failed step: ${entry.failedStep})`
   ));
-  const shortSha = incomplete.some((entry) => entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.RESOLVED_SHORT_SHA_REPLY)
-    ? " A resolved thread whose replies cite only a short SHA needs the full 40-character SHA: run `dev-loops-run scripts/github/unresolve-review-thread.mjs --repo <owner/name> --pr <n> --thread-id <thread id>`, then re-run the verifier, which replies with the full SHA and resolves again."
-    : "";
-  const noteReply = incomplete.some((entry) => entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.RESOLVED_NOTE_REPLY_MISSING)
-    ? " A resolved thread with a replyNote and no composed reply needs that reply: unresolve it (the same unresolve-review-thread.mjs command), then re-run the verifier, which posts the reply and resolves again."
-    : "";
   return `Fixer disposition is incomplete for ${incomplete.length} entry(ies): ${parts.join("; ")}. `
-    + `The only legal next action is ${COMPLETE_FIXER_DISPOSITION_ACTION}.${shortSha}${noteReply}`;
+    + `The only legal next action is ${COMPLETE_FIXER_DISPOSITION_ACTION}.`;
 }
-
-// A short hex token in a reply that is a prefix of the fixing commit.
-const citesShortSha = (body, commit) => (String(body).toLowerCase().match(/\b[0-9a-f]{7,39}\b/g) ?? []).some((token) => commit.toLowerCase().startsWith(token));
 
 /**
  * PURE evaluator: given a normalized handoff, the live thread state, and an
@@ -393,12 +380,7 @@ export function evaluateFixerDisposition({ handoff, liveThreads = [], containmen
       typeof body === "string" && body.toLowerCase().includes(expectedCommit.toLowerCase())
     ));
     if (!hasEvidencedReply) {
-      // A resolved thread cannot take the verifier's reply: name the short-SHA cause so the remedy is runnable.
-      const shortOnly = liveThread?.isResolved === true && replyBodies.some((body) => citesShortSha(body, expectedCommit));
-      // A resolved thread with a noted entry cannot take the composed reply either: name the unresolve remedy.
-      const failedStep = composedBody && liveThread?.isResolved === true ? FIXER_DISPOSITION_FAILED_STEP.RESOLVED_NOTE_REPLY_MISSING
-        : shortOnly ? FIXER_DISPOSITION_FAILED_STEP.RESOLVED_SHORT_SHA_REPLY : FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING;
-      incomplete.push({ threadId, expectedCommit, failedStep });
+      incomplete.push({ threadId, expectedCommit, failedStep: FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING });
       continue;
     }
     if (liveThread?.isResolved !== true) {
@@ -410,8 +392,7 @@ export function evaluateFixerDisposition({ handoff, liveThreads = [], containmen
   for (const entry of threadEntries.filter((e) => !FIXER_COMMIT_CLAIM_KINDS.includes(e.disposition) && e.replyNote)) {
     const liveThread = liveByThreadId.get(entry.threadId) ?? null;
     const body = composeFixerReplyBody(entry);
-    const failedStep = !(liveThread?.replyBodies ?? []).includes(body)
-      ? (liveThread?.isResolved === true ? FIXER_DISPOSITION_FAILED_STEP.RESOLVED_NOTE_REPLY_MISSING : FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING)
+    const failedStep = !(liveThread?.replyBodies ?? []).includes(body) ? FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING
       : liveThread?.isResolved !== true ? FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED : null;
     if (failedStep) incomplete.push({ threadId: entry.threadId, expectedCommit: null, failedStep });
   }
