@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { carryFromPostedVerdict, carryGateMarker, evidenceDigest, fixerEmitCarryAccepts, parseCarriedHeads, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
+import { carryFromPostedVerdict, carryGateMarker, evidenceDigest, fixerEmitCarryAccepts, isCarriedHeadsRecordBody, parseCarriedHeads, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
 import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mjs";
 import { fetchDraftGateEvidence } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
@@ -139,6 +139,24 @@ test("the posted record starts with the marker and shows one plain sentence", ()
 test("a record posted with the old visible line still parses", () => {
   const body = `<!-- dev-loops:carried-heads:v1 {"entries":[{"gate":"draft_gate","originHead":"a","headSha":"b"}]} -->\nCarried gate verdict heads (machine record, see ADR 0186).`;
   assert.deepEqual(parseCarriedHeads([{ body }]), [{ gate: GATE, originHead: "a", headSha: "b" }]);
+});
+
+test("isCarriedHeadsRecordBody accepts exactly the rendered record", () => {
+  const entry = { gate: GATE, originHead: "a".repeat(40), headSha: "b".repeat(40), decision: "carry_verdict", evidenceDigest: "c".repeat(64) };
+  const body = renderCarriedHeadsBody([entry]);
+  // The posted body of a real record comment that stopped a handoff.
+  const posted = `<!-- dev-loops:carried-heads:v1 {"entries":[{"gate":"draft_gate","originHead":"9bebb43e49db34b936ca9c2042c517a6f49dafb4","headSha":"9d20e1dabfc9cdfc75e9c6de4b7c11abd97ce482","decision":"carry_verdict","evidenceDigest":"99513548646d5de04bb8e69863b6c7250e86fccb1626957975a061683cb292b5"}]} -->\nAn earlier gate review still applies to the newer commits of this PR, because they only merged the base branch.`;
+  assert.equal(isCarriedHeadsRecordBody(body), true);
+  assert.equal(isCarriedHeadsRecordBody(posted), true);
+  for (const rejected of [
+    `${body}\nplease stop`,
+    body.replace("\n", "\r\n"),
+    renderCarriedHeadsBody([{ ...entry, note: "x" }]),
+    body.replace('{"entries"', '{entries'),
+    "",
+    undefined,
+    42,
+  ]) assert.equal(isCarriedHeadsRecordBody(rejected), false, String(rejected));
 });
 
 test("buildPreMergeGateCheck passes with a carried marker and fails with an uncarried stale-head marker", async () => {
