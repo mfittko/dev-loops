@@ -1666,6 +1666,29 @@
       "additionalProperties": false,
       "description": "Queue mode: parallelism, status columns, and Projects board opt-in."
     },
+    "priorities": {
+      "type": "object",
+      "properties": {
+        "P0": {
+          "type": "string",
+          "minLength": 1
+        },
+        "P1": {
+          "type": "string",
+          "minLength": 1
+        },
+        "P2": {
+          "type": "string",
+          "minLength": 1
+        },
+        "P3": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "description": "Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities."
+    },
     "tracker": {
       "type": "object",
       "properties": {

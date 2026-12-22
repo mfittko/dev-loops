@@ -10,6 +10,8 @@ import { ghGraphql } from "@dev-loops/core/github/gh";
 import { assertIssuePromotable, editIssue } from "@dev-loops/core/github/issue-ops";
 import { OWNERSHIP_STATE } from "@dev-loops/core/github/ownership-helpers";
 import { placeInNextUp, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
+import { resolvePriorities } from "@dev-loops/core/config";
+import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import {
   validateProjectsRepo,
   extractStatus,
@@ -58,8 +60,8 @@ Output (stdout):
   A present card with no Status gets the requested Status and reports
   alreadyPresent: true; a present card with a Status is never moved.
   placement (present only when the Status was written into the pickup column):
-    { ok: true, afterId } once placed by priority label (prio:0 first, then prio:1 to prio:3,
-    then none; arrival order inside a priority), or { ok: false, reason, recovery } when the board read
+    { ok: true, afterId } once placed by priority label (level P0 first, then P1 to P3,
+    then none; labels from the .devloops priorities key; arrival order inside a priority), or { ok: false, reason, recovery } when the board read
     or position write failed. The Status write stands on failure; run "queue reorder".
   refinement (present only when the pickup-column gate ran): either
     { refined: true } or, on a headless --auto divert,
@@ -238,6 +240,8 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   if (!targetStatus) {
     throw Object.assign(new Error("--column must not be empty"), { code: "INVALID_STATUS" });
   }
+  // Refuses a malformed `priorities` key before any write into the pickup column.
+  const priorities = targetStatus === nextUpColumn ? resolvePriorities(readDevloopsSettings(cwd).priorities) : undefined;
 
   // 1. Resolve the project, its Status field and the target column
   const project = await resolveBoardProject({ owner, selector, env, runChild: child });
@@ -389,7 +393,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
 
   // QUEUE-NEXT-UP-PRIORITY-ORDER: place the card by priority. The Status write stands on failure.
   const placement = effectiveTargetStatus === nextUpColumn
-    ? await placeInNextUp({ projectId: project.id, itemId: newItem.id, repo, nextUpColumn, labels, env, runChild: child })
+    ? await placeInNextUp({ projectId: project.id, itemId: newItem.id, repo, nextUpColumn, labels, priorities, env, runChild: child })
     : null;
 
   return {

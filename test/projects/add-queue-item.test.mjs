@@ -1353,6 +1353,47 @@ describe("add-queue-item", () => {
       assert.ok(positions[0].includes("itemId=PVTI_new") && positions[0].includes("afterId=PVTI_b"));
     });
 
+    async function withPriorities(yaml, fn) {
+      const cwd = mkdtempSync(nodePath.join(tmpdir(), "add-queue-priorities-"));
+      writeFileSync(nodePath.join(cwd, ".devloops"), `version: 1\npriorities: ${yaml}\n`);
+      try {
+        return await fn(cwd);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    }
+
+    it("places by the configured labels with a renamed .devloops", async () => {
+      await withPriorities('{ P0: "now", P1: "soon" }', async (cwd) => {
+        const board = listing();
+        const [a] = board.payload.data.node.items.nodes;
+        a.content.labels.nodes = [{ name: "now" }];
+        const responses = [
+          ...prefix(),
+          { payload: labeled(resolveIssueResponse("I_kwDO_10"), "soon") },
+          { payload: refinedIssueBodyResponse() },
+          { payload: addItemResponse("PVTI_new") },
+          { payload: updateFieldResponse() },
+          board,
+          positionResponse,
+        ];
+        const result = await main({ repo: "mfittko/dev-loops", project: "1", item: 10, nextUp: true }, { env: {}, cwd, runChild: mockRunChild(responses) });
+        // The "prio:1" card has no level here, so the "soon" card lands above it.
+        assert.deepEqual(result.placement, { ok: true, afterId: "PVTI_a" });
+      });
+    });
+
+    it("stops with CONFIG_ERROR before any gh call on a malformed priorities key", async () => {
+      await withPriorities('{ P4: "later" }', async (cwd) => {
+        const calls = [];
+        await assert.rejects(
+          () => main({ repo: "mfittko/dev-loops", project: "1", item: 10, nextUp: true }, { env: {}, cwd, runChild: mockRunChild([], { calls }) }),
+          (err) => err.code === "CONFIG_ERROR" && /priorities/.test(err.message),
+        );
+        assert.equal(calls.length, 0);
+      });
+    });
+
     it("places a present card that has no Status", async () => {
       const calls = [];
       const responses = [

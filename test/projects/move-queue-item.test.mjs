@@ -1351,6 +1351,33 @@ describe("move-queue-item", () => {
       assert.equal(calls.filter(isPosition).length, 1);
     });
 
+    const renamedBoard = () => itemsByContentResponse([
+      listed("PVTI_a", 1, "Next Up", "now"),
+      listed("PVTI_b", 2, "Next Up", "prio:1"),
+    ]);
+
+    it("places by the configured labels with cwd and by the default levels without cwd", async () => {
+      await withCwd(async (cwd) => {
+        writeFileSync(nodePath.join(cwd, ".devloops"), 'version: 1\npriorities: { P0: "now", P1: "soon" }\n');
+        const run = (deps, opts) => main(ARGS, { env: {}, ...deps, runChild: mockRunChild(responses({ names: ["soon"], tail: [{ payload: renamedBoard() }, positionResponse], ...opts })) });
+        assert.deepEqual((await run({ cwd })).placement, { ok: true, afterId: "PVTI_a" });
+        // Without cwd "soon" has no level, so the card lands at the bottom.
+        assert.deepEqual((await run({}, { pickup: false })).placement, { ok: true, afterId: "PVTI_b" });
+      });
+    });
+
+    it("stops with CONFIG_ERROR before the Status write on a malformed priorities key", async () => {
+      await withCwd(async (cwd) => {
+        writeFileSync(nodePath.join(cwd, ".devloops"), "version: 1\npriorities: prio\n");
+        const calls = [];
+        await assert.rejects(
+          () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses(), { calls }) }),
+          (err) => err.code === "CONFIG_ERROR" && /priorities/.test(err.message),
+        );
+        assert.equal(calls.some((a) => a.some((x) => typeof x === "string" && x.includes("mutation("))), false);
+      });
+    });
+
     it("moves a card into an empty Next Up to the top", async () => {
       await withCwd(async (cwd) => {
         const calls = [];

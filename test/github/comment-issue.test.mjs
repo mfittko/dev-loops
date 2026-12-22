@@ -268,11 +268,11 @@ test("runCli: --jq extracts the comment URL", async () => {
 const GRILL_CLEAN_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n";
 const GRILL_CLEAN_RESULTS = `${GRILL_HEADING}\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected`;
 
-async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove, assignees = [], laterAssignees = assignees, listing = null }) {
+async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove, assignees = [], laterAssignees = assignees, listing = null, extraConfig = "" }) {
   let assigneeReads = 0;
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-board-"));
   try {
-    if (withBoard) await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
+    if (withBoard) await writeFile(join(dir, ".devloops"), `version: 1\ntracker:\n  board:\n    number: 7\n${extraConfig}`);
     const calls = [];
     const reordered = [];
     const inner = boardRunChild({ board, failOn, repo: "o/n", labels });
@@ -395,6 +395,29 @@ for (const [name, opts] of [
     assert.equal(r.calls.some((args) => args.some((arg) => arg.includes("projectsV2(") || arg.includes("addProjectV2ItemById"))), false);
   });
 }
+
+const RENAMED_PRIORITIES = 'priorities: { P0: "now", P1: "soon" }\n';
+
+for (const label of ["now", "soon"]) {
+  test(`runCli: with renamed priorities, a grill-clean "${label}" issue moves to Next Up`, async () => {
+    const r = await postGrillResults({ labels: [label], extraConfig: RENAMED_PRIORITIES });
+    assert.equal(r.board.get(7), "Next Up");
+    assert.equal(r.stderr, "");
+  });
+}
+
+test("runCli: with P1 renamed, a grill-clean prio:1 issue makes no board call", async () => {
+  const r = await postGrillResults({ labels: ["prio:1"], extraConfig: RENAMED_PRIORITIES });
+  assert.equal(r.board.size, 0);
+  assert.equal(r.stderr, "");
+});
+
+test("runCli: a malformed priorities key writes the promotion-failed line and exits 0", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], extraConfig: "priorities: prio\n" });
+  assert.equal(r.code, 0);
+  assert.equal(r.board.size, 0);
+  assert.match(r.stderr, /^board: grill-clean promotion failed: invalid \.devloops: priorities:/);
+});
 
 test("runCli: a board failure writes one stderr line and the post still exits 0 with its output", async () => {
   const r = await postGrillResults({ labels: ["prio:1"], failOn: "addProjectV2ItemById" });

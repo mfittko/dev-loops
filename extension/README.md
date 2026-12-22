@@ -269,6 +269,20 @@ workflow:
 - `labelAllowlist` — the labels that agent-run wrappers may add or create; the shipped list is in [`packages/core/src/config/extension-defaults.yaml`](../packages/core/src/config/extension-defaults.yaml) (ADR 3796).
 - `baseBranch` — repo-level base/integration branch override (bare name, e.g. `main` or `spike/shakapacker-to-vite`). When set, a full dev-loop (worktree creation, PR targeting, issue-less scope measurement) operates against it instead of the auto-detected default branch — the knob a phased migration (or any work that must stack on one long-lived integration branch and never touch `main`) needs. Unset (the default) keeps auto-detecting `origin/HEAD`, else `main`/`master`. Resolved by `resolveBaseBranch(config, { cwd })` from `@dev-loops/core/config`; `scripts/loop/ensure-worktree.mjs` and `scripts/github/create-pr.mjs` stay config-agnostic — the resolved base is injected as an explicit `--base` by the resolver's `nextAction` hint and the `local-implementation` SKILL's PR-create step.
 
+### Priority labels (`priorities`)
+
+The top-level `priorities` key maps each priority level to a GitHub label name. The level meanings are fixed by [`ARTIFACT-PRIORITY-LEVELS`](../skills/docs/artifact-authority-contract.md#priority-levels). Without the key, this default applies:
+
+```yaml
+priorities:
+  P0: "prio:0"
+  P1: "prio:1"
+  P2: "prio:2"
+  P3: "prio:3"
+```
+
+Rename a label by setting its value. Drop a level by leaving its key out; `priorities: {}` disables priorities. A label shared by two levels resolves to the higher level. A renamed priority label must also be in `workflow.labelAllowlist`, or the agent-run label wrappers refuse it. The queue commands and the grill promotion read this key from `.devloops` at the repo root only.
+
 ### Config precedence
 
 1. Built-in defaults (`packages/core/src/config/config.mjs` `BUILT_IN_DEFAULTS`)
