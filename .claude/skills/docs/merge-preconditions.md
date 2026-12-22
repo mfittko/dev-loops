@@ -268,7 +268,7 @@ worktree). The config sources of a valid fan-out are split per key:
   `--base-ref-name`, so a base `.devloops` that does not load fails them with
   `config_load_failed` too, although CI does not check angle coverage. Head-declared keys do not
   apply to the base read.
-  Without `--base-ref-name` (direct detector runs), the floor is the invoking checkout's config.
+  Without `--base-ref-name` (direct detector runs and in-process callers that pass no base ref name), the floor is the invoking checkout's config.
 - To rename or remove a base mandatory angle, use two steps. First, the PR keeps the old angle
   enabled in the head pool (it may drop `mandatory: true`) and its gate round covers the old
   angle. A PR that edits `.devloops` can fire the `config_source_touch` floor (light mode

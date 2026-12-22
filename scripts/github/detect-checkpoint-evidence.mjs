@@ -1106,8 +1106,8 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   const draftGateConfig = resolveGateConfig(config, "draft");
   const preApprovalGateConfig = resolveGateConfig(config, "preApproval");
   // Shared angle-contract resolver (exclude-filtered mandatory angles +
-  // additive-aware pool) — the same contract the write paths enforce. The
-  // field names here (`mandatoryAngles`/`anglePool`) are exactly what
+  // additive-aware pool). The pool matches the write paths; `mandatoryAngles`
+  // also includes the base floor, which they do not enforce. The field names here (`mandatoryAngles`/`anglePool`) are exactly what
   // buildPreMergeGateCheck reads off each gate entry.
   const floorConfig = baseRefName ? await resolveBaseFloorConfig({ repoRoot, baseRefName }) : config;
   const buildAngleFields = (gateKey) => {
