@@ -391,6 +391,7 @@ if (writeKind === "body") {
 // merge_owner_required: only a main-session call (neither subagent field) gets the one-use grant the merge wrapper consumes.
 if (typeof command === "string" && !("agent_id" in input) && !("agent_type" in input) && commandNamesMergeScript(command)) {
   // A write error leaves the decision unchanged; the wrapper then refuses with its recovery.
-  try { writeMergeOwnerGrant(command); } catch {}
+  // A copy of the environment lets a test redirect the grant through the approval-directory override.
+  try { writeMergeOwnerGrant(command, { ...process.env }); } catch {}
 }
 emitAllow();
