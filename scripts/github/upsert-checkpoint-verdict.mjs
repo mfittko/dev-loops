@@ -3289,7 +3289,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot);
     const unchangedBodyShas = reviewedBodySha
       ? await readReleasedBodyDigest({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: options.contextTmpRoot }, canonicalHeadSha, reviewedBodySha, repoRoot)
-        .catch((err) => { throw new Error(`${err.message}; fix the items with a commit and push it; the next draft_gate round runs at the new head`); })
+        .catch((err) => { throw new Error(`${err.message.replace(/; left open$/, "")}; fix the items with a commit and push it; the next draft_gate round runs at the new head`); })
       : [];
     const composeInput = {
       ...capacity,

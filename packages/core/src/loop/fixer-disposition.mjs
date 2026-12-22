@@ -461,7 +461,7 @@ export function isSecurityAngle(angle) { return /(^|-)security(-|$)/.test(baseAn
  * reviewed `pr-body` read by more than checkbox state and the deferral release, the reviewed head..fixerCommit range holds no PR-own commit, and no item blocks (high, fail-open, security, missing or unknown severity).
  * Whether the edit resolves an item stays with pre_approval_gate. `fixerCommit` may equal the reviewed head.
  * Throws a typed refusal (`body_item_locatable`, `body_unchanged`, `own_commit_in_range`, `body_read_unrecorded`, `blocked_item`); returns the converged marker.
- * @param {{ gate?: string, headSha?: string, round?: number, cap?: number, roundActItems?: any[], converged?: { fixerCommit?: string, actList?: any[] }, reviewedBodySha?: string|null, liveBodySha?: string, unchangedBodyShas?: string[], liveNeutralBodySha?: string, ownCommits?: number }} input
+ * @param {{ gate?: string, headSha?: string, round?: number, cap?: number, roundActItems?: any[], converged?: { fixerCommit?: string, actList?: any[] }, reviewedBodySha?: string|null, liveBodySha?: string, unchangedBodyShas: string[], liveNeutralBodySha: string, ownCommits?: number }} input
  *   `unchangedBodyShas` holds the checkbox-neutral digests of the reviewed body and of its deferral release; `liveNeutralBodySha` is that digest of the live body.
  * @returns {{ fixerCommit: string, deltaDigest: string }}
  */
