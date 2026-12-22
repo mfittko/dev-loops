@@ -494,6 +494,70 @@ for (const replacement of ["external symlink", "different regular file", "reloca
     })));
 }
 
+for (const toolName of ["subagent", "subagent_launch"]) {
+  for (const change of ["dev", "ino", "missing"]) {
+    test(`${toolName}: refuses when the rechecked render identity is ${change === "missing" ? "missing" : `different (${change})`}`, () =>
+      withProject(async (root) => {
+        dl(root);
+        const file = path.join(root, PROJECT_AGENTS_SUBPATH, "quality.agent.md");
+        writeAt(file, RENDERED.replace("ls, bash", "unknown"));
+        const realpath = fs.realpathSync.native;
+        const lstat = fs.lstatSync;
+        const open = fs.openSync;
+        const read = fs.readFileSync;
+        const close = fs.closeSync;
+        const target = realpath(file);
+        let selectedFd;
+        let rechecked = false;
+        let closed = false;
+        let reads = 0;
+        let starts = 0;
+        fs.openSync = (name, ...args) => {
+          const fd = open(name, ...args);
+          if (name === target) selectedFd = fd;
+          return fd;
+        };
+        fs.realpathSync.native = (name, ...args) => {
+          const resolved = realpath(name, ...args);
+          if (name === target && selectedFd !== undefined) rechecked = true;
+          return resolved;
+        };
+        fs.lstatSync = (name, ...args) => {
+          const stats = lstat(name, ...args);
+          if (name !== target || !rechecked) return stats;
+          if (change === "missing") throw Object.assign(new Error("fixture lookup error"), { code: "ENOENT" });
+          stats[change] += 1n;
+          return stats;
+        };
+        fs.readFileSync = (name, ...args) => {
+          if (name !== selectedFd || closed) return read(name, ...args);
+          reads++;
+          return RENDERED;
+        };
+        fs.closeSync = (fd) => {
+          close(fd);
+          if (fd === selectedFd) closed = true;
+        };
+        try {
+          const input = { ...(toolName === "subagent_launch" ? workflowLaunch.input : {}), agent: "quality" };
+          const result = await launch(root, input, toolName, offeredTools, { startChild: () => { starts++; } });
+          assert.equal(result.block, true);
+          assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(unreadable\)/);
+          assert.equal(rechecked, true);
+          assert.equal(closed, true);
+          assert.equal(reads, 0);
+          assert.equal(starts, 0);
+        } finally {
+          fs.realpathSync.native = realpath;
+          fs.lstatSync = lstat;
+          fs.openSync = open;
+          fs.readFileSync = read;
+          fs.closeSync = close;
+        }
+      }));
+  }
+}
+
 test("selected availability stays bound to the target read during a directory sync", () =>
   withProject(async (root) => withProject(async (external) => {
     dl(root);

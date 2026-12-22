@@ -111,6 +111,11 @@ function readSelectedRender(target: string): string {
     if (opened.dev !== expected.dev || opened.ino !== expected.ino || fs.realpathSync.native(target) !== target) {
       throw new Error("Selected render changed before it could be read");
     }
+    // The path can resolve to its original location again while the fd still names another file.
+    const current = fs.lstatSync(target, { bigint: true });
+    if (opened.dev !== current.dev || opened.ino !== current.ino) {
+      throw new Error("Selected render no longer matches the open file");
+    }
     return fs.readFileSync(fd, "utf8");
   } finally {
     fs.closeSync(fd);
