@@ -3912,6 +3912,15 @@ test("base defaults: a schema-invalid base defaults file fails closed with confi
   });
 });
 
+test("base defaults: a disk defaults file cannot disable a base defaults mandatory angle", async () => {
+  await withFloorRepo({ base: null, head: floorDevloops(), baseDefaults: MANDATORY_SEC }, async ({ dir, enforce }) => {
+    await writeDefaults(dir, floorDevloops("      - name: sec", "        enabled: false"));
+    const { gate, result } = await enforce(["dry", "pr-checklist"]);
+    assert.ok(gate.mandatoryAngles.includes("sec"), JSON.stringify(gate.mandatoryAngles));
+    assert.ok(result.failures.some((f) => /missing mandatory angle\(s\):[^;]*\bsec\b/.test(f)), JSON.stringify(result.failures));
+  });
+});
+
 test("base defaults: without a base ref name the disk defaults file applies", async () => {
   await withFloorRepo({ base: null, head: null }, async ({ dir, enforce }) => {
     await writeDefaults(dir, DEFAULTS_FANOUT_OFF);
