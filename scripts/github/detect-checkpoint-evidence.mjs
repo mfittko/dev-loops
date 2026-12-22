@@ -1004,7 +1004,13 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDe
   });
   // With a base ref name a disk defaults error fails closed here: the policy load
   // does not read that file, and a dropped layer can lose a mandatory angle.
-  if (baseRefName) assertConfigLoaded({ ...loaded, errors: (loaded.errors ?? []).filter((e) => e.layer === "defaults") });
+  const diskFailure = baseRefName ? configLoadFailure({ ...loaded, errors: (loaded.errors ?? []).filter((e) => e.layer === "defaults") }) : null;
+  if (diskFailure) {
+    throw new ConfigLoadFailedError({
+      ...diskFailure,
+      errors: [`${diskFailure.errors.join("; ")}; fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again`],
+    });
+  }
   // A HEAD-ATTRIBUTABLE error (the head override itself, or the final merged
   // validation it can break) fails closed with config_load_failed; never fall
   // back to the policy config. Errors in the other layers are not the head's

@@ -3927,6 +3927,7 @@ test("base defaults: a schema-invalid disk defaults file fails the head angle lo
     await writeDefaults(dir, "version: 1\ngates:\n  requireFanoutEvidence: notabool\n");
     await assert.rejects(enforce(["dry", "sec", "pr-checklist"]), (error) => error.code === "config_load_failed"
       && error.message.includes("defaults.yaml")
+      && error.message.includes("fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again")
       && !error.message.includes("base config at"));
   });
 });
