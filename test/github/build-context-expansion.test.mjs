@@ -191,6 +191,17 @@ test("a quoted non-ASCII diff path is decoded", async () => {
   });
 });
 
+test("a C-quoted non-ASCII changed path gets its import edges, expansion entries and changed entry", async () => {
+  const diff = ['diff --git "a/src/\\303\\244.mjs" "b/src/\\303\\244.mjs"', '--- "a/src/\\303\\244.mjs"', '+++ "b/src/\\303\\244.mjs"', "@@ -1,1 +1,1 @@", "-old", "+new", ""].join("\n");
+  const fixture = { "src/\u00e4.mjs": FNS(["writeState", "other"]), "src/use.mjs": 'import { writeState } from "./\u00e4.mjs";\n' };
+  await withRepo(fixture, async (root) => {
+    const bundle = await buildAdjacentBundle({ changedFiles: ['"src/\\303\\244.mjs"'], repoRoot: root, diffText: diff });
+    assert.deepEqual(bundle.expansion.files.map((f) => [f.path, f.kind]), [["src/\u00e4.mjs", "siblings"], ["src/use.mjs", "importer"]]);
+    assert.deepEqual(bundle.files.map((f) => [f.path, f.role, f.relatedTo]), [["src/use.mjs", "importedBy", ["src/\u00e4.mjs"]], ["src/\u00e4.mjs", "changed", []]]);
+    assert.deepEqual(bundle.missing, []);
+  });
+});
+
 test("generated importers are never selected; symlinked importers are excluded by the repo listing", async () => {
   await withRepo({ ...repoFiles, "dist/gen.mjs": 'import { writeState } from "../src/shared.mjs";\n' }, async (root) => {
     await symlink("use-a.mjs", path.join(root, "src/link.mjs"));
