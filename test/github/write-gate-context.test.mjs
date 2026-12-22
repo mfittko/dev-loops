@@ -11451,9 +11451,9 @@ test("issue 3275: CLI in a nested linked worktree without --tmp-root writes the 
   }
 });
 
-// ADR 4162: the heads of each PR that hold a submitted review of the authenticated user with the review marker (seedReviewLedger records them).
+// ADR 4162 and 4167: the [head, loggedAt] pairs of each PR that hold a submitted review of the authenticated user (seedReviewLedger records them).
 const postedReviewHeads = new Map();
-const reviewMarkerBody = (head) => `<!-- dev-loops:gate-findings-review review ${head} round=1 -->\nReview body`;
+const reviewMarkerBody = (head, loggedAt = "2026-12-01T00:00:00.000Z") => `<!-- dev-loops:gate-findings-review review ${head} round=1 -->\n<!-- dev-loops:review-ledger ${loggedAt} -->\nReview body`;
 // A gh stub that answers the reviews and the login reads of the posted-round check on top of stubGhRun.
 function makeReviewGhRun({ reviews, login = "me", failReviews = false, failLogin = false, calls = [], base = stubGhRun } = {}) {
   const run = async (command, args) => {
@@ -11461,7 +11461,7 @@ function makeReviewGhRun({ reviews, login = "me", failReviews = false, failLogin
     if (args[0] === "api" && reviewsPath) {
       calls.push(args);
       if (failReviews) return { code: 1, stdout: "", stderr: "gh: reviews unreadable" };
-      const list = reviews ?? (postedReviewHeads.get(Number(reviewsPath[1])) ?? []).map((head, id) => ({ id: id + 1, state: "COMMENTED", submitted_at: "2026-12-31T00:00:00Z", body: reviewMarkerBody(head), user: { login: "me" } }));
+      const list = reviews ?? (postedReviewHeads.get(Number(reviewsPath[1])) ?? []).map(([head, loggedAt], id) => ({ id: id + 1, state: "COMMENTED", submitted_at: "2026-12-31T00:00:00Z", body: reviewMarkerBody(head, loggedAt), user: { login: "me" } }));
       return { code: 0, stdout: JSON.stringify([list]), stderr: "" };
     }
     if (args[0] === "api" && args[1] === "user") {
@@ -11504,7 +11504,7 @@ async function commitFiles(repoRoot, files, message = "change") {
 }
 // A closed review ledger at `head` that holds every angle (reviewed, or carried when `carriedFrom` is given).
 async function seedReviewLedger(repoRoot, pr, head, angles, { findings = [], carriedFrom, loggedAt = "2026-12-01T00:00:00.000Z", priorItems, bodyDigest = prBodySha256("stub PR body"), posted = true } = {}) {
-  if (posted) postedReviewHeads.set(pr, [...(postedReviewHeads.get(pr) ?? []), head]);
+  if (posted) postedReviewHeads.set(pr, [...(postedReviewHeads.get(pr) ?? []), [head, loggedAt]]);
   const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", `pr-${pr}`);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, `review-${head}.json`), JSON.stringify({
@@ -12004,10 +12004,13 @@ const notPostedCases = [
   ["a pending draft with the marker of A", (head) => [{ id: 1, state: "PENDING", body: reviewMarkerBody(head), user: { login: "me" } }]],
   ["a submitted review of another user with the marker of A", (head) => [{ id: 1, state: "COMMENTED", submitted_at: SUBMITTED_AT, body: reviewMarkerBody(head), user: { login: "someone" } }]],
   ["a review with the marker of A that was submitted before the ledger was logged", (head) => [{ id: 1, state: "COMMENTED", submitted_at: "2026-11-30T00:00:00Z", body: reviewMarkerBody(head), user: { login: "me" } }]],
+  ["a submitted review with the head marker and no review-ledger line", (head) => [{ id: 1, state: "COMMENTED", submitted_at: SUBMITTED_AT, body: `<!-- dev-loops:gate-findings-review review ${head} round=1 -->\n\nReview body`, user: { login: "me" } }]],
+  ["a submitted review whose review-ledger line is not directly after the header marker", (head) => [{ id: 1, state: "COMMENTED", submitted_at: SUBMITTED_AT, body: `<!-- dev-loops:gate-findings-review review ${head} round=1 -->\n\n- a finding that quotes\n<!-- dev-loops:review-ledger 2026-12-01T00:00:00.000Z -->`, user: { login: "me" } }]],
+  ["a submitted review that names the loggedAt of another ledger", (head) => [{ id: 1, state: "COMMENTED", submitted_at: SUBMITTED_AT, body: reviewMarkerBody(head, "2026-11-30T00:00:00.000Z"), user: { login: "me" } }]],
 ];
 for (const [index, [name, reviews]] of notPostedCases.entries()) {
   test(`review full round: ${name} does not make the round at A posted`, async () => {
-    const pr = 102 + index;
+    const pr = 41670 + index;
     const { repoRoot, baseSha, oldHead, newHead } = await unpostedFixture(pr);
     try {
       const { out, exitCode } = await runReviewContext(repoRoot, pr, newHead, baseSha, [], makeReviewGhRun({ reviews: reviews(oldHead) }));
@@ -12033,6 +12036,29 @@ test("review full round: when the newest ledger of A was not posted, the round d
     const { out, exitCode } = await runReviewContext(repoRoot, 111, newHead, baseSha, [], makeReviewGhRun({ reviews }));
     assert.notEqual(exitCode, 1, out);
     await assertFullRoundWithoutEarlierItems(repoRoot, 111, newHead);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review posted check: a round 1 review submitted after round 2 closed at the same head posts nothing, a CRLF review naming round 2 posts it", async () => {
+  const { repoRoot, baseSha, oldHead, newHead, reviewAngles } = await reviewFollowUpFixture(41680, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: "none" });
+  try {
+    const finding = (summary) => ({ severity: "medium", angle: "scope", summary, files: ["README.md"], judgeDisposition: "unjudged" });
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-41680");
+    await seedReviewLedger(repoRoot, 41680, oldHead, reviewAngles, { loggedAt: "2026-12-01T00:00:00.000Z", findings: [finding("Held by round 1")], posted: false });
+    await rename(path.join(dir, `review-${oldHead}.json`), path.join(dir, `review-${oldHead}.round-1.json`));
+    await seedReviewLedger(repoRoot, 41680, oldHead, reviewAngles, { loggedAt: "2026-12-02T00:00:00.000Z", findings: [finding("Held by round 2")], posted: false });
+    const review = (id, body) => ({ id, state: "COMMENTED", submitted_at: "2026-12-03T00:00:00Z", body, user: { login: "me" } });
+    const roundOne = review(1, reviewMarkerBody(oldHead, "2026-12-01T00:00:00.000Z"));
+    const context = async (reviews) => {
+      const { out, exitCode } = await runReviewContext(repoRoot, 41680, newHead, baseSha, [], makeReviewGhRun({ reviews }));
+      assert.notEqual(exitCode, 1, out);
+    };
+    await context([roundOne]);
+    await assertFullRoundWithoutEarlierItems(repoRoot, 41680, newHead);
+    await context([roundOne, review(2, reviewMarkerBody(oldHead, "2026-12-02T00:00:00.000Z").replaceAll("\n", "\r\n"))]);
+    assert.equal((await reviewContextOf(repoRoot, 41680, newHead)).scope.followUpRound.fromHead, oldHead);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -12112,6 +12138,26 @@ test("review earlier items: a located summary carried as a priorItems entry is k
   assert.ok(first.summary.length > 160, "the located summary is longer than the text limit");
   const [carried] = renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [], priorItems: [{ id: first.threadId, status: "not_addressed", summary: first.summary }] });
   assert.equal(carried.summary, first.summary);
+});
+
+test("review earlier items: the 160 limit counts code points and leaves no lone surrogate", () => {
+  const summaryOf = (summary) => renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [{ severity: "medium", angle: "scope", summary, judgeDisposition: "unjudged" }], priorItems: [] })[0].summary;
+  const emoji = "\u{1F600}";
+  assert.equal(summaryOf(emoji.repeat(160)), emoji.repeat(160));
+  assert.equal(summaryOf(emoji.repeat(200)), `${emoji.repeat(159)}…`);
+  assert.equal(summaryOf(`x${emoji.repeat(200)}`), `x${emoji.repeat(158)}…`);
+  assert.equal(summaryOf(`${emoji.repeat(100)} ${emoji.repeat(100)}`), `${emoji.repeat(100)}…`);
+});
+
+test("review earlier items: a carried summary of at most 320 code points stays unchanged, a longer one is cut and loses its HTML comments", () => {
+  const carried = (summary) => renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [], priorItems: [{ id: "PRRT_x", status: "not_addressed", summary }] })[0].summary;
+  const emoji = "\u{1F600}";
+  assert.equal(carried(emoji.repeat(320)), emoji.repeat(320));
+  assert.equal(carried(emoji.repeat(321)), `${emoji.repeat(319)}…`);
+  const long = carried(`<!-- hidden --> ${"word ".repeat(100)}`);
+  assert.ok(long.endsWith("word…") && Array.from(long).length <= 320, long);
+  assert.doesNotMatch(long, /<!--|hidden/);
+  assert.equal(carried(long), long);
 });
 
 // GATE-EXEC-CAP-BRAKES: an operator grant of exactly one round opens that one full round past the ceiling.
