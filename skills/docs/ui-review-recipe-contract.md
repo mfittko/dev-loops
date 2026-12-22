@@ -154,7 +154,8 @@ worktree:
   - `uiReview.run.rowTeardown.withWorktree` — `true` declares that the review
     database lives inside the provisioned worktree, so removing the worktree
     removes the rows. Teardown never infers this. Do not set it for an external
-    or shared database.
+    or shared database, or for a database that `worktree.entries` provides with
+    `mode: link`: removing the worktree deletes only the link and the rows survive.
 
 ```yaml
 uiReview:
