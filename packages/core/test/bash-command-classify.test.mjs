@@ -922,9 +922,12 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "select x { sleep 1 }",
     "foreach k v (a 1) sleep 1; end",
     "foreach x(a b) sleep 1; end",
+    "select x (a b) sleep 1",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
     "bash q.sh 'select id from t'; sleep 5",
+    "bash q.sh 'select count(*) from t'; sleep 5",
+    "bash x.sh 'repeat 3'; sleep 5",
     "bash x.sh --grep repeat; sleep 5",
     "jq -r '.[] | select (.ok) | .cmd' f | bash; sleep 5",
     "foreach x (a b) echo sleep; end",
