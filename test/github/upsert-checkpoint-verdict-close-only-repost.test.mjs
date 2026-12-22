@@ -167,7 +167,7 @@ const fullLabelRepost = (ledgerMode) => repost({ gate: "pre_approval_gate", draf
 test("4216: under gate:full a fan-out ledger over an inline pre_approval_gate marker gets the gate-entry refusal, not the close-only noop", async () => {
   const { out, error, calls, nodes } = await fullLabelRepost("fanout_fanin");
   assert.equal(out, undefined);
-  assert.match(error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: the full-review verdict is not posted yet/);
+  assert.match(error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: the full-review verdict is not posted yet; post it after the block named above clears/);
   assert.equal(reviewWrites(calls).length, 0);
   assert.equal(nodes.find((n) => n.id === "T-def").isResolved, false);
 });

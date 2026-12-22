@@ -3519,7 +3519,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
             return { ok: true, action: "noop", executionMode: closeOnlyLedger.executionMode, reason: "same-head clean pre_approval_gate repost: no review posted, the gate-thread close runs", repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, currentHeadSha: evidence.currentHeadSha };
           }
           closeOnlyRefusal = fullVerdictUnposted
-            ? "the full-review verdict is not posted yet; post it after the open threads are resolved"
+            ? "the full-review verdict is not posted yet; post it after the block named above clears"
             : "no --findings-ledger was given";
         } catch (ledgerError) {
           closeOnlyRefusal = ledgerError.message;
