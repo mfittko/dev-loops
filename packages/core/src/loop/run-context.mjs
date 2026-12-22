@@ -263,17 +263,21 @@ function readSessionHeader(file, fs) {
     // Do not block opening a pipe before fstat can reject it.
     const fd = fs.openSync(file, fsDefault.constants.O_RDONLY | fsDefault.constants.O_NONBLOCK);
     try {
-      if (!fs.fstatSync(fd).isFile()) return { ok: false, code: "not_regular_file" };
+      if (!fs.fstatSync(fd).isFile()) {
+        return { ok: false, code: "not_regular_file", recovery: "Point the session lookup at a regular file." };
+      }
       const header = Buffer.alloc(128 * 1024);
       // Read exactly through the first newline, without reading any transcript bytes.
       for (let length = 0; length < header.length; length++) {
-        if (fs.readSync(fd, header, length, 1, null) !== 1) return { ok: false, code: "incomplete" };
+        if (fs.readSync(fd, header, length, 1, null) !== 1) {
+          return { ok: false, code: "incomplete", recovery: "Retry once the session writer has finished the newline-terminated header." };
+        }
         if (header[length] === 10) return { ok: true, header: JSON.parse(header.subarray(0, length).toString("utf8")) };
       }
-      return { ok: false, code: "byte_bound" };
+      return { ok: false, code: "byte_bound", recovery: "Start a fresh session with a header under 128 KiB." };
     } finally { fs.closeSync(fd); }
   } catch {
-    return { ok: false, code: "unreadable" };
+    return { ok: false, code: "unreadable", recovery: "Check that the session file is readable and starts with valid JSON, or start a fresh session." };
   }
 }
 
