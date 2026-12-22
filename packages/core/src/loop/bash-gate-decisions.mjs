@@ -116,10 +116,10 @@ function commandContainsEvidenceWrite(command) {
  * fixture — and `packages/core/test/bash-gate-decisions.test.mjs` asserts this exact list and each
  * rule's exact reason literal, so a reordered or reworded rule fails.
  *
- * Three denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
- * deny, the subagent merge-pr deny and the subagent `claude`/`pi` command deny — so they
- * return `ruleId: null` and stay out of this list: listing them would mint rule IDs the rule registry
- * does not own.
+ * Four denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
+ * deny, the subagent merge-pr deny, the subagent commit deny while the merge wrapper is dirty (ADR 4299)
+ * and the subagent `claude`/`pi` command deny — so they return `ruleId: null` and stay out of this list:
+ * listing them would mint rule IDs the rule registry does not own.
  */
 export const BASH_GATE_RULES = Object.freeze([
   "COORDINATOR-VERIFY-BOUNDARY",
@@ -363,8 +363,8 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  * @param {{root: string, error: string|null}[]} [params.mergeScriptDirty] - Checked worktrees whose merge wrapper differs
  *   from HEAD (ADR 4299); absent when the adapter does not check.
  * @returns {{ruleId: string|null, reason: string}|null} The deny decision, or null to allow.
- *   `ruleId` is null for the three inline denies that carry no registered rule ID and for the
- *   missing-facts deny. A deny with a rule ID gets its marker line from `withHookMarker` as the last
+ *   `ruleId` is null for the four inline denies that carry no registered rule ID (the merge wrapper
+ *   commit deny among them) and for the missing-facts deny. A deny with a rule ID gets its marker line from `withHookMarker` as the last
  *   line of the reason; the null-ID denies mark themselves with their own deny id.
  */
 export function decideBashGateDeny(facts = {}) {

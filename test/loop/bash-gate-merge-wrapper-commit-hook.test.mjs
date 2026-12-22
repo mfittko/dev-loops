@@ -93,6 +93,24 @@ test("a dirty merge wrapper in the main checkout does not deny a nested lane com
   });
 });
 
+test("a lane commit is denied from a cwd in no repository", async () => {
+  await withLanes((root, wt) => {
+    edit(wt);
+    const outside = path.dirname(root);
+    assertDenied(bash(outside, `git -C ${wt} commit -am x`), "no repository");
+    assert.equal(bash(outside, "git commit -am x").decision, "allow", "no path word and no repository");
+  });
+});
+
+test("a lane commit is denied from a cwd in another repository", async () => {
+  await withLanes((root, wt) => {
+    edit(wt);
+    const other = path.join(path.dirname(root), "other");
+    git(path.dirname(root), "init", "-q", other);
+    assertDenied(bash(other, `git -C ${wt} commit -am x`), "another repository");
+  });
+});
+
 test("a clean merge wrapper does not deny a lane commit", async () => {
   await withLanes((root, wt) => {
     edit(wt, "other.txt");

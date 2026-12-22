@@ -13,8 +13,8 @@ ADR 3744 records that a lane which edits `scripts/github/merge-pr.mjs` cannot st
 The consequence line of ADR 3744 is enforced by a state check in the Claude Code PreToolUse Bash hook. The check parses no `git add` or `git commit` form.
 
 - Trigger: a subagent command that holds the word `commit` after backslash-newlines, quotes and backslashes are removed. `git commit-tree` matches. A stage without a commit passes, and the commit that follows it is denied.
-- Worktrees checked: each absolute path word of the command maps to the listed worktree that contains it. When no word maps, the check reads the worktree that contains the cwd.
-- State: `git status --porcelain -- scripts/github/merge-pr.mjs` with a 5 s timeout. Any output denies. A failed or timed-out `git status` or `git worktree list` denies too.
+- Worktrees checked: each absolute path word of the command maps to the listed worktree that contains it. The check lists the worktrees of the cwd repository. For a word that maps to none of them, it also lists from the nearest existing directory of the word. When no word maps, the check reads the worktree that contains the cwd.
+- State: `git status --porcelain -- scripts/github/merge-pr.mjs` with a 5 s timeout. Any output denies. A failed or timed-out `git status` denies too. A failed or timed-out `git worktree list` denies when the cwd is inside a repository.
 - Fact: the hook passes `mergeScriptDirty` to the shared decision. An adapter that does not supply it behaves as before.
 - Escalation: the deny ends with `stop: escalate; MERGE_PR_OPERATOR_COMMIT`. The next `LOCAL-COMMIT-BEFORE-EXIT` stop block is expected, and the second stop passes.
 
@@ -32,9 +32,11 @@ A work order for a lane that edits the merge wrapper says to commit every other 
 - A commit created without the trigger word: a git alias, `git am`, a commit brought in by `git pull`, `git fetch` plus `git merge`, `git cherry-pick` or `git reset`, plumbing with no `commit` word, a path spelling that the root mapping does not resolve (`//`, `/./`, a case variant), and `GIT_DIR` pointed at a lane's git directory.
 - `git commit -a && git -C <worktree> ...`: the command names a listed root, so the cwd root is not checked.
 - A worktree named only at run time: a variable, a command substitution, a glob or `~`.
+- A relative worktree path, or a path with a space: the check reads only the cwd worktree or a parent root.
+- The check reads the state before the command runs, so one command that edits the merge wrapper and commits it passes.
 - Pi and Codex do not run the check.
 
-While the merge wrapper is dirty, the check also denies a commit of any other path and the resolution commit of a conflict on the merge wrapper.
+While the merge wrapper in a lane is dirty, the check over-blocks: it denies any command of that lane that holds the word `commit`, reads included. This covers a commit of any other path and the resolution commit of a conflict on the merge wrapper.
 
 ## Guidance-first answers (`PURPOSE-GUIDANCE-FIRST`)
 
