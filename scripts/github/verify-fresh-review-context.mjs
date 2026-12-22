@@ -98,8 +98,8 @@ Options:
                   NOT rebuilt, so the round's byte-identity invariant is
                   fully preserved and other clean angles' sentinels from the
                   same round stay valid (no full re-fan required). The reason
-                  for the retry never matters; the hash equality is the whole
-                  safety argument. A hash MISMATCH (the context-builder WAS
+                  for the retry never matters; the retry needs both the retry
+                  marker in the emit plan and the equal prefix hash. A hash MISMATCH (the context-builder WAS
                   re-run) or an existing sentinel with no recorded prefix hash
                   still fails closed — never a general bypass of the
                   contamination guard. The mismatch refusal is not a dead end:
@@ -495,7 +495,8 @@ async function main(argv = process.argv.slice(2)) {
     // proof the seeded briefing (GATE-EXEC-BRIEFING-PREFIX) was NOT rebuilt, so
     // the round's byte-identity invariant stays fully intact for every other
     // sentinel of this round (no full re-fan needed). The retry's REASON never
-    // enters the decision; the hash equality is the whole safety argument. A
+    // enters the decision; the retry needs both the retry marker in the emit plan
+    // (verifyRetryEmitted) and the equal prefix hash. A
     // mismatch (or an existing sentinel recording no prefix hash) still fails
     // closed — never grandfathered.
     if (sameHeadRetry) {

@@ -50,6 +50,11 @@ export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null,
   return `dev-loops-run scripts/github/retire-gate-round.mjs --gate ${gate} --head-sha ${headSha} --reason ${shellQuote(reason)} --tmp-root ${shellQuote(tmpRoot)} ${target}${roundId ? ` --round-id ${shellQuote(roundId)}` : ""}`;
 }
 
+/** The recovery sentence that names a full emission for the unposted round at one head. */
+export function buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot }) {
+  return `run a full emission, dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : ""} (with the --ci-file and other flags of the first emission), which retires the unposted round and re-fans it (GATE-EXEC-ROUND-RETIREMENT)`;
+}
+
 /**
  * Retire the undispatched or finished round of one gate at one head, through retire-gate-round's logic, so a rebuilt
  * context or a re-emission mints a fresh round (GATE-EXEC-ROUND-RETIREMENT). A round with a posted verdict (a findings

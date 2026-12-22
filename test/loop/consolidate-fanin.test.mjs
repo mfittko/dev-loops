@@ -1260,7 +1260,7 @@ async function writeEmitPlan(dir, plan, filename = "emit-plan.json") {
   return planPath;
 }
 
-// With --emit-plan, fan-in consumes artifacts only from the canonical reviews dir of the plan's round.
+// Copies fixtures to the directory where write-gate-findings-log.mjs recomputes the artifact digests.
 async function intoReviewsDir(dir, tmpRoot, { repo, pr, gate, headSha } = matchingEmitPlan()) {
   const canonical = buildGateReviewsDir({ repo, pr, gate: gate ?? "review", headSha: headSha.toLowerCase(), tmpRoot });
   await cp(dir, canonical, { recursive: true });

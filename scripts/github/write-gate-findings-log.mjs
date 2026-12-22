@@ -24,6 +24,7 @@ import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
 import { isInRoundRewrite, listPriorActItems, readGateContext, readReviewedBodySha256, resolveDraftRoundCap } from "./write-gate-context.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { verifiedItemsMismatchError } from "./_verified-items-refusal.mjs";
+import { buildFullEmissionRecovery } from "./_stale-round-retirement.mjs";
 import { raiseVerdictForActedCopilotBlock, withPinnedCopilotBodyCluster, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
@@ -879,7 +880,7 @@ async function refuseOpenHumanDecision(options, repoRoot, specDigest) {
 }
 
 async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, headSha, contextTmpRoot }) {
-  const recovery = `run a full emission, dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${contextTmpRoot ? ` --tmp-root ${shellQuote(contextTmpRoot)}` : ""} (with the --ci-file and other flags of the first emission), which retires the unposted round and re-fans it (GATE-EXEC-ROUND-RETIREMENT); do not re-run fan-in or the judge on the changed artifacts`;
+  const recovery = `${buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot: contextTmpRoot })}; do not re-run fan-in or the judge on the changed artifacts`;
   if (digests === null || typeof digests !== "object" || Array.isArray(digests) || Object.values(digests).some((digest) => !/^sha256:[0-9a-f]{64}$/.test(String(digest)))) {
     throw Object.assign(parseError(`findings wrapper "artifactDigests" must map each angle to a "sha256:<64 hex>" digest. Recovery: ${recovery}`), { recovery });
   }

@@ -52,6 +52,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath, readGateContext } from "../github/write-gate-context.mjs";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
+import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { writeSealed } from "../github/_gate-artifact-seal.mjs";
 import { lintFillerPhrases } from "../github/_gate-finding-text.mjs";
@@ -130,10 +131,11 @@ Optional:
                                  pr-checklist artifacts' verifiedItems stamped for --head-sha. A
                                  carried or synthetic entry adds nothing.
                                  With --emit-plan, artifactDigests maps each consumed angle artifact to "sha256:<hex>" of
-                                 its bytes (carried angles omitted), and fan-in refuses (exit 1, with a recovery) an
-                                 artifact outside <tmp-root>/gate-reviews/<slug>/pr-<n>/<gate>-<head>/<angle>.json. Each
-                                 unit's artifact must also carry that unit's "executionIdentity" (exempt: blocked or
-                                 declared-carried); otherwise fan-in refuses and names the --pending --retry-pending command.
+                                 its bytes (carried angles omitted). Each unit's artifact must carry that unit's
+                                 "executionIdentity" (exempt: blocked or declared-carried); otherwise fan-in refuses
+                                 (exit 1) and names the --pending --retry-pending command. Fan-in also refuses an artifact
+                                 whose angle no unit of the emit plan lists (same exemptions); the recovery is a full
+                                 emit-fanout-dispatch.mjs emission.
                                  When the round's gate context (keyed by the --emit-plan or --repo/--pr identity, --gate,
                                  --head-sha and --tmp-root) holds verifiedItemLabels, a verifiedItems entry outside that
                                  list refuses (exit 1) before any write with refusal "verified_items_mismatch", the
@@ -347,7 +349,8 @@ Exit codes:
        across artifacts, a blocked fan-in (a malformed or blocked per-angle artifact), a
        per-angle artifact that self-declares "carriedFromHead", and (when --head-sha is
        given) a mismatched, missing or malformed "headSha" stamp on a non-blocked,
-       non-carried angle.
+       non-carried angle; with --emit-plan, a missing or foreign "executionIdentity"
+       stamp, or an artifact whose angle no unit of the emit plan lists.
      - Carry-forward: a --carried-angles entry whose angleReviewSurface(...).kind !== "kinds"
        (a configured mandatory angle, a hardcoded ALWAYS_INCLUDE angle, or an unmapped or
        unknown angle; with --gate review only an always-run angle, ADR 2149) or that is absent from the plan's "carried" list; a named angle whose
@@ -1078,8 +1081,6 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
 const emitCommand = (repo, pr, gate, headSha, flags = "") => `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flags}`;
 const tmpRootFlag = (tmpRoot) => (tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : "");
 const retryPendingCommand = (repo, pr, gate, { headSha, tmpRoot }) => emitCommand(repo, pr, gate, headSha, ` --pending --retry-pending${tmpRootFlag(tmpRoot)}`);
-// A full emission moves the findings directory away, which a replacement pass never does.
-const fullEmissionRecovery = (repo, pr, gate, { headSha, tmpRoot }) => `run a full emission, ${emitCommand(repo, pr, gate, headSha, tmpRootFlag(tmpRoot))} (with the --ci-file and other flags of the first emission), which retires the unposted round and re-fans it (GATE-EXEC-ROUND-RETIREMENT)`;
 
 // Keeps the posted review of a round with many earlier items under GitHub's body limit.
 const MAX_PRIOR_ITEM_EVIDENCE_LENGTH = 300;
@@ -1291,7 +1292,7 @@ export async function consolidateGateFanin(options) {
   if (emitPlan !== undefined) {
     // Receipts live under the MAIN checkout's tmp root (pull-work-order.mjs).
     const receiptTmpRoot = options.receiptTmpRoot ?? resolveGateArtifactTmpRoot(path.dirname(path.resolve(options.tmpRoot ?? path.join(process.cwd(), "tmp"))));
-    await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate, options), fullRecovery: fullEmissionRecovery(emitPlan.repo, emitPlan.pr, options.gate, options) });
+    await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate, options), fullRecovery: buildFullEmissionRecovery({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot }) });
   }
 
   // GATE-EXEC-BRIEFING-PREFIX: the fan-in runs verify-briefing-prefixes.mjs

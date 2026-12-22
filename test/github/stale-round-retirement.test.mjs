@@ -68,6 +68,19 @@ test("a fan-in digest key that differs from the sentinel scope only in sanitized
   });
 });
 
+test("a fan-in ledger older than the sentinel leaves the reviewer unfinished", async () => {
+  await withRound(async (tmpRoot) => {
+    const name = `checkpoint-context-sentinel-draft-gate-input-validation-${HEAD}.json`;
+    await writeFile(path.join(tmpRoot, name), "{}");
+    const ledger = buildGateFaninLedgerPath({ ...KEY, tmpRoot });
+    await mkdir(path.dirname(ledger), { recursive: true });
+    await writeFile(ledger, JSON.stringify({ artifactDigests: { input_validation: `sha256:${"a".repeat(64)}` } }));
+    const old = new Date(Date.now() - 60_000);
+    await utimes(ledger, old, old);
+    assert.deepEqual(await findUnfinishedSentinels({ ...KEY, tmpRoot, names: [name] }), [name]);
+  });
+});
+
 test("a round with a posted verdict at the head is refused with a recovery and left in place", async () => {
   await withRound(async (tmpRoot) => {
     const ledger = buildLogPath({ ...KEY, tmpRoot });
