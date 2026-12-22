@@ -244,7 +244,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   if (prior.outputRefs?.length !== 1 || prior.outputRefs[0] !== path.join(dir, original.executionIdentity, "fixer-disposition.json")) refuse("the plan's output is not execution-derived");
   const pulled = await verifyPulledResult({ resultPath: prior.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity, requireTemplate });
   // A ci-failure order has no verifier step: its report is joined like every fixer report.
-  if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; ${sourceKind === "ci-failure" ? `join it with dev-loops gate wait-for-units --artifact ${prior.outputRefs[0]}` : "run the verifier steps of that order"} instead`);
+  if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; ${sourceKind === "ci-failure" ? `join it with dev-loops gate wait-for-units --artifact ${shellQuote(prior.outputRefs[0])} --after ${shellQuote(planPath)}` : "run the verifier steps of that order"} instead`);
   if (!["result_missing", "result_predates_pull"].includes(pulled.reason)) refuse(`the plan's pull receipt is not valid (${pulled.reason})`);
   const pinned = prior.requiredReads.filter((entry) => entry.kind === sourceKind);
   if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind === "act-list" ? `; pass the plan's pinned act-list copy ${pinned[0].path} as --act-list-file` : ""}`);

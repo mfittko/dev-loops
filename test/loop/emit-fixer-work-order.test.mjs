@@ -2728,6 +2728,12 @@ for (const route of ["ACT", "CI"]) test(`AC1b: --completion-only after a crash b
     assert.equal(unit.workOrder.operation, "complete");
     assert.equal(unit.workOrder.headSha, planHead);
     assert.equal(unit.workOrder.candidateHead, candidate);
+    if (route === "CI") {
+      assert.deepEqual(unit.workOrder.mutationAuthority.allowedPaths, []);
+      assert.deepEqual(unit.workOrder.requiredReads.map((read) => [read.kind, read.sha256]), [["ci-failure", old.workOrder.requiredReads[0].sha256]]);
+      // This run is on codex, which adds its harness key to the one mode key.
+      assert.deepEqual(unit.workOrder.roleTemplate.keys, ["mode:completion-only", "harness:codex"]);
+    }
     const text = renderWorkOrder(unit.workOrder);
     assert.ok(text.includes(`"candidateHead": "${candidate}"`), "the context pins the local commit");
     const template = await templateOf(unit.workOrder);
@@ -2751,11 +2757,13 @@ const pulledRider = async (fx) => {
 
 test("issue 4243: --completion-only re-enters a ci-failure plan with its act-list rider and gate", async () => {
   await withFixture(async (fx) => {
-    await pulledRider(fx);
+    const old = await pulledRider(fx);
     const unit = await reenter(fx, "CI");
     assert.equal(unit.workOrder.operation, "complete");
     assert.equal(unit.workOrder.gate, "draft_gate");
-    assert.deepEqual(unit.workOrder.requiredReads.map((read) => read.kind), ["ci-failure", "act-list"]);
+    const pins = ({ workOrder }) => workOrder.requiredReads.map(({ kind, path: file, sha256 }) => ({ kind, path: file, sha256 }));
+    assert.deepEqual(pins(unit).map((read) => read.kind), ["ci-failure", "act-list"]);
+    assert.deepEqual(pins(unit), pins(old));
     assert.equal(pull(unit, fx.wt).status, 0);
   });
 });
@@ -2797,7 +2805,7 @@ test("issue 4243: an unpulled ci-failure completion order refuses a second re-en
     const report = first.workOrder.outputRefs[0];
     await mkdir(path.dirname(report), { recursive: true });
     await writeFile(report, "{}\n");
-    await assert.rejects(reenter(fx, "CI"), (error) => error.message.includes(`gate wait-for-units --artifact ${report}`) && !/verifier/.test(error.message));
+    await assert.rejects(reenter(fx, "CI"), (error) => error.message.includes(`gate wait-for-units --artifact ${report} --after ${first.planPath}`) && !/verifier/.test(error.message));
     assert.deepEqual(await readFile(first.planPath), plan);
     await noWrite(first);
   });
