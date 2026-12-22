@@ -2333,6 +2333,10 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(template, /Keep the confirmed SHA on every retry\. On `changed`, hand back `ci_pending` without a success artifact/);
     assert.doesNotMatch(template, /--timeout 900/);
     assert.match(template, /If it prints `outcome: "pending"` \(exit 2\), run its `reissue` command unchanged in the foreground/);
+    assert.doesNotMatch(template, /retry the original command/);
+    assert.match(template, /run its last printed `reissue` command in the foreground, or the original command when none was printed/);
+    assert.match(template, /a `timeout` with no `reissue`: the budget is spent and you start no new wait\)/);
+    assert.match(template, /names the confirmed SHA and the sentence "the authorized wait has ended; no runner claim taken \(`--no-claim`\), so the fixer releases nothing\."/);
     assert.match(template, /never read raw `gh pr checks` or run `gh run watch`/);
     assert.match(template, /hand back `ci_failed` with the failing check names/);
     assert.match(template, /\{ "headSha": "<full pushed SHA>" \}/);
