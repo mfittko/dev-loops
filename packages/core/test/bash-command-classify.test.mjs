@@ -2395,6 +2395,16 @@ test("commandContainsDetachedWaitTool keeps the deny for every sleep loop that i
     body("test -t '1,PATH=5'"),
     body("[ -v 'path[PATH=5]' ]"),
     body("test '-t' 1"),
+    // A filename glob in a `test` or `[` argument can expand to `-t` or `-v`.
+    body("test -[t] '1,i=5'"),
+    body("[ -? x ]"),
+    body("test *"),
+    body("test -[t] '1,PATH=5'"),
+    body("test -[v] 'PWD[PATH=5]'"),
+    // A redirection without a command word: zsh runs $NULLCMD for it.
+    body(">/dev/null"),
+    body("2>&1"),
+    "for i in {1..3}; do >/dev/null; sleep 1; done",
     // `break` evaluates its argument as arithmetic.
     "for i in {1..3}; do break '1+0*PATH=5'; sleep 1; done",
     "for i in {1..3}; do break 0; sleep 1; done",

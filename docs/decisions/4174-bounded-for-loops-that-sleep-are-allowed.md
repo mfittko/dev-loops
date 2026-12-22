@@ -25,6 +25,8 @@ ADR 0244 denies every shell loop that sleeps. A loop with a fixed end cannot pol
    - A redirection other than `>/dev/null`, `2>/dev/null` and `2>&1`.
    - A command head outside the allowlist.
    - A `test` or `[` argument `-v` or `-t`. Each evaluates its operand as arithmetic, which can assign.
+   - A `*`, `?` or `[` in a `test` or `[` argument. A filename glob can expand to `-t` or `-v` when such a file exists.
+   - A redirection without a command word. zsh runs `$NULLCMD` for it.
    - A `break` or `sleep` argument that is not a positive integer. `break` without an argument stays allowed.
    - A brace endpoint with more than 9 digits. A larger number can lose precision and give a wrong number of rounds.
 5. The deny reason and the `policy-hook` compliant form name the bounded form. The operator confirmed both texts on 2026-12-21.
