@@ -101,7 +101,8 @@ export async function provisionAndBoot(
     logs.push(msg);
     log(msg);
   };
-  const base = () => ({ pr, branch: branch ?? null, findings, logs });
+  let headSha = null;
+  const base = () => ({ pr, branch: branch ?? null, headSha, findings, logs });
   const stop = (stopReason, finding, extra = {}) => {
     if (finding) findings.push(finding);
     record(`STOP: ${stopReason}`);
@@ -131,7 +132,6 @@ export async function provisionAndBoot(
   //     is not this PR's head when one does. A fork PR's head branch is on no
   //     candidate remote at all. Reviewing the wrong commit still reports
   //     ok:true, so pin the head explicitly and record the resolved SHA.
-  let headSha = null;
   if (pinPrHead) {
     const pin = await pinPrHead({ worktreePath, repoRoot, pr });
     if (!pin?.ok) {
@@ -163,10 +163,11 @@ export async function provisionAndBoot(
     depInstall = { installed: inst.ok, detail: inst.detail };
     record(`dependency install ${inst.ok ? "ok" : "FAILED"}: ${inst.detail}`);
     if (!inst.ok) {
+      const recovery = `read depInstall.detail, fix the cause in the worktree ${worktreePath}, then re-run provision with a new --out path; when the detail holds ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, set CI=true in the environment of that re-run, so pnpm replaces the isolated worktree's own node_modules without a prompt`;
       return stop(
         "dependency install failed",
-        { kind: "dep-install", severity: MUST_FIX, message: inst.detail },
-        { worktreePath, depInstall },
+        { kind: "dep-install", severity: MUST_FIX, message: inst.detail, recovery },
+        { worktreePath, depInstall, recovery },
       );
     }
   } else {
@@ -372,7 +373,6 @@ export async function provisionAndBoot(
     worktreePath,
     created: wt.created,
     reused: wt.reused,
-    headSha,
     depInstall,
     migrations,
     boot: bootResult,

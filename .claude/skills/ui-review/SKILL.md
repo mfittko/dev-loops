@@ -57,6 +57,8 @@ holds the earlier boot pid, then re-run provision with a new `--out` path. When 
 `--out` path, it overwrote that file with this stop result, which has no boot pid; that case, like no earlier result
 file, falls to stopping the process that serves `<readyUrl>`.
 
+The dependency install stop also carries a `recovery` (read `depInstall.detail`, fix the cause in the worktree, re-run provision with a new `--out` path, and set `CI=true` on that re-run when the detail holds `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`); provision never sets `CI` itself.
+
 Every stage (provision, drive, diagnose, report, teardown) accepts `--out <p>`. It writes the full result JSON
 to `<p>` (creating the parent directory, overwriting an existing file) whatever `--jq` or `--silent` do. Run a stage with
 `--out <file> --silent` and pass `<file>` to the next stage's result flag (`--provision-result`,
