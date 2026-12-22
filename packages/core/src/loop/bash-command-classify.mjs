@@ -1790,12 +1790,12 @@ export function tokenizeShellCommand(command) {
 }
 
 /** A loop keyword as a whole word that no hyphen touches (`git for-each-ref` is not a loop). */
-const LOOP_KEYWORD_RE = /(?<![\w-])(?:while|until|for)(?![\w-])/i;
+const LOOP_KEYWORD_RE = /(?<![\w-])(?:while|until|for|repeat|select|foreach)(?![\w-])/i;
 
 const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 
 /**
- * Whether COMMAND holds a `while`/`until`/`for` loop whose body runs `sleep`, whatever the loop condition.
+ * Whether COMMAND holds a `while`/`until`/`for`/`repeat`/`select`/`foreach` loop whose body runs `sleep`, whatever the loop condition.
  * Reads tokenizer segments, so quoted literals and data heredoc bodies (`dataHeredocs`) never count; an executed heredoc body, `eval` and `sh|bash|zsh -c`
  * payloads are checked again as shell. An incomplete parse fails closed on raw text.
  * A `sh|bash|zsh|dash|ksh [flags] -c` payload is found after wrappers only, so `env -i`, `nice -n` and `xargs -I{}` do not hide it and `echo bash -c ...` is text.
@@ -1830,12 +1830,33 @@ export function commandIsSleepLoop(command) {
     const rest = stripLeadingWrappers(w.join(" "));
     let j = 0;
     for (let i = 0; i < w.length; i++) if (stripLeadingWrappers(w.slice(i).join(" ")) === rest) j = i;
-    return { j: k + j, head: rest.split(/\s+/, 1)[0] };
+    const head = rest.split(/\s+/, 1)[0];
+    // zsh `repeat <n> cmd` may keep the body in the same segment: mark the loop and read the word after the count as the head.
+    // A line continuation leaves an empty word, so both reads skip empty words.
+    if (head === "repeat") {
+      const next = (i) => { while (words[i] === "") i++; return i; };
+      const count = next(k + j + 1);
+      const body = next(count + 1);
+      if (count < words.length && (body < words.length || moreSegments)) {
+        heads.push("while");
+        return headAt(words, body);
+      }
+    }
+    // `select`/`foreach` open a loop only with their header: a name, then `in`, `(`, the body or the end of a non-final segment.
+    const header = LIST_LOOP_HEADERS.get(head)?.exec(words.slice(k + j + 1).filter(Boolean).join(" "));
+    if (header && (header[1] === undefined || moreSegments)) heads.push("while");
+    return { j: k + j, head };
   };
+  let moreSegments = false;
+  const LIST_LOOP_HEADERS = new Map([
+    ["select", /^\w+(?: \(| (?:in|do|\{)(?!\w)|($))/], // group 1 marks the segment-end match
+    ["foreach", /^\w+(?: \w+)*?(?: ?\(| (?:in|do|\{)(?!\w)|($))/], // zsh takes several names
+  ]);
   const base = (w) => w.replace(/^[<>]?\(+/, "").replace(/^.*\//, "");
   const LOOP = /^(?:while|until|for)(?:$|\()/;
   const flat = (segs, text) => {
     for (const seg of segs) {
+      moreSegments = seg !== segs.at(-1);
       const words = seg.words.map((w) => w.value);
       const { j, head } = headAt(words, 0);
       heads.push(LOOP.test(head ?? "") ? "while" : head);
