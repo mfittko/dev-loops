@@ -29,6 +29,7 @@ function fakeClock() {
 function unitFixture(root, scope, angles, index) {
   const identity = { workOrderRef: `review:o/r#7:${GATE}:${HEAD}:${scope}`, workOrderDigest: `sha256:${scope}`, executionIdentity: `r1-u${index}` };
   const outputRefs = angles.map((angle) => path.join(root, "tmp", "findings", `${angle}.json`));
+  for (const ref of outputRefs) stamps.set(ref, identity.executionIdentity);
   return { unit: { scope, angles, ...identity, workOrder: { outputRefs } }, identity, outputRefs };
 }
 
@@ -43,8 +44,9 @@ async function seedReceipt(root, identity, role = "review", seconds = 100) {
   await setMtime(templateFile, seconds);
 }
 
+const stamps = new Map(); // outputRef -> the executionIdentity of the unit that writes it
 async function seedResult(file, seconds = 200) {
-  await writeJson(file, { verdict: "clean" });
+  await writeJson(file, { verdict: "clean", executionIdentity: stamps.get(file) });
   await setMtime(file, seconds);
 }
 
@@ -159,6 +161,22 @@ test("a result older than its pull receipt never counts", async () => {
   });
 });
 
+test("a review result without this execution's stamp stays missing, except a blocked one", async () => {
+  await withDir(async (root) => {
+    const { planPath, fixtures } = await seedPlan(root, [["g", ["a"]]]);
+    const [{ identity, outputRefs: [file] }] = fixtures;
+    await seedReceipt(root, identity);
+    for (const body of [{ verdict: "clean" }, { verdict: "clean", executionIdentity: "r0-old-u0" }]) {
+      await writeJson(file, body);
+      await setMtime(file, 200);
+      assert.deepEqual((await run(root, planPath, { timeoutMs: 0 })).missing.map((m) => m.missingAngles), [["a"]]);
+    }
+    await writeJson(file, { verdict: "blocked" });
+    await setMtime(file, 200);
+    assert.equal((await run(root, planPath, { timeoutMs: 0 })).outcome, "all_done");
+  });
+});
+
 test("a unit completing mid-wait gives all_done", async () => {
   await withDir(async (root) => {
     const { planPath, fixtures } = await seedPlan(root, [["g", ["a"]]]);
@@ -249,6 +267,17 @@ test("a partially written retirement record is not retired yet and is re-checked
     assert.equal(result.outcome, "round_retired");
     assert.ok(calls >= 1);
   });
+});
+
+test("the dead-unit remedy replaces the judge by a new emission, never by its canonical envelope", () => {
+  assert.match(DEAD_UNIT_REMEDY, /dead judge unit is never re-dispatched with its old envelope: re-run `emit-judge-work-order\.mjs`/);
+  assert.doesNotMatch(DEAD_UNIT_REMEDY, /judge unit\) with its canonical envelope/);
+});
+
+test("the dead-unit remedy re-dispatches every review unit through --pending, never by a canonical envelope", () => {
+  assert.match(DEAD_UNIT_REMEDY, /emit-fanout-dispatch\.mjs --pending/);
+  assert.match(DEAD_UNIT_REMEDY, /not_started unit needs no flag/);
+  assert.doesNotMatch(DEAD_UNIT_REMEDY, /canonical envelope/);
 });
 
 test("judge plan waits on the single judge unit with role judge", async () => {

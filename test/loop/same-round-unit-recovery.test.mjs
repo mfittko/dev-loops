@@ -48,9 +48,11 @@ async function withRound(fn) {
     };
     const fanin = (...extra) => run("scripts/loop/consolidate-fanin.mjs", ["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", GATE, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot, ...extra]);
     // The full emission clears the findings directory, so each write recreates it.
-    const write = async (angle, verdict) => {
+    // Stamped like a real reviewer: with the identity of the unit the current plan names for the angle.
+    const write = async (angle, verdict, stamp) => {
       await mkdir(findingsDir, { recursive: true });
-      await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict, headSha: HEAD_SHA, findings: [] }), "utf8");
+      const executionIdentity = stamp ?? (await readPlan()).units.find((unit) => unit.angles.includes(angle)).executionIdentity;
+      await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict, headSha: HEAD_SHA, executionIdentity, findings: [] }), "utf8");
     };
     const prefixHash = createHash("sha256").update(await readFile(buildGateContextPath({ ...id, tmpRoot }).replace(/\.json$/, ".briefing-prefix.txt"))).digest("hex");
     const writeSentinel = (unit) => writeFile(path.join(tmpRoot, `checkpoint-context-sentinel-${unit.scope}-${HEAD_SHA}.json`), JSON.stringify({ scope: unit.scope, prefixHash }), "utf8");
@@ -60,7 +62,11 @@ async function withRound(fn) {
       return new Map(await Promise.all(files.map(async (file) => [file, await readFile(path.join(tmpRoot, file), "utf8")])));
     };
     const readPlan = async () => JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
-    await fn({ emit, pull, pullContextOnly, fanin, write, writeSentinel, snapshot, readPlan, findingsDir });
+    const writeLog = () => run("scripts/github/write-gate-findings-log.mjs", ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--execution-mode", "fanout_fanin", "--findings-file", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", path.join(repoRoot, "ledgers")]);
+    // The reviewer's own guard call, as its work order states it.
+    const contextPath = path.relative(repoRoot, buildGateContextPath({ ...id, tmpRoot }));
+    const guard = (unit, ...extra) => run("scripts/github/verify-fresh-review-context.mjs", ["--scope", unit.scope, "--context-path", contextPath, "--prefix-file", contextPath.replace(/\.json$/, ".briefing-prefix.txt"), ...extra]);
+    await fn({ emit, pull, pullContextOnly, fanin, write, writeSentinel, writeLog, guard, snapshot, readPlan, findingsDir });
   } finally {
     await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
   }
@@ -109,6 +115,15 @@ test("issue 3884: a blocked unit is replaced in the same round, the siblings sta
   });
 });
 
+test("a late write from a superseded execution is refused by fan-in, and the replacement pass accepts the replacement's own result", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pull(third);
+    await round.write("pr-description", "clean", "r0-superseded-u2");
+    await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
 test("issue 3884: a terminal unit with no pull receipt is replaced in the same round and fan-in passes", async () => {
   await withRound(async (round) => {
     const third = await finishSiblings(round);
@@ -124,5 +139,43 @@ test("A7: a unit with a context receipt and no template receipt is refused by fa
     round.pullContextOnly(third);
     await round.write("pr-description", "clean");
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
+// A digest refusal names a full emission; that emission must run while the round's sentinels are still present.
+for (const [state, damage] of [["missing", (file) => rm(file)], ["truncated", (file) => writeFile(file, "{", "utf8")]]) {
+  test(`an artifact ${state} after fan-in: the log write refuses and the named full emission retires the round`, async () => {
+    await withRound(async (round) => {
+      const third = await finishSiblings(round);
+      round.pull(third);
+      await round.write("pr-description", "clean");
+      const done = round.fanin("--expected-dispatch-units", "3");
+      assert.equal(done.status, 0, done.stderr || done.stdout);
+      await damage(path.join(round.findingsDir, "pr-description.json"));
+      const refused = round.writeLog();
+      assert.notEqual(refused.status, 0);
+      assert.match(refused.stderr, state === "missing" ? /pr-description \(unreadable:.*ENOENT/ : /pr-description \(changed: /);
+      const again = round.emit();
+      assert.ok(again.retiredRound);
+      assert.equal(again.units.length, 3);
+    });
+  });
+}
+
+test("the fresh-context guard admits a --retry-pending unit over its blocked artifacts", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pull(third);
+    await round.write("pr-description", "blocked");
+    assert.notEqual(round.fanin("--expected-dispatch-units", "3").status, 0);
+    // The first reviewer's sentinel, which the replacement must pass. Written after fan-in, whose test helper
+    // turns the fixture directory into a git checkout and so fixes the guard's round key.
+    assert.equal(round.guard(third).status, 0);
+    const [unit] = round.emit("--pending", "--retry-pending").units;
+    const result = round.guard(unit, "--same-head-retry");
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.fresh, true);
+    assert.equal(output.sameHeadRetry, true);
   });
 });

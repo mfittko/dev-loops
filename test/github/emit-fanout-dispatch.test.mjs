@@ -77,6 +77,13 @@ async function withTmpDir(fn) {
 }
 
 const HEAD_SHA = "c".repeat(40);
+
+// An artifact stamped as a real reviewer writes it: with the identity of the current plan unit that holds the angle.
+async function reviewArtifact(planPath, angle, extra = {}) {
+  const plan = await readFile(planPath, "utf8").then(JSON.parse, () => ({ units: [] }));
+  const executionIdentity = plan.units.find((unit) => unit.angles.includes(angle))?.executionIdentity;
+  return JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [], executionIdentity, ...extra });
+}
 const GATE = "pre_approval_gate";
 const REPO = "o/r";
 const PR = "7";
@@ -739,7 +746,7 @@ test("fan-in join: consolidateGateFanin consumes per-angle findings artifacts fo
     for (const angle of emittedAngles) {
       await writeFile(
         path.join(findingsDir, `${angle}.json`),
-        JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }),
+        await reviewArtifact(buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot }), angle),
         "utf8",
       );
     }
@@ -2679,7 +2686,7 @@ test("a PR-body-only edit re-runs only the body-reading unit and the round-1 led
         await writeFile(path.join(tmpRoot, `${CHECKPOINT_SENTINEL_PREFIX}${unit.scope}-${HEAD_SHA}.json`), JSON.stringify({ scope: unit.scope, prefixHash }), "utf8");
         const pulled = runPullCli(unit, { cwd: repoRoot });
         assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
-        for (const angle of unit.angles) await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+        for (const angle of unit.angles) await writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(emitPlan, angle), "utf8");
       }
     };
     const closeRound = async () => {
@@ -2729,7 +2736,7 @@ test("a pending emit marks no unit resumed for another head or gate, a malformed
       // A delivered unit has a pull receipt and a result newer than it; an undelivered one is pending again.
       for (const unit of JSON.parse(seeded.stdout).units) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
       await mkdir(findingsDir, { recursive: true });
-      for (const angle of angles) await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+      for (const angle of angles) await writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(planPath, angle), "utf8");
       await build("Edited");
     };
     await seedRound();
@@ -2765,10 +2772,10 @@ test("a pending emit marks no unit resumed for another head or gate, a malformed
     // A refused --pending run followed by a successful one keeps the resumed units.
     await rm(`${planPath}.prior`, { force: true });
     await writeFile(planPath, prior, "utf8");
-    await writeFile(path.join(findingsDir, "srp.json"), JSON.stringify({ angle: "srp", verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+    await writeFile(path.join(findingsDir, "srp.json"), await reviewArtifact(planPath, "srp"), "utf8");
     await rm(findingsDir, { recursive: true, force: true });
     await mkdir(findingsDir, { recursive: true });
-    for (const angle of angles.filter((angle) => angle !== "pr-description")) await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+    for (const angle of angles.filter((angle) => angle !== "pr-description")) await writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(planPath, angle), "utf8");
     await build("Edited again");
     const refused = emitPending(["--operator-focus-file", path.join(repoRoot, "missing-focus.json")]);
     assert.notEqual(refused.status, 0);
@@ -2803,7 +2810,7 @@ test("a pending emit keeps the prior plan's unit order when only the tail of a s
     for (const unit of full.units) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
     const findingsDir =buildGateReviewsDir({ ...id, tmpRoot: path.join(repoRoot, "tmp") });
     await mkdir(findingsDir, { recursive: true });
-    for (const angle of angles) await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+    for (const angle of angles) await writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(buildGateEmitPlanPath({ ...id, tmpRoot: path.join(repoRoot, "tmp") }), angle), "utf8");
     await build("Edited");
     const pending = emit(true);
     assert.deepEqual(pending.units.map((unit) => unit.angles), [["pr-description"]]);
@@ -3279,7 +3286,7 @@ test("issue 3604: a posted round of PR-body act items retires only its body-read
     await mkdir(reviews, { recursive: true });
     const sentinels = ["contradiction-lens", "dry"].map((scope) => path.join(tmpDir, "tmp", `${CHECKPOINT_SENTINEL_PREFIX}pre-approval-gate-${scope}-${HEAD_SHA}.json`));
     for (const sentinel of sentinels) await writeFile(sentinel, "{}", "utf8");
-    for (const angle of ["contradiction-lens", "dry"]) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+    for (const angle of ["contradiction-lens", "dry"]) await writeFile(path.join(reviews, `${angle}.json`), await reviewArtifact(buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, "tmp") }), angle), "utf8");
     const log = path.join(tmpDir, buildLogPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
     await mkdir(path.dirname(log), { recursive: true });
     await writeFile(log, JSON.stringify({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "findings_present", prBodySha256: oldBody, findings: [{ angle: "scope", severity: "medium", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" }] }), "utf8");
@@ -3621,7 +3628,7 @@ test("--pending --retry-pending emits only the delivered unit whose verifiedItem
     const past = new Date(Date.now() - 120_000);
     await utimes(contextPath, past, past);
     await pullFinished(round, repoRoot, angles);
-    const verified = (verifiedItems) => writeFile(path.join(findingsDir, "acceptance-criteria.json"), JSON.stringify({ angle: "acceptance-criteria", verdict: "clean", headSha: HEAD_SHA, findings: [], verifiedItems }), "utf8");
+    const verified = async (verifiedItems) => writeFile(path.join(findingsDir, "acceptance-criteria.json"), await reviewArtifact(buildGateEmitPlanPath({ ...id, tmpRoot }), "acceptance-criteria", { verifiedItems }), "utf8");
     await verified(["Open label"]);
     const finished = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
     assert.equal(finished.status, 1, "exact labels leave every unit finished, so nothing is emitted");
@@ -3797,7 +3804,7 @@ test("issue 3884: trimming a full-cap split part keeps the one-angle same-group 
     assert.deepEqual(wave1.map((unit) => [unit.angles.length, unit.group]), [[5, "big"], [1, "big"]], "a full-cap part and its one-angle tail");
     const findingsDir = buildGateReviewsDir({ ...id, tmpRoot });
     await mkdir(findingsDir, { recursive: true });
-    const writeArtifact = (angle) => writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+    const writeArtifact = async (angle) => writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(buildGateEmitPlanPath({ ...id, tmpRoot }), angle), "utf8");
     // lsp and isp predate the pulls, so their pulled results fail the post-pull check and the part is delivered only in part.
     const past = new Date(Date.now() - 120_000);
     for (const angle of ["lsp", "isp"]) {
@@ -3926,10 +3933,20 @@ async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-desc
   assert.equal(wave1.length, groups ? groups.length : 3);
   const findingsDir = buildGateReviewsDir({ ...id, tmpRoot });
   await mkdir(findingsDir, { recursive: true });
-  const writeArtifact = (angle) => writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+  const writeArtifact = async (angle) => writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(buildGateEmitPlanPath({ ...id, tmpRoot }), angle), "utf8");
   for (const angle of finished) await writeArtifact(angle);
   return { id, tmpRoot, emitArgs, wave1, findingsDir, writeArtifact, contextPath: buildGateContextPath({ ...id, tmpRoot }) };
 }
+
+test("each unit's emitted work order tells the reviewer to stamp its own executionIdentity on every angle artifact", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const { wave1 } = await setupThreeAngleRound(repoRoot, []);
+    for (const unit of wave1) {
+      const prompt = await readFile(unit.promptPath.startsWith("/") ? unit.promptPath : path.join(repoRoot, unit.promptPath), "utf8");
+      assert.match(prompt, new RegExp(`Stamp \`"executionIdentity": "${unit.executionIdentity}"\` on every angle findings artifact`));
+    }
+  });
+});
 
 test("each unit's dispatchPrompt names the checkout that holds its index entry, and a pull from another repository works", async () => {
   await withTmpDir(async (rawB) => withTmpDir(async (rawA) => {
