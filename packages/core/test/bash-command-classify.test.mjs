@@ -979,6 +979,17 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
       "$(true)./wait.sh",
       "$(true)/tmp/wait.sh",
       "cp $(true). ./wait.sh", // a glued head is read as a command (fail closed)
+      // A substitution glued to a case label or list `)` is in command position.
+      ...["bash < wait.sh", "sh < wait.sh", "zsh < wait.sh", "bash -s < wait.sh", "./wait.sh", ". ./wait.sh", "source wait.sh",
+        "env bash < wait.sh", "nohup bash < wait.sh", "exec bash < wait.sh", "eval \"$(cat wait.sh)\""].map((run) => `case a in a)$(true) ${run};; esac`),
+      "case a in (a)$(true) bash < wait.sh;; esac",
+      "case a in *)$(true) bash < wait.sh;; esac",
+      "case a in a)$(:) bash < wait.sh;; esac",
+      "case a in a)$(true)$(true) bash < wait.sh;; esac",
+      "case a in a)$((1)) bash < wait.sh;; esac",
+      "case a in b) :;& a)$(true) bash < wait.sh;; esac",
+      "cat wait.sh | case a in a)$(true) bash;; esac",
+      "for x (a)$(true) bash < wait.sh",
     ].map((run) => `cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\n${run}`),
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [

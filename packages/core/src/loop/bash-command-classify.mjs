@@ -1802,7 +1802,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
  * A command after an unquoted `)` (a case label, a zsh word list such as `for x (...)`, an arithmetic header such as `for ((...))`) is read as a body segment.
  * An `eval` at a segment head or in the segment's own condition is always scanned. After a `)`, 9 distinct `eval` payloads are scanned; a later one counts a loop or a sleep only when its text, without quotes and backslashes, names one.
- * A head read after a `)` that closes `$(...)` in argument position, and not glued to it, is an argument: it runs no written script and keeps a data heredoc data.
+ * A head read after a `)` that closes `$(...)` in argument position, with no case-label or list `)` before the `$(`, and not glued to it, is an argument: it runs no written script and keeps a data heredoc data.
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
@@ -1864,6 +1864,14 @@ export function commandIsSleepLoop(command) {
   ]);
   const base = (w) => w.replace(/^[<>]?\(+/, "").replace(/^.*\//, "");
   const LOOP = /^(?:while|until|for)(?:$|\()/;
+  // Whether unquoted TEXT holds a `)` that closes no `$(`: a case label or a list close, so a `$(...)` after it is in command position.
+  const closesList = (text) => {
+    const subs = [];
+    return [...text].some((c, x) => {
+      if (c === "(") subs.push(subs.at(-1) || text[x - 1] === "$");
+      return c === ")" && !subs.pop();
+    });
+  };
   // `)` words make suffix payloads of each other, so scan each payload once.
   const scanned = new Set();
   const bodyEvals = new Set();
@@ -1937,7 +1945,7 @@ export function commandIsSleepLoop(command) {
         // A `)` that closes `$(...)` ends a substitution. In argument position, a path glued after it, or a redirect word, starts no command.
         // In command position an empty substitution expands to nothing, so what follows runs.
         const substitution = bare[open - 1] === "$";
-        const argument = substitution && !commandWords.has(i);
+        const argument = substitution && !commandWords.has(i) && !closesList(bare.slice(0, open - 1));
         if (substitution && ((argument && tail.startsWith("/")) || /^\d*&?[<>](?!\()/.test(bare))) return;
         // The word after an argument substitution is an argument: its head counts for loop and sleep, never as a script runner.
         const readBody = (k) => {

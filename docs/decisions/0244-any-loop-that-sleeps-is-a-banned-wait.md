@@ -22,3 +22,13 @@ Issue [3028](https://github.com/mfittko/dev-loops/issues/3028) reports workers t
 ## Consequences
 
 The check reads the whole command: a loop head anywhere plus a `sleep` head anywhere denies it. A benign command that pairs an unrelated loop with a separate `sleep` must split into two calls. A loop inside a backtick command substitution is not detected; this is an accepted gap. Pi has no enforcement until its deny-set slices land.
+
+Further accepted gaps: the check does not follow a script or a payload that runs behind any of these forms.
+
+- `$EMPTY bash w.sh`, where an unset variable expands to nothing
+- a backtick substitution as the head, for example `` `true` bash w.sh ``
+- `coproc`
+- `caffeinate`
+- `find -exec`
+- `$(echo env)`, a substitution that prints a wrapper
+- `timeout $(true) 600`, a substitution in place of a wrapper argument
