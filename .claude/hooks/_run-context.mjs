@@ -477,7 +477,7 @@ function assertNoRedirectedRunContext(file, fs, { requireRegularFile = false } =
     if (stat?.isSymbolicLink()) {
       throw Object.assign(new Error(`run-context path ${target} is a symlink; remove it so the run id is not written through it`), { code: "RUN_CONTEXT_SYMLINK", path: target });
     }
-    // Direct replacement refuses non-regular entries; atomic minting keeps its winner check.
+    // Writers require an existing destination to be regular before selecting it for replacement.
     if (requireRegularFile && target === file && stat && !stat.isFile()) {
       throw Object.assign(new Error(`run-context path ${file} is not a regular file; remove the non-regular entry and retry the claim`), { code: "RUN_CONTEXT_NOT_REGULAR_FILE", path: file });
     }
@@ -493,7 +493,7 @@ function assertNoRedirectedRunContext(file, fs, { requireRegularFile = false } =
  * @param {string} [params.mintedAt] - ISO timestamp; defaults to now. Tests pass a fixed
  *   value for determinism; real runs get a useful inspection/recovery timestamp.
  * @param {boolean} [params.atomic] - Publish with a hard link so a concurrent startup that already
- *   won keeps its file; an unusable existing file is replaced.
+ *   won keeps its file. Replace an unusable regular file; refuse a non-regular entry.
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {string|null} The path written, or null when `atomic` found a usable concurrent winner.
  */
@@ -518,13 +518,13 @@ export function writeRunContext({ runId, root, mintedAt, atomic = false, fs = fs
         return file;
       } catch (error) {
         if (error?.code !== "EEXIST") throw error;
-        // A symlink planted after the first check must not be adopted as the winner's file.
-        assertNoRedirectedRunContext(file, fs);
+        // The current entry may differ from the first check. Refuse symlinks and non-regular files.
+        assertNoRedirectedRunContext(file, fs, { requireRegularFile: true });
         const winner = readRunContext({ root, fs })?.runId ?? null;
         if (winner !== null && FILE_RUN_ID_PATTERN.test(winner)) return null;
       }
     }
-    // Replace the directory entry, not the old inode. Minting reaches this only for an unusable file.
+    // Replace the directory entry, not the old inode.
     fs.renameSync(tmp, file);
     return file;
   } finally {
