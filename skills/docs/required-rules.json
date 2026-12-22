@@ -66,6 +66,11 @@
       "id": "ARTIFACT-LIGHTWEIGHT-PLAN-FILE-EXCLUSIVE"
     },
     {
+      "id": "ARTIFACT-PRIORITY-LEVELS",
+      "enforcement": "agent",
+      "enforcementNote": "The level meanings are a judgment by the filer and the grill."
+    },
+    {
       "id": "ARTIFACT-STRATEGY-ENUM-FAIL-CLOSED"
     },
     {
