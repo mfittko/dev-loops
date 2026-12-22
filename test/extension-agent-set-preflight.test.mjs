@@ -26,15 +26,17 @@ function dl(dir) {
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
 }
 
-const offeredTools = ["read", "grep", "find", "ls", "bash", "edit", "write"].map((name) => ({ name }));
+const offeredTools = ["read", "grep", "find", "ls", "bash", "edit", "write", "subagent"].map((name) => ({ name }));
 
 async function launch(cwd, input = { agent: "quality" }, toolName = "subagent", tools = offeredTools, {
-  getAvailable = () => [], startChild = () => {},
+  getAvailable = () => [], getAll = () => [], model, startChild = () => {},
 } = {}) {
   const events = new Map();
-  extension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }), getAllTools: () => tools });
+  // Only top-level workflow fixtures emit subagent_launch; pi-subagents doesn't register it inside a child.
+  const registered = toolName === "subagent_launch" ? [...tools, { name: "subagent_launch" }] : tools;
+  extension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }), getAllTools: () => registered });
   const result = await events.get("tool_call")({ toolName, input }, {
-    cwd, modelRegistry: { getAvailable }, scopedModels: [{ model: { provider: "test", id: "scoped-only" } }],
+    cwd, model, modelRegistry: { getAvailable, getAll }, scopedModels: [{ model: { provider: "test", id: "scoped-only" } }],
   });
   // Pi invokes the tool executor only when no tool_call handler blocks it.
   if (!result?.block) startChild();
@@ -200,18 +202,32 @@ test("a raw rendered dev-loops file blocks the launch and names its path and tok
     assert.ok(res.reason.includes("search, execute"));
   }));
 
-for (const toolName of ["subagent", "subagent_launch"]) {
-  test(`${toolName} refuses all unavailable tools on the selected packaged agent before execution`, () =>
+for (const { name, toolName, nativeChild } of [
+  { name: "top-level direct launch", toolName: "subagent" },
+  { name: "nested direct launch", toolName: "subagent", nativeChild: true },
+  { name: "top-level workflow launch", toolName: "subagent_launch" },
+]) {
+  test(`${name} refuses all unavailable tools on the selected packaged agent before execution`, () =>
     withProject(async (root) => {
       dl(root);
       const wt = path.join(root, "wt");
       dl(wt);
       const file = path.join(wt, ".pi", "agents", "quality.agent.md");
       writeAt(file, RENDERED.replace("ls, bash", "unknown_a, unknown_b"));
+      const input = toolName === "subagent"
+        ? { agent: "quality", cwd: "wt", task: "Check the change" }
+        : { ...workflowLaunch.input, agent: "quality", cwd: wt };
       let starts = 0;
-      const result = await launch(root, { agent: "quality", cwd: "wt" }, toolName, offeredTools, {
-        startChild: () => { starts++; },
-      });
+      const previous = process.env[NATIVE_PI_CHILD_MARKER];
+      if (nativeChild) process.env[NATIVE_PI_CHILD_MARKER] = "1";
+      else delete process.env[NATIVE_PI_CHILD_MARKER];
+      let result;
+      try {
+        result = await launch(root, input, toolName, offeredTools, { startChild: () => { starts++; } });
+      } finally {
+        if (previous === undefined) delete process.env[NATIVE_PI_CHILD_MARKER];
+        else process.env[NATIVE_PI_CHILD_MARKER] = previous;
+      }
       assert.equal(result.block, true);
       assert.match(result.reason, /^unsupported_child_tools:/);
       assert.ok(result.reason.includes(file));
@@ -221,16 +237,46 @@ for (const toolName of ["subagent", "subagent_launch"]) {
     }));
 }
 
-for (const { name, pin, override, toolName, refused, action, resume } of [
+const standardCatalogue = [{ provider: "test", id: "available" }];
+const collisionCatalogue = [...standardCatalogue, { provider: "other", id: "available" }];
+const aliasCatalogue = [{ provider: "test", id: "family-4-5" }, { provider: "test", id: "family-4-5-20251001" }];
+const namespaceCatalogue = [{ provider: "proxy", id: "other/available" }];
+
+for (const {
+  name, pin, override, toolName, refused, action, resume, reads = 1,
+  catalogue = standardCatalogue, all = catalogue, parentProvider,
+} of [
   { name: "unknown rendered pin", pin: "test/missing", refused: "test/missing" },
   { name: "unknown direct override wins over an available pin", pin: "test/available", override: "other/available", refused: "other/available" },
-  { name: "unknown workflow override", toolName: "subagent_launch", override: "test/available:unknown", refused: "test/available:unknown" },
+  { name: "unknown top-level workflow override", toolName: "subagent_launch", override: "test/available:unknown", refused: "test/available:unknown" },
   { name: "catalogue model and thinking suffix pass outside scoped models", pin: "test/available:high" },
   { name: "available bare-id override wins over a missing pin", pin: "test/missing", override: "available" },
-  { name: "explicit inherit overrides a missing pin", pin: "test/missing", override: "inherit" },
-  { name: "no override or pin inherits" },
-  { name: "management action skips the model check", pin: "test/missing", action: "get" },
-  { name: "workflow resume skips the model check", pin: "test/missing", toolName: "subagent_launch", resume: "run-1" },
+  { name: "explicit inherit overrides a missing pin", pin: "test/missing", override: "inherit", reads: 0 },
+  { name: "no override or pin inherits", reads: 0 },
+  { name: "null override uses an available rendered pin", override: "null", pin: "test/available" },
+  { name: "null override reports the missing rendered pin", override: "null", pin: "test/missing", refused: "test/missing" },
+  { name: "null override without a pin inherits", override: "null", reads: 0 },
+  { name: "management action skips the model check", pin: "test/missing", action: "get", reads: 0 },
+  { name: "top-level workflow resume skips the model check", pin: "test/missing", toolName: "subagent_launch", resume: "run-1", reads: 0 },
+  { name: "exact qualified id wins over date variants", override: "test/family-4-5", catalogue: aliasCatalogue },
+  { name: "exact bare id wins over date variants", override: "family-4-5", catalogue: aliasCatalogue },
+  { name: "ambiguous bare id needs a provider", override: "available", catalogue: collisionCatalogue, refused: "available" },
+  { name: "unrelated session provider does not disambiguate", override: "available", catalogue: collisionCatalogue, parentProvider: "unrelated", refused: "available" },
+  { name: "session provider disambiguates a bare id", override: "available", catalogue: collisionCatalogue, parentProvider: "other" },
+  { name: "session provider disambiguates a normalized bare id", override: "AVAILABLE", catalogue: collisionCatalogue, parentProvider: "other" },
+  { name: "qualifying provider disambiguates the id", override: "other/available", catalogue: collisionCatalogue, parentProvider: "test" },
+  { name: "known unavailable provider does not match a namespaced id on another provider", override: "other/available", catalogue: namespaceCatalogue, all: [...namespaceCatalogue, ...collisionCatalogue], parentProvider: "proxy", refused: "other/available" },
+  { name: "colon-qualified id cannot match a different provider", override: "other:available", catalogue: [{ provider: "proxy", id: "other:available" }], all: collisionCatalogue, refused: "other:available" },
+  { name: "dot-qualified id cannot match a different provider", override: "other.available", catalogue: [{ provider: "proxy", id: "other.available" }], all: collisionCatalogue, refused: "other.available" },
+  { name: "unknown provider prefix may be a namespaced id", override: "other/available", catalogue: namespaceCatalogue },
+  { name: "qualified id may contain another slash", override: "proxy/other/available", catalogue: namespaceCatalogue },
+  { name: "qualified id may repeat its provider namespace", override: "proxy/auto", catalogue: [{ provider: "proxy", id: "proxy/auto" }] },
+  { name: "slash prefix, case and dots normalize", override: "TEST/Family-4.5", catalogue: aliasCatalogue.slice(0, 1) },
+  { name: "colon prefix with a thinking suffix normalizes", override: "test:AVAILABLE:high" },
+  { name: "dot prefix and compact date normalize", override: "test.available-20251001" },
+  { name: "dashed date on catalogue id normalizes", override: "test/available", catalogue: [{ provider: "test", id: "available-2025-10-01" }] },
+  { name: "implausible date is not removed", override: "test/available-20259901", refused: "test/available-20259901" },
+  { name: "colon inside a literal id is retained", override: "test/available:high", catalogue: [{ provider: "test", id: "available:high" }] },
 ]) {
   test(`child model preflight: ${name}`, () =>
     withProject(async (root) => {
@@ -239,8 +285,13 @@ for (const { name, pin, override, toolName, refused, action, resume } of [
         pin === undefined ? RENDERED : RENDERED.replace("\n---\n", `\nmodel: ${JSON.stringify(pin)}\n---\n`));
       let starts = 0;
       let catalogueReads = 0;
-      const result = await launch(root, { agent: "quality", model: override, action, resume }, toolName, offeredTools, {
-        getAvailable: () => { catalogueReads++; return [{ provider: "test", id: "available" }]; },
+      const input = toolName === "subagent_launch"
+        ? { ...workflowLaunch.input, agent: "quality", model: override, resume }
+        : { agent: "quality", model: override, action, task: "Check the change" };
+      const result = await launch(root, input, toolName, offeredTools, {
+        getAvailable: () => { catalogueReads++; return catalogue; },
+        getAll: () => all,
+        model: parentProvider && { provider: parentProvider, id: "session-model" },
         startChild: () => { starts++; },
       });
       if (refused) {
@@ -253,9 +304,44 @@ for (const { name, pin, override, toolName, refused, action, resume } of [
         assert.deepEqual(result, { block: false });
         assert.equal(starts, 1);
       }
-      const effectiveModel = override ?? pin;
-      assert.equal(catalogueReads, !action && !resume && effectiveModel && effectiveModel !== "inherit" ? 1 : 0);
+      assert.equal(catalogueReads, reads);
     }));
+}
+
+test("user-only direct calls skip project availability but still check the rendered set", () =>
+  withProject(async (root) => {
+    dl(root);
+    const file = path.join(root, ".pi", "agents", "quality.agent.md");
+    const userCall = { agent: "quality", options: { agentScope: "user" } };
+    writeAt(file, RENDERED.replace("ls, bash", "unknown"));
+    assert.match((await launch(root)).reason, /^unsupported_child_tools:/);
+    assert.deepEqual(await launch(root, userCall), { block: false });
+    writeAt(file, RENDERED.replace("\n---\n", '\nmodel: "test/missing"\n---\n'));
+    assert.match((await launch(root)).reason, /^model_not_enabled:/);
+    assert.deepEqual(await launch(root, userCall), { block: false });
+    writeAt(file, RAW);
+    assert.match((await launch(root, userCall)).reason, /^agent_set_not_rendered:/);
+  }));
+
+for (const link of ["file", "directory"]) {
+  test(`a symlinked agent ${link} outside the rendered set skips availability but not the raw-source check`, () =>
+    withProject(async (root) => withProject(async (external) => {
+      dl(root);
+      const dir = path.join(root, ".pi", "agents");
+      const name = "quality.agent.md";
+      const target = path.join(external, name);
+      writeAt(target, RENDERED.replace("ls, bash", "unknown"));
+      if (link === "file") {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.symlinkSync(target, path.join(dir, name));
+      } else {
+        fs.mkdirSync(path.dirname(dir));
+        fs.symlinkSync(external, dir, "dir");
+      }
+      assert.deepEqual(await launch(root, { agent: "quality", model: "test/missing" }), { block: false });
+      writeAt(target, RAW);
+      assert.match((await launch(root)).reason, /^agent_set_not_rendered:/);
+    })));
 }
 
 test("other packaged files and custom project agents are not checked for launch availability", () =>
@@ -263,7 +349,7 @@ test("other packaged files and custom project agents are not checked for launch 
     dl(root);
     writeAt(path.join(root, ".pi", "agents", "quality.agent.md"), RENDERED);
     for (const agent of ["developer", "custom"]) {
-      writeAt(path.join(root, ".pi", "agents", `${agent}.agent.md`), RENDERED.replace("ls", "unknown"));
+      writeAt(path.join(root, ".pi", "agents", `${agent}.agent.md`), RENDERED.replace("ls, bash", "unknown"));
     }
     assert.deepEqual(await launch(root), { block: false });
     assert.deepEqual(await launch(root, { agent: "custom", model: "test/missing" }), { block: false });
@@ -336,6 +422,24 @@ test("input.cwd, relative or absolute, selects the checked project", () =>
     assert.equal((await launch(clean, { agent: "quality", cwd: wt })).block, true);
     assert.equal((await launch(clean, { agent: "quality", cwd: "../wt" })).block, true);
     assert.equal((await launch(clean, { agent: "quality", options: { cwd: wt } })).block, true);
+  }));
+
+test("direct null cwd placeholders fall back to the explicit cwd or the session cwd", () =>
+  withProject(async (root) => {
+    dl(root);
+    const file = path.join(root, ".pi", "agents", "quality.agent.md");
+    writeAt(file, RENDERED.replace("ls, bash", "unknown"));
+    const decoy = path.join(root, "null");
+    dl(decoy);
+    writeAt(path.join(decoy, ".pi", "agents", "quality.agent.md"), RENDERED);
+    for (const input of [
+      { agent: "quality", cwd: "null" },
+      { agent: "quality", cwd: "null", options: { cwd: "null" } },
+      { agent: "quality", cwd: root, options: { cwd: "null" } },
+    ]) {
+      assert.match((await launch(root, input)).reason, /^unsupported_child_tools:/);
+    }
+    assert.deepEqual(await launch(root, { agent: "null", cwd: "null", model: "test/missing" }), { block: false });
   }));
 
 test("the project-root walk stops at the home directory", () => {

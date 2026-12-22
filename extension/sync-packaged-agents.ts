@@ -94,11 +94,23 @@ export function findProjectRoot(cwd: string, home: string | null = process.env.H
 
 type RenderedAgent = { file: string; tools: string[]; frontmatter: string };
 
+function isInsideRenderedSet(file: string, projectRoot: string): boolean {
+  try {
+    const renderedDir = path.join(fs.realpathSync.native(projectRoot), PROJECT_AGENTS_SUBPATH);
+    const relative = path.relative(renderedDir, fs.realpathSync.native(file));
+    return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
+  } catch {
+    // Cannot establish that the target belongs to the rendered set.
+    return false;
+  }
+}
+
 /**
  * Preflight for dev-loops checkouts only. Inspect the live `.pi/agents` set, bounded by the
  * packaged `*.agent.md` names. Missing files pass; raw `search`/`execute` or unreadable files
  * refuse with `agent_set_not_rendered`. Once the set passes, check the selected rendered file
- * if present, using the same read and tool-list parse. No global or custom agents are read.
+ * if present and its real path is inside the rendered directory, using the same read and
+ * tool-list parse. The legacy raw-source check still follows symlinks.
  */
 export function checkAgentSetRendered(
   cwd: string,
@@ -132,7 +144,9 @@ export function checkAgentSetRendered(
     const tools = parseToolList(frontmatter.match(TOOLS_LINE_RE)?.[1] ?? "");
     const bad = tools.filter((tool) => NON_PI_TOOLS.includes(tool));
     if (bad.length > 0) offenders.push(`${file} (${bad.join(", ")})`);
-    if (selected && name === `${selected.name}.agent.md`) selectedAgent = { file, tools, frontmatter };
+    if (selected && name === `${selected.name}.agent.md` && isInsideRenderedSet(file, projectRoot)) {
+      selectedAgent = { file, tools, frontmatter };
+    }
   }
   if (offenders.length === 0) {
     const reason = selectedAgent && selected?.check(selectedAgent);
