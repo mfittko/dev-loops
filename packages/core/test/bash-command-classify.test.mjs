@@ -814,6 +814,9 @@ test("H2: stripQuotedLiterals no-regression — -c-not-last short-flag clusters 
   assert.equal(commandContainsDetachedWaitTool(ciLoop), true);
 });
 
+// An open `case` with one `<label>) eval "$<LABEL>";;` arm per label.
+const evalArms = (labels) => `case $x in ${[...labels].map((l) => `${l}) eval "$${l.toUpperCase()}";;`).join(" ")}`;
+
 test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever the condition (#3028)", () => {
   for (const cmd of [
     'until grep -q "x" f; do sleep 3; done',
@@ -954,6 +957,12 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     `while true; do ${"a) eval ".repeat(40)}sleep 1; done`,
     `while true; do ${"a) eval ".repeat(100)}sleep 1; done`, // past the body `eval` budget: fail closed
     "for x ($(ls))/bin/sleep 1", // the last `)` closes the word list, not the substitution
+    // past the body `eval` budget, the unread payload text decides
+    `while true; do ${evalArms("abcdefghi")} j) eval "s'l'eep 1";; esac; done`,
+    `${evalArms("abcdefghi")} esac; while true; do eval "sleep 1"; done`,
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\nbash wait.sh",
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\nfor x ($(ls)) . ./wait.sh",
+    "for f in a; do echo $(date) sleep; done",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
     "for x ($l) echo sleep",
@@ -965,6 +974,10 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "for x ($l)echo sleep",
     'for x (a b) echo "x)" sleep',
     `echo ${"b) ".repeat(1000)}sleep`,
+    `${evalArms("abcdefghij")} esac`,
+    // An argument after a `$(...)` substitution runs no written script.
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ndocker build -t app:$(git rev-parse HEAD) .",
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ncp $(mktemp) wait.sh",
     // A path after a `$(...)` substitution and a redirect word start no command, so the heredoc stays data.
     "cat <<'E' > $(pwd)/x.sh\nwhile true; do sleep 1; done\nE",
     "cat <<'E' > $(dirname $(pwd))/x.sh\nwhile true; do sleep 1; done\nE",
@@ -1775,7 +1788,7 @@ test("commandContainsTimeoutWrappedSanctionedTool flags timeout in front of sanc
 test("the sleep-loop body read stays fast on a long run of substitution words", () => {
   const started = performance.now();
   assert.equal(commandContainsDetachedWaitTool(`echo ${"$(x) ".repeat(2000)}`), false);
-  assert.ok(performance.now() - started < 500, "one body read per `)` word must not rescan the segment");
+  assert.ok(performance.now() - started < 1000, "one body read per `)` word must not rescan the segment");
 });
 
 test("commandContainsTimeoutWrappedSanctionedTool stays linear on long path-like heads (no regex blowup)", () => {

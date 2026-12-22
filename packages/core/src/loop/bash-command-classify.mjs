@@ -1801,7 +1801,8 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * A `sh|bash|zsh|dash|ksh [flags] -c` payload is found after wrappers only, so `env -i`, `nice -n` and `xargs -I{}` do not hide it and `echo bash -c ...` is text.
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
  * A command after an unquoted `)` (a case label, a zsh word list such as `for x (...)`, an arithmetic header such as `for ((...))`) is read as a body segment.
- * The `eval` budget scans 9 distinct payloads from body segments, then denies at the next body `eval` read (fail closed).
+ * An `eval` at a segment head or in the segment's own condition is always scanned. After a `)`, 9 distinct `eval` payloads are scanned; a later one counts a loop or a sleep only when its text, without quotes and backslashes, names one.
+ * A head read after a `)` that closes `$(...)` is an argument, so it runs no written script and keeps a data heredoc data.
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
@@ -1866,6 +1867,7 @@ export function commandIsSleepLoop(command) {
   // `)` words make suffix payloads of each other, so scan each payload once.
   const scanned = new Set();
   const bodyEvals = new Set();
+  const argHeads = new Set(); // `heads` indexes read after a `$(...)`
   const flat = (segs, text) => {
     for (const seg of segs) {
       moreSegments = seg !== segs.at(-1);
@@ -1873,22 +1875,30 @@ export function commandIsSleepLoop(command) {
       const payloads = [];
       const conditions = new Set();
       let shellFrom = Infinity; // every word from here on is already a payload
+      let unreadFrom = Infinity; // past the budget: the `eval` text from this word on is already tested
       // Read the command that starts at word k.
-      const readAt = (k) => {
+      const readAt = (k, afterParen) => {
         const { j, head } = headAt(words, k);
         heads.push(LOOP.test(head ?? "") ? "while" : head);
         // The condition runs as a command: scan it like a body command (wrappers, `sh -c` and `eval` payloads).
         if (/^(?:while|until)$/.test(head ?? "") && j + 1 < words.length && !conditions.has(j + 1)) {
           conditions.add(j + 1);
-          readAt(j + 1);
+          readAt(j + 1, afterParen);
         }
         if (head === "eval") {
-          // Each body `eval` payload is a suffix of the segment: past 8 of them, fail closed to keep the cost linear.
-          if (bodyEvals.size > 8) heads.push("while", "sleep");
-          else {
+          // Each `eval` payload is a suffix of the segment: after a `)`, scan 9 distinct ones, then only test the text to keep the cost linear.
+          const over = afterParen && bodyEvals.size > 8;
+          if (!over || j < unreadFrom) {
             const p = words.slice(j + 1 + +(words[j + 1] === "--")).join(" ");
-            payloads.push(p);
-            if (k > 0) bodyEvals.add(p);
+            if (!over || bodyEvals.has(p)) {
+              payloads.push(p);
+              if (afterParen) bodyEvals.add(p);
+            } else {
+              unreadFrom = j;
+              const bare = p.replace(/\\\n|['"\\]/g, "");
+              if (LOOP_KEYWORD_RE.test(bare)) heads.push("while");
+              if (/\bsleep\b/.test(bare)) heads.push("sleep");
+            }
           }
         }
         // A shell in command position (found by headAt through stripLeadingWrappers, so `echo bash -c '...'` stays text):
@@ -1919,16 +1929,23 @@ export function commandIsSleepLoop(command) {
           depth += c === ")" ? 1 : c === "(" ? -1 : 0;
         }
         // A `)` that closes `$(...)` ends a substitution: a path glued after it, or a redirect word, starts no command.
-        if (bare[open - 1] === "$" && (tail.startsWith("/") || /^\d*&?[<>](?!\()/.test(bare))) return;
+        const substitution = bare[open - 1] === "$";
+        if (substitution && (tail.startsWith("/") || /^\d*&?[<>](?!\()/.test(bare))) return;
+        // The word after a substitution is mostly an argument: its head counts for loop and sleep, never as a script runner.
+        const readBody = (k) => {
+          const from = heads.length;
+          readAt(k, true);
+          if (substitution) for (let h = from; h < heads.length; h++) argHeads.add(h);
+        };
         if (!tail) {
-          if (i + 1 < words.length) readAt(i + 1);
+          if (i + 1 < words.length) readBody(i + 1);
           return;
         }
         words[i] = tail; // read the body in place: a copy per `)` word is quadratic
         // No quote check for the loop head: quotes elsewhere in the word do not quote this `<(`.
         if (LOOP.test(tail.replace(/^[<>]?\(+/, ""))) heads.push("while");
         if (/^[<>]\(/.test(tail) && !seg.words[i].single && !seg.words[i].double) heads.push(headAt([tail.replace(/^[<>]\(+/, ""), ...words.slice(i + 1)], 0).head);
-        readAt(i);
+        readBody(i);
         words[i] = w;
       });
       // Pipe producers that feed a shell are payload too.
@@ -1977,7 +1994,7 @@ export function commandIsSleepLoop(command) {
   // A segment head that names the file a cat/tee heredoc segment writes (`/tmp/x.sh`, `./x.sh`) runs that script too.
   const unDot = (p) => p.replace(/^.*\//, ""); // heads lose their path prefix, so compare basenames (shortcut: two scripts of one name in different dirs)
   const writtenFiles = segments.filter((seg) => seg.heredocs.length && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg))).flatMap((seg) => writeTargets(seg).map(unDot));
-  const runnerHeads = heads.some((h) => SLEEP_LOOP_SHELLS.has(base(h ?? "")) || /^(?:source|\.|eval)$/.test(h ?? "") || writtenFiles.includes(unDot(h ?? "")));
+  const runnerHeads = heads.some((h, i) => !argHeads.has(i) && (SLEEP_LOOP_SHELLS.has(base(h ?? "")) || /^(?:source|\.|eval)$/.test(h ?? "") || writtenFiles.includes(unDot(h ?? ""))));
   const segmentData = (seg, h) => !runnerHeads && !seg.pipedOut && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg)) && !seg.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw) || /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))
     && h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
   // Only top-level segments get the per-segment data rule: a `cat` heredoc inside a substitution may write a hook that runs later.
