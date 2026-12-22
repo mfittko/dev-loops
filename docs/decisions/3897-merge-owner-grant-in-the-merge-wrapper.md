@@ -50,9 +50,23 @@ Narrower gaps:
 
 ## Guidance-first answers (`PURPOSE-GUIDANCE-FIRST`)
 
+Merge refusal:
+
 - Harm: a merge run outside the orchestrator.
 - Recovery: the subagent hands back the merge-ready evidence and the orchestrator merges.
 - Why guidance plus a later check is not enough: a later check does not undo a merge.
+
+Subagent `claude`/`pi` command deny:
+
+- Harm: a nested session counts as the main session and gets a merge grant.
+- Recovery: the subagent hands the step back and the orchestrator runs it.
+- Why guidance plus a later check is not enough: a later check does not undo a merge.
+
+Pi approval-directory deny:
+
+- Harm: a session with a role could write or change a merge grant or an approval record.
+- Recovery: the session stops and hands back, and the operator approves through the normal path.
+- Why guidance plus a later check is not enough: a later check does not undo a merge that a forged file allowed.
 
 ## Rejected alternatives
 
