@@ -237,16 +237,21 @@ export function decideBashGate({
     };
   }
   // The fixer's binding is recorded only for the exact pull line (ADR 0107), so a modified one denies with the fix.
-  // The plain template forms (ADR 2482) pass too; the fixer rule stays plain-only (ADR 3887).
-  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command)) {
+  // The plain template forms (ADR 2482) pass too, and so do the root forms anchored on an execution index entry (a loop in a second repository).
+  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command)) {
     const identity = command.match(FIXER_IDENTITY_TOKEN_RE)[0];
+    // Only the exact root shapes can be denied for their root alone; any other line was denied for how it was modified.
+    const templatePull = TEMPLATE_PULL_RE.exec(command.trim());
+    const rootDenied = SANCTIONED_ROOT_PULL_RE.test(command.trim()) || (Boolean(templatePull?.[1]) && templatePull[2] === FIXER_AGENT_TYPE);
     return {
       decision: "deny",
       reason: withHookMarker("FIXER_PULL_LINE",
         "Fixer pull boundary (agents/fixer.agent.md, ADR 0107): the fixer's grant binding is recorded only for the exact " +
-        `dispatched pull line. Run it again exactly as dispatched: \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, ` +
-        "alone, with no prefix, suffix, redirect, chaining or `cd`. " +
-        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way.`),
+        "dispatched pull line. Run the dispatched pull line again exactly as dispatched, alone, with no prefix, suffix, redirect, chaining or `cd` added to it. " +
+        `It is \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, or the same line with \`--repo-root <root>\` ` +
+        "(an absolute safe root with no `..` that holds the execution index entry). " +
+        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way; it also takes the dispatched \`--repo-root <root>\`.` +
+        (rootDenied ? " The denied command carried a `--repo-root`: its root holds no execution index entry or has a `..` segment, so run the dispatched root form with the root it names." : "")),
     };
   }
   if (typeof command !== "string") {
