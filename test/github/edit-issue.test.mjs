@@ -7,13 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseEditIssueCliArgs, editIssue, runCli } from "../../scripts/github/edit-issue.mjs";
+import { runCli as commentRunCli } from "../../scripts/github/comment-issue.mjs";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
 
 function stubGh({ code = 0, stderr = "" } = {}) {
   const stub = makeGhStub([{ code, stdout: code === 0 ? "https://github.com/o/n/issues/17\n" : "", stderr }], { repeatLastOnOverflow: true });
   // Answer the waiver-baseline `issue view` read without recording it in calls.
   const run = (cmd, args, env) =>
-    args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "" }), stderr: "" }) : stub.run(cmd, args, env);
+    args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "", assignees: [] }), stderr: "" }) : stub.run(cmd, args, env);
   return { run, calls: stub.calls };
 }
 
@@ -31,7 +32,7 @@ test("editIssue (#2898): refuses to untick a checked row unless --allow-untick",
   const attempt = (body, extra = {}) => {
     const stub = makeGhStub([{ code: 0, stdout: "u\n", stderr: "" }], { repeatLastOnOverflow: true });
     const run = (cmd, args, env) =>
-      args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: live }), stderr: "" }) : stub.run(cmd, args, env);
+      args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: live, assignees: [] }), stderr: "" }) : stub.run(cmd, args, env);
     return editIssue({ repo: "o/n", issue: 7, body, addAssignees: [], removeAssignees: [], ...extra }, { run }).then(() => stub.calls);
   };
   await assert.rejects(() => attempt("## AC\n- [ ] Tests pass\n- [x] Docs"), /CHECKLIST-SCOPE-ONE-MODEL.*1 checked row.*#7.*"Tests pass"/s);
@@ -46,7 +47,7 @@ test("editIssue: a body that drops the spike no-merge marker line is accepted (t
   const live = "text\n\n<!-- dev-loops:spike-pr no-merge -->\n";
   const stub = makeGhStub([{ code: 0, stdout: "u\n", stderr: "" }], { repeatLastOnOverflow: true });
   const run = (cmd, args, env) =>
-    args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: live }), stderr: "" }) : stub.run(cmd, args, env);
+    args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: live, assignees: [] }), stderr: "" }) : stub.run(cmd, args, env);
   await editIssue({ repo: "o/n", issue: 7, body: "text", addAssignees: [], removeAssignees: [] }, { run });
   assert.equal(stub.calls.length, 1);
 });
@@ -172,7 +173,7 @@ test("editIssue: a large multibyte --body-file goes to gh as a private 0600 temp
   writeFileSync(bodyPath, big);
   let seen;
   const run = (cmd, args) => {
-    if (args[1] === "view") return Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "" }), stderr: "" });
+    if (args[1] === "view") return Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "", assignees: [] }), stderr: "" });
     const file = args[args.indexOf("--body-file") + 1];
     seen = { args, file, mode: statSync(file).mode & 0o777, body: readFileSync(file, "utf8") };
     return Promise.resolve({ code: 0, stdout: "https://github.com/o/n/issues/5\n", stderr: "" });
@@ -191,6 +192,7 @@ test("editIssue (#2898): a --body-file changed during the baseline read cannot b
   writeFileSync(bodyPath, "## AC\n- [x] Docs");
   let sent;
   const run = (cmd, args) => {
+    if (args.includes("assignees")) return Promise.resolve({ code: 0, stdout: '{"assignees":[]}', stderr: "" });
     if (args[1] === "view") {
       writeFileSync(bodyPath, "## AC\n- [ ] Docs"); // file mutates after the guard read it
       return Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "## AC\n- [x] Docs" }), stderr: "" });
@@ -216,7 +218,7 @@ test("editIssue: --body-file - reads stdin and passes it inline as --body (never
       "const calls = [];\n" +
       "await editIssue(\n" +
       "  { repo: \"o/n\", issue: 17, bodyFile: \"-\", addAssignees: [], removeAssignees: [] },\n" +
-      "  { run: async (_cmd, args) => { if (args[1] === \"view\") return { code: 0, stdout: '{\"body\":\"\"}', stderr: \"\" }; calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; } },\n" +
+      "  { run: async (_cmd, args) => { if (args[1] === \"view\") return { code: 0, stdout: '{\"body\":\"\",\"assignees\":[]}', stderr: \"\" }; calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; } },\n" +
       ");\n" +
       "process.stdout.write(JSON.stringify(calls[0]));\n",
   );
@@ -325,6 +327,7 @@ test("editIssue: throws when the gh issue close call fails", async () => {
 test("editIssue: a close failure after a successful field edit reports the edits that landed", async () => {
   const calls = [];
   const run = async (_cmd, args) => {
+    if (args.includes("assignees")) return { code: 0, stdout: '{"assignees":[]}', stderr: "" };
     calls.push(args);
     // First call (the edit) succeeds; second call (the close) fails.
     return calls.length === 1
@@ -348,7 +351,7 @@ test("editIssue: throws when the gh issue reopen call fails", async () => {
 test("editIssue: a reopen failure after a successful field edit reports the edits that landed", async () => {
   const calls = [];
   const run = async (_cmd, args) => {
-    if (args[1] === "view") return { code: 0, stdout: '{"body":""}', stderr: "" };
+    if (args[1] === "view") return { code: 0, stdout: '{"body":"","assignees":[]}', stderr: "" };
     calls.push(args);
     return calls.length === 1
       ? { code: 0, stdout: "", stderr: "" }
@@ -410,7 +413,7 @@ test("editIssue: --enforce-grill with --body-file - forwards stdin inline (no fd
       "const calls = [];\n" +
       "await editIssue(\n" +
       "  { repo: \"o/n\", issue: 17, bodyFile: \"-\", enforceGrill: true, addAssignees: [], removeAssignees: [] },\n" +
-      "  { run: async (_c, args) => { if (args[1] === \"view\") return { code: 0, stdout: '{\"body\":\"\"}', stderr: \"\" }; calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; } },\n" +
+      "  { run: async (_c, args) => { if (args[1] === \"view\") return { code: 0, stdout: '{\"body\":\"\",\"assignees\":[]}', stderr: \"\" }; calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; } },\n" +
       ");\n" +
       "process.stdout.write(JSON.stringify(calls[0]));\n",
   );
@@ -432,7 +435,7 @@ test("editIssue: --enforce-grill with empty stdin fails closed (blank --body-fil
     `import { editIssue } from ${JSON.stringify(modUrl)};\n` +
       "try {\n" +
       "  await editIssue({ repo: \"o/n\", issue: 17, bodyFile: \"-\", enforceGrill: true },\n" +
-      "    { run: async () => ({ code: 0, stdout: \"\", stderr: \"\" }) });\n" +
+      "    { run: async () => ({ code: 0, stdout: '{\"assignees\":[]}', stderr: \"\" }) });\n" +
       "  process.stdout.write(\"NO_THROW\");\n" +
       "} catch (e) { process.stdout.write(\"THREW:\" + e.message); }\n",
   );
@@ -546,4 +549,69 @@ test("runCli (#3796): a refused --add-label exits 1 with the label, the allowlis
   assert.match(err.recovery, /workflow\.labelAllowlist/);
   assert.match(err.recovery, /use an allowed label/);
   assert.equal(calls.length, 0);
+});
+
+// A gh stub for the ownership guard: answers the assignees, viewer and body reads and records every write.
+function ownershipStub(assignees, { readFails = false, viewerFails = false } = {}) {
+  const writes = [];
+  const ok = (value) => ({ code: 0, stdout: JSON.stringify(value), stderr: "" });
+  const run = async (_cmd, args) => {
+    if (args[1] === "view" && args.includes("assignees")) return readFails ? { code: 1, stdout: "", stderr: "read boom" } : ok({ assignees });
+    if (args[1] === "view") return ok({ body: "" });
+    if (args[0] === "api" && args[1] === "user") return viewerFails ? { code: 1, stdout: "", stderr: "viewer boom" } : ok({ login: "viewerlogin" });
+    writes.push(args);
+    return { code: 0, stdout: "https://github.com/o/n/issues/17\n", stderr: "" };
+  };
+  return { run, writes };
+}
+
+const FOREIGN_REFUSAL = /is assigned to alice;.*Ask the assignee to unassign the issue, or review its PR with `dev-loops loop startup --pr <pr> --review`\./s;
+const bodyFixture = join(mkdtempSync(join(tmpdir(), "edit-issue-owner-")), "body.md");
+writeFileSync(bodyFixture, "new body");
+
+for (const [name, cli, argv] of [
+  ["a --body edit", runCli, ["--body", "new body"]],
+  ["a --body-file edit", runCli, ["--body-file", bodyFixture]],
+  ["an --add-label edit", runCli, ["--add-label", "ok"]],
+  ["a --remove-label edit", runCli, ["--remove-label", "ok"]],
+  ["a --state edit", runCli, ["--state", "closed"]],
+  ["a label edit combined with an assignee edit", runCli, ["--remove-label", "ok", "--add-assignee", "@me"]],
+  ["a grill results comment", commentRunCli, ["--body", "## 🔬 Grill / refinement results\n\nNo gaps."]],
+]) {
+  test(`runCli: ${name} on another human's issue is refused with the recovery and no write`, async () => {
+    const { run, writes } = ownershipStub([{ login: "alice" }]);
+    const stderr = captureStream();
+    const code = await cli(["--repo", "o/n", "--issue", "17", ...argv], { run, stderr, stdout: captureStream(), loadAllowlist: async () => ["ok"] });
+    assert.equal(code, 1);
+    assert.match(JSON.parse(stderr.get()).error, FOREIGN_REFUSAL);
+    assert.deepEqual(writes, []);
+  });
+}
+
+test("editIssue: an issue co-assigned to the viewer and another human is refused", async () => {
+  const { run, writes } = ownershipStub([{ login: "viewerlogin" }, { login: "alice" }]);
+  await assert.rejects(() => editIssue({ repo: "o/n", issue: 17, body: "x" }, { run }), { code: "ASSIGNED_TO_OTHER", message: FOREIGN_REFUSAL });
+  assert.deepEqual(writes, []);
+});
+
+test("editIssue: unassigned, own and Copilot issues are edited as before", async () => {
+  for (const assignees of [[], [{ login: "viewerlogin" }], [{ login: "copilot-swe-agent" }]]) {
+    const { run, writes } = ownershipStub(assignees);
+    await editIssue({ repo: "o/n", issue: 17, removeLabels: ["ok"] }, { run });
+    assert.equal(writes.length, 1);
+  }
+});
+
+test("editIssue: a failed assignees or viewer read fails closed with no write", async () => {
+  for (const [failure, pattern] of [[{ readFails: true }, /read boom/], [{ viewerFails: true }, /viewer boom/]]) {
+    const { run, writes } = ownershipStub([{ login: "alice" }], failure);
+    await assert.rejects(() => editIssue({ repo: "o/n", issue: 17, state: "closed" }, { run }), pattern);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test("editIssue: an assignee-only edit reads no ownership", async () => {
+  const { run, writes } = ownershipStub([], { readFails: true });
+  await editIssue({ repo: "o/n", issue: 17, addAssignees: ["@me"] }, { run });
+  assert.equal(writes.length, 1);
 });
