@@ -50,6 +50,7 @@ Gate deferrals belong in the judge pass's batched deferral comment on the target
 (`GATE-EXEC-DEFERRAL-RECORD` in [gate-fixer-contract.md](gate-fixer-contract.md)).
 The one exception is the follow-up issue that `merge-pr.mjs` files after it merges the last slice of an issue (ADR 4122).
 Post other findings on the existing target issue or epic via `scripts/github/comment-issue.mjs`.
+For relayed operator input that adds to or changes a spec, follow <!-- rule-ref: GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL --> `GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL` in `docs/refinement-grill-state-graph.md`.
 The combined release retrospective decides whether to file, fold or drop each follow-up.
 Before creating an issue, including a retro follow-up, ask the operator with the title, milestone and
 priority and Yes/No options. Use the ask tool or a direct question if that tool is unavailable.
