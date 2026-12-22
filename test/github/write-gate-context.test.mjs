@@ -12136,7 +12136,7 @@ test("a signed grant of round r opens exactly that round of that gate and head p
         assert.match(refusal.message, /round_cap_reached/, label);
         assert.equal(refusal.recovery.includes(`\`${buildGrantQuestion(facts)}\``), true, label);
         assert.match(refusal.recovery, /report_blocked with blockedOn operator_decision/, label);
-        assert.match(refusal.recovery, /Keyless exit: without the hook key \(Pi, Codex, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/, label);
+        assert.match(refusal.recovery, /Keyless exit: without the hook key \(a keyless Pi or Codex host, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/, label);
         assert.equal(/or passes an operator focus file/.test(refusal.recovery), round === 5, `${label}: the focus-file exit exists at cap+3 only`);
         assert.equal(await past(), true, label);
         // A keyless machine refuses with the same text.

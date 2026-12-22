@@ -168,6 +168,18 @@ test("a keyed host ignores an audit comment: only a verified record grants", asy
   assert.equal((await read(f, prFacts(), "merge", { prComments })).granted, false);
 });
 
+test("the ask-again text names the Claude Code session route for Pi and Codex, for the issue and the PR target, and no grant command", async () => {
+  const route = "On Pi or Codex, on a host that holds the approval key, the operator answers that filled question in a Claude Code session with the dev-loops hooks on the same host and account, and the lane then reruns the refused step";
+  for (const [facts, question] of [[LINKED, "Approve light track for example/fixture issue #42?"], [prFacts(), "Approve light track for example/fixture PR #7?"]]) {
+    const f = fixture();
+    grant(f.env, { pr: 43 }); // creates the key; grants neither target
+    const { recovery } = await read(f, facts, "dispatch");
+    assert.ok(recovery.includes(`"${question}" (options Yes and No, under Claude Code). ${route}`), recovery);
+    assert.ok(recovery.endsWith(route), recovery);
+    assert.doesNotMatch(recovery, /--grant|hook-commit-proposal|decision record/);
+  }
+});
+
 test("an unusable key fails closed with the key recovery", async () => {
   const f = fixture();
   grant(f.env);

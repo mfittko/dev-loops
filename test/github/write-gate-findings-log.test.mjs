@@ -3943,7 +3943,7 @@ test("writeGateFindingsLog records the operator disposition of a resurfaces repe
       return JSON.parse(await readFile(result.path, "utf8")).findings[0];
     };
     const coerced = await write({ operatorRejected: ["a10708f3bf334100"] }, 45);
-    assert.deepEqual([coerced.judgeDisposition, coerced.judgeReason], ["reject", "operator_reject (GATE-EXEC-OPERATOR-FOCUS): a10708f3bf334100"]);
+    assert.deepEqual([coerced.judgeDisposition, coerced.judgeReason], ["reject", "operator_reject (the operator rejected this finding in an earlier round): a10708f3bf334100"]);
     assert.equal(coerced.resurfaces, "a10708f3bf334100", "the coerced repeat keeps its binding");
     assert.equal((await write({}, 46)).judgeDisposition, "act", "a plan without the fields coerces nothing");
   } finally {
