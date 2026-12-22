@@ -200,15 +200,16 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     });
     const readyUrl = `http://127.0.0.1:${port}/`;
     writeFileSync(path.join(consumer, "server.mjs"), `import http from "node:http";\nhttp.createServer((req, res) => res.end("ok")).listen(${port}, "127.0.0.1");\n`);
-    writeFileSync(path.join(consumer, ".devloops"), `version: 1\nuiReview:\n  run:\n    command: node server.mjs\n    readyUrl: ${readyUrl}\n`);
+    writeFileSync(path.join(consumer, ".devloops"), `version: 1\nuiReview:\n  run:\n    command: node server.mjs\n    readyUrl: ${readyUrl}\n    readyTimeoutMs: 20000\n`);
     // Inherited GIT_* would retarget the consumer's git calls; TMPDIR keeps boot.log inside tmpRoot.
-    const consumerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), TMPDIR: tmpRoot };
+    // Host git config (hooks, signing, URL rewrites) stays out of the fixture.
+    const consumerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", TMPDIR: tmpRoot };
     const run = (bin, args) => {
       const res = spawnSync(bin, args, { cwd: consumer, env: consumerEnv, encoding: "utf8", timeout: 60_000 });
       assert.equal(res.status, 0, `${bin} ${args.join(" ")} failed: ${res.error?.message ?? ""}${res.stderr}${res.stdout}`);
     };
     for (const args of [
-      ["init", "--quiet"],
+      ["init", "--quiet", "--initial-branch=main"],
       ["add", "server.mjs", ".devloops"],
       ["-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", "fixture"],
       ["remote", "add", "origin", consumer],
@@ -230,10 +231,10 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       await assert.rejects(getReadyUrl(), "teardown must stop the booted app");
       assert.ok(!existsSync(provision.worktreePath), "teardown must remove the provisioned worktree");
     } finally {
-      const pid = existsSync(provisionFile) ? readProvision().boot?.pid : null;
-      if (Number.isInteger(pid) && pid > 0) {
-        try { process.kill(-pid, "SIGKILL"); } catch { /* already stopped */ }
-      }
+      try {
+        const pid = readProvision().boot?.pid;
+        if (Number.isInteger(pid) && pid > 0) process.kill(-pid, "SIGKILL");
+      } catch { /* no or truncated provision file, or already stopped */ }
     }
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
