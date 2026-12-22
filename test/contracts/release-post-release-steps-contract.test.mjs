@@ -59,15 +59,57 @@ test("AGENTS.md cites the post-release rule as a standing instruction", () => {
   assert.ok(agents.includes("`RELEASE-POST-RELEASE-RECURRING-STEPS`"));
 });
 
+const ruleParagraph = (id) => {
+  const body = doc.slice(doc.indexOf(`\`${id}\`:`));
+  return body.slice(0, body.indexOf("\n"));
+};
+
 test("combined release retro has no spec-lint step, which only path matches justified (r42)", () => {
-  const body = doc.slice(doc.indexOf("`RELEASE-COMBINED-RETRO`:"));
-  const rule = body.slice(0, body.indexOf("\n"));
+  const rule = ruleParagraph("RELEASE-COMBINED-RETRO");
   assert.ok(!rule.includes("spec-lint"));
   assert.ok(!rule.includes("adr_required_read"));
 });
 
+test("release runbook owns the retro scope and v2 feed rules, between the combined retro and the steps rule", () => {
+  const ids = ["RELEASE-COMBINED-RETRO", "RELEASE-RETRO-SCOPE", "RELEASE-RETRO-V2-INPUT", "RELEASE-POST-RELEASE-RECURRING-STEPS"];
+  for (const id of ids) {
+    assertRulePresent(id);
+    assertRuleOwned(id, OWNER);
+  }
+  const order = ids.map((id) => doc.indexOf(`<!-- rule: ${id} -->`));
+  assert.ok(order.every((i) => i > 0), "all markers present");
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "markers in order");
+});
+
+test("retro scope names every seam, the adversarial verify step and the patch release delta", () => {
+  const rule = ruleParagraph("RELEASE-RETRO-SCOPE");
+  for (const term of [
+    "startup and routing",
+    "grill and spec",
+    "implementation and pre-PR review",
+    "`draft_gate` and `pre_approval_gate` with judge and fixer",
+    "Copilot follow-up",
+    "merge and approval",
+    "hooks and policy",
+    "board and queue",
+    "release flow",
+    "adversarial verify",
+    "PRs merged since the previous release",
+    "previous stable release",
+  ]) {
+    assert.ok(rule.includes(term), term);
+  }
+});
+
+test("v2 input rule names the tag, the epic comment and the roadmap refresh", () => {
+  const rule = ruleParagraph("RELEASE-RETRO-V2-INPUT");
+  for (const term of ["v2-input", "issue 2995", "one dated comment on the v2 epic", "no new v2 input","docs/atlas/14-roadmap.md"]) {
+    assert.ok(rule.includes(term), term);
+  }
+});
+
 test("combined release retro names inputs, required metrics and the skipped link-back", () => {
-  const body = doc.slice(doc.indexOf("`RELEASE-COMBINED-RETRO`:"));
+  const body = ruleParagraph("RELEASE-COMBINED-RETRO");
   for (const term of ["per-merge retros", "round data", "findings logs", "active minutes", "gate rounds", "parks by cause", "size-class approvals", "skipped"]) {
     assert.ok(body.includes(term), term);
   }
