@@ -1758,11 +1758,11 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
- * `for f in a; do echo $f; done; sleep 1` is denied; split the call. Backtick-substitution loops are not parsed.
+ * `for f in a; do echo $f; done; sleep 1` is denied; split the call. A backtick substitution body is read as shell too.
  * @param {string} command @returns {boolean}
  */
 export function commandIsSleepLoop(command) {
-  const { segments, incomplete } = tokenizeShellCommand(command);
+  const { segments, incomplete, ticks } = tokenizeShellCommand(command);
   if (incomplete) return LOOP_KEYWORD_RE.test(command) && /\bsleep\b/.test(command);
   const heads = [];
   const SKIP = /^(?:do|then|\{|command|builtin|!|else|elif|if|\()$/;
@@ -1825,13 +1825,27 @@ export function commandIsSleepLoop(command) {
       // The payload's own heads join the outer list, so `while true; do sh -c 'sleep 5'; done` counts.
       for (const p of payloads) {
         const t = tokenizeShellCommand(p);
-        if (!t.incomplete) flat(t.segments, p);
-        else if (commandIsSleepLoop(p)) heads.push("while", "sleep");
+        if (!t.incomplete) {
+          flat(t.segments, p);
+          flatTicks(t.ticks);
+        } else if (commandIsSleepLoop(p)) heads.push("while", "sleep");
       }
       for (const w of seg.words) for (const s of w.subs) flat(s.segments, text);
     }
   };
+  // The tokenizer keeps a backtick substitution as text: read its body, with one level of `\` escapes removed, as shell.
+  const flatTicks = (list) => {
+    for (const tick of list) {
+      const body = tick.slice(1, -1).replace(/\\([`$\\])/g, "$1");
+      const t = tokenizeShellCommand(body);
+      if (!t.incomplete) {
+        flat(t.segments, body);
+        flatTicks(t.ticks);
+      } else if (commandIsSleepLoop(body)) heads.push("while", "sleep");
+    }
+  };
   flat(segments, command);
+  flatTicks(ticks);
   // An executed heredoc body (anything `dataHeredocs` does not find to be data: a grouped or piped `cat`, an unquoted `$(...)`, a written script) runs as shell text, so its loop counts. A bash 5.3 `${ cmd; }` funsub is read as `$(`: its `}` leaves the parse incomplete, which fails closed on raw text.
   const dataBodies = new Set(dataHeredocs(segments));
   // In a multi-segment command `dataHeredocs` finds no data, so a closed cat/tee heredoc (not piped onward, no process-substitution word, quoted or substitution-free) is data on its own unless a segment heads a shell, `source`, `.` or `eval` that could run what it wrote, or heads the very path a cat/tee heredoc segment wrote (run by path).
@@ -1871,8 +1885,8 @@ export function commandIsBoundedSleepLoop(command) {
   let rounds = 0;
   let slept = 0;
   for (const seg of segments) {
-    if (seg.heredocs.length || seg.sep === "&") return false;
-    if (seg.words.some((w) => /[()`]/.test(w.value) || ENV_ASSIGNMENT_WORD_RE.test(w.value) || (w.op !== undefined && !/^(?:2?>\/dev\/null|2>&1)$/.test(w.value)))) return false;
+    if (seg.sep === "&") return false;
+    if (seg.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.value)|| (w.op !== undefined && !/^(?:2?>\/dev\/null|2>&1)$/.test(w.value)))) return false;
     let words = seg.words.filter((w) => w.op === undefined);
     if (words[0]?.raw === "do") words = words.slice(1);
     else if (words.length === 1 && words[0].raw === "done") words = [];
