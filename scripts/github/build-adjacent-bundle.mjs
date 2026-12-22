@@ -10,7 +10,9 @@
  *
  * Bundle contents: for each changed JS/.mjs/.cjs file, the files it imports
  * (1-hop out-edges) and the files that import it (1-hop in-edges, via a
- * repo-wide import scan).
+ * repo-wide import scan). For identifiers the diff removes from non-JS,
+ * non-prose files, a `git grep` adds the tracked files outside the diff that
+ * still name them (role `references`).
  *
  * Size guards (record, never silently drop): lockfiles/generated trees/binary/
  * minified files are recorded in `stripped` with a reason. The bundle is an
@@ -23,6 +25,8 @@
  */
 import { lstat, open, readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+
+import { runGitCommand } from "../lib/git-delta.mjs";
 
 /**
  * Binary-sniff window: the NUL-byte heuristic inspects this many leading bytes.
@@ -493,33 +497,119 @@ async function selectExpansion({ changed, diffText, repoRoot, importerIndex, cap
       add(`${imp}\0importer`, { path: imp, kind: "importer", relatedTo: [file], bytes });
     }
   }
-  const files = [];
-  const dropped = [];
-  let total = 0;
   const ordered = Array.from(candidates.values()).sort((a, b) => (a.kind === b.kind ? (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) : a.kind === "siblings" ? -1 : 1));
-  for (const c of ordered) {
-    if (files.length < caps.maxFiles && total + c.bytes <= caps.maxBytes) {
-      files.push(c);
-      total += c.bytes;
+  const { fit: files, over } = firstFit(ordered, caps.maxFiles, caps.maxBytes);
+  const dropped = over.map((c) => ({ path: c.path, kind: c.kind, ...(c.names ? { names: c.names } : {}), bytes: c.bytes }));
+  return { maxFiles: caps.maxFiles, maxBytes: caps.maxBytes, files, dropped };
+}
+
+/** First-fit, in order, of `{ bytes }` items into a file count and a byte total. */
+function firstFit(items, maxFiles, maxBytes) {
+  const fit = [];
+  const over = [];
+  let total = 0;
+  for (const item of items) {
+    if (fit.length < maxFiles && total + item.bytes <= maxBytes) {
+      fit.push(item);
+      total += item.bytes;
     } else {
-      dropped.push({ path: c.path, kind: c.kind, ...(c.names ? { names: c.names } : {}), bytes: c.bytes });
+      over.push(item);
     }
   }
-  return { maxFiles: caps.maxFiles, maxBytes: caps.maxBytes, files, dropped };
+  return { fit, over };
+}
+
+/** Prose files carry no code identifiers and are no reference readers. */
+const PROSE_EXTENSIONS = new Set([".md", ".markdown", ".mdx", ".txt", ".rst"]);
+
+// ponytail: line regexes, not a parser; label keys and `NAME =` constants are not extracted.
+const IDENTIFIER_RES = [
+  /\bdef\s+(?:self\.)?([A-Za-z_]\w*)(?![\w.])/g,
+  /(?<![:\w]):([A-Za-z_]\w*)/g,
+  /\[(["'])([A-Za-z_]\w*)\1\]/g,
+];
+
+/**
+ * Identifiers the diff removes from non-JS, non-prose files and re-adds in none
+ * of them: changed file → sorted identifiers. A deleted file counts under its `---` path.
+ */
+function removedIdentifiersByFile(diffText, changed) {
+  const removed = new Map();
+  const readded = new Set();
+  let file = null;
+  let oldPath = null;
+  let inHunk = false;
+  const headerPath = (line) => decodeGitDiffPathToken(line.slice(4)).replace(/^[ab]\//, "");
+  for (const line of String(diffText ?? "").split("\n")) {
+    if (line.startsWith("diff --git ")) { inHunk = false; file = null; oldPath = null; continue; }
+    if (line.startsWith("@@")) { inHunk = true; continue; }
+    if (!inHunk) {
+      if (line.startsWith("--- ")) oldPath = headerPath(line);
+      if (line.startsWith("+++ ")) {
+        const target = line.startsWith("+++ /dev/null") ? oldPath : headerPath(line);
+        const ext = path.posix.extname(target ?? "").toLowerCase();
+        file = changed.includes(target) && !isSourceFile(target) && !PROSE_EXTENSIONS.has(ext) && !classifyStripReason(target) ? target : null;
+      }
+      continue;
+    }
+    if (!file) continue;
+    if (line.startsWith("+")) {
+      for (const word of line.slice(1).match(/\w+/g) ?? []) readded.add(word);
+    } else if (line.startsWith("-")) {
+      for (const re of IDENTIFIER_RES) {
+        for (const m of line.slice(1).matchAll(re)) {
+          if (!removed.has(file)) removed.set(file, new Set());
+          removed.get(file).add(m.at(-1));
+        }
+      }
+    }
+  }
+  return new Map(
+    Array.from(removed.keys()).sort()
+      .map((f) => [f, Array.from(removed.get(f)).filter((id) => !readded.has(id)).sort()])
+      .filter(([, ids]) => ids.length > 0),
+  );
+}
+
+/**
+ * Tracked files outside `held` that still name a removed identifier:
+ * path → sorted changed files whose identifiers hit it. Throws on a failed `git grep`.
+ */
+async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
+  const hits = new Map();
+  for (const [file, ids] of removedIdentifiersByFile(diffText, changed)) {
+    const result = await runGit(
+      ["-c", "grep.fallbackToNoIndex=false", "grep", "-l", "-z", "-w", "-F", "-I", "--no-color", "--no-recurse-submodules", ...ids.flatMap((id) => ["-e", id]), "--"],
+      { repoRoot, timeout: 30_000 },
+    );
+    // A timeout kill resolves as code 1 with a signal, so code 1 alone is not "no hits".
+    if (result.code === 1 && !result.signal) continue;
+    if (result.code !== 0) throw new Error(`git grep failed: ${result.signal || result.stderr.trim() || `exit ${result.code}`}`);
+    for (const hit of result.stdout.split("\0")) {
+      if (!hit || held.has(hit) || PROSE_EXTENSIONS.has(path.posix.extname(hit).toLowerCase())) continue;
+      if (!hits.has(hit)) hits.set(hit, []);
+      hits.get(hit).push(file);
+    }
+  }
+  return hits;
 }
 
 /**
  * Build the deterministic, neutral adjacent-code bundle for a set of changed
  * files. For each changed source file, collect its 1-hop import out-edges
  * (resolved relative imports) and in-edges (files that import it) and include
- * each adjacent file's size.
+ * each adjacent file's size. A `references` entry is a tracked file outside the
+ * diff that still names an identifier (`def` name, symbol literal, bracket string
+ * key) removed from a non-JS, non-prose changed file and not re-added.
+ * `relatedTo` then lists those changed files. References share the expansion
+ * caps and fill what the expansion entries left.
  *
  * Output shape (added to the gate-context artifact under `adjacentCode`):
  *   {
- *     files: [{ path, role: "changed"|"imports"|"importedBy", relatedTo: [..],
- *               bytes }],                                    // sorted by path
- *     stripped: [{ path, reason, role: "changed"|"imports"|"importedBy",
- *                 relatedTo: [..] }],                          // sorted by path
+ *     files: [{ path, role: "changed"|"imports"|"importedBy"|"references",
+ *               relatedTo: [..], bytes }],                   // sorted by path
+ *     stripped: [{ path, reason, role: "changed"|"imports"|"importedBy"|"references",
+ *                 relatedTo: [..] }],                          // sorted by path; reason "cap" for an over-cap reference
  *     missing: [string],                                      // sorted
  *     truncated: [],                                          // always empty, kept for shape stability
  *     expansion: { maxFiles, maxBytes,                        // always emitted
@@ -534,11 +624,12 @@ async function selectExpansion({ changed, diffText, repoRoot, importerIndex, cap
  * @param {object} input
  * @param {string[]} input.changedFiles — repo-relative paths from the diff
  * @param {string} [input.repoRoot]
- * @param {string} [input.diffText] — unified diff; drives the adaptive `expansion`
+ * @param {string} [input.diffText] — unified diff; drives the adaptive `expansion` and `references`
  * @param {{ maxFiles?: number, maxBytes?: number }} [input.expansion] — per-round caps (gates.contextExpansion)
- * @returns {Promise<object>}
+ * @param {typeof runGitCommand} [input.runGit] — git runner for the references `git grep`
+ * @returns {Promise<object>} rejects when `git grep` fails
  */
-export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd(), diffText = "", expansion = {} }) {
+export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd(), diffText = "", expansion = {}, runGit = runGitCommand }) {
   const caps = { maxFiles: expansion?.maxFiles ?? DEFAULT_EXPANSION_CAPS.maxFiles, maxBytes: expansion?.maxBytes ?? DEFAULT_EXPANSION_CAPS.maxBytes };
   const changed = Array.from(
     new Set((Array.isArray(changedFiles) ? changedFiles : []).map((f) => String(f).replace(/\\/g, "/")).filter((f) => f.length > 0)),
@@ -619,11 +710,32 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
     });
   }
 
+  const expanded = await selectExpansion({ changed, diffText, repoRoot, importerIndex, caps, existing });
+
+  // References fill what the expansion entries left of the shared per-round pool.
+  if (caps.maxFiles > 0 && caps.maxBytes > 0) {
+    // git C-quotes non-ASCII `--name-status` paths; diff headers and `git grep -z` yield them plain.
+    const plain = (changedFiles ?? []).map(String).map((f) => (f.startsWith('"') ? decodeGitDiffPathToken(f) : f.replace(/\\/g, "/")));
+    const hits = await findReferences({ changed: plain, diffText, repoRoot, held: new Set([...selected.keys(), ...plain]), runGit });
+    const candidates = [];
+    for (const relPath of Array.from(hits.keys()).sort()) {
+      const relatedTo = hits.get(relPath);
+      const guarded = await readGuardedFile(repoRoot, relPath);
+      if (guarded.strip) stripped.push({ path: relPath, reason: guarded.strip, role: "references", relatedTo });
+      else if (guarded.missing) missing.push(relPath);
+      else candidates.push({ path: relPath, role: "references", relatedTo, bytes: guarded.bytes });
+    }
+    const { fit, over } = firstFit(candidates, caps.maxFiles - expanded.files.length, caps.maxBytes - expanded.files.reduce((n, f) => n + f.bytes, 0));
+    files.push(...fit);
+    stripped.push(...over.map(({ path: p, role, relatedTo }) => ({ path: p, reason: "cap", role, relatedTo })));
+  }
+  const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
   return {
-    files,
-    stripped,
+    files: files.sort(byPath),
+    stripped: stripped.sort(byPath),
     truncated: [],
     missing: missing.sort(),
-    expansion: await selectExpansion({ changed, diffText, repoRoot, importerIndex, caps, existing }),
+    expansion: expanded,
   };
 }

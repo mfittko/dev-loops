@@ -20,7 +20,8 @@ byte count, and the reviewer reads those files itself in its own fresh context
 the sub-loop MUST NOT depend on any fork primitive or the Workflow tool. Concretely:
 
 1. `scripts/github/write-gate-context.mjs` builds the neutral head-bound bundle:
-   full diff plus changed files' 1-hop import in/out-edges, with size guards. It writes
+   full diff plus changed files' 1-hop import in/out-edges and the `references` files (outside the
+   diff, still naming an identifier removed from a non-JS file), with size guards. It writes
    the bulk evidence (linked-issue bodies, the filtered diff or a pointer to the filtered
    diff file, the changed-files summary, and the validation pointer) to
    `<gate>-<headSha>.briefing-evidence.txt` and records `requiredReads` on the context artifact.
