@@ -268,7 +268,8 @@ worktree). The config sources of a valid fan-out are split per key:
   layer) from `origin/<baseRefName>`. A file that the base commit does not hold adds no layer. A
   base ref or base file that cannot be loaded fails closed with `config_load_failed`: run
   `git fetch origin <baseRefName>` or fix the base `.devloops` or `.pi/dev-loop/defaults`, then call
-  `merge-pr` again.
+  `merge-pr` again. A `.pi/dev-loop/defaults` file that the base tree lists but whose blob cannot be
+  read, or a failed tree check, fails closed the same way and never reads as absent.
   The `gate-evidence` CI workflow and `reconcile-gate-evidence-status.mjs` also pass
   `--base-ref-name`, so a base file that does not load fails them with
   `config_load_failed` too. CI runs with `--skip-fanout-ledger-check` and does not enforce angle
@@ -294,7 +295,9 @@ When the head commit is not resolvable locally, resolution falls back to the pol
 never to a looser or skipped check. When the head `.devloops` fails
 to parse/validate, `detect-checkpoint-evidence` fails closed with `config_load_failed`
 (`CONFIG-LOAD-FAIL-CLOSED`) and `merge-pr` refuses through its `gate_evidence` precondition
-with a refusal message that names `config_load_failed`. Neither uses a fallback. `merge-pr` fetches the
+with a refusal message that names `config_load_failed`. Neither uses a fallback. With a base ref
+name, an invalid disk `.pi/dev-loop/defaults` also fails with `config_load_failed`: fix that file in
+the invoking checkout and call `merge-pr` again. `merge-pr` fetches the
 `head-declared-keys-<sha>` artifact for the current head through `fetch-head-declared-keys.mjs` and passes the
 keys with the head SHA to the detector (ADR 0234), so a head key that the head schema declares passes; an empty
 set keeps the `config_load_failed` refusal, which then names its recovery. A non-conformant

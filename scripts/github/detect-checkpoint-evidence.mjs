@@ -916,7 +916,20 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
       // the path simply not existing at this extension/ref.
       execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
-      // Genuinely absent at this extension for this ref — try the next.
+      // cat-file also fails for a listed file whose blob is unreadable. A defaults
+      // file is absent only when the tree does not list it; a failed tree check
+      // (the catch) fails closed.
+      if (baseName === ".pi/dev-loop/defaults") {
+        try {
+          const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
+            cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
+          });
+          if (listed) return { ok: false };
+        } catch {
+          return { ok: false };
+        }
+      }
+      // Absent at this extension for this ref — try the next.
       continue;
     }
     try {
@@ -959,10 +972,11 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
  * extensionDefaults come from the running toolchain and `.pi/dev-loop/defaults`
  * from `repoRoot` on disk — only the `.devloops` primary-override layer is
  * re-sourced from the head commit. Falls back to `policyConfig` only when the
- * head commit is not resolvable locally; an invalid head `.devloops` or disk
- * `.pi/dev-loop/defaults` throws config_load_failed.
+ * head commit is not resolvable locally; an invalid head `.devloops` throws
+ * config_load_failed. With `baseRefName`, an invalid disk
+ * `.pi/dev-loop/defaults` throws it too.
  */
-async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDeclaredKeys = [] }) {
+async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDeclaredKeys = [], baseRefName = null }) {
   if (typeof headSha !== "string" || headSha.trim().length === 0) {
     return policyConfig;
   }
@@ -974,12 +988,12 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDe
     repoRoot,
     devloopsOverride: { raw: source.raw, path: source.path },
   });
-  // A disk defaults error fails closed here: with a base ref name the policy load
+  // With a base ref name a disk defaults error fails closed here: the policy load
   // does not read that file, and a dropped layer can lose a mandatory angle.
-  assertConfigLoaded({ ...loaded, errors: (loaded.errors ?? []).filter((e) => e.layer === "defaults") });
+  if (baseRefName) assertConfigLoaded({ ...loaded, errors: (loaded.errors ?? []).filter((e) => e.layer === "defaults") });
   // A HEAD-ATTRIBUTABLE error (the head override itself, or the final merged
   // validation it can break) fails closed with config_load_failed; never fall
-  // back to the policy config. Extension defaults errors are not the head's
+  // back to the policy config. Errors in the other layers are not the head's
   // concern.
   const headAttributable = (error) => error.layer === "devloops" || error.layer === "merged";
   const headErrors = (loaded.errors ?? []).filter(headAttributable);
@@ -1059,7 +1073,7 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };
 
-export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null }) {
+export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null, baseRefName = null }) {
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
@@ -1099,7 +1113,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
   // including the per-candidate resolution inside readLedgerProvenanceInAny)
   // so they can never drift apart on which config governs the angle layer.
-  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys });
+  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
   // Gate ACTIVATION (`.required`) stays sourced from the policy `config`,
   // never the head-sourced angleConfig: a PR that sets its own
   // `gates.preApproval.required: false` must not be able to remove a gate
@@ -1389,6 +1403,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     cwd,
     hasFullLabel,
     baseRef,
+    baseRefName: options.baseRefName,
     headDeclaredKeys: bindHeadDeclaredKeys(options.headDeclaredKeys, options.headDeclaredKeysSha, currentHeadSha),
     readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload }),
   });

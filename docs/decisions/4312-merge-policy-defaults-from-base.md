@@ -21,3 +21,5 @@ Rejected alternatives: git-ignoring the file (it is a supported tracked layer, a
 A PR's committed `.pi/dev-loop/defaults` cannot change the base-sourced policy config for its own merge. A change to that file takes effect there after it reaches the base branch. There are two exceptions. The head angle layer still takes the file from disk. The inline-verdict size budget still reads `gates.size` and `classify` from the invoking checkout.
 
 The base defaults file must be a regular file with no symlinked parent directory. A symlinked parent reads as no layer.
+
+A `.pi/dev-loop/defaults` file that the base tree lists but whose blob cannot be read fails closed. A failed tree check fails closed too. Only a path that the tree does not list reads as absent.
