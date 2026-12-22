@@ -1851,15 +1851,16 @@ const BOUNDED_LOOP_HEADS = new Set(["for", "break", "sleep", "test", "[", "grep"
 
 /**
  * Whether COMMAND holds exactly one `for <letter> in {a..b}` loop whose sleep time is at most 170 seconds: rounds times the sum of all
- * integer `sleep` arguments. Every other shape (substitution, `${`, `$[`, backslash-newline, parenthesis, assignment, bare `&`, redirect to a file,
- * unlisted head, an endpoint over 9 digits) is not bounded.
+ * integer `sleep` arguments. Refused: an incomplete parse, any `$`, parenthesis, backtick or backslash-newline, a `{` other than the one of the
+ * brace range, a heredoc, an assignment, a bare `&`, a redirection other than `>/dev/null`, `2>/dev/null` and `2>&1`, an unlisted head, a `test`
+ * or `[` argument `-v` or `-t`, a `break` or `sleep` argument that is no positive integer, and a brace endpoint over 9 digits.
  * The bound covers sleep time only; a body command that blocks is not bounded.
  * @param {string} command @returns {boolean}
  */
 export function commandIsBoundedSleepLoop(command) {
   const { segments, incomplete } = tokenizeShellCommand(command);
-  // `${...}`, `$[...]` and backslash-newline can make the tokenizer miss a command the shell runs.
-  if (incomplete || /[()`]|\$[{[]|\\\n/.test(command)) return false;
+  // `$`, a second `{` and backslash-newline can make the shell run or assign what the tokenizer does not see.
+  if (incomplete || /[()`$]|\\\n/.test(command) || command.split("{").length !== 2) return false;
   let loops = 0;
   let rounds = 0;
   let slept = 0;
@@ -1872,6 +1873,9 @@ export function commandIsBoundedSleepLoop(command) {
     if (!words.length) continue;
     const [head, ...args] = words.map((w) => w.value);
     if (!BOUNDED_LOOP_HEADS.has(head)) return false;
+    // `test -v`/`-t` and `break` evaluate an argument as arithmetic, which assigns.
+    if ((head === "test" || head === "[") && args.some((a) => a === "-v" || a === "-t")) return false;
+    if (head === "break" && args.some((a) => !/^[1-9]\d*$/.test(a))) return false;
     if (head === "sleep") {
       if (args.length !== 1 || !/^[1-9]\d*$/.test(args[0])) return false;
       slept += Number(args[0]);

@@ -2340,7 +2340,8 @@ test("commandContainsDetachedWaitTool allows a for loop with literal rounds and 
     "for i in {1..170}; do test -f f && break; sleep 1; done",
     "for i in {5..1}; do pgrep -x foo || break; sleep 2; done",
     "for i in {1..30}; do grep -q done log.txt 2>/dev/null && break; sleep 5; done",
-    "for i in {1..3}\ndo\n  echo $i >/dev/null 2>&1\n  sleep 1\ndone",
+    "for i in {1..3}\ndo\n  echo i >/dev/null 2>&1\n  sleep 1\ndone",
+    "for i in {1..3}; do test -f f && break 1; sleep 1; done",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), false, cmd);
 });
 
@@ -2382,7 +2383,21 @@ test("commandContainsDetachedWaitTool keeps the deny for every sleep loop that i
     "for path in {1..3}; do sleep 1; done",
     "for i in {1..3}; do sleep 1; done &",
     "for i in {1..3}; do sleep 1; done <<'EOF'\nx\nEOF",
-    // `${...}` and `$[...]` can hide, run or assign what the tokenizer does not see.
+    // Any `$` can hide, run or assign what the tokenizer does not see.
+    body('test -v "$_{$\'\'{functions[echo]::=print x}:+1}"'),
+    body("echo $i[PATH=5]; grep x f"),
+    body("echo $i"),
+    // A second `{` is another zsh brace form that can write a file or assign.
+    body("echo {PATH}/dev/null"),
+    body("test {-v,'path[PATH=5]'}"),
+    // `-v` and `-t` evaluate their operand as arithmetic, which assigns.
+    body("test -v 'path[PATH=5]'"),
+    body("test -t '1,PATH=5'"),
+    body("[ -v 'path[PATH=5]' ]"),
+    body("test '-t' 1"),
+    // `break` evaluates its argument as arithmetic.
+    "for i in {1..3}; do break '1+0*PATH=5'; sleep 1; done",
+    "for i in {1..3}; do break 0; sleep 1; done",
     `for i in {1..3}; do echo "\${x%"'"}"; gh pr view 5 && break; echo \\'; sleep 1; done`,
     body('[ "${ gh pr view 5; }" = MERGED ]'),
     body("echo ${PATH::=/x}"),
