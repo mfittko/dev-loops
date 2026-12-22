@@ -1063,7 +1063,7 @@ const FileGatesConfig = z.strictObject({
   rejectForeignAngles: z.boolean().describe("Reject fan-out provenance naming angles outside the gate's configured pool (default true).").optional(),
   fanout: FanoutConfig.partial().superRefine(rejectInvalidFanoutGroupNames).superRefine(rejectInvalidFanoutSizeTiers).describe("Grouped vs per-angle fan-out dispatch policy + static grouping table (global, not per-gate).").optional(),
   reviewDiff: ReviewDiffConfig.partial().describe("Reviewer-diff shaping (global, applies on every gate): excludeGlobs drops matching file blocks from the required filtered diff read.").optional(),
-  contextExpansion: ContextExpansionConfig.partial().describe("Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers and sibling functions added per round.").optional(),
+  contextExpansion: ContextExpansionConfig.partial().describe("Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers, sibling functions and references (files outside the diff that still name a removed identifier) added per round.").optional(),
   capFixMaxLines: z.number().int().nonnegative().describe("Has no effect: the cap fix budget is deleted (GATE-EXEC-CAP-BRAKES). The key still loads so an existing .devloops stays valid.").optional(),
 });
 

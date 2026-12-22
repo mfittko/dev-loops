@@ -2858,8 +2858,9 @@ export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot,
 
   // Build the deterministic, neutral adjacent-code bundle ONCE: for each
   // changed source file, include its 1-hop import out-edges (files it imports)
-  // and in-edges (files that import it), with size guards (skip
-  // lockfiles/generated/binary/minified) recorded in a stripped manifest. The
+  // and in-edges (files that import it), plus the files outside the diff that
+  // still name an identifier removed from a non-JS file (`references`), with size
+  // guards (skip lockfiles/generated/binary/minified) recorded in a stripped manifest. The
   // bundle is an index (path, role, relatedTo, bytes), never file contents.
   // Every independent reviewer is seeded with this identical bundle instead of re-deriving it — work-dedup.
   // Best-effort: bundle computation must never block the context artifact.

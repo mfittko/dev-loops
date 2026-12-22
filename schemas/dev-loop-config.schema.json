@@ -1416,7 +1416,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers and sibling functions added per round."
+          "description": "Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers, sibling functions and references (files outside the diff that still name a removed identifier) added per round."
         },
         "capFixMaxLines": {
           "type": "integer",
