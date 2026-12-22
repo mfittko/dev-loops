@@ -1653,7 +1653,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
   // GATE-EXEC-THREAD-DISPOSITION: a ready PR whose posted pre_approval_gate round at the current head has every open act item closed by a coordinator decline reply
   // takes the clean post, as the draft_gate route does; the detector supplies the list only for a ready PR (`gate: "pre_approval_gate"`).
-  const preApprovalDeferredClean = !prDraft && !invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound
+  // `bodyOnlyRetire` takes the gate round instead: the round's ledger predates the edited PR body.
+  const preApprovalDeferredClean = !prDraft && !invalidated.includes("pre_approval_gate") && input.bodyOnlyRetire !== true && actList?.deferredAll === true && actListHeadBound
     && preApprovalGate.currentHead && preApprovalGate.contractComplete && !preApprovalGate.currentHeadClean
     && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
     && (preApprovalGate.verdict === "findings_present" || preApprovalGate.verdict === "blocked");

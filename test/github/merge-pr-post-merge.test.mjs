@@ -121,7 +121,7 @@ test("AC1: a successful merge removes the linked worktree holding the head branc
   assert.equal(result.merged, true);
   assert.equal(existsSync(repo.worktree), false, "the worktree dir is gone");
   assert.ok(!listed(repo).includes(repo.worktree), "git worktree list no longer lists it");
-  assert.deepEqual(result.postMerge.worktreeCleanup, { ok: true, removed: repo.worktree, reason: "removed" });
+  assert.deepEqual(result.postMerge.worktreeCleanup, { ok: true, removed: repo.worktree, reason: "removed", branch: { deleted: true, reason: "deleted" } });
 }));
 
 test("AC2: a successful merge fast-forwards the main checkout's local main to origin/main", withRepo({}, async (repo) => {
