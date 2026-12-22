@@ -1255,7 +1255,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // GATE-EXEC-OPERATOR-FOCUS: a posted round whose every open act item the operator deferred or rejected routes to the clean-verdict post, then the ready flip.
   // The gate threads of deferred or rejected findings stay open until the clean post, which replies to and resolves them (upsert-checkpoint-verdict.mjs), so the count excludes them when the detector supplies it.
   const nonDeferredGateThreads = input.unresolvedUndeferredGateThreadCount ?? input.unresolvedGateThreadCount;
-  const deferredClean = actList?.deferredAll === true && actListHeadBound && draftGate.currentHead && draftGate.contractComplete
+  const deferredClean = !invalidated.includes("draft_gate") && actList?.deferredAll === true && actListHeadBound && draftGate.currentHead && draftGate.contractComplete
     // The thread condition currentHeadClean applies (toGateStatus): no signal or a count of 0; a positive, -1 or malformed count blocks.
     && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
     && (draftGate.verdict === "findings_present" || draftGate.verdict === "blocked");
@@ -1653,7 +1653,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
   // GATE-EXEC-THREAD-DISPOSITION: a ready PR whose posted pre_approval_gate round at the current head has every open act item closed by a coordinator decline reply
   // takes the clean post, as the draft_gate route does; the detector supplies the list only for a ready PR (`gate: "pre_approval_gate"`).
-  const preApprovalDeferredClean = !prDraft && actList?.deferredAll === true && actListHeadBound
+  const preApprovalDeferredClean = !prDraft && !invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound
     && preApprovalGate.currentHead && preApprovalGate.contractComplete && !preApprovalGate.currentHeadClean
     && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
     && (preApprovalGate.verdict === "findings_present" || preApprovalGate.verdict === "blocked");

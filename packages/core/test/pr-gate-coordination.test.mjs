@@ -5469,6 +5469,9 @@ test("3651: a ready PR whose every open pre_approval_gate act item is declined n
   assert.doesNotMatch(declined.agentRemedy.command, /--operator-focus-file/);
   assert.notEqual(evaluatePrGateCoordination({ ...base, unresolvedUndeferredGateThreadCount: 1 }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.notEqual(evaluatePrGateCoordination({ ...base, draftOpenActList: null }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  const invalidated = evaluatePrGateCoordination({ ...base, sameHeadCleanConverged: true, gateFullInvalidated: ["pre_approval_gate"] });
+  assert.equal(invalidated.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, invalidated.reason);
+  assert(!invalidated.agentRemedy?.command?.includes("upsert-verdict"), invalidated.agentRemedy?.command);
 });
 
 test("security floor on pre_approval_gate: a posted blocked verdict with a security-floor blocker never routes to the fixer or a new gate round", () => {
@@ -5489,6 +5492,9 @@ test("3652: a draft PR whose every open act item is deferred names the clean-ver
   const declined = evaluatePrGateCoordination({ ...base, draftOpenActList: { ...deferredList, operatorClosed: undefined } });
   assert.match(declined.agentRemedy.command, /gate upsert-verdict .*--verdict clean /);
   assert.doesNotMatch(declined.agentRemedy.command, /--operator-focus-file/);
+  const invalidated = evaluatePrGateCoordination({ ...base, draftOpenActList: { ...deferredList, operatorClosed: undefined }, gateFullInvalidated: ["draft_gate"] });
+  assert.equal(invalidated.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, invalidated.reason);
+  assert(!invalidated.agentRemedy?.command?.includes("upsert-verdict"), invalidated.agentRemedy?.command);
   const deferred = evaluatePrGateCoordination({ ...base, draftOpenActList: deferredList });
   assert.equal(deferred.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, deferred.reason);
   assert(!deferred.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
