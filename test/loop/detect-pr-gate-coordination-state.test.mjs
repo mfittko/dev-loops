@@ -3413,6 +3413,24 @@ test("loadRecordedDesignerEvidence reads a recorded evidence file / null when ab
 // `context.snapshot?.unresolvedThreadCount ?? null` with a hardcoded `null`
 // in that function fails this assertion, unlike a test that reproduces the
 // object literal independently.
+test("buildGateCoordinationEvaluatorInput lists only the inline verdicts that the merge check refuses for gate:full", () => {
+  const build = (fanoutEnforcement) => buildGateCoordinationEvaluatorInput({
+    context: { prData: {}, interpretation: {}, disposition: {}, gateEvidence: { fanoutEnforcement } },
+    draftGateConfig: {},
+    preApprovalGateConfig: {},
+  }).gateFullInvalidated;
+  const gates = [
+    { name: "draft_gate", executionMode: "inline_single_agent" },
+    { name: "pre_approval_gate", executionMode: "fanout_fanin" },
+  ];
+  assert.deepEqual(build({ required: true, hasFullLabel: true, gates }), ["draft_gate"]);
+  assert.deepEqual(build({ required: true, hasFullLabel: false, gates }), []);
+  // requireFanoutEvidence off (no hasFullLabel) and a verdict with no recorded mode never invalidate.
+  assert.deepEqual(build({ required: false, gates: [] }), []);
+  assert.deepEqual(build({ required: true, hasFullLabel: true, gates: [{ name: "draft_gate" }] }), []);
+  assert.deepEqual(build(undefined), []);
+});
+
 test("buildGateCoordinationEvaluatorInput threads unresolvedThreadCount from context.snapshot (#1472)", () => {
   const context = {
     repo: "owner/repo",

@@ -219,7 +219,8 @@ export function isCleanDraftVerdict(comment) {
   return normalized.visible && normalized.verdict === "clean" && normalized.headSha !== null;
 }
 
-function toGateStatus(comment, marker, currentHeadSha, unresolvedGateThreadCount) {
+// `invalidated`: the merge check refuses this verdict (GATE-EXEC-LIGHT-ESCALATION), so its marker is never clean.
+function toGateStatus(comment, marker, currentHeadSha, unresolvedGateThreadCount, invalidated = false) {
   const normalizedComment = normalizeGateComment(comment);
   const normalizedMarker = normalizeGateComment(marker);
   const markerHeadMatches = normalizedMarker.headSha !== null
@@ -247,7 +248,7 @@ function toGateStatus(comment, marker, currentHeadSha, unresolvedGateThreadCount
   // thread names its own remedy; an unreadable count names retrying the read
   // instead).
   const gateThreadCountUnreadable = safeThreadCount === -1;
-  const markerVerdictClean = normalizedMarker.visible && markerHeadMatches && normalizedMarker.verdict === "clean" && normalizedMarker.contractComplete;
+  const markerVerdictClean = !invalidated && normalizedMarker.visible && markerHeadMatches && normalizedMarker.verdict === "clean" && normalizedMarker.contractComplete;
 
   return {
     visible: normalizedComment.visible,
@@ -1184,8 +1185,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
         : lifecycleState);
   const sameHeadCleanConverged = input.sameHeadCleanConverged === true || gateEntryConverged;
 
-  const draftGate = toGateStatus(input.draftGate, input.draftGateMarker, currentHeadSha, input.unresolvedGateThreadCount);
-  const preApprovalGate = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha);
+  const invalidated = Array.isArray(input.gateFullInvalidated) ? input.gateFullInvalidated : [];
+  const draftGate = toGateStatus(input.draftGate, input.draftGateMarker, currentHeadSha, input.unresolvedGateThreadCount, invalidated.includes("draft_gate"));
+  const preApprovalGate = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha, undefined, invalidated.includes("pre_approval_gate"));
   // A base-merge carried verdict (ADR 0186) proves the review, not the new head's CI.
   const draftGateCarried = draftGate.currentHeadClean && trimmedOrNull(input.draftGateMarker?.carriedFrom) !== null;
   const draftGateAlreadySatisfied = !prDraft && (draftGate?.cleanEvidenceExists ?? false);
@@ -1631,6 +1633,23 @@ function evaluatePrGateCoordinationCore(input = {}) {
     PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
     PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
   ];
+
+  // A ready PR has no legal draft round, so an invalidated draft_gate verdict (any head, as the merge check reads it) goes back to draft first.
+  if (!prDraft && invalidated.includes("draft_gate")) {
+    pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+    pushUnique(forbiddenActions, postDraftForbidden);
+    return result({
+      lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
+      loopDisposition: DISPOSITION.BLOCKED,
+      gateBoundary: PR_CHECKPOINT.BLOCKED,
+      nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
+      ...remedyOrOperator(input, (repo, pr) => ({
+        command: `node <dev-loops-package-root>/cli/index.mjs pr convert-to-draft --repo ${repo} --pr ${pr}`,
+        summary: "Convert the PR to draft, then run the full draft_gate round.",
+      })),
+      reason: "The PR carries the `gate:full` label, so the merge check refuses its inline `draft_gate` verdict. A ready PR has no legal draft round: convert it to draft and run the full `draft_gate`.",
+    });
+  }
 
   // GATE-EXEC-THREAD-DISPOSITION: a ready PR whose posted pre_approval_gate round at the current head has every open act item closed by a coordinator decline reply
   // takes the clean post, as the draft_gate route does; the detector supplies the list only for a ready PR (`gate: "pre_approval_gate"`).

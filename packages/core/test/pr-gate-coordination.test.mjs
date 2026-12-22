@@ -180,6 +180,76 @@ test("issue 3868: a clean draft_gate marker with open gate threads names the sam
   assert.doesNotMatch(result.reason, /close-gate-findings/);
 });
 
+// GATE-EXEC-LIGHT-ESCALATION: a gate:full label invalidates an inline verdict.
+const cleanComment = () => gate({ visible: true, headSha: "abc1234", verdict: "clean" });
+const cleanMarker = () => gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true });
+const draftVerdictInput = (extra = {}) => ({
+  repo: "owner/repo",
+  pr: 12,
+  currentHeadSha: "abc123456789",
+  prDraft: true,
+  lifecycleState: STATE.PR_DRAFT,
+  loopDisposition: DISPOSITION.ACTION_REQUIRED,
+  ciStatus: "success",
+  draftGate: cleanComment(),
+  draftGateMarker: cleanMarker(),
+  ...extra,
+});
+const readyVerdictInput = (extra = {}) => draftVerdictInput({
+  prDraft: false,
+  lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
+  sameHeadCleanConverged: true,
+  preApprovalGate: cleanComment(),
+  preApprovalGateMarker: cleanMarker(),
+  ...extra,
+});
+
+test("gate:full: a draft PR with an invalidated inline draft_gate verdict runs the draft gate again", () => {
+  const result = evaluatePrGateCoordination(draftVerdictInput({ gateFullInvalidated: ["draft_gate"] }));
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+});
+
+test("gate:full: a ready PR with an invalidated inline pre_approval_gate verdict runs the pre-approval gate again", () => {
+  const result = evaluatePrGateCoordination(readyVerdictInput({ gateFullInvalidated: ["pre_approval_gate"] }));
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY));
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY));
+});
+
+test("gate:full: a ready PR with an invalidated draft_gate verdict converts to draft, then runs the draft gate", () => {
+  // The older-head verdict is the usual ready-PR shape: the merge check accepts a draft_gate verdict from any head.
+  for (const headSha of ["abc1234", "0dd1234"]) {
+    const input = readyVerdictInput({
+      draftGate: { ...cleanComment(), headSha },
+      draftGateMarker: { ...cleanMarker(), headSha },
+      gateFullInvalidated: ["draft_gate"],
+    });
+    const result = evaluatePrGateCoordination(input);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, headSha);
+    assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
+    assert.equal(result.agentRemedy.command, "node <dev-loops-package-root>/cli/index.mjs pr convert-to-draft --repo owner/repo --pr 12");
+    assert.match(result.reason, /gate:full/);
+    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY));
+    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+    const converted = evaluatePrGateCoordination({ ...input, prDraft: true, lifecycleState: STATE.PR_DRAFT });
+    assert.equal(converted.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, headSha);
+  }
+});
+
+test("gate:full: an invalidated draft_gate on a ready PR without a repo names the operator", () => {
+  const result = evaluatePrGateCoordination(readyVerdictInput({ repo: null, gateFullInvalidated: ["draft_gate"] }));
+  assert.equal(result.blockedOn, "operator_decision");
+  assert.equal(result.agentRemedy, undefined);
+});
+
+test("gate:full: an empty or absent gateFullInvalidated leaves routing unchanged", () => {
+  for (const extra of [{}, { gateFullInvalidated: [] }]) {
+    assert.equal(evaluatePrGateCoordination(draftVerdictInput(extra)).nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
+    assert.equal(evaluatePrGateCoordination(readyVerdictInput(extra)).nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL);
+  }
+});
+
 function preApprovalCleanReady(overrides = {}) {
   return evaluatePrGateCoordination({
     repo: "owner/repo",
