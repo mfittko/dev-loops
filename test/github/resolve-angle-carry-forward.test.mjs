@@ -115,7 +115,7 @@ async function runMainRaw(argv, { repoRoot, ...deps }) {
   }
 }
 
-async function makeCarryForwardRepo({ mandatoryAngles = [], optionalAngles = [], perAngle, mutate, verdict = "clean", findings = [], maxAnglesPerGroup = 1, noGroups = false }) {
+async function makeCarryForwardRepo({ mandatoryAngles = [], optionalAngles = [], perAngle, mutate, verdict = "clean", findings = [], maxAnglesPerGroup = 1, noGroups = false, executionMode }) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "carry-forward-cli-"));
   git(repoRoot, ["init", "-q"]);
   git(repoRoot, ["config", "user.email", "test@example.com"]);
@@ -123,7 +123,7 @@ async function makeCarryForwardRepo({ mandatoryAngles = [], optionalAngles = [],
   const angleEntries = [
     ...mandatoryAngles.map((name) => `      - name: ${name}\n        mandatory: true`),
     // ADR 3977: every prior angle the fixture records sits in the draft pool, or the plan drops it.
-    ...[...new Set([...optionalAngles, ...perAngle.map((a) => a.angle)])].filter((name) => !mandatoryAngles.includes(name)).map((name) => `      - name: ${name}`),
+    ...[...new Set([...optionalAngles, ...(perAngle ?? []).map((a) => a.angle)])].filter((name) => !mandatoryAngles.includes(name)).map((name) => `      - name: ${name}`),
   ];
   const angleLines = angleEntries.length > 0 ? angleEntries.join("\n") : "      []";
   await writeFile(
@@ -158,7 +158,9 @@ async function makeCarryForwardRepo({ mandatoryAngles = [], optionalAngles = [],
   await writeFile(logPath, JSON.stringify({
     headSha: prevHead,
     verdict,
-    provenance: { distinctReviewers: perAngle.length, perAngle },
+    executionMode,
+    // No perAngle means no provenance, the shape of a real inline ledger.
+    provenance: perAngle && { distinctReviewers: perAngle.length, perAngle },
     findings,
   }), "utf8");
 
@@ -558,6 +560,43 @@ test("buildCarryForwardPlan fails closed on a non-carry-forward-eligible or miss
     () => buildCarryForwardPlan({ log: { headSha: "aaaaaaa", verdict: "clean", provenance: { distinctReviewers: 0, perAngle: [] } }, changedFiles: ["docs/x.md"] }),
     /no provenance\.perAngle reviewers/,
   );
+  // A fan-out log with no reviewer rows is a corrupt ledger: the refusal stays untagged.
+  assert.throws(
+    () => buildCarryForwardPlan({ log: { headSha: "aaaaaaa", verdict: "clean", executionMode: "fanout_fanin", provenance: { distinctReviewers: 0, perAngle: [] } }, changedFiles: ["docs/x.md"] }),
+    (error) => /no provenance\.perAngle reviewers/.test(error.message) && error.carryForwardRefusal === undefined,
+  );
+});
+
+test("buildCarryForwardPlan refuses an inline prior round as an eligibility refusal", () => {
+  const inline = { headSha: "aaaaaaa", verdict: "clean", executionMode: "inline_single_agent", findings: [] };
+  for (const log of [inline, { ...inline, provenance: cleanLog.provenance }]) {
+    assert.throws(
+      () => buildCarryForwardPlan({ log, changedFiles: ["docs/x.md"] }),
+      (error) => /inline_single_agent/.test(error.message) && error.carryForwardRefusal === true,
+    );
+  }
+});
+
+test("CLI records the full-fallback plan marker on an inline prior round", async () => {
+  const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
+    executionMode: "inline_single_agent",
+    mutate: async (root) => { await writeFile(path.join(root, "docs/guide.md"), "# Guide\n\nmore.\n", "utf8"); },
+  });
+  try {
+    const { exitCode, stderr } = await runMainRaw([
+      "--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha,
+    ], { repoRoot });
+    assert.equal(exitCode, 1);
+    assert.match(stderr, /inline_single_agent/);
+    const planPath = path.join(repoRoot, buildCarryForwardPlanPath({ repo: "o/n", pr: 7, gate: "draft_gate", headSha, tmpRoot: "tmp" }));
+    const persisted = JSON.parse(await readFile(planPath, "utf8"));
+    assert.equal(persisted.ok, false);
+    assert.equal(persisted.fallback, true);
+    assert.equal(persisted.headSha, headSha);
+    assert.deepEqual(persisted.carried, []);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
 });
 
 // #2017: a prior findings_present ROUND (not just a clean one) is
