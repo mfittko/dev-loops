@@ -141,8 +141,7 @@ export async function auditGateEvidence(options, { env = process.env, ghCommand 
   // detect-checkpoint-evidence). pre_approval_gate MUST be stamped on the
   // current head, or carry to it across a recorded base-only merge (ADR 0186).
   // Any other verdict on an older head is not evidence for the current head and
-  // must not drive allVerdictsPosted=true (issue #1729 / Copilot head-match
-  // finding).
+  // must not drive allVerdictsPosted=true.
   if (draftGate.verdict !== "clean" || !draftGate.visible) missing.push("draft_gate");
   // Verdict-body head SHAs may be abbreviated (7-64 hex, e.g. the back-compat
   // issue-comment surface), while currentHeadSha is always the FULL oid (from
