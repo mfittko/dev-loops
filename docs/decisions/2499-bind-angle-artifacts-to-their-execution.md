@@ -4,7 +4,9 @@
 
 Accepted — 2026-12-22 (https://github.com/mfittko/dev-loops/issues/2499)
 
-Amends [3909](./3909-same-round-unit-recovery.md): the replacement pass also covers a wrong execution stamp.
+Amends [3909](./3909-same-round-unit-recovery.md): the replacement pass also covers a wrong execution stamp. It also amends 3909 D-H for an artifact whose angle no plan unit lists: after fan-in refuses it, the recovery is a full emission and not the replacement pass.
+
+Amends [4082](./4082-orchestrator-round-recovery.md) D-M: a full emission is the recovery after a digest refusal and after that unlisted-angle refusal.
 
 ## Context
 
