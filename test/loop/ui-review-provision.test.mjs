@@ -490,6 +490,7 @@ test("dependency install failure -> fail-closed stop before boot", async () => {
   assert.ok(result.recovery.includes(`fix the cause in the worktree ${root},`));
   assert.match(result.recovery, /re-run provision with a new --out path/);
   assert.match(result.recovery, /ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, set CI=true/);
+  assert.match(result.recovery, /remove that worktree's own node_modules so that the re-run installs again, then re-run provision/);
   assert.equal(result.ok, false);
   assert.equal(result.stopped, true);
   assert.match(result.stopReason, /dependency install failed/);

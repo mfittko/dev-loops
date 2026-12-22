@@ -163,7 +163,7 @@ export async function provisionAndBoot(
     depInstall = { installed: inst.ok, detail: inst.detail };
     record(`dependency install ${inst.ok ? "ok" : "FAILED"}: ${inst.detail}`);
     if (!inst.ok) {
-      const recovery = `read depInstall.detail, fix the cause in the worktree ${worktreePath}, then re-run provision with a new --out path; when the detail holds ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, set CI=true in the environment of that re-run, so pnpm replaces the isolated worktree's own node_modules without a prompt`;
+      const recovery = `read depInstall.detail, fix the cause in the worktree ${worktreePath}, remove that worktree's own node_modules so that the re-run installs again, then re-run provision with a new --out path; when the detail holds ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, set CI=true in the environment of that re-run, so pnpm replaces the isolated worktree's own node_modules without a prompt`;
       return stop(
         "dependency install failed",
         { kind: "dep-install", severity: MUST_FIX, message: inst.detail, recovery },
