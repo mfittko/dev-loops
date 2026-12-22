@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-19 ([issue 4213](https://github.com/mfittko/dev-loops/issues/4213)); operator decisions by the ask tool on 2026-12-19.
 
+Amended by [4223](./4223-claude-session-grant-route.md): on a host that holds the key, a Pi or Codex refusal names the Claude Code session route (point 8).
+
 Amends [ADR 3793](./3793-one-round-ceiling-replaces-the-cap-clear-machinery.md) (as amended by [ADR 4211](./4211-closure-round-at-an-unchanged-head-is-a-full-round.md)) in its point 4: the grant joins the one-time focus-file exit.
 
 Amends [ADR 0315](./0315-ask-dialog-merge-approval-record.md) (as amended by [ADR 3446](./3446-merge-approval-asks-again-on-patch-id-change.md)): the approval directory holds a second record kind, and the merge reader checks the signed question.
