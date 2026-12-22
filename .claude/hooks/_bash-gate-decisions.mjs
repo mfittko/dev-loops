@@ -54,6 +54,7 @@ import {
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
+  commandRunsHarnessCli,
 } from "./_bash-command-classify.mjs";
 
 /**
@@ -211,6 +212,7 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   MAIN_AGENT_READONLY_BOUNDARY: { class: "escalate", reason: "authority: the main agent mutates no repository file, so the dev-loop subagent does." },
   FIXER_MUTATION_BOUNDARY: { class: "escalate", reason: "authority: a fixer mutates only inside its work order's grant." },
   "MERGE-ASK-APPROVAL": { class: "escalate", reason: "authority: only the operator answers the approval question." },
+  SUBAGENT_HARNESS_CLI: { class: "escalate", reason: "authority: a nested harness session counts as the main session, so only the main session starts one." },
   HOOK_GUARD_FAILED: { class: "process-change", reason: "the hook failed or lacked a fact, so the hook or its caller needs a fix." },
 });
 
@@ -277,6 +279,22 @@ export function decideMergePrOwnerDeny({ command, role }) {
     reason: withHookMarker("MERGE_PR_OWNER",
       `The ${normalizeAgentType(role).replace(/\s+/g, " ")} agent may not run merge-pr: scripts/github/merge-pr.mjs, \`--check\` included, is owned by the orchestrator (main agent). ` +
       "Hand back the merge-ready evidence instead; the orchestrator runs `merge-pr.mjs --check` and the merge."),
+  };
+}
+
+/**
+ * ADR 3897: a subagent may not run `claude` or `pi`. The nested session sends no subagent fields, so its hook would grant it a merge.
+ * The top-level session (role null) keeps both.
+ * @param {{command: string, role: string|null|undefined}} params
+ * @returns {{ruleId: null, reason: string}|null}
+ */
+export function decideSubagentHarnessCliDeny({ command, role }) {
+  if (typeof role !== "string" || typeof command !== "string" || !commandRunsHarnessCli(command)) return null;
+  return {
+    ruleId: null,
+    reason: withHookMarker("SUBAGENT_HARNESS_CLI",
+      `The ${normalizeAgentType(role).replace(/\s+/g, " ")} agent may not run \`claude\` or \`pi\`: a nested harness session counts as the main session. ` +
+      "Hand back the step instead; the orchestrator runs it. An operator whose main thread started with `--agent` runs it in a terminal."),
   };
 }
 
@@ -391,6 +409,8 @@ function decideBashGateDenyUnmarked(facts) {
   if (mergeOwner) {
     return mergeOwner;
   }
+  const harnessCli = decideSubagentHarnessCliDeny({ command, role });
+  if (harnessCli) return harnessCli;
 
   // COORDINATOR-VERIFY-BOUNDARY: a known code-verification/build entrypoint (bun run
   // verify/test, vitest, npm test/run test/run build, ...) run inline by the dev-loop COORDINATOR

@@ -1098,8 +1098,9 @@ const LAUNCHER_VALUE_FLAG_RE = {
   gtimeout: /^-[sk]$/,
   xargs: /^(?:-[InPLsdEa]|--(?:max-args|max-procs|delimiter|arg-file))$/,
   nice: /^-n$/,
+  ionice: /^-[cnp]$/,
 };
-const SCRIPT_VALUE_FLAG_RE = /^(?:--import|--require|-r|--loader|--experimental-loader|--cwd|--repo-root|--env-file|--conditions|-C)$/;
+export const SCRIPT_VALUE_FLAG_RE = /^(?:--import|--require|-r|--loader|--experimental-loader|--cwd|--repo-root|--env-file|--conditions|-C)$/;
 const EXEC_FLAG_WORD_RE = /^-(?:exec|execdir|ok|okdir)$/;
 
 const SED_IN_PLACE_RE = /^(?:-[a-zA-Z]*i|--in-place)/;
@@ -1345,6 +1346,51 @@ export function commandNamesMergeScript(command) {
   return [joined, decoded].some((text) => /merge-pr\b(?![\w.-]*\.test\.mjs\b)/.test(text.replace(/\$(?=['"])|[\\'"]/g, "")));
 }
 
+/**
+ * Whether a command word is `claude` or `pi` (bare or by path), also behind a wrapper (`env`, `timeout`, `nohup`), in `$(...)`, backticks or `-c`/`eval` text.
+ * A nested harness session sends no subagent fields, so it would count as the main session (ADR 3897).
+ * shortcut: a command-word check, not a boundary; the forms it misses are listed under Residual risk in ADR 3897. Extend when a lane shows one.
+ * @param {string} command @returns {boolean}
+ */
+export function commandRunsHarnessCli(command) {
+  const tok = tokenizeShellCommand(command);
+  const base = (w) => w?.value.split("/").pop() ?? "";
+  // The command words from the head on, launchers skipped. `env -S <text>` yields `split`, the command text it runs.
+  const headOf = (words) => {
+    const { ws } = resolveCommandHead(words);
+    let i = 0;
+    while (ws[i] && (ws[i].env || SHELL_KEYWORD_RE.test(ws[i].value) || LAUNCHER_NAMES.has(base(ws[i])))) {
+      const launcher = base(ws[i++]);
+      if (!LAUNCHER_NAMES.has(launcher)) continue;
+      while (ws[i]?.value.startsWith("-")) {
+        const flag = ws[i++].value;
+        // `command -v <name>` only looks the name up.
+        if (launcher === "command" && /^-[vV]$/.test(flag)) return { ws: [] };
+        const split = launcher === "env" && /^(?:-[iv0]*S|--split-string(?:=|$))(.*)$/s.exec(flag);
+        if (split) return { ws: [], split: [split[1] || ws[i++]?.value, ...ws.slice(i).map((w) => w.value)].join(" ") };
+        if (LAUNCHER_VALUE_FLAG_RE[launcher]?.test(flag)) i++;
+      }
+      if (/^g?timeout$/.test(launcher) && /^\d/.test(ws[i]?.value ?? "")) i++;
+    }
+    return { ws: ws.slice(i) };
+  };
+  const walk = (segments) => segments.some((seg) => {
+    const { ws, split } = headOf(seg.words);
+    const head = base(ws[0]);
+    if (/^(?:claude|pi)$/i.test(head) || (split && commandRunsHarnessCli(split))) return true;
+    // Only these receivers run a payload word; `git -C <dir>` and `tar -czf` look like exec flags and do not.
+    // A shell name anywhere counts, because an unlisted wrapper (`caffeinate`, `find -exec`) can hand it the payload.
+    // `git -x` runs a command only under `rebase` (`git clean -x` does not).
+    const has = (re) => ws.some((w) => re.test(w.value));
+    const runsPayload = seg.words.some((w) => !w.op && /^(?:(?:ba|z|da|k|c|tc|mk|a)?sh|fish)$/i.test(base(w))) ||
+      ws[0]?.value.startsWith("$") || /^(?:su|script|flock|eval|watch|trap)$/.test(head) ||
+      (head === "git" && (has(/^--exec(?:=.*)?$/) || (has(/^-x$/) && has(/^rebase$/))));
+    return seg.words.some((w, k) =>
+      (runsPayload && !w.op && isPayloadWord(seg.words, k) && commandRunsHarnessCli(w.value.replace(/^--exec=/, ""))) || walk(w.subs.flatMap((sub) => sub.segments)));
+  });
+  return tok.ticks.some((t) => commandRunsHarnessCli(t.slice(1, -1))) || walk(tok.segments);
+}
+
 // git accepts any unique prefix of a long option: `--de`..`--delete` (`--d` also names `--dry-run`) and `--no-v`..`--no-verify`.
 const DELETE_SRC = "--de(?:l(?:e(?:te?)?)?)?";
 const NO_VERIFY_SRC = "--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?";
@@ -1355,10 +1401,10 @@ const HOOKS_PATH_CONFIG_RE = /^(?:-c)?core\.hookspath=/i;
 /**
  * The words of a segment with the command head resolved: env assignments, LAUNCHER_NAMES words, shell keywords, the duration after `timeout`/`gtimeout` and a leading `(` are skipped.
  * Returns `{ ws, i }`: the non-operator words (a leading unquoted `(` stripped) and the index of the command word.
- * @returns {{ ws: {raw:string,value:string,env:boolean}[], i: number }}
+ * @returns {{ ws: {raw:string,value:string,env:boolean,word:object}[], i: number }} `word` is the tokenizer word.
  */
-function resolveCommandHead(words) {
-  const ws = words.filter((w) => !w.op).map((w) => ({ raw: w.raw, value: w.single || w.double || w.ansi ? w.value : w.value.replace(/^\(+/, ""), env: ENV_ASSIGNMENT_WORD_RE.test(w.raw), quoted: w.single || w.double || w.ansi })).filter((w) => w.quoted || w.value);
+export function resolveCommandHead(words) {
+  const ws = words.filter((w) => !w.op).map((w) => ({ word: w, raw: w.raw, value: w.single || w.double || w.ansi ? w.value : w.value.replace(/^\(+/, ""), env: ENV_ASSIGNMENT_WORD_RE.test(w.raw), quoted: w.single || w.double || w.ansi })).filter((w) => w.quoted || w.value);
   let i = 0;
   while (i < ws.length && (ws[i].env || SHELL_KEYWORD_RE.test(ws[i].value) || LAUNCHER_NAMES.has(ws[i].value))) {
     i += /^g?timeout$/.test(ws[i].value) && /^\d/.test(ws[i + 1]?.value) ? 2 : 1;

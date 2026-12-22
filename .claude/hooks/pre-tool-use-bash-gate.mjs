@@ -2,6 +2,9 @@
 /**
  * PreToolUse Bash gate hook (#773).
  *
+ * An allowed main-session call that names the merge script also writes the one-use merge-owner grant
+ * that the merge wrapper consumes (ADR 3897).
+ *
  * Blocks these commands on the target repo; everything else passes through:
  *   - `gh pr create` — blocked outright (no gate evidence to check): PR creation must flow through
  *     the canonical wrapper scripts/github/create-pr.mjs (dev-loops pr create), which always drafts
@@ -73,6 +76,7 @@ import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { indexedPullBinding, listCheckouts, parseFixerPullCommand, parseTemplatePullBinding, parseWorkerContextPull, recordFixerAgentBinding } from "./_fixer-grants.mjs";
 import {
   commandContainsGhPrMerge,
+  commandNamesMergeScript,
   extractPrNumberFromGhPrReadyAnywhere,
   extractPrNumberFromGhPrMergeAnywhere,
   normalizeGitHubRepoSlug,
@@ -84,6 +88,7 @@ import {
   UNRESOLVABLE_WORD_RE,
 } from "./_bash-command-classify.mjs";
 import { classifyRepoMutation } from "./_worktree-guard.mjs";
+import { writeMergeOwnerGrant } from "./_ask-merge-approval.mjs";
 
 import { readHookInput, emitDeny, emitAllow } from "./_hook-io.mjs";
 
@@ -382,5 +387,10 @@ if (writeKind === "body") {
     "Edit an issue body through `dev-loops-run cli/index.mjs issue edit`. " +
     "If a data word with many comma brace groups (a JSON or jq argument) tripped the size limit, write the data to a file and let a launcher command read it.",
   ));
+}
+// merge_owner_required: only a main-session call (neither subagent field) gets the one-use grant the merge wrapper consumes.
+if (typeof command === "string" && !("agent_id" in input) && !("agent_type" in input) && commandNamesMergeScript(command)) {
+  // A write error leaves the decision unchanged; the wrapper then refuses with its recovery.
+  try { writeMergeOwnerGrant(command); } catch {}
 }
 emitAllow();
