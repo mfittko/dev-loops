@@ -62,6 +62,8 @@ file, falls to stopping the process that serves `<readyUrl>`.
 
 The dependency install stop also carries a `recovery` (read `depInstall.detail`, fix the cause in the worktree, remove that worktree's own `node_modules` so that the re-run installs again, re-run provision with a new `--out` path, and set `CI=true` on that re-run when the detail holds `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`); provision never sets `CI` itself.
 
+Do not start the app in the shell, because provision starts it. A shell start meets the `COPILOT-FOLLOWUP-WAIT-TOOLS` deny or the `ready-url-in-use` stop.
+
 Every stage (provision, drive, diagnose, report, teardown) accepts `--out <p>`. It writes the full result JSON
 to `<p>` (creating the parent directory, overwriting an existing file) whatever `--jq` or `--silent` do. Run a stage with
 `--out <file> --silent` and pass `<file>` to the next stage's result flag (`--provision-result`,

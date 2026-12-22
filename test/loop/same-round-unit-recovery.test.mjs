@@ -164,7 +164,16 @@ for (const [state, damage] of [["missing", (file) => rm(file)], ["truncated", (f
   });
 }
 
-test("schema-invalid results are named by angle and key, count as finished for --pending, and join the original plan once corrected", async () => {
+test("a pulled unit with a schema-invalid result is replaced in the same round, alone, and fan-in passes", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pull(third);
+    await round.write("pr-description", "clean", undefined, { verifiedItems: ["AC1"] });
+    await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
+test("schema-invalid results are named by angle and key, stay pending for --pending, and join the replacement plan once corrected", async () => {
   await withRound(async (round) => {
     const units = round.emit().units;
     for (const unit of units) {
@@ -181,13 +190,14 @@ test("schema-invalid results are named by angle and key, count as finished for -
     assert.doesNotMatch(refusal, /pr-description/);
 
     const retry = round.retryPending();
-    assert.notEqual(retry.status, 0);
-    assert.match(`${retry.stderr}${retry.stdout}`, /every pending unit already finished/);
-    assert.deepEqual((await round.readPlan()).units.map((unit) => unit.executionIdentity), units.map((unit) => unit.executionIdentity));
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    const replacement = JSON.parse(retry.stdout);
+    assert.deepEqual(replacement.units.map((unit) => unit.angles), [["srp"], ["soc"]]);
+    for (const unit of replacement.units) round.pull(unit);
 
     await round.write("srp", "findings_present", undefined, { findings: [{ severity: "low", summary: "kept srp finding" }] });
     await round.write("soc", "clean");
-    const done = round.fanin("--expected-dispatch-units", "3");
+    const done = round.fanin("--expected-dispatch-units", String(replacement.count));
     assert.equal(done.status, 0, done.stderr || done.stdout);
     assert.match(JSON.stringify(await round.readLedger()), /kept srp finding/);
   });

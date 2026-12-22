@@ -6848,6 +6848,21 @@ test("readCompletedAnglesForHead: an artifact with a verifiedItems entry outside
   }
 });
 
+test("readCompletedAnglesForHead: an artifact that validateAngleResult rejects is not complete; a valid sibling is", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
+  try {
+    const tmpRoot = path.join(repoRoot, "tmp");
+    const key = { repo: "owner/repo", pr: 65, gate: "draft_gate", headSha: "abc1234", tmpRoot };
+    const dir = buildGateReviewsDir(key);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "correctness.json"), JSON.stringify({ angle: "correctness", verdict: "clean", headSha: "abc1234", findings: [], verifiedItems: ["AC1"] }), "utf8");
+    await writeFile(path.join(dir, "scope.json"), JSON.stringify({ angle: "scope", verdict: "clean", headSha: "abc1234", findings: [] }), "utf8");
+    assert.deepEqual(await readCompletedAnglesForHead(key), ["scope"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("readCompletedAnglesForHead: collects a clean per-angle artifact stamped at this head", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
