@@ -1730,6 +1730,10 @@ export function buildGateCoordinationEvaluatorInput({
     draftGateMarker: context.gateEvidence.draftGateMarker,
     preApprovalGate: context.gateEvidence.preApprovalGate,
     preApprovalGateMarker: context.gateEvidence.preApprovalGateMarker,
+    // GATE-EXEC-LIGHT-ESCALATION: the inline verdicts that the merge check refuses for the gate:full label, from the same facts it reads.
+    gateFullInvalidated: context.gateEvidence.fanoutEnforcement?.hasFullLabel === true
+      ? context.gateEvidence.fanoutEnforcement.gates.filter((gate) => gate.executionMode === "inline_single_agent").map((gate) => gate.name)
+      : [],
     refinementArtifact: context.refinementArtifact,
     postConvergenceSignificantChange,
     draftRoundRefused,
