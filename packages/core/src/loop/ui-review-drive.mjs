@@ -306,6 +306,8 @@ export async function driveUiReview(
     };
   }
   record(`authenticated: ${auth.detail ?? "session established"}`);
+  // The listener buffers are append-only, so this count marks the end of the login window.
+  const loginResponseCount = getCapturedEvents()?.responses?.length ?? 0;
 
   // 2. Dismiss known interstitials ONCE per browser context (config-declared).
   const dismiss = await dismissInterstitials({ interstitials });
@@ -369,8 +371,14 @@ export async function driveUiReview(
   // 5. Collate the out-of-band captures: listener events + the server-log tail.
   const events = getCapturedEvents() ?? {};
   const serverLogTail = await readServerLogTail();
+  // A 401 before the confirmed login is the signed-out session probe: log it, do not classify it.
+  const responses = (events.responses ?? []).filter((r, i) => {
+    if (i >= loginResponseCount || r.status !== 401) return true;
+    record(`login window: 401 at ${r.url} before the session was confirmed (diagnostic)`);
+    return false;
+  });
   const failures = classifyFailures({
-    responses: events.responses ?? [],
+    responses,
     requestFailures: events.requestFailures ?? [],
     pageErrors: events.pageErrors ?? [],
     serverLogTail,
