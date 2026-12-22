@@ -27,4 +27,4 @@ A `grouped` base keeps its packing allowance: a recorded unit that unions whole 
 
 A finer head regroup whose recorded units pack head units across base unit boundaries: the reviewer count can fall to ceil(fresh angles / 5) under a `grouped` base. Closing it needs a bin-packing floor; it is recorded as a residual risk in ADR 4302.
 
-The base-side count takes the angle names and order from the head pool, so a head rename or reorder can change how base groups match. A `per-angle` base and a base `maxAnglesPerGroup` of 1 are not affected.
+The base-side count takes the angle names and order from the head pool, so a head rename or reorder can change how base groups match. A `per-angle` base, and a base `maxAnglesPerGroup` of 1 with no configured group of two or more angles, are not affected.

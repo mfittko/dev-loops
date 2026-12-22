@@ -275,7 +275,8 @@ worktree). The config sources of a valid fan-out are split per key:
   `gates.fanout` has a base unit-count floor. The check resolves the ledger's angles with the head
   settings and with the base `gates.fanout.mode`, `groups` and `maxAnglesPerGroup`, cap-splits each
   unit at 5 angles and counts the units that hold a fresh angle. A lower head count fails a
-  `fanout_fanin` gate. The recovery is to restore the base `gates.fanout` settings at the PR head,
+  `fanout_fanin` gate. A head rename of a member of a base group can raise the base count, and the
+  check then refuses the head. The recovery is to restore the base `gates.fanout` settings at the PR head,
   or align the invoking checkout's `.pi/dev-loop/defaults` with the base, then rerun the gate round.
   A change that lowers the unit count cannot merge through its own PR. The floor follows the base
   branch tip, so when the base changed `gates.fanout` after the branch point, merge the base branch

@@ -1008,7 +1008,8 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
  * angle-contract config they're checked against was still the invoking
  * checkout's, producing false out-of-pool violations for renamed or regrouped
  * angles. A missing base mandatory angle is a real violation: the floor from
- * the policy config (loadPolicyConfig) keeps it required.
+ * the policy config (loadPolicyConfig) keeps it required. The base unit-count
+ * floor can still refuse a rename or a regroup.
  *
  * extensionDefaults come from the running toolchain and `.pi/dev-loop/defaults`
  * from `repoRoot` on disk — only the `.devloops` primary-override layer is

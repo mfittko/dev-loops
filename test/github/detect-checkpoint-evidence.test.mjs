@@ -3195,8 +3195,9 @@ test("buildFanoutEnforcement accepts a light inline verdict for source + test + 
 
 // ---------------------------------------------------------------------------
 // The angle pool and fanout groups resolve from the PR HEAD commit's config, so
-// a regroup or pool edit validates from any checkout. Mandatory angles are the
-// union of the base ref's and the head's, so a head cannot narrow them.
+// a regroup or pool edit validates from any checkout, unless the base unit-count
+// floor refuses it. Mandatory angles are the union of the base ref's and the
+// head's, so a head cannot narrow them.
 // ---------------------------------------------------------------------------
 
 // requireFanoutProvenance stays off (default) in these fixtures: it only
