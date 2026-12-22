@@ -1539,6 +1539,8 @@ test("a subagent command whose command word is claude or pi is denied, and the m
     "sh -c 'pi -p x'", "sudo bash -lc 'claude -p x'", "eval 'claude -p x'", "trap 'claude -p x' EXIT", "watch 'pi -p x'", "bash <<< 'claude -p x'",
     "git rebase -x 'claude -p x' main", "git rebase --exec='claude -p x' main", "/usr/local/bin/Claude", "PI -p x",
     "env -S 'claude -p x'", "env -iS'pi -p x'", "env --split-string='claude -p x'", "env --split-string 'FOO=1 claude'",
+    "$SHELL -c 'claude -p x'", "su -c 'claude -p x'", "script -c 'claude -p x' log", "flock /tmp/l -c 'claude -p x'",
+    "caffeinate -i bash -c 'claude -p x'", "find . -exec sh -c 'claude -p x' \\;", "Bash -c 'claude -p x'", "ionice -c 3 claude",
   ]) {
     const deny = decideBashGateDeny({ ...BASE, role: "developer", command });
     assert.match(deny?.reason ?? "", /stop: escalate; SUBAGENT_HARNESS_CLI;/, command);
@@ -1546,7 +1548,7 @@ test("a subagent command whose command word is claude or pi is denied, and the m
   }
   for (const command of ["grep -n claude README.md", "ls .claude", "echo pi", "command -v claude", "git log --grep pi", "cat docs/pi",
     "git -C /wt diff -- scripts/claude", "git -C /wt log -- packages/core/src/claude", 'git -C /wt commit -m "claude hook fix"', "tar -czf /tmp/x.tgz scripts/claude",
-    "env -S 'echo claude'",
+    "env -S 'echo claude'", "git clean -x -- scripts/claude",
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
   }

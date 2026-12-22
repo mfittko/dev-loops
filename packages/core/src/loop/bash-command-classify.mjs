@@ -1097,6 +1097,7 @@ const LAUNCHER_VALUE_FLAG_RE = {
   gtimeout: /^-[sk]$/,
   xargs: /^(?:-[InPLsdEa]|--(?:max-args|max-procs|delimiter|arg-file))$/,
   nice: /^-n$/,
+  ionice: /^-[cnp]$/,
 };
 const SCRIPT_VALUE_FLAG_RE = /^(?:--import|--require|-r|--loader|--experimental-loader|--cwd|--repo-root|--env-file|--conditions|-C)$/;
 const EXEC_FLAG_WORD_RE = /^-(?:exec|execdir|ok|okdir)$/;
@@ -1347,7 +1348,7 @@ export function commandNamesMergeScript(command) {
 /**
  * Whether a command word is `claude` or `pi` (bare or by path), also behind a wrapper (`env`, `timeout`, `nohup`), in `$(...)`, backticks or `-c`/`eval` text.
  * A nested harness session sends no subagent fields, so it would count as the main session (ADR 3897).
- * shortcut: `npx`/`bunx` forms, a script file, a variable-held name and a heredoc piped into a shell are not seen; extend when a lane shows one.
+ * shortcut: a command-word check, not a boundary; the forms it misses are listed under Residual risk in ADR 3897. Extend when a lane shows one.
  * @param {string} command @returns {boolean}
  */
 export function commandRunsHarnessCli(command) {
@@ -1377,7 +1378,12 @@ export function commandRunsHarnessCli(command) {
     const head = base(ws[0]);
     if (/^(?:claude|pi)$/i.test(head) || (split && commandRunsHarnessCli(split))) return true;
     // Only these receivers run a payload word; `git -C <dir>` and `tar -czf` look like exec flags and do not.
-    const runsPayload = /^(?:(?:ba|z|da|k|c|tc|mk|a)?sh|fish|eval|watch|trap)$/.test(head) || (head === "git" && ws.some((w) => /^(?:-x|--exec(?:=.*)?)$/.test(w.value)));
+    // A shell name anywhere counts, because an unlisted wrapper (`caffeinate`, `find -exec`) can hand it the payload.
+    // `git -x` runs a command only under `rebase` (`git clean -x` does not).
+    const has = (re) => ws.some((w) => re.test(w.value));
+    const runsPayload = seg.words.some((w) => !w.op && /^(?:(?:ba|z|da|k|c|tc|mk|a)?sh|fish)$/i.test(base(w))) ||
+      ws[0]?.value.startsWith("$") || /^(?:su|script|flock|eval|watch|trap)$/.test(head) ||
+      (head === "git" && (has(/^--exec(?:=.*)?$/) || (has(/^-x$/) && has(/^rebase$/))));
     return seg.words.some((w, k) =>
       (runsPayload && !w.op && isPayloadWord(seg.words, k) && commandRunsHarnessCli(w.value.replace(/^--exec=/, ""))) || walk(w.subs.flatMap((sub) => sub.segments)));
   });

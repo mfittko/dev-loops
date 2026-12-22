@@ -40,7 +40,7 @@ Narrower gaps:
 - A grant written before a later hook, a permission prompt or the operator denies the command stays valid for 30 seconds.
 - A native Codex child with `DEVLOOPS_DETACHED=1` is rejected by the context reader, so it counts as no child.
 - A nested harness session that the command-word deny does not see (`npx`, `bunx`, a script file, a variable-held name), an agent-team teammate and a Pi child without a role tag that is no native async child count as main sessions.
-- The command-word deny also misses other launcher forms (`exec -a`, `stdbuf` with flags, `find -exec`, `script`, a subshell behind a launcher) and the repository launchers `headless-dev-loop.mjs` and `loop claude-launch`.
+- The command-word deny also misses other launcher forms (`exec -a`, `stdbuf` with flags, `find -exec`, `script`, `flock` or `caffeinate` that runs the harness directly, a subshell behind a launcher), a heredoc or a pipe that feeds a shell, another interpreter that starts the harness, and the repository launchers `headless-dev-loop.mjs` and `loop claude-launch`.
 - An unused grant file stays on disk until the next consume deletes it.
 - A merge must be one plain command with literal arguments.
 - The 30 seconds include the time of a permission prompt and of earlier commands in the same Bash call.
