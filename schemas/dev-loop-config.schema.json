@@ -1824,11 +1824,12 @@
                 "deleteCommand": {
                   "type": "string",
                   "minLength": 1
+                },
+                "withWorktree": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
-              "required": [
-                "deleteCommand"
-              ],
               "additionalProperties": false
             }
           },
