@@ -3778,7 +3778,12 @@ const floorDevloops = (...angleLines) => [
 ].join("\n");
 const MANDATORY_SEC = floorDevloops("      - name: sec", "        mandatory: true");
 
-async function withFloorRepo({ base, head, invoking }, run) {
+const writeDefaults = async (dir, content) => {
+  await mkdir(path.join(dir, ".pi", "dev-loop"), { recursive: true });
+  await writeFile(path.join(dir, ".pi", "dev-loop", "defaults.yaml"), content, "utf8");
+};
+
+async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-base-floor-"));
   try {
     const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -3792,6 +3797,7 @@ async function withFloorRepo({ base, head, invoking }, run) {
       g("commit", "-qm", "c", "--allow-empty");
       return g("rev-parse", "HEAD").trim();
     };
+    if (baseDefaults) await writeDefaults(dir, baseDefaults);
     const baseSha = await commit(base);
     g("update-ref", "refs/remotes/origin/main", baseSha);
     const headSha = await commit(head);
@@ -3834,7 +3840,7 @@ async function withFloorRepo({ base, head, invoking }, run) {
 const missesSec = (result) => result.failures.some((f) => f.includes("missing mandatory angle(s): sec;"));
 const baseRefused = (ref) => (error) => error.code === "config_load_failed"
   && error.message.includes(`origin/${ref}`)
-  && error.message.includes(`run \`git fetch origin ${ref}\` or fix the base .devloops, then call merge-pr again`);
+  && error.message.includes(`run \`git fetch origin ${ref}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`);
 
 test("base floor: a head that disables a base mandatory angle fails coverage", async () => {
   const head = floorDevloops("      - name: sec", "        enabled: false");
@@ -3874,14 +3880,50 @@ test("base floor: an invalid base .devloops fails closed with config_load_failed
   });
 });
 
-test("base config: an invalid disk defaults file is not reported as a base config error", async () => {
-  await withFloorRepo({ base: MANDATORY_SEC, head: MANDATORY_SEC }, async ({ dir, enforce }) => {
-    await mkdir(path.join(dir, ".pi", "dev-loop"), { recursive: true });
-    await writeFile(path.join(dir, ".pi", "dev-loop", "defaults.yaml"), "version: 1\ngates:\n  requireFanoutEvidence: notabool\n", "utf8");
-    await assert.rejects(enforce(["dry"]), (error) => error.code === "config_load_failed"
-      && error.message.includes("defaults.yaml")
-      && !error.message.includes("base config at")
-      && !error.message.includes("git fetch origin"));
+const DEFAULTS_FANOUT_OFF = "version: 1\ngates:\n  requireFanoutEvidence: false\n";
+
+test("base defaults: a disk defaults key the base omits does not turn off enforcement", async () => {
+  await withFloorRepo({ base: null, head: null }, async ({ dir, enforce }) => {
+    await writeDefaults(dir, DEFAULTS_FANOUT_OFF);
+    const { fanoutEnforcement } = await enforce(["dry"]);
+    assert.equal(fanoutEnforcement.required, true);
+  });
+});
+
+test("base defaults: a key in the origin/<base> defaults file applies without a disk file", async () => {
+  await withFloorRepo({ base: null, head: null, baseDefaults: DEFAULTS_FANOUT_OFF }, async ({ dir, enforce }) => {
+    await rm(path.join(dir, ".pi"), { recursive: true, force: true });
+    const { fanoutEnforcement } = await enforce(["dry"]);
+    assert.equal(fanoutEnforcement.required, false);
+  });
+});
+
+test("base defaults: an oversized base defaults blob fails closed with config_load_failed and the recovery", async () => {
+  const oversized = `${DEFAULTS_FANOUT_OFF}# padding: ${"x".repeat(9 * 1024 * 1024)}\n`;
+  await withFloorRepo({ base: null, head: null, baseDefaults: oversized }, async ({ enforce }) => {
+    await assert.rejects(enforce(["dry"]), baseRefused("main"));
+  });
+});
+
+test("base defaults: a schema-invalid base defaults file fails closed with config_load_failed and the recovery", async () => {
+  const invalid = "version: 1\ngates:\n  requireFanoutEvidence: notabool\n";
+  await withFloorRepo({ base: null, head: null, baseDefaults: invalid }, async ({ enforce }) => {
+    await assert.rejects(enforce(["dry"]), baseRefused("main"));
+  });
+});
+
+test("base defaults: without a base ref name the disk defaults file applies", async () => {
+  await withFloorRepo({ base: null, head: null }, async ({ dir, enforce }) => {
+    await writeDefaults(dir, DEFAULTS_FANOUT_OFF);
+    const { fanoutEnforcement } = await enforce(["dry"], { baseRefName: null });
+    assert.equal(fanoutEnforcement.required, false);
+  });
+});
+
+test("readHeadDevloopsSource with the defaults base name returns the base blob", async () => {
+  await withFloorRepo({ base: null, head: null, baseDefaults: DEFAULTS_FANOUT_OFF }, async ({ dir }) => {
+    assert.deepEqual(readHeadDevloopsSource(dir, "origin/main", ".pi/dev-loop/defaults"),
+      { ok: true, raw: DEFAULTS_FANOUT_OFF, path: ".pi/dev-loop/defaults.yaml" });
   });
 });
 

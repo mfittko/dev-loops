@@ -59,7 +59,7 @@ Required:
   --pr <number>         Pull request number
 Optional:
   --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>,
-                          and reads the .devloops policy config from origin/<base>
+                          and reads the .devloops and .pi/dev-loop/defaults policy config from origin/<base>
   --patch-id <hex>        40-hex patch-id from the approveMergeLine of merge-pr --check (the only supported source: pinned git diff -U3 --binary --no-renames origin/<base>...<head> | git patch-id --verbatim); set only by merge-pr and advisory (merge-pr re-checks); lets an "approve merge <sha> patch-id <hex>" comment satisfy the size gate
   --head-declared-keys <json>  Dotted config key paths the PR head's own schema declares
                           ({"declaredKeys":[...]}); a head-only unknown key listed there is tolerated
@@ -885,8 +885,9 @@ const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined });
 
 /**
- * Read a commit-ish's committed `.devloops` (bare, then `.yaml`/`.yml`/
- * `.json`, matching loadDevLoopConfig's own disk precedence) via `git show`.
+ * Read a commit-ish's committed config file `baseName` (default `.devloops`;
+ * bare, then `.yaml`/`.yml`/`.json`, matching loadDevLoopConfig's own disk
+ * precedence) via `git show`.
  * The ref is any commit-ish: a PR head SHA or `origin/<base>`.
  * Git worktrees of the same repo share one object store, so this succeeds
  * from ANY checkout as long as the head commit was fetched into ANY of
@@ -905,9 +906,9 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  *   this ref — a legitimate "PR head has no primary override" state, not a
  *   failure.
  */
-export function readHeadDevloopsSource(repoRoot, headSha) {
+export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops") {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
-    const relPath = `.devloops${ext}`;
+    const relPath = `${baseName}${ext}`;
     const ref = `${headSha}:${relPath}`;
     try {
       // Existence probe FIRST, separate from the content read below, so a
@@ -937,7 +938,7 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
     execFileSync("git", ["cat-file", "-e", `${headSha}^{commit}`], {
       cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"],
     });
-    return { ok: true, raw: null, path: ".devloops" };
+    return { ok: true, raw: null, path: baseName };
   } catch {
     return { ok: false };
   }
@@ -975,8 +976,8 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDe
   });
   // A HEAD-ATTRIBUTABLE error (the head override itself, or the final merged
   // validation it can break) fails closed with config_load_failed; never fall
-  // back to the policy config. Errors in the other layers are the policy
-  // strict load's concern, not the head's.
+  // back to the policy config. Errors in the other layers are not the head's
+  // concern.
   const headAttributable = (error) => error.layer === "devloops" || error.layer === "merged";
   const headErrors = (loaded.errors ?? []).filter(headAttributable);
   // A PR that adds a config key only its own (newer) schema knows is rejected by
@@ -1004,15 +1005,16 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
   if (!baseRefName) return (await loadDevLoopConfigStrict({ repoRoot })).config;
   const ref = `origin/${baseRefName}`;
   const source = readHeadDevloopsSource(repoRoot, ref);
-  const loaded = source.ok
-    ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path } })
-    : { errors: [{ message: ".devloops could not be read", layer: "devloops" }] };
-  // The base recovery cannot clear an error of a disk defaults layer, so those keep their own messages.
-  if (!(loaded.errors ?? []).some((e) => e.layer === "devloops" || e.layer === "merged")) return assertConfigLoaded(loaded).config;
+  const defaults = readHeadDevloopsSource(repoRoot, ref, ".pi/dev-loop/defaults");
+  const loaded = source.ok && defaults.ok
+    ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path }, defaultsOverride: { raw: defaults.raw, path: defaults.path } })
+    : { errors: [{ message: `${source.ok ? ".pi/dev-loop/defaults" : ".devloops"} could not be read`, layer: source.ok ? "defaults" : "devloops" }] };
+  // The base recovery cannot clear an error of the toolchain's extension defaults, so that keeps its own message.
+  if (!(loaded.errors ?? []).some((e) => e.layer !== "extensionDefaults")) return assertConfigLoaded(loaded).config;
   const failure = configLoadFailure(loaded);
   throw new ConfigLoadFailedError({
     ...failure,
-    errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops, then call merge-pr again`],
+    errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`],
   });
 }
 

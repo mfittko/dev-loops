@@ -2045,6 +2045,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
  * @property {string} [repoRoot] - Path to repository root (default: process.cwd())
  * @property {string} [extensionDefaultsBasePath] - Base path (no extension) to extension defaults; overrides the package-relative default
  * @property {{ raw: string|null, path?: string }} [devloopsOverride] - When present, sources the devloops (primary override) layer from `raw` instead of reading `<repoRoot>/.devloops*` off disk; `raw: null` means "no .devloops at this source" (a legitimate state, distinct from omitting the option entirely, which reads disk as usual)
+ * @property {{ raw: string|null, path?: string }} [defaultsOverride] - Same contract as `devloopsOverride`, for the `<repoRoot>/.pi/dev-loop/defaults*` layer
  */
 
 /**
@@ -2073,36 +2074,33 @@ export async function loadDevLoopConfig(options = {}) {
   merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot });
 
 
-  merged = await applyLayer(merged, defaultsPath, "defaults", warnings, errors, { repoRoot });
-
-  // `devloopsOverride` sources the devloops (primary override) layer's
-  // content directly instead of reading this checkout's disk file — used to
-  // resolve config from a different ref (e.g. a PR head commit, read via git)
-  // while extensionDefaults and .pi/dev-loop/defaults still come from
-  // repoRoot on disk. Presence of the key (even `{ raw: null }`,
-  // meaning "no .devloops at that ref") switches modes; omitting the option
-  // entirely preserves today's disk-read behavior.
-  if (options.devloopsOverride !== undefined) {
-    const { raw, path: overridePath = devloopsPath } = options.devloopsOverride ?? {};
-    if (typeof raw === "string") {
-      try {
-        const data = parseConfigContent(raw, overridePath);
-        merged = applyParsedLayer(merged, overridePath, data, "devloops", warnings, errors, repoRoot);
-      } catch (err) {
-        errors.push({
-          path: overridePath,
-          message: `${path.basename(overridePath)}: ${err.message}`,
-          layer: "devloops",
-        });
-      }
+  // An override sources a repo layer's content from somewhere else (e.g. a git
+  // ref) instead of this checkout's disk file. Presence of the option (even
+  // `{ raw: null }`, meaning "no file at that source") switches modes; omitting
+  // it reads disk. extensionDefaults always come from the running toolchain.
+  const applyRepoLayer = async (override, fallbackPath, layer) => {
+    if (override === undefined) {
+      // A missing file leaves `merged` unchanged; an unreadable one is
+      // recorded as a structured error by applyLayer.
+      merged = await applyLayer(merged, fallbackPath, layer, warnings, errors, { repoRoot });
+      return;
     }
-    // raw == null: no .devloops present at the overridden source — leave
-    // `merged` at extensionDefaults+defaults.
-  } else {
-    // A missing .devloops leaves `merged` unchanged; an unreadable one is
-    // recorded as a structured error by applyLayer.
-    merged = await applyLayer(merged, devloopsPath, "devloops", warnings, errors, { repoRoot });
-  }
+    const { raw, path: overridePath = fallbackPath } = override ?? {};
+    if (typeof raw !== "string") return;
+    try {
+      const data = parseConfigContent(raw, overridePath);
+      merged = applyParsedLayer(merged, overridePath, data, layer, warnings, errors, repoRoot);
+    } catch (err) {
+      errors.push({
+        path: overridePath,
+        message: `${path.basename(overridePath)}: ${err.message}`,
+        layer,
+      });
+    }
+  };
+
+  await applyRepoLayer(options.defaultsOverride, defaultsPath, "defaults");
+  await applyRepoLayer(options.devloopsOverride, devloopsPath, "devloops");
 
   // Validate final merged config
   const result = DevLoopConfigSchema.safeParse(merged);
