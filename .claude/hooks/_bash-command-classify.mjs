@@ -1849,7 +1849,7 @@ export function commandIsSleepLoop(command) {
   };
   let moreSegments = false;
   const LIST_LOOP_HEADERS = new Map([
-    ["select", /^\w+(?: ?\(| (?:in|do|\{)(?!\w)|$)/],
+    ["select", /^\w+(?: \(| (?:in|do|\{)(?!\w)|$)/],
     ["foreach", /^\w+(?: \w+)*?(?: ?\(| (?:in|do|\{)(?!\w)|$)/], // zsh takes several names
   ]);
   const base = (w) => w.replace(/^[<>]?\(+/, "").replace(/^.*\//, "");
