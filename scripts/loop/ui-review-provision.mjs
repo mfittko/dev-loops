@@ -188,13 +188,20 @@ export function ensureOwnNodeModules(worktreePath) {
   return true;
 }
 
-/** Printable install output: no ANSI/control characters, no URL userinfo, last 2000 characters. */
-function installDiagnostic(text) {
+/** Printable command output: no ANSI/control characters, no URL userinfo, last 2000 characters. */
+function outputDiagnostic(text) {
   return stripVTControlCharacters(String(text ?? ""))
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu, "")
     .replace(/\/\/[^\s/]*@/gu, "//***@")
     .trim()
-    .slice(-2000); // package managers print the error at the end
+    .slice(-2000); // commands print the error at the end
+}
+
+/** Suffix for a "… failed" detail: exit status, then the first non-empty of stderr, stdout and message. */
+function failureDetail(err) {
+  const output = [err.stderr, err.stdout, err.message].map(outputDiagnostic).find(Boolean);
+  const exit = typeof err.status === "number" ? ` (exit ${err.status})` : "";
+  return `${exit}${output ? `: ${output}` : ""}`;
 }
 
 /** Frozen install (matching the present lockfile) in the worktree, after ensuring it owns its node_modules. */
@@ -208,9 +215,7 @@ export function installDeps({ worktreePath }, exec = execFileSync) {
     exec(bin, args, { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     return Promise.resolve({ ok: true, detail: materialized ? `${label} (materialized own node_modules)` : label });
   } catch (err) {
-    const output = [err.stderr, err.stdout, err.message].map(installDiagnostic).find(Boolean);
-    const exit = typeof err.status === "number" ? ` (exit ${err.status})` : "";
-    return Promise.resolve({ ok: false, detail: `${label} failed${exit}${output ? `: ${output}` : ""}` });
+    return Promise.resolve({ ok: false, detail: `${label} failed${failureDetail(err)}` });
   }
 }
 
@@ -233,9 +238,8 @@ export function inspectMigrations({ recipe, runCwd }) {
   try {
     out = runShell(recipe.migrate.statusCommand, cwd);
   } catch (err) {
-    const msg = (err.stderr ?? err.message ?? "migration status failed").toString().trim();
     // Safety block: cannot verify migrations -> treat as a destructive/blocked case.
-    return Promise.resolve({ pending: ["<status-unavailable>"], destructive: [`migration status failed: ${msg}`], detail: "status command failed" });
+    return Promise.resolve({ pending: ["<status-unavailable>"], destructive: [`migration status failed${failureDetail(err)}`], detail: "status command failed" });
   }
   const pending = out.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
   const re = new RegExp(recipe.migrate.destructivePattern, "iu");
@@ -249,8 +253,7 @@ function applyMigrations({ recipe, runCwd }) {
     runShell(recipe.migrate.applyCommand, cwd);
     return Promise.resolve({ ok: true, applied: 1, detail: "apply command ran" });
   } catch (err) {
-    const msg = (err.stderr ?? err.message ?? "migration apply failed").toString().trim();
-    return Promise.resolve({ ok: false, applied: 0, detail: `apply failed: ${msg}` });
+    return Promise.resolve({ ok: false, applied: 0, detail: `apply failed${failureDetail(err)}` });
   }
 }
 
@@ -314,7 +317,7 @@ export function assertNotPrimary({ worktreePath, repoRoot }) {
   try {
     listOutput = execFileSync("git", ["worktree", "list"], { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   } catch (err) {
-    return { ok: false, message: `git worktree list failed: ${(err.stderr ?? err.message ?? "").toString().trim()}` };
+    return { ok: false, message: `git worktree list failed${failureDetail(err)}` };
   }
   const mainWorktreePath = parseMainWorktreePath(listOutput);
   // The loop's own namespace (<repoRoot>/tmp/worktrees/...) is a linked worktree
@@ -350,22 +353,21 @@ export function assertNotPrimary({ worktreePath, repoRoot }) {
  */
 export async function pinPrHead({ worktreePath, pr }) {
   const git = (args) => execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  const reason = (err) => (err.stderr ?? err.message ?? "").toString().trim();
   const ref = `refs/dev-loops/pr-${pr}/head`;
   try {
     git(["fetch", "--quiet", "origin", `+refs/pull/${pr}/head:${ref}`]);
   } catch (err) {
-    return { ok: false, detail: `git fetch refs/pull/${pr}/head failed: ${reason(err)}` };
+    return { ok: false, detail: `git fetch refs/pull/${pr}/head failed${failureDetail(err)}` };
   }
   try {
     git(["checkout", "--detach", ref]);
   } catch (err) {
-    return { ok: false, detail: `git checkout --detach ${ref} failed: ${reason(err)}` };
+    return { ok: false, detail: `git checkout --detach ${ref} failed${failureDetail(err)}` };
   }
   try {
     return { ok: true, sha: git(["rev-parse", "HEAD"]).trim(), detail: `detached at refs/dev-loops/pr-${pr}/head (mirrors refs/pull/${pr}/head)` };
   } catch (err) {
-    return { ok: false, detail: `git rev-parse HEAD failed: ${reason(err)}` };
+    return { ok: false, detail: `git rev-parse HEAD failed${failureDetail(err)}` };
   }
 }
 
