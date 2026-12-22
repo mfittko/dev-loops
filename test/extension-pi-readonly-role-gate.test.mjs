@@ -283,6 +283,29 @@ test("role resolution fails closed per the resolution table", async () => {
   for (const bare of ["reviewer", "worker", "scout"]) assert.deepEqual(await callWith(tag(bare), "bun run test"), { block: false }, bare);
 });
 
+test("only an untagged session's bash call that names the merge script writes a merge-owner grant", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-merge-owner-"));
+  const keys = ["DEVLOOPS_APPROVAL_TEST_MODE", "DEVLOOPS_APPROVAL_DIR"];
+  const saved = keys.map((k) => process.env[k]);
+  Object.assign(process.env, { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: dir });
+  const owner = path.join(dir, "merge-owner");
+  const count = () => (fs.existsSync(owner) ? fs.readdirSync(owner).length : 0);
+  const command = "node scripts/github/merge-pr.mjs --check";
+  const childEnv = { PI_SUBAGENT_CHILD: "1", [NATIVE_PI_PARENT_SESSION_MARKER]: "parent-1" };
+  try {
+    await callAs("developer", command);
+    await callWith("base prompt", command, "bash", childEnv, "child-1");
+    await callAs(undefined, "ls");
+    assert.equal(count(), 0);
+    assert.deepEqual(await callAs(undefined, command), { block: false });
+    assert.equal(count(), 1);
+    assert.equal(fs.readFileSync(path.join(owner, fs.readdirSync(owner)[0]), "utf8"), command);
+  } finally {
+    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("parallel children resolve independently", async () => {
   const handler = toolCallHandler();
   const judge = { getSystemPrompt: () => tag("judge") };

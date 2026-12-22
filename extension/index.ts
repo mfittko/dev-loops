@@ -8,6 +8,8 @@ import { createPostMergeUpdateHook } from './post-merge-update.ts';
 import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adapter.ts';
 import { loadDevLoopConfig, resolveRoleModel } from '@dev-loops/core/config';
 import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
+import { commandNamesMergeScript } from '@dev-loops/core/loop/bash-command-classify';
+import { writeMergeOwnerGrant } from '@dev-loops/core/github/ask-merge-approval';
 import {
   createChildRoleGateRegistrar,
   loadRegisterRequiredChildExtensions,
@@ -162,7 +164,13 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
         if (reason) return { block: true, reason };
       }
     }
-    return decidePiToolCall({ toolName, input, agentType: resolveSessionRole(ctx) });
+    const role = resolveSessionRole(ctx);
+    // merge_owner_required: only an untagged main session gets the one-use grant the merge wrapper consumes.
+    if (toolName === 'bash' && role === null && typeof input?.command === 'string' && commandNamesMergeScript(input.command)) {
+      // A write error leaves the decision unchanged; the wrapper then refuses with its recovery.
+      try { writeMergeOwnerGrant(input.command, { ...process.env }); } catch {}
+    }
+    return decidePiToolCall({ toolName, input, agentType: role });
   });
 
   // A read-only child must never run the mutation-capable post-merge hooks: `isMergeCapableCommand`

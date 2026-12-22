@@ -107,6 +107,16 @@ Pi parity for the merge-pr deny: it is shared-module code whose only consumer to
 
 Marker maps: `withHookMarker` in the shared module is the only builder of the `policy-hook:` and `stop:` lines. `POLICY_HOOK_COMPLIANT_FORMS` and `TERMINAL_STOP_REASONS` hold the ids that Claude Code hooks read. The Pi read-only guard also calls `withHookMarker`, and passes `PI_POLICY_HOOK_COMPLIANT_FORMS` from `extension/readonly-role-gate.ts` as `harnessForms`. An id in none of the three maps throws in every harness. Put new code and data that no Claude Code hook reaches in a module outside the mirrored hook sources, and put a Pi-only compliant form in the Pi map. A change to either place needs no operator commit of a mirrored `.claude/hooks` file.
 
+### Merge-owner grant in the merge wrapper
+
+The merge wrapper refuses a merge run that holds no main-session grant (`merge_owner_required`, [merge preconditions](./merge-preconditions.md#sanctioned-merge-wrapper-issue-1939), ADR 3897). Coverage per harness:
+
+- Claude Code: `CLAUDECODE=1` switches the requirement on, and the PreToolUse Bash hook writes the grant for a main-session call. `test/contracts/pre-tool-use-bash-gate-merge-pr.test.mjs` pins the writes.
+- Pi: a non-empty `PI_SESSION_ID` switches it on, and the `tool_call` handler writes the grant for an untagged main session. `test/extension-pi-readonly-role-gate.test.mjs` pins the writes.
+- Codex: there is no hook and no writer. A verified native Codex child without either marker is refused. A Codex main thread is not checked. A Codex child that inherits a Claude Code or Pi marker needs a grant.
+
+`test/github/merge-pr.test.mjs` pins the requirement and the refusal for each case.
+
 ### Operator decision recorder on Pi
 
 The recorder rests on a per-call permission prompt, which is a Claude Code feature: the shipped `permissions.ask` rules in `.claude/settings.json` prompt the operator before every call, in default and auto mode. Pi has no permission prompt and no Bash hook (issue 3033). The recorder therefore runs only when `CLAUDECODE=1` is set (`CLAUDE_HARNESS_MARKER`). Under Pi it refuses with `reason: harness_without_permission_prompt` and names the fallback: the operator posts the decision comment by hand, as before. This is the one path where a skill or contract may tell the operator to post by hand. The Pi path stays manual until Pi has a per-call approval surface. A Pi session can set `CLAUDECODE=1` itself, so the check guards against accident and is not a security boundary. `test/github/record-operator-decision.test.mjs` runs the recorder under both environments.

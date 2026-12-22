@@ -78,7 +78,8 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
     ...prView,
   };
   const runtime = {
-    env: process.env,
+    // Without the harness markers: an inherited one would make the merge consume from the real approval directory.
+    env: { ...process.env, CLAUDECODE: undefined, PI_SESSION_ID: undefined, CODEX_THREAD_ID: undefined },
     cwd,
     ghJson: async (args) => {
       if (args[0] === "run" && args[1] === "list") return [];

@@ -78,7 +78,7 @@ export function isApprovalPath(target, env = process.env) {
 
 // The record signing and key functions. The module file name stays out of the scan: agents run this module's own tests.
 // They match as whole identifiers (case-sensitive) and carry dev-loops-specific names, so a consumer's own `loadKey` or `createKey` stays allowed.
-const SIGNING_NAMES = ["writeApprovalRecord", "createApprovalHmacKey", "loadApprovalHmacKey"];
+const SIGNING_NAMES = ["writeApprovalRecord", "createApprovalHmacKey", "loadApprovalHmacKey", "writeMergeOwnerGrant"];
 const SIGNING_RES = SIGNING_NAMES.map((n) => ({ name: n, re: new RegExp(`(?<![\\w$])${n}(?![\\w$])`, "u") }));
 
 /** The first approval name a command or argument string mentions (directory, parent, override variable, case-folded; signing function, whole identifier), else null. */
@@ -487,6 +487,58 @@ function codexApprovalRecovery(keyError, verifiedRecord) {
       ? "The consuming reader verified a matching signed record. This does not verify a future recorder."
       : "The consuming reader can load its signing trust. Verification of a matching signed record is unconfirmed.";
   return `MERGE-ASK-APPROVAL: For fresh consent in Codex, protected approval interaction: unverified, independent owner authentication: unverified, trusted approval recording: unverified, consuming reader verification: ${keyError ? "unavailable" : "unverified"}. ${reader} No alternate session has been verified here. Stop before requesting consent. Have the operator confirm protected interaction and independent owner authentication in the proposed session, use its trusted recorder with disposable data, and confirm that the actual gate reader verifies a signed record in an isolated test. Only after all four checks pass, obtain fresh consent through that session and rerun the affected gates.`;
+}
+
+/**
+ * Merge-owner grants: a one-use file that says a main-session Bash command is about to run the merge wrapper. The pre-execution
+ * hooks (Claude Code, Pi) write it for main-session calls only, and the merge run consumes it. It binds no head or session and
+ * is not signed: a same-user process that bypasses the hooks can forge it. No record reader reads this directory.
+ */
+const MERGE_OWNER_DIR_NAME = "merge-owner";
+const GRANT_NAME_RE = /^[0-9a-f]{32}$/u;
+const GRANT_MAX_AGE_MS = 30_000;
+const GRANT_MAX_FUTURE_MS = 5_000;
+
+/** Write one grant holding the command text. Never creates the approval key, so a keyless host stays keyless. */
+export function writeMergeOwnerGrant(command, env = process.env) {
+  const base = approvalDir(env);
+  if (!base) return;
+  const dir = path.join(base, MERGE_OWNER_DIR_NAME);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(dir, randomBytes(16).toString("hex")), command, { flag: "wx", mode: 0o600 });
+}
+
+/**
+ * Delete one fresh grant whose command text holds every argv token, and every stale or future grant. True when this call's
+ * unlink removed one, so two runs never share a grant. Throws on an unsafe or unreadable grant directory.
+ */
+export function consumeMergeOwnerGrant({ now = Date.now(), argv = process.argv.slice(2) } = {}, env = process.env) {
+  const base = approvalDir(env);
+  if (!base) return false;
+  const dir = path.join(base, MERGE_OWNER_DIR_NAME);
+  try { assertSafeDir(dir); } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
+  // `withFileTypes` reports a symlink as a symlink, so it never counts.
+  const names = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && GRANT_NAME_RE.test(e.name)).map((e) => e.name).sort();
+  const matches = [];
+  for (const name of names) {
+    const file = path.join(dir, name);
+    try {
+      const age = now - fs.lstatSync(file).mtimeMs;
+      if (age > GRANT_MAX_AGE_MS || age < -GRANT_MAX_FUTURE_MS) { fs.rmSync(file, { force: true }); continue; }
+      const text = fs.readFileSync(file, "utf8");
+      if (argv.every((token) => text.includes(token))) matches.push(file);
+    } catch (error) {
+      // Another run consumed it between the listing and this read.
+      if (error?.code !== "ENOENT") throw error;
+    }
+  }
+  for (const file of matches) {
+    try { fs.unlinkSync(file); return true; } catch (error) { if (error?.code !== "ENOENT") throw error; }
+  }
+  return false;
 }
 
 export const ASK_APPROVAL_RECOVERY = RECOVERY;

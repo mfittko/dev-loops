@@ -1,0 +1,47 @@
+# 3897. The merge wrapper refuses a run without a main-session grant
+
+## Status
+
+Accepted — 2026-12-22 ([issue 3897](https://github.com/mfittko/dev-loops/issues/3897)). Amends [ADR 3744](3744-merge-owner-literal-allowlist-and-redirect-tokens.md) and [ADR 0315](0315-ask-dialog-merge-approval-record.md).
+
+## Context
+
+The merge-owner boundary for `scripts/github/merge-pr.mjs` was a Bash hook that reads command text (ADR 3744). A text check cannot see every way a shell names a file: globs, brace words, variables, command substitution, case variants, symlinks and relative paths after `cd`. A review unit used a glob to reach the file on 2026-12-22 (issue 4283). Pi gates only the read-only roles, so a Pi developer or fixer could run the wrapper under any spelling.
+
+## Decision
+
+The merge wrapper itself refuses a caller that is not the main orchestrator session. The rules are stated in [merge preconditions](../../skills/docs/merge-preconditions.md#sanctioned-merge-wrapper-issue-1939).
+
+- The marker is a one-use grant file in `<approval directory>/merge-owner/`. The pre-execution hooks write it for main-session calls only (Claude Code PreToolUse Bash hook, Pi `tool_call` handler).
+- A merge run under `CLAUDECODE=1` or `PI_SESSION_ID` consumes one grant before its first GitHub read. A verified native Codex child without either marker is refused.
+- The hooks reuse the name check of ADR 3744 unchanged. No new command parsing, flag or permission rule is added.
+- The writer `writeMergeOwnerGrant` joins the names that the approval guard denies.
+
+## Guidance-first answers (`PURPOSE-GUIDANCE-FIRST`)
+
+- Harm: a merge run outside the orchestrator.
+- Recovery: the subagent hands back the merge-ready evidence and the orchestrator merges.
+- Why guidance plus a later check is not enough: a later check does not undo a merge.
+
+## Residual risk
+
+No marker is unforgeable. Each harness runs its subagents as the same OS user as the main session. A same-user process that bypasses the hooks can write a grant (a glob or variable path to the directory, any plain path on Pi, or a script that calls the writer) or drop the marker (`env -u CLAUDECODE`). A signature adds nothing, because the key lives in the same directory. The guard stops every subagent run that takes no such deliberate step, whatever the spelling of the script path.
+
+Narrower gaps:
+
+- A subagent merge run whose arguments all appear in the main command text can consume that grant before the main run does. The main run then refuses and its recovery applies.
+- A main-session command that only mentions the script leaves a grant for 30 seconds.
+- A Codex child started by a main-session command that names the script inherits the marker and can consume that grant.
+- A Codex child whose rollout lookup fails counts as no child, and a Codex main thread is never checked.
+- A nested headless `claude -p` session, an agent-team teammate and a Pi child without a role tag that is no native async child count as main sessions.
+- A host with two copies of the Bash gate hook leaves one extra grant per command, which expires after 30 seconds.
+- With the Claude Code sandbox enabled, its read deny on the approval directory makes every consume fail, so every merge under Claude Code refuses (the ADR 0315 deadlock).
+
+## Rejected alternatives
+
+A token injected into the command, a session-id or process-ancestry marker, an operator question per merge, a signed or repo-bound grant, a grant requirement on every host, and a wider Bash name check. Each needs an unverified harness behavior or a new operator step, or does not close the gap (the issue body states each).
+
+## Amendments to earlier records
+
+- ADR 3744: the runtime guard in the merge script is the boundary. The plain name check stays as a first line.
+- ADR 0315: the approval directory also holds the `merge-owner/` grant directory, which no record reader reads. The Limits gain the grant bypass.
