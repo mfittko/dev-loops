@@ -3874,6 +3874,17 @@ test("base floor: an invalid base .devloops fails closed with config_load_failed
   });
 });
 
+test("base config: an invalid disk defaults file is not reported as a base config error", async () => {
+  await withFloorRepo({ base: MANDATORY_SEC, head: MANDATORY_SEC }, async ({ dir, enforce }) => {
+    await mkdir(path.join(dir, ".pi", "dev-loop"), { recursive: true });
+    await writeFile(path.join(dir, ".pi", "dev-loop", "defaults.yaml"), "version: 1\ngates:\n  requireFanoutEvidence: notabool\n", "utf8");
+    await assert.rejects(enforce(["dry"]), (error) => error.code === "config_load_failed"
+      && error.message.includes("defaults.yaml")
+      && !error.message.includes("base config at")
+      && !error.message.includes("git fetch origin"));
+  });
+});
+
 test("base floor: a base ref with no .devloops uses the defaults layers as the floor", async () => {
   const invoking = devloops("  requireFanoutEvidence: false", "  preApproval:", "    angles:", "      - name: sec", "        mandatory: true");
   await withFloorRepo({ base: null, head: floorDevloops(), invoking }, async ({ enforce }) => {

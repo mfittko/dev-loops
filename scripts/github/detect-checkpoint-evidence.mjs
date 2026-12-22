@@ -1004,16 +1004,16 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
   if (!baseRefName) return (await loadDevLoopConfigStrict({ repoRoot })).config;
   const ref = `origin/${baseRefName}`;
   const source = readHeadDevloopsSource(repoRoot, ref);
-  try {
-    if (!source.ok) throw new ConfigLoadFailedError(configLoadFailure({ errors: [{ message: ".devloops could not be read" }] }));
-    return (await loadDevLoopConfigStrict({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path } })).config;
-  } catch (error) {
-    if (!(error instanceof ConfigLoadFailedError)) throw error;
-    throw new ConfigLoadFailedError({
-      ...error.configError,
-      errors: [`base config at ${ref}: ${error.configError.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops, then call merge-pr again`],
-    });
-  }
+  const loaded = source.ok
+    ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path } })
+    : { errors: [{ message: ".devloops could not be read", layer: "devloops" }] };
+  // The base recovery cannot clear an error of a disk defaults layer, so those keep their own messages.
+  if (!(loaded.errors ?? []).some((e) => e.layer === "devloops" || e.layer === "merged")) return assertConfigLoaded(loaded).config;
+  const failure = configLoadFailure(loaded);
+  throw new ConfigLoadFailedError({
+    ...failure,
+    errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops, then call merge-pr again`],
+  });
 }
 
 /**
