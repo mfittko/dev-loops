@@ -662,7 +662,7 @@ test("runCli: a refused staging keeps the artifacts and returns a recovery resul
 
   const { exitCode, errText, result } = await run(["--out", out], Object.assign(new Error("Command failed"), { stderr: "approval refused\n" }));
   assert.equal(exitCode, 1);
-  assert.ok(errText.includes(`[ui-review-report] staging failed: approval refused ${result.recovery} gist: https://gist.github.com/o/abc123\n`));
+  assert.ok(errText.includes(`[ui-review-report] staging failed: approval refused ${result.recovery}\n`));
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), result);
   assert.equal(result.ok, false);
   assert.equal(result.review, null);
@@ -678,9 +678,11 @@ test("runCli: a refused staging keeps the artifacts and returns a recovery resul
   assert.match(result.recovery, /check the PR for an own pending review before .*rerun/i);
   assert.ok(result.recovery.includes("Rerun with --hosted-url https://gist.github.com/o/abc123 and a new --out path, and keep this result for teardown"));
 
-  const bare = await run([], new Error("spawn failed"));
+  const bare = await run(["--hosted-url", "https://example.test/report.html"], new Error("spawn failed"));
   assert.equal(bare.exitCode, 1);
   assert.equal(bare.result.error, "spawn failed");
+  assert.equal(bare.result.hosting.gist, undefined);
+  assert.ok(!bare.result.recovery.includes("Rerun with --hosted-url"));
   assert.ok(bare.result.recovery.includes("--report-result <a file holding this stdout result>"));
 });
 

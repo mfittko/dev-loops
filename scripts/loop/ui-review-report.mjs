@@ -315,8 +315,7 @@ export async function runCli(
   };
   // stderr keeps the handoff when --silent, --jq, --fields or a failed --out write drop it from the result.
   if (error !== null) {
-    const gist = hosting.gist ? ` gist: ${hosting.gist.url}` : "";
-    stderr.write(`[ui-review-report] staging failed: ${error.replace(/\s*[\r\n]+\s*/gu, " ")} ${result.recovery}${gist}\n`);
+    stderr.write(`[ui-review-report] staging failed: ${error.replace(/\s*[\r\n]+\s*/gu, " ")} ${result.recovery}\n`);
   }
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
 }
