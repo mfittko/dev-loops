@@ -1507,14 +1507,16 @@ test("site coverage riding a fingerprinted thread entry satisfies the act item's
   });
 });
 
-test("a PR-body act item with a siteQuery in a mixed act list needs no site coverage; the code item's coverage suffices", async () => {
+test("a carried record for a PR-body act item in a mixed act list is not checked for site coverage", async () => {
   await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, [
-      { threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["s"], sites: [{ site: "s", status: "fixed" }] },
-    ], { actList: [
-      { ref: "body-1", severity: "medium", summary: "b", judgeDisposition: "act", remedyKind: "pr_body", siteQuery: "git grep -n y" },
+    const fixerPlan = await deliver(repoRoot, [], { actList: [
+      { ref: "body-1", severity: "medium", summary: "b", judgeDisposition: "act", remedyKind: "pr_body", siteQuery: "git grep -n y", statedSurfaces: ["PR body scope"] },
       { fingerprint: "fp1", severity: "high", summary: "s", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n x" },
-    ] });
+    ], handoffText: JSON.stringify({
+      headSha: HEAD_SHA,
+      dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["s"], sites: [{ site: "s", status: "fixed" }] }],
+      siteCoverage: [{ fingerprint: "body-1", returnedSites: [], sites: [], noSitesReason: "no matches" }],
+    }) });
     const { deps } = runtime([
       threadsCallEntry([
         { id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 101, body: `Fixed in commit ${FIX_SHA}.`, authorAssociation: "OWNER", author: { login: "gate-bot", __typename: "User" } }] } },
@@ -1641,6 +1643,15 @@ for (const check of [false, true]) test(`THREAD canonical source digest is enfor
     await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check }, deps), /threads.*sourceDigest/);
     assert.equal(calls.length, 0);
     assert.deepEqual(await checkpointFiles(repoRoot), []);
+  });
+});
+
+test("a top-level siteCoverage record that omits a stated surface refuses in check mode", async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const actList = [{ ...ACT_LIST[0], siteQuery: "git grep x", statedSurfaces: ["docs/x.md bullet"] }];
+    const fixerPlan = await deliver(repoRoot, [], { actList, handoffText: JSON.stringify({ headSha: HEAD_SHA, dispositions: [], siteCoverage: [{ fingerprint: ACT_FP, returnedSites: [], sites: [], noSitesReason: "no matches" }] }) });
+    const { deps } = runtime([], repoRoot);
+    await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check: true }, deps), /GATE-EXEC-REMEDIATION-SITE-QUERY.*stated surface "docs\/x\.md bullet"/);
   });
 });
 

@@ -190,6 +190,7 @@ function normalizeSiteCoverageRecords(raw, ruleIds) {
 /**
  * Gaps between the act items' authorized remediations and a normalized site coverage record.
  * The verifier checks the site coverage records a handoff carries: an act item without one is no gap.
+ * A record whose fingerprint matches no act item with a `siteQuery` is not compared here.
  * A record for an act item with a `siteQuery` lists the sites the query returned, or a `noSitesReason`.
  * A doc_lag item needs a fixed or skipped site for every `statedSurfaces` entry. A matcher
  * item (`acceptedForms` / `rejectedForms`) needs one `input_form` site per listed form, fixed with a test or skipped with a reason that is not a `FILL:` placeholder.
