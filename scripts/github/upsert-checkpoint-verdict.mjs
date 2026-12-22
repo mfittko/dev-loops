@@ -1984,7 +1984,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // cross-round suppression/deferral tracking.
 // Above this count the review lists each earlier item without its evidence text, so the body stays under the GitHub limit of 65,536 characters.
 const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -1995,6 +1995,10 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   // body shape it has always had.
   if (Number.isInteger(round)) {
     lines.push(buildReviewHeaderMarker({ gate, headSha, round }));
+    // Names the ledger this review was rendered from; write-gate-context reads it to decide which round was posted.
+    if (gate === "review" && typeof ledgerLoggedAt === "string" && /^[0-9T:.+\-Z]+$/.test(ledgerLoggedAt)) {
+      lines.push(`<!-- dev-loops:review-ledger ${ledgerLoggedAt} -->`);
+    }
   }
   lines.push(
     "",
@@ -3064,7 +3068,7 @@ export async function resolveDeferredGateThreads(result, options, { env = proces
   const gh = { env, ghCommand, runChild };
   const login = await resolveAuthenticatedLogin(gh);
   const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh);
-  const body = `Operator decision (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer or reject this finding, so the clean ${options.gate} verdict at head ${result.headSha} stands and this thread closes without a fix.`;
+  const body = `Operator decision: the operator decided to defer or reject this finding, so the clean ${options.gate} verdict at head ${result.headSha} stands and this thread closes without a fix.`;
   let resolved = 0;
   for (const thread of threads) {
     if (thread.isResolved || thread.author !== login || !isDeferredGateThread(thread.body, deferred)) continue;
@@ -3251,11 +3255,12 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   let convergedMarker = null;
   // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing, so it does not guard a clean verdict. The focus file is read once.
   const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
+  // An act item the coordinator declined for this head's round is closed the same way (GATE-EXEC-THREAD-DISPOSITION), read through the detector's helper.
+  const declinedActFps = async (findings) => (coordinationContext?.resolvedGateThreads?.length
+    ? declineClosedActFps(coordinationContext, await readClosedPriorRoundLogs({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, includeLiveCurrentHead: true }), listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...findings]))
+    : new Set());
   const guardedActItems = async (findings) => {
-    // An act item the coordinator declined for this head's round is closed the same way (GATE-EXEC-THREAD-DISPOSITION), read through the detector's helper.
-    const declined = coordinationContext?.resolvedGateThreads?.length
-      ? declineClosedActFps(coordinationContext, await readClosedPriorRoundLogs({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, includeLiveCurrentHead: true }), listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...findings]))
-      : new Set();
+    const declined = await declinedActFps(findings);
     const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
     // A converged round's act items are the union of A's ledger and the passed (judge-enriched) findings, so a caller cannot list a subset.
     // The ledger is required unconditionally; a missing or unreadable one already refused when it was loaded (naming the path and error).
@@ -3511,10 +3516,16 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       if (closeOnlyCandidate) {
         try {
           const closeOnlyLedger = await loadMatchingFindingsLedger(options, canonicalHeadSha);
-          if (closeOnlyLedger) {
+          // gate:full invalidates an inline marker, so a fan-out ledger over it is an unposted verdict, not a repost.
+          const fullVerdictUnposted = evidence.fanoutEnforcement?.hasFullLabel === true
+            && evidence.preApprovalGateMarker?.executionMode === "inline_single_agent"
+            && closeOnlyLedger?.executionMode === "fanout_fanin";
+          if (closeOnlyLedger && !fullVerdictUnposted) {
             return { ok: true, action: "noop", executionMode: closeOnlyLedger.executionMode, reason: "same-head clean pre_approval_gate repost: no review posted, the gate-thread close runs", repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, currentHeadSha: evidence.currentHeadSha };
           }
-          closeOnlyRefusal = "no --findings-ledger was given";
+          closeOnlyRefusal = fullVerdictUnposted
+            ? "the full-review verdict is not posted yet; post it after the block named above clears"
+            : "no --findings-ledger was given";
         } catch (ledgerError) {
           closeOnlyRefusal = ledgerError.message;
         }
@@ -3841,6 +3852,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // present: its throwing coverage check runs later, so an input it refuses
   // must tick nothing.
   const pendingTickWrites = [];
+  // ADR 0183: judged-ness is computed once over the whole round (ledger, enriched act items, judged non-act JSON findings).
+  const roundFindings = [...(preloadedFindingsLedger?.findings ?? []), ...enrichedActItems, ...jsonUnactedFindings];
   const tickCoverageOk = (options.executionMode ?? DEFAULT_EXECUTION_MODE) !== "fanout_fanin"
     || (ledgerPassesAngleCoverage(preloadedFindingsLedger, config, options.gate)
       && (!structuredFindings || (anglesPassCoverage(rawFindingsInput, config, options.gate) && anglesPassCoverage(structuredFindings, config, options.gate))));
@@ -3848,9 +3861,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     // Dry run: the composition and clean guards read the would-be ticked artifact; the edits run after the last refusal (pendingTickWrites).
     // An open act item names a row by its label text or by a spec id (`ac:<n>` / `dod:<n>`); see tickReviewerVerifiedItems.
     // An evidence_only act item also holds its row: its remedy is evidence, but the judge still says the row is unproven.
-    const namedCriteria = [...(preloadedFindingsLedger.findings ?? []), ...enrichedActItems, ...jsonUnactedFindings]
-      // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected holds back no verified row.
-      .filter((f) => f?.judgeDisposition === "act" && !deferred.has(fingerprintFinding(f)))
+    const declined = await declinedActFps(roundFindings);
+    const namedCriteria = roundFindings
+      // An act item the operator deferred or rejected, or the coordinator declined, holds back no verified row.
+      .filter((f) => f?.judgeDisposition === "act" && !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)))
       .flatMap((f) => [f.defectKey, f.judgeCriterion, ...(Array.isArray(f.checkedCriteria) ? f.checkedCriteria : [])])
       .filter((c) => typeof c === "string").map((c) => c.trim()).filter(Boolean);
     coordinationContext.refinementArtifact = await tickReviewerVerifiedItems({
@@ -3866,8 +3880,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // Set only when the posted checkpoint verdict differs from the ledger's review
   // verdict (a proven pre-approval blocker over a completed ledger), so the
   // render records both layers. The ledger object itself is never mutated.
-  // ADR 0183: judged-ness is computed once over the whole round (ledger, enriched act items, judged non-act JSON findings).
-  const roundFindings = [...(preloadedFindingsLedger?.findings ?? []), ...enrichedActItems, ...jsonUnactedFindings];
   const judgedRound = isFullyJudged(roundFindings);
   let checkpointComposition = null;
   if (preloadedFindingsLedger && preloadedFindingsLedger.overallVerdict) {
@@ -3908,12 +3920,15 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
           ? ` No deterministic pre-approval blocker is proven, so "blocked" cannot sit over this completed ledger; the composed checkpoint verdict is "${composedVerdict}".`
           : "");
       const actNote = ledgerVerdict !== preloadedFindingsLedger.overallVerdict
-        ? ` The ledger's severity overallVerdict "${preloadedFindingsLedger.overallVerdict}" is composed with ${new Set(listOpenActItems([...(preloadedFindingsLedger.findings ?? []), ...enrichedActItems]).map((f) => fingerprintFinding(f ?? {}))).size} open judge act item(s) (ADR 0089).`
+        ? ` The ledger's severity overallVerdict "${preloadedFindingsLedger.overallVerdict}" is composed with ${new Set(guardedRoundActs.map((f) => fingerprintFinding(f))).size} open judge act item(s) (ADR 0089).`
         : "";
-      throw cliError(
+      const refusal = cliError(
         `--verdict "${options.verdict}" for ${options.gate} @ ${canonicalHeadSha} contradicts the consolidated ledger's overallVerdict "${ledgerVerdict}" (from --findings-ledger "${options.findingsLedger}" for ${preloadedFindingsLedger.repo}#${preloadedFindingsLedger.pr} ${preloadedFindingsLedger.gate} @ ${preloadedFindingsLedger.headSha}).${actNote}${compositionNote} The verdict must match the fan-in consolidator's computed value composed with any deterministic gate blocker — GATE-COMMENT-VERDICT-VALUES (skills/docs/gate-review-comment-contract.md): "clean" = a fully judged round has an empty judge act list (a round with an unjudged finding also needs no blocking-severity finding); "findings_present" = a fully judged round has a non-empty judge act list, or a round with an unjudged finding has an issue at a blocking severity or a non-empty judge act list; "blocked" = the fan-in could not complete or a proven deterministic gate blocker (unchecked AC/DoD) prevents crossing. Re-run the gate fan-in (dev-loops gate consolidate-fanin) and let its overallVerdict flow through, or omit --verdict to post the composed verdict. A contradicting posted verdict is a contract breach this script refuses to record.`,
         { env },
       );
+      // gate-coordination reads operator closures only from this flag.
+      const focusFlag = options.operatorFocusFile === undefined ? "" : ` --operator-focus-file ${shellQuote(options.operatorFocusFile)}`;
+      throw Object.assign(refusal, { recovery: `rerun the post without --verdict to post the composed verdict, or run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}${focusFlag}\` and follow its \`nextAction\`` });
     }
     // else: a matching explicit --verdict is accepted unchanged.
     if (composedVerdict !== ledgerVerdict) {
@@ -4394,6 +4409,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     foldRejected: Boolean(humanMode),
     priorItems: preloadedFindingsLedger?.priorItems ?? [],
     followUpFromHead: preloadedFindingsLedger?.followUpFromHead,
+    ledgerLoggedAt: roundLedger?.loggedAt,
     findingsSummary: effectiveFindingsSummary,
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,

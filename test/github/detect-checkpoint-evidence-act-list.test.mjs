@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
+
+import { buildFanoutEnforcement, buildPreMergeGateCheck, parseDetectCheckpointEvidenceCliArgs } from "../../scripts/github/detect-checkpoint-evidence.mjs";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { rejectedFingerprints } from "../../scripts/loop/_operator-focus.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { initGitFixture } from "../_helpers.mjs";
 
@@ -37,7 +42,70 @@ function actListEnforcement(actList) {
 test("buildPreMergeGateCheck refuses a non-empty act list and names the ledger and items", () => {
   const check = buildPreMergeGateCheck(cleanEvidenceFor(HEAD), 0, null, actListEnforcement({ open: { path: "/w/tmp/ledger.json", items: [ACT_ITEM] } }));
   assert.equal(check.ok, false);
-  assert.deepEqual(check.failures, ["pre_approval_gate: judge act list is not empty in /w/tmp/ledger.json (1 open act item(s): [medium] retry loop never backs off); fix each item and re-gate, or, for an item closed without a commit, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict (GATE-COMMENT-VERDICT-VALUES)"]);
+  assert.deepEqual(check.failures, [`pre_approval_gate: judge act list is not empty in /w/tmp/ledger.json (1 open act item(s): [medium] retry loop never backs off); fix each item and re-gate, or, for an item closed without a commit that the fixer did not decline, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict; for an item the operator rejected, rerun with --operator-focus-file <path>; an operator \`defer\` does not close an item at this check, and the operator may change it to \`reject:\`; for an item the fixer declined, ask the operator for a \`reject:\` decision, record it in that file for the item's fingerprint (${fingerprintFinding(ACT_ITEM)}, in item order) and rerun with the flag (GATE-COMMENT-VERDICT-VALUES)`]);
+});
+
+test("the act-list check drops the act items the focus file rejects and keeps a deferred one with the reject: recovery", async () => {
+  const deferredItem = { ...ACT_ITEM, summary: "deferred item" };
+  await withLedgerRepos([{ findings: [ACT_ITEM, deferredItem] }], async (repo) => {
+    const rejected = rejectedFingerprints({ items: [{ fingerprint: fingerprintFinding(ACT_ITEM), decision: "reject: not real" }, { fingerprint: fingerprintFinding(deferredItem), decision: "defer" }] });
+    const { enforcement, check } = await probe(repo, CONFIG_NO_FANOUT, PA_MARKER, rejected);
+    assert.deepEqual(enforcement.actList.open.items.map((f) => f.summary), ["deferred item"]);
+    assert.ok(check.failures.some((f) => f.includes("1 open act item(s)") && f.includes("`reject:` decision")), JSON.stringify(check.failures));
+    assert.ok(check.failures.some((f) => f.includes("an operator `defer` does not close an item at this check, and the operator may change it to `reject:`")), JSON.stringify(check.failures));
+  });
+  await withLedgerRepos([{ findings: [ACT_ITEM] }], async (repo) => {
+    const { check } = await probe(repo, CONFIG_NO_FANOUT, PA_MARKER, new Set([fingerprintFinding(ACT_ITEM)]));
+    assert.equal(check.ok, true, JSON.stringify(check.failures));
+  });
+});
+
+test("a rejected-only copy never shadows another checkout's copy with an open act item", async () => {
+  const other = { ...ACT_ITEM, summary: "other copy item" };
+  await withLedgerRepos([{ findings: [ACT_ITEM] }, { findings: [other] }], async (repo, roots) => {
+    const { check } = await probe(repo, CONFIG_NO_FANOUT, PA_MARKER, new Set([fingerprintFinding(ACT_ITEM)]));
+    const hit = check.failures.find((f) => f.includes("judge act list is not empty"));
+    assert.ok(hit && hit.includes(path.join(roots[1], LEDGER_REL)), JSON.stringify(check.failures));
+  });
+});
+
+test("a decline-closed act item with no operator closure keeps the failure and names the operator reject: recovery", async () => {
+  await withLedgerRepos([{ findings: [ACT_ITEM] }], async (repo) => {
+    // A decline lives on the gate thread only; the merge check does not read it.
+    const { check } = await probe(repo, CONFIG_NO_FANOUT);
+    assert.ok(check.failures.some((f) => f.includes("for an item the fixer declined, ask the operator for a `reject:` decision")), JSON.stringify(check.failures));
+  });
+});
+
+const CLI = fileURLToPath(new URL("../../scripts/github/detect-checkpoint-evidence.mjs", import.meta.url));
+const runCli = (args) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 30_000 });
+
+test("CLI: --operator-focus-file parses a path, refuses an empty one and is documented in --help", () => {
+  const base = ["--repo", "owner/repo", "--pr", "1"];
+  assert.equal(parseDetectCheckpointEvidenceCliArgs([...base, "--operator-focus-file", "tmp/f.json"]).operatorFocusFile, "tmp/f.json");
+  assert.throws(() => parseDetectCheckpointEvidenceCliArgs([...base, "--operator-focus-file", " "]), /operator-focus-file/);
+  assert.throws(() => parseDetectCheckpointEvidenceCliArgs([...base, "--operator-focus-file"]), /operator-focus-file/);
+  const help = runCli(["--help"]).stdout;
+  assert.match(help, /--operator-focus-file <path>.*reject:/s);
+  assert.match(help, /\{ "ok": false, "error": "\.\.\.", "recovery": "\.\.\." \}\n\s*A missing or malformed --operator-focus-file/);
+  assert.match(help, /^  1  .*missing or malformed focus file/m);
+});
+
+test("CLI: a missing or malformed focus file exits 1 with the gate check-operator-focus recovery", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-focus-"));
+  try {
+    const malformed = path.join(dir, "bad.json");
+    await writeFile(malformed, "{not json", "utf8");
+    for (const file of [path.join(dir, "focus $(x).json"), malformed]) {
+      const result = runCli(["--repo", "owner/repo", "--pr", "1", "--operator-focus-file", file]);
+      assert.equal(result.status, 1);
+      const out = JSON.parse(result.stderr.trim().split("\n").pop());
+      assert.match(out.error, /GATE-EXEC-OPERATOR-FOCUS/);
+      assert.ok(out.recovery.includes(`gate check-operator-focus --operator-focus-file ${shellQuote(file)}`), out.recovery);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("buildPreMergeGateCheck passes once the act list is empty", () => {
@@ -76,10 +144,10 @@ async function withLedgerRepos(ledgers, fn) {
   }
 }
 
-async function probe(repo, config = CONFIG, marker = PA_MARKER) {
+async function probe(repo, config = CONFIG, marker = PA_MARKER, rejectedActFps) {
   const enforcement = await buildFanoutEnforcement({
     repo: "owner/repo", pr: "42", currentHeadSha: HEAD,
-    draftGateMarker: NO_DRAFT_MARKER, preApprovalGateMarker: marker, config, cwd: repo,
+    draftGateMarker: NO_DRAFT_MARKER, preApprovalGateMarker: marker, config, cwd: repo, rejectedActFps,
   });
   return { enforcement, check: buildPreMergeGateCheck(cleanEvidenceFor(HEAD), 0, null, enforcement) };
 }

@@ -18,7 +18,6 @@ import {
   publishReport,
 } from "../../scripts/github/verify-fixer-disposition.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { selectActThreadBinding } from "../../scripts/github/_fixer-act-thread-bindings.mjs";
 import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/loop/_repo-root-resolver.mjs";
@@ -1162,8 +1161,6 @@ for (const check of [false, true]) for (const [name, setup, expected] of [
   ["a handoff written before the pull (stale or replayed)", { receiptMtime: new Date("2000-01-01T00:00:00Z") }, /result_predates_pull/],
   ["a handoff whose head is not the observed head", { handoffHead: FIX_SHA }, /not the observed head/],
   ["a plan of another phase", { phase: "unpushed" }, /not a full-phase fixer work order/],
-  ["an act item with a siteQuery and no coverage record", { actList: [{ fingerprint: "fp1", severity: "high", summary: "s", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n x" }] }, /act item fp1 has a site query and no site coverage record/],
-  ["an act item with a siteQuery and neither ref nor fingerprint", { actList: [{ severity: "high", summary: "s", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n x" }] }, /act item act-1 has a site query and no site coverage record/],
   ["an act list edited after emission", { editActListAfter: true, actList: [{ fingerprint: "fp1", severity: "high", summary: "s", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n x" }] }, /differs from the sha256 the work order binds/],
   ["a handoff leaving a returned site neither fixed nor skipped", { handoffText: JSON.stringify({ headSha: HEAD_SHA, dispositions: [{ threadId: "PRRT_kwDOabc", fixingCommitSha: FIX_SHA, disposition: "tackled", returnedSites: ["src/a.mjs:guard", "src/b.mjs:guard"], sites: [{ site: "src/a.mjs:guard", status: "fixed" }] }] }) }, /leaves returned site src\/b\.mjs:guard neither fixed nor skipped/],
   ["a handoff skipping a returned site without a reason", { handoffText: JSON.stringify({ headSha: HEAD_SHA, dispositions: [{ threadId: "PRRT_kwDOabc", fixingCommitSha: FIX_SHA, disposition: "tackled", returnedSites: ["src/a.mjs:guard"], sites: [{ site: "src/a.mjs:guard", status: "skipped" }] }] }) }, /records no skip reason/],
@@ -1503,7 +1500,6 @@ test("site coverage riding a fingerprinted thread entry satisfies the act item's
       threadsCallEntry([
         { id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 101, body: `Fixed in commit ${FIX_SHA}.`, authorAssociation: "OWNER", author: { login: "gate-bot", __typename: "User" } }] } },
       ]),
-      { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "gate" })}\n` },
       compareEntry(FIX_SHA, "identical"),
     ], repoRoot);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
@@ -1511,19 +1507,20 @@ test("site coverage riding a fingerprinted thread entry satisfies the act item's
   });
 });
 
-test("a PR-body act item with a siteQuery in a mixed act list needs no site coverage; the code item's coverage suffices", async () => {
+test("a carried record for a PR-body act item in a mixed act list is not checked for site coverage", async () => {
   await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, [
-      { threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["s"], sites: [{ site: "s", status: "fixed" }] },
-    ], { actList: [
-      { ref: "body-1", severity: "medium", summary: "b", judgeDisposition: "act", remedyKind: "pr_body", siteQuery: "git grep -n y" },
+    const fixerPlan = await deliver(repoRoot, [], { actList: [
+      { ref: "body-1", severity: "medium", summary: "b", judgeDisposition: "act", remedyKind: "pr_body", siteQuery: "git grep -n y", statedSurfaces: ["PR body scope"] },
       { fingerprint: "fp1", severity: "high", summary: "s", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n x" },
-    ] });
+    ], handoffText: JSON.stringify({
+      headSha: HEAD_SHA,
+      dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["s"], sites: [{ site: "s", status: "fixed" }] }],
+      siteCoverage: [{ fingerprint: "body-1", returnedSites: [], sites: [], noSitesReason: "no matches" }],
+    }) });
     const { deps } = runtime([
       threadsCallEntry([
         { id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 101, body: `Fixed in commit ${FIX_SHA}.`, authorAssociation: "OWNER", author: { login: "gate-bot", __typename: "User" } }] } },
       ]),
-      { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "gate" })}\n` },
       compareEntry(FIX_SHA, "identical"),
     ], repoRoot);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
@@ -1649,11 +1646,20 @@ for (const check of [false, true]) test(`THREAD canonical source digest is enfor
   });
 });
 
+test("a top-level siteCoverage record that omits a stated surface refuses in check mode", async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const actList = [{ ...ACT_LIST[0], siteQuery: "git grep x", statedSurfaces: ["docs/x.md bullet"] }];
+    const fixerPlan = await deliver(repoRoot, [], { actList, handoffText: JSON.stringify({ headSha: HEAD_SHA, dispositions: [], siteCoverage: [{ fingerprint: ACT_FP, returnedSites: [], sites: [], noSitesReason: "no matches" }] }) });
+    const { deps } = runtime([], repoRoot);
+    await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check: true }, deps), /GATE-EXEC-REMEDIATION-SITE-QUERY.*stated surface "docs\/x\.md bullet"/);
+  });
+});
+
 test("authentically threadless ACT with complete existing coverage remains valid in check mode", async () => {
   await withRepoRoot(async (repoRoot) => {
     const actList = [{ ...ACT_LIST[0], siteQuery: "git grep x" }];
     const fixerPlan = await deliver(repoRoot, [], { actList, handoffText: JSON.stringify({ headSha: HEAD_SHA, dispositions: [], siteCoverage: [{ fingerprint: ACT_FP, returnedSites: [], sites: [], noSitesReason: "no matches" }] }) });
-    const { deps } = runtime([threadsCallEntry([]), userEntry], repoRoot);
+    const { deps } = runtime([threadsCallEntry([])], repoRoot);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check: true }, deps);
     assert.equal(result.complete, true);
     assert.deepEqual(await checkpointFiles(repoRoot), []);
@@ -1692,7 +1698,6 @@ test("a failing lazy thread loader makes a checkpoint disposition incomplete ins
 for (const hasCheckpoint of [false, true]) for (const [name, setup, expected] of [
   ["missing output", { writeHandoff: false }, /result_missing/],
   ["empty THREAD output", { threads: { threads: [{ threadId: "PRRT_SOURCE" }] } }, /PRRT_SOURCE/],
-  ["omitted authenticated ACT thread", { actList: [{ fingerprint: fingerprintFinding({ summary: "s", file: "src/a.mjs" }), severity: "medium", summary: "s", file: "src/a.mjs", judgeDisposition: "act" }] }, /PRRT_ACT/],
   ["malformed output", { handoffText: "{" }, /not valid JSON/],
   ["stale head", { handoffHead: FIX_SHA }, /not the observed head/],
   ["predates pull", { receiptMtime: new Date("2000-01-01T00:00:00Z") }, /result_predates_pull/],
@@ -1705,7 +1710,7 @@ for (const hasCheckpoint of [false, true]) for (const [name, setup, expected] of
         await mkdir(path.dirname(checkpoint), { recursive: true });
         await writeFile(checkpoint, JSON.stringify({ headSha: HEAD_SHA, dispositions: [] }));
       }
-      const { deps, calls } = runtime(setup.actList ? [threadsCallEntry([actThread("PRRT_ACT", [gateComment("c1", 101)])]), userEntry] : [], repoRoot);
+      const { deps, calls } = runtime([], repoRoot);
       const result = await resolveFixerDispositionInput({ repo: REPO, pr: PR, currentHeadSha: HEAD_SHA }, deps);
       assert.equal(result.complete, false);
       assert.match(result.incomplete[0].failedStep, expected);
@@ -1762,53 +1767,14 @@ const ciEntries = (head, { failing, runs, statuses = [], checkRunsExit = 0 } = {
 const gateComment = (id, databaseId, body = `${ACT_MARKER}\n**Problem:** s`, login = "gate") => ({ id, databaseId, body, authorAssociation: "OWNER", author: { login, __typename: "User" } });
 const actThread = (id, comments, isResolved = false) => ({ id, isResolved, comments: { nodes: comments } });
 
-test("ACT thread selector preserves the genuine public root and complete synthetic memberships", () => {
-  // Genuine public PR2762 specimen; transformed variants below are synthetic and grant no mutation authority.
-  const root = {
-    id: "PRRC_kwDOScHU787-fIpP", databaseId: "4269574735", threadId: "PRRT_kwDOScHU786sRK_N",
-    author: { login: "mfittko", type: "User", isBot: false }, isActionable: true,
-    body: "<!-- dev-loops:finding 09a9db735031d233 severity=medium angle=correctness round=2 -->\n**medium** · correctness · judge: act\n`scripts/github/_validation-evidence.mjs:78`\n**Problem:** Existing prefix-file contexts with configured validation now fail reviewer admission. The previous write-gate-context producer records scope.validationResultsPath under --prefix-file but omits the validation requiredRead; the previous sentinel accepts that shape.\n**Fix:** Preserve admission of the legacy configured prefix-file shape while keeping the full binding mandatory for not_configured; add a fixture using the old producer-shaped context rather than only the new writer's output.\n<details><summary>Details</summary>\n\n**Problem (continued):** The new sentinel calls this reader, which requires exactly one hash-bound read before checking the record's status, so a valid current-head complete/failed/incomplete legacy artifact is refused as missing binding and blocks semantic participation. Adding the read to the new producer does not preserve compatibility with existing producer-shaped contexts.\n\n**Failing case:** Use a context produced by the old write-gate-context --prefix-file --validation-results path with valid current-head configured evidence, then run the new verify-fresh-review-context: reads.length is zero and admission refuses.\n\n</details>",
-  };
-  const thread = { id: root.threadId, isResolved: false, reviewId: "PRR_kwDOScHU788AAAABSM6fIw", isActionable: true,
-    commentIds: [root.id], commentDatabaseIds: [root.databaseId], actionableCommentIds: [root.id], actionableCommentDatabaseIds: [root.databaseId] };
-  const genuine = "09a9db735031d233";
-  const derived = fingerprintFinding({ severity: "medium", summary: "derived member" });
-  const act = new Set([genuine, ACT_FP, derived]);
-  assert.deepEqual(selectActThreadBinding({ threads: [thread], comments: [root] }, thread.id, "mfittko", act), { root, members: [genuine] });
-
-  // Synthetic merged/repeated/shared/resolved/reordered roots and replies.
-  const merged = { ...root, body: `${root.body}\n${ACT_MARKER}\n${ACT_MARKER}\n${ACT_MARKER.replace(ACT_FP, derived)}` };
-  const shared = { ...root, id: "shared", threadId: "shared" };
-  const parsed = { threads: [thread, { id: "shared", isResolved: true }], comments: [shared,
-    { ...merged, id: "a-reply", databaseId: "4269574736", body: "reply" },
-    { ...merged, id: "invalid", databaseId: "not-numeric", body: "invalid ID" }, merged] };
-  assert.deepEqual(parsed.threads.map(({ id }) => selectActThreadBinding(parsed, id, "mfittko", act).members), [[genuine, ACT_FP, derived], [genuine]]);
-  assert.equal(selectActThreadBinding(parsed, thread.id, "mfittko", act).root, merged);
-  // Direct comment lookup remains valid even when the ID is absent from the thread enumeration.
-  assert.deepEqual(selectActThreadBinding({ ...parsed, threads: [] }, thread.id, "mfittko", act).members, [genuine, ACT_FP, derived]);
-  for (const comments of [
-    [{ ...root, author: { login: "foreign" } }],
-    [{ ...root, body: "unrelated" }],
-    [{ ...root, body: "unmarked root" }, { ...root, databaseId: "4269574736" }],
-  ]) assert.deepEqual(selectActThreadBinding({ comments }, thread.id, "mfittko", act).members, []);
-  const fallback = [{ ...root, databaseId: null }, { ...root, databaseId: "node-id", body: "later" }];
-  assert.equal(selectActThreadBinding({ comments: fallback }, thread.id, "mfittko", act).root, fallback[0]);
-  const numericOrder = [{ ...root, databaseId: "10" }, { ...root, databaseId: "9" }];
-  assert.equal(selectActThreadBinding({ comments: numericOrder }, thread.id, "mfittko", act).root, numericOrder[1]);
-  assert.deepEqual(selectActThreadBinding({ comments: [root] }, "missing", "mfittko", act), { root: undefined, members: [] });
-  assert.deepEqual(selectActThreadBinding({ comments: [root] }, thread.id, "mfittko", new Set()), { root, members: [] });
-});
-
-for (const failure of [null, "query", "login"]) test(`empty ACT membership still authenticates its live snapshot (${failure})`, async () => {
+for (const failure of [null, "query"]) test(`empty ACT membership still authenticates its live snapshot (${failure})`, async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, [], { actList: ACT_LIST });
-    const entries = [threadsCallEntry([], failure === "query" ? { exitCode: 1, stderr: "query refused" } : {}),
-      failure === "login" ? { ...userEntry, exitCode: 1, stderr: "login refused" } : userEntry];
-    const { deps, calls } = runtime(entries, repoRoot);
+    const { deps, calls } = runtime([threadsCallEntry([], failure === "query" ? { exitCode: 1, stderr: "query refused" } : {})], repoRoot);
     const verify = () => verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check: true }, deps);
-    if (failure) await assert.rejects(verify(), failure === "query" ? /query refused/ : /login refused/);
+    if (failure) await assert.rejects(verify(), /query refused/);
     else assert.equal((await verify()).complete, true);
-    assert.equal(calls.length, failure === "query" ? 2 : 3);
+    assert.equal(calls.length, 2);
     assert.deepEqual(await checkpointFiles(repoRoot), []);
     assert.equal(hasPost(calls), false);
   });
@@ -1819,119 +1785,18 @@ async function checkpointFiles(repoRoot) {
   return entries.filter((entry) => path.basename(entry).startsWith("fixer-disposition-"));
 }
 
-test("a full-phase handoff that omits a disposition entry for an open gate thread carrying a judge-act fingerprint fails, names the thread and writes no checkpoint", async () => {
-  const liveThreads = threadsCallEntry([actThread("PRRT_ACT", [gateComment("c1", 101)])]);
+test("a gate-fix act-list handoff holding only headSha passes --check with an open gate thread, no login read and no write", async () => {
   await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, [], { actList: ACT_LIST });
-    const { deps } = runtime([liveThreads, userEntry], repoRoot);
-    await assert.rejects(
-      verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps),
-      /PRRT_ACT/,
-    );
-    assert.deepEqual(await checkpointFiles(repoRoot), []);
-  });
-  await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, [{ threadId: "PRRT_ACT", fixingCommitSha: FIX_SHA, disposition: "tackled" }], { actList: ACT_LIST });
-    const { deps } = runtime([
-      liveThreads,
-      userEntry,
-      compareEntry(FIX_SHA, "ahead"),
-      { assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/101/replies`], stdout: `${JSON.stringify({ id: 555, html_url: "https://example.com/555" })}\n` },
-      { assertArgs: ["api", "graphql"], assertArgContains: ["resolveReviewThread"], stdout: `${JSON.stringify({ data: { resolveReviewThread: { thread: { id: "PRRT_ACT", isResolved: true } } } })}\n` },
-      threadsCallEntry([
-        actThread("PRRT_ACT", [gateComment("c1", 101), { id: "c2", databaseId: 102, body: `Fixed in commit ${FIX_SHA}.`, authorAssociation: "OWNER", author: { login: "gate-bot", __typename: "User" } }], true),
-      ]),
-    ], repoRoot);
-    const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
+    const fixerPlan = await deliver(repoRoot, [], { actList: [{ ...ACT_LIST[0], siteQuery: "git grep -n x" }], source: "act-list", handoffText: JSON.stringify({ headSha: HEAD_SHA }) });
+    const { deps, calls } = runtime([threadsCallEntry([actThread("PRRT_ACT", [gateComment("c1", 101)])]), ...ciEntries(HEAD_SHA)], repoRoot);
+    const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp", check: true }, deps);
     assert.equal(result.complete, true);
+    assert.equal(result.checkpointPath, null);
+    assert.deepEqual(await checkpointFiles(repoRoot), []);
+    assert.equal(hasPost(calls), false);
+    assert.equal(calls.some((call) => call.args.includes("user")), false);
   });
 });
-
-test("an act item with no fingerprint field is matched by its derived fingerprint, so an undispositioned open gate thread still fails", async () => {
-  const derived = fingerprintFinding({ summary: "s" });
-  const marker = ACT_MARKER.replace(ACT_FP, derived);
-  await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, [], { actList: [{ severity: "medium", summary: "s", file: "src/a.mjs", judgeDisposition: "act" }] });
-    const { deps } = runtime([threadsCallEntry([actThread("PRRT_DERIVED", [gateComment("c1", 103, `${marker}\n**Problem:** s`)])]), userEntry], repoRoot);
-    await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps), /PRRT_DERIVED/);
-  });
-});
-
-test("an act item matching a non-primary marker of a merged gate thread root still fails naming the thread", async () => {
-  const merged = `<!-- dev-loops:finding fedcba9876543210 severity=medium angle=correctness round=1 -->\n${ACT_MARKER}\n**Problem:** s`;
-  await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, [], { actList: ACT_LIST });
-    const { deps } = runtime([threadsCallEntry([actThread("PRRT_MERGED", [gateComment("c1", 104, merged)])]), userEntry], repoRoot);
-    await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps), /PRRT_MERGED/);
-  });
-});
-
-// Two open gate threads carrying one act fingerprint: each needs its own entry, whatever the API order.
-for (const [name, listOrder, dispositioned] of [
-  ["only the API-last thread dispositioned", ["PRRT_A", "PRRT_B"], "PRRT_B"],
-  ["only the API-first thread dispositioned", ["PRRT_A", "PRRT_B"], "PRRT_A"],
-]) {
-  test(`two open gate threads on one act fingerprint fail naming the undispositioned one (${name})`, async () => {
-    const missing = dispositioned === "PRRT_A" ? "PRRT_B" : "PRRT_A";
-    await withRepoRoot(async (repoRoot) => {
-      const fixerPlan = await deliver(repoRoot, [{ threadId: dispositioned, fixingCommitSha: FIX_SHA, disposition: "tackled" }], { actList: ACT_LIST });
-      const { deps } = runtime([
-        threadsCallEntry(listOrder.map((id, i) => actThread(id, [gateComment(`c${i}`, 200 + i)]))),
-        userEntry,
-      ], repoRoot);
-      await assert.rejects(
-        verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps),
-        new RegExp(missing),
-      );
-    });
-  });
-}
-
-test("the act-thread guard finds the root by databaseId when a reply's node id sorts first", async () => {
-  await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, [], { actList: ACT_LIST });
-    const { deps } = runtime([
-      threadsCallEntry([actThread("PRRT_ACT", [gateComment("c9", 401), gateComment("c1", 402, "reply without marker")])]),
-      userEntry,
-    ], repoRoot);
-    await assert.rejects(
-      verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps),
-      /PRRT_ACT/,
-    );
-  });
-});
-
-test("two open gate threads on one act fingerprint, both dispositioned, pass the act-thread guard", async () => {
-  await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, [
-      { threadId: "PRRT_A", fixingCommitSha: FIX_SHA, disposition: "deferred" },
-      { threadId: "PRRT_B", fixingCommitSha: FIX_SHA, disposition: "deferred" },
-    ], { actList: ACT_LIST });
-    const { deps } = runtime([
-      threadsCallEntry([actThread("PRRT_A", [gateComment("c1", 201)]), actThread("PRRT_B", [gateComment("c2", 202)])]),
-      userEntry,
-    ], repoRoot);
-    const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
-    assert.deepEqual(result.incomplete, []);
-  });
-});
-
-// Only a thread whose ROOT comment is authored by the gate login is an act thread.
-for (const [name, nodes, isResolved] of [
-  ["a root comment authored by a non-gate login quoting the marker", [gateComment("c1", 301, undefined, "someone-else")]],
-  ["a marker only on a reply comment, not the root", [gateComment("c1", 302, "root without marker"), gateComment("c2", 303)]],
-  ["a resolved gate thread carrying the act fingerprint", [gateComment("c1", 304)], true],
-  ["an open gate thread whose fingerprint is not on the act list", [gateComment("c1", 305, ACT_MARKER.replace(ACT_FP, "fedcba9876543210"))]],
-]) {
-  test(`the act-thread guard ignores ${name}`, async () => {
-    await withRepoRoot(async (repoRoot) => {
-      const fixerPlan = await deliver(repoRoot, [], { actList: ACT_LIST });
-      const { deps } = runtime([threadsCallEntry([actThread("PRRT_FOREIGN", nodes, isResolved)]), userEntry], repoRoot);
-      const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
-      assert.equal(result.ok, true);
-    });
-  });
-}
 
 test("--report-path creates a missing parent directory and a failed publish keeps the original refusal error", async () => {
   await withRepoRoot(async (root) => {

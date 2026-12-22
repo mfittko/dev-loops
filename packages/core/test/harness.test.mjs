@@ -82,3 +82,8 @@ test("pi adapter isInsidePi is true when PI_SESSION=1", () => {
   assert.equal(createPiAdapter({ env: { PI_SESSION: "1" } }).isInsidePi(), true);
   assert.equal(createPiAdapter({ env: {} }).isInsidePi(), false);
 });
+
+test("pi adapter isInsidePi is true when PI_CODING_AGENT=true", () => {
+  assert.equal(createPiAdapter({ env: { PI_CODING_AGENT: "true" } }).isInsidePi(), true);
+  assert.equal(createPiAdapter({ env: { PI_CODING_AGENT: "false" } }).isInsidePi(), false);
+});

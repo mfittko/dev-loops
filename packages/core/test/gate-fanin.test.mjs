@@ -1570,12 +1570,12 @@ describe("applyJudgeDispositions (#1525)", () => {
 
     test("a reworded rejected medium becomes reject with the operator reason and no draft", () => {
       const [f] = run(["medium"], { operatorRejected: ["fp-old"] });
-      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["reject", "operator_reject (GATE-EXEC-OPERATOR-FOCUS): fp-old", undefined]);
+      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["reject", "operator_reject (the operator rejected this finding in an earlier round): fp-old", undefined]);
     });
 
     test("a reworded deferred medium becomes defer with a draft built from the judge title and detail", () => {
       const [f] = run(["medium"], { operatorDeferred: ["fp-old"] });
-      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["defer", "operator_defer (GATE-EXEC-OPERATOR-FOCUS): fp-old", { title: "t", body: "d" }]);
+      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["defer", "operator_defer (the operator deferred this finding in an earlier round): fp-old", { title: "t", body: "d" }]);
     });
 
     test("an unmatched cluster stays act, and a call without the options coerces nothing", () => {
@@ -1607,7 +1607,7 @@ describe("applyJudgeDispositions (#1525)", () => {
       for (const options of [{ pastCap: false, round: 2 }, { pastCap: true, round: 1 }, { pastCap: true, round: 3 }, { pastCap: false, round: 0 }, undefined]) {
         const { findings } = applyJudgeDispositions(cluster("nit", "nit"), judgeVerdict([{ index: 0, ...act }]), options);
         assert.deepEqual(findings.map((f) => f.judgeDisposition), ["reject", "reject"], JSON.stringify(options));
-        assert.match(findings[0].judgeReason, /^low_floor \(GATE-EXEC-LOW-ROUND-FLOOR\)$/);
+        assert.match(findings[0].judgeReason, /^low_floor \(a low or nit finding closes without a fix after round 1\)$/);
       }
     });
 

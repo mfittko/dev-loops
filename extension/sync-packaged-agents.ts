@@ -92,16 +92,47 @@ export function findProjectRoot(cwd: string, home: string | null = process.env.H
   }
 }
 
+type RenderedAgent = { file: string; tools: string[]; frontmatter: string };
+
+function isInsideRenderedSet(resolvedFile: string, projectRoot: string): boolean {
+  const renderedDir = path.join(fs.realpathSync.native(projectRoot), PROJECT_AGENTS_SUBPATH);
+  const relative = path.relative(renderedDir, resolvedFile);
+  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
+}
+
+function readSelectedRender(target: string): string {
+  const expected = fs.lstatSync(target, { bigint: true });
+  if (!expected.isFile()) throw new Error("Selected render is not a regular file");
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const fd = fs.openSync(target, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    const opened = fs.fstatSync(fd, { bigint: true });
+    // The classified path wins. Recheck it for parent-directory changes before using the fd.
+    if (opened.dev !== expected.dev || opened.ino !== expected.ino || fs.realpathSync.native(target) !== target) {
+      throw new Error("Selected render changed before it could be read");
+    }
+    // The path can resolve to its original location again while the fd still names another file.
+    const current = fs.lstatSync(target, { bigint: true });
+    if (opened.dev !== current.dev || opened.ino !== current.ino) {
+      throw new Error("Selected render no longer matches the open file");
+    }
+    return fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
- * Preflight: runs only in a dev-loops checkout (any other project returns null and nothing is
- * read). Refuses a launch when a file the dev-loops render writes into `.pi/agents` still
- * declares a raw `search`/`execute` tool. Only the `*.agent.md` names found in the packaged agents
- * source directory are inspected; any other project agent file is never read. Returns the typed
- * `agent_set_not_rendered` reason, else null (an absent rendered file or a rendered set passes; an unreadable source directory or rendered file refuses).
+ * Preflight for dev-loops checkouts only. Inspect the live `.pi/agents` set, bounded by the
+ * packaged `*.agent.md` names. For workflow launches, inspect only the selected packaged name.
+ * Missing files pass; raw `search`/`execute` or unreadable files refuse with `agent_set_not_rendered`.
+ * The raw-source check follows symlinks. Availability uses a verified open file inside the
+ * rendered directory with a complete header. Both checks use the same bytes and tool-list parse.
  */
 export function checkAgentSetRendered(
   cwd: string,
   sourceRoot: string = fileURLToPath(PACKAGED_AGENTS_ROOT),
+  selected?: { name: string; only: boolean; check: (agent: RenderedAgent) => string | null },
 ): string | null {
   const projectRoot = findProjectRoot(cwd);
   if (!isDevLoopsAgentsCheckout(projectRoot)) return null;
@@ -113,23 +144,42 @@ export function checkAgentSetRendered(
     return `agent_set_not_rendered: the packaged agents source ${sourceRoot} cannot be read, so the rendered set cannot be verified. ${PROJECT_TRUST_CEILING}`;
   }
   const offenders: string[] = [];
+  let selectedAgent: RenderedAgent | undefined;
+  const selectedName = selected && `${selected.name}.agent.md`;
   for (const name of names) {
+    if (selected?.only && name !== selectedName) continue;
     const file = path.join(dir, name);
+    let target: string | undefined;
     let raw: string;
     try {
-      raw = fs.readFileSync(file, "utf8");
+      if (name === selectedName) target = fs.realpathSync.native(file);
+      raw = target === undefined ? fs.readFileSync(file, "utf8") : readSelectedRender(target);
     } catch (error) {
-      // ENOTDIR: a parent path component is a file, so the rendered file is absent.
+      // ENOTDIR is absent too. Once resolved, a vanished target is an unverified render.
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      if (target === undefined && (code === "ENOENT" || code === "ENOTDIR")) continue;
       offenders.push(`${file} (unreadable)`);
       continue;
     }
-    const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1].match(TOOLS_LINE_RE);
-    const bad = parseToolList(match?.[1] ?? "").filter((tool) => NON_PI_TOOLS.includes(tool));
+    // Raw tools are checked through the first closing prefix, even if its line is incomplete.
+    const header = raw.match(/^---\r?\n((?:[^\n]*\n)*?)---/);
+    const tools = parseToolList(header?.[1].match(TOOLS_LINE_RE)?.[1] ?? "");
+    const bad = tools.filter((tool) => NON_PI_TOOLS.includes(tool));
     if (bad.length > 0) offenders.push(`${file} (${bad.join(", ")})`);
+    if (target !== undefined) {
+      try {
+        if (!isInsideRenderedSet(target, projectRoot)) continue;
+        if (!header || !/^[ \t]*(?:\r?\n|$)/.test(raw.slice(header[0].length))) offenders.push(`${file} (unreadable)`);
+        else selectedAgent = { file, tools, frontmatter: header[1] };
+      } catch {
+        offenders.push(`${file} (unreadable)`);
+      }
+    }
   }
-  if (offenders.length === 0) return null;
+  if (offenders.length === 0) {
+    const reason = selectedAgent && selected?.check(selectedAgent);
+    return reason ? `${reason} ${PROJECT_TRUST_CEILING}` : null;
+  }
   let isSymlink = false;
   try {
     isSymlink = fs.lstatSync(dir).isSymbolicLink();

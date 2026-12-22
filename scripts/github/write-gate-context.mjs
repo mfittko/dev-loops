@@ -2342,12 +2342,14 @@ export function renderKnownFindings(capture, { viewerOnly = false } = {}) {
 }
 
 // A tool-posted thread body opens with HTML comment markers; the summary is the visible text after them.
-// A longer text is cut at a word boundary (at the limit when it holds no space) and ends with "…", so the result holds at most 160 characters.
-const oneLineSummary = (text) => {
+// A longer text is cut at a word boundary and ends with "…", so the result holds at most `limit` code points.
+const oneLineSummary = (text, limit = 160) => {
   const flat = String(text ?? "").replace(/<!--[\s\S]*?-->/g, " ").replace(/\s+/g, " ").trim();
-  if (flat.length <= 160) return flat;
-  const space = flat.lastIndexOf(" ", 159);
-  return `${flat.slice(0, space > 0 ? space : 159).trimEnd()}…`;
+  const points = Array.from(flat);
+  if (points.length <= limit) return flat;
+  const head = points.slice(0, limit).join("");
+  const space = head.lastIndexOf(" ");
+  return `${(space > 0 ? head.slice(0, space) : points.slice(0, limit - 1).join("")).trimEnd()}…`;
 };
 const isOpenReviewFinding = (f) => f && (f.judgeDisposition === undefined || f.judgeDisposition === null || f.judgeDisposition === "unjudged" || f.judgeDisposition === "act");
 
@@ -2385,15 +2387,17 @@ export function renderReviewEarlierItems(capture, priorLog) {
     const priorFp = /^finding:(.+)$/.exec(prior.id)?.[1];
     if (prior.status === "addressed" || ids.has(prior.id) || (priorFp && covered.has(priorFp))) continue;
     ids.add(prior.id);
-    // The stored summary was cut when the item was created, so it is kept unchanged (the location prefix must not count again).
-    items.push(ledgerItem(prior.id, prior.summary, "", (text) => String(text ?? "")));
+    // 320 is 160 for the text plus 160 for the location prefix, so a summary that was cut at creation stays unchanged.
+    items.push(ledgerItem(prior.id, prior.summary, "", (text) => oneLineSummary(text, 320)));
   }
   return items;
 }
 
+const REVIEW_LEDGER_LINE_RE = /^\r?\n<!-- dev-loops:review-ledger ([0-9T:.+\-Z]+) -->(?:\r?\n|$)/;
+
 /**
- * The closed `review` ledgers that were posted (ADR 4162): the authenticated user holds a submitted review whose body carries the marker of the ledger's head
- * and whose `submitted_at` is not earlier than the ledger's `loggedAt`. Only the newest ledger of a head can count (a later ledger in `logs` with the same head drops the earlier one). A pending draft is no submitted review. No ledger makes no GitHub read.
+ * The closed `review` ledgers that were posted (ADR 4162, 4167): the authenticated user holds a submitted review whose body carries the marker of the ledger's head,
+ * directly followed by the review-ledger line with the ledger's `loggedAt`, and whose `submitted_at` is not earlier than that `loggedAt`. Only the newest ledger of a head can count (a later ledger in `logs` with the same head drops the earlier one). A pending draft is no submitted review. No ledger makes no GitHub read.
  * A read that fails stops the build with a rerun recovery, never a guess.
  */
 export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
@@ -2406,13 +2410,19 @@ export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
   } catch (error) {
     throw Object.assign(new Error(`prior_round_posting_unreadable: could not read the reviews or the login of PR #${pr} in ${repo} (${error?.message ?? error}); refusing to pick the previous review round without knowing which round was posted.`), { recovery: "rerun this write-gate-context command once GitHub answers" });
   }
-  const own = reviews.filter((review) => review.author === login).map((review) => ({ marker: REVIEW_GATE_MARKER_RE.exec(review.body ?? "")?.[1], at: Date.parse(review.submitted_at) }));
+  const own = reviews.filter((review) => review.author === login).map((review) => {
+    const body = review.body ?? "";
+    const header = REVIEW_GATE_MARKER_RE.exec(body);
+    // The ledger line counts only directly after the header marker, so quoted finding text cannot forge it.
+    const ledger = header ? REVIEW_LEDGER_LINE_RE.exec(body.slice(header.index + header[0].length))?.[1] : undefined;
+    return { marker: header?.[1], ledger, at: Date.parse(review.submitted_at) };
+  });
   return logs.filter((log, index) => {
     const head = String(log.headSha).trim().toLowerCase();
     // Only the newest closed ledger of a head can count as posted: an older ledger of the same head is superseded, so a finding that only the newer one holds is never skipped.
     if (logs.slice(index + 1).some((later) => String(later.headSha).trim().toLowerCase() === head)) return false;
     const logged = Date.parse(log.loggedAt);
-    return own.some(({ marker, at }) => marker && (head.startsWith(marker) || marker.startsWith(head)) && at >= logged);
+    return own.some(({ marker, ledger, at }) => marker && ledger === log.loggedAt && (head.startsWith(marker) || marker.startsWith(head)) && at >= logged);
   });
 }
 

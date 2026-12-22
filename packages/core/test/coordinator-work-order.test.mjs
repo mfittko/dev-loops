@@ -29,7 +29,9 @@ test("a fresh order names one start identity: an issue, a pull request, a spike 
   assert.deepEqual({ target: spike.target, startup: spike.startup }, { target: { repo: "o/r" }, startup: { spike: "/w/s.md" } });
   assert.deepEqual(fresh({ startup: { planFile: "/w/p.md", auto: true } }).startup, { planFile: "/w/p.md", auto: true });
   const light = fresh({ startup: { lightweight: true, lightweightText: "fix it" } });
-  assert.deepEqual({ target: light.target, startup: light.startup }, { target: { repo: "o/r" }, startup: { lightweight: true, lightweightText: "fix it" } });
+  // sha256("fix it"), first 16 hex
+  assert.deepEqual({ target: light.target, startup: light.startup }, { target: { repo: "o/r" }, startup: { lightweight: true, lightweightText: "fix it", lightweightKey: "light-ab0d1307766ce08e" } });
+  assert.throws(() => fresh({ startup: { lightweight: true, lightweightText: "fix it", lightweightKey: "light-ab0d1307766ce08e" } }), /refused: lightweightKey/, "the caller cannot supply the key");
 });
 
 test("a fresh order refuses a start that loop startup rejects, with a recovery (A8)", () => {

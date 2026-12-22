@@ -20,7 +20,10 @@
  */
 import { parseArgs } from "node:util";
 
-import { formatCliError, isDirectCliRun, summarizeGateReviewComments } from "../_core-helpers.mjs";
+import { ghJson } from "@dev-loops/core/github/gh";
+import { formatCliError, isDirectCliRun, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "../_core-helpers.mjs";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { fetchPrHeadRefOid, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { fetchGateEvidenceComments } from "./_gate-finding-surface.mjs";
@@ -46,10 +49,12 @@ Output (stdout, JSON):
   { "ok": true, "repo": "...", "pr": 17, "currentHeadSha": "...",
     "surfaces": ["review", "issue_comment"],
     "draftGate":       { "visible", "surface", "verdict", "headSha", "commentId" },
-    "preApprovalGate": { "visible", "surface", "verdict", "headSha", "commentId" },
+    "preApprovalGate": { "visible", "surface", "verdict", "headSha", "commentId", "carriedFrom" },
     "allVerdictsPosted": true, "missing": [] }
   A verdict posted only as a PR review is reported visible with surface "review"
   — never a false "missing" just because no issue-comment body exists.
+  preApprovalGate.carriedFrom is the verdict's head SHA when that verdict carries
+  to the current head across a base-only merge (recorded carry), otherwise null.
 Exit codes:
   0   Success
   1   Usage/IO/gh error
@@ -119,7 +124,7 @@ function normalizeVerdict(summary) {
   };
 }
 
-export async function auditGateEvidence(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+export async function auditGateEvidence(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot = resolveRepoRoot(process.cwd()) } = {}) {
   const { repo, pr } = options;
   const currentHeadSha = options.headSha ?? (await fetchPrHeadRefOid({ repo, pr }, { env, ghCommand, runChild }));
   // Report which surfaces were actually read so `surfaces` never claims a
@@ -134,9 +139,9 @@ export async function auditGateEvidence(options, { env = process.env, ghCommand 
   // draft_gate is a one-time draft->ready transition gate: a clean verdict on
   // an earlier head legitimately stands for that transition (mirrors
   // detect-checkpoint-evidence). pre_approval_gate MUST be stamped on the
-  // current head — a clean verdict on an older head is not evidence for the
-  // current head and must not drive allVerdictsPosted=true (issue #1729 /
-  // Copilot head-match finding).
+  // current head, or carry to it across a recorded base-only merge (ADR 0186).
+  // Any other verdict on an older head is not evidence for the current head and
+  // must not drive allVerdictsPosted=true.
   if (draftGate.verdict !== "clean" || !draftGate.visible) missing.push("draft_gate");
   // Verdict-body head SHAs may be abbreviated (7-64 hex, e.g. the back-compat
   // issue-comment surface), while currentHeadSha is always the FULL oid (from
@@ -148,7 +153,18 @@ export async function auditGateEvidence(options, { env = process.env, ghCommand 
     preApprovalGate.visible &&
     preApprovalGate.headSha !== null &&
     currentHeadSha.startsWith(preApprovalGate.headSha);
-  if (!preApprovalCurrentHead) missing.push("pre_approval_gate");
+  preApprovalGate.carriedFrom = null;
+  // The current head's own marker wins over any carry, as in `loop gate-coordination`.
+  if (!preApprovalCurrentHead && preApprovalGate.verdict === "clean"
+    && !summarizeGateReviewCommentMarkers(comments, { headSha: currentHeadSha }).pre_approval_gate) {
+    // Read-only: no `record`, so only a carry the coordination path recorded counts.
+    const carried = await carryFromPostedVerdict(summarizeGateReviewCommentMarkers(comments).pre_approval_gate, {
+      gate: "pre_approval_gate", repo, pr, currentHeadSha, repoRoot, env, comments,
+      runJson: (args) => ghJson(args, { env, ghCommand, runChild }),
+    });
+    preApprovalGate.carriedFrom = carried.carriedFrom ?? null;
+  }
+  if (!preApprovalCurrentHead && !preApprovalGate.carriedFrom) missing.push("pre_approval_gate");
 
   return {
     ok: true,

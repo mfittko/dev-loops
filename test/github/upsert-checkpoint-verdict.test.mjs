@@ -9323,6 +9323,68 @@ test("#2926: --gate review on a zero-finding ledger with --judge-spec-source ren
   }, { prefix: "dev-loops-upsert-review-gate-spec-skip-" });
 });
 
+const LEDGER_LOGGED_AT = "2026-12-01T10:00:00.000+02:00";
+const headerAndLedgerLine = (loggedAt) => new RegExp(`^<!-- dev-loops:gate-findings-review review ${SINGLE_SURFACE_HEAD} round=1 -->\\n<!-- dev-loops:review-ledger ${loggedAt.replace(/[.+]/g, "\\$&")} -->\\n\\n`, "m");
+async function postReviewLedgerRound(tempDir, ledgerOverrides, { submittedReviews = [] } = {}) {
+  const ledgerPath = await writeReviewGateLedger(tempDir, [BODY_FILED_FINDING], { overallVerdict: "findings_present", ...ledgerOverrides });
+  const { runChild, calls } = makeGhMock([
+    ...reviewGateFindingSurfaceEntries({ pendingReviews: submittedReviews, reviews: submittedReviews, submittedReviews }),
+    ...(submittedReviews.length > 0 ? [] : [{ assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":905,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-905"}\n' }]),
+  ]);
+  const result = await upsertCheckpointVerdict({
+    repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD,
+    nextAction: "none — informational review, no re-gate required",
+    findingsLedger: ledgerPath, judgeSpecSource: "none", executionMode: "fanout_fanin", submit: "comment",
+  }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+  const post = calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews"));
+  return { result, calls, body: post ? JSON.parse(post.stdinText).body : null };
+}
+
+test("--gate review names the ledger loggedAt on the line after the header marker, and a same-head rerun is a byte-identical noop", async () => {
+  await withTempDir(async (tempDir) => {
+    const { body } = await postReviewLedgerRound(tempDir, { loggedAt: LEDGER_LOGGED_AT });
+    assert.match(body, headerAndLedgerLine(LEDGER_LOGGED_AT));
+    const rerun = await postReviewLedgerRound(tempDir, { loggedAt: LEDGER_LOGGED_AT }, { submittedReviews: [seededSubmittedReview({ id: 905, body })] });
+    assert.equal(rerun.result.action, "noop");
+    assert.equal(rerun.calls.some((c) => c.args.includes("POST") || c.args.includes("PUT")), false);
+  }, { prefix: "dev-loops-upsert-review-ledger-marker-" });
+});
+
+test("--gate review renders no review-ledger line without a loggedAt or with one outside the marker character class", async () => {
+  for (const overrides of [{}, { loggedAt: "" }, { loggedAt: "2026-12-01 10:00:00" }, { loggedAt: "2026 --> forged" }, { loggedAt: 1765000000 }]) {
+    await withTempDir(async (tempDir) => {
+      const { body } = await postReviewLedgerRound(tempDir, overrides);
+      assert.doesNotMatch(body, /dev-loops:review-ledger/);
+      assert.match(body, new RegExp(`round=1 -->\\n\\n\\*\\*Reviewed head SHA:\\*\\*`));
+    }, { prefix: "dev-loops-upsert-review-ledger-marker-none-" });
+  }
+});
+
+test("a draft_gate or pre_approval_gate body carries no review-ledger line", () => {
+  for (const gate of ["draft_gate", "pre_approval_gate"]) {
+    const body = renderGateReviewCommentBody({ gate, headSha: SINGLE_SURFACE_HEAD, verdict: "clean", findingsSummary: "none", nextAction: "x", executionMode: "fanout_fanin", round: 1, ledgerLoggedAt: LEDGER_LOGGED_AT });
+    assert.doesNotMatch(body, /dev-loops:review-ledger/);
+  }
+});
+
+test("human mode: the collapsed block names the ledger loggedAt directly after the header marker", async () => {
+  await withTempDir(async (tempDir) => {
+    await writeFile(path.join(tempDir, ".devloops"), HUMAN_RENDER_CONFIG, "utf8");
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", loggedAt: LEDGER_LOGGED_AT });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null, author: HUMAN_AUTHOR }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":906,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-906"}\n' },
+    ]);
+    await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD,
+      nextAction: "none — informational review, no re-gate required",
+      findingsLedger: ledgerPath, judgeSpecSource: "none", executionMode: "fanout_fanin", submit: "pending",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.match(body.slice(body.indexOf(HUMAN_BLOCK_OPEN)), headerAndLedgerLine(LEDGER_LOGGED_AT));
+  }, { prefix: "dev-loops-upsert-review-ledger-marker-human-" });
+});
+
 // AC6: the call site passes the unjudged flag into deriveEffectiveNextAction; a clean ledger holding an
 // unjudged finding must not render "no change requested" beside it.
 test("--gate review with --judge-spec-source none and a clean ledger holding one unjudged finding renders 'read the findings, none was judged'", async () => {
@@ -13711,10 +13773,10 @@ test("deriveEffectiveNextAction names the ci_red fixer route for failing CI when
 });
 
 test("deriveEffectiveNextAction joins the steps of several causes and keeps the fix round for a findings cause", () => {
-  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails");
+  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "approve the merge at this head for a size escalate, or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails");
   assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["findings", "ci"]), "rerun gate");
   assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, []), "stay draft and fix");
-  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block");
+  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "approve the merge at this head for a size escalate, or fix the size evidence for a size block");
 });
 
 // AC9/AC10: composeBlockedBy keeps `findings` in a mixed block, or the emitter refuses a legitimate fix round with blocked_without_findings.

@@ -6,6 +6,8 @@ Accepted — 2026-09-23 ([issue 2409](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0078](./0078-judge-adjudicates-every-finding-on-merits.md): that record makes severity an input to the judge and makes the judge's `act` disposition the decision that a finding must be fixed in this PR. It left the round's review verdict computed from severity alone, so a round could post `clean` while its act list still held findings. This record makes the act list part of the review verdict.
 
+Amended by [4271](./4271-merge-check-honors-operator-rejected-act-items.md): the merge check drops an act item the operator rejected.
+
 ## Context
 
 `.devloops` sets `blockCleanOnFindingSeverities: [high]`. Medium left the blocking set after rounds stopped converging: each fix created new surface for the next round's mediums. The consolidator (`consolidate-fanin.mjs`) computes `overallVerdict` from severity only. A round with only medium and low findings therefore reads `clean` even when the judge disposed one of them `act`. No deterministic check stopped that PR from merging with the act items unfixed; only runner discipline fixed them.
