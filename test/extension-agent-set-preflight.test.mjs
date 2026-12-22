@@ -6,11 +6,12 @@ import path from "node:path";
 import { NATIVE_PI_CHILD_MARKER } from "@dev-loops/core/loop/run-context";
 import { initGitFixture, runGitFixture } from "./_helpers.mjs";
 import extension from "../extension/index.ts";
+import { PROJECT_AGENTS_SUBPATH } from "../extension/pi-agent-render.mjs";
 import { findProjectRoot, renderProjectAgents } from "../extension/sync-packaged-agents.ts";
 
 const repoRoot = path.resolve(new URL("../", import.meta.url).pathname);
 const RAW = "---\nname: quality\ntools: read, search, execute\n---\nbody\n";
-const RENDERED = "---\nname: quality\ntools: read, grep, find, ls, bash\n---\nbody\n";
+const RENDERED = "---\nname: quality\ndescription: Check change quality.\ntools: read, grep, find, ls, bash\n---\nbody\n";
 
 function tmpProject() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "agent-set-"));
@@ -26,10 +27,21 @@ function dl(dir) {
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
 }
 
-function launch(cwd, input = { agent: "quality" }, toolName = "subagent", tools = []) {
+const offeredTools = ["read", "grep", "find", "ls", "bash", "edit", "write", "subagent"].map((name) => ({ name }));
+
+async function launch(cwd, input = { agent: "quality" }, toolName = "subagent", tools = offeredTools, {
+  getAvailable = () => [], getAll = () => [], model, startChild = () => {},
+} = {}) {
   const events = new Map();
-  extension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }), getAllTools: () => tools });
-  return events.get("tool_call")({ toolName, input }, { cwd });
+  // Only top-level workflow fixtures emit subagent_launch; pi-subagents doesn't register it inside a child.
+  const registered = toolName === "subagent_launch" ? [...tools, { name: "subagent_launch" }] : tools;
+  extension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }), getAllTools: () => registered });
+  const result = await events.get("tool_call")({ toolName, input }, {
+    cwd, model, modelRegistry: { getAvailable, getAll }, scopedModels: [{ model: { provider: "test", id: "scoped-only" } }],
+  });
+  // Pi invokes the tool executor only when no tool_call handler blocks it.
+  if (!result?.block) startChild();
+  return result;
 }
 
 async function withHome(fn) {
@@ -191,13 +203,521 @@ test("a raw rendered dev-loops file blocks the launch and names its path and tok
     assert.ok(res.reason.includes("search, execute"));
   }));
 
+for (const { name, toolName, nativeChild } of [
+  { name: "top-level direct launch", toolName: "subagent" },
+  { name: "nested direct launch", toolName: "subagent", nativeChild: true },
+  { name: "top-level workflow launch", toolName: "subagent_launch" },
+]) {
+  test(`${name} refuses all unavailable tools on the selected packaged agent before execution`, () =>
+    withProject(async (root) => {
+      dl(root);
+      const wt = path.join(root, "wt");
+      dl(wt);
+      const file = path.join(wt, ".pi", "agents", "quality.agent.md");
+      writeAt(file, RENDERED.replace("ls, bash", "unknown_a, unknown_b"));
+      const input = toolName === "subagent"
+        ? { agent: "quality", cwd: "wt", task: "Check the change" }
+        : { ...workflowLaunch.input, agent: "quality", cwd: wt };
+      let starts = 0;
+      const previous = process.env[NATIVE_PI_CHILD_MARKER];
+      if (nativeChild) process.env[NATIVE_PI_CHILD_MARKER] = "1";
+      else delete process.env[NATIVE_PI_CHILD_MARKER];
+      let result;
+      try {
+        result = await launch(root, input, toolName, offeredTools, { startChild: () => { starts++; } });
+      } finally {
+        if (previous === undefined) delete process.env[NATIVE_PI_CHILD_MARKER];
+        else process.env[NATIVE_PI_CHILD_MARKER] = previous;
+      }
+      assert.equal(result.block, true);
+      assert.match(result.reason, /^unsupported_child_tools:/);
+      assert.ok(result.reason.includes(file));
+      assert.match(result.reason, /unknown_a, unknown_b/);
+      assert.match(result.reason, /Install or enable/);
+      assert.equal(starts, 0);
+    }));
+}
+
+const standardCatalogue = [{ provider: "test", id: "available" }];
+const collisionCatalogue = [...standardCatalogue, { provider: "other", id: "available" }];
+const aliasCatalogue = [{ provider: "test", id: "family-4-5" }, { provider: "test", id: "family-4-5-20251001" }];
+const namespaceCatalogue = [{ provider: "proxy", id: "other/available" }];
+const escapedCatalogue = [{ provider: "local", id: "team\\model" }, { provider: "local", id: 'team"model' }];
+const malformedPin = String.raw`model: "local/team\q"`;
+
+for (const {
+  name, pin, pinLine = pin === undefined ? undefined : `model: ${JSON.stringify(pin)}`, override, toolName,
+  refused, malformed, action, resume, reads = 1, catalogue = standardCatalogue, all = catalogue, parentProvider, emptyTools,
+} of [
+  { name: "unknown rendered pin", pin: "test/missing", refused: "test/missing" },
+  { name: "backslash in a rendered pin matches the literal catalogue ID", pin: "local/team\\model", catalogue: escapedCatalogue },
+  { name: "equivalent backslash dispatch override matches the same catalogue ID", override: "local/team\\model", catalogue: escapedCatalogue },
+  { name: "quote in a rendered pin matches the literal catalogue ID", pin: 'local/team"model', catalogue: escapedCatalogue },
+  { name: "missing escaped pin reports the decoded ID", pin: "local/team\\missing", catalogue: escapedCatalogue, refused: "local/team\\missing" },
+  { name: "malformed JSON pin refuses without a catalogue lookup", pinLine: malformedPin, malformed: true, reads: 0 },
+  { name: "usable override takes precedence over a malformed pin", pinLine: malformedPin, override: "test/available" },
+  { name: "plain pin is still supported", pinLine: "model: test/available" },
+  { name: "single-quoted pin is still supported", pinLine: "model: 'test/available'" },
+  { name: "empty tools line does not consume the available model pin", emptyTools: true, pin: "test/available" },
+  { name: "unknown direct override wins over an available pin", pin: "test/available", override: "other/available", refused: "other/available" },
+  { name: "unknown top-level workflow override", toolName: "subagent_launch", override: "test/available:unknown", refused: "test/available:unknown" },
+  { name: "catalogue model and thinking suffix pass outside scoped models", pin: "test/available:high" },
+  { name: "available bare-id override wins over a missing pin", pin: "test/missing", override: "available" },
+  { name: "explicit inherit overrides a missing pin", pin: "test/missing", override: "inherit", reads: 0 },
+  { name: "no override or pin inherits", reads: 0 },
+  { name: "null override uses an available rendered pin", override: "null", pin: "test/available" },
+  { name: "null override reports the missing rendered pin", override: "null", pin: "test/missing", refused: "test/missing" },
+  { name: "null override without a pin inherits", override: "null", reads: 0 },
+  { name: "management action skips the model check", pin: "test/missing", action: "get", reads: 0 },
+  { name: "top-level workflow resume skips the model check", pin: "test/missing", toolName: "subagent_launch", resume: "run-1", reads: 0 },
+  { name: "exact qualified id wins over date variants", override: "test/family-4-5", catalogue: aliasCatalogue },
+  { name: "exact bare id wins over date variants", override: "family-4-5", catalogue: aliasCatalogue },
+  { name: "ambiguous bare id needs a provider", override: "available", catalogue: collisionCatalogue, refused: "available" },
+  { name: "unrelated session provider does not disambiguate", override: "available", catalogue: collisionCatalogue, parentProvider: "unrelated", refused: "available" },
+  { name: "session provider disambiguates a bare id", override: "available", catalogue: collisionCatalogue, parentProvider: "other" },
+  { name: "session provider disambiguates a normalized bare id", override: "AVAILABLE", catalogue: collisionCatalogue, parentProvider: "other" },
+  { name: "qualifying provider disambiguates the id", override: "other/available", catalogue: collisionCatalogue, parentProvider: "test" },
+  { name: "known unavailable provider does not match a namespaced id on another provider", override: "other/available", catalogue: namespaceCatalogue, all: [...namespaceCatalogue, ...collisionCatalogue], parentProvider: "proxy", refused: "other/available" },
+  { name: "colon-qualified id cannot match a different provider", override: "other:available", catalogue: [{ provider: "proxy", id: "other:available" }], all: collisionCatalogue, refused: "other:available" },
+  { name: "dot-qualified id cannot match a different provider", override: "other.available", catalogue: [{ provider: "proxy", id: "other.available" }], all: collisionCatalogue, refused: "other.available" },
+  { name: "unknown provider prefix may be a namespaced id", override: "other/available", catalogue: namespaceCatalogue },
+  { name: "qualified id may contain another slash", override: "proxy/other/available", catalogue: namespaceCatalogue },
+  { name: "qualified id may repeat its provider namespace", override: "proxy/auto", catalogue: [{ provider: "proxy", id: "proxy/auto" }] },
+  { name: "slash prefix, case and dots normalize", override: "TEST/Family-4.5", catalogue: aliasCatalogue.slice(0, 1) },
+  { name: "colon prefix with a thinking suffix normalizes", override: "test:AVAILABLE:high" },
+  { name: "dot prefix and compact date normalize", override: "test.available-20251001" },
+  { name: "dashed date on catalogue id normalizes", override: "test/available", catalogue: [{ provider: "test", id: "available-2025-10-01" }] },
+  { name: "implausible date is not removed", override: "test/available-20259901", refused: "test/available-20259901" },
+  { name: "colon inside a literal id is retained", override: "test/available:high", catalogue: [{ provider: "test", id: "available:high" }] },
+]) {
+  test(`child model preflight: ${name}`, () =>
+    withProject(async (root) => {
+      const launchCwd = toolName === "subagent_launch" && !resume ? path.join(root, "workflow") : root;
+      dl(launchCwd);
+      const rendered = emptyTools ? RENDERED.replace("tools: read, grep, find, ls, bash", "tools: \t") : RENDERED;
+      writeAt(path.join(launchCwd, ".pi", "agents", "quality.agent.md"),
+        pinLine === undefined ? rendered : rendered.replace("\n---\n", `\n${pinLine}\n---\n`));
+      let starts = 0;
+      let catalogueReads = 0;
+      const input = toolName === "subagent_launch"
+        ? { ...workflowLaunch.input, agent: "quality", cwd: launchCwd, model: override, resume }
+        : { agent: "quality", model: override, action, task: "Check the change" };
+      const result = await launch(root, input, toolName, offeredTools, {
+        getAvailable: () => { catalogueReads++; return catalogue; },
+        getAll: () => all,
+        model: parentProvider && { provider: parentProvider, id: "session-model" },
+        startChild: () => { starts++; },
+      });
+      if (malformed) {
+        assert.equal(result.block, true);
+        assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md.*model pin/);
+        assert.match(result.reason, /re-render/);
+        assert.equal(starts, 0);
+      } else if (refused) {
+        assert.equal(result.block, true);
+        assert.match(result.reason, /^model_not_enabled:/);
+        assert.ok(result.reason.includes(JSON.stringify(refused)));
+        assert.match(result.reason, /\.devloops/);
+        assert.equal(starts, 0);
+      } else {
+        assert.deepEqual(result, { block: false });
+        assert.equal(starts, 1);
+      }
+      assert.equal(catalogueReads, reads);
+    }));
+}
+
+for (const toolName of ["subagent", "subagent_launch"]) {
+  for (const override of ["", "   "]) {
+    test(`${toolName}: blank model override ${JSON.stringify(override)} falls back to the rendered pin`, () =>
+      withProject(async (root) => {
+        dl(root);
+        const file = path.join(root, PROJECT_AGENTS_SUBPATH, "quality.agent.md");
+        writeAt(file, RENDERED.replace("\n---\n", '\nmodel: "test/missing"\n---\n'));
+        let starts = 0;
+        let catalogueReads = 0;
+        const input = { ...(toolName === "subagent_launch" ? workflowLaunch.input : {}), agent: "quality" };
+        const invoke = (model) => launch(root, { ...input, model }, toolName, offeredTools, {
+          getAvailable: () => { catalogueReads++; return standardCatalogue; },
+          startChild: () => { starts++; },
+        });
+        const result = await invoke(override);
+        assert.equal(result.block, true);
+        assert.match(result.reason, /^model_not_enabled:.*test\/missing/);
+        assert.match(result.reason, /\.devloops/);
+        assert.equal(starts, 0);
+        assert.equal(catalogueReads, 1);
+
+        assert.deepEqual(await invoke("inherit"), { block: false });
+        assert.equal(catalogueReads, 1);
+        assert.deepEqual(await invoke("test/available"), { block: false });
+        assert.equal(catalogueReads, 2);
+        writeAt(file, RENDERED);
+        assert.deepEqual(await invoke(override), { block: false });
+        assert.equal(catalogueReads, 2);
+        assert.equal(starts, 3);
+      }));
+  }
+}
+
+for (const [label, scope] of [
+  ["nested scope", { options: { agentScope: "user" } }],
+  ["flat scope", { agentScope: "user" }],
+  ["flat scope with nested null placeholder", { agentScope: "user", options: { agentScope: "null" } }],
+  ["nested scope with flat null placeholder", { agentScope: "null", options: { agentScope: "user" } }],
+]) {
+  test(`user-only direct calls (${label}) skip availability but still check the rendered set`, () =>
+    withProject(async (root) => {
+      dl(root);
+      const file = path.join(root, ".pi", "agents", "quality.agent.md");
+      const userCall = { agent: "quality", ...scope };
+      writeAt(file, RENDERED.replace("ls, bash", "unknown"));
+      assert.match((await launch(root)).reason, /^unsupported_child_tools:/);
+      assert.deepEqual(await launch(root, userCall), { block: false });
+      writeAt(file, RENDERED.replace("\n---\n", '\nmodel: "test/missing"\n---\n'));
+      assert.match((await launch(root)).reason, /^model_not_enabled:/);
+      assert.deepEqual(await launch(root, userCall), { block: false });
+      writeAt(file, RAW);
+      assert.match((await launch(root, userCall)).reason, /^agent_set_not_rendered:/);
+    }));
+}
+
+for (const [refusal, rendered] of [
+  ["unsupported_child_tools", RENDERED.replace("ls, bash", "unknown")],
+  ["model_not_enabled", RENDERED.replace("\n---\n", '\nmodel: "test/missing"\n---\n')],
+]) {
+  test(`explicit machine placement checks the session agent for ${refusal}`, () =>
+    withProject(async (root) => withProject(async (elsewhere) => {
+      dl(root);
+      writeAt(path.join(root, ".pi", "agents", "quality.agent.md"), rendered);
+      const destination = path.join(elsewhere, "other-project");
+      dl(destination);
+      writeAt(path.join(destination, ".pi", "agents", "quality.agent.md"), RENDERED);
+      let starts = 0;
+      for (const cwd of [path.join(elsewhere, "missing"), destination]) {
+        const result = await launch(root, { agent: "quality", cwd, options: { machine: "remote-host" } },
+          "subagent", offeredTools, { startChild: () => { starts++; } });
+        assert.equal(result.block, true);
+        assert.ok(result.reason.startsWith(`${refusal}:`));
+      }
+      assert.equal(starts, 0);
+      assert.deepEqual(await launch(root, { agent: "quality", cwd: destination, options: { machine: "null" } }), { block: false });
+    })));
+}
+
+for (const link of ["file", "directory"]) {
+  test(`a symlinked agent ${link} outside the rendered set skips availability but not the raw-source check`, () =>
+    withProject(async (root) => withProject(async (external) => {
+      dl(root);
+      const dir = path.join(root, ".pi", "agents");
+      const name = "quality.agent.md";
+      const target = path.join(external, name);
+      writeAt(target, RENDERED.replace("ls, bash", "unknown"));
+      if (link === "file") {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.symlinkSync(target, path.join(dir, name));
+      } else {
+        fs.mkdirSync(path.dirname(dir));
+        fs.symlinkSync(external, dir, "dir");
+      }
+      for (const toolName of ["subagent", "subagent_launch"]) {
+        assert.deepEqual(await launch(root, { agent: "quality", model: "test/missing" }, toolName), { block: false });
+      }
+      writeAt(target, RAW.replace("---\nbody\n", "---partial"));
+      assert.match((await launch(root)).reason, /^agent_set_not_rendered:.*quality\.agent\.md \(search, execute\)/);
+    })));
+}
+
+for (const replacement of ["external symlink", "different regular file", "relocated parent directory"]) {
+  test(`both launch paths refuse an unverified selected render after replacement: ${replacement}`, () =>
+    withProject(async (root) => withProject(async (external) => {
+      dl(root);
+      const dir = path.join(root, PROJECT_AGENTS_SUBPATH);
+      const file = path.join(dir, "quality.agent.md");
+      const spare = path.join(external, "spare.agent.md");
+      const moved = path.join(external, "rendered");
+      const open = fs.openSync;
+      const read = fs.readFileSync;
+      const realpath = fs.realpathSync.native;
+      let starts = 0;
+      let catalogueReads = 0;
+      let target;
+      let replacements = 0;
+      const replaceBeforeOpen = (name) => {
+        if (name !== target) return;
+        if (replacement === "external symlink") {
+          fs.unlinkSync(file);
+          fs.symlinkSync(spare, file);
+        } else if (replacement === "different regular file") {
+          fs.renameSync(spare, file);
+        } else {
+          fs.renameSync(dir, moved);
+          fs.symlinkSync(moved, dir, "dir");
+        }
+        replacements++;
+      };
+      fs.openSync = (name, ...args) => {
+        replaceBeforeOpen(name);
+        return open(name, ...args);
+      };
+      fs.readFileSync = (name, ...args) => {
+        replaceBeforeOpen(name); // Also exercise implementations that open by path inside readFileSync.
+        return read(name, ...args);
+      };
+      try {
+        const results = [];
+        const pinned = RENDERED.replace("\n---\n", '\nmodel: "test/fixture"\n---\n');
+        for (const toolName of ["subagent", "subagent_launch"]) {
+          writeAt(file, replacement === "relocated parent directory" ? pinned : RENDERED);
+          writeAt(spare, pinned);
+          target = realpath(file);
+          results.push(await launch(root, undefined, toolName, offeredTools, {
+            getAvailable: () => { catalogueReads++; return []; },
+            startChild: () => { starts++; },
+          }));
+          if (replacement === "external symlink") fs.unlinkSync(file);
+          if (replacement === "relocated parent directory") {
+            fs.unlinkSync(dir);
+            fs.renameSync(moved, dir);
+          }
+        }
+        assert.equal(replacements, 2);
+        for (const result of results) {
+          assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(unreadable\)/);
+        }
+        assert.equal(catalogueReads, 0);
+        assert.equal(starts, 0);
+      } finally {
+        fs.openSync = open;
+        fs.readFileSync = read;
+      }
+    })));
+}
+
+for (const toolName of ["subagent", "subagent_launch"]) {
+  for (const change of ["dev", "ino", "missing"]) {
+    test(`${toolName}: refuses when the rechecked render identity is ${change === "missing" ? "missing" : `different (${change})`}`, () =>
+      withProject(async (root) => {
+        dl(root);
+        const file = path.join(root, PROJECT_AGENTS_SUBPATH, "quality.agent.md");
+        writeAt(file, RENDERED.replace("ls, bash", "unknown"));
+        const realpath = fs.realpathSync.native;
+        const lstat = fs.lstatSync;
+        const open = fs.openSync;
+        const read = fs.readFileSync;
+        const close = fs.closeSync;
+        const target = realpath(file);
+        let selectedFd;
+        let rechecked = false;
+        let closed = false;
+        let reads = 0;
+        let starts = 0;
+        fs.openSync = (name, ...args) => {
+          const fd = open(name, ...args);
+          if (name === target) selectedFd = fd;
+          return fd;
+        };
+        fs.realpathSync.native = (name, ...args) => {
+          const resolved = realpath(name, ...args);
+          if (name === target && selectedFd !== undefined) rechecked = true;
+          return resolved;
+        };
+        fs.lstatSync = (name, ...args) => {
+          const stats = lstat(name, ...args);
+          if (name !== target || !rechecked) return stats;
+          if (change === "missing") throw Object.assign(new Error("fixture lookup error"), { code: "ENOENT" });
+          stats[change] += 1n;
+          return stats;
+        };
+        fs.readFileSync = (name, ...args) => {
+          if (name !== selectedFd || closed) return read(name, ...args);
+          reads++;
+          return RENDERED;
+        };
+        fs.closeSync = (fd) => {
+          close(fd);
+          if (fd === selectedFd) closed = true;
+        };
+        try {
+          const input = { ...(toolName === "subagent_launch" ? workflowLaunch.input : {}), agent: "quality" };
+          const result = await launch(root, input, toolName, offeredTools, { startChild: () => { starts++; } });
+          assert.equal(result.block, true);
+          assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(unreadable\)/);
+          assert.equal(rechecked, true);
+          assert.equal(closed, true);
+          assert.equal(reads, 0);
+          assert.equal(starts, 0);
+        } finally {
+          fs.realpathSync.native = realpath;
+          fs.lstatSync = lstat;
+          fs.openSync = open;
+          fs.readFileSync = read;
+          fs.closeSync = close;
+        }
+      }));
+  }
+}
+
+test("selected availability stays bound to the target read during a directory sync", () =>
+  withProject(async (root) => withProject(async (external) => {
+    dl(root);
+    const dir = path.join(root, PROJECT_AGENTS_SUBPATH);
+    const file = path.join(dir, "quality.agent.md");
+    writeAt(path.join(external, "quality.agent.md"), RENDERED.replace("ls, bash", "unknown"));
+    fs.mkdirSync(path.dirname(dir));
+    fs.symlinkSync(external, dir, "dir");
+    const target = fs.statSync(file, { bigint: true });
+    const read = fs.readFileSync;
+    let replaced = false;
+    fs.readFileSync = (name, ...args) => {
+      const bytes = read(name, ...args);
+      const opened = typeof name === "number" ? fs.fstatSync(name, { bigint: true }) : null;
+      if (opened?.dev === target.dev && opened.ino === target.ino) {
+        fs.unlinkSync(dir);
+        writeAt(file, RENDERED);
+        replaced = true;
+      }
+      return bytes;
+    };
+    try {
+      assert.deepEqual(await launch(root), { block: false });
+      assert.equal(replaced, true);
+    } finally {
+      fs.readFileSync = read;
+    }
+  })));
+
+for (const part of ["file", "root"]) {
+  test(`a selected render ${part} resolution error refuses before launch`, () =>
+    withProject(async (root) => {
+      dl(root);
+      const file = path.join(root, PROJECT_AGENTS_SUBPATH, "quality.agent.md");
+      writeAt(file, RENDERED);
+      const realpath = fs.realpathSync.native;
+      let starts = 0;
+      let resolvingSelected = false;
+      fs.realpathSync.native = (name, ...args) => {
+        if (name === file) resolvingSelected = true;
+        if (part === "file" ? name === file : resolvingSelected && name === root) {
+          throw Object.assign(new Error("fixture resolution error"), { code: "EACCES" });
+        }
+        return realpath(name, ...args);
+      };
+      try {
+        const result = await launch(root, undefined, "subagent", offeredTools, { startChild: () => { starts++; } });
+        assert.equal(result.block, true);
+        assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(unreadable\)/);
+        assert.match(result.reason, /provision-worktree\.mjs/);
+        assert.equal(starts, 0);
+      } finally {
+        fs.realpathSync.native = realpath;
+      }
+    }));
+}
+
+test("direct launches reject a raw sibling with a partial closing line", () =>
+  withProject(async (root) => {
+    dl(root);
+    const dir = path.join(root, PROJECT_AGENTS_SUBPATH);
+    const sibling = path.join(dir, "quality.agent.md");
+    writeAt(path.join(dir, "developer.agent.md"), RENDERED.replace("name: quality", "name: developer"));
+    let starts = 0;
+    const runtime = { startChild: () => { starts++; } };
+    writeAt(sibling, RAW.replace("---\nbody\n", "---partial"));
+    for (const agentScope of [undefined, "user"]) {
+      const result = await launch(root, { agent: "developer", agentScope }, "subagent", offeredTools, runtime);
+      assert.equal(result.block, true);
+      assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(search, execute\)/);
+    }
+    assert.equal(starts, 0);
+    writeAt(sibling, "---\nname: quality\ntools: read\n---\n");
+    assert.deepEqual(await launch(root, { agent: "developer" }, "subagent", offeredTools, runtime), { block: false });
+    assert.equal(starts, 1);
+  }));
+
+test("other packaged files and custom project agents are not checked for launch availability", () =>
+  withProject(async (root) => {
+    dl(root);
+    writeAt(path.join(root, ".pi", "agents", "quality.agent.md"), RENDERED);
+    for (const agent of ["developer", "custom"]) {
+      writeAt(path.join(root, ".pi", "agents", `${agent}.agent.md`), RENDERED.replace("ls, bash", "unknown"));
+    }
+    assert.deepEqual(await launch(root), { block: false });
+    assert.deepEqual(await launch(root, { agent: "custom", model: "test/missing" }), { block: false });
+  }));
+
+test("fresh workflows ignore unrelated raw packaged files but still check the selected file", () =>
+  withProject(async (root) => {
+    dl(root);
+    const dir = path.join(root, PROJECT_AGENTS_SUBPATH);
+    const developer = path.join(dir, "developer.agent.md");
+    const quality = path.join(dir, "quality.agent.md");
+    const valid = RENDERED.replace("name: quality", "name: developer");
+    writeAt(quality, RAW);
+    writeAt(developer, valid);
+    writeAt(path.join(dir, "custom.agent.md"), RAW);
+    let starts = 0;
+    const runtime = { getAvailable: () => standardCatalogue, startChild: () => { starts++; } };
+    const workflow = (agent) => launch(root, { ...workflowLaunch.input, agent }, "subagent_launch", offeredTools, runtime);
+    const direct = await launch(root, { agent: "developer" }, "subagent", offeredTools, runtime);
+    assert.match(direct.reason, /^agent_set_not_rendered:.*quality\.agent\.md.*search/);
+    assert.match((await workflow("quality")).reason, /^agent_set_not_rendered:.*quality\.agent\.md.*search/);
+    assert.equal(starts, 0);
+    assert.deepEqual(await workflow("custom"), { block: false });
+    assert.deepEqual(await workflow("developer"), { block: false });
+
+    writeAt(developer, valid.replace("ls, bash", "unknown"));
+    assert.match((await workflow("developer")).reason, /^unsupported_child_tools:.*developer\.agent\.md.*unknown/);
+    writeAt(developer, valid.replace("\n---\n", '\nmodel: "test/missing"\n---\n'));
+    assert.match((await workflow("developer")).reason, /^model_not_enabled:.*test\/missing/);
+    assert.equal(starts, 2);
+    assert.deepEqual(await launch(root, { ...workflowLaunch.input, agent: "quality", resume: "run-1" }, "subagent_launch", offeredTools, runtime), { block: false });
+    assert.equal(starts, 3);
+  }));
+
+for (const toolName of ["subagent", "subagent_launch"]) {
+  for (const [label, content] of [
+    ["empty file", ""],
+    ["unfinished header", "---\nname: quality\ntools: read\nmodel: test/missing\n"],
+    ["partial closing line", "---\nname: quality\ntools: read\n---partial"],
+  ]) {
+    test(`${toolName}: ${label} refuses the existing selected render before launch`, () =>
+      withProject(async (root) => {
+        dl(root);
+        const file = path.join(root, PROJECT_AGENTS_SUBPATH, "quality.agent.md");
+        let starts = 0;
+        const input = { ...(toolName === "subagent_launch" ? workflowLaunch.input : {}), agent: "quality" };
+        const invoke = () => launch(root, input, toolName, offeredTools, {
+          getAvailable: () => assert.fail("inheritance and incomplete renders must not read the catalogue"),
+          startChild: () => { starts++; },
+        });
+        writeAt(file, content);
+        const result = await invoke();
+        assert.equal(result.block, true);
+        assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(unreadable\)/);
+        assert.match(result.reason, /provision-worktree\.mjs/);
+        assert.equal(starts, 0);
+
+        for (const complete of ["---\nname: quality\ntools: read\n---\nbody\n", "---\r\n---\r\nbody\r\n"]) {
+          writeAt(file, complete);
+          assert.deepEqual(await invoke(), { block: false });
+        }
+        fs.rmSync(file);
+        assert.deepEqual(await invoke(), { block: false });
+        assert.equal(starts, 3);
+      }));
+  }
+}
+
 test("a consumer root with its own raw agents is never blocked", () =>
   withProject(async (root) => {
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "some-consumer" }));
     writeAt(path.join(root, ".pi", "agents", "developer.agent.md"), "---\nname: developer\ntools: read, search, execute\n---\nbody\n");
     writeAt(path.join(root, ".pi", "agents", "my-consumer-agent.agent.md"), RAW);
-    assert.deepEqual(await launch(root, { agent: "developer" }), { block: false });
-    assert.deepEqual(await launch(root, { agent: "my-consumer-agent" }), { block: false });
+    for (const toolName of ["subagent", "subagent_launch"]) {
+      assert.deepEqual(await launch(root, { agent: "developer" }, toolName), { block: false });
+      assert.deepEqual(await launch(root, { agent: "my-consumer-agent" }, toolName), { block: false });
+    }
   }));
 
 test("a symlink to the raw agent sources is refused", () =>
@@ -260,6 +780,24 @@ test("input.cwd, relative or absolute, selects the checked project", () =>
     assert.equal((await launch(clean, { agent: "quality", options: { cwd: wt } })).block, true);
   }));
 
+test("direct null cwd placeholders fall back to the explicit cwd or the session cwd", () =>
+  withProject(async (root) => {
+    dl(root);
+    const file = path.join(root, ".pi", "agents", "quality.agent.md");
+    writeAt(file, RENDERED.replace("ls, bash", "unknown"));
+    const decoy = path.join(root, "null");
+    dl(decoy);
+    writeAt(path.join(decoy, ".pi", "agents", "quality.agent.md"), RENDERED);
+    for (const input of [
+      { agent: "quality", cwd: "null" },
+      { agent: "quality", cwd: "null", options: { cwd: "null" } },
+      { agent: "quality", cwd: root, options: { cwd: "null" } },
+    ]) {
+      assert.match((await launch(root, input)).reason, /^unsupported_child_tools:/);
+    }
+    assert.deepEqual(await launch(root, { agent: "null", cwd: "null", model: "test/missing" }), { block: false });
+  }));
+
 test("the project-root walk stops at the home directory", () => {
   const home = tmpProject();
   try {
@@ -313,7 +851,9 @@ test("session_start renders .pi/agents in a fresh dev-loops-shaped clone", () =>
     const dir = path.join(root, ".pi", "agents");
     assert.match(fs.readFileSync(path.join(dir, "quality.agent.md"), "utf8"), /^model: "test\/pinned-model"$/m);
     assert.equal(fs.lstatSync(dir).isDirectory(), true);
-    assert.deepEqual(await launch(root), { block: false });
+    assert.deepEqual(await launch(root, undefined, undefined, offeredTools, {
+      getAvailable: () => [{ provider: "test", id: "pinned-model" }],
+    }), { block: false });
     assert.doesNotMatch(fs.readFileSync(path.join(dir, "quality.agent.md"), "utf8"), /tools:.*\b(search|execute)\b/);
   }));
 
@@ -390,12 +930,17 @@ test("a directory at a rendered name refuses while a missing file passes", () =>
     dl(root);
     const src = path.join(root, "src");
     writeAt(path.join(src, "quality.agent.md"), RENDERED);
-    assert.equal(checkAgentSetRendered(root, src), null);
+    const selected = { name: "quality", only: true, check: () => assert.fail("no selected file to check") };
+    for (const selection of [undefined, selected]) {
+      assert.equal(checkAgentSetRendered(root, src, selection), null);
+    }
     const asDir = path.join(root, ".pi", "agents", "quality.agent.md");
     fs.mkdirSync(asDir, { recursive: true });
-    const res = checkAgentSetRendered(root, src);
-    assert.match(res, /^agent_set_not_rendered/);
-    assert.ok(res.includes(`${asDir} (unreadable)`));
+    for (const selection of [undefined, selected]) {
+      const res = checkAgentSetRendered(root, src, selection);
+      assert.match(res, /^agent_set_not_rendered/);
+      assert.ok(res.includes(`${asDir} (unreadable)`));
+    }
   }));
 
 test("session_start in a dev-loops checkout never runs the unpinned project sync", () =>
