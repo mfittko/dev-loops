@@ -61,7 +61,7 @@ Required:
   --pr <number>         Pull request number
 Optional:
   --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>,
-                          and reads the .devloops policy config from origin/<base>
+                          and reads the .devloops and .pi/dev-loop/defaults policy config from origin/<base>
   --patch-id <hex>        40-hex patch-id from the approveMergeLine of merge-pr --check (the only supported source: pinned git diff -U3 --binary --no-renames origin/<base>...<head> | git patch-id --verbatim); set only by merge-pr and advisory (merge-pr re-checks); lets an "approve merge <sha> patch-id <hex>" comment satisfy the size gate
   --head-declared-keys <json>  Dotted config key paths the PR head's own schema declares
                           ({"declaredKeys":[...]}); a head-only unknown key listed there is tolerated
@@ -900,8 +900,9 @@ const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined });
 
 /**
- * Read a commit-ish's committed `.devloops` (bare, then `.yaml`/`.yml`/
- * `.json`, matching loadDevLoopConfig's own disk precedence) via `git show`.
+ * Read a commit-ish's committed config file `baseName` (default `.devloops`;
+ * bare, then `.yaml`/`.yml`/`.json`, matching loadDevLoopConfig's own disk
+ * precedence) via `git show`.
  * The ref is any commit-ish: a PR head SHA or `origin/<base>`.
  * Git worktrees of the same repo share one object store, so this succeeds
  * from ANY checkout as long as the head commit was fetched into ANY of
@@ -909,7 +910,7 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  * reads do (those are gitignored tmp/ files, not git objects).
  * @returns {{ ok: true, raw: string|null, path: string } | { ok: false }}
  *   `ok: false` means either the COMMIT itself isn't resolvable locally
- *   (never fetched anywhere sharing this .git) OR a `.devloops` that DOES
+ *   (never fetched anywhere sharing this .git) OR a `baseName` file that DOES
  *   exist at this ref failed to read for some other reason (oversized blob,
  *   object-store error) — either way the caller decides: the checkpoint
  *   detector falls back to its policy config for the head read
@@ -917,12 +918,13 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  *   refuses with `configError`. Never silently take DEFAULTS in place of
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
- *   this ref — a legitimate "PR head has no primary override" state, not a
- *   failure.
+ *   this ref — the commit holds no such file, a legitimate state and not a
+ *   failure. Limit: a `.devloops` that the tree lists but whose blob is
+ *   missing also reads as absent and adds no layer.
  */
-export function readHeadDevloopsSource(repoRoot, headSha) {
+export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops") {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
-    const relPath = `.devloops${ext}`;
+    const relPath = `${baseName}${ext}`;
     const ref = `${headSha}:${relPath}`;
     try {
       // Existence probe FIRST, separate from the content read below, so a
@@ -930,8 +932,19 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
       // the path simply not existing at this extension/ref.
       execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
-      // Genuinely absent at this extension for this ref — try the next.
-      continue;
+      // Absent at this extension for this ref — try the next. cat-file also
+      // fails for a listed file whose blob is unreadable, so a defaults file is
+      // absent only when the tree does not list it. A listed file or a failed
+      // tree check falls through to the content read, which fails closed.
+      if (baseName !== ".pi/dev-loop/defaults") continue;
+      try {
+        const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
+          cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
+        });
+        if (!listed) continue;
+      } catch {
+        // Fall through to the content read.
+      }
     }
     try {
       const raw = execFileSync("git", ["show", ref], {
@@ -952,7 +965,7 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
     execFileSync("git", ["cat-file", "-e", `${headSha}^{commit}`], {
       cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"],
     });
-    return { ok: true, raw: null, path: ".devloops" };
+    return { ok: true, raw: null, path: baseName };
   } catch {
     return { ok: false };
   }
@@ -974,9 +987,10 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
  * from `repoRoot` on disk — only the `.devloops` primary-override layer is
  * re-sourced from the head commit. Falls back to `policyConfig` only when the
  * head commit is not resolvable locally; an invalid head `.devloops` throws
- * config_load_failed.
+ * config_load_failed. With `baseRefName`, an invalid disk
+ * `.pi/dev-loop/defaults` throws it too.
  */
-async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDeclaredKeys = [] }) {
+async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDeclaredKeys = [], baseRefName = null }) {
   if (typeof headSha !== "string" || headSha.trim().length === 0) {
     return policyConfig;
   }
@@ -988,10 +1002,19 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDe
     repoRoot,
     devloopsOverride: { raw: source.raw, path: source.path },
   });
+  // With a base ref name a disk defaults error fails closed here: the policy load
+  // does not read that file, and a dropped layer can lose a mandatory angle.
+  const diskFailure = baseRefName ? configLoadFailure({ ...loaded, errors: (loaded.errors ?? []).filter((e) => e.layer === "defaults") }) : null;
+  if (diskFailure) {
+    throw new ConfigLoadFailedError({
+      ...diskFailure,
+      errors: [`${diskFailure.errors.join("; ")}; fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again`],
+    });
+  }
   // A HEAD-ATTRIBUTABLE error (the head override itself, or the final merged
   // validation it can break) fails closed with config_load_failed; never fall
-  // back to the policy config. Errors in the other layers are the policy
-  // strict load's concern, not the head's.
+  // back to the policy config. Errors in the other layers are not the head's
+  // concern.
   const headAttributable = (error) => error.layer === "devloops" || error.layer === "merged";
   const headErrors = (loaded.errors ?? []).filter(headAttributable);
   // A PR that adds a config key only its own (newer) schema knows is rejected by
@@ -1019,15 +1042,16 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
   if (!baseRefName) return (await loadDevLoopConfigStrict({ repoRoot })).config;
   const ref = `origin/${baseRefName}`;
   const source = readHeadDevloopsSource(repoRoot, ref);
-  const loaded = source.ok
-    ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path } })
-    : { errors: [{ message: ".devloops could not be read", layer: "devloops" }] };
-  // The base recovery cannot clear an error of a disk defaults layer, so those keep their own messages.
-  if (!(loaded.errors ?? []).some((e) => e.layer === "devloops" || e.layer === "merged")) return assertConfigLoaded(loaded).config;
+  const defaults = readHeadDevloopsSource(repoRoot, ref, ".pi/dev-loop/defaults");
+  const loaded = source.ok && defaults.ok
+    ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path }, defaultsOverride: { raw: defaults.raw, path: defaults.path } })
+    : { errors: [{ message: `${source.ok ? ".pi/dev-loop/defaults" : ".devloops"} could not be read`, layer: source.ok ? "defaults" : "devloops" }] };
+  // The base recovery cannot clear an error of the toolchain's extension defaults, so that keeps its own message.
+  if (!(loaded.errors ?? []).some((e) => e.layer !== "extensionDefaults")) return assertConfigLoaded(loaded).config;
   const failure = configLoadFailure(loaded);
   throw new ConfigLoadFailedError({
     ...failure,
-    errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops, then call merge-pr again`],
+    errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`],
   });
 }
 
@@ -1069,7 +1093,7 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };
 
-export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null, rejectedActFps }) {
+export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null, rejectedActFps, baseRefName = null }) {
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
@@ -1109,7 +1133,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
   // including the per-candidate resolution inside readLedgerProvenanceInAny)
   // so they can never drift apart on which config governs the angle layer.
-  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys });
+  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
   // Gate ACTIVATION (`.required`) stays sourced from the policy `config`,
   // never the head-sourced angleConfig: a PR that sets its own
   // `gates.preApproval.required: false` must not be able to remove a gate
@@ -1400,6 +1424,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     rejectedActFps: options.rejectedActFps,
     hasFullLabel,
     baseRef,
+    baseRefName: options.baseRefName,
     headDeclaredKeys: bindHeadDeclaredKeys(options.headDeclaredKeys, options.headDeclaredKeysSha, currentHeadSha),
     readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload }),
   });
