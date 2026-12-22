@@ -6882,8 +6882,9 @@ async function runMain(argv, runtime) {
   const originalErr = process.stderr.write;
   const originalOut = process.stdout.write;
   const originalExitCode = process.exitCode;
+  const stdoutChunks = [];
   process.stderr.write = (chunk) => { stderrChunks.push(String(chunk)); return true; };
-  process.stdout.write = () => true;
+  process.stdout.write = (chunk) => { stdoutChunks.push(String(chunk)); return true; };
   try {
     await mainUnderTest(argv, runtime);
   } finally {
@@ -6892,7 +6893,7 @@ async function runMain(argv, runtime) {
   }
   const exitCode = process.exitCode;
   process.exitCode = originalExitCode;
-  return { exitCode, stderr: stderrChunks.join("") };
+  return { exitCode, stderr: stderrChunks.join(""), stdout: stdoutChunks.join("") };
 }
 
 async function postViaMain(tempDir, { ledgerOverrides, extraArgs }) {
@@ -10007,9 +10008,10 @@ test("#1912: --gate review --submit discard requires --interactive-confirm (fail
 
 test("#1912: --gate review --submit pending with an own same-head PENDING review is a noop (leave-pending leaves it in place — no create, no submit, no delete)", async () => {
   await withTempDir(async (tempDir) => {
-    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", loggedAt: ROUND_LOGGED_AT });
+    const pending = { ...OWN_PENDING_REVIEW, body: draftBody(ledgerLine(ROUND_LOGGED_AT)) };
     const entries = [
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([OWN_PENDING_REVIEW]) + "\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([pending]) + "\n" },
     ];
     const { runChild, calls } = makeGhMock(entries);
     const result = await upsertCheckpointVerdict({
@@ -10028,6 +10030,96 @@ test("#1912: --gate review --submit pending with an own same-head PENDING review
     // Only the pending-scan read ran; no mutation of any kind.
     assert.equal(calls.filter((c) => c.args.includes("POST") || c.args.includes("DELETE") || c.args.includes("PUT")).length, 0);
   }, { prefix: "dev-loops-upsert-review-leave-pending-" });
+});
+
+const ROUND_LOGGED_AT = "2026-12-22T10:00:00.000Z";
+const OLDER_LOGGED_AT = "2026-12-22T09:00:00.000Z";
+const ledgerLine = (loggedAt) => `<!-- dev-loops:review-ledger ${loggedAt} -->`;
+function draftBody(...afterHeader) {
+  return ["### Gate review: `review`", `<!-- dev-loops:gate-findings-review review ${SINGLE_SURFACE_HEAD} round=1 -->`, ...afterHeader, "(pending draft)"].join("\n");
+}
+const SAME_HEAD_REVIEWS_PATH = "repos/owner/repo/pulls/17/reviews";
+const replaceEntries = (body) => [
+  ...reviewGateFindingSurfaceEntries({
+    files: [{ filename: "src/db.mjs", patch: SINGLE_SURFACE_PATCH }],
+    pendingReviews: [{ ...OWN_PENDING_REVIEW, body }],
+    author: { login: "bot", is_bot: true },
+  }),
+  { assertArgs: ["api", "-X", "DELETE", `${SAME_HEAD_REVIEWS_PATH}/8001`], stdout: "" },
+  { assertArgs: ["api", "-X", "POST", SAME_HEAD_REVIEWS_PATH, "--input", "-"], stdout: '{"id":953,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-953"}\n' },
+];
+const pendingRoundArgs = (ledgerPath) => ({
+  repo: "owner/repo",
+  pr: 17,
+  gate: "review",
+  headSha: SINGLE_SURFACE_HEAD,
+  nextAction: "none — informational review, no re-gate required",
+  findingsLedger: ledgerPath,
+  judgeSpecSource: "none",
+  executionMode: "fanout_fanin",
+  submit: "pending",
+});
+const writeRoundLedger = (tempDir, loggedAt) => writeReviewGateLedger(tempDir, [LOCATABLE_FINDING], { overallVerdict: "findings_present", ...(loggedAt === undefined ? {} : { loggedAt }) });
+
+for (const { label, loggedAt, body, replaces } of [
+  { label: "names an older loggedAt", loggedAt: ROUND_LOGGED_AT, body: draftBody(ledgerLine(OLDER_LOGGED_AT)), replaces: true },
+  { label: "has no ledger line", loggedAt: ROUND_LOGGED_AT, body: draftBody(), replaces: true },
+  { label: "has the current line only inside finding text", loggedAt: ROUND_LOGGED_AT, body: draftBody("", "- finding quotes:", ledgerLine(ROUND_LOGGED_AT)), replaces: true },
+  { label: "names the current loggedAt", loggedAt: ROUND_LOGGED_AT, body: draftBody(ledgerLine(ROUND_LOGGED_AT)), replaces: false },
+  { label: "meets a ledger without loggedAt", loggedAt: undefined, body: draftBody(ledgerLine(OLDER_LOGGED_AT)), replaces: false },
+  { label: "meets a ledger whose loggedAt is outside the line class", loggedAt: "yesterday", body: draftBody(ledgerLine(OLDER_LOGGED_AT)), replaces: false },
+]) {
+  test(`--gate review --submit pending over a same-head draft that ${label} ${replaces ? "replaces it" : "is a noop"}`, async () => {
+    await withTempDir(async (tempDir) => {
+      const ledgerPath = await writeRoundLedger(tempDir, loggedAt);
+      const { runChild, calls } = makeGhMock(replaceEntries(body));
+      // Through main(), which adds submitCommand to a pending result.
+      const run = await runMain([
+        "--repo", "owner/repo", "--pr", "17", "--gate", "review", "--head-sha", SINGLE_SURFACE_HEAD,
+        "--next-action", "none — informational review, no re-gate required", "--findings-ledger", ledgerPath,
+        "--judge-spec-source", "none", "--execution-mode", "fanout_fanin", "--submit", "pending",
+      ], { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+      assert.equal(run.stderr, "");
+      const result = JSON.parse(run.stdout);
+      if (!replaces) {
+        assert.equal(result.action, "noop");
+        assert.equal(result.commentId, 8001);
+        assert.equal(writeCalls(calls).length, 0);
+        return;
+      }
+      assert.equal(result.action, "created");
+      assert.match(result.submitCommand, /--require-pending/);
+      const writes = writeCalls(calls);
+      assert.deepEqual(writes.map((c) => c.args[c.args.indexOf("-X") + 1]), ["DELETE", "POST"]);
+      const payload = JSON.parse(writes[1].stdinText);
+      assert.equal("event" in payload, false);
+      assert.ok(payload.body.includes(ledgerLine(ROUND_LOGGED_AT)));
+      assert.equal(payload.comments.length, 1);
+      assert.match(payload.comments[0].body, /SQL injection in the query builder/);
+    }, { prefix: "dev-loops-upsert-review-older-round-draft-" });
+  });
+}
+
+test("--gate review --submit pending --interactive-confirm over an older-round draft previews with zero writes, then deletes and creates", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeRoundLedger(tempDir, ROUND_LOGGED_AT);
+    const args = { ...pendingRoundArgs(ledgerPath), interactiveConfirm: true };
+    const runtime = (runChild) => ({ env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const entries = replaceEntries(draftBody(ledgerLine(OLDER_LOGGED_AT)));
+
+    const preview = makeGhMock(entries);
+    const previewed = await upsertCheckpointVerdict(args, runtime(preview.runChild));
+    assert.equal(previewed.action, "preview");
+    assert.ok(previewed.previewBody.includes(ledgerLine(ROUND_LOGGED_AT)));
+    assert.equal(writeCalls(preview.calls).length, 0);
+
+    const confirm = makeGhMock(entries);
+    const result = await upsertCheckpointVerdict({ ...args, confirmedPreview: previewed.previewSha256 }, runtime(confirm.runChild));
+    assert.equal(result.action, "created");
+    const writes = writeCalls(confirm.calls);
+    assert.deepEqual(writes.map((c) => c.args[c.args.indexOf("-X") + 1]), ["DELETE", "POST"]);
+    assert.equal(JSON.parse(writes[1].stdinText).body, previewed.previewBody);
+  }, { prefix: "dev-loops-upsert-review-older-round-confirm-" });
 });
 
 test("#1912: a STALE own pending review on a DIFFERENT head is DELETEd before falling through to create (GitHub's one-pending-per-PR limit is PR-scoped, so leaving it would 422 the create)", async () => {
@@ -13910,6 +14002,26 @@ for (const { name, ...round } of HUMAN_LEDGER_ROUNDS) {
       assert.equal(payload.event, "APPROVE");
       assert.equal(payload.body, wrapHuman(HUMAN_PENDING_BODY.replace("read the findings, none was judged", "none; the reviewer approved this PR.")));
     }, { prefix: "dev-loops-upsert-human-style-ledger-" });
+  });
+}
+
+for (const { name, submit, extra, action } of [
+  { name: "--submit pending with --human-opener-file", submit: "pending", extra: {}, action: "updated" },
+  { name: "--submit comment", submit: "comment", extra: { humanOpenerFile: undefined }, action: "submitted" },
+]) {
+  test(`${name} over a same-head draft of an older round keeps the draft (no DELETE)`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { run, calls } = await runHumanStyle(tempDir, {
+        submit,
+        extra,
+        pending: [{ ...OWN_PENDING_REVIEW, body: draftBody(ledgerLine(OLDER_LOGGED_AT)) }],
+        ledger: { verdict: "clean", overallVerdict: "clean", loggedAt: ROUND_LOGGED_AT },
+      });
+      const result = await run();
+      assert.equal(result.action, action);
+      assert.equal(result.commentId, 8001);
+      assert.equal(calls.some((c) => c.args.includes("DELETE")), false);
+    }, { prefix: "dev-loops-upsert-review-older-round-kept-" });
   });
 }
 
