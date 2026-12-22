@@ -1802,7 +1802,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * A `sh|bash|zsh|dash|ksh [flags] -c` payload is found after wrappers only, so `env -i`, `nice -n` and `xargs -I{}` do not hide it and `echo bash -c ...` is text.
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
  * A command after an unquoted `)` (a case label, a zsh word list such as `for x (...)`, an arithmetic header such as `for ((...))`) is read as a body segment.
- * More than 8 distinct `eval` payloads from body segments deny the command (fail closed).
+ * The `eval` budget scans 9 distinct payloads from body segments, then denies at the next body `eval` read (fail closed).
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
@@ -1911,8 +1911,16 @@ export function commandIsSleepLoop(command) {
       });
       // The text after an unquoted `)` is a body: a `case` arm label, a zsh word list `for x (...)` or an arithmetic header `for ((...))`.
       words.forEach((w, i) => {
-        if (!seg.words[i].raw.replace(/\$'(?:[^'\\]|\\.)*'|'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, "").includes(")")) return;
+        const bare = seg.words[i].raw.replace(/\$'(?:[^'\\]|\\.)*'|'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, "");
+        let open = bare.lastIndexOf(")");
+        if (open < 0) return;
         const tail = w.slice(w.lastIndexOf(")") + 1);
+        for (let depth = 1; depth && open > 0; ) {
+          const c = bare[--open];
+          depth += c === ")" ? 1 : c === "(" ? -1 : 0;
+        }
+        // A `)` that closes `$(...)` ends a substitution: a path glued after it, or a redirect word, starts no command.
+        if (bare[open - 1] === "$" && (tail.startsWith("/") || /^\d*&?[<>](?!\()/.test(bare))) return;
         if (!tail) {
           if (i + 1 < words.length) readAt(i + 1);
           return;
