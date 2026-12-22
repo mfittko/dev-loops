@@ -271,11 +271,11 @@ test("a context without an index entry, or an index entry without a context, ref
 
 test("the same inputs rebuild the same pin and the same stored file; a keyed pin names the same template bytes (A11, A5)", async () => {
   await withRoot(async (root) => {
-    const first = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"], rooted: false });
-    const again = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"], rooted: false });
+    const first = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"] });
+    const again = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"] });
     assert.deepEqual(first, again);
     assert.deepEqual(await readdir(path.join(root, "tmp", "role-templates")), [path.basename(first.path)]);
-    const keyed = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:completion-only"], rooted: false });
+    const keyed = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:completion-only"] });
     assert.deepEqual({ path: keyed.path, digest: keyed.digest }, { path: first.path, digest: first.digest });
     await assert.rejects(pinRoleTemplate({ role: "unregistered", tmpRoot: path.join(root, "tmp") }), { refusal: "role_template_missing" });
   });
@@ -559,8 +559,8 @@ test("one adapter table serves claude, pi and codex for every role with an agent
       // The asserted payload carries the real pointer of the identity, and any other payload refuses.
       const identity = { workOrderRef: `${role}:x`, executionIdentity };
       const exact = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer(identity), cwd: REPO_ROOT, executionIdentity });
-      assertDispatchPayload({ role, harness, payload: exact, identity, cwd: REPO_ROOT, rooted: false });
-      assert.throws(() => assertDispatchPayload({ role, harness, payload, identity, cwd: REPO_ROOT, rooted: false }), { refusal: "dispatch_payload_mismatch" });
+      assertDispatchPayload({ role, harness, payload: exact, identity, cwd: REPO_ROOT });
+      assert.throws(() => assertDispatchPayload({ role, harness, payload, identity, cwd: REPO_ROOT }),{ refusal: "dispatch_payload_mismatch" });
       if (harness === "codex") {
         // The Codex identity pattern derives from the role's prefix: another role's prefix, spaces and a trailing newline refuse.
         for (const bad of [`${prefix === "f" ? "c" : "f"}123-abcdef12`, `${executionIdentity}\n`, ` ${executionIdentity}`, `${prefix}123-ABCDEF12`]) {

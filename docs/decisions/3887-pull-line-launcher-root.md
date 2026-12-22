@@ -12,6 +12,8 @@ Amends [0106](./0106-workers-pull-deterministic-work-orders.md) for the judge's 
 
 Amended by [2482](./2482-every-persona-pulls-one-work-order.md): the judge boundary and the Pi reviewer gate also accept the two root template forms, and the fixer boundary takes no root form.
 
+Amended by [4182](./4182-fixer-pull-line-root-form.md): the fixer boundary also accepts the root forms anchored on the execution index entry.
+
 ## Context
 
 A `dev-loop --review` round on a pull request in repository B, started from a session whose working directory is repository A, cannot run any reviewer. `pull-work-order.mjs` searches only the `tmp/` folders of the repository it runs in, and the emitter wrote the execution index under the checkout of repository B. Every pull refuses with `dispatch_reference_mismatch`.
