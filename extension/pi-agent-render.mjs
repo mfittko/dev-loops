@@ -67,7 +67,7 @@ export function parseToolList(value) {
 }
 
 const FRONTMATTER_RE = /^(---\n)([\s\S]*?)(\n---\n?)([\s\S]*)$/;
-export const TOOLS_LINE_RE = /^tools:\s*(.*)$/m;
+export const TOOLS_LINE_RE = /^tools:[ \t]*(.*)$/m;
 
 /**
  * Render a canonical `agents/*.agent.md` into a Pi-valid `~/.agents/*.agent.md` by

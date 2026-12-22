@@ -10,7 +10,7 @@ import { findProjectRoot, renderProjectAgents } from "../extension/sync-packaged
 
 const repoRoot = path.resolve(new URL("../", import.meta.url).pathname);
 const RAW = "---\nname: quality\ntools: read, search, execute\n---\nbody\n";
-const RENDERED = "---\nname: quality\ntools: read, grep, find, ls, bash\n---\nbody\n";
+const RENDERED = "---\nname: quality\ndescription: Check change quality.\ntools: read, grep, find, ls, bash\n---\nbody\n";
 
 function tmpProject() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "agent-set-"));
@@ -244,9 +244,10 @@ const namespaceCatalogue = [{ provider: "proxy", id: "other/available" }];
 
 for (const {
   name, pin, override, toolName, refused, action, resume, reads = 1,
-  catalogue = standardCatalogue, all = catalogue, parentProvider,
+  catalogue = standardCatalogue, all = catalogue, parentProvider, emptyTools,
 } of [
   { name: "unknown rendered pin", pin: "test/missing", refused: "test/missing" },
+  { name: "empty tools line does not consume the available model pin", emptyTools: true, pin: "test/available" },
   { name: "unknown direct override wins over an available pin", pin: "test/available", override: "other/available", refused: "other/available" },
   { name: "unknown top-level workflow override", toolName: "subagent_launch", override: "test/available:unknown", refused: "test/available:unknown" },
   { name: "catalogue model and thinking suffix pass outside scoped models", pin: "test/available:high" },
@@ -280,13 +281,15 @@ for (const {
 ]) {
   test(`child model preflight: ${name}`, () =>
     withProject(async (root) => {
-      dl(root);
-      writeAt(path.join(root, ".pi", "agents", "quality.agent.md"),
-        pin === undefined ? RENDERED : RENDERED.replace("\n---\n", `\nmodel: ${JSON.stringify(pin)}\n---\n`));
+      const launchCwd = toolName === "subagent_launch" && !resume ? path.join(root, "workflow") : root;
+      dl(launchCwd);
+      const rendered = emptyTools ? RENDERED.replace("tools: read, grep, find, ls, bash", "tools: \t") : RENDERED;
+      writeAt(path.join(launchCwd, ".pi", "agents", "quality.agent.md"),
+        pin === undefined ? rendered : rendered.replace("\n---\n", `\nmodel: ${JSON.stringify(pin)}\n---\n`));
       let starts = 0;
       let catalogueReads = 0;
       const input = toolName === "subagent_launch"
-        ? { ...workflowLaunch.input, agent: "quality", model: override, resume }
+        ? { ...workflowLaunch.input, agent: "quality", cwd: launchCwd, model: override, resume }
         : { agent: "quality", model: override, action, task: "Check the change" };
       const result = await launch(root, input, toolName, offeredTools, {
         getAvailable: () => { catalogueReads++; return catalogue; },
@@ -308,20 +311,50 @@ for (const {
     }));
 }
 
-test("user-only direct calls skip project availability but still check the rendered set", () =>
-  withProject(async (root) => {
-    dl(root);
-    const file = path.join(root, ".pi", "agents", "quality.agent.md");
-    const userCall = { agent: "quality", options: { agentScope: "user" } };
-    writeAt(file, RENDERED.replace("ls, bash", "unknown"));
-    assert.match((await launch(root)).reason, /^unsupported_child_tools:/);
-    assert.deepEqual(await launch(root, userCall), { block: false });
-    writeAt(file, RENDERED.replace("\n---\n", '\nmodel: "test/missing"\n---\n'));
-    assert.match((await launch(root)).reason, /^model_not_enabled:/);
-    assert.deepEqual(await launch(root, userCall), { block: false });
-    writeAt(file, RAW);
-    assert.match((await launch(root, userCall)).reason, /^agent_set_not_rendered:/);
-  }));
+for (const [label, scope] of [
+  ["nested scope", { options: { agentScope: "user" } }],
+  ["flat scope", { agentScope: "user" }],
+  ["flat scope with nested null placeholder", { agentScope: "user", options: { agentScope: "null" } }],
+  ["nested scope with flat null placeholder", { agentScope: "null", options: { agentScope: "user" } }],
+]) {
+  test(`user-only direct calls (${label}) skip availability but still check the rendered set`, () =>
+    withProject(async (root) => {
+      dl(root);
+      const file = path.join(root, ".pi", "agents", "quality.agent.md");
+      const userCall = { agent: "quality", ...scope };
+      writeAt(file, RENDERED.replace("ls, bash", "unknown"));
+      assert.match((await launch(root)).reason, /^unsupported_child_tools:/);
+      assert.deepEqual(await launch(root, userCall), { block: false });
+      writeAt(file, RENDERED.replace("\n---\n", '\nmodel: "test/missing"\n---\n'));
+      assert.match((await launch(root)).reason, /^model_not_enabled:/);
+      assert.deepEqual(await launch(root, userCall), { block: false });
+      writeAt(file, RAW);
+      assert.match((await launch(root, userCall)).reason, /^agent_set_not_rendered:/);
+    }));
+}
+
+for (const [refusal, rendered] of [
+  ["unsupported_child_tools", RENDERED.replace("ls, bash", "unknown")],
+  ["model_not_enabled", RENDERED.replace("\n---\n", '\nmodel: "test/missing"\n---\n')],
+]) {
+  test(`explicit machine placement checks the session agent for ${refusal}`, () =>
+    withProject(async (root) => withProject(async (elsewhere) => {
+      dl(root);
+      writeAt(path.join(root, ".pi", "agents", "quality.agent.md"), rendered);
+      const destination = path.join(elsewhere, "other-project");
+      dl(destination);
+      writeAt(path.join(destination, ".pi", "agents", "quality.agent.md"), RENDERED);
+      let starts = 0;
+      for (const cwd of [path.join(elsewhere, "missing"), destination]) {
+        const result = await launch(root, { agent: "quality", cwd, options: { machine: "remote-host" } },
+          "subagent", offeredTools, { startChild: () => { starts++; } });
+        assert.equal(result.block, true);
+        assert.ok(result.reason.startsWith(`${refusal}:`));
+      }
+      assert.equal(starts, 0);
+      assert.deepEqual(await launch(root, { agent: "quality", cwd: destination, options: { machine: "null" } }), { block: false });
+    })));
+}
 
 for (const link of ["file", "directory"]) {
   test(`a symlinked agent ${link} outside the rendered set skips availability but not the raw-source check`, () =>
