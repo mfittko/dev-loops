@@ -172,10 +172,11 @@ Installed but with reduced coverage (`guard.ok: true`):
 - A pre-existing hook (from another tool, or hand-authored) already occupies
   one of the guarded slots: that hook is never clobbered, and the slot is
   reported `skipped` — a guarded branch is unenforced for that hook.
-- The repo's own default does not resolve to a real remote-tracking ref
-  (`refs/remotes/origin/<branch>`) at install time (offline or no remote) and
-  no earlier install recorded one: the hooks install inert
-  (`guard.defaultBranches: []`) rather than guess a branch to protect.
+- `origin/HEAD` is unset or names a branch with no remote-tracking ref
+  (`refs/remotes/origin/<branch>`) at install time, and no earlier install
+  recorded a default: the hooks install inert (`guard.defaultBranches: []`)
+  rather than guess a branch to protect. Recover with
+  `git remote set-head origin --auto`, then run `ensure-worktree` again.
 - `git rebase` runs neither `pre-commit` nor `pre-merge-commit`, so a rebase
   that moves a guarded branch is not caught.
 

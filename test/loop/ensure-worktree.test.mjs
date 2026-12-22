@@ -1140,6 +1140,31 @@ test("ensure: the reuse-local and detached-reuse paths with --base guard only th
   }
 });
 
+test("ensure: with origin/HEAD unset, --base keeps a recorded default guarded and a fresh repo guards nothing", async () => {
+  const recorded = makeRepo();
+  const fresh = makeRepo();
+  const unsetHead = (repo) => {
+    repo.git("config", "remote.origin.followRemoteHEAD", "never"); // newer git recreates origin/HEAD on fetch
+    repo.git("remote", "set-head", "origin", "--delete");
+    repo.git("branch", "release/1.0");
+    repo.git("fetch", "-q", "origin");
+  };
+  try {
+    await ensureWorktree({ repoRoot: recorded.root, issue: 1 });
+    unsetHead(recorded);
+    const kept = await ensureWorktree({ repoRoot: recorded.root, issue: 2, base: "origin/release/1.0" });
+    assert.deepEqual(kept.guard.defaultBranches, ["main"]);
+
+    unsetHead(fresh);
+    const inert = await ensureWorktree({ repoRoot: fresh.root, issue: 2, base: "origin/release/1.0" });
+    assert.deepEqual(inert.guard.defaultBranches, []);
+    assert.match(inert.guard.reason, /default branch could not be resolved/);
+  } finally {
+    recorded.cleanup();
+    fresh.cleanup();
+  }
+});
+
 test("ensure: a later call with a DIFFERENT explicit --base never un-guards the real default", async () => {
   const repo = makeRepo();
   try {
