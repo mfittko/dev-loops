@@ -1372,21 +1372,22 @@ export function commandNamesCommitPlumbing(command) {
     const words = seg.words.filter((w) => !w.op);
     const message = (k) => MESSAGE_FLAG_RE.test(words[k - 1]?.value ?? "");
     const shell = words.some((w) => /^(?:(?:ba|z|da|k)?sh|eval)$/.test(w.value.split("/").pop()));
+    // Here-string text is data: it counts only when a shell runs it, and it is never a git argument.
+    const data = (w) => seg.words[seg.words.indexOf(w) - 1]?.op === "<<<";
     return seg.words.some((w) => walk(w.subs.flatMap((sub) => sub.segments))) || words.some((w, k) => {
       if (message(k)) return false;
-      // `isPayloadWord` reads the operator words. Here-string text is data here and counts only when a shell runs it.
-      const at = seg.words.indexOf(w);
-      const data = seg.words[at - 1]?.op === "<<<";
-      if (!data && (PLUMBING_ENV_RE.test(w.value) || PLUMBING_FLAG_RE.test(w.value))) return true;
-      if (shell && isPayloadWord(seg.words, at) && commandNamesCommitPlumbing(w.value)) return true;
-      if (data || w.value.split("/").pop() !== "git") return false;
-      let i = k + 1;
-      for (; words[i]?.value.startsWith("-"); i++) {
-        const option = words[i].value;
-        if (option === "-c" && /^(?:filter\.|core\.(?:attributesfile|worktree)(?:=|$))/i.test(words[i + 1]?.value ?? "")) return true;
+      if (!data(w) && (PLUMBING_ENV_RE.test(w.value) || PLUMBING_FLAG_RE.test(w.value))) return true;
+      // `isPayloadWord` reads the operator words.
+      if (shell && isPayloadWord(seg.words, seg.words.indexOf(w)) && commandNamesCommitPlumbing(w.value)) return true;
+      if (data(w) || w.value.split("/").pop() !== "git") return false;
+      const args = words.slice(k + 1).filter((a) => !data(a));
+      let i = 0;
+      for (; args[i]?.value.startsWith("-"); i++) {
+        const option = args[i].value;
+        if (option === "-c" && /^(?:filter\.|core\.(?:attributesfile|worktree)(?:=|$))/i.test(args[i + 1]?.value ?? "")) return true;
         if (/^(?:-[Cc]|--namespace)$/.test(option)) i++;
       }
-      return words[i]?.value === "commit-tree";
+      return args[i]?.value === "commit-tree";
     });
   });
   return tok.ticks.some((t) => commandNamesCommitPlumbing(t.slice(1, -1))) || walk(tok.segments);

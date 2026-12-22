@@ -2239,6 +2239,9 @@ test("commandNamesCommitPlumbing reads command words and never a commit message 
     "eval 'git --git-dir=x commit'",
     "GIT_DIR=x git commit -m 'unterminated",
     "bash <<< 'GIT_DIR=.git git commit -m x'",
+    "git <<< x commit-tree T",
+    "git -C . <<<x commit-tree T",
+    "git <<< x -c core.worktree=/y commit",
   ]) assert.equal(commandNamesCommitPlumbing(c), true, c);
   for (const c of ["git commit -m '--git-dir'", "git commit -c HEAD", "git -c user.name=x commit -m y", "git log --grep 'commit-tree'", "git commit -F - <<< '--git-dir is gone'"]) {
     assert.equal(commandNamesCommitPlumbing(c), false, c);

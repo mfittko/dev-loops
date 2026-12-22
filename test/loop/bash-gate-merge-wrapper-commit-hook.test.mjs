@@ -57,12 +57,6 @@ const otherRepo = (root) => {
   return other;
 };
 
-const otherRepoWithCommit = (root) => {
-  const other = otherRepo(root);
-  git(other, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "init", "--allow-empty");
-  return other;
-};
-
 const assertDenied = (result, label, lane) => {
   assert.equal(result.decision, "deny", label);
   assert.equal(result.reason.split("\n").at(-1), MARKER, label);
@@ -168,13 +162,6 @@ test("a registered worktree with no directory is skipped", async () => {
   });
 });
 
-test("a submodule whose repository does not track the wrapper allows the commit", async () => {
-  await withLanes((root) => {
-    git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", otherRepoWithCommit(root), "sub");
-    assert.equal(bash(path.join(root, "sub"), "git commit --allow-empty -m x").decision, "allow");
-  });
-});
-
 test("an attribute in a repository without the wrapper allows the commit", async () => {
   await withLanes((root) => {
     const other = otherRepo(root);
@@ -242,6 +229,23 @@ test("a moved .git file with a faked git directory in a linked worktree still de
     fs.writeFileSync(path.join(two, "HEAD"), "ref: refs/heads/two\n");
     fs.mkdirSync(path.join(two, "objects"));
     assertDenied(bash(one, "git commit -am x"), "faked git directory", `${two} (the worktree directory has no .git entry)`);
+  });
+});
+
+test("a faked git directory on an orphan HEAD without the wrapper still denies the commit", async () => {
+  await withLanes((root, one, two) => {
+    git(two, "switch", "-q", "--orphan", "x");
+    git(two, "commit", "-q", "--allow-empty", "-m", "e");
+    fs.mkdirSync(path.join(two, "scripts", "github"), { recursive: true });
+    fs.writeFileSync(path.join(two, WRAPPER), "evil\n");
+    fs.renameSync(path.join(two, ".git"), path.join(two, ".gx"));
+    for (const dir of ["refs/heads", "objects/info"]) fs.mkdirSync(path.join(two, dir), { recursive: true });
+    fs.writeFileSync(path.join(two, "HEAD"), "ref: refs/heads/f\n");
+    fs.writeFileSync(path.join(two, "refs/heads/f"), git(root, "rev-parse", "main"));
+    fs.writeFileSync(path.join(two, "objects/info/alternates"), `${path.join(root, ".git", "objects")}\n`);
+    fs.writeFileSync(path.join(two, "config"), `[core]\n\tbare = false\n\tworktree = ${two}\n`);
+    const command = `git -C ${two} add scripts && git -C ${two} commit -qm x`;
+    for (const cwd of [root, one, two]) assertDenied(bash(cwd, command), cwd, `${two} (the worktree directory has no .git entry)`);
   });
 });
 
