@@ -117,8 +117,8 @@ function commandContainsEvidenceWrite(command) {
  * fixture — and `packages/core/test/bash-gate-decisions.test.mjs` asserts this exact list and each
  * rule's exact reason literal, so a reordered or reworded rule fails.
  *
- * Two denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
- * deny and the subagent merge-pr deny — so they
+ * Three denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
+ * deny, the subagent merge-pr deny and the subagent `claude`/`pi` command deny — so they
  * return `ruleId: null` and stay out of this list: listing them would mint rule IDs the rule registry
  * does not own.
  */
