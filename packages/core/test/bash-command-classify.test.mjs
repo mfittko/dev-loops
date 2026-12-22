@@ -990,6 +990,12 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
       "case a in b) :;& a)$(true) bash < wait.sh;; esac",
       "cat wait.sh | case a in a)$(true) bash;; esac",
       "for x (a)$(true) bash < wait.sh",
+      // A literal `(` inside a label's substitution must not hide the label `)`.
+      "case a in *$(: #(\n))$(true) bash < wait.sh;; esac",
+      "case a in *$(: ${X:-(}))$(true) bash < wait.sh;; esac",
+      "case a in a$(: ${X#(}))$(true) bash < wait.sh;; esac",
+      "case a in *$(: <<Q\n(\nQ\n))$(true) bash < wait.sh;; esac",
+      "echo $(a)$(true) bash < wait.sh", // accepted cost: any unquoted `)` before the `$(` (fail closed)
     ].map((run) => `cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\n${run}`),
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
