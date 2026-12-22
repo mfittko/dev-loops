@@ -9,7 +9,9 @@
  */
 import { decideAgentDispatch } from "./_hook-decisions.mjs";
 import { resolveIndexedWorkOrderRef } from "./_fixer-grants.mjs";
-import { readHookInput, emitDeny, emitAllow } from "./_hook-io.mjs";
+import { readHookInput, emitDeny, emitAllow, denyOnThrow } from "./_hook-io.mjs";
+
+denyOnThrow();
 
 const input = readHookInput();
 const prompt = input?.tool_input?.prompt ?? null;
