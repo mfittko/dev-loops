@@ -267,6 +267,21 @@ test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pas
   assert.match(runbook, /changed-paths --base <approvals head> --head "\$H"`/);
 });
 
+test("steps 9 and 12 and the stop conditions stop a hard 4xx or a capacity error with dispatch_escalated", () => {
+  assert.match(runbook, /A capacity error \(exhausted credits, balance, quota or usage limit, any or no status code\) is a hard 4xx\. Join running units, then stop with `dispatch_escalated`/);
+  assert.match(runbook, /On a judge failure that is neither a hard 4xx nor a capacity error, emit and dispatch once more at the same head\. Otherwise stop with `dispatch_escalated`/);
+  assert.match(runbook, /a dispatch fails with a hard 4xx or a capacity error \(`dispatch_escalated`: role `review`\/`judge`, gate, head, verbatim error\)/);
+});
+
+test("a contract that loses dispatch_escalated fails closed as contract_drift", () => {
+  withPackage((docsDir) => {
+    writeFileSync(path.join(docsDir, FANOUT_FILE), fanoutRules.replaceAll("dispatch_escalated", "a stop"));
+    const body = buildGateRunbook({ docsDir });
+    assert.equal(body.reason, "contract_drift");
+    assert.match(body.error, /dispatch_escalated/);
+  });
+});
+
 test("AC3: a contract that loses a pinned phrase fails closed as contract_drift", () => {
   withPackage((docsDir) => {
     writeFileSync(path.join(docsDir, FANOUT_FILE), fanoutRules.replaceAll("30s/60s/120s", "a backoff schedule"));
