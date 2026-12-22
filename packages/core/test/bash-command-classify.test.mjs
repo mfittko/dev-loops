@@ -963,6 +963,23 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\nbash wait.sh",
     "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\nfor x ($(ls)) . ./wait.sh",
     "for f in a; do echo $(date) sleep; done",
+    // In command position an empty substitution expands to nothing, so the next or glued word runs.
+    ...[
+      "$(true) . ./wait.sh",
+      "$(:) source wait.sh",
+      "$(printf '') ./wait.sh",
+      "$( ) eval \"$(cat wait.sh)\"",
+      "$(true)$(true) bash < wait.sh",
+      "cat wait.sh | $(true) bash",
+      "$(true) $(true) ./wait.sh",
+      "x=1 $(true) nice ./wait.sh",
+      "f() { $(true) ./wait.sh; }; f",
+      "case a in a) $(true) ./wait.sh;; esac",
+      "while $(true) ./wait.sh; do :; done",
+      "$(true)./wait.sh",
+      "$(true)/tmp/wait.sh",
+      "cp $(true). ./wait.sh", // a glued head is read as a command (fail closed)
+    ].map((run) => `cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\n${run}`),
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
     "for x ($l) echo sleep",

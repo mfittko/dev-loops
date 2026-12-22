@@ -1802,7 +1802,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
  * A command after an unquoted `)` (a case label, a zsh word list such as `for x (...)`, an arithmetic header such as `for ((...))`) is read as a body segment.
  * An `eval` at a segment head or in the segment's own condition is always scanned. After a `)`, 9 distinct `eval` payloads are scanned; a later one counts a loop or a sleep only when its text, without quotes and backslashes, names one.
- * A head read after a `)` that closes `$(...)` is an argument, so it runs no written script and keeps a data heredoc data.
+ * A head read after a `)` that closes `$(...)` in argument position, and not glued to it, is an argument: it runs no written script and keeps a data heredoc data.
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
@@ -1876,14 +1876,16 @@ export function commandIsSleepLoop(command) {
       const conditions = new Set();
       let shellFrom = Infinity; // every word from here on is already a payload
       let unreadFrom = Infinity; // past the budget: the `eval` text from this word on is already tested
+      const commandWords = new Set(); // word indexes in command position
       // Read the command that starts at word k.
-      const readAt = (k, afterParen) => {
+      const readAt = (k, afterParen, isArg) => {
         const { j, head } = headAt(words, k);
+        if (!isArg) commandWords.add(j);
         heads.push(LOOP.test(head ?? "") ? "while" : head);
         // The condition runs as a command: scan it like a body command (wrappers, `sh -c` and `eval` payloads).
         if (/^(?:while|until)$/.test(head ?? "") && j + 1 < words.length && !conditions.has(j + 1)) {
           conditions.add(j + 1);
-          readAt(j + 1, afterParen);
+          readAt(j + 1, afterParen, isArg);
         }
         if (head === "eval") {
           // Each `eval` payload is a suffix of the segment: after a `)`, scan 9 distinct ones, then only test the text to keep the cost linear.
@@ -1915,7 +1917,11 @@ export function commandIsSleepLoop(command) {
       words.forEach((w, i) => {
         const open = i > 0 && (words[i - 1] === "{" || /^[\w.-]+\(\)\{$/.test(words[i - 1])) && !seg.words[i - 1].single && !seg.words[i - 1].double && !seg.words[i - 1].ansi; // a quoted `{` is text
         if ((open || /^[<>]\(/.test(w)) && LOOP.test(w.replace(/^[<>]?\(+/, ""))) heads.push("while");
-        if (open) heads.push(headAt(words, i).head); // a sleep inside a function body
+        if (open) {
+          const body = headAt(words, i);
+          commandWords.add(body.j);
+          heads.push(body.head); // a sleep inside a function body
+        }
         if (/^[<>]\(/.test(w) && !seg.words[i].single && !seg.words[i].double) heads.push(headAt([w.replace(/^[<>]\(+/, ""), ...words.slice(i + 1)], 0).head); // `<(sleep 5)`: the executable head
       });
       // The text after an unquoted `)` is a body: a `case` arm label, a zsh word list `for x (...)` or an arithmetic header `for ((...))`.
@@ -1928,14 +1934,17 @@ export function commandIsSleepLoop(command) {
           const c = bare[--open];
           depth += c === ")" ? 1 : c === "(" ? -1 : 0;
         }
-        // A `)` that closes `$(...)` ends a substitution: a path glued after it, or a redirect word, starts no command.
+        // A `)` that closes `$(...)` ends a substitution. In argument position, a path glued after it, or a redirect word, starts no command.
+        // In command position an empty substitution expands to nothing, so what follows runs.
         const substitution = bare[open - 1] === "$";
-        if (substitution && (tail.startsWith("/") || /^\d*&?[<>](?!\()/.test(bare))) return;
-        // The word after a substitution is mostly an argument: its head counts for loop and sleep, never as a script runner.
+        const argument = substitution && !commandWords.has(i);
+        if (substitution && ((argument && tail.startsWith("/")) || /^\d*&?[<>](?!\()/.test(bare))) return;
+        // The word after an argument substitution is an argument: its head counts for loop and sleep, never as a script runner.
         const readBody = (k) => {
           const from = heads.length;
-          readAt(k, true);
-          if (substitution) for (let h = from; h < heads.length; h++) argHeads.add(h);
+          const isArg = argument && !tail; // a glued head stays a command
+          readAt(k, true, isArg);
+          if (isArg) for (let h = from; h < heads.length; h++) argHeads.add(h);
         };
         if (!tail) {
           if (i + 1 < words.length) readBody(i + 1);
