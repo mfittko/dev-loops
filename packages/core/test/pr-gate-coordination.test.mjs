@@ -4789,7 +4789,7 @@ test("a refused round names the grant question of the refused round with the cur
   assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.equal(refused.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
   assert.ok(refused.reason.includes(`\`Grant draft_gate round 5 for o/r PR #9 at head ${head}?\``), refused.reason);
-  assert.match(refused.reason, /Keyless exit: without the hook key \(Pi, Codex, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\), or passes an operator focus file/);
+  assert.match(refused.reason, /Keyless exit: without the hook key \(a keyless Pi or Codex host, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\), or passes an operator focus file/);
   const spent = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftFocusSpent: true, draftRefusedItems: ["abcdef0123456789"], roundGrant: { round: 6, keyProblem: "approval key is 3 bytes, not exactly 32" } });
   assert.ok(spent.reason.includes(`\`Grant draft_gate round 6 for o/r PR #9 at head ${head}?\``));
   assert.doesNotMatch(spent.reason, /or passes an operator focus file/);
@@ -5263,6 +5263,15 @@ test("body-only retirement (issue 3604): the gate round runs on a ready PR and o
     const readyResult = evaluatePrGateCoordination({ ...ready, bodyOnlyRetire: true, capBrakes: { gate: "pre_approval_gate", round, cap, items: [] } });
     assert.equal(readyResult.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, readyResult.reason);
   }
+  // A closed act list (the PR-body act close resolved its threads) still reruns: the clean post would read the stale ledger.
+  const closed = { ...ready, draftOpenActList: { headSha: head, openActCount: 0, deferredAll: true, blockers: [] }, capBrakes: { gate: "pre_approval_gate", round: 2, cap: 4, items: [] } };
+  const rerun = evaluatePrGateCoordination({ ...closed, bodyOnlyRetire: true });
+  assert.equal(rerun.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, rerun.reason);
+  const noBrakes = evaluatePrGateCoordination({ ...closed, bodyOnlyRetire: true, capBrakes: null });
+  assert.equal(noBrakes.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, noBrakes.reason);
+  const unedited = evaluatePrGateCoordination({ ...closed });
+  assert.equal(unedited.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, unedited.reason);
+  assert.match(unedited.agentRemedy.command, /gate upsert-verdict .*--verdict clean/);
 });
 
 // Issue 3464 AC2, AC5, AC7: the draft cap and the growth brake, both gates, through the one policy.
