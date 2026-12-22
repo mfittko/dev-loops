@@ -1851,13 +1851,15 @@ const BOUNDED_LOOP_HEADS = new Set(["for", "break", "sleep", "test", "[", "grep"
 
 /**
  * Whether COMMAND holds exactly one `for <letter> in {a..b}` loop whose sleep time is at most 170 seconds: rounds times the sum of all
- * integer `sleep` arguments. Every other shape (substitution, parenthesis, assignment, bare `&`, redirect to a file, unlisted head) is not bounded.
+ * integer `sleep` arguments. Every other shape (substitution, `${`, `$[`, backslash-newline, parenthesis, assignment, bare `&`, redirect to a file,
+ * unlisted head, an endpoint over 9 digits) is not bounded.
  * The bound covers sleep time only; a body command that blocks is not bounded.
  * @param {string} command @returns {boolean}
  */
 export function commandIsBoundedSleepLoop(command) {
   const { segments, incomplete } = tokenizeShellCommand(command);
-  if (incomplete || /[()`]/.test(command)) return false;
+  // `${...}`, `$[...]` and backslash-newline can make the tokenizer miss a command the shell runs.
+  if (incomplete || /[()`]|\$[{[]|\\\n/.test(command)) return false;
   let loops = 0;
   let rounds = 0;
   let slept = 0;
@@ -1874,7 +1876,7 @@ export function commandIsBoundedSleepLoop(command) {
       if (args.length !== 1 || !/^[1-9]\d*$/.test(args[0])) return false;
       slept += Number(args[0]);
     } else if (head === "for") {
-      const range = /^\{(-?\d+)\.\.(-?\d+)\}$/.exec(words[3]?.raw);
+      const range = /^\{(-?\d{1,9})\.\.(-?\d{1,9})\}$/.exec(words[3]?.raw);
       if (++loops > 1 || words.length !== 4 || !/^[a-z]$/.test(args[0]) || words[2].raw !== "in" || !range) return false;
       rounds = Math.abs(Number(range[2]) - Number(range[1])) + 1;
     }

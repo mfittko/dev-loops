@@ -16,6 +16,10 @@ ADR 0244 denies every shell loop that sleeps. A loop with a fixed end cannot pol
 2. The number of rounds times the sum of all `sleep` arguments in the command is at most 170 seconds (`GATE-EXEC-BOUNDED-WAIT-CAP`). The 170-second bound covers sleep time only; a body command that blocks is not bounded, as it is not bounded outside a loop.
 3. Every command head is in this allowlist: `for`, `break`, `sleep`, `test`, `[`, `grep`, `pgrep`, `jq`, `echo`. The allowlist keeps a GitHub poll denied.
 4. The command has no parenthesis, backtick, heredoc, assignment, bare `&` or redirection other than `>/dev/null`, `2>/dev/null` and `2>&1`.
+   The predicate also refuses three further forms:
+   - `${` or `$[` anywhere in the command text. A parameter expansion can hide a command from the tokenizer, run one or assign a variable. A plain `$i` stays allowed.
+   - A backslash-newline. It can make the tokenizer read a shell comment as a quote and hide the lines that follow.
+   - A brace endpoint with more than 9 digits. A larger number can lose precision and give a wrong number of rounds.
 5. The deny reason and the `policy-hook` compliant form name the bounded form. The operator confirmed both texts on 2026-12-21.
 
 ## Guidance first

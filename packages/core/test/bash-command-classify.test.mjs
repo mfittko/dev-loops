@@ -2382,6 +2382,15 @@ test("commandContainsDetachedWaitTool keeps the deny for every sleep loop that i
     "for path in {1..3}; do sleep 1; done",
     "for i in {1..3}; do sleep 1; done &",
     "for i in {1..3}; do sleep 1; done <<'EOF'\nx\nEOF",
+    // `${...}` and `$[...]` can hide, run or assign what the tokenizer does not see.
+    `for i in {1..3}; do echo "\${x%"'"}"; gh pr view 5 && break; echo \\'; sleep 1; done`,
+    body('[ "${ gh pr view 5; }" = MERGED ]'),
+    body("echo ${PATH::=/x}"),
+    body("echo $[1]"),
+    // A backslash-newline before `#'` makes the tokenizer read a shell comment as a quote.
+    "for i in {1..3}; do echo \\\n#'\ngh pr view 5 && break\necho \\\n#'\nsleep 1; done",
+    // Endpoints above 2^53 lose precision.
+    "for i in {9223372036854775000..9223372036854775200}; do sleep 170; done",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   // A loop wholly inside backticks is the accepted gap of the sleep-loop ban; it is still no bounded loop.
   assert.equal(commandIsBoundedSleepLoop(`echo \`${BOUNDED_EXAMPLE}\``), false);
