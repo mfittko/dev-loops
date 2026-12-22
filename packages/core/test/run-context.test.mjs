@@ -671,7 +671,7 @@ test("native Pi ancestry reaches the eighth header but not the ninth, and stops 
 
 test("a repeat Pi successor claim refreshes the heartbeat and preserves id, mint time and path", () => {
   const { root, nested: cwd } = laneWorktree("pi-session-incumbent");
-  const env = piSessionEnv("successor", undefined, "parent");
+  const env = piSessionEnv("successor", piSessionFile(root, "successor", piSessionFile(root, "parent")), "parent");
   const statePath = runContextPath(root);
   const mintedAt = "2026-12-20T00:00:00Z";
   const expected = { runId: "pi-session-successor", minted: false, statePath };
