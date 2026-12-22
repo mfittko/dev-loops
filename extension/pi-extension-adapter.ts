@@ -12,8 +12,15 @@ import type {
   HarnessCommandConfig,
   HarnessExecOptions,
   HarnessLifecycleEvent,
-  HarnessLifecycleHandler,
 } from './harness-types.ts';
+
+type PiHarnessContext = HarnessContext & {
+  getAvailableModels(): readonly { provider: string; id: string }[];
+};
+type PiLifecycleHandler = (event: unknown, ctx: PiHarnessContext) => unknown;
+type PiExtensionAdapter = Omit<ExtensionHarnessAdapter, 'on'> & {
+  on(event: HarnessLifecycleEvent, handler: PiLifecycleHandler): void;
+};
 
 /**
  * The single module allowed to import `@earendil-works/pi-*`.
@@ -24,7 +31,7 @@ import type {
  * unchanged — preserving today's behavior exactly.
  */
 
-export function toHarnessContext(ctx: Partial<ExtensionContext> | undefined): HarnessContext {
+export function toHarnessContext(ctx: Partial<ExtensionContext> | undefined): PiHarnessContext {
   const ui = ctx?.ui;
   const sender = (ctx as { sendUserMessage?: (message: string, options?: Record<string, unknown>) => unknown } | undefined)?.sendUserMessage;
   const sessionManager = (ctx as { sessionManager?: { getSessionId?: () => string } } | undefined)?.sessionManager;
@@ -39,10 +46,11 @@ export function toHarnessContext(ctx: Partial<ExtensionContext> | undefined): Ha
     sendUserMessage: sender ? (message, options) => sender.call(ctx, message, options) : undefined,
     getSystemPrompt: typeof ctx?.getSystemPrompt === 'function' ? () => ctx.getSystemPrompt!() : undefined,
     getSessionId: typeof sessionManager?.getSessionId === 'function' ? () => sessionManager.getSessionId!() : undefined,
+    getAvailableModels: () => ctx?.modelRegistry?.getAvailable() ?? [],
   };
 }
 
-export function createPiExtensionAdapter(pi: ExtensionAPI): ExtensionHarnessAdapter {
+export function createPiExtensionAdapter(pi: ExtensionAPI): PiExtensionAdapter {
   // Route through the shared factory so the Pi adapter gets the same validation + freeze
   // guarantee as the Claude adapter (symmetric construction across harnesses).
   return createExtensionHarnessAdapter({
@@ -53,7 +61,7 @@ export function createPiExtensionAdapter(pi: ExtensionAPI): ExtensionHarnessAdap
       });
     },
 
-    on(event: HarnessLifecycleEvent, handler: HarnessLifecycleHandler) {
+    on(event: HarnessLifecycleEvent, handler: PiLifecycleHandler) {
       pi.on(event as never, (async (piEvent: unknown, piCtx: ExtensionContext) =>
         handler(piEvent, toHarnessContext(piCtx))) as never);
     },
@@ -65,5 +73,5 @@ export function createPiExtensionAdapter(pi: ExtensionAPI): ExtensionHarnessAdap
           config.handler(args, toHarnessContext(piCtx))) as never,
       });
     },
-  }) as ExtensionHarnessAdapter;
+  }) as PiExtensionAdapter;
 }

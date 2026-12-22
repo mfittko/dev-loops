@@ -92,16 +92,18 @@ export function findProjectRoot(cwd: string, home: string | null = process.env.H
   }
 }
 
+type RenderedAgent = { file: string; tools: string[]; frontmatter: string };
+
 /**
- * Preflight: runs only in a dev-loops checkout (any other project returns null and nothing is
- * read). Refuses a launch when a file the dev-loops render writes into `.pi/agents` still
- * declares a raw `search`/`execute` tool. Only the `*.agent.md` names found in the packaged agents
- * source directory are inspected; any other project agent file is never read. Returns the typed
- * `agent_set_not_rendered` reason, else null (an absent rendered file or a rendered set passes; an unreadable source directory or rendered file refuses).
+ * Preflight for dev-loops checkouts only. Inspect the live `.pi/agents` set, bounded by the
+ * packaged `*.agent.md` names. Missing files pass; raw `search`/`execute` or unreadable files
+ * refuse with `agent_set_not_rendered`. Once the set passes, check the selected rendered file
+ * if present, using the same read and tool-list parse. No global or custom agents are read.
  */
 export function checkAgentSetRendered(
   cwd: string,
   sourceRoot: string = fileURLToPath(PACKAGED_AGENTS_ROOT),
+  selected?: { name: string; check: (agent: RenderedAgent) => string | null },
 ): string | null {
   const projectRoot = findProjectRoot(cwd);
   if (!isDevLoopsAgentsCheckout(projectRoot)) return null;
@@ -113,6 +115,7 @@ export function checkAgentSetRendered(
     return `agent_set_not_rendered: the packaged agents source ${sourceRoot} cannot be read, so the rendered set cannot be verified. ${PROJECT_TRUST_CEILING}`;
   }
   const offenders: string[] = [];
+  let selectedAgent: RenderedAgent | undefined;
   for (const name of names) {
     const file = path.join(dir, name);
     let raw: string;
@@ -125,11 +128,16 @@ export function checkAgentSetRendered(
       offenders.push(`${file} (unreadable)`);
       continue;
     }
-    const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1].match(TOOLS_LINE_RE);
-    const bad = parseToolList(match?.[1] ?? "").filter((tool) => NON_PI_TOOLS.includes(tool));
+    const frontmatter = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
+    const tools = parseToolList(frontmatter.match(TOOLS_LINE_RE)?.[1] ?? "");
+    const bad = tools.filter((tool) => NON_PI_TOOLS.includes(tool));
     if (bad.length > 0) offenders.push(`${file} (${bad.join(", ")})`);
+    if (selected && name === `${selected.name}.agent.md`) selectedAgent = { file, tools, frontmatter };
   }
-  if (offenders.length === 0) return null;
+  if (offenders.length === 0) {
+    const reason = selectedAgent && selected?.check(selectedAgent);
+    return reason ? `${reason} ${PROJECT_TRUST_CEILING}` : null;
+  }
   let isSymlink = false;
   try {
     isSymlink = fs.lstatSync(dir).isSymbolicLink();

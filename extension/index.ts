@@ -97,7 +97,7 @@ async function dispatchDevLoopIntent(ctx: { sendUserMessage?: (message: string) 
 }
 
 export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOverrides = {}) {
-  // Wrap the Pi harness at the entry boundary; everything below talks to the neutral seam.
+  // The adapter keeps shared commands harness-neutral and exposes the Pi model catalogue.
   const adapter = createPiExtensionAdapter(pi);
   const postMergeUpdateHook = runtimeOverrides.postMergeUpdateHook ?? createPostMergeUpdateHook({ exec: adapter.exec });
   // A foreground (`async: false`) child never loads ambient extensions, so the read-only
@@ -146,19 +146,41 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
     const { toolName, input } = event as { toolName?: string; input?: { command?: unknown } };
     const direct = toolName === 'subagent';
     if ((direct || toolName === 'subagent_launch') && ctx.cwd) {
-      type Sub = { agent?: unknown; action?: unknown; resume?: unknown; cwd?: unknown; options?: { cwd?: unknown } };
+      type Sub = { agent?: unknown; model?: unknown; action?: unknown; resume?: unknown; cwd?: unknown; options?: { cwd?: unknown } };
       const sub = (input ?? {}) as Sub;
+      const agent = typeof sub.agent === 'string' ? sub.agent.trim() : undefined;
       // Direct calls treat the action 'null' as unset; workflow children mark resumes with a run ID.
       const fresh = direct ? sub.action === undefined || sub.action === 'null' : sub.resume === undefined;
-      if (fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && typeof sub.agent === 'string' && sub.agent.trim() === 'dev-loop') {
+      if (fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && agent === 'dev-loop') {
         const reason = await devLoopDepthRefusal(pi);
         if (reason) return { block: true, reason };
       }
-      if (direct) {
-        // Refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;
-        // the launch cwd may sit at the top level or inside `options`.
+      if (direct || fresh) {
+        // Preserve the direct rendered-set check; availability checks apply only to fresh launches.
         const launchCwd = [sub.options?.cwd, sub.cwd].find((c): c is string => typeof c === 'string' && c.length > 0);
-        const reason = checkAgentSetRendered(launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd);
+        const reason = checkAgentSetRendered(launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd, undefined, fresh && agent ? {
+          name: agent,
+          check: ({ file, tools, frontmatter }) => {
+            const offered = new Set(pi.getAllTools().map(({ name }) => name));
+            const missing = tools.filter((name) => !offered.has(name));
+            if (missing.length) {
+              return `unsupported_child_tools: ${file} lists unavailable Pi tools: ${missing.join(', ')}. `
+                + 'Install or enable those tools in Pi, or correct the packaged allowlist and re-render the project agents.';
+            }
+            // Read only the single-line pin this repo's renderer writes, not arbitrary agent metadata.
+            const pin = frontmatter.match(/^model:[ \t]*([^\r\n]*)/m)?.[1].trim().replace(/^(['"])(.*)\1$/, '$2');
+            const model = (typeof sub.model === 'string' ? sub.model : pin)?.trim();
+            if (model && model !== 'inherit') {
+              // A thinking suffix is not part of the catalogue ID; try the literal ID too.
+              const ids = [model, model.replace(/:(?:off|minimal|low|medium|high|xhigh|max)$/, '')];
+              if (!ctx.getAvailableModels().some(({ provider, id }) => ids.includes(id) || ids.includes(`${provider}/${id}`))) {
+                return `model_not_enabled: Pi's available model catalogue does not contain ${JSON.stringify(model)}. `
+                  + 'Enable its provider in Pi, use an available dispatch model, or correct the role model id in `.devloops` and restart Pi to re-render the agents.';
+              }
+            }
+            return null;
+          },
+        } : undefined);
         if (reason) return { block: true, reason };
       }
     }
