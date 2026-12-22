@@ -10,10 +10,11 @@
 //   - the `timeout N <sanctioned command>` wrapper;
 //   - `OPERATOR-OWNED-LINE`: raw comment and review writes, denied with the comment reason;
 //   - one fixture per deny branch of `decideBashGate`, asserting the hook returns the decider's result.
-// Each deny applies to EVERY Claude actor (Claude exposes `agent_type` only inside a subagent, so its
-// absence IS the main agent). One form per distinct deny reason text is asserted for every actor in
-// `ACTORS`; every other form of the body-write and recorder loops is asserted for one actor per
-// hook/decider path (`GROUP_ACTORS`).
+// Each deny that `denyForEveryActor` pins (`ADR-TRIPWIRE-STANDING-WAIVER`, `OPS-NO-INLINE-INTERPRETER`,
+// `OPS-NO-TIMEOUT-WRAPPER`, `OPERATOR-DECISION-RECORDER`) applies to EVERY Claude actor (Claude exposes
+// `agent_type` only inside a subagent, so its absence IS the main agent). One form per distinct deny
+// reason text of those rules is asserted for every actor in `ACTORS`; every other form of the
+// body-write and recorder loops is asserted for one actor per hook/decider path (`GROUP_ACTORS`).
 import assert from "node:assert/strict";
 import { classifyDecisionRecorderCommand } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { POLICY_HOOK_COMPLIANT_FORMS } from "../../packages/core/src/loop/bash-gate-decisions.mjs";
@@ -87,7 +88,7 @@ const BODY_WRITE_REPRESENTATIVES = {
 // field (an `--input` payload and a `gh api graphql` `updatePullRequest`), so the header
 // cannot drift from what the nominated predicate denies.
 for (const command of [
-  "gh pr edit 5 --body-file waiver.md",
+  ...Object.keys(BODY_WRITE_REPRESENTATIVES),
   "gh pr edit 5 --body 'text with an adr-tripwire:allow line'",
   "gh pr edit 5 -b 'text with an adr-tripwire:allow line'",
   "gh pr edit 5 -F waiver.md",
@@ -163,7 +164,6 @@ for (const command of [
   'eval "gh api repos/o/r/pulls/5 -f body=x"',
   "sudo -n echo gh pr edit 5 --body x",
   "setsid -f gh pr edit 5 --body x",
-  "stdbuf -oL gh pr create --body x",
   "ionice -c3 gh pr edit 5 -F waiver.md",
   "setsid gh api -X PATCH repos/o/r/pulls/5 -f body=x",
   "stdbuf -oL gh api -X PATCH repos/o/r/pulls/5 -f body=x",
