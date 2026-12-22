@@ -5267,9 +5267,11 @@ test("body-only retirement (issue 3604): the gate round runs on a ready PR and o
   const closed = { ...ready, draftOpenActList: { headSha: head, openActCount: 0, deferredAll: true, blockers: [] }, capBrakes: { gate: "pre_approval_gate", round: 2, cap: 4, items: [] } };
   const rerun = evaluatePrGateCoordination({ ...closed, bodyOnlyRetire: true });
   assert.equal(rerun.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, rerun.reason);
+  const noBrakes = evaluatePrGateCoordination({ ...closed, bodyOnlyRetire: true, capBrakes: null });
+  assert.equal(noBrakes.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, noBrakes.reason);
   const unedited = evaluatePrGateCoordination({ ...closed });
   assert.equal(unedited.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, unedited.reason);
-  assert.match(unedited.agentRemedy?.command ?? JSON.stringify(unedited), /gate upsert-verdict .*--verdict clean/);
+  assert.match(unedited.agentRemedy.command, /gate upsert-verdict .*--verdict clean/);
 });
 
 // Issue 3464 AC2, AC5, AC7: the draft cap and the growth brake, both gates, through the one policy.
