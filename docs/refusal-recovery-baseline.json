@@ -54,7 +54,7 @@
   "scripts/loop/pre-pr-ready-gate.mjs": 1,
   "scripts/loop/pre-write-remote-freshness-guard.mjs": 5,
   "scripts/loop/resolve-pr-conflicts.mjs": 1,
-  "scripts/loop/resolve-validation.mjs": 4,
+  "scripts/loop/resolve-validation.mjs": 2,
   "scripts/loop/run-gate-validation.mjs": 1,
   "scripts/loop/run-queue.mjs": 2,
   "scripts/loop/run-watch-cycle.mjs": 4,
