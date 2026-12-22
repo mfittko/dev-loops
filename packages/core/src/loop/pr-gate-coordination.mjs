@@ -1634,7 +1634,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
   ];
 
-  // A ready PR has no legal draft round, so an invalidated draft_gate verdict (any head, as the merge check reads it) goes back to draft first.
+  // A ready PR has no legal draft round, so an invalidated draft_gate verdict goes back to draft first. The list holds only a verdict at the current head, or one carried or converged to it.
   if (!prDraft && invalidated.includes("draft_gate")) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, postDraftForbidden);
@@ -1707,7 +1707,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // A ready PR whose current-head pre_approval_gate marker is clean and whose every open thread is gate-authored has no fixer work: the same-head clean repost closes the defer, reject, evidence-only and pr_body threads.
   const gateThreadsOnly = Number.isInteger(input.unresolvedGateThreadCount) && input.unresolvedGateThreadCount > 0
     && input.unresolvedGateThreadCount === unresolvedThreadCount;
-  if (!prDraft && preApprovalGate.currentHeadClean && gateThreadsOnly) {
+  // Marker cleanness without the gate:full invalidation: the close-only repost posts no verdict, and the full round follows once the threads are closed.
+  const preApprovalMarkerClean = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha).currentHeadClean;
+  if (!prDraft && preApprovalMarkerClean && gateThreadsOnly) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, postDraftForbidden);
     return result({
