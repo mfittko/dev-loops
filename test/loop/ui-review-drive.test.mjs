@@ -861,7 +861,7 @@ test("ui-review-drive CLI: a bad --profile exits 1 with the accepted form on std
 });
 
 // A fake browser: records each context's options, each page's navigations, and writes real capture dirs through makeRunStep.
-function fakeBrowser() {
+function fakeBrowser({ loginResponses = [] } = {}) {
   const contexts = [];
   const gotos = [];
   const logins = [];
@@ -874,8 +874,11 @@ function fakeBrowser() {
         return {
           close: async () => {},
           newPage: async () => ({
-            on: () => {},
-            goto: async (url) => { (url.includes("/login") ? logins : gotos).push(url); },
+            ...fakePage(),
+            async goto(url) {
+              (url.includes("/login") ? logins : gotos).push(url);
+              if (url.includes("/login")) for (const r of loginResponses) this.emit("response", r);
+            },
             fill: async () => {},
             click: async () => {},
             waitForSelector: async () => {},
@@ -1021,4 +1024,67 @@ test("driveUiReviewLight: a failed login stops the walk and marks every unvisite
   assert.deepEqual(opened, ["en"]);
   assert.equal(r.stopped, true);
   assert.equal(r.coverage.missing.length, 8);
+});
+
+// ── login window: the signed-out session probe ───────────────────────────────
+
+const SESSION_URL = "http://app/session";
+const PROBE_LOG = `login window: 401 at ${SESSION_URL} before the session was confirmed (diagnostic)`;
+const PROBE_FLOW = { name: "f", steps: [{ name: "open", action: "goto", path: "/" }] };
+
+function driveWithListeners({ authenticate: login, runStep }) {
+  const page = fakePage();
+  const { getCapturedEvents } = attachPageListeners(page);
+  const emit = (status) => page.emit("response", { status, url: SESSION_URL });
+  return driveUiReview(
+    { appUrl: "http://app", login: {}, flows: [PROBE_FLOW] },
+    baseSeams({ getCapturedEvents, authenticate: async () => login(emit), ...(runStep && { runStep: async () => runStep(emit) }) }),
+  );
+}
+
+test("runCli: a login-window 401 is a logs diagnostic, not a failure or a first-state console.json entry", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drive-probe-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, ".devloops.json"), JSON.stringify({ version: 1, uiReview: { login: LOGIN, flows: [PROBE_FLOW] } }));
+  const fake = fakeBrowser({ loginResponses: [{ status: 401, url: SESSION_URL }] });
+  let out = "";
+  await runCli(
+    ["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out")],
+    { stdout: { write: (s) => { out += s; return true; } }, stderr: { write: () => true }, launchBrowser: async () => fake.browser },
+  );
+  process.exitCode = 0;
+  const result = JSON.parse(out);
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.logs.filter((l) => l.startsWith("login window:")), [PROBE_LOG]);
+  const state = JSON.parse(readFileSync(result.steps[0].statePath, "utf8"));
+  assert.equal(JSON.parse(readFileSync(state.artifacts.console.path, "utf8")), null);
+});
+
+test("driveUiReview: in the login window only the 401 is a diagnostic; a 500 stays a must-fix", async () => {
+  const r = await driveWithListeners({
+    authenticate: (emit) => { emit(401); emit(500); return { ok: true }; },
+  });
+  assert.deepEqual(r.failures.map((f) => [f.kind, f.severity, f.status]), [["error-response", "must-fix", 500]]);
+  assert.deepEqual(r.logs.filter((l) => l.startsWith("login window:")), [PROBE_LOG]);
+});
+
+test("driveUiReview: rejected credentials with a 401 stop with auth-failed and log no login-window diagnostic", async () => {
+  const r = await driveWithListeners({
+    authenticate: (emit) => { emit(401); return { ok: false, detail: "rejected" }; },
+  });
+  assert.equal(r.stopped, true);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.failures.map((f) => [f.kind, f.severity]), [["auth-failed", "must-fix"]]);
+  assert.ok(!r.logs.some((l) => l.startsWith("login window:")));
+});
+
+test("driveUiReview: a 401 after the confirmed login stays a must-fix", async () => {
+  const r = await driveWithListeners({
+    authenticate: () => ({ ok: true }),
+    runStep: (emit) => { emit(401); return { ok: true }; },
+  });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.failures.map((f) => [f.kind, f.severity, f.status]), [["error-response", "must-fix", 401]]);
+  assert.ok(!r.logs.some((l) => l.startsWith("login window:")));
 });
