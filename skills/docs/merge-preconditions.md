@@ -277,7 +277,9 @@ worktree). The config sources of a valid fan-out are split per key:
   unit at 5 angles and counts the units that hold a fresh angle. A lower head count fails a
   `fanout_fanin` gate. The recovery is to restore the base `gates.fanout` settings at the PR head,
   or align the invoking checkout's `.pi/dev-loop/defaults` with the base, then rerun the gate round.
-  A change that lowers the unit count cannot merge through its own PR.
+  A change that lowers the unit count cannot merge through its own PR. The floor follows the base
+  branch tip, so when the base changed `gates.fanout` after the branch point, merge the base branch
+  into the head and rerun the gate round.
 - Under the same two conditions, a base `gates.fanout.mode: per-angle` also refuses one reviewer for
   two fresh angles, even when the recorded dispatch units hold both. The recovery is to restore the
   base `gates.fanout.mode: per-angle` at the PR head, then rerun the gate round (per-angle mode skips

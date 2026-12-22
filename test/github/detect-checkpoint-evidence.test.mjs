@@ -5436,8 +5436,16 @@ test("unit floor: a head grouped mode over a base per-angle mode fails", async (
 });
 
 test("unit floor: a head that merges two base groups fails", async () => {
-  const result = await enforceFanout(grouped({ a: ["dry", "sec"], b: ["pr-checklist"] }), grouped({ all: THREE }), unitProvenance([THREE]));
+  const result = await enforceFanout(grouped({ a: ["dry", "sec"], b: ["pr-checklist"] }), grouped({ all: THREE }), unitProvenance([THREE.map((a) => `${a}-delta-at-abc1234`)]));
   assert.ok(fewerUnits(result, 1, 2), JSON.stringify(result.failures));
+});
+
+test("unit floor: a lower head count fails even when the reviewer floor is met", async () => {
+  const base = grouped({ a: ["dry"], b: ["sec"], c: ["pr-checklist"] });
+  const head = grouped({ x: ["dry", "sec"], y: ["pr-checklist"] });
+  const result = await enforceFanout(base, head, unitProvenance([["dry", "sec"], ["pr-checklist"]]));
+  assert.ok(fewerUnits(result, 2, 3), JSON.stringify(result.failures));
+  assert.equal(result.failures.length, 1, JSON.stringify(result.failures));
 });
 
 test("unit floor: a head that raises maxAnglesPerGroup over ungrouped angles fails", async () => {
