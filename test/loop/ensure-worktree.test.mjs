@@ -1088,31 +1088,53 @@ test("ensure: a repo whose default ref is not `main` gets `master` baked in, unc
 });
 
 // The guard is a REPO-WIDE shared resource (one hook directory), not
-// per-invocation state — so it must protect the repo's real default AND an
-// explicit --base (an operator's flag, or the resolver-injected
-// workflow.baseBranch) at once, and a later call on a DIFFERENT explicit
-// --base must never strip protection from the real default that an earlier
-// call already established.
-test("ensure: an explicit --base guards ALONGSIDE the real default, never instead of it", async () => {
+// per-invocation state — so it protects the repo's real default only. --base
+// selects the start point of a new worktree and never adds a guarded branch,
+// and no --base value may strip protection from the real default.
+test("ensure: --base is the start point of the new worktree and never guards that branch", async () => {
   const repo = makeRepo();
   try {
-    repo.git("branch", "release/1.0");
+    repo.git("checkout", "-q", "-b", "release/1.0");
+    repo.git("commit", "-q", "--allow-empty", "-m", "release only");
+    repo.git("checkout", "-q", "main");
     repo.git("fetch", "-q", "origin");
     const res = await ensureWorktree({ repoRoot: repo.root, issue: 42, base: "origin/release/1.0" });
     assert.equal(res.ok, true);
-    assert.deepEqual([...res.guard.defaultBranches].sort(), ["main", "release/1.0"]);
+    assert.equal(res.base, "origin/release/1.0");
+    assert.equal(repo.git("-C", res.path, "rev-parse", "HEAD"), repo.git("rev-parse", "origin/release/1.0"));
+    assert.deepEqual(res.guard.defaultBranches, ["main"]);
 
     assert.throws(
-      () => repo.git("commit", "-q", "--allow-empty", "-m", "on main"),
+      () => repo.git("commit", "-q", "--allow-empty", "-m", "test(guard): on main"),
       (err) => /refusing to commit on the default branch/.test(String(err.stderr)),
       "the real default must still be refused",
     );
     repo.git("checkout", "-q", "release/1.0");
-    assert.throws(
-      () => repo.git("commit", "-q", "--allow-empty", "-m", "on release/1.0"),
-      (err) => /refusing to commit on the default branch/.test(String(err.stderr)),
-      "the explicit base must be refused too",
-    );
+    repo.git("commit", "-q", "--allow-empty", "-m", "test(guard): own work");
+    repo.git("checkout", "-q", "-b", "push-source");
+    repo.git("commit", "-q", "--allow-empty", "-m", "test(guard): own work to push");
+    repo.git("push", "-q", "origin", "HEAD:refs/heads/release/1.0");
+    assert.equal(repo.git("rev-parse", "release/1.0"), repo.git("rev-parse", "push-source"));
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("ensure: the reuse-local and detached-reuse paths with --base guard only the repo default", async () => {
+  const repo = makeRepo();
+  try {
+    repo.git("branch", "release/1.0");
+    repo.git("fetch", "-q", "origin");
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 42 });
+
+    const reused = await ensureWorktree({ repoRoot: repo.root, issue: 42, base: "origin/release/1.0" });
+    assert.equal(reused.branchOrigin, "reused-local");
+    assert.deepEqual(reused.guard.defaultBranches, ["main"]);
+
+    repo.git("-C", first.path, "checkout", "-q", "--detach");
+    const detached = await ensureWorktree({ repoRoot: repo.root, issue: 42, base: "origin/release/1.0" });
+    assert.equal(detached.branchOrigin, "reused-detached");
+    assert.deepEqual(detached.guard.defaultBranches, ["main"]);
   } finally {
     repo.cleanup();
   }
@@ -1152,7 +1174,6 @@ test("ensure: a bare slashed --base (no matching remote) never un-guards the rea
     const second = await ensureWorktree({ repoRoot: repo.root, issue: 2, base: "release/1.0" });
     assert.equal(second.guard.ok, true);
     assert.ok(second.guard.defaultBranches.includes("main"), "the real default survives a bare slashed --base");
-    assert.ok(second.guard.defaultBranches.includes("release/1.0"), "the explicit base is still guarded too");
     assert.throws(
       () => repo.git("commit", "-q", "--allow-empty", "-m", "on main"),
       (err) => /refusing to commit on the default branch/.test(String(err.stderr)),
@@ -1206,43 +1227,25 @@ test("ensure: refuses to install when core.hooksPath is set to an empty string",
   }
 });
 
-// Must-fix regression: an explicit --base naming a live working branch used
-// to permanently guard that branch (installDefaultBranchGuard unioned every
-// explicit-base candidate forever), so the linked worktree that OWNS the
-// stacked-off branch could never commit again, and a later base-free call
-// could not drop it either — contradicting AC "Commits and pushes in linked
-// worktrees are unaffected". Reproduced end to end: stack issue-101 off
-// issue-100's branch, prove issue-100's own commits are refused while
-// stacked, then reinstall without --base and prove the slot is dropped.
-test("ensure: stacking --base on a live worktree branch does not permanently guard it — a later base-free call drops the slot", async () => {
+// Stacking a worktree on a live branch must leave the shared hooks as a
+// base-free call writes them, so the worktree that owns that branch can still
+// commit and push.
+test("ensure: stacking --base on a live worktree branch leaves the shared hooks unchanged", async () => {
   const repo = makeRepo();
+  const hookBodies = () =>
+    ["pre-commit", "pre-merge-commit", "pre-push"].map((hook) => readFileSync(path.join(repo.root, ".git", "hooks", hook), "utf8"));
   try {
     const owner = await ensureWorktree({ repoRoot: repo.root, issue: 100 });
     assert.equal(owner.ok, true);
     repo.git("fetch", "-q", "origin"); // publish the freshly-created issue-100 branch as origin/issue-100
+    const baseFree = hookBodies();
 
     const stacked = await ensureWorktree({ repoRoot: repo.root, issue: 101, base: "origin/issue-100" });
     assert.equal(stacked.ok, true);
-    assert.ok(stacked.guard.defaultBranches.includes("issue-100"), "the explicit base is guarded while stacked");
+    assert.deepEqual(hookBodies(), baseFree);
+    for (const body of hookBodies()) assert.match(body, /^explicit_defaults=""$/m);
 
-    // The owning worktree's OWN branch is refused while stacked.
-    assert.throws(
-      () => execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "own work"], { cwd: owner.path, encoding: "utf8", env: REPO_GIT_ENV }),
-      (err) => /refusing to commit on the default branch \(issue-100\)/.test(String(err.stderr)),
-      "issue-100's own commit must be refused while its branch is a stacked explicit base",
-    );
-
-    // A later, base-free call must drop the explicit-base slot entirely —
-    // never merely add to the set that a later --base-free reinstall can't
-    // strip.
-    const freed = await ensureWorktree({ repoRoot: repo.root, issue: 102 });
-    assert.equal(freed.ok, true);
-    assert.ok(!freed.guard.defaultBranches.includes("issue-100"), "the stacked explicit base must be dropped once nothing requests it");
-    assert.ok(freed.guard.defaultBranches.includes("main"), "the real default must still be guarded");
-
-    // issue-100's own commits now pass. --no-verify: this exercises the
-    // dropped explicit-base slot, not the commit-msg guard (issue #1869).
-    execFileSync("git", ["commit", "-q", "--no-verify", "--allow-empty", "-m", "own work after drop"], { cwd: owner.path, encoding: "utf8", env: REPO_GIT_ENV });
+    repo.git("-C", owner.path, "commit", "-q", "--allow-empty", "-m", "test(guard): own work");
   } finally {
     repo.cleanup();
   }

@@ -91,7 +91,7 @@ is absent when the branch is not behind the base, or when the base cannot be com
 a hard error. When a `bun.lock` exists, a newly created worktree first runs `bun install --frozen-lockfile --ignore-scripts` inside it and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; this install runs no lifecycle script of PR content on the operator's machine. A failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of `bun.lock`, the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
 
 `guard` is the default-branch guard's install result for the primary checkout
-(`{ ok, installed, refreshed, skipped, defaultBranches?, droppedExplicitBranches?, reason? }`),
+(`{ ok, installed, refreshed, skipped, defaultBranches?, reason? }`),
 present on both paths. Installing it is best-effort and never fails the worktree.
 `guard.ok: false` means the install refused entirely (nothing written); see
 [Default-branch guard](#default-branch-guard) for the refusal and no-op paths.
@@ -149,11 +149,11 @@ checkout's shared common hook directory, refusing a commit (plain or via
 `git merge`, which git runs `pre-merge-commit` for, not `pre-commit`) on a
 guarded branch, or a push to one (including via an explicit refspec such as
 `HEAD:main` from a feature branch). The hooks guard the repo's OWN default
-branch (git's advertised `origin/HEAD`, resolved fresh on every install from
-`origin`, never from a --base guess) and, additionally, an EXPLICIT `--base`
-(an operator's flag, or the `.devloops` `workflow.baseBranch` the resolver
-injects as one) when it differs. Linked worktrees run the same hooks, but a
-worktree's own branch is normally neither guarded name. Override for a
+branch only (git's advertised `origin/HEAD`, resolved fresh on every install from
+`origin`). `--base` selects the start point of a new worktree and never adds a
+guarded branch, so a `.devloops` `workflow.baseBranch` that differs from
+`origin/HEAD` is not guarded. Linked worktrees run the same hooks, but a
+worktree's own branch is normally not the guarded name. Override for a
 sanctioned reconcile with `DEVLOOPS_ALLOW_MAIN=1 <command>`. A reconcile push with the override is the operator's. `MAIN-AGENT-ORCHESTRATOR-PUSH` denies it to the main agent, and `WORKTREE-SUBAGENT-PUSH-GUARD` already denies it to subagents.
 
 This is **not an unconditional guarantee**. The `guard` result reports each
@@ -163,10 +163,7 @@ nothing written):
 - `core.hooksPath` is already configured to point elsewhere: installing into
   `$GIT_DIR/hooks` would never run.
 - The resolved DEFAULT branch name is not shell-safe (contains a character
-  the generated hook's own shell would expand). An unsafe EXPLICIT base does
-  not refuse the install: it is dropped (reported in
-  `droppedExplicitBranches` with a `reason`) and the default guard installs
-  without it.
+  the generated hook's own shell would expand).
 - `gitDir` does not resolve to a real git directory, or the installer itself
   fails (e.g. `git` unavailable, `repoRoot` not a git checkout).
 
@@ -175,11 +172,10 @@ Installed but with reduced coverage (`guard.ok: true`):
 - A pre-existing hook (from another tool, or hand-authored) already occupies
   one of the guarded slots: that hook is never clobbered, and the slot is
   reported `skipped` — a guarded branch is unenforced for that hook.
-- Neither the repo's own default nor an explicit base resolves to a real
-  remote-tracking ref (`refs/remotes/<remote>/<branch>`) at install time
-  (offline, no remote, or a base that has never been pushed): the hooks
-  install inert (`guard.defaultBranches: []`) rather than guess a branch to
-  protect.
+- The repo's own default does not resolve to a real remote-tracking ref
+  (`refs/remotes/origin/<branch>`) at install time (offline or no remote) and
+  no earlier install recorded one: the hooks install inert
+  (`guard.defaultBranches: []`) rather than guess a branch to protect.
 - `git rebase` runs neither `pre-commit` nor `pre-merge-commit`, so a rebase
   that moves a guarded branch is not caught.
 
