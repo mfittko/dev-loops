@@ -192,21 +192,81 @@ function stubGit(root, matching, action = 'echo "stub failure" >&2; exit 1') {
   return { extraEnv: { PATH: `${bin}${path.delimiter}${process.env.PATH}` }, calls: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "") };
 }
 
-test("the main session is allowed and runs no git status for the check", async () => {
+test("the main session is allowed and runs no git read for the check", async () => {
   await withLanes((root, wt) => {
     edit(wt);
     const stub = stubGit(root, "never");
     assert.equal(bash(root, `git -C ${wt} add -A && git -C ${wt} commit -m x`, null, stub.extraEnv).decision, "allow");
-    assert.ok(!stub.calls().includes("status"), stub.calls());
+    assert.doesNotMatch(stub.calls(), /ls-files|cat-file|worktree list/);
   });
 });
 
-test("a failing git status fails closed", async () => {
+test("a failing index or HEAD blob read fails closed", async () => {
   await withLanes((root, wt) => {
-    const result = bash(root, `git -C ${wt} commit -m x`, "developer", stubGit(root, "status").extraEnv);
-    assertDenied(result, "status failure", "stub failure");
+    for (const read of ["ls-files", "cat-file"]) {
+      const result = bash(root, `git -C ${wt} commit -m x`, "developer", stubGit(root, read).extraEnv);
+      assertDenied(result, `${read} failure`, "stub failure");
+    }
   });
 });
+
+test("a replace ref that makes HEAD show the staged wrapper does not clear the deny", async () => {
+  await withLanes((root, wt) => {
+    edit(wt);
+    git(wt, "add", "-A");
+    const commit = git(wt, "cat-file", "commit", "HEAD").replace(/^tree \w+/, `tree ${git(wt, "write-tree").trim()}`);
+    fs.writeFileSync(path.join(root, "tmp", "commit"), commit);
+    git(wt, "replace", "HEAD", git(wt, "hash-object", "-t", "commit", "-w", path.join(root, "tmp", "commit")).trim());
+    assert.equal(git(wt, "status", "--porcelain"), "", "the replace ref hides the edit from git status");
+    assertDenied(bash(wt, "git commit --allow-empty -m x"), "replace ref", wt);
+  });
+});
+
+test("skip-worktree and assume-unchanged do not hide an edited wrapper", async () => {
+  for (const bit of ["--skip-worktree", "--assume-unchanged"]) {
+    await withLanes((root, wt) => {
+      git(wt, "update-index", bit, WRAPPER);
+      edit(wt);
+      assert.equal(git(wt, "status", "--porcelain"), "", `${bit} hides the edit from git status`);
+      assertDenied(bash(wt, "git commit -m x"), bit, wt);
+    });
+  }
+});
+
+test("a staged edit with a restored worktree file is denied", async () => {
+  await withLanes((root, wt) => {
+    edit(wt);
+    git(wt, "add", "-A");
+    fs.writeFileSync(path.join(wt, WRAPPER), "a\n");
+    assertDenied(bash(wt, "git commit -m x"), "index only", wt);
+  });
+});
+
+test("a symlinked wrapper directory with equal content is denied", async () => {
+  await withLanes((root, wt) => {
+    const dir = path.join(wt, "scripts", "github");
+    fs.renameSync(dir, path.join(wt, "moved"));
+    fs.symlinkSync(path.join(wt, "moved"), dir);
+    assertDenied(bash(wt, "git commit -am x"), "symlinked directory", wt);
+  });
+});
+
+test("a git repository initialized under .claude does not replace the project listing", async () => {
+  await withLanes((root, wt) => {
+    edit(wt);
+    git(root, "init", "-q", path.join(root, ".claude"));
+    assertDenied(bash(otherRepo(root), "git commit -m x"), "hijacked listing", wt);
+  });
+});
+
+test("a check that passes its deadline fails closed", async () => {
+  await withLanes((root, wt) => {
+    // Each call stays under the budget; the sum of the listing and the index reads does not.
+    const stub = stubGit(root, "worktree list", "sleep 5");
+    const result = bash(wt, "git commit -m x", "developer", stub.extraEnv);
+    assertDenied(result, "deadline", "passed its 8000 ms deadline");
+  });
+}, 30000);
 
 test("a failing git worktree list fails closed", async () => {
   await withLanes((root, wt) => {

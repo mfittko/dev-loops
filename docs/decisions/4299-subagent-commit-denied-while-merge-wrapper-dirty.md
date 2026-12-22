@@ -15,8 +15,10 @@ The consequence line of ADR 3744 is enforced by a state check in the Claude Code
 - Trigger: a subagent command that holds the word `commit` after backslash-newlines, quotes and backslashes are removed. `git commit-tree` matches. A stage without a commit passes, and the commit that follows it is denied.
 - Worktrees checked: every worktree of the project repository (the repository that holds the hook) and of the cwd repository. The check infers no worktree from the command words, because that inference cannot be made safe (stepwise `cd`, repeated `-C`, a clean worktree named in a commit message, shell expansions, case variants, symlinks). The project listing also covers a cwd outside any repository and a missing cwd.
 - Skipped: a root with no `.git` entry, which is a bare repository or a missing directory.
-- State: `git status --porcelain -- scripts/github/merge-pr.mjs` with a 5 s timeout and `--no-optional-locks`. Any output denies. A failed or timed-out `git status` denies too.
-- Listing: each `git worktree list` has a 5 s timeout. A git error or a timeout denies. A directory that is missing or in no repository adds no listing.
+- State: the raw blob ID of the worktree file and the blob ID of the index entry must both equal `HEAD:scripts/github/merge-pr.mjs`. A symlink at the file or above it never matches. The check does not use `git status`, because `git status` obeys `skip-worktree` and `assume-unchanged`. Every git read ignores replace refs (`GIT_NO_REPLACE_OBJECTS=1`), because a replace ref can make `HEAD` show the staged tree.
+- Project listing: the hook lists the worktrees with `-C` on the directory two levels above itself, so a `git init` under `.claude/` does not replace the project repository.
+- Listing: each listing reads the `HEAD` commit IDs, and one `git cat-file --batch-check` reads the `HEAD` blob IDs. A directory that is missing or in no repository adds no listing.
+- Deadline: the whole check has one 8 s budget, well under the harness hook timeout. A git error, a read error or a passed deadline denies.
 - Fact: the hook passes `mergeScriptDirty` to the shared decision. An adapter that does not supply it behaves as before.
 - Escalation: the deny ends with `stop: escalate; MERGE_PR_OPERATOR_COMMIT`. The next `LOCAL-COMMIT-BEFORE-EXIT` stop block is expected, and the second stop passes.
 
@@ -31,13 +33,15 @@ A work order for a lane that edits the merge wrapper says to commit every other 
 
 ## Residuals
 
-- A commit created without the trigger word: a hidden word (an ANSI-C spelling such as `$'\x63ommit'`, a command substitution), a git alias, `git am`, a commit brought in by `git pull`, `git fetch` plus `git merge`, `git cherry-pick` or `git reset`, and plumbing with no `commit` word.
+- A commit created without the trigger word. Hidden word forms are an ANSI-C spelling (`$'\x63ommit'`), a command substitution, a variable or a script file that holds the word, and a git alias. Other forms are `git am`, a commit brought in by `git pull`, `git fetch` plus `git merge`, `git cherry-pick` or `git reset`, and plumbing with no `commit` word.
 - A worktree of a repository that is neither the project repository nor the cwd repository.
+- A `cp -R` copy of a listed worktree. Its `.git` file points at the listed worktree, so a commit from the copy lands on that branch, and the check does not read the copy.
+- A change of the file mode only. The check compares content.
 - `.claude/hooks/` files under `WORKTREE-HOOK-FILES-OPERATOR-COMMITS` are out of scope.
 - The check reads the state before the command runs, so one command that edits the merge wrapper and commits it passes.
 - Pi and Codex do not run the check.
 
-While the merge wrapper is dirty in any checked worktree, the check over-blocks: it denies every subagent command that holds the word `commit`, in every lane, reads included. This covers a commit of any other path and the resolution commit of a conflict on the merge wrapper.
+While the merge wrapper is dirty in any checked worktree, the check over-blocks: it denies every subagent command that holds the word `commit`, in every lane, reads included. This covers a commit of any other path and the resolution commit of a conflict on the merge wrapper. The content comparison applies no checkout filter, so a checkout that converts line endings, or a sparse checkout that omits the wrapper, counts as dirty.
 
 ## Guidance-first answers (`PURPOSE-GUIDANCE-FIRST`)
 
