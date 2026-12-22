@@ -189,7 +189,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 - P2: a normal defect or feature in the current milestone.
 - P3: nice to have. It is a candidate for closing at triage.
 
-Both P0 and P1 outrank feature work. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mjs`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
+Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rule `RELEASE-MILESTONE-SAVINGS-FIRST` in the [release runbook](release-runbook.md) owns it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mjs`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
 
 ## Local-first plan-file flow
 

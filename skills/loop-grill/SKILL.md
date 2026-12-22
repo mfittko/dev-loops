@@ -98,7 +98,7 @@ Scan the loaded content and identify each gap. The minimum required gap detector
 
 Additional gaps discovered through semantic reading of the spec are also recorded.
 
-When the issue carries a priority label, check that the issue text supports its level against <!-- rule-ref: ARTIFACT-PRIORITY-LEVELS --> `ARTIFACT-PRIORITY-LEVELS` in [artifact authority](../docs/artifact-authority-contract.md#priority-levels). A mismatch is a gap. An operator ruling on the issue that sets the level is cited evidence that disposes it (`GRILL-SPEC-LINT` disposition).
+For a tracker issue, read the labels with `node scripts/github/view-issue.mjs --repo <owner/repo> --issue <n> --json labels` and map each label to its level through the `.devloops` `priorities` key, or the default labels `prio:0` to `prio:3` without that key. When the issue carries a priority label, check that the issue text supports its level against <!-- rule-ref: ARTIFACT-PRIORITY-LEVELS --> `ARTIFACT-PRIORITY-LEVELS` in [artifact authority](../docs/artifact-authority-contract.md#priority-levels). A mismatch is a gap. An operator ruling on the issue that sets the level is cited evidence that disposes it (`GRILL-SPEC-LINT` disposition).
 
 ### Spec-lint of rule and ADR citations
 

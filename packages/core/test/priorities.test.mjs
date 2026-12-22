@@ -33,6 +33,12 @@ test("labelToLevel maps configured labels and returns null for unknown, empty or
   for (const label of ["prio:1", "", undefined, null]) assert.equal(labelToLevel(label, levels), null);
 });
 
+test("labelToLevel ignores case, as GitHub label names do", () => {
+  for (const label of ["Urgent", "urgent"]) assert.equal(labelToLevel(label, { P0: "Urgent" }), "P0");
+  assert.equal(labelToLevel("URGENT", { P0: "urgent" }), "P0");
+  for (const label of ["", "urgent-2"]) assert.equal(labelToLevel(label, { P0: "Urgent" }), null);
+});
+
 test("a label shared by two levels maps to the higher level", () => {
   assert.equal(labelToLevel("x", { P3: "x", P1: "x" }), "P1");
 });

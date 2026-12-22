@@ -281,7 +281,7 @@ priorities:
   P3: "prio:3"
 ```
 
-Rename a label by setting its value. Drop a level by leaving its key out; `priorities: {}` disables priorities. A label shared by two levels resolves to the higher level. A renamed priority label must also be in `workflow.labelAllowlist`, or the agent-run label wrappers refuse it. The queue commands and the grill promotion read this key from `.devloops` at the repo root only.
+Rename a label by setting its value. Drop a level by leaving its key out; `priorities: {}` disables priorities. A label shared by two levels resolves to the higher level. A renamed priority label must also be in `workflow.labelAllowlist`, or the agent-run label wrappers refuse it. `queue add` and `queue move` read this key from `.devloops` in the working directory, so run them at the repo root. The grill promotion finds the repo root itself.
 
 ### Config precedence
 

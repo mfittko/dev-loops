@@ -219,15 +219,6 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   // mapping board-sync uses so a renamed Next Up column agrees with
   // an explicit --column of the same configured name.
   const { columnNames, error: configError } = loadStateColumnMap(cwd);
-  // Fail CLOSED on a malformed `.devloops` when --next-up drives the target:
-  // silently using the literal "Next Up" could land in the wrong column.
-  // A plain `--column X` add never consults statusColumns, so it is unaffected.
-  if (args.nextUp && configError) {
-    throw Object.assign(
-      new Error(`could not resolve next_up column (config read/parse error: ${configError})`),
-      { code: "CONFIG_ERROR" },
-    );
-  }
   const nextUpColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
   const explicitColumn = args.column ?? args.status ?? null;
   if (args.nextUp && explicitColumn != null && explicitColumn.trim() !== nextUpColumn) {
@@ -239,6 +230,14 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   const targetStatus = (args.nextUp ? nextUpColumn : (explicitColumn ?? "Backlog")).trim();
   if (!targetStatus) {
     throw Object.assign(new Error("--column must not be empty"), { code: "INVALID_STATUS" });
+  }
+  // Fail CLOSED on a malformed `.devloops` for the pickup column: the literal "Next Up" and the
+  // default priority labels could misplace the card. Other columns are unaffected.
+  if (configError && targetStatus === nextUpColumn) {
+    throw Object.assign(
+      new Error(`could not resolve next_up column (config read/parse error: ${configError})`),
+      { code: "CONFIG_ERROR" },
+    );
   }
   // Refuses a malformed `priorities` key before any write into the pickup column.
   const priorities = targetStatus === nextUpColumn ? resolvePriorities(readDevloopsSettings(cwd).priorities) : undefined;

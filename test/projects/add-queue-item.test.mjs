@@ -1396,6 +1396,17 @@ describe("add-queue-item", () => {
       });
     }
 
+    it('stops with CONFIG_ERROR before any gh call on an unparseable .devloops with --column "Next Up"', async () => {
+      await withPriorities('{ P0: "now"', async (cwd) => {
+        const calls = [];
+        await assert.rejects(
+          () => main({ repo: "mfittko/dev-loops", project: "1", item: 10, column: "Next Up" }, { env: {}, cwd, runChild: mockRunChild([], { calls }) }),
+          (err) => err.code === "CONFIG_ERROR" && /config read\/parse error/.test(err.message),
+        );
+        assert.equal(calls.length, 0);
+      });
+    });
+
     it("places a present card that has no Status", async () => {
       const calls = [];
       const responses = [

@@ -1378,6 +1378,20 @@ describe("move-queue-item", () => {
       });
     });
 
+    it("stops with CONFIG_ERROR before the Status write for a PR card on an unparseable .devloops", async () => {
+      await withCwd(async (cwd) => {
+        writeFileSync(nodePath.join(cwd, ".devloops"), 'version: 1\npriorities: { P0: "now"\n');
+        const calls = [];
+        const replies = responses({ pickup: false });
+        replies[3] = { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("PR", 10), "Backlog")]) };
+        await assert.rejects(
+          () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(replies, { calls }) }),
+          (err) => err.code === "CONFIG_ERROR" && /config read\/parse error/.test(err.message),
+        );
+        assert.equal(calls.some((a) => a.some((x) => typeof x === "string" && x.includes("mutation("))), false);
+      });
+    });
+
     it("moves a card into an empty Next Up to the top", async () => {
       await withCwd(async (cwd) => {
         const calls = [];

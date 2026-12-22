@@ -680,10 +680,11 @@ export function resolvePriorities(value) {
   throw Object.assign(new Error(`invalid .devloops: ${issues}; fix the priorities key in .devloops`), { code: "CONFIG_ERROR" });
 }
 
-/** The level of a label, or null; a label shared by two levels maps to the higher one. */
+/** The level of a label (case-insensitive, like GitHub), or null; a label shared by two levels maps to the higher one. */
 export function labelToLevel(label, priorities = DEFAULT_PRIORITIES) {
   if (!label) return null;
-  return PRIORITY_LEVELS.find((level) => priorities[level] === label) ?? null;
+  const name = label.toLowerCase();
+  return PRIORITY_LEVELS.find((level) => priorities[level]?.toLowerCase() === name) ?? null;
 }
 
 const WorkflowConfig = z.strictObject({

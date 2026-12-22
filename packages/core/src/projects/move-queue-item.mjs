@@ -83,21 +83,17 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   if (typeof cwd === "string" && cwd.length > 0) {
     const { columnNames, error: columnError } = loadStateColumnMap(cwd);
     pickupColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
+    // Mirror queue add: a malformed `.devloops` must never bypass the pickup refinement gate or
+    // rank by the default labels, for any item type. Moves into other columns are unaffected.
+    if (columnError && toColumn === pickupColumn) {
+      throw Object.assign(
+        new Error(`could not resolve the pickup column (config read/parse error: ${columnError})`),
+        { code: "CONFIG_ERROR" },
+      );
+    }
     // Refuses a malformed `priorities` key before any write into the pickup column.
     if (toColumn === pickupColumn) priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
     if (issueNumber !== null && pickupColumn && toColumn === pickupColumn) {
-      // Mirror queue add's fail-closed posture on a malformed `.devloops` when the
-      // interactive path supplied cwd AND the target is actually the pickup
-      // column: a config parse failure must never silently bypass the just-moved
-      // pickup refinement gate (the exact sibling asymmetry this issue closes).
-      // Scoped here (after the pickup-column guard) so an unrelated column move
-      // is not over-broadened into a hard CONFIG_ERROR failure.
-      if (columnError) {
-        throw Object.assign(
-          new Error(`could not resolve the pickup column (config read/parse error: ${columnError})`),
-          { code: "CONFIG_ERROR" },
-        );
-      }
       const decision = await runPickupRefinementGate({ issueNumber, repo, env, runChild: child, auto: false, repoRoot: cwd });
       refinement = { refined: decision.action === "enqueue" };
       // QUEUE-NEXT-UP-OWNERSHIP: refuse another human's issue, claim an unassigned one.
