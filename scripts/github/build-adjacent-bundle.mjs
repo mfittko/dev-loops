@@ -524,7 +524,7 @@ const PROSE_EXTENSIONS = new Set([".md", ".markdown", ".mdx", ".txt", ".rst"]);
 
 // ponytail: line regexes, not a parser; label keys and `NAME =` constants are not extracted.
 const IDENTIFIER_RES = [
-  /\bdef\s+(?:self\.)?([A-Za-z_]\w*)/g,
+  /\bdef\s+(?:self\.)?([A-Za-z_]\w*)(?![\w.])/g,
   /(?<![:\w]):([A-Za-z_]\w*)/g,
   /\[(["'])([A-Za-z_]\w*)\1\]/g,
 ];

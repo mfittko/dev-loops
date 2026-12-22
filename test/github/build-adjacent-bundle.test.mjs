@@ -411,6 +411,35 @@ test("references: colon forms that are no symbol literal extract nothing", async
   });
 });
 
+test("references: an operator def or a def on a named receiver extracts nothing", async () => {
+  await withGitRepo({ "x.txt": "x\n" }, async (root) => {
+    await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, runGit: noSpawn, diffText: diffOf(USER, { removed: ["def self.[](key)", "def self.===(o)", "def Foo.bar"] }) });
+  });
+});
+
+test("references: a removed `-- x` or added `++ x` line is not read as a file header", async () => {
+  await withGitRepo({ "v.erb": "gone\n" }, async (root) => {
+    const bundle = await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, diffText: diffOf(USER, { removed: ["-- x", "def gone"], added: ["++ x"] }) });
+    assert.deepEqual(refs(bundle), [["v.erb", [USER]]]);
+  });
+});
+
+for (const [kind, shared] of [
+  ["siblings", "export function writeState(x) {\n  return x;\n}\nfunction helper() {}\n"],
+  ["importer", "export function writeState(x) {\n  return x;\n}\n"],
+]) {
+  test(`references: a ${kind} expansion entry that uses up maxFiles sends the hit to stripped with reason cap`, async () => {
+    const files = { "src/shared.mjs": shared, "src/use.mjs": 'import { writeState } from "./shared.mjs";\nwriteState(1);\n', "v/a.erb": "gone\n" };
+    await withGitRepo(files, async (root) => {
+      const sharedDiff = ["diff --git a/src/shared.mjs b/src/shared.mjs", "--- a/src/shared.mjs", "+++ b/src/shared.mjs", "@@ -2,1 +2,1 @@", "-  return old;", "+  return x;", ""].join("\n");
+      const bundle = await buildAdjacentBundle({ changedFiles: ["src/shared.mjs", USER], repoRoot: root, diffText: sharedDiff + diffOf(USER, { removed: ["def gone"] }), expansion: { maxFiles: 1 } });
+      assert.deepEqual(bundle.expansion.files.map((f) => f.kind), [kind]);
+      assert.deepEqual(refs(bundle), []);
+      assert.deepEqual(bundle.stripped.map((s) => [s.path, s.reason]), [["v/a.erb", "cap"]]);
+    });
+  });
+}
+
 test("references: an identifier re-added in a code file is dropped, a prose or JS re-add is not", async () => {
   await withGitRepo({ "x.txt": "x\n" }, async (root) => {
     const greps = [];

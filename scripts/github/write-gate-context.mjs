@@ -3896,9 +3896,12 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
  *
  * The artifact additionally carries a deterministic, neutral `adjacentCode`
  * bundle when changed files are present: 1-hop import in/out-edges of the
- * changed files as an index with a stripped manifest. Reviewers read
- * it by reference through the `context` entry of `requiredReads`, as an
- * optional navigation aid, instead of re-deriving the adjacent code.
+ * changed files, plus the files outside the diff that still name a removed
+ * identifier (role `references`), as an index with a stripped manifest.
+ * Reviewers read it by reference through the `context` entry of
+ * `requiredReads`, instead of re-deriving the adjacent code. It is an optional
+ * navigation aid, except that reading the `references` and expansion files is
+ * expected.
  */
 // Review-gate coverage guard: hasAcChecklist reflects "an AC checklist
 // exists" (acItems.length > 0), independent of the Non-goals floor the
