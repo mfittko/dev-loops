@@ -490,7 +490,11 @@ export async function runCli(argv = process.argv.slice(2), {
       const { getCapturedEvents, sliceCapturedEvents } = attachPageListeners(page);
       return {
         seams: {
-          authenticate: () => authenticate({ page, login: recipe.login, interstitials: recipe.interstitials }),
+          authenticate: async () => {
+            const auth = await authenticate({ page, login: recipe.login, interstitials: recipe.interstitials });
+            sliceCapturedEvents(); // login-window events stay out of the first state's console.json
+            return auth;
+          },
           dismissInterstitials: ({ interstitials }) => dismissInterstitials({ page, interstitials }),
           runStep: makeRunStep({ page, outputDir: options.outputDir, sliceCapturedEvents, repoRoot: options.repoRoot, log }),
           getCapturedEvents,

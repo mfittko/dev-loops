@@ -95,6 +95,8 @@ screenshots plus a structured captured-failures list that feeds the next stage.
 A captured step-scoped error fails the drive closed. Every bounded cap (max
 screenshots, screens skipped, the fixed no-retry policy) is logged.
 
+A 401 captured before the success selector confirms the session is logged as a login-window diagnostic, and every later 401 is a must-fix.
+
 Flow selection is a bounded heuristic over an explicit allowlist, never an unbounded crawl. The project declares the drive recipe (`uiReview.login`, `interstitials`, `flows`, `caps`, `serverLogPath`) as described in the [UI-Review Run/Auth Recipe Contract](../docs/ui-review-recipe-contract.md#uireviewlogin--dev-login-recipe).
 
 ### Light profile
