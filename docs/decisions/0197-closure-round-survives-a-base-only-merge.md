@@ -14,6 +14,8 @@ Note, [issue 3668](https://github.com/mfittko/dev-loops/issues/3668) ([PR 3675](
 
 Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the closure round diffs from `fromHead` merged with the current base (`closureDeltaFrom`), the merged-base ceiling is gone, and a clean overlapping merge routes to the base-merge route, which reviews the full PR diff.
 
+Amended by [ADR 4202](./4202-a-posted-clean-verdict-makes-a-closed-round-clean.md): the clean-round test of the base-merge closure round also reads the posted verdict.
+
 ## Context
 
 On PR 2944, the `draft_gate` cap round 4 at `e869fb2f8f8ac9c425bd703ea4bbe8aa0e158623` held 2 medium and 3 low act items with judge-specified remedies. The branch then merged `origin/main` (head `1da7a33`, empty PR-own delta). The merged head has no ledger, so `countCompletedRounds` counted it as round 5, and `emit-fixer-work-order.mjs` refused the cap-round act list with `round_cap_reached`. The closure round diffed from `fromHead` and held the content of `main` and none of the PR's own files, so the gate coordinator stopped with `closure_delta_excludes_pr_content`.
