@@ -1347,16 +1347,18 @@ export function commandNamesMergeScript(command) {
 
 /**
  * Whether the command text holds the word `commit` once backslash-newlines, quotes and backslashes are removed (ADR 4299).
- * The trigger of the merge wrapper state check; `git commit-tree` matches too. No shell parsing.
+ * The trigger of the merge wrapper state check; `git commit-tree` matches too. A `core.hooksPath` override triggers it as well,
+ * because the hook it installs can rewrite the index during a later plain commit.
  * @param {string} command @returns {boolean}
  */
 export function commandNamesCommit(command) {
-  return /\bcommit\b/.test(command.replace(/\\\n|['"\\]/g, ""));
+  const text = command.replace(/\\\n|['"\\]/g, "");
+  return /\bcommit\b/.test(text) || (/core\.hookspath/i.test(text) && commandNamesCommitPlumbing(command));
 }
 
 const PLUMBING_ENV_RE = /^GIT_(?:INDEX_FILE|DIR|WORK_TREE|CONFIG_\w*)=/;
 const PLUMBING_FLAG_RE = /^--(?:git-dir|work-tree|config-env)/;
-const PLUMBING_RAW_RE = /\bGIT_(?:INDEX_FILE|DIR|WORK_TREE|CONFIG_\w*)=|--(?:git-dir|work-tree|config-env)|\bcommit-tree\b|(?:^|\s)-c\s*(?:filter\.|core\.(?:attributesfile|worktree))/i;
+const PLUMBING_RAW_RE = /\bGIT_(?:INDEX_FILE|DIR|WORK_TREE|CONFIG_\w*)=|--(?:git-dir|work-tree|config-env)|\bcommit-tree\b|(?:^|\s)-c\s*(?:filter\.|core\.(?:attributesfile|worktree|hookspath))|\bconfig\b[^;&|\n]*\bcore\.hookspath\b/i;
 const MESSAGE_FLAG_RE = /^(?:-[a-zA-Z]*m|--message)$/;
 
 /**
@@ -1369,11 +1371,12 @@ export function commandNamesCommitPlumbing(command) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) return PLUMBING_RAW_RE.test(command);
   const walk = (segments) => segments.some((seg) => {
-    const words = seg.words.filter((w) => !w.op);
+    // An fd number or `{name}` attached to an operator (`0<<<x`) belongs to the redirection.
+    const words = seg.words.filter((w, k) => !w.op && !(/^(?:\d+|\{\w+\})$/.test(w.raw) && seg.words[k + 1]?.op && seg.words[k + 1].start === w.end));
     const message = (k) => MESSAGE_FLAG_RE.test(words[k - 1]?.value ?? "");
     const shell = words.some((w) => /^(?:(?:ba|z|da|k)?sh|eval)$/.test(w.value.split("/").pop()));
-    // Here-string text is data: it counts only when a shell runs it, and it is never a git argument.
-    const data = (w) => seg.words[seg.words.indexOf(w) - 1]?.op === "<<<";
+    // Here-string text and a heredoc delimiter are data: they count only when a shell runs them, and they are never git arguments.
+    const data = (w) => /^<<<?$/.test(seg.words[seg.words.indexOf(w) - 1]?.op ?? "");
     return seg.words.some((w) => walk(w.subs.flatMap((sub) => sub.segments))) || words.some((w, k) => {
       if (message(k)) return false;
       if (!data(w) && (PLUMBING_ENV_RE.test(w.value) || PLUMBING_FLAG_RE.test(w.value))) return true;
@@ -1384,10 +1387,14 @@ export function commandNamesCommitPlumbing(command) {
       let i = 0;
       for (; args[i]?.value.startsWith("-"); i++) {
         const option = args[i].value;
-        if (option === "-c" && /^(?:filter\.|core\.(?:attributesfile|worktree)(?:=|$))/i.test(args[i + 1]?.value ?? "")) return true;
+        if (option === "-c" && /^(?:filter\.|core\.(?:attributesfile|worktree|hookspath)(?:=|$))/i.test(args[i + 1]?.value ?? "")) return true;
         if (/^(?:-[Cc]|--namespace)$/.test(option)) i++;
       }
-      return args[i]?.value === "commit-tree";
+      if (args[i]?.value !== "config") return args[i]?.value === "commit-tree";
+      // A `git config` that writes `core.hooksPath`: a value follows the key. A read or `--unset` passes.
+      const rest = args.slice(i + 1).map((a) => a.value);
+      const key = rest.findIndex((v) => /^core\.hookspath$/i.test(v));
+      return key >= 0 && key < rest.length - 1 && !/^(?:get|unset)$/.test(rest[0]) && !rest.some((v) => /^--(?:get|unset)/.test(v));
     });
   });
   return tok.ticks.some((t) => commandNamesCommitPlumbing(t.slice(1, -1))) || walk(tok.segments);

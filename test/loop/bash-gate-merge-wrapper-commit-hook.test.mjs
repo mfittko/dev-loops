@@ -202,11 +202,36 @@ test("a commit with a git plumbing word is denied with a compliant form while ev
       "git -C . -c Filter.ev.smudge=cat commit -m x",
       "git -c core.worktree=/tmp/cp commit -am x",
       "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.attributesFile GIT_CONFIG_VALUE_0=/tmp/a git commit -am x",
+      "git config core.hooksPath /tmp/h",
+      "git -c core.hooksPath=/tmp/h commit -qm x",
+      "git 0<<<x commit-tree HEAD^{tree} -m x",
+      "git <<EOF commit-tree HEAD^{tree} -m x\ny\nEOF",
+      `git 0<<<x -c core.worktree=${root} commit --allow-empty -m x`,
     ]) {
       const result = bash(wt, command);
       assert.equal(result.decision, "deny", command);
       assert.match(result.reason.split("\n").at(-1), /^policy-hook: MERGE_PR_COMMIT_PLUMBING; compliant form: .*git commit -F <file>/, command);
     }
+    assert.equal(bash(wt, "git config --get core.hooksPath").decision, "allow");
+  });
+});
+
+test("a case variant of the wrapper in the index denies the commit", async () => {
+  for (const variant of ["scripts/github/Merge-pr.mjs", "Scripts/github/merge-pr.mjs", "scripts/github/merge-pr.MJS"]) {
+    await withLanes((root, wt) => {
+      const id = git(wt, "rev-parse", "HEAD:other.txt").trim();
+      git(wt, "update-index", "--add", "--cacheinfo", `100644,${id},${variant}`);
+      assertDenied(bash(wt, "git commit -m x"), variant, wt);
+    });
+  }
+});
+
+test("an index that only renames the wrapper's case denies the commit", async () => {
+  await withLanes((root, wt) => {
+    const id = git(wt, "rev-parse", `HEAD:${WRAPPER}`).trim();
+    git(wt, "update-index", "--force-remove", WRAPPER);
+    git(wt, "update-index", "--add", "--cacheinfo", `100644,${id},scripts/github/Merge-pr.mjs`);
+    assertDenied(bash(wt, "git commit -m x"), "rename", wt);
   });
 });
 

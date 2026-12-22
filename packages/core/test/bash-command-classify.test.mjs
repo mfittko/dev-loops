@@ -2242,10 +2242,31 @@ test("commandNamesCommitPlumbing reads command words and never a commit message 
     "git <<< x commit-tree T",
     "git -C . <<<x commit-tree T",
     "git <<< x -c core.worktree=/y commit",
+    "git 0<<<x commit-tree T",
+    "git 12<<< x commit-tree T",
+    "git {fd}<<<x commit-tree T",
+    "git <<EOF commit-tree T\nx\nEOF",
+    "git 0<<-EOF commit-tree T\nx\nEOF",
+    "git <<'EOF' commit-tree T\nx\nEOF",
+    "git 0<<<x -c core.worktree=/y commit",
+    "git -c core.hooksPath=/h commit -m x",
+    "git -c core.hookspath=/h commit -m x",
+    "git config core.hooksPath /h",
+    "git -C /wt config --local core.hooksPath /h && git commit -m x",
+    "git config set core.hooksPath /h",
+    "git -c core.hooksPath=/h commit -m 'unterminated",
+    "git config core.hooksPath /h; git commit -m 'unterminated",
   ]) assert.equal(commandNamesCommitPlumbing(c), true, c);
-  for (const c of ["git commit -m '--git-dir'", "git commit -c HEAD", "git -c user.name=x commit -m y", "git log --grep 'commit-tree'", "git commit -F - <<< '--git-dir is gone'"]) {
-    assert.equal(commandNamesCommitPlumbing(c), false, c);
-  }
+  for (const c of [
+    "git commit -m '--git-dir'", "git commit -c HEAD", "git -c user.name=x commit -m y", "git log --grep 'commit-tree'", "git commit -F - <<< '--git-dir is gone'",
+    "git -C 1 <<<x status", "git commit -m 'git config core.hooksPath /h'",
+    "git config core.hooksPath", "git config --get core.hooksPath", "git config get core.hooksPath", "git config --unset core.hooksPath",
+  ]) assert.equal(commandNamesCommitPlumbing(c), false, c);
+});
+
+test("commandNamesCommit also triggers on a core.hooksPath override (ADR 4299)", () => {
+  for (const c of ["git config core.hooksPath /h", "git -c core.hooksPath=/h merge x"]) assert.equal(commandNamesCommit(c), true, c);
+  for (const c of ["git config --get core.hooksPath", "grep core.hooksPath README.md"]) assert.equal(commandNamesCommit(c), false, c);
 });
 
 test("commandNamesMergeScript is true for every command that names the script, data heredocs included (issue 3744)", () => {
