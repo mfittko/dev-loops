@@ -339,7 +339,9 @@ gates:
       # share a reviewer unit with other leftover angles. It keeps its own
       # prompt, findings artifact and provenance entry.
   # Per-round caps on the importers and sibling functions the gate context adds
-  # when a diff changes an exported function, a state writer or a guard.
+  # when a diff changes an exported function, a state writer or a guard. The
+  # `references` files (outside the diff, naming a removed non-JS identifier)
+  # share these caps and fill what is left.
   contextExpansion:
     maxFiles: 6
     maxBytes: 98304
@@ -369,6 +371,9 @@ gates:
           - Flag feature logic leaking into shared or general-purpose modules.
           - Question cast-heavy, optionality-heavy, or any-typed contracts that
             obscure the real invariant.
+
+          Does code outside the diff still read or call what this PR removes?
+          Check the `references` entries of `.adjacentCode.files`.
 
           Be ambitious about simplification:
           - Look for "code judo" moves: restructurings that preserve behavior while

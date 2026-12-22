@@ -8436,3 +8436,15 @@ describe("refinement.personas", () => {
     });
   }
 });
+
+test("the shipped deep angle asks whether code outside the diff still uses what the PR removes", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "deep-prompt-"));
+  try {
+    const { config } = await loadDevLoopConfig({ repoRoot: dir });
+    const { prompt } = resolveReviewerRole(config, "deep");
+    assert.ok(prompt.includes("Does code outside the diff still read or call what this PR removes?"), prompt);
+    assert.match(prompt, /`references` entries of `\.adjacentCode\.files`/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
