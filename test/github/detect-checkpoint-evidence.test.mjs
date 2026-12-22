@@ -3680,7 +3680,7 @@ test("buildFanoutEnforcement: gate ACTIVATION stays sourced from the invoking co
   }
 });
 
-test("buildFanoutEnforcement: a read failure on a .devloops that genuinely exists at the PR head falls back to invokingConfig, never head defaults", async () => {
+test("buildFanoutEnforcement: a read failure on a .devloops that genuinely exists at the PR head falls back to policy config, never head defaults", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-head-config-read-failure-"));
   try {
     const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -3708,7 +3708,7 @@ test("buildFanoutEnforcement: a read failure on a .devloops that genuinely exist
     // The PR HEAD's .devloops genuinely EXISTS at this ref but is oversized —
     // larger than readHeadDevloopsSource's generous maxBuffer — so `git show`
     // fails on a real read error, not on path absence. This must fail CLOSED
-    // (fall back to invokingConfig), never fall through to the head-defaults
+    // (fall back to policy config), never fall through to the head-defaults
     // (`raw: null`) branch the way a genuinely-absent `.devloops` would.
     const oversizedDevloops = `${[
       "version: 1",
