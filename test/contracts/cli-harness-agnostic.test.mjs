@@ -90,6 +90,7 @@ test("Pi packaging is preserved in package.json (dual-harness)", async () => {
 
 const PI_ADAPTER = path.join("packages", "core", "src", "harness", "pi-adapter.mjs");
 const PI_ADAPTER_TEST = path.join("packages", "core", "test", "harness.test.mjs");
+const COMMENT_ISSUE_TEST = path.join("test", "github", "comment-issue.test.mjs");
 const CONDUCTOR = path.join("scripts", "loop", "conductor-monitor.mjs");
 const CONDUCTOR_TEST = path.join("test", "loop", "conductor-monitor.test.mjs");
 const RUN_CONTEXT = path.join("packages", "core", "src", "loop", "run-context.mjs");
@@ -142,6 +143,7 @@ const HARNESS_RUNTIME_ENV = new Map([
   ["PI_SESSION_ID", [RUN_CONTEXT, RUN_CONTEXT_TEST, RUN_CONTEXT_GENERATED, COMMIT_MSG_GUARD_TEST]],
   ["PI_SESSION", [PI_ADAPTER, PI_ADAPTER_TEST]], // inside-Pi detection
   ["PI_INTERACTIVE", [PI_ADAPTER, PI_ADAPTER_TEST]], // interactivity override
+  ["PI_CODING_AGENT", [PI_ADAPTER, PI_ADAPTER_TEST, COMMENT_ISSUE_TEST]], // inside-Pi detection
   ["PI_SUBAGENT_MAX_DEPTH", [path.join("extension", "index.ts"), path.join("test", "extension-agent-set-preflight.test.mjs")]],
   ["PI_CODING_AGENT_DIR", [path.join("extension", "index.ts"), path.join("test", "extension-agent-set-preflight.test.mjs")]],
   ["PI_AGENT_SESSIONS_DIR", [CONDUCTOR, CONDUCTOR_TEST]], // Pi session dir
