@@ -4,6 +4,8 @@ import { parseIssueNumber, parseAllowedRefsCsv, requireTokenValue, runChild } fr
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { commentIssue as coreCommentIssue, resolveCommentBody } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
+import { createPiAdapter } from "@dev-loops/core/harness";
+import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
@@ -43,6 +45,11 @@ Optional:
 Marker: the posted body starts with \`<!-- dev-loops:comment -->\` unless its first non-empty line already
 starts with \`<!-- dev-loops:\` or is the grill results heading, so the grill's spec-changed check skips it,
 unless \`--operator-input\` is set, which posts the body unmarked so that it counts.
+Attribution: every posted body ends with the line \`*Posted by <harness> through dev-loops*\`, taken from
+the runtime environment in the order Claude Code, Codex, Pi, or \`*Posted through dev-loops*\` without
+evidence. The variables are inherited: a Pi or Codex session started from a Claude Code shell is named
+Claude Code, and a Pi session started from a Codex shell is named Codex. The line is no proof of identity
+and no approval, and a comment without it proves nothing about its author. Do not add your own signature line.
 Refusal: a body with an operator-owned line (\`approve merge\`, \`approve light-track\`, \`approve release v<version>\`,
 \`adr-tripwire:allow\`, or a Copilot \`operator\` marker without the flag) is refused with
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
@@ -173,6 +180,15 @@ function withLoopCommentMarker(body) {
   return isAlreadyMarked(body) ? body : `${LOOP_COMMENT_MARKER}\n${body}`;
 }
 
+// Attribution text for a reader. `resolveRuntimeHarness` defaults to `pi`, so Pi needs its own evidence.
+function attributionLine(env) {
+  const harness = resolveRuntimeHarness(env);
+  const name = harness === "claude" ? "Claude Code"
+    : harness === "codex" ? "Codex"
+      : createPiAdapter({ env }).isInsidePi() ? "Pi" : null;
+  return name ? `*Posted by ${name} through dev-loops*` : "*Posted through dev-loops*";
+}
+
 // Post the comment via `gh issue comment`, then read its URL back from
 // `gh issue comment` output. `gh issue comment` prints the new comment URL on
 // success — capture it so callers don't need a follow-up read.
@@ -183,7 +199,8 @@ export async function commentIssue(options, { env = process.env, ghCommand = "gh
     throw new Error("--operator-input refused: the first non-empty line is a dev-loops marker or the grill results heading, so the comment would stay uncounted. Remove that line and rerun.");
   }
   const body = options.operatorInput ? resolved : withLoopCommentMarker(resolved);
-  return coreCommentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
+  // Appended last: detectors read the first line of a comment.
+  return coreCommentIssue({ ...options, body: `${body.trimEnd()}\n\n${attributionLine(env)}`, bodyFile: undefined }, { env, ghCommand, run });
 }
 
 const GRILL_BOARD_BUDGET_MS = 20000;
