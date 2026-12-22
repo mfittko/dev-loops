@@ -17,6 +17,17 @@ A gate round could consume an angle artifact that another execution overwrote or
 - Each angle artifact carries `executionIdentity`. Fan-in refuses a missing or foreign stamp, and `--pending` keeps that unit pending so the replacement pass can redo it. Carried and `blocked` artifacts are exempt.
 - A dead judge unit is replaced by a new `emit-judge-work-order.mjs` emission.
 
+## Guardrail questions (`PURPOSE-GUIDANCE-FIRST`)
+
+1. Harm prevented: a gate verdict built on findings that another execution wrote or overwrote. A real finding can be lost without notice.
+2. Recovery: the agent recovers alone. Each refusal names a command: join the unit, the replacement pass, or a full emission.
+3. Would guidance and later verification do the same: no. The contract already limited the same-head retry, and a duplicate reviewer still used it. No later step can see an overwrite after fan-in.
+
 ## Consequences
 
-A reviewer that omits the stamp costs one replacement pass. An artifact written before this change carries no stamp, so a round that spans the upgrade re-runs its units. A digest refusal costs a full re-fan. Writers that build on the fan-in ledger can rely on `artifactDigests`; a ledger without it is not checked.
+A reviewer that omits the stamp costs one replacement pass. An artifact written before this change carries no stamp, so a round that spans the upgrade re-runs its units. A digest refusal costs a full re-fan. Fan-in records `artifactDigests` only with an emit plan, where it consumes canonical artifact paths only; a ledger without the map is not checked.
+
+Known limits:
+
+- A crash resume that re-runs fan-in at the same head writes new digests from the current bytes, so it accepts a change made before that re-run.
+- `emit-reviewer-blocked.mjs` does not receive the execution identity, so it treats a finished artifact with a foreign stamp as finished and refuses to overwrite it.

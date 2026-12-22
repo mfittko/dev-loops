@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mjs";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
-import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, carriesExecutionStamp, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
+import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, resultCarriesExecutionStamp,materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
 import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mjs";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readClosedPriorRoundLogs, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
@@ -713,7 +713,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
         || !Array.isArray(refs) || refs.length !== entryAngles.length || !(await verifyPullReceipt(query)).ok) return [];
       // An artifact another execution stamped is no delivery: fan-in refuses it, so the unit must stay pending for the replacement pass.
       const results = await Promise.all(refs.map(async (resultPath) => (await verifyPulledResult({ resultPath, ...query })).ok
-        && carriesExecutionStamp(await readFile(resultPath, "utf8").then(JSON.parse).catch(() => null), query.executionIdentity)));
+        && resultCarriesExecutionStamp(resultPath, query.executionIdentity)));
       return entryAngles.filter((_, index) => results[index]);
     };
     const entryDelivered = async (entry) => (await deliveredAngles(entry)).length === normalizeUnitAngles(entry).length;

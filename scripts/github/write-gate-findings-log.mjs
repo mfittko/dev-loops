@@ -878,19 +878,24 @@ async function refuseOpenHumanDecision(options, repoRoot, specDigest) {
 }
 
 async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, headSha, contextTmpRoot }) {
+  const recovery = `run a full emission, dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${contextTmpRoot ? ` --tmp-root ${shellQuote(contextTmpRoot)}` : ""} (with the --ci-file and other flags of the first emission), which retires the unposted round and re-fans it (GATE-EXEC-ROUND-RETIREMENT); do not re-run fan-in or the judge on the changed artifacts`;
   if (digests === null || typeof digests !== "object" || Array.isArray(digests) || Object.values(digests).some((digest) => !/^sha256:[0-9a-f]{64}$/.test(String(digest)))) {
-    throw parseError('findings wrapper "artifactDigests" must map each angle to a "sha256:<64 hex>" digest');
+    throw Object.assign(parseError(`findings wrapper "artifactDigests" must map each angle to a "sha256:<64 hex>" digest. Recovery: ${recovery}`), { recovery });
   }
   const changed = [];
   for (const [angle, digest] of Object.entries(digests)) {
     // The canonical per-angle path emit-fanout-dispatch.mjs names in the unit's outputRefs.
     const file = path.join(reviewsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`);
-    const bytes = await readFile(file).catch(() => null);
-    if (bytes === null) changed.push(`${angle} (missing: ${file})`);
-    else if (`sha256:${createHash("sha256").update(bytes).digest("hex")}` !== digest) changed.push(`${angle} (changed: ${file})`);
+    let bytes;
+    try {
+      bytes = await readFile(file);
+    } catch (err) {
+      changed.push(`${angle} (missing: ${file}, ${err.code ?? err.message})`);
+      continue;
+    }
+    if (`sha256:${createHash("sha256").update(bytes).digest("hex")}` !== digest) changed.push(`${angle} (changed: ${file})`);
   }
   if (changed.length === 0) return;
-  const recovery = `run a full emission, dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${contextTmpRoot ? ` --tmp-root ${shellQuote(contextTmpRoot)}` : ""} (with the --ci-file and other flags of the first emission), which retires the unposted round and re-fans it (GATE-EXEC-ROUND-RETIREMENT); do not re-run fan-in or the judge on the changed artifacts`;
   throw Object.assign(new Error(`GATE-EXEC-ROUND-RETIREMENT: angle artifact(s) no longer match the bytes fan-in consumed: ${changed.join(", ")}; no findings log is written. Recovery: ${recovery}`), { recovery });
 }
 

@@ -262,9 +262,20 @@ export function buildLiveRoundRecovery({ gate, headSha, tmpRoot, findingsDir = n
   return `wait for the running reviewers to write their findings, then run emit-fanout-dispatch.mjs --pending (it drops the units whose artifacts are newer than the context and whose pull receipt verifies); for a crashed unit, run emit-fanout-dispatch.mjs --pending with --retry-crashed and the unit name; for a rebuilt briefing, operator: run \`${buildRetireCommand({ gate, headSha, tmpRoot, findingsDir, repo, pr, roundId, reason: `operator confirmed the reviewers of ${headSha} are no longer running` })}\``;
 }
 
+// The angles fan-in consumed for one head, with the ledger's write time; an unreadable ledger consumed nothing.
+async function readFaninConsumption({ repo, pr, gate, headSha, tmpRoot }) {
+  try {
+    const file = buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".fanin-ledger.json" });
+    return { angles: new Set(Object.keys(JSON.parse(await readSealed(file)).artifactDigests)), writtenMs: (await stat(file)).mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The sentinel file names (one gate, each stamped with its full head) whose reviewer has not finished: no valid artifact
- * for the unit is newer than the sentinel. A group unit finishes only when every angle the emit plan lists for it has one,
+ * for the unit is newer than the sentinel, and no newer fan-in ledger records a digest for each of its angles (that reviewer
+ * finished, so an artifact damaged afterwards leaves the round retirable). A group unit finishes only when every angle the emit plan lists for it has one,
  * so another unit's artifact never counts, and a missing or unreadable plan or a unit absent from it leaves it unfinished.
  */
 export async function findUnfinishedSentinels({ repo, pr, gate, tmpRoot, findingsTmpRoot = tmpRoot, names }) {
@@ -281,9 +292,12 @@ export async function findUnfinishedSentinels({ repo, pr, gate, tmpRoot, finding
       const unit = plans.get(head)?.units?.find((u) => u?.scope === `${gateScopePrefix(gate)}${segment}`);
       angles = Array.isArray(unit?.angles) && unit.angles.length > 0 ? unit.angles.map(String) : [];
     }
-    const finished = angles.length > 0 && (await Promise.all(angles.map((angle) => isFinishedArtifact({
+    const fanin = await readFaninConsumption({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
+    const consumed = angles.length > 0 && fanin !== null && angles.every((angle) => fanin.angles.has(angle))
+      && fanin.writtenMs >= (await stat(path.join(tmpRoot, name))).mtimeMs;
+    const finished = consumed || (angles.length > 0 && (await Promise.all(angles.map((angle) => isFinishedArtifact({
       file: path.join(findingsDir, `${sanitizeScopeSegment(angle)}.json`), sentinelFile: path.join(tmpRoot, name), wantHead: head, sameAngle: (a) => sanitizeScopeSegment(a) === sanitizeScopeSegment(angle),
-    })))).every(Boolean);
+    })))).every(Boolean));
     if (!finished) unfinished.push(name);
   }
   return unfinished;

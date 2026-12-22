@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -67,7 +67,7 @@ function assertRendersWithoutThrowing(findingsJson) {
 function wideAngleFiles({ angleCount, findingsPerAngle = 30, severity = "worth-fixing-now" }) {
   const files = {};
   for (let i = 0; i < angleCount; i++) {
-    files[`angle${i}.json`] = {
+    files[`angle-${i}.json`] = {
       angle: `angle-${i}`,
       verdict: "findings_present",
       findings: Array.from({ length: findingsPerAngle }, (_, j) => ({
@@ -408,7 +408,7 @@ test("consolidateGateFanin writes --ledger-out as the { overallVerdict, findings
       // ledger (and upsert-checkpoint-verdict.mjs's enforcement) without an
       // orchestrator hand-off (#1616).
       // overallVerdictBasis marks the value as the pre-judge severity verdict (#3573).
-      assert.deepEqual(written, { overallVerdict: result.overallVerdict, overallVerdictBasis: "severity", findings: result.findings, artifactDigests: written.artifactDigests });
+      assert.deepEqual(written, { overallVerdict: result.overallVerdict, overallVerdictBasis: "severity", findings: result.findings });
       assert.equal("overallVerdictBasis" in result, false, "the stdout result does not carry the key");
       assert.equal(result.findings.length, 1);
     },
@@ -1260,6 +1260,13 @@ async function writeEmitPlan(dir, plan, filename = "emit-plan.json") {
   return planPath;
 }
 
+// With --emit-plan, fan-in consumes artifacts only from the canonical reviews dir of the plan's round.
+async function intoReviewsDir(dir, tmpRoot, { repo, pr, gate, headSha } = matchingEmitPlan()) {
+  const canonical = buildGateReviewsDir({ repo, pr, gate: gate ?? "review", headSha: headSha.toLowerCase(), tmpRoot });
+  await cp(dir, canonical, { recursive: true });
+  return canonical;
+}
+
 function matchingEmitPlan() {
   return {
     ok: true,
@@ -1343,7 +1350,7 @@ test("consolidateGateFanin accepts a matching emit-plan key and proceeds unchang
         await writeEmitPlanReceipt(planDir);
         await writeEmitPlanLayoutRecord(planDir);
         const result = await consolidateGateFanin({
-          findingsDir: dir,
+          findingsDir: await intoReviewsDir(dir, planDir),
           emitPlan: planPath,
           gate: "review",
           headSha: EMIT_HEAD,
@@ -1545,7 +1552,7 @@ test("consolidateGateFanin accepts an emit-plan headSha that differs only in cas
         await writeEmitPlanReceipt(planDir);
         await writeEmitPlanLayoutRecord(planDir);
         const result = await consolidateGateFanin({
-          findingsDir: dir,
+          findingsDir: await intoReviewsDir(dir, planDir),
           emitPlan: await writeEmitPlan(planDir, upper),
           gate: "review",
           headSha: EMIT_HEAD,
@@ -1656,7 +1663,7 @@ test("consolidateGateFanin normalizes a programmatic gate: 'REVIEW' and processe
         const telemetryPath = path.join(tdir, "cache-telemetry.json");
         await writeFile(telemetryPath, JSON.stringify(evidence), "utf8");
         const result = await consolidateGateFanin({
-          findingsDir: dir,
+          findingsDir: await intoReviewsDir(dir, planDir, { ...matchingEmitPlan(), headSha: TELEMETRY_HEAD }),
           emitPlan: planPath,
           cacheTelemetry: telemetryPath,
           gate: "REVIEW",
@@ -1691,7 +1698,7 @@ test("consolidateGateFanin normalizes guarded gates but preserves gate pass-thro
         await writeEmitPlanLayoutRecord(planDir);
         // Padded spelling: key check passes, gate normalized to "review".
         const result = await consolidateGateFanin({
-          findingsDir: dir,
+          findingsDir: await intoReviewsDir(dir, planDir),
           emitPlan: planPath,
           gate: "  review  ",
           headSha: EMIT_HEAD,
@@ -1894,8 +1901,8 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
     const templatePulled = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mjs"), ["--role", "review", unit.executionIdentity], { cwd: workDir });
     assert.equal(templatePulled.code, 0, templatePulled.stdout + templatePulled.stderr);
 
-    // Per-angle findings dir OUTSIDE the emit tmp tree, stamped for the head.
-    const findingsDir = path.join(workDir, "findings");
+    // The canonical per-angle findings dir, stamped for the head.
+    const findingsDir = buildGateReviewsDir({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(workDir, "tmp") });
     await mkdir(findingsDir, { recursive: true });
     await writeFile(
       path.join(findingsDir, "coverage.json"),
@@ -3210,7 +3217,7 @@ test("large fan-ins are budgeted so upsert-verdict's whole-block render bound ac
   const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
   const files = {};
   for (let i = 0; i < 6; i++) {
-    files[`angle${i}.json`] = {
+    files[`angle-${i}.json`] = {
       angle: `angle-${i}`,
       verdict: "findings_present",
       findings: [
@@ -3420,7 +3427,7 @@ test("a fan-in too large to render at minimum summary length withholds --out (ne
     // normalizes to the canonical output vocabulary.
     assert.deepEqual(result.severityCounts, { high: 1, medium: totalFindings - 2, low: 1, question: 0, nit: 0 });
     const writtenLedger = JSON.parse(await readFile(ledgerPath, "utf8"));
-    assert.deepEqual(writtenLedger, { overallVerdict: result.overallVerdict, overallVerdictBasis: "severity", findings: result.findings, artifactDigests: writtenLedger.artifactDigests });
+    assert.deepEqual(writtenLedger, { overallVerdict: result.overallVerdict, overallVerdictBasis: "severity", findings: result.findings });
     assert.equal(writtenLedger.findings.length, totalFindings);
     const pinnedLedgerEntry = writtenLedger.findings.find((f) => f.summary === PINNED_SUMMARY);
     assert.ok(pinnedLedgerEntry, "the ledger must carry the exact, un-shrunk original summary text");
@@ -3487,7 +3494,7 @@ test("a moderately over-budget round shortens every finding's real summary inste
   const files = wideAngleFiles({ angleCount: ANGLE_COUNT, findingsPerAngle: FINDINGS_PER_ANGLE, severity: "must-fix" });
   // Pad each summary well past MAX_FINDING_TEXT_LENGTH's shrink floor so the
   // round only fits after real truncation, not as a no-op.
-  files["angle0.json"].findings = files["angle0.json"].findings.map((f, j) => ({
+  files["angle-0.json"].findings = files["angle-0.json"].findings.map((f, j) => ({
     ...f,
     summary: `finding 0-${j} ${"w".repeat(1000)}`,
   }));
@@ -3552,7 +3559,7 @@ test("a fan-in with far more angles than the render budget can hold even hard-tr
     // The ledger is still written in full regardless.
     const writtenLedger = JSON.parse(await readFile(ledgerPath, "utf8"));
     assert.equal(writtenLedger.findings.length, ANGLE_COUNT * FINDINGS_PER_ANGLE);
-    assert.deepEqual(writtenLedger, { overallVerdict: result.overallVerdict, overallVerdictBasis: "severity", findings: result.findings, artifactDigests: writtenLedger.artifactDigests });
+    assert.deepEqual(writtenLedger, { overallVerdict: result.overallVerdict, overallVerdictBasis: "severity", findings: result.findings });
   });
 });
 
@@ -4401,7 +4408,8 @@ test("#1841 AC1/AC2: a round whose dispatched reviewer prompt is prefix-first (i
         const unit = { ...matchingEmitPlan().units[0], scope: "draft-gate-coverage", workOrderRef: `review:o/r#1:draft_gate:${HEAD_A}:draft-gate-coverage` };
         await writeEmitPlanReceipt(tmpRoot, unit);
         const emitPlan = await writeEmitPlan(tmpRoot, { ...matchingEmitPlan(), gate: "draft_gate", headSha: HEAD_A, units: [unit] });
-        const result = await consolidateGateFanin({ findingsDir: dir, headSha: HEAD_A, tmpRoot, emitPlan, gate: "draft_gate", receiptTmpRoot: tmpRoot });
+        const findingsDir = await intoReviewsDir(dir, tmpRoot, { ...matchingEmitPlan(), gate: "draft_gate", headSha: HEAD_A });
+        const result = await consolidateGateFanin({ findingsDir, headSha: HEAD_A, tmpRoot, emitPlan, gate: "draft_gate", receiptTmpRoot: tmpRoot });
         assert.equal(result.overallVerdict, "clean");
       } finally {
         await rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
@@ -4723,6 +4731,8 @@ async function retiredHeadFanin(archive, { fresh = false, planIdentity = "r1-ab-
           await writeEmitPlanReceipt(tmpRoot, unit);
           options.emitPlan = await writeEmitPlan(tmpRoot, { ...matchingEmitPlan(), gate, headSha: HEAD_A, units: [unit] });
           options.receiptTmpRoot = tmpRoot;
+          // The gate spelling may be null (the no --gate case), so the plan's gate names the dir.
+          options.findingsDir = await intoReviewsDir(dir, tmpRoot, { ...matchingEmitPlan(), gate: gate ?? "draft_gate", headSha: HEAD_A });
         }
         outcome = await consolidateGateFanin(options).then((value) => ({ value }), (error) => ({ error }));
       } finally {
@@ -4854,7 +4864,7 @@ async function withProvenanceRound({ units, fanout }, fn) {
     const gate = "draft_gate";
     await writeFile(path.join(root, ".devloops"), `version: 1\ngates:\n  draft:\n    angles:\n      - scope\n      - coverage\n      - name: pr-description\n        mandatory: true\n      - name: holistic\n        enabled: false\n  fanout:\n${fanout}\n`, "utf8");
     // The canonical reviews dir: the ledger writer recomputes each artifact digest there.
-    const dir = buildGateReviewsDir({ repo: "owner/repo", pr: 42, gate, headSha: PROV_HEAD, tmpRoot: path.join(root, "tmp") });
+    const dir = buildGateReviewsDir({ repo: "owner/repo", pr: 42, gate, headSha: PROV_HEAD, tmpRoot: root });
     await mkdir(dir, { recursive: true });
     const planUnits = units.map((u, i) => ({
       scope: `draft-gate-u${i}`, angles: u.angles, group: u.group, promptPath: "tmp/x",
@@ -4879,7 +4889,7 @@ async function assertWriterAccepts({ root, base, ledgerOut }, expectedReviewers)
   assert.equal(JSON.stringify(ledger.provenance).includes('"group":null'), false);
   const written = await writeGateFindingsLog({
     repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
-    findingsFile: ledgerOut, emitPlan: base.emitPlan, tmpRoot: path.join(root, "ledgers"),
+    findingsFile: ledgerOut, emitPlan: base.emitPlan, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root,
   }, { repoRoot: root });
   assert.equal(written.ok, true);
   assert.deepEqual(written.log.provenance.perAngle, ledger.provenance.perAngle);
@@ -5014,7 +5024,7 @@ async function zeroUnitCarriedPlan(root) {
   const planPath = buildGateEmitPlanPath({ repo: "owner/repo", pr: 42, gate, headSha: PROV_HEAD, tmpRoot: root });
   await mkdir(path.dirname(planPath), { recursive: true });
   await writeFile(planPath, JSON.stringify(plan), "utf8");
-  const dir = path.join(root, "findings");
+  const dir = buildGateReviewsDir({ repo: "owner/repo", pr: 42, gate, headSha: PROV_HEAD, tmpRoot: root });
   await mkdir(dir, { recursive: true });
   const options = {
     findingsDir: dir, emitPlan: planPath, gate, headSha: PROV_HEAD, tmpRoot: root, receiptTmpRoot: root, repoRoot: root,
@@ -5163,12 +5173,56 @@ test("write-gate-findings-log refuses a changed or missing angle artifact, names
       await mutate(path.join(base.findingsDir, "coverage.json"));
       const tmpRoot = path.join(root, "ledgers");
       await assert.rejects(
-        () => writeGateFindingsLog({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile: ledgerOut, emitPlan: base.emitPlan, tmpRoot }, { repoRoot: root }),
+        () => writeGateFindingsLog({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile: ledgerOut, emitPlan: base.emitPlan, tmpRoot, contextTmpRoot: root }, { repoRoot: root }),
         (err) => new RegExp(`coverage \\(${state}`).test(err.message) && /GATE-EXEC-ROUND-RETIREMENT/.test(err.message) && /emit-fanout-dispatch\.mjs --repo owner\/repo --pr 42 --gate draft_gate/.test(err.recovery),
       );
       assert.equal(existsSync(path.resolve(root, buildLogPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, tmpRoot }))), false);
     });
   }
+});
+
+const writeLogFrom = (root, base, findingsFile) => writeGateFindingsLog(
+  { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: "clean", executionMode: "fanout_fanin", findingsFile, emitPlan: base.emitPlan, tmpRoot: path.join(root, "ledgers"), contextTmpRoot: root }, { repoRoot: root });
+
+test("the written findings log carries the artifact digests fan-in recorded", async () => {
+  await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE }, async ({ root, base, ledgerOut }) => {
+    await consolidateGateFanin({ ...base, ledgerOut });
+    const expected = Object.fromEntries(await Promise.all(["scope", "coverage", "pr-description"].map(async (angle) => [angle, await digestOf(path.join(base.findingsDir, `${angle}.json`))])));
+    assert.deepEqual((await writeLogFrom(root, base, ledgerOut)).log.artifactDigests, expected);
+  });
+});
+
+test("write-gate-findings-log refuses a malformed artifactDigests map with the full-emission recovery", async () => {
+  await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE }, async ({ root, base }) => {
+    // A round with no keyed fan-in ledger is the only one that reads the wrapper file.
+    await rm(base.emitPlan);
+    const wrapper = path.join(root, "bad-ledger.json");
+    await writeFile(wrapper, JSON.stringify({ overallVerdict: "clean", findings: [], artifactDigests: { scope: "nope" } }), "utf8");
+    await assert.rejects(() => writeLogFrom(root, base, wrapper), (err) => /artifactDigests/.test(err.message) && /emit-fanout-dispatch\.mjs --repo owner\/repo/.test(err.recovery));
+  });
+});
+
+test("with --emit-plan, fan-in refuses an artifact outside its canonical path and names the recovery", async () => {
+  for (const [from, to] of [["coverage.json", "other-name.json"], [null, null]]) {
+    await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE }, async ({ root, base }) => {
+      let findingsDir = base.findingsDir;
+      if (from) await rename(path.join(findingsDir, from), path.join(findingsDir, to));
+      else {
+        findingsDir = path.join(root, "copied");
+        await cp(base.findingsDir, findingsDir, { recursive: true });
+      }
+      await assert.rejects(() => consolidateGateFanin({ ...base, findingsDir }),
+        (err) => /canonical/.test(err.message) && /--findings-dir /.test(err.recovery));
+    });
+  }
+});
+
+test("without --emit-plan, the ledger carries no artifact digest", async () => {
+  await withFindingsDir({ "scope.json": { angle: "scope", verdict: "clean", findings: [] } }, async (dir) => {
+    const ledgerPath = path.join(dir, "out", "ledger.json");
+    await consolidateGateFanin({ findingsDir: dir, ledgerOut: ledgerPath });
+    assert.equal("artifactDigests" in JSON.parse(await readFile(ledgerPath, "utf8")), false);
+  });
 });
 
 test("fan-in refuses a late write from a superseded execution, and an unstamped artifact, naming the angle", async () => {

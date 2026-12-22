@@ -87,7 +87,8 @@ Options:
                   was emitted as a retry (work-order template key
                   same-head-retry, set by emit-fanout-dispatch.mjs --pending
                   --retry-crashed/--retry-pending). A missing --context-path or
-                  an unreadable emit plan also refuses.
+                  an unreadable emit plan also refuses; its recovery names that
+                  re-run, or a --pending emission.
                   When a sentinel already exists for this exact scope+round
                   (the normal contamination trip), this flag permits
                   overwriting it ONLY when the given prefix hash matches the
@@ -308,8 +309,10 @@ async function verifyPrefixRequiredReads(prefixText) {
 // (its work-order template keys hold `same-head-retry`), else the refusal's reason and recovery. Every unreadable input refuses.
 async function verifyRetryEmitted(contextPathArg, scope) {
   const join = (plan) => `Do not re-dispatch: join the existing unit with \`dev-loops-run scripts/loop/wait-for-gate-units.mjs --emit-plan ${plan} --tmp-root tmp\`. A unit whose agent ended is re-emitted with emit-fanout-dispatch.mjs --pending --retry-crashed <unit>.`;
+  // With no readable plan there is no unit to join; a --pending emission needs none.
+  const reEmit = "Re-emit the round's pending units with `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --pending`, then dispatch the printed units.";
   if (contextPathArg === null) {
-    return { reason: "--same-head-retry requires --context-path, which locates the round's keyed emit plan — refusing.", recovery: join("<gate>-<headSha>.emit-plan.json") };
+    return { reason: "--same-head-retry requires --context-path, which locates the round's keyed emit plan — refusing.", recovery: "Stop and re-run this check with --context-path <gate-context bundle>, the <gate>-<headSha>.json your work order names." };
   }
   const planPath = contextPathArg.replace(/\.json$/, ".emit-plan.json");
   let units;
@@ -317,7 +320,7 @@ async function verifyRetryEmitted(contextPathArg, scope) {
     ({ units } = JSON.parse(await readFile(path.resolve(planPath), "utf8")));
     if (!Array.isArray(units)) throw new Error("no units array");
   } catch (err) {
-    return { reason: `--same-head-retry found no readable emit plan at "${planPath}" (${err.code ?? err.message}) — refusing.`, recovery: join(planPath) };
+    return { reason: `--same-head-retry found no readable emit plan at "${planPath}" (${err.code ?? err.message}) — refusing.`, recovery: reEmit };
   }
   const unit = units.find((entry) => typeof entry?.scope === "string" && canonicalizeScope(entry.scope) === scope);
   if (unit?.workOrder?.roleTemplate?.keys?.includes("same-head-retry")) return null;

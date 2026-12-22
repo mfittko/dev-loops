@@ -597,17 +597,19 @@ test("--same-head-retry fails closed without --context-path, or with a missing o
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
     await writeFile(path.join(tmpDir, "tmp", "ctx.json"), "{}", "utf8");
     const run = (...extra) => runScript(["--scope", "coverage", "--prefix-hash", "a".repeat(64), "--same-head-retry", ...extra], { cwd: tmpDir });
-    const expectRefusal = (result, reason) => {
+    const expectRefusal = (result, reason, recovery) => {
       assert.equal(result.status, 1, result.stderr);
       const output = JSON.parse(result.stdout.trim());
       assert.equal(output.fresh, false);
       assert.match(output.reason, reason);
-      assert.match(output.recovery, /wait-for-gate-units\.mjs/);
+      assert.match(output.recovery, recovery);
     };
-    expectRefusal(run(), /requires --context-path/);
-    expectRefusal(run("--context-path", "tmp/ctx.json"), /no readable emit plan at "tmp\/ctx\.emit-plan\.json"/);
+    // Without a readable plan there is no unit to join, so the recovery is an emission that needs none.
+    const reEmit = /emit-fanout-dispatch\.mjs --repo <owner\/name> --pr <n> --gate <gate> --head-sha <sha> --pending`/;
+    expectRefusal(run(), /requires --context-path/, /re-run this check with --context-path/);
+    expectRefusal(run("--context-path", "tmp/ctx.json"), /no readable emit plan at "tmp\/ctx\.emit-plan\.json"/, reEmit);
     await writeFile(path.join(tmpDir, "tmp", "ctx.emit-plan.json"), "not json", "utf8");
-    expectRefusal(run("--context-path", "tmp/ctx.json"), /no readable emit plan/);
+    expectRefusal(run("--context-path", "tmp/ctx.json"), /no readable emit plan/, reEmit);
     assert.deepEqual((await readdir(path.join(tmpDir, "tmp"))).filter((name) => name.startsWith("checkpoint-context-sentinel")), []);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});

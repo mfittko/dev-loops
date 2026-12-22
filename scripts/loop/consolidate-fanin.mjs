@@ -50,7 +50,8 @@ import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath, readGateContext } from "../github/write-gate-context.mjs";
+import { buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, readGateContext } from "../github/write-gate-context.mjs";
+import { sanitizeScopeSegment } from "../github/_dispatch-units.mjs";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { writeSealed } from "../github/_gate-artifact-seal.mjs";
@@ -129,10 +130,11 @@ Optional:
                                  the deduplicated, trimmed union of the acceptance-criteria and
                                  pr-checklist artifacts' verifiedItems stamped for --head-sha. A
                                  carried or synthetic entry adds nothing.
-                                 artifactDigests maps each consumed angle artifact to "sha256:<hex>" of its bytes (carried
-                                 angles omitted). With --emit-plan, each unit's artifact must also carry that unit's
-                                 "executionIdentity" (exempt: blocked or declared-carried); otherwise fan-in refuses and
-                                 names the --pending --retry-pending command.
+                                 With --emit-plan, artifactDigests maps each consumed angle artifact to "sha256:<hex>" of
+                                 its bytes (carried angles omitted), and fan-in refuses (exit 1, with a recovery) an
+                                 artifact outside <tmp-root>/gate-reviews/<slug>/pr-<n>/<gate>-<head>/<angle>.json. Each
+                                 unit's artifact must also carry that unit's "executionIdentity" (exempt: blocked or
+                                 declared-carried); otherwise fan-in refuses and names the --pending --retry-pending command.
                                  When the round's gate context (keyed by the --emit-plan or --repo/--pr identity, --gate,
                                  --head-sha and --tmp-root) holds verifiedItemLabels, a verifiedItems entry outside that
                                  list refuses (exit 1) before any write with refusal "verified_items_mismatch", the
@@ -1068,6 +1070,20 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   );
 }
 
+// write-gate-findings-log.mjs recomputes each artifact digest at `<reviewsDir>/<angle>.json`, so fan-in consumes only that path.
+async function refuseNonCanonicalArtifacts(angleSourceFiles, exemptCarriedKeys, reviewsDir) {
+  const real = (dir) => realpath(dir).catch(() => path.resolve(dir));
+  const canonicalDir = await real(reviewsDir);
+  const stray = [];
+  for (const [angle, [file]] of angleSourceFiles) {
+    if (exemptCarriedKeys.has(angle.toLowerCase())) continue;
+    if (await real(path.dirname(file)) !== canonicalDir || path.basename(file) !== `${sanitizeScopeSegment(angle) || "angle"}.json`) stray.push(`${angle} (${file})`);
+  }
+  if (stray.length === 0) return;
+  const recovery = `place each artifact at the outputRef its work order names, ${path.join(path.resolve(reviewsDir), "<angle>.json")}, then re-run consolidate-fanin with --findings-dir ${shellQuote(path.resolve(reviewsDir))}`;
+  throw Object.assign(new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: artifact(s) outside their canonical path, which the findings log could not recheck: ${stray.join(", ")} (fail-closed). Recovery: ${recovery}`), { recovery });
+}
+
 const retryPendingCommand = (repo, pr, gate, { headSha, tmpRoot }) => `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha} --pending --retry-pending${tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : ""}`;
 
 // Keeps the posted review of a round with many earlier items under GitHub's body limit.
@@ -1281,6 +1297,7 @@ export async function consolidateGateFanin(options) {
     // Receipts live under the MAIN checkout's tmp root (pull-work-order.mjs).
     const receiptTmpRoot = options.receiptTmpRoot ?? resolveGateArtifactTmpRoot(path.dirname(path.resolve(options.tmpRoot ?? path.join(process.cwd(), "tmp"))));
     await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate, options) });
+    await refuseNonCanonicalArtifacts(angleSourceFiles, exemptCarriedKeys, buildGateReviewsDir({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") }));
   }
 
   // GATE-EXEC-BRIEFING-PREFIX: the fan-in runs verify-briefing-prefixes.mjs
@@ -1707,8 +1724,9 @@ export async function consolidateGateFanin(options) {
       .flatMap((a) => a.verifiedItems.map((item) => item.trim())))];
     const ledgerWrapper = { overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
     if (verifiedItems.length > 0) ledgerWrapper.verifiedItems = verifiedItems;
-    // A carried angle has no artifact of this head, so it has no digest.
-    const artifactDigests = Object.fromEntries(rawArtifacts
+    // A carried angle has no artifact of this head, so it has no digest. Without an emit plan no artifact path is
+    // bound to the canonical one, so no digest is recorded that the log writer could not recompute.
+    const artifactDigests = emitPlan === undefined ? {} : Object.fromEntries(rawArtifacts
       .filter((a) => typeof a.carriedFromHead !== "string" && digestByAngle.has(a.angle.trim()))
       .map((a) => [a.angle.trim(), digestByAngle.get(a.angle.trim())]));
     if (Object.keys(artifactDigests).length > 0) ledgerWrapper.artifactDigests = artifactDigests;

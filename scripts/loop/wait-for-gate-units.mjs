@@ -20,7 +20,7 @@ import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
-import { verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mjs";
+import { resultCarriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX } from "../github/verify-fresh-review-context.mjs";
 import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
@@ -147,7 +147,9 @@ async function checkUnit(unit, { role, receiptTmpRoot, tmpRoot, headSha }) {
   const query = { receiptTmpRoot, role, workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity };
   const receipt = await verifyPullReceipt(query);
   const results = await Promise.all(unit.outputRefs.map((resultPath) => verifyPulledResult({ resultPath, ...query })));
-  const missingAngles = unit.angles.filter((_, index) => !results[index].ok);
+  // A review result another execution stamped is no delivery: fan-in refuses it.
+  const stamped = role === "review" ? await Promise.all(unit.outputRefs.map((resultPath) => resultCarriesExecutionStamp(resultPath, unit.executionIdentity))) : null;
+  const missingAngles = unit.angles.filter((_, index) => !results[index].ok || stamped?.[index] === false);
   if (receipt.ok && missingAngles.length === 0) return null;
   const pulledCount = unit.angles.length - missingAngles.length;
   const started = receipt.reason !== "receipt_missing" || await exists(path.join(tmpRoot, `${CHECKPOINT_SENTINEL_PREFIX}${unit.scope}-${headSha}.json`));
@@ -157,7 +159,7 @@ async function checkUnit(unit, { role, receiptTmpRoot, tmpRoot, headSha }) {
 
 export const ARTIFACT_TIMEOUT_REMEDY = "Full-phase fixer: after one timeout, end your turn once to receive the fixer's completion notification (COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK; an interim or not-reported-yet notification is not the join, so end your turn again), then, only after the final notification, run the same command once with --timeout 0; if it returns all_done, act on the published report, otherwise act on the typed exit code or hand-back text the notification carries, and do not repeat the wait.";
 
-export const DEAD_UNIT_REMEDY = "A unit whose agent has sent its final completion notification and whose --timeout 0 run of this same command still lists it in missing is dead: re-dispatch that unit once and wait again: a dead review unit (state running or partial, so its scope+head sentinel exists) through the dispatchPrompt that `emit-fanout-dispatch.mjs --pending --retry-crashed <unit>` emits, joined on the re-emitted plan; run that --pending --retry-crashed re-dispatch only when no other missing unit is still running, because it mints new identities for every pending unit: while a sibling still runs, keep joining on the current plan and retry after the sibling is done or also dead, naming every dead unit in one --retry-crashed run; a review unit with no sentinel (not_started) with its canonical envelope; a dead judge unit is never re-dispatched with its old envelope: re-run `emit-judge-work-order.mjs`, dispatch its new `dispatchPrompt` and join on its new plan; a unit that is dead a second time stops the round with units_stalled and the missing list. The --timeout 0 probe does not count toward the three-consecutive-timeout stop. An interim or not-reported-yet notification is not a final completion notification.";
+export const DEAD_UNIT_REMEDY = "A unit whose agent has sent its final completion notification and whose --timeout 0 run of this same command still lists it in missing is dead: re-dispatch that unit once and wait again: a dead review unit through the dispatchPrompt that `emit-fanout-dispatch.mjs --pending` emits, joined on the re-emitted plan, naming every dead unit in state running or partial (its scope+head sentinel exists) with --retry-crashed <unit> (a not_started unit needs no flag); run that --pending re-dispatch only when no other missing unit is still running, because it mints new identities for every pending unit: while a sibling still runs, keep joining on the current plan and retry after the sibling is done or also dead, naming every dead unit in one run; a dead judge unit is never re-dispatched with its old envelope: re-run `emit-judge-work-order.mjs`, dispatch its new `dispatchPrompt` and join on its new plan; a unit that is dead a second time stops the round with units_stalled and the missing list. The --timeout 0 probe does not count toward the three-consecutive-timeout stop. An interim or not-reported-yet notification is not a final completion notification.";
 
 export const ARTIFACT_STALE_REMEDY = "The artifact predates --after, so it is a leftover. Fixer: check that --after and the artifact path both come from the current emission (the latest emitted plan and its joinRef); if not, re-emit the work order and join the new joinRef; if they do, follow COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK.";
 

@@ -62,7 +62,11 @@ async function withRound(fn) {
       return new Map(await Promise.all(files.map(async (file) => [file, await readFile(path.join(tmpRoot, file), "utf8")])));
     };
     const readPlan = async () => JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
-    await fn({ emit, pull, pullContextOnly, fanin, write, writeSentinel, snapshot, readPlan, findingsDir });
+    const writeLog = () => run("scripts/github/write-gate-findings-log.mjs", ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--execution-mode", "fanout_fanin", "--findings-file", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", path.join(repoRoot, "ledgers")]);
+    // The reviewer's own guard call, as its work order states it.
+    const contextPath = path.relative(repoRoot, buildGateContextPath({ ...id, tmpRoot }));
+    const guard = (unit, ...extra) => run("scripts/github/verify-fresh-review-context.mjs", ["--scope", unit.scope, "--context-path", contextPath, "--prefix-file", contextPath.replace(/\.json$/, ".briefing-prefix.txt"), ...extra]);
+    await fn({ emit, pull, pullContextOnly, fanin, write, writeSentinel, writeLog, guard, snapshot, readPlan, findingsDir });
   } finally {
     await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
   }
@@ -135,5 +139,43 @@ test("A7: a unit with a context receipt and no template receipt is refused by fa
     round.pullContextOnly(third);
     await round.write("pr-description", "clean");
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
+// A digest refusal names a full emission; that emission must run while the round's sentinels are still present.
+for (const [state, damage] of [["missing", (file) => rm(file)], ["truncated", (file) => writeFile(file, "{", "utf8")]]) {
+  test(`an artifact ${state} after fan-in: the log write refuses and the named full emission retires the round`, async () => {
+    await withRound(async (round) => {
+      const third = await finishSiblings(round);
+      round.pull(third);
+      await round.write("pr-description", "clean");
+      const done = round.fanin("--expected-dispatch-units", "3");
+      assert.equal(done.status, 0, done.stderr || done.stdout);
+      await damage(path.join(round.findingsDir, "pr-description.json"));
+      const refused = round.writeLog();
+      assert.notEqual(refused.status, 0);
+      assert.match(refused.stderr, state === "missing" ? /pr-description \(missing: .*ENOENT/ : /pr-description \(changed: /);
+      const again = round.emit();
+      assert.ok(again.retiredRound);
+      assert.equal(again.units.length, 3);
+    });
+  });
+}
+
+test("the fresh-context guard admits a --retry-pending unit over its blocked artifacts", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pull(third);
+    await round.write("pr-description", "blocked");
+    assert.notEqual(round.fanin("--expected-dispatch-units", "3").status, 0);
+    // The first reviewer's sentinel, which the replacement must pass. Written after fan-in, whose test helper
+    // turns the fixture directory into a git checkout and so fixes the guard's round key.
+    assert.equal(round.guard(third).status, 0);
+    const [unit] = round.emit("--pending", "--retry-pending").units;
+    const result = round.guard(unit, "--same-head-retry");
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.fresh, true);
+    assert.equal(output.sameHeadRetry, true);
   });
 });
