@@ -1879,7 +1879,7 @@ async function main() {
     const result = await consolidateGateFanin(options);
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
-    process.stderr.write(`${JSON.stringify(error?.refusalPayload ?? { ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    process.stderr.write(`${error?.refusalPayload ? JSON.stringify(error.refusalPayload) : formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }

@@ -4859,24 +4859,25 @@ test("deriveFaninProvenance: a planned angle without a head-stamped fresh artifa
 
 // Builds a complete fan-out round on disk (artifacts, plan, receipts, one dispatch record) and a
 // repo root whose .devloops fixes the angle contract so write-gate-findings-log.mjs can validate it.
-async function withProvenanceRound({ units, fanout }, fn) {
+async function withProvenanceRound({ units, fanout, tmpDir = "" }, fn) {
   await withTempDir(async (root) => {
     const gate = "draft_gate";
+    const tmpRoot = path.join(root, tmpDir);
     await writeFile(path.join(root, ".devloops"), `version: 1\ngates:\n  draft:\n    angles:\n      - scope\n      - coverage\n      - name: pr-description\n        mandatory: true\n      - name: holistic\n        enabled: false\n  fanout:\n${fanout}\n`, "utf8");
     // The canonical reviews dir: the ledger writer recomputes each artifact digest there.
-    const dir = buildGateReviewsDir({ repo: "owner/repo", pr: 42, gate, headSha: PROV_HEAD, tmpRoot: root });
+    const dir = buildGateReviewsDir({ repo: "owner/repo", pr: 42, gate, headSha: PROV_HEAD, tmpRoot });
     await mkdir(dir, { recursive: true });
     const planUnits = units.map((u, i) => ({
       scope: `draft-gate-u${i}`, angles: u.angles, group: u.group, promptPath: "tmp/x",
       workOrderRef: `review:owner/repo#42:${gate}:${PROV_HEAD}:draft-gate-u${i}`, workOrderDigest: "sha256:d", executionIdentity: u.executionIdentity,
     }));
     for (const unit of planUnits) {
-      await writeEmitPlanReceipt(root, unit);
+      await writeEmitPlanReceipt(tmpRoot, unit);
       for (const angle of unit.angles) await writeFile(path.join(dir, `${angle}.json`), JSON.stringify({ ...fresh(angle), executionIdentity: unit.executionIdentity }), "utf8");
     }
-    await writeEmitPlanLayoutRecord(root, planUnits[0], gate, PROV_HEAD);
-    const planPath = await writeEmitPlan(root, { ok: true, gate, headSha: PROV_HEAD, repo: "owner/repo", pr: 42, count: planUnits.length, units: planUnits });
-    const base = { findingsDir: dir, emitPlan: planPath, gate, headSha: PROV_HEAD, tmpRoot: root, receiptTmpRoot: root, repoRoot: root };
+    await writeEmitPlanLayoutRecord(tmpRoot, planUnits[0], gate, PROV_HEAD);
+    const planPath = await writeEmitPlan(tmpRoot, { ok: true, gate, headSha: PROV_HEAD, repo: "owner/repo", pr: 42, count: planUnits.length, units: planUnits });
+    const base = { findingsDir: dir, emitPlan: planPath, gate, headSha: PROV_HEAD, tmpRoot, receiptTmpRoot: tmpRoot, repoRoot: root };
     await fn({ root, base, ledgerOut: path.join(root, "out", "ledger.json") });
   });
 }
@@ -5214,6 +5215,25 @@ test("fan-in refuses an artifact whose angle no plan unit lists, stamped by a su
         (err) => /no unit of the emit plan lists angle\(s\) extra/.test(err.message) && /emit-fanout-dispatch\.mjs/.test(err.recovery) && !/--pending/.test(err.recovery));
     });
   }
+});
+
+test("consolidate-fanin CLI: an unlisted-angle refusal prints the full-emission recovery field on stderr, exit 1", async () => {
+  // The CLI derives the receipt root as <dirname(--tmp-root)>/tmp, so the round sits under tmp/.
+  await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE, tmpDir: "tmp" }, async ({ root, base }) => {
+    await writeFile(path.join(base.findingsDir, "extra.json"), JSON.stringify(fresh("extra")), "utf8");
+    // The CLI reads its comment trust config from the default branch.
+    initGitFixture(root, { branch: "main" });
+    addLocalOrigin(root);
+    const cliResult = await runNode(
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      ["--findings-dir", base.findingsDir, "--emit-plan", base.emitPlan, "--gate", "draft_gate", "--head-sha", PROV_HEAD, "--tmp-root", base.tmpRoot, "--repo-root", root],
+    );
+    assert.equal(cliResult.code, 1, cliResult.stdout);
+    const payload = JSON.parse(cliResult.stderr);
+    assert.match(payload.error, /no unit of the emit plan lists angle\(s\) extra/);
+    assert.match(payload.recovery, /emit-fanout-dispatch\.mjs/);
+    assert.doesNotMatch(payload.recovery, /--pending/);
+  });
 });
 
 test("without --emit-plan, the ledger carries no artifact digest", async () => {
