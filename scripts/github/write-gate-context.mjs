@@ -65,7 +65,7 @@ import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, bui
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
-import { REVIEW_GATE_MARKER_RE } from "./audit-review-marker-presence.mjs";
+import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
 import { readRoundGrant } from "@dev-loops/core/github/ask-merge-approval";
@@ -2395,8 +2395,6 @@ export function renderReviewEarlierItems(capture, priorLog) {
   return items;
 }
 
-const REVIEW_LEDGER_LINE_RE = /^\r?\n<!-- dev-loops:review-ledger ([0-9T:.+\-Z]+) -->(?:\r?\n|$)/;
-
 /**
  * The closed `review` ledgers that were posted (ADR 4162, 4167): the authenticated user holds a submitted review whose body carries the marker of the ledger's head,
  * directly followed by the review-ledger line with the ledger's `loggedAt`, and whose `submitted_at` is not earlier than that `loggedAt`. Only the newest ledger of a head can count (a later ledger in `logs` with the same head drops the earlier one). A pending draft is no submitted review. No ledger makes no GitHub read.
@@ -2412,13 +2410,7 @@ export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
   } catch (error) {
     throw Object.assign(new Error(`prior_round_posting_unreadable: could not read the reviews or the login of PR #${pr} in ${repo} (${error?.message ?? error}); refusing to pick the previous review round without knowing which round was posted.`), { recovery: "rerun this write-gate-context command once GitHub answers" });
   }
-  const own = reviews.filter((review) => review.author === login).map((review) => {
-    const body = review.body ?? "";
-    const header = REVIEW_GATE_MARKER_RE.exec(body);
-    // The ledger line counts only directly after the header marker, so quoted finding text cannot forge it.
-    const ledger = header ? REVIEW_LEDGER_LINE_RE.exec(body.slice(header.index + header[0].length))?.[1] : undefined;
-    return { marker: header?.[1], ledger, at: Date.parse(review.submitted_at) };
-  });
+  const own = reviews.filter((review) => review.author === login).map((review) => ({ ...readReviewLedgerLine(review.body ?? ""), at: Date.parse(review.submitted_at) }));
   return logs.filter((log, index) => {
     const head = String(log.headSha).trim().toLowerCase();
     // Only the newest closed ledger of a head can count as posted: an older ledger of the same head is superseded, so a finding that only the newer one holds is never skipped.
