@@ -14,6 +14,7 @@ import {
   extractPrNumberFromGhPrMergeAnywhere,
   extractRepoFlagFromGhPrMergeAnywhere,
   commandContainsGhPrMerge,
+  commandContainsGhPrReady,
   deriveInManagedRepo,
   explicitRepoProvenForeign,
   isCleanRepoSlug,
@@ -127,6 +128,32 @@ function notify(ctx: Pick<HarnessContext, 'hasUI' | 'ui'>, message: string, leve
   }
 }
 
+function inspectCheckout(repoRoot: string, cwd: string): {
+  realCwd: string; dev: number; ino: number; inManagedContext: boolean;
+} | null {
+  const realCwd = fs.realpathSync.native(cwd);
+  // Use the nearest on-disk boundary, including the .git file in a linked worktree.
+  for (let dir = realCwd; ; dir = path.dirname(dir)) {
+    if (fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })) {
+      if (dir !== repoRoot) return null;
+      break;
+    }
+    if (dir === repoRoot || dir === path.dirname(dir)) return null;
+  }
+  const { dev, ino } = fs.statSync(repoRoot);
+  let inManagedContext = false;
+  for (const ext of DEVLOOPS_CONFIG_VARIANTS) {
+    const configPath = path.join(repoRoot, `.devloops${ext}`);
+    const entry = fs.lstatSync(configPath, { throwIfNoEntry: false });
+    if (!entry) continue;
+    const target = entry.isSymbolicLink() ? fs.statSync(configPath) : entry;
+    // Strict config loading can fall back to another variant; check every candidate.
+    if (!target.isFile()) return null;
+    inManagedContext = true;
+  }
+  return { realCwd, dev, ino, inManagedContext };
+}
+
 export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string): Promise<RepoContext> {
   const rootResult = await exec('git rev-parse --show-toplevel', {
     cwd,
@@ -139,45 +166,30 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
     return unresolved;
   }
 
-  let repoRoot: string;
-  let inManagedContext: boolean;
   try {
-    repoRoot = fs.realpathSync.native(rootOutput);
-    // Even a single absolute-looking line can include a login-shell banner prefix.
-    const relative = path.relative(repoRoot, fs.realpathSync.native(cwd));
-    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return unresolved;
+    const repoRoot = fs.realpathSync.native(rootOutput);
+    const before = inspectCheckout(repoRoot, cwd);
+    if (!before) return unresolved;
 
-    inManagedContext = DEVLOOPS_CONFIG_VARIANTS.some((ext) => {
-      const configPath = path.join(repoRoot, `.devloops${ext}`);
-      const entry = fs.lstatSync(configPath, { throwIfNoEntry: false });
-      // A broken or inaccessible symlink is a lookup error, not absent config.
-      if (entry?.isSymbolicLink()) fs.statSync(configPath);
-      return entry !== undefined;
-    });
-    if (!fs.statSync(repoRoot).isDirectory()) return unresolved;
+    let repoSlug: string | null = null;
+    try {
+      const remote = await exec('git config --get remote.origin.url', {
+        cwd: repoRoot,
+        timeout: REPO_RESOLUTION_TIMEOUT_MS,
+      });
+      if (remote.code === 0 && !remote.killed) repoSlug = normalizeGitHubRepoSlug(remote.stdout ?? '');
+    } catch {
+      // Keep the checkout when only the origin lookup fails.
+    }
+
+    // Do not combine an origin result with stale checkout or config facts.
+    const after = inspectCheckout(repoRoot, cwd);
+    if (!after || after.realCwd !== before.realCwd || after.dev !== before.dev || after.ino !== before.ino
+      || after.inManagedContext !== before.inManagedContext) return unresolved;
+    return { repoRoot, repoSlug, inManagedContext: after.inManagedContext };
   } catch {
     return unresolved;
   }
-
-  // Keep the verified root and config presence even if the origin lookup fails.
-  let remoteResult: RunCommandResult;
-  try {
-    remoteResult = await exec('git config --get remote.origin.url', {
-      cwd: repoRoot,
-      timeout: REPO_RESOLUTION_TIMEOUT_MS,
-    });
-  } catch {
-    return { repoRoot, repoSlug: null, inManagedContext };
-  }
-  if (remoteResult.code !== 0 || remoteResult.killed) {
-    return { repoRoot, repoSlug: null, inManagedContext };
-  }
-
-  return {
-    repoRoot,
-    repoSlug: normalizeGitHubRepoSlug(remoteResult.stdout ?? ''),
-    inManagedContext,
-  };
 }
 
 async function defaultRunCommand(exec: ExtensionHarnessAdapter['exec'], args: RunCommandArgs): Promise<RunCommandResult> {
@@ -514,10 +526,11 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
 
       const repoContext = await resolveRepoContextSafe(resolveRepoContext, event.cwd);
       if (!repoContext?.repoRoot) {
-        if (!ready && !commandContainsGhPrMerge(event.command)) return undefined;
+        const containsReady = ready || commandContainsGhPrReady(event.command);
+        if (!containsReady && !commandContainsGhPrMerge(event.command)) return undefined;
         return {
           result: {
-            output: `gh pr ${ready ? 'ready' : 'merge'} blocked: could not verify the checkout. Verify the Git root and any .devloops config before retrying.`,
+            output: `gh pr ${containsReady ? 'ready' : 'merge'} blocked: could not verify the checkout. Verify the Git root and any .devloops config before retrying.`,
             exitCode: 1,
             cancelled: false,
             truncated: false,

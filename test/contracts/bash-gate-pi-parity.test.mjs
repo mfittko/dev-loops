@@ -109,20 +109,23 @@ test("Pi evaluates a shared deny before the reviewer read/search shortcut", asyn
   assert.match(result.reason, /MERGE_PR_OWNER/);
 });
 
-async function assertPiProbeFailsClosed(probe) {
+function assertPiFactsFailClosed(facts, command = bodyWrite, rule = bodyRule) {
+  assert.deepEqual(facts, {
+    command, role: null, repoSlug: null, managedRepoSlug: null,
+    inManagedContext: true, humanMergeOnly: true, enforceCoordinator: false, readyGate: null,
+  });
+  assert.equal(decideBashGateDeny(facts)?.ruleId, rule);
+}
+
+async function assertPiProbeFailsClosed(probe, probeCwd = cwd) {
   const calls = [];
   const adapter = createPiExtensionAdapter({ exec: async (...args) => {
     calls.push(args);
     return args[1][1] === rootProbe ? probe() : { code: 1 };
   } });
-  const facts = await resolvePiBashGateFacts(adapter.exec, cwd, bodyWrite, null);
-  assert.deepEqual(facts, {
-    command: bodyWrite, role: null, repoSlug: null, managedRepoSlug: null,
-    inManagedContext: true, humanMergeOnly: true, enforceCoordinator: false, readyGate: null,
-  });
-  assert.equal(decideBashGateDeny(facts)?.ruleId, bodyRule);
+  assertPiFactsFailClosed(await resolvePiBashGateFacts(adapter.exec, probeCwd, bodyWrite, null));
   assert.equal(calls.length, 1);
-  assertProbe(...calls[0], rootProbe, cwd);
+  assertProbe(...calls[0], rootProbe, probeCwd);
 }
 
 for (const [label, probe] of [
@@ -136,6 +139,65 @@ for (const [label, probe] of [
   ["exec rejection", () => { throw new Error("probe failed"); }],
 ]) {
   test(`Pi repo probe fails closed: ${label}`, async () => assertPiProbeFailsClosed(probe));
+}
+
+test("Pi rejects an apparent ancestor root that skips a nearer checkout boundary", async () => {
+  const parent = fs.mkdtempSync(path.join(root, "nested-"));
+  try {
+    const child = path.join(parent, "managed");
+    fs.mkdirSync(child);
+    for (const dir of [parent, child]) {
+      const init = git(["init", "-q"], dir);
+      assert.equal(init.status, 0, init.stderr);
+    }
+    fs.writeFileSync(path.join(child, ".devloops.yaml"), mergeAllowedConfig);
+    const alias = path.join(parent, "banner-managed");
+    fs.symlinkSync(parent, alias);
+    await assertPiProbeFailsClosed(() => ({ code: 0, stdout: `${alias}\n` }), child);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+for (const change of ["cwd retargeted", "config added", "checkout replaced"]) {
+  test(`Pi revalidates the checkout after the origin lookup: ${change}`, async () => {
+    const scratch = fs.mkdtempSync(path.join(root, "origin-race-"));
+    const unmanaged = path.join(scratch, "unmanaged");
+    const alias = path.join(scratch, "alias");
+    const gitDir = path.join(scratch, "git-dir");
+    try {
+      fs.mkdirSync(unmanaged);
+      const init = git(["init", "-q", "--separate-git-dir", gitDir], unmanaged);
+      assert.equal(init.status, 0, init.stderr);
+      fs.symlinkSync(unmanaged, alias);
+      const calls = [];
+      const adapter = createPiExtensionAdapter({ exec: async (...args) => {
+        calls.push(args);
+        if (calls.length === 1) {
+          assertProbe(...args, rootProbe, alias);
+          const result = git(["rev-parse", "--show-toplevel"], alias);
+          return { code: result.status, stdout: result.stdout };
+        }
+        assertProbe(...args, remoteProbe, unmanaged);
+        if (change === "cwd retargeted") {
+          fs.unlinkSync(alias);
+          fs.symlinkSync(root, alias);
+        } else if (change === "config added") {
+          fs.writeFileSync(path.join(unmanaged, ".devloops.yaml"), mergeAllowedConfig);
+          throw new Error("origin lookup failed");
+        } else {
+          fs.renameSync(unmanaged, `${unmanaged}-old`);
+          fs.mkdirSync(unmanaged);
+          fs.copyFileSync(path.join(`${unmanaged}-old`, ".git"), path.join(unmanaged, ".git"));
+        }
+        return { code: 0, stdout: "https://github.com/elsewhere/repo.git\n" };
+      } });
+      assertPiFactsFailClosed(await resolvePiBashGateFacts(adapter.exec, alias, bodyWrite, null));
+      assert.equal(calls.length, 2);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 }
 
 test("Pi repo probe fails closed if the checkout moves after Git resolves it", async () => {
@@ -163,6 +225,24 @@ for (const [label, target] of [["looping", config], ["dangling", `${config}.miss
     }
   });
 }
+
+test("Pi rejects a config symlink to a FIFO before loading merge policy", { skip: process.platform === "win32" }, async () => {
+  // An earlier variant must not hide a non-regular candidate from the probe.
+  const variant = path.join(root, ".devloops.json");
+  const fifo = path.join(root, "config-pipe");
+  const result = spawnSync("mkfifo", [fifo], { encoding: "utf8", timeout: 5000 });
+  assert.equal(result.status, 0, result.stderr);
+  try {
+    fs.symlinkSync(fifo, variant);
+    // Check the probe first so a regression never attempts to read the FIFO.
+    await assertPiProbeFailsClosed(() => exec("bash", ["-lc", rootProbe], { cwd, timeout: 5000 }));
+    const facts = await resolvePiBashGateFacts(createPiExtensionAdapter({ exec }).exec, cwd, "gh pr merge 5", null);
+    assertPiFactsFailClosed(facts, "gh pr merge 5", "STOP-HUMAN-MERGE-001");
+  } finally {
+    fs.rmSync(variant, { force: true });
+    fs.rmSync(fifo, { force: true });
+  }
+});
 
 test("an interrupted origin lookup cannot establish a foreign target", async () => {
   const calls = [];

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 
 import registerExtension from "../extension/index.ts";
 import {
@@ -1282,6 +1282,7 @@ function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.
 test("real .devloops-presence bridge activates the gh pr ready guard when .devloops exists (no resolveRepoContext stub)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-managed-bridge-"));
   try {
+    await mkdir(path.join(tempDir, ".git"));
     await writeFile(path.join(tempDir, ".devloops"), "{}\n");
     const { exec, calls } = createFakeGitExec(tempDir);
     const hook = createPostMergeUpdateHook({ exec });
@@ -1309,6 +1310,7 @@ test("real .devloops-presence bridge activates the gh pr ready guard when .devlo
 test("real .devloops-presence bridge stays off (gh pr ready passes through) when no .devloops file exists", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-unmanaged-bridge-"));
   try {
+    await mkdir(path.join(tempDir, ".git"));
     const { exec, calls } = createFakeGitExec(tempDir);
     const hook = createPostMergeUpdateHook({ exec });
     const { ctx } = createUiCalls();
@@ -1326,19 +1328,23 @@ test("real .devloops-presence bridge stays off (gh pr ready passes through) when
   }
 });
 
-test("user_bash refuses gh pr ready and gh pr merge when the repo probe has a leading blank line", async () => {
+test("user_bash refuses standalone and chained GitHub operations after an ambiguous repo probe", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ambiguous-root-"));
   try {
     await writeFile(path.join(tempDir, ".devloops.yaml"), "{}\n");
     const { exec, calls } = createFakeGitExec(`\n${tempDir}`);
     const hook = createPostMergeUpdateHook({ exec });
-    for (const verb of ["ready", "merge"]) {
-      const { result } = await hook.onUserBash({ command: `gh pr ${verb} 42`, cwd: tempDir }) ?? {};
-      assert.equal(result?.exitCode, 1, verb);
+    for (const [command, verb] of [
+      ["gh pr ready 42", "ready"],
+      ["gh pr merge 42", "merge"],
+      ["git merge origin/main && gh pr ready 42", "ready"],
+    ]) {
+      const { result } = await hook.onUserBash({ command, cwd: tempDir }) ?? {};
+      assert.equal(result?.exitCode, 1, command);
       assert.match(result.output, new RegExp(`gh pr ${verb} blocked:.*checkout`));
     }
     assert.equal(await hook.onUserBash({ command: "git merge origin/main", cwd: tempDir }), undefined);
-    assert.deepEqual(calls.map(({ command }) => command), Array(3).fill("git rev-parse --show-toplevel"));
+    assert.deepEqual(calls.map(({ command }) => command), Array(4).fill("git rev-parse --show-toplevel"));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1348,6 +1354,7 @@ test("probeRepoContext preserves the known checkout when the managed repo's remo
   // A rejected remote lookup must not discard the known repo root and config presence.
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-remote-lookup-reject-"));
   try {
+    await mkdir(path.join(tempDir, ".git"));
     await writeFile(path.join(tempDir, ".devloops"), "{}\n");
     const gateCalls = [];
     const exec = async (command, options = {}) => {
