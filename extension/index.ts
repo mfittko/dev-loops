@@ -181,9 +181,21 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
               return `unsupported_child_tools: ${file} lists unavailable Pi tools: ${missing.join(', ')}. `
                 + 'Install or enable those tools in Pi, or correct the packaged allowlist and re-render the project agents.';
             }
-            // Read only the single-line pin this repo's renderer writes, not arbitrary agent metadata.
-            const pin = frontmatter.match(/^model:[ \t]*([^\r\n]*)/m)?.[1].trim().replace(/^(['"])(.*)\1$/, '$2');
-            const model = subagentString(sub.model, direct)?.trim() || pin?.trim();
+            let model = subagentString(sub.model, direct)?.trim();
+            if (!model) {
+              // The renderer writes a single-line JSON string; older pins can be plain or single-quoted.
+              const pin = frontmatter.match(/^model:[ \t]*([^\r\n]*)/m)?.[1].trim();
+              if (pin?.startsWith('"')) {
+                try {
+                  model = JSON.parse(pin).trim();
+                } catch {
+                  return `agent_set_not_rendered: ${file} has an unreadable model pin. `
+                    + 'Correct the role model id in `.devloops` and re-render the project agents.';
+                }
+              } else {
+                model = pin?.replace(/^'(.*)'$/, '$1').trim();
+              }
+            }
             if (model && model !== 'inherit' && !ctx.hasAvailableModel(model)) {
               return `model_not_enabled: Pi could not resolve ${JSON.stringify(model)} in its available model catalogue. `
                 + 'Enable its provider in Pi, use an available provider-qualified model, or correct the role model id in `.devloops` and restart Pi to re-render the agents.';

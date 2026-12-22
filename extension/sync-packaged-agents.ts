@@ -94,15 +94,10 @@ export function findProjectRoot(cwd: string, home: string | null = process.env.H
 
 type RenderedAgent = { file: string; tools: string[]; frontmatter: string };
 
-function isInsideRenderedSet(file: string, projectRoot: string): boolean {
-  try {
-    const renderedDir = path.join(fs.realpathSync.native(projectRoot), PROJECT_AGENTS_SUBPATH);
-    const relative = path.relative(renderedDir, fs.realpathSync.native(file));
-    return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
-  } catch {
-    // Cannot establish that the target belongs to the rendered set.
-    return false;
-  }
+function isInsideRenderedSet(resolvedFile: string, projectRoot: string): boolean {
+  const renderedDir = path.join(fs.realpathSync.native(projectRoot), PROJECT_AGENTS_SUBPATH);
+  const relative = path.relative(renderedDir, resolvedFile);
+  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
 }
 
 /**
@@ -132,9 +127,12 @@ export function checkAgentSetRendered(
   for (const name of names) {
     if (selected?.only && name !== selectedName) continue;
     const file = path.join(dir, name);
+    let target = file;
     let raw: string;
     try {
-      raw = fs.readFileSync(file, "utf8");
+      // A concurrent render can replace the project symlink. Read the same target we classify.
+      if (name === selectedName) target = fs.realpathSync.native(file);
+      raw = fs.readFileSync(target, "utf8");
     } catch (error) {
       // ENOTDIR: a parent path component is a file, so the rendered file is absent.
       const code = (error as NodeJS.ErrnoException).code;
@@ -142,13 +140,19 @@ export function checkAgentSetRendered(
       offenders.push(`${file} (unreadable)`);
       continue;
     }
-    const frontmatter = raw.match(/^---\r?\n((?:[^\n]*\n)*?)---[ \t]*(?=\r?\n|$)/)?.[1];
-    const tools = parseToolList(frontmatter?.match(TOOLS_LINE_RE)?.[1] ?? "");
+    // Raw tools are checked through the first closing prefix, even if its line is incomplete.
+    const header = raw.match(/^---\r?\n((?:[^\n]*\n)*?)---/);
+    const tools = parseToolList(header?.[1].match(TOOLS_LINE_RE)?.[1] ?? "");
     const bad = tools.filter((tool) => NON_PI_TOOLS.includes(tool));
     if (bad.length > 0) offenders.push(`${file} (${bad.join(", ")})`);
-    if (name === selectedName && isInsideRenderedSet(file, projectRoot)) {
-      if (frontmatter === undefined) offenders.push(`${file} (unreadable)`);
-      else selectedAgent = { file, tools, frontmatter };
+    if (name === selectedName) {
+      try {
+        if (!isInsideRenderedSet(target, projectRoot)) continue;
+        if (!header || !/^[ \t]*(?:\r?\n|$)/.test(raw.slice(header[0].length))) offenders.push(`${file} (unreadable)`);
+        else selectedAgent = { file, tools, frontmatter: header[1] };
+      } catch {
+        offenders.push(`${file} (unreadable)`);
+      }
     }
   }
   if (offenders.length === 0) {

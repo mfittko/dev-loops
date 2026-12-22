@@ -242,12 +242,22 @@ const standardCatalogue = [{ provider: "test", id: "available" }];
 const collisionCatalogue = [...standardCatalogue, { provider: "other", id: "available" }];
 const aliasCatalogue = [{ provider: "test", id: "family-4-5" }, { provider: "test", id: "family-4-5-20251001" }];
 const namespaceCatalogue = [{ provider: "proxy", id: "other/available" }];
+const escapedCatalogue = [{ provider: "local", id: "team\\model" }, { provider: "local", id: 'team"model' }];
+const malformedPin = String.raw`model: "local/team\q"`;
 
 for (const {
-  name, pin, override, toolName, refused, action, resume, reads = 1,
-  catalogue = standardCatalogue, all = catalogue, parentProvider, emptyTools,
+  name, pin, pinLine = pin === undefined ? undefined : `model: ${JSON.stringify(pin)}`, override, toolName,
+  refused, malformed, action, resume, reads = 1, catalogue = standardCatalogue, all = catalogue, parentProvider, emptyTools,
 } of [
   { name: "unknown rendered pin", pin: "test/missing", refused: "test/missing" },
+  { name: "backslash in a rendered pin matches the literal catalogue ID", pin: "local/team\\model", catalogue: escapedCatalogue },
+  { name: "equivalent backslash dispatch override matches the same catalogue ID", override: "local/team\\model", catalogue: escapedCatalogue },
+  { name: "quote in a rendered pin matches the literal catalogue ID", pin: 'local/team"model', catalogue: escapedCatalogue },
+  { name: "missing escaped pin reports the decoded ID", pin: "local/team\\missing", catalogue: escapedCatalogue, refused: "local/team\\missing" },
+  { name: "malformed JSON pin refuses without a catalogue lookup", pinLine: malformedPin, malformed: true, reads: 0 },
+  { name: "usable override takes precedence over a malformed pin", pinLine: malformedPin, override: "test/available" },
+  { name: "plain pin is still supported", pinLine: "model: test/available" },
+  { name: "single-quoted pin is still supported", pinLine: "model: 'test/available'" },
   { name: "empty tools line does not consume the available model pin", emptyTools: true, pin: "test/available" },
   { name: "unknown direct override wins over an available pin", pin: "test/available", override: "other/available", refused: "other/available" },
   { name: "unknown top-level workflow override", toolName: "subagent_launch", override: "test/available:unknown", refused: "test/available:unknown" },
@@ -286,7 +296,7 @@ for (const {
       dl(launchCwd);
       const rendered = emptyTools ? RENDERED.replace("tools: read, grep, find, ls, bash", "tools: \t") : RENDERED;
       writeAt(path.join(launchCwd, ".pi", "agents", "quality.agent.md"),
-        pin === undefined ? rendered : rendered.replace("\n---\n", `\nmodel: ${JSON.stringify(pin)}\n---\n`));
+        pinLine === undefined ? rendered : rendered.replace("\n---\n", `\n${pinLine}\n---\n`));
       let starts = 0;
       let catalogueReads = 0;
       const input = toolName === "subagent_launch"
@@ -298,10 +308,15 @@ for (const {
         model: parentProvider && { provider: parentProvider, id: "session-model" },
         startChild: () => { starts++; },
       });
-      if (refused) {
+      if (malformed) {
+        assert.equal(result.block, true);
+        assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md.*model pin/);
+        assert.match(result.reason, /re-render/);
+        assert.equal(starts, 0);
+      } else if (refused) {
         assert.equal(result.block, true);
         assert.match(result.reason, /^model_not_enabled:/);
-        assert.ok(result.reason.includes(refused));
+        assert.ok(result.reason.includes(JSON.stringify(refused)));
         assert.match(result.reason, /\.devloops/);
         assert.equal(starts, 0);
       } else {
@@ -408,10 +423,86 @@ for (const link of ["file", "directory"]) {
       for (const toolName of ["subagent", "subagent_launch"]) {
         assert.deepEqual(await launch(root, { agent: "quality", model: "test/missing" }, toolName), { block: false });
       }
-      writeAt(target, RAW);
-      assert.match((await launch(root)).reason, /^agent_set_not_rendered:/);
+      writeAt(target, RAW.replace("---\nbody\n", "---partial"));
+      assert.match((await launch(root)).reason, /^agent_set_not_rendered:.*quality\.agent\.md \(search, execute\)/);
     })));
 }
+
+test("selected availability stays bound to the target read during a directory sync", () =>
+  withProject(async (root) => withProject(async (external) => {
+    dl(root);
+    const dir = path.join(root, PROJECT_AGENTS_SUBPATH);
+    const file = path.join(dir, "quality.agent.md");
+    writeAt(path.join(external, "quality.agent.md"), RENDERED.replace("ls, bash", "unknown"));
+    fs.mkdirSync(path.dirname(dir));
+    fs.symlinkSync(external, dir, "dir");
+    const target = fs.realpathSync.native(file);
+    const read = fs.readFileSync;
+    let replaced = false;
+    fs.readFileSync = (name, ...args) => {
+      const bytes = read(name, ...args);
+      if (name === file || name === target) {
+        fs.unlinkSync(dir);
+        writeAt(file, RENDERED);
+        replaced = true;
+      }
+      return bytes;
+    };
+    try {
+      assert.deepEqual(await launch(root), { block: false });
+      assert.equal(replaced, true);
+    } finally {
+      fs.readFileSync = read;
+    }
+  })));
+
+for (const part of ["file", "root"]) {
+  test(`a selected render ${part} resolution error refuses before launch`, () =>
+    withProject(async (root) => {
+      dl(root);
+      const file = path.join(root, PROJECT_AGENTS_SUBPATH, "quality.agent.md");
+      writeAt(file, RENDERED);
+      const realpath = fs.realpathSync.native;
+      let starts = 0;
+      let resolvingSelected = false;
+      fs.realpathSync.native = (name, ...args) => {
+        if (name === file) resolvingSelected = true;
+        if (part === "file" ? name === file : resolvingSelected && name === root) {
+          throw Object.assign(new Error("fixture resolution error"), { code: "EACCES" });
+        }
+        return realpath(name, ...args);
+      };
+      try {
+        const result = await launch(root, undefined, "subagent", offeredTools, { startChild: () => { starts++; } });
+        assert.equal(result.block, true);
+        assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(unreadable\)/);
+        assert.match(result.reason, /provision-worktree\.mjs/);
+        assert.equal(starts, 0);
+      } finally {
+        fs.realpathSync.native = realpath;
+      }
+    }));
+}
+
+test("direct launches reject a raw sibling with a partial closing line", () =>
+  withProject(async (root) => {
+    dl(root);
+    const dir = path.join(root, PROJECT_AGENTS_SUBPATH);
+    const sibling = path.join(dir, "quality.agent.md");
+    writeAt(path.join(dir, "developer.agent.md"), RENDERED.replace("name: quality", "name: developer"));
+    let starts = 0;
+    const runtime = { startChild: () => { starts++; } };
+    writeAt(sibling, RAW.replace("---\nbody\n", "---partial"));
+    for (const agentScope of [undefined, "user"]) {
+      const result = await launch(root, { agent: "developer", agentScope }, "subagent", offeredTools, runtime);
+      assert.equal(result.block, true);
+      assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(search, execute\)/);
+    }
+    assert.equal(starts, 0);
+    writeAt(sibling, "---\nname: quality\ntools: read\n---\n");
+    assert.deepEqual(await launch(root, { agent: "developer" }, "subagent", offeredTools, runtime), { block: false });
+    assert.equal(starts, 1);
+  }));
 
 test("other packaged files and custom project agents are not checked for launch availability", () =>
   withProject(async (root) => {
