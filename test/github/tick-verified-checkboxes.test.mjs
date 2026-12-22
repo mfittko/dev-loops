@@ -216,13 +216,14 @@ test("runCli: --pr and --issue together sync both bodies in one call", async () 
     { stdout: '{"assignees":[]}' }, // edit-issue ownership read
     bodyJson("- [ ] Alpha\n"),   // edit-issue guard body read
     { stdout: "" },               // gh issue edit
+    bodyJson("- [ ] Alpha\n"),   // gh pr view after the issue tick
     { stdout: "url\n" },          // gh pr edit
   ]);
   const stdout = captureStream();
   const code = await runCli(["--repo", "o/n", "--pr", "17", "--issue", "42", "--verified", "Alpha"], { run, stdout });
   assert.equal(code, 0);
-  assert.equal(calls.length, 6);
-  assert.deepEqual(calls.map((args) => `${args[0]} ${args[1]}`).filter((c) => c === "pr view" || c.endsWith(" edit")), ["pr view", "issue edit", "pr edit"]);
+  assert.equal(calls.length, 7);
+  assert.deepEqual(calls.map((args) => `${args[0]} ${args[1]}`).filter((c) => c === "pr view" || c.endsWith(" edit")), ["pr view", "issue edit", "pr view", "pr edit"]);
   assert.match(stdout.get(), /"pr":17/);
   assert.match(stdout.get(), /"edited":true/);
   assert.match(stdout.get(), /"issue":42/);
@@ -250,6 +251,39 @@ test("runCli: --pr and --issue with a failing gh pr view edits neither body", as
   assert.equal(code, 1);
   assert.match(stderr.get(), /gh pr view failed: no such PR/);
   assert.equal(calls.filter((args) => args[1] === "edit").length, 0);
+});
+
+const combinedArgs = ["--repo", "o/n", "--pr", "17", "--issue", "42", "--verified", "Alpha"];
+// gh responses up to and including the issue edit
+const beforeSecondPrRead = () => [
+  bodyJson("- [ ] Alpha\n"),
+  bodyJson("- [ ] Alpha\n"),
+  { stdout: '{"assignees":[]}' },
+  bodyJson("- [ ] Alpha\n"),
+  { stdout: "" },
+];
+
+test("runCli: --pr and --issue write the PR body read after the issue tick", async () => {
+  const { run, calls } = stubGh([
+    // Beta is checked only in the first read, so a stale currentBody baseline trips the untick guard.
+    bodyJson("- [ ] Alpha\n- [x] Beta\n"),
+    ...beforeSecondPrRead().slice(1),
+    bodyJson("- [ ] Alpha\n- [ ] Beta\nadded meanwhile\n"),
+    { stdout: "url\n" },
+  ]);
+  const code = await runCli(combinedArgs, { run, stdout: captureStream() });
+  assert.equal(code, 0);
+  const write = calls.at(-1);
+  assert.equal(write[write.indexOf("--body") + 1], "- [x] Alpha\n- [ ] Beta\nadded meanwhile\n");
+});
+
+test("runCli: --pr and --issue with a failing second gh pr view keeps the issue edit and names the rerun", async () => {
+  const { run, calls } = stubGh([...beforeSecondPrRead(), { code: 1, stderr: "rate limited" }]);
+  const stderr = captureStream();
+  const code = await runCli(combinedArgs, { run, stderr, stdout: captureStream() });
+  assert.equal(code, 1);
+  assert.match(stderr.get(), /gh pr view failed after the issue 42 tick: rate limited; rerun the same command/);
+  assert.deepEqual(calls.filter((args) => args[1] === "edit").map((args) => args[0]), ["issue"]);
 });
 
 test("runCli: forwards the ticked body inline, not as --body-file", async () => {
