@@ -332,6 +332,13 @@ test("a check that passes its deadline fails closed", async () => {
   });
 }, 30000);
 
+test("a timed out index read fails closed", async () => {
+  await withLanes((root, wt) => {
+    const stub = stubGit(root, "ls-files", "exec sleep 10");
+    assertDenied(bash(wt, "git commit -m x", "developer", stub.extraEnv), "index read timeout", "passed its 8000 ms deadline");
+  });
+}, 30000);
+
 test("a failing git worktree list fails closed", async () => {
   await withLanes((root, wt) => {
     const result = bash(root, `git -C ${wt} commit -m x`, "developer", stubGit(root, "worktree list").extraEnv);
