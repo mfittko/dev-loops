@@ -15,12 +15,13 @@
  * Two more record kinds live in the same directory: the grant of one past-cap gate round (GATE-EXEC-CAP-BRAKES, `readRoundGrant`)
  * and the operator's light-track grant for one issue or PR (GATE-EXEC-PROPORTIONALITY, `readLightTrackGrant`).
  * Each reader accepts only a record whose signed question parses as its own template.
- * Only node: imports, so the hook bundle vendors this file unchanged.
+ * Only node: imports and the shell tokenizer, which the hook bundle vendors next to this file.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { tokenizeShellCommand } from "../loop/bash-command-classify.mjs";
 
 export const APPROVAL_DIR_ENV = "DEVLOOPS_APPROVAL_DIR";
 // The directory override applies only when this flag is "1": an agent-set variable cannot redirect the verifier.
@@ -508,8 +509,18 @@ export function writeMergeOwnerGrant(command, env = process.env) {
   fs.writeFileSync(path.join(dir, randomBytes(16).toString("hex")), command, { flag: "wx", mode: 0o600 });
 }
 
+/** True when one command of the grant text runs the merge wrapper with exactly ARGV: the words after the script word, no more and no less. */
+function grantServes(text, argv) {
+  const { segments, incomplete } = tokenizeShellCommand(text);
+  return !incomplete && segments.some((seg) => {
+    const words = seg.words.filter((w) => !w.op).map((w) => w.value);
+    const at = words.findIndex((v) => /(?:^|\/)merge-pr\.mjs$/u.test(v));
+    return at >= 0 && words.length - at - 1 === argv.length && argv.every((token, i) => words[at + 1 + i] === token);
+  });
+}
+
 /**
- * Delete one fresh grant whose command text holds every argv token, and every stale or future grant. True when this call's
+ * Delete one fresh grant whose command runs exactly this argv, and every stale or future grant. True when this call's
  * unlink removed one, so two runs never share a grant. Throws on an unsafe or unreadable grant directory.
  */
 export function consumeMergeOwnerGrant({ now = Date.now(), argv = process.argv.slice(2) } = {}, env = process.env) {
@@ -529,7 +540,7 @@ export function consumeMergeOwnerGrant({ now = Date.now(), argv = process.argv.s
       const age = now - fs.lstatSync(file).mtimeMs;
       if (age > GRANT_MAX_AGE_MS || age < -GRANT_MAX_FUTURE_MS) { fs.rmSync(file, { force: true }); continue; }
       const text = fs.readFileSync(file, "utf8");
-      if (argv.every((token) => text.includes(token))) matches.push(file);
+      if (grantServes(text, argv)) matches.push(file);
     } catch (error) {
       // Another run consumed it between the listing and this read.
       if (error?.code !== "ENOENT") throw error;

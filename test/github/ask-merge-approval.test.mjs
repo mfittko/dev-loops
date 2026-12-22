@@ -1337,7 +1337,8 @@ test("the AskUserQuestion guard denies a pre-filled answers map on a light-track
 const grantDir = (f) => path.join(f.dir, "merge-owner");
 const grantFiles = (f) => fs.readdirSync(grantDir(f));
 const consume = (f, argv = ["--pr", "7"]) => consumeMergeOwnerGrant({ now: Date.now(), argv }, f.env);
-const CMD = "merge --pr 7";
+const SCRIPT = "node scripts/github/merge-pr.mjs";
+const CMD = `${SCRIPT} --pr 7`;
 const plant = (f, name, ageMs = 0) => {
   fs.mkdirSync(grantDir(f), { recursive: true, mode: 0o700 });
   const file = path.join(grantDir(f), name);
@@ -1366,13 +1367,32 @@ test("one grant serves one run, two grants serve two, and no directory serves no
   assert.deepEqual([consume(f), consume(f), consume(f)], [true, true, false]);
 });
 
-test("a grant serves only an argv whose every token is in its command text", () => {
-  const f = fixture();
-  writeMergeOwnerGrant('merge --pr "$PR"', f.env);
-  assert.equal(consume(f), false);
-  assert.equal(grantFiles(f).length, 1, "an unmatched fresh grant stays");
-  writeMergeOwnerGrant(CMD, f.env);
-  assert.equal(consume(f), true);
+test("a grant serves only the argv that equals the words after its script word", () => {
+  const approver = ["--pr", "5", "--human-approved-by", "mfittko"];
+  for (const [command, argv] of [
+    [`${SCRIPT} --pr 52`, ["--pr", "5"]],
+    [`${SCRIPT} --pr 5 --check`, ["--pr", "5"]],
+    [`${SCRIPT} --pr 5`, ["--pr", "5", "--check"]],
+    [`${SCRIPT} --pr 5 --human-approved-by mfittko-bot`, approver],
+    [`${SCRIPT} --pr 5`, ["--method", "merge"]],
+    [`${SCRIPT} --pr "$PR"`, ["--pr", "7"]],
+    [`${SCRIPT} --pr 5 # --check`, ["--pr", "5", "--check"]],
+    ["echo --pr 5", ["--pr", "5"]],
+    [`${SCRIPT} --pr '5`, ["--pr", "5"]],
+  ]) {
+    const f = fixture();
+    writeMergeOwnerGrant(command, f.env);
+    assert.equal(consume(f, argv), false, command);
+    assert.equal(grantFiles(f).length, 1, "an unmatched fresh grant stays");
+  }
+  for (const [command, argv] of [
+    [`dev-loops-run --repo-root /x scripts/github/merge-pr.mjs --repo "o/r" --pr 5 2>&1 | jq .ok`, ["--repo", "o/r", "--pr", "5"]],
+    [`${SCRIPT} --pr 5 --check && ${SCRIPT} --pr 5`, ["--pr", "5"]],
+  ]) {
+    const f = fixture();
+    writeMergeOwnerGrant(command, f.env);
+    assert.equal(consume(f, argv), true, command);
+  }
 });
 
 test("a stale or future grant is deleted and does not count, and a later write counts", () => {

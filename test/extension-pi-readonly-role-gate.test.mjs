@@ -16,9 +16,12 @@ const repoRoot = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const PULL = "dev-loops-run scripts/github/pull-work-order.mjs j1-0123abcd";
 
 // Registers the extension on a Pi double and returns the real `tool_call` handler.
+// A grant write under test goes to this object's directory; `process.env` itself would reach the real one.
+const APPROVAL_ENV = { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pi-approvals-${process.pid}`) };
+
 function toolCallHandler() {
   const events = new Map();
-  extension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }) });
+  extension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }) }, { approvalEnv: APPROVAL_ENV });
   return events.get("tool_call");
 }
 
@@ -284,10 +287,8 @@ test("role resolution fails closed per the resolution table", async () => {
 });
 
 test("only an untagged session's bash call that names the merge script writes a merge-owner grant", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-merge-owner-"));
-  const keys = ["DEVLOOPS_APPROVAL_TEST_MODE", "DEVLOOPS_APPROVAL_DIR"];
-  const saved = keys.map((k) => process.env[k]);
-  Object.assign(process.env, { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: dir });
+  const dir = APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR;
+  fs.rmSync(dir, { recursive: true, force: true });
   const owner = path.join(dir, "merge-owner");
   const count = () => (fs.existsSync(owner) ? fs.readdirSync(owner).length : 0);
   const command = "node scripts/github/merge-pr.mjs --check";
@@ -301,9 +302,29 @@ test("only an untagged session's bash call that names the merge script writes a 
     assert.equal(count(), 1);
     assert.equal(fs.readFileSync(path.join(owner, fs.readdirSync(owner)[0]), "utf8"), command);
   } finally {
-    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a tagged role cannot write into merge-owner/ or run claude or pi, and the main session can", async () => {
+  const handler = toolCallHandler();
+  const call = (prompt, toolName, input) => handler({ toolName, input }, { getSystemPrompt: () => prompt, cwd: os.tmpdir() });
+  const owner = path.join(APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR, "merge-owner");
+  const file = path.join(owner, "a".repeat(32));
+  for (const role of ["developer", "fixer", "dev-loop", "mystery-role"]) {
+    for (const [toolName, input] of [
+      ["write", { path: file, content: "x" }],
+      ["write", { path: `@${file}`, content: "x" }],
+      ["write", { path: path.relative(os.tmpdir(), file), content: "x" }],
+      ["edit", { path: file, edits: [] }],
+      ["write", { path: "~/.config/dev-loops/merge-approvals/merge-owner/x", content: "x" }],
+      ["bash", { command: `echo x > ${file}` }],
+      ["bash", { command: "pi -p hi" }],
+    ]) assert.equal((await call(tag(role), toolName, input)).block, true, `${role} ${toolName} ${JSON.stringify(input)}`);
+    assert.deepEqual(await call(tag(role), "write", { path: "notes.md", content: "x" }), { block: false }, role);
+  }
+  assert.deepEqual(await call("base prompt", "write", { path: file, content: "x" }), { block: false });
+  assert.deepEqual(await call("base prompt", "bash", { command: "pi -p hi" }), { block: false });
 });
 
 test("parallel children resolve independently", async () => {

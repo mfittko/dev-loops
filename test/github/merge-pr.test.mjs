@@ -2588,7 +2588,7 @@ async function withGrantEnv(fn) {
     await fn({
       dir,
       env,
-      grant: () => askMergeApproval.writeMergeOwnerGrant("cmd mfittko/dev-loops 5", env),
+      grant: () => askMergeApproval.writeMergeOwnerGrant("node scripts/github/merge-pr.mjs mfittko/dev-loops 5", env),
       consumeGrant: (opts) => askMergeApproval.consumeMergeOwnerGrant({ ...opts, argv: ["mfittko/dev-loops", "5"] }, env),
       left: () => readdirSync(dir).length,
     });

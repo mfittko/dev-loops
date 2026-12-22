@@ -14,8 +14,12 @@ The merge wrapper itself refuses a caller that is not the main orchestrator sess
 
 - The marker is a one-use grant file in `<approval directory>/merge-owner/`. The pre-execution hooks write it for main-session calls only (Claude Code PreToolUse Bash hook, Pi `tool_call` handler).
 - A merge run under `CLAUDECODE=1` or `PI_SESSION_ID` consumes one grant before its first GitHub read. A verified native Codex child without either marker is refused.
-- The hooks reuse the name check of ADR 3744 unchanged. No new command parsing, flag or permission rule is added.
+- The hooks reuse the name check of ADR 3744 unchanged. No flag or permission rule is added.
+- A grant serves a run only when one command of its text runs the script with exactly the run's arguments. The wrapper tokenizes the grant text. A substring match would let `--pr 52` serve `--pr 5` and a `--check` command serve a merge.
+- A subagent command whose command word is `claude` or `pi` is denied (Bash gate and Pi `tool_call`), because a nested session counts as the main session.
+- Pi has no approval guard hook, so the `tool_call` handler keeps a session with a role from writing, editing or naming the approval directory.
 - The writer `writeMergeOwnerGrant` joins the names that the approval guard denies.
+- The writers pass `process.env` in production, so the directory override never applies there. Tests inject an env object (Pi) or redirect the account home with a preload (Claude Code hook).
 
 ## Guidance-first answers (`PURPOSE-GUIDANCE-FIRST`)
 
@@ -25,15 +29,17 @@ The merge wrapper itself refuses a caller that is not the main orchestrator sess
 
 ## Residual risk
 
-No marker is unforgeable. Each harness runs its subagents as the same OS user as the main session. A same-user process that bypasses the hooks can write a grant (a glob or variable path to the directory, any plain path on Pi, or a script that calls the writer) or drop the marker (`env -u CLAUDECODE`). A signature adds nothing, because the key lives in the same directory. The guard stops every subagent run that takes no such deliberate step, whatever the spelling of the script path.
+No marker is unforgeable. Each harness runs its subagents as the same OS user as the main session. A same-user process that bypasses the hooks can write a grant (a glob or variable path to the directory, or a script that calls the writer) or drop the marker (`env -u CLAUDECODE`). A signature adds nothing, because the key lives in the same directory. The guard stops every subagent run that takes no such deliberate step, whatever the spelling of the script path.
 
 Narrower gaps:
 
-- A subagent merge run whose arguments all appear in the main command text can consume that grant before the main run does. The main run then refuses and its recovery applies.
+- A subagent merge run with the same arguments as the main command can consume that grant before the main run does. The main run then refuses and its recovery applies.
 - A main-session command that only mentions the script leaves a grant for 30 seconds.
 - A Codex child started by a main-session command that names the script inherits the marker and can consume that grant.
 - A Codex child whose rollout lookup fails counts as no child, and a Codex main thread is never checked.
-- A nested headless `claude -p` session, an agent-team teammate and a Pi child without a role tag that is no native async child count as main sessions.
+- A grant written before a later hook, a permission prompt or the operator denies the command stays valid for 30 seconds.
+- A native Codex child with `DEVLOOPS_DETACHED=1` is rejected by the context reader, so it counts as no child.
+- A nested harness session that the command-word deny does not see (`npx`, `bunx`, a script file, a variable-held name), an agent-team teammate and a Pi child without a role tag that is no native async child count as main sessions.
 - A host with two copies of the Bash gate hook leaves one extra grant per command, which expires after 30 seconds.
 - With the Claude Code sandbox enabled, its read deny on the approval directory makes every consume fail, so every merge under Claude Code refuses (the ADR 0315 deadlock).
 

@@ -30,7 +30,7 @@ const POLICY_KEYS = [
 ];
 const STOP_KEYS = [
   "STOP-HUMAN-MERGE-001", "RAW-GH-PR-MERGE-BYPASS", "WORKTREE-SUBAGENT-PUSH-GUARD", "MAIN-AGENT-ORCHESTRATOR-PUSH", "GATE-COMMENT-DRAFT-REQUIREMENTS",
-  "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "HOOK_GUARD_FAILED",
+  "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "SUBAGENT_HARNESS_CLI", "HOOK_GUARD_FAILED",
 ];
 
 test("the two marker maps are frozen, pinned and disjoint, and every stop class is escalate or process-change", () => {
@@ -96,6 +96,7 @@ const FIXTURES = {
   MERGE_ASK_APPROVAL_NAME_HIT: () => hook("pre-tool-use-approval-guard.mjs", { tool_name: "Bash", tool_input: { command: "cat .claude/hooks/post-tool-use-ask-approval.mjs" }, cwd: root }),
   "LOCAL-COMMIT-BEFORE-EXIT": () => decideSubagentStopGuard({ cwd: "/a/tmp/worktrees/x", porcelain: " M a" }).reason,
   MERGE_PR_OWNER: () => bash("dev-loops-run scripts/github/merge-pr.mjs --check", { agentType: "developer" }),
+  SUBAGENT_HARNESS_CLI: () => bash("claude -p hi", { agentType: "developer" }),
   "STOP-HUMAN-MERGE-001": () => bash("gh pr merge 5", { humanMergeOnly: true }),
   "RAW-GH-PR-MERGE-BYPASS": () => bash("gh pr merge 5"),
   "WORKTREE-SUBAGENT-PUSH-GUARD": () => bash("git push --force origin b", { agentType: "developer" }),
@@ -144,7 +145,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
   ]), 32);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
-  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 22);
+  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 23);
 });
 
 test("a deny with missing facts ends with the HOOK_GUARD_FAILED stop marker", () => {

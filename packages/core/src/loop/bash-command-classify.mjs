@@ -1344,6 +1344,36 @@ export function commandNamesMergeScript(command) {
   return [joined, decoded].some((text) => /merge-pr\b(?![\w.-]*\.test\.mjs\b)/.test(text.replace(/\$(?=['"])|[\\'"]/g, "")));
 }
 
+/**
+ * Whether a command word is `claude` or `pi` (bare or by path), also behind a wrapper (`env`, `timeout`, `nohup`), in `$(...)`, backticks or `-c`/`eval` text.
+ * A nested harness session sends no subagent fields, so it would count as the main session (ADR 3897).
+ * shortcut: `npx`/`bunx` forms, a script file, a variable-held name and a heredoc piped into a shell are not seen; extend when a lane shows one.
+ * @param {string} command @returns {boolean}
+ */
+export function commandRunsHarnessCli(command) {
+  const tok = tokenizeShellCommand(command);
+  const base = (w) => w?.value.split("/").pop() ?? "";
+  const runs = (words) => {
+    const { ws } = resolveCommandHead(words);
+    let i = 0;
+    while (ws[i] && (ws[i].env || SHELL_KEYWORD_RE.test(ws[i].value) || LAUNCHER_NAMES.has(base(ws[i])))) {
+      const launcher = base(ws[i++]);
+      if (!LAUNCHER_NAMES.has(launcher)) continue;
+      while (ws[i]?.value.startsWith("-")) {
+        const flag = ws[i++].value;
+        // `command -v <name>` only looks the name up.
+        if (launcher === "command" && /^-[vV]$/.test(flag)) return false;
+        if (LAUNCHER_VALUE_FLAG_RE[launcher]?.test(flag)) i++;
+      }
+      if (/^g?timeout$/.test(launcher) && /^\d/.test(ws[i]?.value ?? "")) i++;
+    }
+    return /^(?:claude|pi)$/.test(base(ws[i]));
+  };
+  const walk = (segments) => segments.some((seg) => runs(seg.words) || seg.words.some((w, k) =>
+    (!w.op && isPayloadWord(seg.words, k) && commandRunsHarnessCli(w.value)) || walk(w.subs.flatMap((sub) => sub.segments))));
+  return tok.ticks.some((t) => commandRunsHarnessCli(t.slice(1, -1))) || walk(tok.segments);
+}
+
 // git accepts any unique prefix of a long option: `--de`..`--delete` (`--d` also names `--dry-run`) and `--no-v`..`--no-verify`.
 const DELETE_SRC = "--de(?:l(?:e(?:te?)?)?)?";
 const NO_VERIFY_SRC = "--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?";

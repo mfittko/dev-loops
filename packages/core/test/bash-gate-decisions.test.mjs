@@ -1532,3 +1532,17 @@ test("a data heredoc that names a polling loop gets no COPILOT-FOLLOWUP-WAIT-TOO
   assert.equal(decideBashGateDeny({ ...BASE, command: 'while [ "$(gh pr view 5)" != MERGED ]; do sleep 5; done' }).ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS");
 });
 
+test("a subagent command whose command word is claude or pi is denied, and the main session keeps it", () => {
+  for (const command of [
+    "claude -p hi", "pi -p hi", "/usr/local/bin/claude", "env -u CLAUDECODE claude -p x", "FOO=1 nohup pi", "timeout 60 claude -p x",
+    "ls && claude -p x", 'echo "$(claude -p x)"', "echo `pi -p x`", "bash -c 'claude -p x'", "(claude -p x)",
+  ]) {
+    const deny = decideBashGateDeny({ ...BASE, role: "developer", command });
+    assert.match(deny?.reason ?? "", /stop: escalate; SUBAGENT_HARNESS_CLI;/, command);
+    assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  for (const command of ["grep -n claude README.md", "ls .claude", "echo pi", "command -v claude", "git log --grep pi", "cat docs/pi"]) {
+    assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
+  }
+});
+
