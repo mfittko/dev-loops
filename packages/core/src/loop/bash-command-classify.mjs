@@ -1842,14 +1842,15 @@ export function commandIsSleepLoop(command) {
         return headAt(words, body);
       }
     }
-    // `select`/`foreach` open a loop only with their header: a name, then `in`, `(`, the body or the segment end.
-    if (LIST_LOOP_HEADERS.get(head)?.test(words.slice(k + j + 1).filter(Boolean).join(" "))) heads.push("while");
+    // `select`/`foreach` open a loop only with their header: a name, then `in`, `(`, the body or the end of a non-final segment.
+    const header = LIST_LOOP_HEADERS.get(head)?.exec(words.slice(k + j + 1).filter(Boolean).join(" "));
+    if (header && (header[1] === undefined || moreSegments)) heads.push("while");
     return { j: k + j, head };
   };
   let moreSegments = false;
   const LIST_LOOP_HEADERS = new Map([
-    ["select", /^\w+(?: \(| (?:in|do|\{)(?!\w)|$)/],
-    ["foreach", /^\w+(?: \w+)*?(?: ?\(| (?:in|do|\{)(?!\w)|$)/], // zsh takes several names
+    ["select", /^\w+(?: \(| (?:in|do|\{)(?!\w)|($))/], // group 1 marks the segment-end match
+    ["foreach", /^\w+(?: \w+)*?(?: ?\(| (?:in|do|\{)(?!\w)|($))/], // zsh takes several names
   ]);
   const base = (w) => w.replace(/^[<>]?\(+/, "").replace(/^.*\//, "");
   const LOOP = /^(?:while|until|for)(?:$|\()/;
