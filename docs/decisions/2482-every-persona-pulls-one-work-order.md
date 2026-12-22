@@ -18,6 +18,8 @@ Amends [0304](./0304-developer-pre-pr-self-check.md): the developer's brief move
 
 Amends [3876](./3876-main-session-review-dispatch-via-coordinator.md): the main session dispatches the coordinator as the pointer of a fresh coordinator work order. The route flags `--review`, `--ui-review`, `--lightweight` and `--auto` travel in its typed `startup` field, so `--auto` is no longer stated in the dispatch prompt.
 
+Amended by [4182](./4182-fixer-pull-line-root-form.md): the fixer boundary also accepts the root forms of the context pull and the bound template pull, anchored on the execution index entry.
+
 Amended by [3981](./3981-fixer-preserve-authenticates-pinless-plan.md): the S1 rule "acceptance requires a template pin" does not apply when `preserve` archives a superseded fixer plan that pins no role template, which its context receipt alone authenticates.
 
 Amends [3966](./3966-pre-pr-record-takes-no-self-check-file.md): slice S2 removes `loop implementation-brief` and with it the `selfCheck` object that 3966 kept. The developer applies the self-check items from the pulled brief (`PRE-PR-DEVELOPER-SELF-CHECK`).

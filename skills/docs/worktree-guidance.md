@@ -270,7 +270,16 @@ changes (tracked or untracked, not gitignored) is skipped too.
 `merge-pr.mjs` runs this cleanup itself after a confirmed merge, keyed on the
 merged head branch and head SHA. It skips the cleanup when its own cwd or
 script file is inside the worktree. Run the command above manually only as the
-fallback when that step reports a skip or an error.
+fallback when that step reports a skip or an error. The command deletes no
+branch, so after it removes the worktree, run
+`git update-ref -d refs/heads/<branch> <merged-head-sha>` from the main checkout.
+
+The `merge-pr.mjs` step also deletes the local head branch, only when no
+worktree (the main checkout and worktrees outside the namespace included) has it
+checked out and its tip is still the merged head SHA. A kept branch is reported
+under `branch`. GitHub's "Automatically delete head branches" setting deletes
+the remote head branch. Without that setting, the next slice tracks the old
+remote branch until an operator deletes it.
 
 ## Default rule: use a worktree for mutating local work
 
@@ -304,13 +313,13 @@ this rule by ID.
 `WORKTREE-HOOK-FILES-OPERATOR-COMMITS`: Hand off changes to hook files, including hand edits and generator output, before staging or committing. Only the operator commits those changes. Under Claude Code the operator commits through the ask dialog (`HOOK-COMMIT-ASK-APPROVAL`): the orchestrator runs `loop hook-commit-proposal --lane <kind>-<n>` and asks the printed question, and the hook commits the approved diff. Under Pi, Codex or a missing dialog, the operator reviews the `--lane` output and runs `loop hook-commit-proposal --lane <kind>-<n> --commit <digest>` in a terminal. No agent runs `--commit`.
 
 <!-- rule: WORKTREE-SCRIPT-LAUNCHER-CWD -->
-`WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295).
+`WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295). In the absolute script path form `dev-loops-run --repo-root <checkout> <absolute script path>`, the script path selects its own root and `--repo-root` sets only the cwd. That root is the installed package, or the first honored dev-loops checkout (`CLI-CHECKOUT-DELEGATION`) above the real path of the script; a script outside both is refused.
 Each Bash call may start in another checkout, and the working directory does
 not persist between calls. A standalone `cd <checkout>` call followed by a
 separate `dev-loops-run` call therefore runs the scripts of whichever checkout
-the second call starts in. In the `--repo-root` form the launcher resolves the
-toolchain from `<checkout>` when it is a dev-loops source checkout, and runs the
-script with cwd `<checkout>`. A dispatched pull line runs exactly as
+the second call starts in. In the `--repo-root` form with a relative script
+path, the launcher resolves the toolchain from `<checkout>` when it is a
+dev-loops source checkout, and runs the script with cwd `<checkout>`. A dispatched pull line runs exactly as
 dispatched and is never prefixed with `cd`. `GATE-EXEC-NO-CWD-DEPENDENCE` in the
 [Gate Review Sub-Loop Contract](./gate-review-sub-loop-contract.md) stays the
 reviewer-specific rule and cites this one.
@@ -373,7 +382,9 @@ branch when practical.
 A merge through `merge-pr.mjs` removes the merged branch's worktree. After a
 merge that reports a cleanup skip, or when the work is abandoned, run
 `cleanup-worktree.mjs` promptly ([Post-merge cleanup](#post-merge-cleanup),
-`WORKTREE-CLEANUP`).
+`WORKTREE-CLEANUP`). That command deletes no branch, so after a skipped merge
+cleanup, once it removes the worktree, run
+`git update-ref -d refs/heads/<branch> <merged-head-sha>` from the main checkout.
 
 ## Never `git stash` in a shared-`.git` layout
 

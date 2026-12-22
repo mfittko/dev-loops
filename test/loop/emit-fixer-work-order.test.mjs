@@ -29,7 +29,7 @@ import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-dispos
 import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { addLocalOrigin, ensureOriginHead, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
+import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 
 // Cases spawn the emitter CLI repeatedly, which can outlast the 5 s default under CI load.
@@ -39,8 +39,11 @@ const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mjs");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
 const HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-write-guard.mjs");
+const LAUNCHER = path.join(REPO_ROOT, ".claude/bin/dev-loops-run");
 const REPO = "o/r";
 const PR = 7;
+// The tmp root of an emitted unit: the dispatch pointer names its checkout with `--repo-root`.
+const tmpRootOf = (unit) => path.resolve(path.dirname(unit.planPath), "../../..");
 // An act item as judge-pass emits it: carrying the canonical fingerprint.
 const withFp = (item) => ({ ...item, fingerprint: fingerprintFinding(item) });
 const ACT = [withFp({ severity: "high", angle: "correctness", summary: "null deref", file: "src/a.mjs", line: 3, judgeDisposition: "act", siteQuery: "git grep -n deref -- src" })];
@@ -724,7 +727,7 @@ test("the fixer template names the targeted test form for every harness and the 
       assert.equal(unit.workOrder.executionRules.mutation, undefined);
       const template = await templateOf(unit.workOrder);
       assert.match(template, /When the repository holds `scripts\/run-bun-test\.mjs`, test files run only through `node scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
-      assert.match(template, /Run each repo-relative `node scripts\/\.\.\.` form of this template from the root of the mutation worktree\. Under Claude Code, run each such form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`/);
+      assert.match(template, /Run each repo-relative `node scripts\/\.\.\.` form of this template from the root of the mutation worktree\. Under Claude Code, run each such form and each `node <emitting-root>\/<path>` form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`, with `<emitting-root>\/<path>` kept absolute\./);
       assert.doesNotMatch(template.split("\n## Rules\n")[0], /<dev-loops-package-root>/);
       assert.match(template, /Before your first edit, read `PRE-PR-DEVELOPER-SELF-CHECK`/);
     }
@@ -1029,7 +1032,7 @@ test("AC1/AC2/AC5: --review-id emits a review-body work order whose snapshot, di
     assert.deepEqual(JSON.parse(bytes), { repo: REPO, pr: PR, reviewId: "PRR_H1", state: "CHANGES_REQUESTED", commitId: head, author: "alice", authorAssociation: "COLLABORATOR",
       submittedAt: review.submitted_at, body: review.body, bodySha256: createHash("sha256").update(review.body).digest("hex") });
     assert.deepEqual(workOrder.mutationAuthority, { repo: REPO, pr: PR, branch: "issue-1", allowedPaths: ["."] });
-    for (const harness of ["claude", "pi"]) assertFixerDispatchPayload({ harness, payload: buildFixerDispatchPayload({ harness, plan: unit }), plan: unit });
+    for (const harness of ["claude", "pi"]) assertFixerDispatchPayload({ harness, payload: buildFixerDispatchPayload({ harness, plan: unit }), plan: unit, tmpRoot: tmpRootOf(unit) });
     assert.match(await templateOf(unit.workOrder), /No thread exists to reply to or resolve[\s\S]*posts the reply comment/);
     // The same review ID with another body is another work order.
     const edited = await emitReview(emit, [reviewFor(head, { body: "Please rename foo to baz.\n" })]);
@@ -1218,8 +1221,8 @@ test("F1/F4: changing act list, threads, branch, phase or head changes the diges
 test("F2: dispatchPrompt is the shared envelope, fits the cap for a worst-case ref, and refuses appended prose", async () => {
   await withFixture(async ({ emit }) => {
     const unit = await emit();
-    assert.equal(unit.dispatchPrompt, buildDispatchPointer(unit));
-    assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
+    assert.equal(unit.dispatchPrompt, buildDispatchPointer({ ...unit, tmpRoot: tmpRootOf(unit) }));
+    assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run --repo-root ${path.dirname(tmpRootOf(unit))} scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
     assert.throws(() => buildDispatchPointer({ ...unit, executionIdentity: `${unit.executionIdentity} and also refactor the parser` }), /EXECUTION_IDENTITY_RE/);
     // The unit's execution index entry (ADR 0115) sits under the emit plan's tmp root.
     const tmpRoot = path.resolve(path.dirname(unit.planPath), "../../..");
@@ -1281,9 +1284,10 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
           assert.match(payload.task_name, /^[a-z0-9_]+$/);
           assert.equal(payload.fork_turns, "none");
         }
-        assert.equal(payload[textKey], buildDispatchPointer(unit));
+        const tmpRoot = tmpRootOf(initial);
+        assert.equal(payload[textKey], buildDispatchPointer({ ...unit, tmpRoot }));
         assert.ok(Buffer.byteLength(payload[textKey]) <= DISPATCH_POINTER_MAX_BYTES);
-        assertFixerDispatchPayload({ harness, payload, plan: unit, cwd: wt, model: harness === "claude" ? "opus" : null });
+        assertFixerDispatchPayload({ harness, payload, plan: unit, tmpRoot, cwd: wt, model: harness === "claude" ? "opus" : null });
       }
       assert.deepEqual(initial.dispatchPayload, resumed);
       if (harness === "codex") {
@@ -1292,11 +1296,11 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
           assert.throws(() => buildFixerDispatchPayload({ harness, plan: { ...plan, executionIdentity } }), /execution identity/i);
         }
         for (const bad of [{ ...resumed, task_name: "fixer_other" }, { ...resumed, fork_turns: "all" }, { message: resumed.message, task_name: resumed.task_name }, Object.assign(Object.create(resumed), { extra1: 1, extra2: 2, extra3: 3 })]) {
-          assert.throws(() => assertFixerDispatchPayload({ harness, payload: bad, plan, cwd: wt }), (err) => err.refusal === "dispatch_payload_mismatch" && err.message.includes('"fork_turns":"none"'));
+          assert.throws(() => assertFixerDispatchPayload({ harness, payload: bad, plan, tmpRoot: tmpRootOf(initial), cwd: wt }), (err) => err.refusal === "dispatch_payload_mismatch" && err.message.includes('"fork_turns":"none"'));
         }
       }
       for (const bad of [{ ...resumed, [textKey]: `${resumed[textKey]} Also refactor the parser.` }, { ...resumed, [textKey]: `Context: x. ${resumed[textKey]}` }, { ...resumed, extra: "prose" }, ...(harness === "claude" ? [{ ...resumed, description: "fix the parser" }, { ...resumed, subagent_type: "fixer" }] : [])]) {
-        assert.throws(() => assertFixerDispatchPayload({ harness, payload: bad, plan, cwd: wt, model: harness === "claude" ? "opus" : null }), (err) => err.refusal === "dispatch_payload_mismatch");
+        assert.throws(() => assertFixerDispatchPayload({ harness, payload: bad, plan, tmpRoot: tmpRootOf(initial), cwd: wt, model: harness === "claude" ? "opus" : null }), (err) => err.refusal === "dispatch_payload_mismatch");
       }
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
@@ -1746,6 +1750,40 @@ const bash = (cwd, command, agentId = AGENT, env = gitFreeEnv()) => {
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput.permissionDecision : "allow";
 };
+
+test("F5: a fixer of a second repository writes after its root-form pulls, with the hooks running in the session repository", async () => {
+  await withFixture(async ({ root, wt, emit }) => {
+    await withTempDir(async (dir) => {
+      const sessionRepo = await realpath(dir);
+      initGitFixture(sessionRepo, { branch: "main" });
+      const unit = await emit();
+      const contextLine = /`([^`]+)`/.exec(unit.dispatchPrompt)[1];
+      const templateLine = `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs --role fixer ${unit.executionIdentity}`;
+      assert.equal(contextLine, `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${unit.executionIdentity}`);
+      assert.equal(unit.workOrder.roleTemplate.root, root, "the pinned template carries the loop root, so its pull line names it");
+      const target = path.join(wt, "src", "x.mjs");
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, "x\n");
+      assert.equal(hook(sessionRepo, target), "deny", "a fixer that did not pull has no grant");
+      assert.equal(bash(sessionRepo, `${contextLine}; :`), "deny", "a modified pull line binds nothing");
+      // Run each printed line itself through the launcher, from the session repository, as the fixer's shell does.
+      const pullLine = (line) => spawnSync(process.execPath, [LAUNCHER, ...line.split(" ").slice(1)], { cwd: sessionRepo, encoding: "utf8", env: gitFreeEnv() }).status;
+      const markerCount = async () => (await readdir(path.join(root, "tmp", "work-order-receipts", "fixer-agents")).catch(() => [])).length;
+      assert.equal(bash(sessionRepo, contextLine), "allow");
+      assert.equal(pullLine(contextLine), 0);
+      const before = await markerCount();
+      assert.equal(bash(sessionRepo, `${templateLine}; :`), "deny", "a modified template line binds nothing");
+      assert.equal(await markerCount(), before, "the modified line left the marker count unchanged");
+      assert.equal(bash(sessionRepo, templateLine), "allow");
+      assert.equal(pullLine(templateLine), 0);
+      assert.equal(hook(sessionRepo, target), "allow");
+      assert.equal(hook(sessionRepo, target, "agent-b"), "deny", "another agent never pulled");
+      const markers = (repo) => readdir(path.join(repo, "tmp", "work-order-receipts", "fixer-agents")).catch(() => []);
+      assert.equal((await markers(root)).length, 2, "both markers land under the loop repository");
+      assert.equal((await markers(sessionRepo)).length, 0, "no marker lands under the session repository");
+    }, { prefix: "dev-loops-fixer-session-" });
+  });
+});
 
 test("F5: a grant binds to the agent_id that ran the pull; a replacement re-pull takes it over; no agent_id gets nothing", async () => {
   await withFixture(async ({ wt, emit }) => {
@@ -2504,8 +2542,8 @@ test("issue 2787 C17: a ci-failure plan emits the claude, pi and codex adapter p
     const unit = await emitCi(fx);
     for (const [harness, textKey] of [["claude", "prompt"], ["pi", "task"], ["codex", "message"]]) {
       const payload = buildFixerDispatchPayload({ harness, plan: unit, cwd: fx.wt });
-      assert.equal(payload[textKey], buildDispatchPointer(unit));
-      assertFixerDispatchPayload({ harness, payload, plan: unit, cwd: fx.wt });
+      assert.equal(payload[textKey], buildDispatchPointer({ ...unit, tmpRoot: tmpRootOf(unit) }));
+      assertFixerDispatchPayload({ harness, payload, plan: unit, tmpRoot: tmpRootOf(unit), cwd: fx.wt });
     }
   });
 });
@@ -2586,7 +2624,7 @@ for (const route of ["ACT", "THREAD"]) {
       assert.equal(pull(unit, fx.wt).status, 0, "the unchanged consumer admission accepts the order");
       assert.equal(refusal(pull(old, fx.wt)), "stale_dispatch");
       // Cross-harness row (issue 1086): the completion-only plan builds a valid dispatch payload for every harness.
-      for (const harness of ["claude", "pi", "codex"]) assertFixerDispatchPayload({ harness, payload: buildFixerDispatchPayload({ harness, plan: unit, cwd: fx.wt }), plan: unit, cwd: fx.wt });
+      for (const harness of ["claude", "pi", "codex"]) assertFixerDispatchPayload({ harness, payload: buildFixerDispatchPayload({ harness, plan: unit, cwd: fx.wt }), plan: unit, tmpRoot: tmpRootOf(unit), cwd: fx.wt });
     });
   });
 }

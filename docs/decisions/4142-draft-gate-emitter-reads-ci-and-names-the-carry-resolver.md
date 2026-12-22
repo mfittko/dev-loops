@@ -8,6 +8,8 @@ Amends [ADR 0311](./0311-draft-gate-settles-green-ci-before-fan-out.md): `--ci-f
 
 The record is numbered by its PR, because issue 3906 already owns a record.
 
+Amended by [4241](./4241-inline-prior-round-is-a-carry-forward-fallback.md): decision 4, no refusal when no closed prior round qualifies.
+
 ## Context
 
 `emit-fanout-dispatch.mjs` refused a `draft_gate` emission without `--ci-file` (`ci_file_required`), and refused a re-gate without a carry-forward plan with a message that named `--prev-head <A>`. Each refusal sent the caller to run one more command and re-run the emitter. The gate coordinator ran `wait-pr-checks.mjs` in a separate step on every round only to feed the emitter. Seed rows 3414 and 3415 of `docs/refusal-recovery-audit.md` and L104 of the retro records show the cost.

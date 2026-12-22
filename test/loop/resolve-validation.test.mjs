@@ -612,6 +612,29 @@ test("an unconfigured repo keeps ci-authoritative complete on green CI and faile
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
+test("a failed trusted-base fetch resolves incomplete with the token and a re-runnable recovery", async () => {
+  const { repoRoot, headSha } = await fixture();
+  try {
+    execFileSync("git", ["remote", "set-url", "origin", path.join(repoRoot, "no-such-remote.git")], { cwd: repoRoot });
+    for (const extra of [[], ["--suite", "passing", "--tmp-root", "tmp/other dir"]]) {
+      const options = parseResolveValidationArgs([...args(headSha, extra.length ? "targeted" : "full-repository", "pre_approval_gate"), ...extra]);
+      const result = await resolveValidation(options, { repoRoot });
+      assert.equal(result.status, "incomplete");
+      assert.match(result.reason, /^trusted_base_fetch_failed: .*git fetch origin main failed/);
+      assert.match(result.recovery, /^dev-loops-run --repo-root \S+ cli\/index\.mjs gate resolve-validation /);
+      assert.ok(result.recovery.includes(`--repo-root ${repoRoot} `));
+      assert.ok(result.recovery.includes(`--gate pre_approval_gate --head-sha ${headSha}`));
+      // The command parses back to the same request.
+      const argv = execFileSync("sh", ["-c", `printf '%s\\0' ${result.recovery.split(" resolve-validation ")[1]}`], { encoding: "utf8" }).split("\0").filter(Boolean);
+      assert.deepEqual(parseResolveValidationArgs(argv), options);
+      const artifact = JSON.parse(await readFile(path.join(repoRoot, result.artifactPath), "utf8"));
+      assert.equal(artifact.reason, result.reason);
+      assert.deepEqual(artifact.suites, []);
+      assert.equal(artifact.recovery, undefined);
+    }
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
 test("an explicit ci-only block with an empty rollup stays incomplete", async () => {
   const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
   try {
@@ -646,6 +669,7 @@ test("ci-only fails closed on red, pending, missing and wrong-head CI", async ()
       assert.equal(artifact.allPassed, false);
       assert.equal(artifact.authority, undefined);
       if (reason) assert.match(artifact.reason, reason);
+      assert.doesNotMatch(result.reason ?? "", /^trusted_base_fetch_failed/);
     }
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
   }

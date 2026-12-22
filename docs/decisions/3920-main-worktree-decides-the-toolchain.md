@@ -10,6 +10,8 @@ Amends [0117](./0117-self-hosting-gates-run-the-review-root-toolchain.md) for th
 
 Amends [0226](./0226-cli-delegates-gate-loop-pr-to-source-checkout.md) for the delegation target and its trust statement.
 
+Amended by [4257](./4257-absolute-script-path-selects-the-toolchain-root.md): an absolute script path selects its own toolchain root under the same trust rule.
+
 ## Context
 
 The launcher `.claude/bin/dev-loops-run` runs the code of the nearest directory above its working directory whose `package.json` is named `dev-loops` and that has a `scripts/` directory. `--repo-root <dir>` sets that working directory. The gate tooling passes a PR worktree as `--repo-root`. A PR author controls that worktree, so a PR in another repository could imitate a dev-loops checkout and run its own scripts with the reviewer's credentials. The CLI delegation of 0226 has the same gap for `gate`, `loop` and `pr`, because Pi runs commands with the PR worktree as the working directory.
