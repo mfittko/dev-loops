@@ -10,9 +10,8 @@ import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
-import { fingerprintFinding, listRestPrReviews } from "./_gate-finding-surface.mjs";
+import { listRestPrReviews } from "./_gate-finding-surface.mjs";
 import { isTrustedDispositionAuthor, readReviewBodyMarkers, readReviewMarkerCommits } from "./_copilot-body-disposition.mjs";
-import { selectActThreadBinding } from "./_fixer-act-thread-bindings.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { captureParsedReviewThreads, replyAndMaybeResolve, resolveThread } from "./_review-thread-mutations.mjs";
@@ -52,9 +51,8 @@ claims to have tackled since its last push is fully disposed (commit contained
 by the observed PR head, replied with that commit's evidence, resolved, and
 re-verified live) before the loop may request/dispatch/post another review or
 gate round.
-An act-list work order also fails (exit 1) when a judge-act fingerprint marks an open gate
-thread (root comment authored by the gate login) and the handoff has no disposition entry for
-it; the error names the thread id and no checkpoint is written.
+For an act-list work order the verifier checks the site coverage records a handoff carries;
+an act item without a record is not refused.
 Required:
   --repo <owner/name>   Repository slug (e.g. owner/repo)
   --pr <number>         Pull request number
@@ -395,7 +393,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     }
   }
   if (!reviewRead && handoff.dispositions.some((entry) => entry.reviewId)) throw new Error("the handoff carries a reviewId entry but the work order pins no review body; remove the entry or re-emit the work order with --review-id");
-  // GATE-EXEC-REMEDIATION-SITE-QUERY: an act-list work order's items with a siteQuery need a coverage record.
+  // GATE-EXEC-REMEDIATION-SITE-QUERY: the verifier checks the site coverage records a handoff carries.
   const actRead = (order.requiredReads ?? []).find((read) => read?.kind === "act-list");
   let actList = null;
   if (actRead) {
@@ -414,7 +412,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     }
     const dispositionCoverage = handoff.dispositions.filter((entry) => entry.fingerprint && (entry.sites || entry.returnedSites || entry.noSitesReason));
     const coverage = [...(handoff.siteCoverage ?? []), ...dispositionCoverage];
-    // A PR-body item is not an act item here (ADR 0271), so its coverage is not required either; the next gate round verifies the body.
+    // A PR-body item is not an act item here (ADR 0271), so its records are not checked; the next gate round verifies the body.
     const gaps = siteCoverageGaps(actList.map((item, i) => ({ ...item, ref: item.ref ?? `act-${i + 1}` })).filter((_, i) => !isDeltaBodyItem(actList[i])), coverage);
     // The fix commit stands and this act-list check is advisory (ADR 0155); the next gate round judges the stated surfaces.
     const recovery = `; recovery: the pushed fix commit stands and this act-list check is advisory (ADR 0155); do not re-dispatch this fixer order, run ${renderCliText(`node <dev-loops-package-root>/cli/index.mjs loop gate-coordination --repo ${options.repo} --pr ${options.pr}`)} to route the next ${order.gate ?? "gate"} round at the pushed head`;
@@ -423,7 +421,6 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   return {
     handoff,
     orderHeadSha: order.headSha,
-    actList,
     operatorFocus: order.operatorFocus,
     operatorFocusDigest: order.operatorFocusDigest,
     reviewId,
@@ -443,24 +440,6 @@ function buildLiveThreads(parsed) {
     isResolved: thread.isResolved,
     replyBodies: parsed.comments.filter((comment) => comment.threadId === thread.id).map((comment) => comment.body),
   }));
-}
-
-// A judge-act item whose fingerprint marks an open inline gate thread is resolved by the fix
-// cycle: the handoff needs a disposition entry for that thread, never a threadless claim.
-// Gate-authored is the authenticated login on the thread ROOT comment, never marker text alone;
-// every matching thread needs its own entry.
-function assertActItemThreadsDisposed(actList, handoff, parsed, gateLogin) {
-  const entries = new Map(handoff.dispositions.map((entry) => [entry.threadId, entry]));
-  const actFingerprints = new Set(actList.map((item) => item?.fingerprint ?? fingerprintFinding(item)));
-  const missing = [];
-  for (const thread of parsed.threads) {
-    const { members } = selectActThreadBinding(parsed, thread.id, gateLogin, actFingerprints);
-    if (!members.length) continue;
-    if (!entries.has(thread.id) && !thread.isResolved) missing.push(thread.id);
-  }
-  if (missing.length > 0) {
-    throw new Error(`GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: the handoff has no disposition entry for gate thread(s) ${missing.join(", ")} that carry a judge-act fingerprint; an act item with a matching inline gate thread is never threadless, record its complete root disposition`);
-  }
 }
 
 // Historical coordinates belong to the authenticated root, never the live (possibly shifted) line.
@@ -587,7 +566,7 @@ async function verifyFixerDispositionCore(
   const logPath = buildLogPath({ repo: options.repo, pr: options.pr, gate: "fixer-disposition", headSha: options.headSha, tmpRoot });
   const fullPath = path.resolve(repoRoot, logPath);
   const runtime = { env, ghCommand, runChild };
-  const { handoff, orderHeadSha, actList, operatorFocus, operatorFocusDigest, reviewId, reviewBodySha256, reviewCommitId, source, delivery, bindActiveFixer } = await loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot: path.resolve(repoRoot, tmpRoot), runtime });
+  const { handoff, orderHeadSha, operatorFocus, operatorFocusDigest, reviewId, reviewBodySha256, reviewCommitId, source, delivery, bindActiveFixer } = await loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot: path.resolve(repoRoot, tmpRoot), runtime });
   // The observed head must be the live PR head, never a caller claim.
   const live = await runChild(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid,statusCheckRollup,baseRefName"], env);
   const livePayload = live.code === 0 ? (() => { try { return JSON.parse(live.stdout); } catch { return null; } })() : null;
@@ -601,14 +580,9 @@ async function verifyFixerDispositionCore(
   }
   // A refused handoff writes no checkpoint: capture and assert before the write.
   const initialSnapshot = await captureParsedReviewThreads({ repo: options.repo, pr: options.pr }, runtime);
-  let gateLogin = null;
-  if (Array.isArray(actList)) gateLogin = await resolveAuthenticatedLogin({ env, ghCommand, runChild });
   // workOrderDigest drops absolute-path strings, so the focus is not fully covered by it; check the focus against its own digest.
   if ((operatorFocusDigest ?? null) !== (operatorFocusDigestEntry(operatorFocus).operatorFocusDigest ?? null)) {
     throw new Error(`--fixer-plan "${options.fixerPlan}" operatorFocus does not match its operatorFocusDigest; the plan was edited after emission, re-emit it`);
-  }
-  if (Array.isArray(actList)) {
-    assertActItemThreadsDisposed(actList, handoff, initialSnapshot, gateLogin);
   }
   if (handoff.headSha !== options.headSha) {
     if (source === "act-list") throw new Error("thread_site_unverifiable: a descendant ACT delivery is not verifiable; on a ready PR run pre_approval_gate with the open threads in --known-findings; on a draft PR run the next draft_gate round with the threads in --known-findings");

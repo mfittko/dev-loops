@@ -6,6 +6,8 @@ Accepted, 2026-12-17 ([issue 4162](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [ADR 2149](./2149-review-gate-follow-up-round.md) for decision items 1, 3 and 4. Every other decision of that record stays in force.
 
+Amended by [4167](./4167-review-ledger-marker-binds-posted-review.md): a posted review names its ledger (item 1), and the text limits count code points, with 320 for a carried summary (item 5).
+
 ## Context
 
 ADR 2149 item 1 takes the latest closed `review` ledger of another head as the previous round. A ledger closes when the judge finishes, before the review is posted. When the head moves before the post, the round at the new head follows a round that the author never saw. It reviews only the change since that round and lists the unseen findings as `not_addressed` earlier items, without inline comments. A consumer reported 56 findings of a stale round (10 medium) that reached the author as one inline finding and 55 earlier items.

@@ -521,7 +521,7 @@ test("Claude coordinator dispatch carries the dev-loop model resolved from the c
     assert.equal(result.code, 0, result.stderr);
     assert.equal(out.dispatchPayload.model, "sonnet");
     assert.equal(out.workOrderDigest, zero.workOrderDigest);
-    assert.equal("model" in (await emit(ctx, "codex", "direct")).out.dispatchPayload, false);
+    for (const harness of ["pi", "codex"]) assert.equal("model" in (await emit(ctx, harness, "direct")).out.dispatchPayload, false, harness);
   });
 });
 

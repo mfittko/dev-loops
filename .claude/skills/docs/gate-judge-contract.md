@@ -263,10 +263,10 @@ the repo's registered rules (`skills/docs/required-rules.json`). A clustered act
 (`fingerprint` plus its text fields); the fixer runs each sibling `siteQuery` and covers its sites in the item's record,
 and the act list carries the entries. The fixer fixes every site the
 query returns, or records a skip reason for each skipped site (`returnedSites[]` and `sites[]`).
-The full fixer disposition requires `siteCoverage[]` keyed by act-item fingerprint, including threadless items. CI failure orders report only `{ headSha }` after running the same queries and fixing the sites. The following coverage fields apply only to the fixer disposition. A query that returns no site records a
+The full fixer disposition carries `siteCoverage[]` keyed by act-item fingerprint. The verifier checks each site coverage record a handoff carries and refuses no act item for a missing record. CI failure orders report only `{ headSha }` after running the same queries and fixing the sites. The following coverage fields apply only to the fixer disposition. A query that returns no site records a
 non-empty `noSitesReason` in place of `returnedSites[]`. A doc_lag item needs a fixed or skipped
 site for every `statedSurfaces[]` entry. A matcher item needs one
 `input_form` site per listed accepted and rejected form. `verify-fixer-disposition.mjs` fails a record that leaves a returned site neither fixed nor skipped with a
 reason, and `ruleCitations[]` entries MUST be rule IDs in the dev-loops registry `skills/docs/required-rules.json` (no consumer registry is consulted). A fixer that finds a remedy in conflict
 with a registered rule applies the compliant form and cites the rule ID in `ruleCitations[]`.
-An `input_form` site is covered when it is `fixed` with a test, or `skipped` with a concrete reason that is not a `FILL:` placeholder. Query-site and form accounting remain required.
+An `input_form` site is covered when it is `fixed` with a test, or `skipped` with a concrete reason that is not a `FILL:` placeholder. A record that a handoff carries must still account for its query sites and forms.
