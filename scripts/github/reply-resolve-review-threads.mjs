@@ -322,9 +322,9 @@ function selectNewestMatchingComment(parsed, threadId, author) {
 function hasMessageMapEntry(messageMap, threadId) {
   return messageMap !== null && Object.prototype.hasOwnProperty.call(messageMap, threadId);
 }
-export function planBatchReplyTargets(parsed, author) {
+export function planBatchReplyTargets(parsed, author, { includeResolved = false } = {}) {
   // An all-untrusted or trust-incomplete thread is no target (ADR 0238): skip it even when its message map carries an entry.
-  const eligibleThreads = parsed.threads.filter((thread) => !thread.isResolved && !thread.untrusted && !thread.trustIncomplete);
+  const eligibleThreads = parsed.threads.filter((thread) => (includeResolved || !thread.isResolved) && !thread.untrusted && !thread.trustIncomplete);
   const matchedTargets = [];
   let skippedThreadCount = 0;
   for (const thread of eligibleThreads) {
