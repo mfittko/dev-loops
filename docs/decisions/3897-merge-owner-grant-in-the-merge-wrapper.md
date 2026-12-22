@@ -74,5 +74,5 @@ A token injected into the command, a session-id or process-ancestry marker, an o
 
 ## Amendments to earlier records
 
-- ADR 3744: the runtime guard in the merge script is the boundary. The plain name check stays as a first line.
+- ADR 3744: the runtime guard in the merge script is the boundary. The plain name check stays as a first line. The runtime guard tokenizes the grant text to match the run's arguments, which replaces the "no parsing" clause of the ADR 3744 non-goal.
 - ADR 0315: the approval directory also holds the `merge-owner/` grant directory, which no record reader reads. The Limits gain the grant bypass.
