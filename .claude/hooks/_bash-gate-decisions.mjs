@@ -192,8 +192,8 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "GATE_COORDINATOR_DISPATCH_SCOPE": "return the typed round result to the dev-loop coordinator",
   "GATE_DISPATCH_NOT_VERBATIM": "relay the emitted dispatchPrompt byte for byte",
   "MAIN_AGENT_FIXER_VIA_COORDINATOR": "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n>` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator, which emits the fixer work order",
-  MERGE_PR_COMMIT_PLUMBING: "commit with a plain `git -C <worktree> commit`: no `GIT_INDEX_FILE`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG_*`, `--git-dir`, `--work-tree`, `--config-env`, `-c filter.*`, `-c core.attributesFile`, `-c core.worktree` or `commit-tree`; pass a message that trips this check with `git commit -F <file>`, and run any read that needs one of these as a separate call",
-  "MERGE_ASK_APPROVAL_NAME_HIT":"read the file with the Read tool, or drop the file name from the command",
+  MERGE_PR_COMMIT_PLUMBING: "commit with a plain `git -C <worktree> commit`: no `GIT_INDEX_FILE`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG_*`, `--git-dir`, `--work-tree`, `--config-env`, `-c filter.*`, `-c core.attributesFile`, `-c core.worktree` or `commit-tree`; pass a message that trips this check with `git commit -F <file>`; run a read as a separate call with `git -C <worktree>` in place of the listed options; a search for one of these words drops the leading dashes or uses the Read tool",
+  "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
   MERGE_PR_OWNER: "read merge-pr.mjs with the Read tool; only the main session runs it",
 });
@@ -310,8 +310,10 @@ export function decideMergeScriptCommitDeny({ command, role, mergeScriptDirty })
   return {
     ruleId: null,
     reason: withHookMarker("MERGE_PR_OPERATOR_COMMIT",
-      `The ${flat(normalizeAgentType(role))} agent may not commit in ${lanes}: scripts/github/merge-pr.mjs there differs from HEAD, or git cannot report its state. ` +
-      "The operator commits the merge wrapper edit. Hand back with the edit uncommitted. The next LOCAL-COMMIT-BEFORE-EXIT stop block is expected, and the second stop passes."),
+      `The ${flat(normalizeAgentType(role))} agent may not commit: no subagent commit runs in any worktree while these worktrees are in this state: ${lanes}; scripts/github/merge-pr.mjs there differs from HEAD, or its state cannot be verified. ` +
+      (mergeScriptDirty.some(({ error }) => !error) ? "The operator commits the merge wrapper edit of a worktree with no named error. " : "") +
+      (mergeScriptDirty.some(({ error }) => error) ? "For a worktree with a named error, the orchestrator clears that cause and resumes the lane. " : "") +
+      "Hand back with your changes uncommitted. The next LOCAL-COMMIT-BEFORE-EXIT stop block is expected, and the second stop passes."),
   };
 }
 
