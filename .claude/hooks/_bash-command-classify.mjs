@@ -1847,6 +1847,61 @@ export function commandIsSleepLoop(command) {
   return heads.some((h) => LOOP.test(h ?? "")) && heads.includes("sleep");
 }
 
+/** The heads a bounded sleep loop may run; none of them can reach GitHub, so a GitHub poll stays denied. */
+const BOUNDED_LOOP_HEADS = new Set(["for", "break", "sleep", "test", "[", "grep", "pgrep", "jq", "echo"]);
+
+/**
+ * Whether COMMAND holds exactly one `for <letter> in {a..b}` loop whose sleep time is at most 170 seconds: rounds times the sum of all
+ * integer `sleep` arguments. Refused: an incomplete parse, any character outside tab, newline and printable ASCII, any `$`, parenthesis,
+ * backtick or backslash-newline, a `{` other than the one of the brace range, a heredoc, an assignment, a bare `&`, a redirection other than
+ * `>/dev/null`, `2>/dev/null` and `2>&1`, a redirection without a command word (`done` with a redirection included), an unlisted head, a `test`
+ * or `[` argument `-v`, `-t`, `=~`, `-regex-match` or `-pcre-match` or with `*`, `?`, `[`, `^`, `#` or a non-leading `~`, a `grep` argument that
+ * starts with `-` and is not `-` plus letters and digits, a `break` or `sleep` argument that is no positive integer, and a brace endpoint over 9 digits.
+ * The bound covers sleep time only; a body command that blocks is not bounded. Residual: a glob in a `grep` argument can expand to a file name
+ * that starts with `-` and holds a long option, such as `--filter=...` or `-q-filter=...`, which matters only where `grep` is ugrep without the
+ * harness wrapper.
+ * @param {string} command @returns {boolean}
+ */
+export function commandIsBoundedSleepLoop(command) {
+  const { segments, incomplete } = tokenizeShellCommand(command);
+  // `$`, a second `{` and backslash-newline can make the shell run or assign what the tokenizer does not see.
+  // The shell and the tokenizer can split words differently on a character outside tab, newline and printable ASCII.
+  if (incomplete || /[^\t\n -~]|[()`$]|\\\n/.test(command) || command.split("{").length !== 2) return false;
+  let loops = 0;
+  let rounds = 0;
+  let slept = 0;
+  for (const seg of segments) {
+    if (seg.heredocs.length || seg.sep === "&") return false;
+    if (seg.words.some((w) => /[()`]/.test(w.value) || ENV_ASSIGNMENT_WORD_RE.test(w.value) || (w.op !== undefined && !/^(?:2?>\/dev\/null|2>&1)$/.test(w.value)))) return false;
+    let words = seg.words.filter((w) => w.op === undefined);
+    if (words[0]?.raw === "do") words = words.slice(1);
+    else if (words.length === 1 && words[0].raw === "done") words = [];
+    // zsh runs $NULLCMD for a redirection without a command word.
+    if (!words.length) {
+      if (seg.words.some((w) => w.op !== undefined)) return false;
+      continue;
+    }
+    const [head, ...args] = words.map((w) => w.value);
+    if (!BOUNDED_LOOP_HEADS.has(head)) return false;
+    // A glob (zsh extendedglob included) can expand to `-t` or `-v`; zsh assigns MATCH for a regex match (`=~` has a non-leading `~`).
+    if ((head === "test" || head === "[") && args.some((a) => /[*?[^#]|.~|^-(?:regex|pcre)-match$/.test(a))) return false;
+    // `grep` may be ugrep, whose long options run commands.
+    if (head === "grep" && args.some((a) => a.startsWith("-") && !/^-[A-Za-z0-9]+$/.test(a))) return false;
+    // `test -v`/`-t` and `break` evaluate an argument as arithmetic, which assigns.
+    if ((head === "test" || head === "[") && args.some((a) => a === "-v" || a === "-t")) return false;
+    if (head === "break" && args.some((a) => !/^[1-9]\d*$/.test(a))) return false;
+    if (head === "sleep") {
+      if (args.length !== 1 || !/^[1-9]\d*$/.test(args[0])) return false;
+      slept += Number(args[0]);
+    } else if (head === "for") {
+      const range = /^\{(-?\d{1,9})\.\.(-?\d{1,9})\}$/.exec(words[3]?.raw);
+      if (++loops > 1 || words.length !== 4 || !/^[a-z]$/.test(args[0]) || words[2].raw !== "in" || !range) return false;
+      rounds = Math.abs(Number(range[2]) - Number(range[1])) + 1;
+    }
+  }
+  return loops === 1 && rounds * slept <= 170;
+}
+
 /**
  * The probe commands of every `loop wait-until` call in COMMAND (`cli/index.mjs loop wait-until` and `scripts/loop/wait-until.mjs` spellings): the words after the literal `--`, joined as shell text.
  * `loop wait-until` runs that argv itself, so no segment head names it; the Bash gate classifies each probe as its own command (the way a wrapper head such as `xargs` is unwrapped).
@@ -1922,8 +1977,8 @@ const WAIT_PROBE_FAMILY_RE = new RegExp(
  *
  *   (1) `nohup`/`disown`/`tmux new-session`/`screen -dm` anywhere in a command segment — denied
  *       UNCONDITIONALLY, with NO wait/probe-family requirement.
- *   (2) Any loop that sleeps (`commandIsSleepLoop`), whatever its condition — denied UNCONDITIONALLY — it IS
- *       the backgrounding signal. A data heredoc body never counts.
+ *   (2) Any loop that sleeps (`commandIsSleepLoop`), whatever its condition, except a bounded `for` loop
+ *       (`commandIsBoundedSleepLoop`). A data heredoc body never counts.
  *   (3) OPTION-C, prevention-only scope: a bare `&` background (`commandHasBareBackgroundOperator`,
  *       including a `timeout …`/`env …`/`sh -c` wrapper of it) that ALSO references the wait/probe
  *       FAMILY anywhere in the command string (`WAIT_PROBE_FAMILY_RE`) — a coarse substring/family
@@ -1963,8 +2018,8 @@ export function commandContainsDetachedWaitTool(command) {
     return true;
   }
 
-  // (2) Unconditional sleep-loop ban — any loop that sleeps (commandIsSleepLoop).
-  if (commandIsSleepLoop(whole)) {
+  // (2) Sleep-loop ban: any loop that sleeps, except a bounded `for` loop.
+  if (commandIsSleepLoop(whole) && !commandIsBoundedSleepLoop(whole)) {
     return true;
   }
 
