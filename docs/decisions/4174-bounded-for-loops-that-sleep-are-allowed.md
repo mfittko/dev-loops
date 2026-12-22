@@ -49,4 +49,4 @@ ADR 0244 denies every shell loop that sleeps. A loop with a fixed end cannot pol
 
 A short local check needs no separate script. For a command that the agent started in the background, the harness exit notice stays the sanctioned wait. Pi does not enforce the rule yet.
 
-Residual: a glob in a `grep` argument can expand to a file name that starts with `--`. This matters only where `grep` is ugrep without the harness wrapper.
+Residual: a glob in a `grep` argument can expand to a file name that starts with `-` and holds a long option, such as `--filter=...` or `-q-filter=...`. This matters only where `grep` is ugrep without the harness wrapper.

@@ -1857,7 +1857,8 @@ const BOUNDED_LOOP_HEADS = new Set(["for", "break", "sleep", "test", "[", "grep"
  * or `[` argument `-v`, `-t`, `=~`, `-regex-match` or `-pcre-match` or with `*`, `?`, `[`, `^`, `#` or a non-leading `~`, a `grep` argument that
  * starts with `-` and is not `-` plus letters and digits, a `break` or `sleep` argument that is no positive integer, and a brace endpoint over 9 digits.
  * The bound covers sleep time only; a body command that blocks is not bounded. Residual: a glob in a `grep` argument can expand to a file name
- * that starts with `--`, which matters only where `grep` is ugrep without the harness wrapper.
+ * that starts with `-` and holds a long option, such as `--filter=...` or `-q-filter=...`, which matters only where `grep` is ugrep without the
+ * harness wrapper.
  * @param {string} command @returns {boolean}
  */
 export function commandIsBoundedSleepLoop(command) {

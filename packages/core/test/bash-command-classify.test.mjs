@@ -2344,6 +2344,8 @@ test("commandContainsDetachedWaitTool allows a for loop with literal rounds and 
     "for i in {1..3}; do test -f f && break 1; sleep 1; done",
     "for i in {1..3}; do test -s ~/f && break; sleep 1; done",
     "for i in {1..3}; do\n\tgrep -q -E done ~/log && break; sleep 1; done",
+    "for i in {1..3}; do [ -s f ] && break; sleep 1; done",
+    "for i in {1..3}; do jq -e .ok f && break; sleep 1; done",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), false, cmd);
 });
 
