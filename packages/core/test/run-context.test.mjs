@@ -886,6 +886,27 @@ test("ensureLaneRunContext mints through ensureRunId and ensureRunId atomic reus
   assert.equal(readRunContext({ root: broken.root }).runId, replaced.runId);
 });
 
+test("carrier-free Claude startup refuses a FIFO without replacing the lane entry", () => {
+  const { root } = laneWorktree(null);
+  const file = runContextPath(root);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // Model a replaceable FIFO with a regular stand-in, so the test needs no platform-specific pipe creation.
+  fs.writeFileSync(file, "pipe endpoint");
+  const fifo = { isFile: () => false, isSymbolicLink: () => false };
+  const fifoFs = {
+    ...fs,
+    lstatSync(target) { return target === file ? fifo : fs.lstatSync(target); },
+    fstatSync() { return fifo; },
+  };
+  assert.throws(() => ensureLaneRunContext({ env: { [CLAUDE_HARNESS_MARKER]: "1" }, cwd: root, fs: fifoFs }), {
+    code: "RUN_CONTEXT_NOT_REGULAR_FILE",
+    path: file,
+    message: /remove the non-regular entry and retry the claim/,
+  });
+  assert.equal(fs.readFileSync(file, "utf8"), "pipe endpoint");
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(file)]);
+});
+
 test("ensureLaneRunContext excludes the run-context file once in the common git dir", () => {
   const common = makeTempRoot();
   fs.mkdirSync(path.join(common, "info"));
