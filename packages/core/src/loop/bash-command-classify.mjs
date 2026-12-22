@@ -1803,8 +1803,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
- * `for f in a; do echo $f; done; sleep 1` is denied; split the call. A loop inside a child shell's payload is the exception: it counts
- * only with a `sleep` among that shell's payloads. A backtick substitution body is read as shell too.
+ * `for f in a; do echo $f; done; sleep 1` is denied; split the call. A backtick substitution body is read as shell too.
  * @param {string} command @returns {boolean}
  */
 export function commandIsSleepLoop(command) {
@@ -1890,7 +1889,6 @@ export function commandIsSleepLoop(command) {
         }
       }
       // The payload's own heads join the outer list, so `while true; do sh -c 'sleep 5'; done` counts.
-      const from = heads.length;
       for (const p of payloads) {
         const t = tokenizeShellCommand(p);
         if (!t.incomplete) {
@@ -1898,9 +1896,6 @@ export function commandIsSleepLoop(command) {
           flatTicks(t.ticks);
         } else if (commandIsSleepLoop(p)) heads.push("while", "sleep");
       }
-      // A child shell's loop cannot repeat a `sleep` outside that shell, so it counts only with a `sleep` among its own payloads (`eval` runs here).
-      // shortcut: an exported or written `sleep` that the child calls by name is missed; drop this filter if one shows up.
-      if (head !== "eval" && !heads.includes("sleep", from)) heads.push(...heads.splice(from).filter((h) => !LOOP.test(h ?? "")));
       for (const w of seg.words) for (const s of w.subs) flat(s.segments, text);
     }
   };

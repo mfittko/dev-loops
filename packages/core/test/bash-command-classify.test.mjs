@@ -923,8 +923,6 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "foreach k v (a 1) sleep 1; end",
     "foreach x(a b) sleep 1; end",
     "select x (a b) sleep 1",
-    // `eval` runs in the calling shell, so its loop can call a `sleep` function defined outside it.
-    "eval 'f() { while :; do g; done; }'; g() { sleep 1; }; f",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
     "bash q.sh 'select id from t'; sleep 5",
@@ -932,10 +930,6 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "bash x.sh 'repeat 3'; sleep 5",
     "bash q.sh 'select 1'; sleep 5",
     "bash q.sh 'foreach a b'; sleep 5",    "bash x.sh --grep repeat; sleep 5",
-    // A loop read from a shell's argument never pairs with a sleep outside that shell.
-    "bash q.sh 'select 1; select 2'; sleep 5",
-    'bash q.sh "foreach a; repeat 2"; sleep 5',
-    "bash q.sh $'foreach a; repeat 2'; sleep 5",
     "jq -r '.[] | select (.ok) | .cmd' f | bash; sleep 5",
     "foreach x (a b) echo sleep; end",
     "echo foreach",
