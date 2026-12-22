@@ -14,13 +14,15 @@ function inspectPolicyFile(repoRoot: string, file: string) {
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) return null;
   const realFile = fs.realpathSync.native(file);
   const relative = path.relative(repoRoot, realFile);
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+  const outsideCheckout = relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+  if (outsideCheckout && file !== path.join(repoRoot, 'package.json')) {
     throw new Error('Merge-policy input is outside the checkout');
   }
   const stat = fs.statSync(realFile);
   if (!stat.isFile() || stat.size > MAX_POLICY_FILE_BYTES) throw new Error('Unsafe merge-policy input');
   fs.accessSync(realFile, fs.constants.R_OK);
-  return { realFile, stat };
+  // An external regular manifest only supplies optional version diagnostics. Never open it.
+  return outsideCheckout ? null : { realFile, stat };
 }
 
 function readPolicyFile(repoRoot: string, file: string): string | null {

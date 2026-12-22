@@ -164,20 +164,36 @@ function inspectCheckout(repoRoot: string, cwd: string, strict: boolean): {
 
 // Read Git's local and worktree layers; do not let an inherited file, command
 // config, or global/system layer supply an origin that exempts a write.
-const ORIGIN_PROBE = 'env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --show-scope --show-origin --null --get-all remote.origin.url';
+// Bound stdout before Pi buffers it, with one extra byte to detect truncation.
+// Git diagnostics are not used; preserve its failure status through the pipe.
+const MAX_ORIGIN_PROBE_BYTES = 16 * 1024;
+const ORIGIN_PROBE = 'set -o pipefail; env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --show-scope --show-origin --null --get-all remote.origin.url'
+  + ` 2>/dev/null | head -c ${MAX_ORIGIN_PROBE_BYTES + 1}`;
 
-function originSlug(output: string): string | null {
+function originCandidate(output: string, repoRoot: string) {
+  if (Buffer.byteLength(output) > MAX_ORIGIN_PROBE_BYTES) return null;
   const fields = output.split('\0');
   if (fields.pop() !== '' || fields.length % 3 !== 0) return null;
   const local: string[] = [];
   const worktree: string[] = [];
+  const paths = new Set<string>();
   for (let i = 0; i < fields.length; i += 3) {
     const [scope, source, value] = fields.slice(i, i + 3);
     if (!source.startsWith('file:') || (scope !== 'local' && scope !== 'worktree')) return null;
+    // Keep Git's exact path semantics, including symlinks before `..` in relative includes.
+    const file = source.slice('file:'.length);
+    paths.add(path.isAbsolute(file) ? file : `${repoRoot}${path.sep}${file}`);
     (scope === 'worktree' ? worktree : local).push(value);
   }
   const effective = worktree.length > 0 ? worktree : local;
-  return effective.length === 1 ? normalizeGitHubRepoSlug(effective[0]) : null;
+  const slug = effective.length === 1 ? normalizeGitHubRepoSlug(effective[0]) : null;
+  return slug ? { slug, paths } : null;
+}
+
+function originSourceSnapshot(file: string) {
+  const stat = fs.statSync(file, { bigint: true });
+  if (!stat.isFile()) throw new Error('Git origin source is not a regular file');
+  return stat;
 }
 
 export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string, strict = false): Promise<RepoContext> {
@@ -201,12 +217,17 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
     try {
       const options = { cwd: repoRoot, timeout: REPO_RESOLUTION_TIMEOUT_MS };
       const remote = await exec(ORIGIN_PROBE, options);
-      const candidate = remote.code === 0 && !remote.killed ? originSlug(remote.stdout ?? '') : null;
+      const candidate = remote.code === 0 && !remote.killed ? originCandidate(remote.stdout ?? '', repoRoot) : null;
       if (candidate) {
-        // Re-read the scoped values and source paths, not just the .git pointer:
-        // a separate/common config can change without touching the pointer.
+        // Confirm the live reported sources as well as the captured output: a
+        // separate/common config can change without touching the .git pointer.
+        const sources = [...candidate.paths].map(file => ({ file, before: originSourceSnapshot(file) }));
         const confirm = await exec(ORIGIN_PROBE, options);
-        if (confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout) repoSlug = candidate;
+        if (confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout && sources.every(({ file, before }) => {
+          const after = originSourceSnapshot(file);
+          return after.dev === before.dev && after.ino === before.ino && after.size === before.size
+            && after.ctimeNs === before.ctimeNs && after.mtimeNs === before.mtimeNs;
+        })) repoSlug = candidate.slug;
       }
     } catch {
       // Keep the checkout when only the origin lookup fails.

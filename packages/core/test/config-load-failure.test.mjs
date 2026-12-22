@@ -6,6 +6,7 @@ import { test } from "bun:test";
 
 import {
   loadDevLoopConfig,
+  loadDevLoopConfigStrict,
   configLoadFailure,
   assertConfigLoaded,
   ConfigLoadFailedError,
@@ -121,6 +122,35 @@ test("assertConfigLoaded passes a clean load and throws a typed error otherwise"
       return true;
     });
   });
+});
+
+test("a checkout manifest reader refusal is collected and only the strict loader throws", async () => {
+  await withRepo("version: 1\n", async (repoRoot) => {
+    const manifest = path.join(repoRoot, "package.json");
+    const options = { repoRoot, readCheckoutFile(file) {
+      if (file === manifest) throw new Error("fixture reader refused the manifest");
+      return file === path.join(repoRoot, ".devloops") ? "version: 1\nautonomy:\n  humanMergeOnly: false\n" : null;
+    } };
+    const load = await loadDevLoopConfig(options);
+    assert.equal(load.checkoutVersion, null);
+    assert.equal(load.config.autonomy.humanMergeOnly, false);
+    assert.equal(load.errors.length, 1);
+    assert.equal(load.errors[0].path, manifest);
+    assert.match(load.errors[0].message, /package\.json: .*fixture reader refused the manifest/);
+    await assert.rejects(loadDevLoopConfigStrict(options), (error) => {
+      assert.ok(error instanceof ConfigLoadFailedError);
+      assert.deepEqual(error.configError, configLoadFailure(load));
+      return true;
+    });
+  });
+});
+
+test("a null checkout manifest read does not fall back to disk or create a load error", async () => {
+  await withRepo("version: 1\n", async (repoRoot) => {
+    const load = await loadDevLoopConfigStrict({ repoRoot, readCheckoutFile: () => null });
+    assert.equal(load.checkoutVersion, null);
+    assert.deepEqual(load.errors, []);
+  }, { packageJson: { name: "dev-loops", version: "9.9.9" } });
 });
 
 test("formatCliError carries code and configError for a ConfigLoadFailedError", async () => {

@@ -1260,7 +1260,7 @@ test("AC3a: an explicit --repo proven foreign to the managed slug passes through
 });
 
 // Exercise the real .devloops-presence bridge (probeRepoContext) with only Git exec stubbed.
-const localOriginProbe = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --show-scope --show-origin --null --get-all remote.origin.url";
+const localOriginProbe = "set -o pipefail; env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --show-scope --show-origin --null --get-all remote.origin.url 2>/dev/null | head -c 16385";
 
 function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.git", duringOrigin } = {}) {
   const calls = [];
@@ -1287,6 +1287,7 @@ for (const metadata of ["dangling secondary config", "routine Git directory acti
     const gitDir = path.join(cwd, ".git");
     try {
       await mkdir(gitDir);
+      await writeFile(path.join(gitDir, "config"), "[remote \"origin\"]\n  url = git@github.com:acme/widgets.git\n");
       await writeFile(path.join(cwd, ".devloops.yaml"), "version: 1\n");
       if (metadata === "dangling secondary config") {
         await symlink("missing.json", path.join(cwd, ".devloops.json"));

@@ -1554,13 +1554,12 @@ function readPackageVersion(url) {
 /** Version of the running dev-loops (this package ships in lockstep with it). */
 const RUNNING_VERSION = readPackageVersion(OWN_PACKAGE_JSON);
 
-/** Version of the dev-loops source checkout at `repoRoot`, or null when it is not one. */
-function readCheckoutVersion(repoRoot, readCheckoutFile) {
-  const file = path.join(repoRoot, "package.json");
-  // A caller-supplied read policy can refuse unsafe manifests even though their version is optional.
-  const raw = readCheckoutFile?.(file);
+/** Version from the checkout manifest, or null when no dev-loops version is available. */
+function readCheckoutVersion(file, readCheckoutFile) {
+  // Let the loader record an explicit read-policy refusal; the version itself is optional.
+  const raw = readCheckoutFile ? readCheckoutFile(file) : undefined;
   try {
-    const pkg = JSON.parse(raw === undefined ? readFileSync(file, "utf8") : raw);
+    const pkg = JSON.parse(readCheckoutFile ? raw : readFileSync(file, "utf8"));
     return pkg?.name === "dev-loops" && typeof pkg.version === "string" ? pkg.version : null;
   } catch {
     return null;
@@ -2090,7 +2089,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
  * Load the dev-loop configuration with full precedence:
  *   repo .devloops > repo .pi/dev-loop/defaults.(yaml|yml|json) > extension defaults > built-in defaults
  *
- * The default disk reader reports config errors without throwing.
+ * Reports config errors, including explicit checkout manifest read refusals, without throwing.
  * Returns extension defaults (with built-in defaults as the final fallback) even when all repo-local config files are missing or broken.
  *
  * @param {LoadOptions} [options]
@@ -2107,7 +2106,17 @@ export async function loadDevLoopConfig(options = {}) {
   /** @type {ConfigLoadError[]} */
   const errors = [];
   const { readCheckoutFile } = options;
-  const checkoutVersion = readCheckoutVersion(repoRoot, readCheckoutFile);
+  const manifestPath = path.join(repoRoot, "package.json");
+  let checkoutVersion = null;
+  try {
+    checkoutVersion = readCheckoutVersion(manifestPath, readCheckoutFile);
+  } catch (error) {
+    errors.push({
+      path: manifestPath,
+      message: `package.json: Cannot read checkout manifest: ${error?.message ?? String(error)}`,
+      layer: "devloops",
+    });
+  }
 
   let merged = { ...BUILT_IN_DEFAULTS };
   merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot, checkoutVersion });
