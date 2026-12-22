@@ -91,7 +91,7 @@ test("a call with no act-list file, or a gate other than draft_gate and pre_appr
 test("a posted verdict blocked with no findings cause refuses blocked_without_findings and names the next step of each cause and sets recovery to them", async () => {
   const cases = [
     ["pre_approval_gate", ["unticked_checkboxes", "ci"], "rerun the pre_approval_gate at the current head so the acceptance-criteria and pr-checklist reviewers assess each unticked row; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails"],
-    ["draft_gate", ["size_budget", "ci"], "operator: approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails"],
+    ["draft_gate", ["size_budget", "ci"], "operator: approve the merge at this head for a size escalate, or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails"],
   ];
   for (const [gate, blockedBy, steps] of cases) {
     const io = makeIo({ markers: { [gate]: { blockedBy } } });
