@@ -47,6 +47,7 @@ import {
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
   commandNamesCommit,
+  commandNamesCommitPlumbing,
   shellWriteTargets,
   tokenizeShellCommand,
 } from "../src/loop/bash-command-classify.mjs";
@@ -2186,6 +2187,19 @@ test("a dev-loops-run script word is not joined to a cd target under tmp/ (issue
 test("commandNamesCommit is true for the word commit through quotes and backslashes (ADR 4299)", () => {
   for (const c of ["git commit -m x", 'git -C /wt com""mit -a', "git com\\mit", "git com\\\nmit", "git commit-tree HEAD^{tree}"]) assert.equal(commandNamesCommit(c), true, c);
   for (const c of ["git add scripts/github", "git ci -m x", "git log --grep committed"]) assert.equal(commandNamesCommit(c), false, c);
+});
+
+test("commandNamesCommitPlumbing reads command words and never a commit message (ADR 4299)", () => {
+  for (const c of [
+    "export GIT_DIR=x && git commit -m y",
+    "echo `git commit-tree HEAD`",
+    "env -u X git -C /wt commit-tree HEAD",
+    "eval 'git --git-dir=x commit'",
+    "GIT_DIR=x git commit -m 'unterminated",
+  ]) assert.equal(commandNamesCommitPlumbing(c), true, c);
+  for (const c of ["git commit -m '--git-dir'", "git commit -c HEAD", "git -c user.name=x commit -m y", "git log --grep 'commit-tree'"]) {
+    assert.equal(commandNamesCommitPlumbing(c), false, c);
+  }
 });
 
 test("commandNamesMergeScript is true for every command that names the script, data heredocs included (issue 3744)", () => {

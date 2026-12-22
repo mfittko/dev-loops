@@ -1354,13 +1354,39 @@ export function commandNamesCommit(command) {
   return /\bcommit\b/.test(command.replace(/\\\n|['"\\]/g, ""));
 }
 
+const PLUMBING_ENV_RE = /^GIT_(?:INDEX_FILE|DIR|WORK_TREE|CONFIG_\w*)=/;
+const PLUMBING_FLAG_RE = /^--(?:git-dir|work-tree|config-env)/;
+const PLUMBING_RAW_RE = /\bGIT_(?:INDEX_FILE|DIR|WORK_TREE|CONFIG_\w*)=|--(?:git-dir|work-tree|config-env)|\bcommit-tree\b|(?:^|\s)-c\s*(?:filter\.|core\.(?:attributesfile|worktree))/i;
+const MESSAGE_FLAG_RE = /^(?:-[a-zA-Z]*m|--message)$/;
+
 /**
- * Whether the command text names an index, git directory or work tree override, or `commit-tree` (ADR 4299).
- * The same stripped text as `commandNamesCommit`. No shell parsing.
+ * Whether the command holds an index, git directory, work tree or config override, or `git commit-tree` (ADR 4299).
+ * Judged on shell words, so a commit message never matches. Recurses into substitutions and shell `-c`/`eval` text. An unterminated quote or `$(` falls back to the raw text.
+ * shortcut: a command in a heredoc or pipe that feeds a shell is not seen; extend when a lane shows one.
  * @param {string} command @returns {boolean}
  */
 export function commandNamesCommitPlumbing(command) {
-  return /\bGIT_(?:INDEX_FILE|DIR|WORK_TREE)\b|--git-dir\b|--work-tree\b|\bcommit-tree\b/.test(command.replace(/\\\n|['"\\]/g, ""));
+  const tok = tokenizeShellCommand(command);
+  if (tok.incomplete) return PLUMBING_RAW_RE.test(command);
+  const walk = (segments) => segments.some((seg) => {
+    const words = seg.words.filter((w) => !w.op);
+    const message = (k) => MESSAGE_FLAG_RE.test(words[k - 1]?.value ?? "");
+    const shell = words.some((w) => /^(?:(?:ba|z|da|k)?sh|eval)$/.test(w.value.split("/").pop()));
+    return seg.words.some((w) => walk(w.subs.flatMap((sub) => sub.segments))) || words.some((w, k) => {
+      if (message(k)) return false;
+      if (PLUMBING_ENV_RE.test(w.value) || PLUMBING_FLAG_RE.test(w.value)) return true;
+      if (shell && isPayloadWord(words, k) && commandNamesCommitPlumbing(w.value)) return true;
+      if (w.value.split("/").pop() !== "git") return false;
+      let i = k + 1;
+      for (; words[i]?.value.startsWith("-"); i++) {
+        const option = words[i].value;
+        if (option === "-c" && /^(?:filter\.|core\.(?:attributesfile|worktree)(?:=|$))/i.test(words[i + 1]?.value ?? "")) return true;
+        if (/^(?:-[Cc]|--namespace)$/.test(option)) i++;
+      }
+      return words[i]?.value === "commit-tree";
+    });
+  });
+  return tok.ticks.some((t) => commandNamesCommitPlumbing(t.slice(1, -1))) || walk(tok.segments);
 }
 
 /**

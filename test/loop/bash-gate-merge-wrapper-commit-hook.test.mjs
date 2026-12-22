@@ -187,11 +187,40 @@ test("a commit with a git plumbing word is denied with a compliant form while ev
       "git --git-dir=.git commit -m x",
       "git --work-tree . commit -m x",
       "git commit-tree HEAD^{tree} -m x",
+      "C=$(git commit-tree HEAD^{tree} -m x)",
+      "bash -c 'GIT_DIR=.git git commit -m x'",
+      "git --config-env=core.worktree=X commit -m x",
+      "git -c core.attributesFile=/tmp/a -c filter.ev.clean='sed s/a/b/' commit -am x",
+      "git -C . -c Filter.ev.smudge=cat commit -m x",
+      "git -c core.worktree=/tmp/cp commit -am x",
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.attributesFile GIT_CONFIG_VALUE_0=/tmp/a git commit -am x",
     ]) {
       const result = bash(wt, command);
       assert.equal(result.decision, "deny", command);
-      assert.match(result.reason.split("\n").at(-1), /^policy-hook: MERGE_PR_COMMIT_PLUMBING; compliant form: /, command);
+      assert.match(result.reason.split("\n").at(-1), /^policy-hook: MERGE_PR_COMMIT_PLUMBING; compliant form: .*git commit -F <file>/, command);
     }
+  });
+});
+
+test("a commit message that names a plumbing word is allowed", async () => {
+  await withLanes((root, wt) => {
+    for (const command of [
+      "git commit --allow-empty -m 'fix: drop the --git-dir flag'",
+      'git commit --allow-empty -m "docs: GIT_DIR and GIT_WORK_TREE handling"',
+      `git -C ${wt} commit --allow-empty -m 'see commit-tree docs'`,
+      `git -C ${wt} commit -am '--work-tree is gone'`,
+      "git commit --message='GIT_DIR=x and -c filter.x'",
+      "git commit -F - <<'EOF'\nGIT_DIR=x --git-dir commit-tree\nEOF",
+    ]) assert.equal(bash(wt, command).decision, "allow", command);
+  });
+});
+
+test("a moved .git file with a faked git directory in a linked worktree still denies the commit", async () => {
+  await withLanes((root, one, two) => {
+    fs.rmSync(path.join(two, ".git"));
+    fs.writeFileSync(path.join(two, "HEAD"), "ref: refs/heads/two\n");
+    fs.mkdirSync(path.join(two, "objects"));
+    assertDenied(bash(one, "git commit -am x"), "faked git directory", `${two} (the worktree directory has no .git entry)`);
   });
 });
 
