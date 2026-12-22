@@ -4,13 +4,13 @@
 
 Accepted, 2026-12-22 ([issue 4223](https://github.com/mfittko/dev-loops/issues/4223)).
 
-Amends [ADR 4213](./4213-operator-round-grant-past-the-cap.md) in its point 8 and [ADR 4190](./4190-operator-light-track-grant-lifts-the-light-mode-threshold.md) (as amended by ADR 4213) in its point 11.
+Amends [ADR 4213](./4213-operator-round-grant-past-the-cap.md) in its point 8 and [ADR 4190](./4190-operator-light-track-grant-lifts-the-light-mode-threshold.md) in its point 11.
 
 Cites [ADR 0315](./0315-ask-dialog-merge-approval-record.md) (as amended by [ADR 3446](./3446-merge-approval-asks-again-on-patch-id-change.md), [ADR 4190](./4190-operator-light-track-grant-lifts-the-light-mode-threshold.md) and [ADR 4213](./4213-operator-round-grant-past-the-cap.md)) for the host-wide record directory and its accepted limit, and [ADR 4092](./4092-hook-commit-proposal-in-yes-description-and-commit-flag.md) (as amended by [ADR 4221](./4221-hook-commit-diff-file.md)) as the terminal route that this decision does not copy.
 
 ## Context
 
-Only the Claude Code ask dialog creates the round grant past the cap and the light-track grant. The refusals in a Pi or Codex session named only the exits of a host without the key, so the operator did not learn that a grant is possible on a host that holds it. A grant record is host-wide: the approval directory resolves from the account home, and the readers do not check the session that wrote a record.
+Only the Claude Code ask dialog creates the round grant past the cap and the light-track grant. The round-cap and light-track refusals already printed the grant question, but no refusal told a Pi or Codex operator where to answer it. A grant record is host-wide: the approval directory resolves from the account home, and the readers do not check the session that wrote a record.
 
 ## Decision
 
@@ -21,7 +21,7 @@ Only the Claude Code ask dialog creates the round grant past the cap and the lig
 Rejected alternatives:
 
 - A terminal grant command modeled on the `--commit` route of ADR 4092, for the reason in point 3.
-- A Claude Code guard deny for such a command. Pi and Codex have no tool-call hook.
+- A Claude Code guard deny for such a command. The deny runs only under Claude Code, and a Pi or Codex session does not run it.
 - A hand-written hook payload piped into the PostToolUse hook. An agent can forge the same payload.
 - Creating the key on a keyless host. It moves that host's merge approval to the keyed path, which Pi cannot satisfy by an ask.
 
