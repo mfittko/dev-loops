@@ -2724,22 +2724,22 @@ for (const route of ["ACT", "CI"]) test(`AC1b: --completion-only after a crash b
     const old = await pulledFull(fx, route);
     const planHead = old.workOrder.headSha, candidate = fx.tip();
     assert.notEqual(candidate, planHead);
-    const unit = await reenter(fx, route, { headSha: planHead, harness: "codex", fetchPr: async () => ({ headRefName: "issue-1", headRefOid: planHead }) });
+    const unit = await reenter(fx, route, { headSha: planHead, harness: route === "CI" ? "claude" : "codex", fetchPr: async () => ({ headRefName: "issue-1", headRefOid: planHead }) });
     assert.equal(unit.workOrder.operation, "complete");
     assert.equal(unit.workOrder.headSha, planHead);
     assert.equal(unit.workOrder.candidateHead, candidate);
     if (route === "CI") {
       assert.deepEqual(unit.workOrder.mutationAuthority.allowedPaths, []);
       assert.deepEqual(unit.workOrder.requiredReads.map((read) => [read.kind, read.sha256]), [["ci-failure", old.workOrder.requiredReads[0].sha256]]);
-      // This run is on codex, which adds its harness key to the one mode key.
-      assert.deepEqual(unit.workOrder.roleTemplate.keys, ["mode:completion-only", "harness:codex"]);
+      assert.deepEqual(unit.workOrder.roleTemplate.keys, ["mode:completion-only"]);
     }
     const text = renderWorkOrder(unit.workOrder);
     assert.ok(text.includes(`"candidateHead": "${candidate}"`), "the context pins the local commit");
     const template = await templateOf(unit.workOrder);
     assert.match(template, /Step 1 of the delivery steps: stop and report when the local HEAD is not `candidateHead`/);
     assert.ok(template.includes("`git push origin HEAD`"));
-    assert.match(template, /Only the completion order may authorize pushing `candidateHead` to the verified branch when the remote trails it/);
+    // Only the codex text carries this sentence.
+    if (route === "ACT") assert.match(template, /Only the completion order may authorize pushing `candidateHead` to the verified branch when the remote trails it/);
     assert.match(template, /When the remote head already equals `candidateHead`, push nothing/);
     assert.equal(pull(unit, fx.wt).status, 0);
     assert.equal(refusal(pull(old, fx.wt)), "stale_dispatch");
@@ -2788,8 +2788,27 @@ test("issue 4243: --completion-only --ci-file with --act-list-file refuses with 
       message: /--completion-only .*--act-list-file/,
       recovery: `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness claude --repo ${REPO} --pr ${PR} --head-sha ${live} --phase full --completion-only --ci-file ${ciFileOf(fx)}`,
     });
+    const tmpRoot = path.join(fx.root, "tmp");
+    await assert.rejects(reenter(fx, "CI", { harness: "claude", actListFile: fx.files.actList, gate: "draft_gate", tmpRoot }), {
+      recovery: `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness claude --repo ${REPO} --pr ${PR} --head-sha ${live} --phase full --completion-only --ci-file ${ciFileOf(fx)} --tmp-root ${tmpRoot}`,
+    });
     assert.deepEqual(await readFile(old.planPath), plan);
     await noWrite(old);
+  });
+});
+
+test("issue 4243: admission refuses a ci-failure completion order whose act-list read does not match its gate", async () => {
+  await withFixture(async (fx) => {
+    await pulledRider(fx);
+    const unit = await reenter(fx, "CI");
+    const plan = JSON.parse(await readFile(unit.planPath));
+    const { gate: _gate, ...gateless } = plan.workOrder;
+    const unread = { ...plan.workOrder, requiredReads: plan.workOrder.requiredReads.filter((read) => read.kind !== "act-list") };
+    for (const workOrder of [unread, gateless]) {
+      await writeFile(unit.planPath, JSON.stringify({ ...plan, workOrder }));
+      const { stale } = await locateFixerUnit({ ref: unit.workOrderRef, cwd: fx.wt, tmpRoots: [path.join(fx.root, "tmp")] });
+      assert.match(stale, /complete requires exactly one authenticated/);
+    }
   });
 });
 
