@@ -5481,6 +5481,16 @@ test("3651: a ready PR whose every open pre_approval_gate act item is declined n
   const invalidated = evaluatePrGateCoordination({ ...base, sameHeadCleanConverged: true, gateFullInvalidated: ["pre_approval_gate"] });
   assert.equal(invalidated.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, invalidated.reason);
   assert(!invalidated.agentRemedy?.command?.includes("upsert-verdict"), invalidated.agentRemedy?.command);
+  // The operator-closed gate threads stay open until a clean post, which gate:full withholds: the full round still runs.
+  const openThread = { ...base, gateFullInvalidated: ["pre_approval_gate"], unresolvedThreadCount: 1, unresolvedGateThreadCount: 1, unresolvedUndeferredGateThreadCount: 0 };
+  for (const lifecycleState of [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE]) {
+    const open = evaluatePrGateCoordination({ ...openThread, lifecycleState, sameHeadCleanConverged: true });
+    assert.equal(open.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, open.reason);
+    for (const extra of [{ unresolvedUndeferredGateThreadCount: 1 }, { unresolvedThreadCount: 2 }]) {
+      const refused = evaluatePrGateCoordination({ ...openThread, lifecycleState, sameHeadCleanConverged: true, ...extra });
+      assert.notEqual(refused.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, refused.reason);
+    }
+  }
 });
 
 test("security floor on pre_approval_gate: a posted blocked verdict with a security-floor blocker never routes to the fixer or a new gate round", () => {
