@@ -21,15 +21,15 @@
  * The native async runner instead marks a child with `PI_SUBAGENT_CHILD=1` plus a non-empty
  * `PI_SUBAGENT_PARENT_SESSION` (see `NATIVE_PI_ASYNC_MARKERS`). Those markers carry no run id,
  * so `resolveRunId` synthesizes a stable one from the child's `PI_SESSION_ID` when available,
- * falling back to the parent session when it is absent (same parent session -> same id),
- * rather than returning null and degrading run-id consumers (runner ownership, checkpoint verdicts).
+ * falling back to the parent session when it is absent (same parent session -> same id).
+ * A proven descendant of the session recorded in the lane file uses that lane id instead.
  *
  * Native Codex context uses bounded first-record metadata IO via resolveNativeCodexContext;
  * CODEX_THREAD_ID is only a lookup key. Pi/Claude retain their existing marker precedence.
  *
  * A Claude Code Bash call does not keep an exported env var for the next call, so a lane's
  * run id also persists in `<worktree>/.pi/dev-loop-run-context.json` (`ensureLaneRunContext`),
- * which `resolveRunId` reads as its last fallback when the caller passes its cwd.
+ * which `resolveRunId` reads when the caller passes its cwd.
  */
 
 import crypto from "node:crypto";
@@ -252,20 +252,33 @@ export function resolveNativeCodexContext({ env = process.env, fs = fsDefault } 
   }
   const found = resolveCodexRolloutJournal({ threadId, env, fs });
   if (!found.ok) return reject(describeCodexDiscoveryFailure(found.code));
+  const result = readSessionHeader(found.file, fs);
+  if (result.ok) return validateNativeCodexMetadata(result.header, threadId);
+  if (result.code === "incomplete") return reject("Native Codex metadata header is incomplete.");
+  if (result.code === "byte_bound") return reject("Native Codex metadata header exceeds byte bound.");
+  return reject(describeCodexDiscoveryFailure(result.code));
+}
+
+function readSessionHeader(file, fs) {
   try {
-    const fd = fs.openSync(found.file, "r");
+    // Do not block opening a pipe before fstat can reject it.
+    const fd = fs.openSync(file, fsDefault.constants.O_RDONLY | fsDefault.constants.O_NONBLOCK);
     try {
-      if (!fs.fstatSync(fd).isFile()) return reject("Native Codex metadata is not a regular file.");
+      if (!fs.fstatSync(fd).isFile()) {
+        return { ok: false, code: "not_regular_file", recovery: "Point the session lookup at a regular file." };
+      }
       const header = Buffer.alloc(128 * 1024);
       // Read exactly through the first newline, without reading any transcript bytes.
       for (let length = 0; length < header.length; length++) {
-        if (fs.readSync(fd, header, length, 1, null) !== 1) return reject("Native Codex metadata header is incomplete.");
-        if (header[length] === 10) return validateNativeCodexMetadata(JSON.parse(header.subarray(0, length).toString("utf8")), threadId);
+        if (fs.readSync(fd, header, length, 1, null) !== 1) {
+          return { ok: false, code: "incomplete", recovery: "Retry once the session writer has finished the newline-terminated header." };
+        }
+        if (header[length] === 10) return { ok: true, header: JSON.parse(header.subarray(0, length).toString("utf8")) };
       }
-      return reject("Native Codex metadata header exceeds byte bound.");
+      return { ok: false, code: "byte_bound", recovery: "Start a fresh session with a header under 128 KiB." };
     } finally { fs.closeSync(fd); }
   } catch {
-    return reject("Native Codex metadata is unreadable or malformed.");
+    return { ok: false, code: "unreadable", recovery: "Check that the session file is readable and starts with valid JSON, or start a fresh session." };
   }
 }
 
@@ -302,7 +315,24 @@ export function isNativePiAsyncContext(env = process.env) {
  * @returns {string} `pi-session-<session-id>`
  */
 export function synthesizePiRunId(sessionId) {
-  return `pi-session-${sessionId.trim()}`;
+  return `${NATIVE_PI_RUN_ID_PREFIX}${sessionId.trim()}`;
+}
+
+const NATIVE_PI_RUN_ID_PREFIX = "pi-session-";
+const MAX_PI_SESSION_HEADERS = 8;
+
+function isPiSessionDescendant(file, ownSessionId, laneSessionId, fs) {
+  for (let depth = 0; depth < MAX_PI_SESSION_HEADERS; depth++) {
+    if (typeof file !== "string" || !path.isAbsolute(file)) return false;
+    const result = readSessionHeader(file, fs);
+    const header = result.ok ? result.header : null;
+    const id = typeof header?.id === "string" ? header.id.trim() : null;
+    if (header?.type !== "session" || !id) return false;
+    if (depth === 0 && ownSessionId !== null && id !== ownSessionId) return false;
+    if (depth > 0 && id === laneSessionId) return true;
+    file = header.parentSession;
+  }
+  return false;
 }
 
 /**
@@ -320,12 +350,11 @@ function resolveNativePiChildSessionId(env) {
  * Resolve the active run id; native Codex performs bounded metadata IO.
  *
  * Verified native Codex identity takes precedence over inherited carriers and fails closed.
- * Outside Codex, a run-id carrier wins when present. With none present, a native Pi async context synthesizes
- * a stable id: the child's own session id when available, else the parent session id.
- * When `cwd` is given, the last fallback is the run-context file at the linked-worktree root of
- * `cwd`, which `loop startup --claim` writes for a lane whose harness carries no env
- * across tool calls (Claude Code). Callers that own a runner claim pass their cwd; a caller
- * without `cwd` (hook guards, `ensureRunId`) stays env-only. No run id at all returns null.
+ * Outside Codex, a run-id carrier wins when present. In native Pi async contexts, a descendant of
+ * the session named in the linked-worktree run-context file uses that id; otherwise Pi synthesizes
+ * a stable id from the child's own session id when available, else the parent session id.
+ * Other contexts fall back to the linked-worktree file written by `loop startup --claim`.
+ * Without `cwd`, Pi and Claude callers stay env-only. No run id at all returns null.
  *
  * @param {Record<string, string|undefined>} [env]
  * @param {{ cwd?: string|null, fs?: typeof import("node:fs") }} [options]
@@ -344,8 +373,20 @@ export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault } =
   }
   if (isNativePiAsyncContext(env)) {
     const childSessionId = resolveNativePiChildSessionId(env);
-    return synthesizePiRunId(childSessionId ?? env[NATIVE_PI_PARENT_SESSION_MARKER]);
+    const ownRunId = synthesizePiRunId(childSessionId ?? env[NATIVE_PI_PARENT_SESSION_MARKER]);
+    const sessionFile = env.PI_SESSION_FILE;
+    if (!sessionFile) return ownRunId;
+    const laneRunId = resolveLaneFileRunId(cwd, fs);
+    if (laneRunId?.startsWith(NATIVE_PI_RUN_ID_PREFIX) && laneRunId !== ownRunId &&
+        isPiSessionDescendant(sessionFile, childSessionId, laneRunId.slice(NATIVE_PI_RUN_ID_PREFIX.length), fs)) {
+      return laneRunId;
+    }
+    return ownRunId;
   }
+  return resolveLaneFileRunId(cwd, fs);
+}
+
+function resolveLaneFileRunId(cwd, fs) {
   const root = typeof cwd === "string" && cwd.length > 0 ? resolveRunContextRoot(cwd, { fs }) : null;
   const fileRunId = root === null ? null : readRunContext({ root, fs })?.runId ?? null;
   // The file can arrive with PR content, so only a well-formed id becomes the lane identity.
@@ -419,12 +460,16 @@ export function runContextPath(root) {
 }
 
 // A symlinked `.pi` dir or run-context file would redirect the write outside the worktree.
-function assertNoRedirectedRunContext(file, fs) {
+function assertNoRedirectedRunContext(file, fs, { requireRegularFile = false } = {}) {
   for (const target of [path.dirname(file), file]) {
     let stat = null;
     try { stat = fs.lstatSync(target); } catch (error) { if (error?.code !== "ENOENT") throw error; }
     if (stat?.isSymbolicLink()) {
       throw Object.assign(new Error(`run-context path ${target} is a symlink; remove it so the run id is not written through it`), { code: "RUN_CONTEXT_SYMLINK", path: target });
+    }
+    // Only the direct write opens the destination, which could block on a FIFO.
+    if (requireRegularFile && target === file && stat && !stat.isFile()) {
+      throw Object.assign(new Error(`run-context path ${file} is not a regular file; remove the non-regular entry and retry the claim`), { code: "RUN_CONTEXT_NOT_REGULAR_FILE", path: file });
     }
   }
 }
@@ -447,7 +492,7 @@ export function writeRunContext({ runId, root, mintedAt, atomic = false, fs = fs
     throw new TypeError("writeRunContext: runId must be a non-empty string");
   }
   const file = runContextPath(root);
-  assertNoRedirectedRunContext(file, fs);
+  assertNoRedirectedRunContext(file, fs, { requireRegularFile: !atomic });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const payload = {
     runId: runId.trim(),
@@ -488,16 +533,20 @@ export function writeRunContext({ runId, root, mintedAt, atomic = false, fs = fs
 export function readRunContext({ root, fs = fsDefault }) {
   const file = runContextPath(root);
   try {
-    const raw = fs.readFileSync(file, "utf8");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.runId === "string" && parsed.runId.trim().length > 0) {
-      return {
-        runId: parsed.runId.trim(),
-        mintedAt: parsed.mintedAt ?? null,
-        ...(typeof parsed.lastHeartbeatAt === "string" ? { lastHeartbeatAt: parsed.lastHeartbeatAt } : {}),
-      };
-    }
-    return null;
+    // A FIFO must not block on open; check the opened target before reading any bytes.
+    const fd = fs.openSync(file, fsDefault.constants.O_RDONLY | fsDefault.constants.O_NONBLOCK);
+    try {
+      if (!fs.fstatSync(fd).isFile()) return null;
+      const parsed = JSON.parse(fs.readFileSync(fd, "utf8"));
+      if (parsed && typeof parsed.runId === "string" && parsed.runId.trim().length > 0) {
+        return {
+          runId: parsed.runId.trim(),
+          mintedAt: parsed.mintedAt ?? null,
+          ...(typeof parsed.lastHeartbeatAt === "string" ? { lastHeartbeatAt: parsed.lastHeartbeatAt } : {}),
+        };
+      }
+      return null;
+    } finally { fs.closeSync(fd); }
   } catch {
     return null;
   }
@@ -587,9 +636,9 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
  * Give a claiming lane a run id that later commands resolve without an env var.
  *
  * `loop startup --claim` calls this with its working directory. A run id that already
- * resolves (env, Pi synthesis, or the worktree's run-context file) is reused; otherwise
- * `ensureRunId` mints one and writes `<worktree>/.pi/dev-loop-run-context.json`. Native
- * Codex keeps its verified thread identity, so this never mints or writes there.
+ * resolves is reused. In a linked worktree, this persists an env-carrier or synthesized
+ * Pi id when the file does not already hold it; if no id resolves, `ensureRunId` mints
+ * and writes one. Native Codex keeps its verified thread identity without a lane file.
  *
  * @param {object} params
  * @param {Record<string, string|undefined>} [params.env]
@@ -605,15 +654,14 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fs
   const existing = resolveRunId(env, { cwd, fs });
   const root = resolveRunContextRoot(cwd, { fs });
   if (existing) {
-    // An env-supplied id is persisted so later env-free writers share the coordinator's identity.
-    const envId = RUN_ID_MARKERS.map((marker) => env?.[marker]?.trim?.()).find(Boolean);
     if (root === null) return { runId: existing, minted: false, statePath: null };
     // Reuse of the id the lane file holds reports that file, so a repeat startup shows the reuse.
     if (readRunContext({ root, fs })?.runId === existing) {
       assertNoRedirectedRunContext(runContextPath(root), fs);
       return { runId: existing, minted: false, statePath: runContextPath(root) };
     }
-    if (envId !== existing || !FILE_RUN_ID_PATTERN.test(existing)) return { runId: existing, minted: false, statePath: null };
+    // Persist the resolved carrier or synthesized id for later lane writers.
+    if (!FILE_RUN_ID_PATTERN.test(existing)) return { runId: existing, minted: false, statePath: null };
     const statePath = writeRunContext({ runId: existing, root, mintedAt, fs });
     excludeRunContextFile(root, fs);
     return { runId: existing, minted: false, statePath };
