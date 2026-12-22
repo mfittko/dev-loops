@@ -548,7 +548,7 @@ function removedIdentifiersByFile(diffText, changed) {
       if (line.startsWith("+++ ")) {
         const target = line.startsWith("+++ /dev/null") ? oldPath : headerPath(line);
         const ext = path.posix.extname(target ?? "").toLowerCase();
-        file = changed.includes(target) && !SOURCE_EXTENSIONS.includes(ext) && !PROSE_EXTENSIONS.has(ext) && !classifyStripReason(target) ? target : null;
+        file = changed.includes(target) && !isSourceFile(target) && !PROSE_EXTENSIONS.has(ext) && !classifyStripReason(target) ? target : null;
       }
       continue;
     }
@@ -579,7 +579,7 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
   const hits = new Map();
   for (const [file, ids] of removedIdentifiersByFile(diffText, changed)) {
     const result = await runGit(
-      ["-c", "grep.fallbackToNoIndex=false", "grep", "-l", "-z", "-w", "-F", "-I", "--no-color", ...ids.flatMap((id) => ["-e", id]), "--"],
+      ["-c", "grep.fallbackToNoIndex=false", "grep", "-l", "-z", "-w", "-F", "-I", "--no-color", "--no-recurse-submodules", ...ids.flatMap((id) => ["-e", id]), "--"],
       { repoRoot, timeout: 30_000 },
     );
     // A timeout kill resolves as code 1 with a signal, so code 1 alone is not "no hits".
@@ -714,7 +714,9 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
 
   // References fill what the expansion entries left of the shared per-round pool.
   if (caps.maxFiles > 0 && caps.maxBytes > 0) {
-    const hits = await findReferences({ changed, diffText, repoRoot, held: selected, runGit });
+    // git C-quotes non-ASCII `--name-status` paths; diff headers and `git grep -z` yield them plain.
+    const plain = (changedFiles ?? []).map(String).map((f) => (f.startsWith('"') ? decodeGitDiffPathToken(f) : f.replace(/\\/g, "/")));
+    const hits = await findReferences({ changed: plain, diffText, repoRoot, held: new Set([...selected.keys(), ...plain]), runGit });
     const candidates = [];
     for (const relPath of Array.from(hits.keys()).sort()) {
       const relatedTo = hits.get(relPath);

@@ -450,7 +450,18 @@ test("references: an identifier re-added in a code file is dropped, a prose or J
     assert.equal(greps.length, 0);
     for (const other of ["b.md", "b.mjs"]) await run(other);
     assert.equal(greps.length, 2);
-    assert.deepEqual(greps[0], ["-c", "grep.fallbackToNoIndex=false", "grep", "-l", "-z", "-w", "-F", "-I", "--no-color", "-e", "full_name", "--"]);
+    assert.deepEqual(greps[0], ["-c", "grep.fallbackToNoIndex=false", "grep", "-l", "-z", "-w", "-F", "-I", "--no-color", "--no-recurse-submodules", "-e", "full_name", "--"]);
+  });
+});
+
+test("references: a C-quoted changed path is searched and is not listed as a reference to itself", async () => {
+  const wide = "app/models/größe.rb";
+  const escaped = "app/models/gr\\303\\266\\303\\237e.rb";
+  await withGitRepo({ [wide]: "size_of\n", "v.erb": "full_name\n" }, async (root) => {
+    const wideDiff = diffOf(wide, { removed: ["def full_name"] }).replaceAll(`a/${wide}`, `"a/${escaped}"`).replaceAll(`b/${wide}`, `"b/${escaped}"`);
+    const diffText = wideDiff + diffOf(USER, { removed: ["def size_of"] });
+    const bundle = await buildAdjacentBundle({ changedFiles: [`"${escaped}"`, USER], repoRoot: root, diffText });
+    assert.deepEqual(refs(bundle), [["v.erb", [wide]]]);
   });
 });
 

@@ -1404,13 +1404,13 @@
           "properties": {
             "maxFiles": {
               "default": 6,
-              "description": "Max files the per-round context expansion adds (importers plus sibling-function files). Default 6; 0 disables the expansion.",
+              "description": "Max files the per-round context expansion adds (importers, sibling-function files and references files). Default 6; 0 disables the expansion and the references search.",
               "type": "integer",
               "minimum": 0
             },
             "maxBytes": {
               "default": 98304,
-              "description": "Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer file sizes. Default 98304 (96 KiB); 0 disables the expansion.",
+              "description": "Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer and references file sizes. Default 98304 (96 KiB); 0 disables the expansion and the references search.",
               "type": "integer",
               "minimum": 0
             }

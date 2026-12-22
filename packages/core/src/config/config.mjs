@@ -476,10 +476,10 @@ const ReviewDiffConfig = z.strictObject({
 
 // Adaptive reviewer-context expansion (global, applies on every gate): the
 // per-round caps on the importers and sibling functions added for a changed
-// exported function, state writer or guard.
+// exported function, state writer or guard, and on the references files.
 const ContextExpansionConfig = z.strictObject({
-  maxFiles: z.number().int().min(0).default(6).describe("Max files the per-round context expansion adds (importers plus sibling-function files). Default 6; 0 disables the expansion."),
-  maxBytes: z.number().int().min(0).default(98304).describe("Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer file sizes. Default 98304 (96 KiB); 0 disables the expansion."),
+  maxFiles: z.number().int().min(0).default(6).describe("Max files the per-round context expansion adds (importers, sibling-function files and references files). Default 6; 0 disables the expansion and the references search."),
+  maxBytes: z.number().int().min(0).default(98304).describe("Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer and references file sizes. Default 98304 (96 KiB); 0 disables the expansion and the references search."),
 });
 
 /**
