@@ -16,6 +16,8 @@ ADR 4167 rejected the replacement because it restructures the pending path and m
 
 On the `review` gate, a `--submit pending` call without `--human-opener-file` replaces an own same-head pending draft when the round's ledger `loggedAt` matches `^[0-9T:.+\-Z]+$` and the draft's `dev-loops:review-ledger` line directly after the header marker is absent or names another value. The poster deletes the draft after the preview confirm and creates a new pending review. The posted check and the poster read that line through one helper.
 
+The exception is a same-head own submitted review without `--new-round`. The existing submitted-review branch then decides the result: `noop` or `updated` after the draft delete with no new pending review, or a refusal before the delete when the round adds an inline finding.
+
 Rejected:
 
 - Updating the draft body in place: GitHub keeps the older round's inline comments on the draft.

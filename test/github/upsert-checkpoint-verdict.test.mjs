@@ -14001,6 +14001,26 @@ for (const { name, ...round } of HUMAN_LEDGER_ROUNDS) {
   });
 }
 
+for (const { name, submit, extra, action } of [
+  { name: "--submit pending with --human-opener-file", submit: "pending", extra: {}, action: "updated" },
+  { name: "--submit comment", submit: "comment", extra: { humanOpenerFile: undefined }, action: "submitted" },
+]) {
+  test(`${name} over a same-head draft of an older round keeps the draft (no DELETE)`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { run, calls } = await runHumanStyle(tempDir, {
+        submit,
+        extra,
+        pending: [{ ...OWN_PENDING_REVIEW, body: draftBody(ledgerLine(OLDER_LOGGED_AT)) }],
+        ledger: { verdict: "clean", overallVerdict: "clean", loggedAt: ROUND_LOGGED_AT },
+      });
+      const result = await run();
+      assert.equal(result.action, action);
+      assert.equal(result.commentId, 8001);
+      assert.equal(calls.some((c) => c.args.includes("DELETE")), false);
+    }, { prefix: "dev-loops-upsert-review-older-round-kept-" });
+  });
+}
+
 test("human-style keeps the opener's leading indentation and drops only trailing whitespace", async () => {
   await withTempDir(async (tempDir) => {
     const { run, calls } = await runHumanStyle(tempDir, { opener: "    indented opener\n\n" });
