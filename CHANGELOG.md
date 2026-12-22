@@ -2,6 +2,85 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.3.0-pre.1
+
+### Added
+
+- Comments posted with `comment-issue.mjs` end with a visible line that names the agent: Claude Code, Codex or Pi (#4156)
+- A PR over the light-mode threshold takes the inline gate track when the operator signed a light-track grant for its issue or the PR; every floor still applies (#4190)
+- A yes to the light-track ask question for an issue or PR writes a signed light-track grant record and posts an audit comment on it (#4190)
+- `loop ui-review-drive --profile light --pr <n>` captures a configured matrix of states, viewports and locales on a PR with a light-track grant, and a missing cell makes the review incomplete (#4191)
+- An operator can grant one gate round past the round cap by answering one signed ask question, instead of raising the config key for the whole PR (#4213)
+- The grill runs a persona study on UI issues, and `refinement.personas` sets the personas; three personas ship by default (#4225)
+- The grill runs a UX design stage for UI issues and `refine decision-page --run-dir <dir>` renders the static decision page from `options.json` (#4225)
+- `loop startup --issue <n> --ux-refine` routes an issue to the read-only UX persona study of the grill, and `emit-coordinator-work-order.mjs --entry fresh` carries it as `--ux-refine` (#4225)
+
+### Changed
+
+- Under Claude Code and Pi, a merge needs a main-session command; others get `merge_owner_required`. Update the dev-loops plugin if one refuses. Subagents can no longer run `claude` or `pi` (#3897)
+- `edit-issue.mjs` body, label and state edits and grill results comments are refused on an issue assigned to another human (#4049)
+- A `for i in {a..b}` loop that only checks a local condition and sleeps at most 170 seconds in total is no longer denied (#4174)
+- A sleep loop inside a backtick substitution is now denied (#4174)
+- The PR comment for a carried gate verdict shows one plain sentence and no longer cites an internal decision record (#4180)
+- A base refresh that only changes gate tooling or config now carries the clean gate verdict and runs no new round (#4195)
+- The grill and the holistic review ask which pre-change state the new code reads and which test covers it (#4196)
+- Contract, registry and ADR status text matches the shipped size, convergence, grill and fixer behavior (#4198)
+- The worker rule block constant and the deferral-listing reader are removed; the role template text is unchanged (#4199)
+- A grill or refiner puts a condition evidenced only by an issue or PR comment on the merge-conditions line, not in a matrix row (#4215)
+- The hook commit proposal writes its diff to a file under `tmp/hook-commit-proposals/` and the Yes description names the file, so the retyped description no longer goes stale (#4221)
+- Round-cap and light-track refusals tell Pi and Codex operators to answer the grant question in a Claude Code session on the same host and account (#4223)
+- The coordinator dispatch refusal names `--ux-refine` in the `--issue` form of the emitter command (#4238)
+
+### Fixed
+
+- A gate round that hits exhausted credits or a usage limit stops with `dispatch_escalated`, without a judge retry, and resumes at the same head (#4012)
+- `gate resolve-validation` names a failed trusted-base fetch and returns a `recovery`, and pre-approval stops before it dispatches reviewers (#4013)
+- A fixer's CI wait passes `wait-pr-checks.mjs --no-claim` and takes no runner claim, so a finished fixer no longer blocks its conductor (#4017)
+- A fixer no longer starts a second CI wait after its 540 s budget is spent; it hands back `ci_pending` instead (#4025)
+- `loop ui-review-report` returns the artifact paths, gist id and recovery when the pending-review staging fails (#4030)
+- A PR can no longer narrow its own mandatory review angles; the base branch's mandatory angles stay required at merge (#4113)
+- The gate evidence check reads its policy from the PR base branch, so a PR's own `.devloops` cannot relax its merge (#4127)
+- The merge follow-up issue skips deferred findings that a trusted `deferral-resolved` comment marks resolved (#4137)
+- Issue-less `--lightweight` starts with different task texts now get different worktrees; `loop startup` accepts `--lightweight-key` (#4153)
+- Shared docs must mark Pi-only guidance so it stays out of the Claude mirror. Generated Claude docs are checked for new occurrences of Pi-only terms above the existing baseline (#4160)
+- A submitted older draft no longer marks a newer review round as posted; each open PR runs one full `review` round after the upgrade (#4167)
+- Long earlier-item texts in a review are cut without splitting a character, and carried items are bounded (#4167)
+- A gate round no longer ends clean at a new head while a human spec decision from an earlier head stays open: `write-gate-findings-log.mjs` refuses until the spec changes (#4171)
+- A fixer in a loop that runs in a second repository can pull its work order and write: its pull lines take the `--repo-root` form (#4182)
+- The pre_approval verdict poster ticks verified checklist rows and enters the round when an operator-deferred or operator-rejected finding is the only thing left open (#4192)
+- The `round_cap_reached` refusal names the body-only rerun at `pre_approval_gate` and names `--converged-json` at `draft_gate` only when that post can run (#4194)
+- The article simulators escalate every size crossing and show the forecast as a review-load signal, not a split trigger (#4197)
+- The fixer disposition verifier refuses a check-less head as `ci_pending` when `ci.headsNeverCheckless` is true (#4198)
+- `edit-comment` keeps the loop comment marker of a comment that opens with it (#4198)
+- A matrix row that holds a merge-condition phrase in any clause renders as outcome prose, not a checkbox (#4198)
+- `loop spec-lint` matches a forecast path as a whole path token in an ADR record (#4198)
+- `loop validation-record` selects full-repository validation for a deleted path, as `resolve-validation` does (#4198)
+- The `--sync-checklists` usage text and the `simplest_design_missing` gloss match the code (#4198)
+- The gate wait test file exits 0 when it runs alone, and a test pins the merge report for outstanding change requests (#4200)
+- A base-only merge after a posted clean gate verdict no longer leaves the PR without a route to merge (#4202)
+- CI publishes the test timing profile after every successful `main` push and ships a current fallback seed (#4206)
+- A gate round past the round cap runs in full when every closed round ran at the current head, and the remaining closure refusal names a recovery (#4211)
+- An inline pre_approval_gate round verifies checklist rows by reading only and reports each unverified row as a finding (#4211)
+- Adding `gate:full` after an inline gate verdict now routes the full review round instead of stalling at a merge refusal (#4216)
+- The merge wrapper deletes the merged local head branch, so a later slice of the same issue starts from the base branch when the remote head branch is also deleted (#4220)
+- The grill results comment records a `comments-through` line, and the spec-change check counts the comments in that window (#4227)
+- `comment-issue.mjs --operator-input` posts relayed operator input unmarked, so a later grill check counts it (#4230)
+- `pr create --issue <n>` accepts a lone `Refs #<n> [slice: <id>]` body for a non-final slice PR (#4234)
+- A `--ux-refine` coordinator start no longer supersedes a running coordinator for the same issue (#4237)
+- A re-gate after an inline, blocked or unfinished gate round no longer stops for an operator (#4241)
+- `merge-pr --operator-focus-file` keeps a deferred finding that the operator rejected out of the post-merge follow-up issue (#4242)
+- `emit-fixer-work-order --completion-only --ci-file` delivers a committed HEAD of an incomplete CI-failure fixer pass (#4243)
+- `dev-loops-run` accepts an absolute script path inside a trusted dev-loops checkout or the installed package (#4257)
+- Text posted on a pull request no longer cites internal rule IDs or dev-loops issue numbers (#4259)
+- A ready PR whose PR-body gate items were fixed and their threads resolved now reruns `pre_approval_gate` instead of asking for a clean verdict post that fails (#4266)
+- A declined finding no longer leaves a verified checklist row unticked on the clean pre-approval post (#4271)
+- `merge-pr --operator-focus-file` accepts an act item the operator rejected at the merge check (#4271)
+- The Claude Code Bash, write and dispatch guards deny the call when the hook throws, instead of letting it run (#4285)
+- The gate-evidence audit counts a `pre_approval_gate` verdict carried across a base-only merge and names its source head in `preApprovalGate.carriedFrom` (#4289)
+- The fixer disposition check no longer refuses a conforming gate-fix act-list handoff that lists no thread dispositions or site coverage (#4292)
+- `dev-loops loop handoff` no longer stops on the tool's own carried-heads record comment as a new human comment (#4309)
+- Pi checks the selected packaged agent on covered child launches and refuses before the child starts if its required tools or effective model are unavailable (#2854)
+
 ## 1.2.0
 
 ### Added
