@@ -15,7 +15,8 @@ import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/em
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { ensureTrustConfigCheckout, initGitFixture, withTempDir, writeGhStub } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { bindEvidenceToPrBody, seedJudgeSources } from "./_judge-delivery-fixture.mjs";
+import { bindEvidenceToPrBody, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
+import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mjs";
 import { SPEC_AUTHORITY_OUTCOME_VALUES, SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, validateSpecAuthorityVerdict } from "../../packages/core/src/loop/spec-authority.mjs";
 
 const HEAD = "d".repeat(40);
@@ -281,6 +282,20 @@ test("J2: every dispatch is the fixed compact pointer under the shared cap, reus
       const result = spawnSync("sh", ["-c", `node ${path.resolve("scripts/github/pull-work-order.mjs")} ${args}`], { cwd: root, encoding: "utf8" });
       assert.equal(result.stdout, await readFile(plan.promptPath, "utf8"), result.stderr);
     }
+  });
+});
+
+test("a second judge emission at the same head mints new verdict outputRefs, so the first attempt's verdicts never finish its wait", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const first = await deliverJudge(root, sources);
+    for (const ref of first.plan.workOrder.outputRefs) await writeVerdictAfterPull(ref, JSON.stringify({ verdict: "from the first attempt" }));
+    const wait = (plan) => waitForUnits({ judgePlan: plan.planPath, tmpRoot: path.join(root, "tmp"), receiptTmpRoot: first.receiptTmpRoot, timeoutMs: 0, cwd: root });
+    assert.equal((await wait(first.plan)).outcome, "all_done");
+    const second = await deliverJudge(root, sources);
+    assert.notEqual(second.plan.executionIdentity, first.plan.executionIdentity);
+    assert.deepEqual(second.plan.workOrder.outputRefs.filter((ref) => first.plan.workOrder.outputRefs.includes(ref)), []);
+    assert.equal((await wait(second.plan)).outcome, "timeout");
   });
 });
 

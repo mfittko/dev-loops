@@ -1404,19 +1404,19 @@
           "properties": {
             "maxFiles": {
               "default": 6,
-              "description": "Max files the per-round context expansion adds (importers plus sibling-function files). Default 6; 0 disables the expansion.",
+              "description": "Max files the per-round context expansion adds (importers, sibling-function files and references files). Default 6; 0 disables the expansion and the references search.",
               "type": "integer",
               "minimum": 0
             },
             "maxBytes": {
               "default": 98304,
-              "description": "Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer file sizes. Default 98304 (96 KiB); 0 disables the expansion.",
+              "description": "Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer and references file sizes. Default 98304 (96 KiB); 0 disables the expansion and the references search.",
               "type": "integer",
               "minimum": 0
             }
           },
           "additionalProperties": false,
-          "description": "Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers and sibling functions added per round."
+          "description": "Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers, sibling functions and references (files outside the diff that still name a removed identifier) added per round."
         },
         "capFixMaxLines": {
           "type": "integer",
@@ -1666,6 +1666,29 @@
       "additionalProperties": false,
       "description": "Queue mode: parallelism, status columns, and Projects board opt-in."
     },
+    "priorities": {
+      "type": "object",
+      "properties": {
+        "P0": {
+          "type": "string",
+          "minLength": 1
+        },
+        "P1": {
+          "type": "string",
+          "minLength": 1
+        },
+        "P2": {
+          "type": "string",
+          "minLength": 1
+        },
+        "P3": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "description": "Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*."
+    },
     "tracker": {
       "type": "object",
       "properties": {
@@ -1801,11 +1824,12 @@
                 "deleteCommand": {
                   "type": "string",
                   "minLength": 1
+                },
+                "withWorktree": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
-              "required": [
-                "deleteCommand"
-              ],
               "additionalProperties": false
             }
           },

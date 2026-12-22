@@ -45,9 +45,11 @@ const UNITS = {
       const stale = process.env.PREFIX_HASH ? await retireStaleRound(gateKey) : {};
       if (stale.refusal) { process.stderr.write(JSON.stringify(stale.refusal)); process.exit(5); }
       atomicWrite(contextFile, "{}\n");
+      // The sentinel check accepts --same-head-retry only for a unit the keyed emit plan marks as a retry.
+      atomicWrite(contextFile.replace(/\.json$/, ".emit-plan.json"), `${JSON.stringify({ units: [{ scope: "draft-gate-coverage", workOrder: { roleTemplate: { keys: ["same-head-retry"] } } }] })}\n`);
     },
     sentinel: () => {
-      const args = [sentinelScript, "--scope", "draft-gate-coverage", "--prefix-hash", prefixHash, ...(process.env.SAME_HEAD_RETRY ? ["--same-head-retry"] : [])];
+      const args = [sentinelScript, "--scope", "draft-gate-coverage", "--prefix-hash", prefixHash, ...(process.env.SAME_HEAD_RETRY ? ["--same-head-retry", "--context-path", path.relative(root, contextFile)] : [])];
       const run = spawnSync("node", args, { cwd: root, encoding: "utf8", env: gitEnv });
       if (run.status !== 0 || !run.stdout.includes('"fresh": true') && !run.stdout.includes('"fresh":true')) { process.stdout.write(run.stdout); process.stderr.write(run.stderr); process.exit(3); }
     },

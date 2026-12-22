@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mjs";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
-import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
+import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, resultCarriesExecutionStamp, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
 import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mjs";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readClosedPriorRoundLogs, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
@@ -104,9 +104,12 @@ Optional:
                                every angle has a terminal artifact newer than the gate-context
                                file AND the unit's entry in the prior keyed plan passes the join
                                check (verifyPullReceipt and verifyPulledResult: a matching pull
-                               receipt and a post-pull result per angle). A unit with no prior
+                               receipt and a post-pull result per angle), and each artifact carries
+                               that entry's executionIdentity stamp (a blocked one needs none). A unit with no prior
                                plan entry, no matching receipt or no post-pull result stays
-                               pending. An acceptance-criteria or pr-checklist artifact whose
+                               pending. An artifact that validateAngleResult rejects
+                               does not count as finished, so its unit stays pending.
+                               An acceptance-criteria or pr-checklist artifact whose
                                verifiedItems entry is outside the context's verifiedItemLabels
                                does not count as finished, so its unit stays pending. When every pending unit is dropped the
                                run refuses and its recovery names consolidate-fanin.mjs.
@@ -227,9 +230,10 @@ export { REVIEWER_WORK_ORDER_MAX_BYTES };
  * @param {{ maxModelTurns: number, maxToolCalls: number }} [budget] this unit's
  *   computed budget (computeReviewerUnitBudget); the floor when absent
  * @param {boolean} [sameHeadRetry] true for a unit named by `--pending --retry-crashed <unit>`: the unit also passes `--same-head-retry` to the sentinel check
+ * @param {string} [executionIdentity] the unit's execution identity, which the reviewer stamps on each angle artifact
  * @returns {string}
  */
-export function buildAngleNamingSuffix(unit, scope, unitReads = [], budget = REVIEWER_UNIT_BUDGET, operatorFocus = null, unitBound = REVIEWER_UNIT_MAX_ANGLES, resolutionPaths = [], resolutionMerges = [], fullReviewPaths = [], sameHeadRetry = false, templatePullRead = "") {
+export function buildAngleNamingSuffix(unit, scope, unitReads = [], budget = REVIEWER_UNIT_BUDGET, operatorFocus = null, unitBound = REVIEWER_UNIT_MAX_ANGLES, resolutionPaths = [], resolutionMerges = [], fullReviewPaths = [], sameHeadRetry = false, templatePullRead = "", executionIdentity = null) {
   if (typeof scope !== "string" || scope.length === 0) {
     throw new TypeError(`buildAngleNamingSuffix requires a non-empty scope string, got ${JSON.stringify(scope)}`);
   }
@@ -247,6 +251,7 @@ export function buildAngleNamingSuffix(unit, scope, unitReads = [], budget = REV
     `Budget: ${budget.maxModelTurns} model turns, ${budget.maxToolCalls} tool calls`,
     ...(unitBound !== REVIEWER_UNIT_MAX_ANGLES ? [`Unit bound: ${unitBound}`] : []),
     ...(sameHeadRetry ? ["Same-head retry: yes"] : []),
+    ...(executionIdentity ? [`Execution identity: \`${executionIdentity}\`. Stamp \`"executionIdentity": "${executionIdentity}"\` on every angle findings artifact you write, next to \`headSha\`; fan-in refuses an artifact without it.`] : []),
     ...(resolutionPaths.length > 0 ? [`Resolution files: ${jsonList(resolutionPaths)}`, ...(resolutionMerges.length > 0 ? [`Resolution merges: ${resolutionMerges.join(", ")}`] : []), ...(fullReviewPaths.length > 0 ? [`Full-review files: ${jsonList(fullReviewPaths)}`] : [])] : []),
     ...(unitReads.length > 0 ? ["Unit required read:", ...unitReads.map((read) => renderRequiredReadLine(read, process.cwd()))] : []),
   ].join("\n");
@@ -708,8 +713,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       const entryAngles = normalizeUnitAngles(entry);
       if (![query.workOrderRef, query.workOrderDigest, query.executionIdentity].every((value) => typeof value === "string")
         || !Array.isArray(refs) || refs.length !== entryAngles.length || !(await verifyPullReceipt(query)).ok) return [];
-      const results = await Promise.all(refs.map((resultPath) => verifyPulledResult({ resultPath, ...query })));
-      return entryAngles.filter((_, index) => results[index].ok);
+      // An artifact another execution stamped is no delivery: fan-in refuses it, so the unit must stay pending for the replacement pass.
+      const results = await Promise.all(refs.map(async (resultPath) => (await verifyPulledResult({ resultPath, ...query })).ok
+        && resultCarriesExecutionStamp(resultPath, query.executionIdentity)));
+      return entryAngles.filter((_, index) => results[index]);
     };
     const entryDelivered = async (entry) => (await deliveredAngles(entry)).length === normalizeUnitAngles(entry).length;
     const kept = [];
@@ -1026,7 +1033,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     const suffixPath = path.join(path.dirname(contextPath), `${gate}-${headSha}.angle-suffix-${scope}.txt`);
     try {
       await mkdir(path.dirname(suffixPath), { recursive: true });
-      await writeFile(suffixPath, buildAngleNamingSuffix(unit, scope, unitReads, budget, operatorFocus, unitBound, resolutionDeltaPaths, resolutionDeltaMerges, resolutionDeltaFullPaths, retryEmitted.has(unit), renderTemplatePullRead(unitTemplate, `${roundId}-u${emitted.length}`)), "utf8");
+      await writeFile(suffixPath, buildAngleNamingSuffix(unit, scope, unitReads, budget, operatorFocus, unitBound, resolutionDeltaPaths, resolutionDeltaMerges, resolutionDeltaFullPaths, retryEmitted.has(unit), renderTemplatePullRead(unitTemplate, `${roundId}-u${emitted.length}`), `${roundId}-u${emitted.length}`), "utf8");
     } catch (err) {
       return failAfterRetirement(err);
     }

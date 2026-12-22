@@ -2,11 +2,12 @@
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { OUT_OF_BAND_WRITE, claimRetainedRound, nextRetainedPath, readSealed, writeSealed } from "./_gate-artifact-seal.mjs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { verifyZeroUnitCarryProvenance } from "./_carried-angles.mjs";
-import { configuredFanoutGroupNames, expandDispatchUnits } from "./_dispatch-units.mjs";
+import { configuredFanoutGroupNames, expandDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
-import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
+import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
@@ -23,6 +24,7 @@ import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
 import { isInRoundRewrite, listPriorActItems, readGateContext, readReviewedBodySha256, resolveDraftRoundCap } from "./write-gate-context.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { verifiedItemsMismatchError } from "./_verified-items-refusal.mjs";
+import { buildFullEmissionRecovery } from "./_stale-round-retirement.mjs";
 import { raiseVerdictForActedCopilotBlock, withPinnedCopilotBodyCluster, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
@@ -59,9 +61,11 @@ Optional:
                                  no two fresh (non-carried) angles may share one reviewer identity, and every fresh angle must record one (reviewer or dispatchId) — one scoped reviewer per angle (use inline_single_agent + --inline-reason for a sanctioned single-reviewer run)
                                  EXCEPTION: fresh angles sharing a reviewer may all declare the same "group" name (grouped fan-out dispatch); differing or missing group names still fail closed
                                  Omitted, a "provenance" object embedded in the --findings/--findings-file wrapper
-                                 (any caller-supplied { overallVerdict, findings, provenance?, verifiedItems?, priorItems?, followUpFromHead? } object, e.g. from
-                                 consolidate-fanin.mjs's --ledger-out) is used instead, validated through this SAME
-                                 check — a malformed wrapper provenance fails closed identically. Absent both, the log
+                                 (any caller-supplied { overallVerdict, findings, provenance?, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead? } object;
+                                 e.g. from consolidate-fanin.mjs's --ledger-out) is used instead, validated through this SAME
+                                 check — a malformed wrapper provenance fails closed identically.
+                                 Each artifactDigests entry is recomputed from the canonical angle artifact, and a mismatch or missing file refuses before the log is written.
+                                 Absent both, the log
                                  is written with no provenance, as before, UNLESS --execution-mode fanout_fanin is also
                                  given for a gate that configures a mandatory angle — see --execution-mode below.
   --execution-mode <fanout_fanin|inline_single_agent>
@@ -875,10 +879,32 @@ async function refuseOpenHumanDecision(options, repoRoot, specDigest) {
   throw Object.assign(new Error(message), { recovery: "operator: answer the decision in an Acceptance criteria, Definition of done, Non-goals or scope row of the spec, then rerun the round" });
 }
 
+async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, headSha, contextTmpRoot }) {
+  const recovery = `${buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot: contextTmpRoot })}; do not re-run fan-in or the judge on the changed artifacts`;
+  if (digests === null || typeof digests !== "object" || Array.isArray(digests) || Object.values(digests).some((digest) => !/^sha256:[0-9a-f]{64}$/.test(String(digest)))) {
+    throw Object.assign(parseError(`findings wrapper "artifactDigests" must map each angle to a "sha256:<64 hex>" digest. Recovery: ${recovery}`), { recovery });
+  }
+  const changed = [];
+  for (const [angle, digest] of Object.entries(digests)) {
+    // The canonical per-angle path emit-fanout-dispatch.mjs names in the unit's outputRefs.
+    const file = path.join(reviewsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`);
+    let bytes;
+    try {
+      bytes = await readFile(file);
+    } catch (err) {
+      changed.push(`${angle} (unreadable: ${file}, ${err.code ?? err.message})`);
+      continue;
+    }
+    if (`sha256:${createHash("sha256").update(bytes).digest("hex")}` !== digest) changed.push(`${angle} (changed: ${file})`);
+  }
+  if (changed.length === 0) return;
+  throw Object.assign(new Error(`GATE-EXEC-ROUND-RETIREMENT: angle artifact(s) no longer match the bytes fan-in consumed: ${changed.join(", ")}; no findings log is written. Recovery: ${recovery}`), { recovery });
+}
+
 export async function writeGateFindingsLog(options, { repoRoot = process.cwd() } = {}) {
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
-  let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, priorItems: rawPriorItems, followUpFromHead } = await resolveFindings(options);
+  let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead } = await resolveFindings(options);
   // Default the ledger tmp root to the MAIN worktree: a coordinator
   // runs the gate inside an ephemeral linked worktree, but the orchestrator's
   // merge reads this ledger from the main checkout. Anchoring at the primary
@@ -930,10 +956,12 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
         throw parseError(`--provenance differs from the fan-in ledger's provenance (${faninLedgerPath}); omit --provenance, the ledger supplies it`);
       }
     }
-    ({ overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, priorItems: rawPriorItems, followUpFromHead } = faninLedger);
+    ({ overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead } = faninLedger);
   } else if (executionMode === "fanout_fanin" && hasEmitPlan) {
     throw parseError(`Cannot write a fanout_fanin findings log: emit plan ${emitPlanPath} exists but the keyed fan-in ledger ${faninLedgerPath} does not. Run consolidate-fanin with --emit-plan and --ledger-out first.`);
   }
+  // Before any write: the artifacts fan-in (and the judge) read must still be the bytes on disk.
+  if (artifactDigests !== undefined) await verifyArtifactDigests(artifactDigests, reviewsDir, options);
   // The wrapper's reviewer-verified AC/DoD labels (consolidate-fanin's union).
   // Fail closed on a malformed value; persisted trimmed and deduplicated.
   let verifiedItems;
@@ -1345,6 +1373,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   if (verifiedItems !== undefined && verifiedItems.length > 0) {
     log.verifiedItems = verifiedItems;
   }
+  if (artifactDigests !== undefined) log.artifactDigests = artifactDigests;
   // The earlier items of a `review` round and their status (tolerant: no priorItems content refuses a write).
   const priorItems = normalizePriorItems(rawPriorItems);
   if (options.gate === "review" && priorItems.length > 0) log.priorItems = priorItems;

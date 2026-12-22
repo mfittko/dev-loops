@@ -118,6 +118,8 @@ test("the review role template says expansion reading is expected and narrows th
   const { text } = buildSourceTemplate("review");
   assert.match(text, /`\.adjacentCode\.expansion\.files`/);
   assert.match(text, /reading those files is expected/);
+  assert.match(text, /reading the files in `\.adjacentCode\.expansion\.files` and the `references` entries of `\.adjacentCode\.files` is expected/);
+  assert.match(text, /and the `references` entries of `\.adjacentCode\.files` \(files outside the diff that still name a removed identifier\): reading those files is expected/);
   assert.match(text, /never re-read a hunk interior/);
   assert.doesNotMatch(text, /open a source file only to widen PAST a hunk's edges/);
 });

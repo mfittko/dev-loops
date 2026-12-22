@@ -18,7 +18,7 @@ import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { parseArgs, stripVTControlCharacters } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
@@ -46,7 +46,7 @@ Output (stdout, JSON):
   { "ok": bool, "stopped": bool, "stopReason": string|null,
     "worktreePath": <p>, "headSha": <sha|null>, "depInstall": {...}, "migrations": {...},
     "boot": { "ready": bool, "attempts": n, ... }, "findings": [...], "logs": [...],
-    "recovery": string (ready-url-in-use stop only) }
+    "recovery": string (ready-url-in-use and dependency install stops) }
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
@@ -188,6 +188,15 @@ export function ensureOwnNodeModules(worktreePath) {
   return true;
 }
 
+/** Printable install output: no ANSI/control characters, no URL userinfo, last 2000 characters. */
+function installDiagnostic(text) {
+  return stripVTControlCharacters(String(text ?? ""))
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu, "")
+    .replace(/\/\/[^\s/]*@/gu, "//***@")
+    .trim()
+    .slice(-2000); // package managers print the error at the end
+}
+
 /** Frozen install (matching the present lockfile) in the worktree, after ensuring it owns its node_modules. */
 export function installDeps({ worktreePath }, exec = execFileSync) {
   const entry = detectLockfile(worktreePath);
@@ -199,7 +208,9 @@ export function installDeps({ worktreePath }, exec = execFileSync) {
     exec(bin, args, { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     return Promise.resolve({ ok: true, detail: materialized ? `${label} (materialized own node_modules)` : label });
   } catch (err) {
-    return Promise.resolve({ ok: false, detail: (err.stderr ?? err.message ?? `${label} failed`).toString().trim() });
+    const output = [err.stderr, err.stdout, err.message].map(installDiagnostic).find(Boolean);
+    const exit = typeof err.status === "number" ? ` (exit ${err.status})` : "";
+    return Promise.resolve({ ok: false, detail: `${label} failed${exit}${output ? `: ${output}` : ""}` });
   }
 }
 

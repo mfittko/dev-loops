@@ -432,7 +432,7 @@ with the fixed meaning below:
 Enforcement at write time and post time:
 
 - The consolidator (`consolidate-fanin.mjs`) computes the severity `overallVerdict`. It threads
-  through `--ledger-out`'s `{ overallVerdict, overallVerdictBasis?, findings, verifiedItems?, priorItems?, followUpFromHead?, provenance? }` wrapper (`provenance?` is present only with `--emit-plan`; `priorItems?` and `followUpFromHead?` are present only on `review`) into the durable ledger
+  through `--ledger-out`'s `{ overallVerdict, overallVerdictBasis?, findings, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead?, provenance? }` wrapper (`artifactDigests?` and `provenance?` are present only with `--emit-plan`; `priorItems?` and `followUpFromHead?` are present only on `review`) into the durable ledger
   (`write-gate-findings-log.mjs`). `overallVerdictBasis: "severity"` marks that value as the pre-judge verdict. The findings log and the posted verdict are the authoritative verdict records.
 - `write-gate-findings-log.mjs` refuses a `--verdict` that contradicts the `overallVerdict` it
   resolves before any ledger is written. With the keyed fan-in ledger present, that is the ledger's

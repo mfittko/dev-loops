@@ -11,6 +11,7 @@ import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { captureStream } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -470,6 +471,36 @@ test("an unreadable base .devloops refuses with configError and names the fetch 
   try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
   assert.equal(threw?.mergePrFailure.configError, true);
   assert.match(threw.message, /git fetch origin main/);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("merge reads the base defaults layer, so a disk maxCopilotRounds 0 still needs the Copilot review", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-base-defaults-"));
+  try {
+    await mkdir(path.join(dir, ".pi", "dev-loop"), { recursive: true });
+    await writeFile(path.join(dir, ".pi", "dev-loop", "defaults.yaml"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\n");
+    const { runtime } = makeRuntime({ detectorInternalOnly: false });
+    runtime.loadConfig = (options) => loadDevLoopConfig({ ...options, repoRoot: dir });
+    // The shipped defaults are human-merge-only; the base .devloops clears that, and the base has no defaults file.
+    runtime.readDevloopsSource = (_root, _ref, baseName) => (baseName === ".pi/dev-loop/defaults"
+      ? { ok: true, raw: null, path: baseName }
+      : { ok: true, raw: "version: 1\nautonomy:\n  humanMergeOnly: false\n", path: ".devloops.yaml" });
+    let threw = null;
+    try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+    assert.deepEqual(threw?.mergePrFailure.failures?.map((f) => f.precondition), ["copilot_convergence"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unreadable base defaults file refuses with configError and the fetch recovery", async () => {
+  const { runtime, calls } = makeRuntime();
+  runtime.readDevloopsSource = (_root, _ref, baseName) => (baseName === ".pi/dev-loop/defaults" ? { ok: false } : { ok: true, raw: null, path: ".devloops" });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.equal(threw?.mergePrFailure.configError, true);
+  assert.equal(threw.mergePrFailure.recovery, "git fetch origin main");
+  assert.match(threw.message, /\.pi\/dev-loop\/defaults/);
   assert.equal(mergeCalls(calls).length, 0);
 });
 

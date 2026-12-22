@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-22 ([issue 4127](https://github.com/mfittko/dev-loops/issues/4127)). Amends [4113](4113-mandatory-angle-floor-from-base.md).
 
+Amended by [4312](4312-merge-policy-defaults-from-base.md): with a base ref name, `.pi/dev-loop/defaults` comes from the base branch too.
+
 ## Context
 
 The gate-evidence detector loaded its policy config from the `.devloops` file on the disk of its working directory. `merge-pr` starts the detector in the caller's directory. From a PR worktree that file is the PR head's, so a PR could turn off fan-out evidence, enable light mode or drop a gate for its own merge.

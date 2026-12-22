@@ -1820,6 +1820,38 @@ describe("loadDevLoopConfig — devloopsOverride (#1972)", () => {
   });
 });
 
+describe("loadDevLoopConfig — defaultsOverride", () => {
+  // Disk defaults would set requireRetrospective; an applied override must hide it.
+  async function loadWithDiskDefaults(defaultsOverride) {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-defaults-override-"));
+    try {
+      await mkdir(path.join(tmpDir, ".pi", "dev-loop"), { recursive: true });
+      await writeFile(path.join(tmpDir, ".pi", "dev-loop", "defaults.yaml"), "version: 1\nworkflow:\n  requireRetrospective: true\n");
+      return await loadDevLoopConfig({ repoRoot: tmpDir, defaultsOverride });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  test("a string raw is applied as the defaults layer instead of the disk file", async () => {
+    const { config, errors } = await loadWithDiskDefaults({ raw: "version: 1\ngates:\n  requireFanoutEvidence: false\n" });
+    assert.deepEqual(errors, []);
+    assert.equal(config.gates.requireFanoutEvidence, false);
+    assert.equal(config.workflow.requireRetrospective, false);
+  });
+
+  test("raw: null adds no defaults layer", async () => {
+    const { config, errors } = await loadWithDiskDefaults({ raw: null });
+    assert.deepEqual(errors, []);
+    assert.equal(config.workflow.requireRetrospective, false);
+  });
+
+  test("a parse failure is recorded as a defaults layer error", async () => {
+    const { errors } = await loadWithDiskDefaults({ raw: "gates: [unterminated" });
+    assert.deepEqual(errors.map((e) => e.layer), ["defaults"]);
+  });
+});
+
 // ============================================================================
 // Loader — precedence tests (M1–M6)
 // ============================================================================
@@ -8402,5 +8434,17 @@ describe("refinement.personas", () => {
       assert.ok(result.errors.length > 0, "expected a load error");
       assert.ok(JSON.stringify(result.errors).includes(keyPath), `errors: ${JSON.stringify(result.errors)}`);
     });
+  }
+});
+
+test("the shipped deep angle asks whether code outside the diff still uses what the PR removes", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "deep-prompt-"));
+  try {
+    const { config } = await loadDevLoopConfig({ repoRoot: dir });
+    const { prompt } = resolveReviewerRole(config, "deep");
+    assert.ok(prompt.includes("Does code outside the diff still read or call what this PR removes?"), prompt);
+    assert.match(prompt, /`references` entries of `\.adjacentCode\.files`/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
