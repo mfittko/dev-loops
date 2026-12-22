@@ -2478,6 +2478,10 @@ test("buildPreMergeGateCheck FAILS closed when fan-out provenance is missing a m
     result.failures.some((f) => f.includes("missing mandatory angle(s): pr-checklist, yagni") && f.includes("route to conductor")),
     JSON.stringify(result.failures),
   );
+  assert.ok(
+    result.failures.some((f) => f.includes("keep each missing angle enabled at the PR head and rerun the gate round with that angle in it")),
+    JSON.stringify(result.failures),
+  );
 });
 
 test("buildPreMergeGateCheck FAILS closed by default when fan-out provenance names an angle outside the configured pool (AC2)", () => {
@@ -3187,10 +3191,9 @@ test("buildFanoutEnforcement accepts a light inline verdict for source + test + 
 });
 
 // ---------------------------------------------------------------------------
-// Issue #1972: the angle-pool/fanout-groups/mandatory-angle layer must
-// resolve from the PR HEAD commit's committed config, not the invoking
-// checkout's — a config-changing PR (angle rename, regroup, pool edit) must
-// validate from any checkout, including a pre-merge main that predates it.
+// The angle pool and fanout groups resolve from the PR HEAD commit's config, so
+// a regroup or pool edit validates from any checkout. Mandatory angles are the
+// union of the base ref's and the head's, so a head cannot narrow them.
 // ---------------------------------------------------------------------------
 
 // requireFanoutProvenance stays off (default) in these fixtures: it only
@@ -3218,7 +3221,7 @@ const RENAME_CLASS_DEVLOOPS = (mandatoryAngleName) => [
   "",
 ].join("\n");
 
-test("buildFanoutEnforcement (#1972, AC2): a rename-class .devloops PR validates from a stale invoking checkout that predates the rename", async () => {
+test("buildFanoutEnforcement: a rename of a base mandatory angle keeps the old name mandatory and fails a ledger that omits it", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-head-config-rename-"));
   try {
     const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -3237,6 +3240,7 @@ test("buildFanoutEnforcement (#1972, AC2): a rename-class .devloops PR validates
     // The invoking checkout predates the rename: check back out to base so
     // the on-disk .devloops still carries the OLD angle name, exactly like a
     // pre-merge main that hasn't seen the PR's config change yet.
+    g("update-ref", "refs/remotes/origin/main", baseSha);
     g("checkout", "-q", baseSha);
 
     const ledgerDir = path.join(dir, "tmp", "gate-findings", "owner-repo", "pr-1972");
@@ -3267,21 +3271,18 @@ test("buildFanoutEnforcement (#1972, AC2): a rename-class .devloops PR validates
     const enforcement = await buildFanoutEnforcement({
       repo: "owner/repo", pr: 1972, currentHeadSha: headSha,
       draftGateMarker: { visible: false }, preApprovalGateMarker: marker,
-      config, cwd: dir, hasFullLabel: false,
+      config, cwd: dir, hasFullLabel: false, baseRefName: "main",
     });
     const gate = enforcement.gates.find((entry) => entry.name === "pre_approval_gate");
-    // The angle-pool/mandatory-angle layer sourced from the PR HEAD commit's
-    // config: the NEW name is mandatory, the OLD (invoking-checkout) name is
-    // not carried over.
     assert.ok(gate.mandatoryAngles.includes("renamed-mandatory"), JSON.stringify(gate.mandatoryAngles));
-    assert.ok(!gate.mandatoryAngles.includes("legacy-mandatory"), JSON.stringify(gate.mandatoryAngles));
-    assert.ok(gate.provenance, "the head-config-conformant ledger satisfies readLedgerProvenanceInAny");
+    assert.ok(gate.mandatoryAngles.includes("legacy-mandatory"), JSON.stringify(gate.mandatoryAngles));
     const result = buildPreMergeGateCheck({
       currentHeadSha: headSha,
       draftGate: { visible: true, verdict: "clean" },
       preApprovalGateMarker: { visible: true, contractComplete: true, verdict: "clean", headSha, sizeOutcome: "pass", sizeTouchesT1: false },
     }, 0, null, enforcement);
-    assert.equal(result.ok, true, JSON.stringify(result.failures));
+    assert.equal(result.ok, false);
+    assert.ok(result.failures.some((f) => f.includes("missing mandatory angle(s): legacy-mandatory;")), JSON.stringify(result.failures));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -3564,7 +3565,8 @@ test("buildFanoutEnforcement: a broken BASE layer (.pi/dev-loop/defaults) on the
     // Resolved from the HEAD .devloops, not the invoking (base) checkout's —
     // the broken base layer must not have triggered a fallback.
     assert.ok(gate.mandatoryAngles.includes("head-mandatory"), JSON.stringify(gate.mandatoryAngles));
-    assert.ok(!gate.mandatoryAngles.includes("base-mandatory"), JSON.stringify(gate.mandatoryAngles));
+    // The invoking floor (no base ref name) still applies to mandatory angles; the pool stays the head's.
+    assert.ok(!gate.anglePool.includes("base-mandatory"), JSON.stringify(gate.anglePool));
     assert.ok(gate.provenance, "a ledger conformant with the HEAD config still validates");
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -3619,7 +3621,7 @@ test("buildFanoutEnforcement (#1972): a PR head commit that resolves but never c
     // defaults branch instead of silently falling back to the invoking
     // config the way an unresolvable head SHA would.
     assert.ok(gate.mandatoryAngles.includes("pr-checklist"), JSON.stringify(gate.mandatoryAngles));
-    assert.ok(!gate.mandatoryAngles.includes("invoking-mandatory"), JSON.stringify(gate.mandatoryAngles));
+    assert.ok(!gate.anglePool.includes("invoking-mandatory"), JSON.stringify(gate.anglePool));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -3758,6 +3760,153 @@ test("buildFanoutEnforcement: a read failure on a .devloops that genuinely exist
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// Base floor: `origin/main` holds `base`, the PR head holds `head`, and the
+// invoking checkout's disk holds `invoking` (default: the base file).
+const floorDevloops = (...angleLines) => [
+  "version: 1",
+  "gates:",
+  "  requireFanoutEvidence: true",
+  "  preApproval:",
+  "    angles:",
+  "      - dry",
+  ...angleLines,
+  "      - name: holistic",
+  "        enabled: false",
+  "",
+].join("\n");
+const MANDATORY_SEC = floorDevloops("      - name: sec", "        mandatory: true");
+
+async function withFloorRepo({ base, head, invoking }, run) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-base-floor-"));
+  try {
+    const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    g("init", "-q");
+    g("config", "user.email", "t@t.t");
+    g("config", "user.name", "t");
+    g("config", "commit.gpgsign", "false");
+    const commit = async (devloops) => {
+      if (devloops !== null) await writeFile(path.join(dir, ".devloops"), devloops, "utf8");
+      g("add", "-A");
+      g("commit", "-qm", "c", "--allow-empty");
+      return g("rev-parse", "HEAD").trim();
+    };
+    const baseSha = await commit(base);
+    g("update-ref", "refs/remotes/origin/main", baseSha);
+    const headSha = await commit(head);
+    g("checkout", "-q", baseSha);
+    if (invoking) await writeFile(path.join(dir, ".devloops"), invoking, "utf8");
+
+    const enforce = async (ledgerAngles, { baseRefName = "main" } = {}) => {
+      const ledgerDir = path.join(dir, "tmp", "gate-findings", "owner-repo", "pr-4113");
+      await mkdir(ledgerDir, { recursive: true });
+      await writeFile(path.join(ledgerDir, `pre_approval_gate-${headSha}.json`), JSON.stringify({
+        gate: "pre_approval_gate", headSha, findings: [],
+        provenance: { distinctReviewers: 1, perAngle: ledgerAngles.map((angle) => ({ angle, reviewer: "review-a" })) },
+      }), "utf8");
+      const { config } = await loadDevLoopConfig({ repoRoot: dir });
+      const enforcement = await buildFanoutEnforcement({
+        repo: "owner/repo", pr: 4113, currentHeadSha: headSha,
+        draftGateMarker: { visible: false },
+        preApprovalGateMarker: { visible: true, headSha, executionMode: "fanout_fanin" },
+        config, cwd: dir, baseRefName,
+      });
+      const gate = enforcement.gates.find((entry) => entry.name === "pre_approval_gate");
+      const result = buildPreMergeGateCheck({
+        currentHeadSha: headSha,
+        draftGate: { visible: true, verdict: "clean" },
+        preApprovalGateMarker: { visible: true, contractComplete: true, verdict: "clean", headSha, sizeOutcome: "pass", sizeTouchesT1: false },
+      }, 0, null, enforcement);
+      return { gate, result };
+    };
+    await run({ dir, enforce });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const missesSec = (result) => result.failures.some((f) => f.includes("missing mandatory angle(s): sec;"));
+const baseRefused = (ref) => (error) => error.code === "config_load_failed"
+  && error.message.includes(`origin/${ref}`)
+  && error.message.includes(`run \`git fetch origin ${ref}\` or fix the base .devloops, then call merge-pr again`);
+
+test("base floor: a head that disables a base mandatory angle fails coverage", async () => {
+  const head = floorDevloops("      - name: sec", "        enabled: false");
+  await withFloorRepo({ base: MANDATORY_SEC, head }, async ({ enforce }) => {
+    const { result } = await enforce(["dry", "pr-checklist"]);
+    assert.ok(missesSec(result), JSON.stringify(result.failures));
+  });
+});
+
+test("base floor: a head that drops the mandatory flag fails without the angle and passes with it", async () => {
+  await withFloorRepo({ base: MANDATORY_SEC, head: floorDevloops("      - sec") }, async ({ enforce }) => {
+    const omitted = await enforce(["dry", "pr-checklist"]);
+    assert.ok(missesSec(omitted.result), JSON.stringify(omitted.result.failures));
+    const recorded = await enforce(["dry", "sec", "pr-checklist"]);
+    assert.equal(recorded.result.ok, true, JSON.stringify(recorded.result.failures));
+  });
+});
+
+test("base floor: the floor is read from origin/<base>, not from the invoking checkout's disk", async () => {
+  const dropped = floorDevloops("      - sec");
+  await withFloorRepo({ base: MANDATORY_SEC, head: dropped, invoking: dropped }, async ({ enforce }) => {
+    const { gate } = await enforce(["dry", "pr-checklist"]);
+    assert.ok(gate.mandatoryAngles.includes("sec"), JSON.stringify(gate.mandatoryAngles));
+  });
+});
+
+test("base floor: an unresolvable base ref fails closed with config_load_failed and the recovery", async () => {
+  await withFloorRepo({ base: MANDATORY_SEC, head: MANDATORY_SEC }, async ({ enforce }) => {
+    await assert.rejects(enforce(["dry", "sec", "pr-checklist"], { baseRefName: "nope" }), baseRefused("nope"));
+  });
+});
+
+test("base floor: an invalid base .devloops fails closed with config_load_failed and the recovery", async () => {
+  const invalid = "version: 1\ngates:\n  requireFanoutEvidence: notabool\n";
+  await withFloorRepo({ base: invalid, head: MANDATORY_SEC, invoking: MANDATORY_SEC }, async ({ enforce }) => {
+    await assert.rejects(enforce(["dry", "sec", "pr-checklist"]), baseRefused("main"));
+  });
+});
+
+test("base floor: a base ref with no .devloops uses the defaults layers as the floor", async () => {
+  await withFloorRepo({ base: null, head: floorDevloops(), invoking: MANDATORY_SEC }, async ({ enforce }) => {
+    const { gate } = await enforce(["dry", "pr-checklist"]);
+    // The shipped defaults' floor ("holistic" is disabled by the head), never the invoking disk's "sec".
+    assert.deepEqual(gate.mandatoryAngles, ["pr-checklist", "holistic"]);
+  });
+});
+
+test("base floor: a head-only mandatory angle stays mandatory and shared angles are listed once", async () => {
+  await withFloorRepo({ base: floorDevloops(), head: MANDATORY_SEC }, async ({ enforce }) => {
+    const { gate } = await enforce(["dry", "sec", "pr-checklist"]);
+    assert.deepEqual(gate.mandatoryAngles, ["pr-checklist", "sec"]);
+  });
+});
+
+test("base floor: a head that renames a non-mandatory angle validates against its own pool", async () => {
+  const base = floorDevloops("      - old-lens", "      - name: sec", "        mandatory: true");
+  const head = floorDevloops("      - new-lens", "      - name: sec", "        mandatory: true");
+  await withFloorRepo({ base, head }, async ({ enforce }) => {
+    const { gate, result } = await enforce(["dry", "new-lens", "sec", "pr-checklist"]);
+    assert.ok(!gate.anglePool.includes("old-lens"), JSON.stringify(gate.anglePool));
+    assert.equal(result.ok, true, JSON.stringify(result.failures));
+  });
+});
+
+test("base floor: detectCheckpointEvidence passes its base ref name to the floor read", async () => {
+  await withFloorRepo({ base: MANDATORY_SEC, head: MANDATORY_SEC }, async ({ dir }) => {
+    const runChild = async (_cmd, args) => {
+      const joined = args.join(" ");
+      const out = joined.startsWith("pr view") ? { headRefOid: "a".repeat(40), baseRefName: "nope" }
+        : joined.includes("/issues/") || joined.includes("/reviews") ? [[]] : {};
+      return { code: 0, stdout: JSON.stringify(out), stderr: "" };
+    };
+    await assert.rejects(
+      detectCheckpointEvidence({ repo: "owner/repo", pr: 4113, baseRefName: "nope" }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild, cwd: dir }),
+      baseRefused("nope"),
+    );
+  });
 });
 
 test("detect-checkpoint-evidence fails pre-merge with unresolved human review threads", async () => {

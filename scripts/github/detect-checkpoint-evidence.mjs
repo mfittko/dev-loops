@@ -28,7 +28,7 @@ import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
-import { FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure,isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
@@ -58,7 +58,8 @@ Required:
   --repo <owner/name>   Repository slug (e.g. owner/repo)
   --pr <number>         Pull request number
 Optional:
-  --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>
+  --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>,
+                          and reads the mandatory-angle floor from origin/<base>:.devloops
   --patch-id <hex>        40-hex patch-id from the approveMergeLine of merge-pr --check (the only supported source: pinned git diff -U3 --binary --no-renames origin/<base>...<head> | git patch-id --verbatim); set only by merge-pr and advisory (merge-pr re-checks); lets an "approve merge <sha> patch-id <hex>" comment satisfy the size gate
   --head-declared-keys <json>  Dotted config key paths the PR head's own schema declares
                           ({"declaredKeys":[...]}); a head-only unknown key listed there is tolerated
@@ -607,7 +608,7 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
           });
           if (missingMandatory.length > 0) {
             failures.push(
-              `${gate.name}: fan-out provenance is missing mandatory angle(s): ${missingMandatory.join(", ")}; ${FANOUT_UNAVAILABLE_MESSAGE}`,
+              `${gate.name}: fan-out provenance is missing mandatory angle(s): ${missingMandatory.join(", ")}; keep each missing angle enabled at the PR head and rerun the gate round with that angle in it; ${FANOUT_UNAVAILABLE_MESSAGE}`,
             );
           }
           if (foreignAngles.length > 0) {
@@ -943,8 +944,8 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
 }
 
 /**
- * Resolve the config that governs the angle-pool / fanout-groups /
- * mandatory-angle layer: the PR HEAD commit's committed `.devloops`, not the
+ * Resolve the config that governs the angle-pool / fanout-groups layer and the
+ * head's own mandatory angles: the PR HEAD commit's committed `.devloops`, not the
  * invoking checkout's. A fan-out that ran conformantly under
  * its own (possibly renamed/regrouped) config must validate from ANY
  * checkout, including a pre-merge main that predates the change — the ledger
@@ -995,8 +996,27 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
   return loaded.config;
 }
 
+// The mandatory-angle floor comes from the base ref, so a PR head cannot narrow it. Never falls back.
+async function resolveBaseFloorConfig({ repoRoot, baseRefName }) {
+  const ref = `origin/${baseRefName}`;
+  const source = readHeadDevloopsSource(repoRoot, ref);
+  const loaded = source.ok
+    ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path } })
+    : { errors: [{ message: ".devloops could not be read" }] };
+  const errors = (loaded.errors ?? []).filter((e) => !source.ok || e.layer === "devloops" || e.layer === "merged");
+  if (errors.length === 0) return loaded.config;
+  const failure = configLoadFailure({ ...loaded, errors });
+  throw new ConfigLoadFailedError({
+    ...failure,
+    errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops, then call merge-pr again`],
+  });
+}
+
 /**
  * Build the fan-out evidence enforcement descriptor.
+ *
+ * Mandatory angles per gate are the union of the base floor (`origin/<baseRefName>`,
+ * or `config` without a base ref name) and the PR head's own.
  *
  * Enforcement is ON by default (opt-out via gates.requireFanoutEvidence: false).
  * Returns { required: false } when disabled. Both callers strict-load the
@@ -1030,7 +1050,7 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };
 
-export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null }) {
+export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, baseRefName = null, headDeclaredKeys = [], readLightTrack = null }) {
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
@@ -1064,7 +1084,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // first, unconditionally, and never throws — it falls back to cwd on git
   // failure) — reuse it instead of a second `git rev-parse --show-toplevel`.
   const repoRoot = checkouts[0];
-  // Angle-pool / fanout-groups / mandatory-angle layer authority: the PR
+  // Angle-pool / fanout-groups layer authority: the PR
   // HEAD's committed config, not this invoking checkout's — see
   // resolveAngleLayerConfig. ONE resolution, reused for every resolver below
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
@@ -1087,9 +1107,11 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // additive-aware pool) — the same contract the write paths enforce. The
   // field names here (`mandatoryAngles`/`anglePool`) are exactly what
   // buildPreMergeGateCheck reads off each gate entry.
+  const floorConfig = baseRefName ? await resolveBaseFloorConfig({ repoRoot, baseRefName }) : config;
   const buildAngleFields = (gateKey) => {
     const { mandatoryAngles, pool } = resolveGateAngleContract(angleConfig, gateKey);
-    return { mandatoryAngles, anglePool: pool };
+    const floor = resolveGateAngleContract(floorConfig, gateKey).mandatoryAngles;
+    return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool };
   };
   const GATE_ANGLE_CONFIG = {
     draft_gate: buildAngleFields("draft"),
@@ -1360,6 +1382,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     cwd,
     hasFullLabel,
     baseRef,
+    baseRefName: options.baseRefName,
     headDeclaredKeys: bindHeadDeclaredKeys(options.headDeclaredKeys, options.headDeclaredKeysSha, currentHeadSha),
     readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload }),
   });
