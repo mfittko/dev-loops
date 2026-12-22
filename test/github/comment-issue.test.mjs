@@ -268,7 +268,8 @@ test("runCli: --jq extracts the comment URL", async () => {
 const GRILL_CLEAN_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n";
 const GRILL_CLEAN_RESULTS = `${GRILL_HEADING}\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected`;
 
-async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove, assignees = [], listing = null }) {
+async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove, assignees = [], laterAssignees = assignees, listing = null }) {
+  let assigneeReads = 0;
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-board-"));
   try {
     if (withBoard) await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
@@ -280,7 +281,7 @@ async function postGrillResults({ labels = ["prio:1"], pr = false, board = new M
       calls.push(args);
       const query = args.find((arg) => arg.startsWith("query=")) ?? "";
       if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
-      if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees }), stderr: "" };
+      if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees: ++assigneeReads === 1 ? assignees : laterAssignees }), stderr: "" };
       if (args[0] === "api" && args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "viewerlogin" }), stderr: "" };
       if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
       if (args[0] === "api" && args[1] === "repos/o/n/issues/7" && failLabels) return { code: 1, stdout: "", stderr: "gh: simulated labels failure" };
@@ -344,8 +345,8 @@ test("runCli: a grill-clean prio:0 unassigned issue gets @me before the card mov
   assert.equal(r.board.get(7), "Next Up");
 });
 
-test("runCli: a grill-clean issue assigned to another human is refused with no write and the post still succeeds", async () => {
-  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Backlog"]]), assignees: [{ login: "alice" }] });
+test("runCli: an issue reassigned to another human after the post is not promoted and the post still succeeds", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Backlog"]]), laterAssignees: [{ login: "alice" }] });
   assert.equal(r.code, 0);
   assert.equal(JSON.parse(r.stdout).commentUrl, COMMENT_URL);
   assert.equal(r.stderr.trim().split("\n").length, 1);
@@ -451,6 +452,7 @@ test("runCli: a board call that never answers hits the deadline, exits 0 with it
     await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
     const run = async (cmd, args) => {
       if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args.includes("assignees")) return { code: 0, stdout: '{"assignees":[]}', stderr: "" };
       return new Promise(() => {});
     };
     const stdout = captureStream();
@@ -465,10 +467,10 @@ test("runCli: a board call that never answers hits the deadline, exits 0 with it
   }
 });
 
-test("runCli: a repo with no board configured makes only the comment call", async () => {
+test("runCli: a repo with no board configured makes only the ownership read and the comment call", async () => {
   const r = await postGrillResults({ labels: ["prio:0"], withBoard: false });
   assert.equal(r.code, 0);
-  assert.equal(r.calls.length, 1);
+  assert.deepEqual(r.calls.map((args) => args[1]), ["view", "comment"]);
   assert.equal(r.stderr, "");
 });
 
