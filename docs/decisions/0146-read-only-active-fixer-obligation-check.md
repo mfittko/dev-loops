@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-14 ([issue 2767](https://github.com/mfittko/dev-loops/issues/2767))
 
+Amended by [ADR 0337](./0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md): a work order with `source: "threads"` needs no disposition entry for a pinned thread.
+
 ## Context
 
 The operator accepted this consumer decision in issue 2767's implementation dispatch. Gate coordination and Copilot requests previously discovered unverified fixer work from worker-declared tackled entries, allowing missing or empty output to hide an active full obligation. This is the first consumer child of [durable fixer completion](https://github.com/mfittko/dev-loops/issues/2763); the current producer must still pass its own gate.
