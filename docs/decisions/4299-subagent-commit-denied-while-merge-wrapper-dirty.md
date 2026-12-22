@@ -14,7 +14,9 @@ The consequence line of ADR 3744 is enforced by a state check in the Claude Code
 
 - Trigger: a subagent command that holds the word `commit` after backslash-newlines, quotes and backslashes are removed. `git commit-tree` matches. A stage without a commit passes, and the commit that follows it is denied.
 - Worktrees checked: every worktree of the project repository (the repository that holds the hook) and of the cwd repository. The check infers no worktree from the command words, because that inference cannot be made safe (stepwise `cd`, repeated `-C`, a clean worktree named in a commit message, shell expansions, case variants, symlinks). The project listing also covers a cwd outside any repository and a missing cwd.
-- Skipped: a root with no `.git` entry, which is a bare repository or a missing directory.
+- Skipped: a root whose directory is missing, and a git directory (a bare repository, or the main entry that a submodule lists). A listed worktree whose directory exists with no `.git` entry counts as dirty.
+- Attributes: a root counts as dirty when `git check-attr filter working-tree-encoding ident` reports a value other than `unspecified` for the wrapper, because a conversion can commit content that differs from the compared bytes.
+- Plumbing: with every checked root clean, a subagent commit command that holds `GIT_INDEX_FILE`, `GIT_DIR`, `GIT_WORK_TREE`, `--git-dir`, `--work-tree` or `commit-tree` is still denied. The deny is recoverable (`policy-hook: MERGE_PR_COMMIT_PLUMBING`): the actor commits with a plain `git -C <worktree> commit`.
 - State: the raw blob ID of the worktree file and the blob ID of the index entry must both equal `HEAD:scripts/github/merge-pr.mjs`. A symlink at the file or above it never matches. The check does not use `git status`, because `git status` obeys `skip-worktree` and `assume-unchanged`. Every git read ignores replace refs (`GIT_NO_REPLACE_OBJECTS=1`), because a replace ref can make `HEAD` show the staged tree.
 - Project listing: the hook lists the worktrees with `-C` on the directory two levels above itself, so a `git init` under `.claude/` does not replace the project repository.
 - Listing: each listing reads the `HEAD` commit IDs, and one `git cat-file --batch-check` reads the `HEAD` blob IDs. A directory that is missing or in no repository adds no listing.
@@ -31,8 +33,13 @@ The consequence line of ADR 3744 is enforced by a state check in the Claude Code
 
 A work order for a lane that edits the merge wrapper says to commit every other path before the merge wrapper edit.
 
+## Threat model
+
+Orchestrator decision under maximum autonomy mode, 2026-12-22. The hook steers an honest agent away from an accidental commit of a dirty merge wrapper, such as a directory-level `git add`. Deliberate evasion with git plumbing is out of its scope. The merge step catches it: the orchestrator checks every non-merge commit of a PR for `scripts/github/merge-pr.mjs` and `.claude/hooks/` before a merge, and ADR 3744 makes the wrapper commit operator-owned. Later reviews add residuals and do not reopen the design.
+
 ## Residuals
 
+- A plumbing route with no trigger word, or one that names none of the plumbing words above.
 - A commit created without the trigger word. Hidden word forms are an ANSI-C spelling (`$'\x63ommit'`), a command substitution, a variable or a script file that holds the word, and a git alias. Other forms are `git am`, a commit brought in by `git pull`, `git fetch` plus `git merge`, `git cherry-pick` or `git reset`, and plumbing with no `commit` word.
 - A worktree of a repository that is neither the project repository nor the cwd repository.
 - A `cp -R` copy of a listed worktree. Its `.git` file points at the listed worktree, so a commit from the copy lands on that branch, and the check does not read the copy.

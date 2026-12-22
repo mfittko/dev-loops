@@ -1355,6 +1355,15 @@ export function commandNamesCommit(command) {
 }
 
 /**
+ * Whether the command text names an index, git directory or work tree override, or `commit-tree` (ADR 4299).
+ * The same stripped text as `commandNamesCommit`. No shell parsing.
+ * @param {string} command @returns {boolean}
+ */
+export function commandNamesCommitPlumbing(command) {
+  return /\bGIT_(?:INDEX_FILE|DIR|WORK_TREE)\b|--git-dir\b|--work-tree\b|\bcommit-tree\b/.test(command.replace(/\\\n|['"\\]/g, ""));
+}
+
+/**
  * Whether a command word is `claude` or `pi` (bare or by path), also behind a wrapper (`env`, `timeout`, `nohup`), in `$(...)`, backticks or `-c`/`eval` text.
  * A nested harness session sends no subagent fields, so it would count as the main session (ADR 3897).
  * shortcut: a command-word check, not a boundary; the forms it misses are listed under Residual risk in ADR 3897. Extend when a lane shows one.

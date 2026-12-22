@@ -162,6 +162,39 @@ test("a registered worktree with no directory is skipped", async () => {
   });
 });
 
+test("a listed worktree directory with no .git entry denies the commit", async () => {
+  await withLanes((root, one, two) => {
+    fs.rmSync(path.join(two, ".git"));
+    assertDenied(bash(one, "git commit -am x"), "no .git entry", `${two} (the worktree directory has no .git entry)`);
+  });
+});
+
+test("a filter, working-tree-encoding or ident attribute on the wrapper denies the commit", async () => {
+  await withLanes((root, wt) => {
+    for (const attribute of ["filter=ev", "working-tree-encoding=UTF-16", "ident"]) {
+      fs.writeFileSync(path.join(wt, ".gitattributes"), `scripts/github/* ${attribute}\n`);
+      assertDenied(bash(wt, "git commit -m x"), attribute, `${wt} (a filter, working-tree-encoding or ident attribute`);
+    }
+  });
+});
+
+test("a commit with a git plumbing word is denied with a compliant form while every wrapper is clean", async () => {
+  await withLanes((root, wt) => {
+    for (const command of [
+      "GIT_INDEX_FILE=/tmp/i git commit -m x",
+      "GIT_DIR=.git git commit -m x",
+      'GIT_WORK_""TREE=. git commit -m x',
+      "git --git-dir=.git commit -m x",
+      "git --work-tree . commit -m x",
+      "git commit-tree HEAD^{tree} -m x",
+    ]) {
+      const result = bash(wt, command);
+      assert.equal(result.decision, "deny", command);
+      assert.match(result.reason.split("\n").at(-1), /^policy-hook: MERGE_PR_COMMIT_PLUMBING; compliant form: /, command);
+    }
+  });
+});
+
 test("a bare repository that owns the cwd worktree is skipped", async () => {
   await withLanes((root) => {
     const bare = path.join(path.dirname(root), "bare.git");
@@ -265,6 +298,8 @@ test("a check that passes its deadline fails closed", async () => {
     const stub = stubGit(root, "worktree list", "sleep 5");
     const result = bash(wt, "git commit -m x", "developer", stub.extraEnv);
     assertDenied(result, "deadline", "passed its 8000 ms deadline");
+    const roots = result.reason.split("may not commit in ")[1].split(": scripts/")[0].split(", ").map((entry) => entry.split(" (")[0]);
+    assert.equal(new Set(roots).size, roots.length, result.reason);
   });
 }, 30000);
 

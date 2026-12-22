@@ -26,6 +26,7 @@ const POLICY_KEYS = [
   "WORKER_PULL_LINE", "WORKER_NO_GRANT",
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH", "GATE_COORDINATOR_DISPATCH_SCOPE", "GATE_DISPATCH_NOT_VERBATIM",
   "MAIN_AGENT_FIXER_VIA_COORDINATOR",
+  "MERGE_PR_COMMIT_PLUMBING",
   "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT", "MERGE_PR_OWNER",
 ];
 const STOP_KEYS = [
@@ -97,6 +98,7 @@ const FIXTURES = {
   "LOCAL-COMMIT-BEFORE-EXIT": () => decideSubagentStopGuard({ cwd: "/a/tmp/worktrees/x", porcelain: " M a" }).reason,
   MERGE_PR_OWNER: () => bash("dev-loops-run scripts/github/merge-pr.mjs --check", { agentType: "developer" }),
   SUBAGENT_HARNESS_CLI: () => bash("claude -p hi", { agentType: "developer" }),
+  MERGE_PR_COMMIT_PLUMBING: () => bash("GIT_DIR=x git commit -m x", { agentType: "developer", mergeScriptDirty: [] }),
   MERGE_PR_OPERATOR_COMMIT: () => bash("git commit -am x", { agentType: "developer", mergeScriptDirty: [{ root: "/r", error: null }] }),
   "STOP-HUMAN-MERGE-001": () => bash("gh pr merge 5", { humanMergeOnly: true }),
   "RAW-GH-PR-MERGE-BYPASS": () => bash("gh pr merge 5"),
