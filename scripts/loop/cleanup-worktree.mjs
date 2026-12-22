@@ -20,6 +20,14 @@
  * FAIL-SOFT: a git error is logged and reported but does NOT fail the process
  * (exit 0 with a reason) so it never breaks a merge-completion flow. Prints a
  * JSON result to stdout.
+ *
+ * BRANCH DELETE: the function option `deleteMergedBranch` (the merge wrapper
+ * sets it, with `branch` and the merged `headSha`) also runs
+ * `git update-ref -d refs/heads/<branch> <headSha>` from the main checkout,
+ * only when a fresh `git worktree list` shows no worktree holding the branch
+ * and its tip is still `headSha`. The result then carries
+ * `branch: { deleted, reason }`; a kept branch or a failed delete keeps `ok`.
+ * The CLI never deletes a branch.
  */
 import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
@@ -196,20 +204,67 @@ function dirtyTreeSkipReason(target, gitCommand, timeoutMs) {
 }
 
 /**
+ * Deletes `refs/heads/<branch>` only while no worktree has it checked out and
+ * its tip is still `headSha` (the old-value argument makes the delete a
+ * compare-and-swap). Never throws; a kept branch carries its cause.
+ */
+function deleteBranchAtHead(root, branch, headSha, gitCommand, left) {
+  const kept = (reason) => ({ deleted: false, reason });
+  if (!branch || !headSha) return kept("skipped: no branch and merged head SHA");
+  const ref = `refs/heads/${branch}`;
+  const detail = (err) => (err.stderr || err.message || "").toString().trim();
+  const git = (args) => execFileSync(gitCommand, args, { ...gitOptions(), cwd: root, timeout: left() });
+  const failed = (err) => kept(`git could not delete ${ref} (${detail(err)}); recovery: run \`git update-ref -d ${ref} ${headSha}\` from the main checkout`);
+  let holder;
+  // shortcut: a worktree mid-rebase or mid-bisect lists as detached and is not seen as a holder; extend this check if that case loses work.
+  try {
+    holder = listWorktreeEntries(root, { gitCommand, timeout: left() }).find((e) => e.branch === ref);
+  } catch (err) {
+    return kept(`skipped: cannot list worktrees (${detail(err)})`);
+  }
+  if (holder) return kept(`kept: ${holder.path} has ${branch} checked out`);
+  let tip;
+  try {
+    tip = git(["rev-parse", "--verify", "--quiet", ref]).trim();
+  } catch (err) {
+    // --verify --quiet exits 1 with no output for a missing ref.
+    return err.status === 1 && !err.stderr ? kept(`skipped: no local branch ${branch}`) : failed(err);
+  }
+  if (tip !== headSha) return kept(`kept: ${ref} is at ${tip}, not the merged head ${headSha}`);
+  try {
+    git(["update-ref", "-d", ref, headSha]);
+  } catch (err) {
+    return failed(err);
+  }
+  return { deleted: true, reason: "deleted" };
+}
+
+/**
  * `protectedPaths` are paths the calling process runs from (its cwd, its own
  * script file); a target containing any of them is skipped. `headSha` (branch
  * selector only) must equal the selected worktree's HEAD, so a worktree with
  * unpushed local commits or a foreign checkout of the same branch name stays.
+ * `deleteMergedBranch` is set only by a caller that holds proof that `headSha`
+ * is merged; the result then carries `branch`.
  */
 export function cleanupWorktree(
-  { repoRoot, issue, pr, path: explicitPath, branch, headSha, protectedPaths = [] },
+  { deleteMergedBranch = false, ...options },
   { gitCommand = "git", timeoutMs = WORKTREE_CLEANUP_TIMEOUT_MS } = {},
 ) {
-  const root = path.resolve(repoRoot);
   // One budget for the whole cleanup, as the former hook path bounded it: each
   // git call gets only the time left, so hung calls cannot add up.
   const deadline = Date.now() + timeoutMs;
   const left = () => Math.max(1, deadline - Date.now());
+  const result = removeWorktree(options, { gitCommand, timeoutMs, left });
+  if (!deleteMergedBranch) return result;
+  return { ...result, branch: deleteBranchAtHead(path.resolve(options.repoRoot), options.branch, options.headSha, gitCommand, left) };
+}
+
+function removeWorktree(
+  { repoRoot, issue, pr, path: explicitPath, branch, headSha, protectedPaths = [] },
+  { gitCommand, timeoutMs, left },
+) {
+  const root = path.resolve(repoRoot);
 
   let target;
   if (branch !== undefined) {
