@@ -34,6 +34,11 @@
  * case — a drive that mutated but handed in no manifest — CANNOT know which rows
  * to drop and MUST NOT guess: the ledger reports rows "may remain (untagged)"
  * rather than dropping anything.
+ *
+ * When the project declares the database lives in the worktree
+ * (`rowsInWorktree`), a confirmed manifest skips the row drop and follows the
+ * worktree step: `removed-with-worktree` only on a verified removal, otherwise
+ * `retained-with-worktree`, reported as an error.
  */
 
 import { trimmedOrNull } from "./normalize.mjs";
@@ -43,6 +48,8 @@ const ROW_STATUS = Object.freeze({
   DROP_FAILED: "drop-failed",
   MAY_REMAIN_UNTAGGED: "may-remain-untagged",
   SKIPPED_UNCONFIRMED: "skipped-unconfirmed",
+  REMOVED_WITH_WORKTREE: "removed-with-worktree",
+  RETAINED_WITH_WORKTREE: "retained-with-worktree",
   NONE: "none",
 });
 
@@ -99,6 +106,10 @@ function driveMayHaveCreatedRows(driveResult) {
  * @param {boolean} [input.confirm] - Explicit authorization for the destructive
  *   steps (row drop, worktree removal, gist deletion). Fail-safe: absent means
  *   NOT confirmed.
+ * @param {boolean} [input.rowsInWorktree] - The project declares that the review
+ *   database lives inside the worktree (default false). A confirmed manifest then
+ *   never calls `dropRows`; the rows status is `removed-with-worktree` or
+ *   `retained-with-worktree`, depending on the worktree step.
  * @param {boolean} [input.stopApp] - Stop the Stage-1 app (default true). This is
  *   a clean shutdown, NOT gated on confirmation.
  * @param {object} seams
@@ -113,7 +124,7 @@ function driveMayHaveCreatedRows(driveResult) {
  * @returns {Promise<{ok:boolean,confirmed:boolean,ledger:object,errors:string[],logs:string[]}>}
  */
 export async function teardown(
-  { provisionResult, driveResult = null, rowManifest: explicitRowManifest = null, gist = null, confirm = false, stopApp = true },
+  { provisionResult, driveResult = null, rowManifest: explicitRowManifest = null, gist = null, confirm = false, rowsInWorktree = false, stopApp = true },
   { killProcess, dropRows, removeWorktree, deleteGist, log = () => {} } = {},
 ) {
   const rowManifest = explicitRowManifest ?? driveResult?.rowManifest;
@@ -197,7 +208,7 @@ export async function teardown(
     } else {
       rowsLedger = { status: ROW_STATUS.NONE, dropped: 0, candidates: 0, detail: "no rows created (drive drove no mutating steps)" };
     }
-  } else if (hasManifest) {
+  } else if (hasManifest && !rowsInWorktree) {
     try {
       const drop = await dropRows({ rows: rowManifest });
       if (drop.ok) {
@@ -211,6 +222,8 @@ export async function teardown(
       rowsLedger = { status: ROW_STATUS.DROP_FAILED, dropped: 0, candidates: rowManifest.length, detail: `drop seam threw: ${err?.message ?? err}` };
       fail(`dev-DB row drop FAILED: drop seam threw: ${err?.message ?? err}`);
     }
+  } else if (hasManifest) {
+    // rowsInWorktree: resolved after the worktree step below.
   } else if (driveMayHaveCreatedRows(driveResult)) {
     // Confirmed, but nothing to target: honesty over a guess-drop.
     rowsLedger = { status: ROW_STATUS.MAY_REMAIN_UNTAGGED, dropped: 0, candidates: 0, detail: "rows may remain (untagged): drive created rows but no session tag/manifest to target them; refusing to guess which rows to drop" };
@@ -244,6 +257,22 @@ export async function teardown(
     } catch (err) {
       worktreeLedger = { path: worktreePath, removed: false, status: WORKTREE_STATUS.REMOVE_FAILED, detail: `removeWorktree seam threw: ${err?.message ?? err}` };
       fail(`worktree removal FAILED: ${worktreePath} (removeWorktree seam threw: ${err?.message ?? err})`);
+    }
+  }
+
+  // Rows that live in the worktree count as removed only on a verified removal.
+  if (confirm && hasManifest && rowsInWorktree) {
+    const candidates = rowManifest.length;
+    if (worktreeLedger.status === WORKTREE_STATUS.REMOVED) {
+      rowsLedger = { status: ROW_STATUS.REMOVED_WITH_WORKTREE, dropped: 0, candidates, detail: `${candidates} manifested row step(s) removed with the worktree database` };
+      record(`dev-DB rows removed with the worktree: ${candidates}`);
+    } else {
+      const recovery = worktreeLedger.status === WORKTREE_STATUS.REMOVE_FAILED
+        ? "; recovery: scripts/loop/cleanup-worktree.mjs --repo-root <checkout> --path <worktree>"
+        : "";
+      const detail = `${candidates} manifested row step(s) may remain in the worktree database: worktree status ${worktreeLedger.status}${recovery}`;
+      rowsLedger = { status: ROW_STATUS.RETAINED_WITH_WORKTREE, dropped: 0, candidates, detail };
+      fail(`dev-DB rows NOT verified removed: ${detail}`);
     }
   }
 

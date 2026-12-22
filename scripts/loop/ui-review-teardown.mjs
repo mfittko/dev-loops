@@ -245,7 +245,7 @@ async function dropRows({ rows }, { deleteCommand, cwd, run = runChild }) {
     return { ok: false, dropped: 0, detail: "no verified worktree cwd for the row delete (malformed provision worktreePath); refusing to run in an unverified scope" };
   }
   if (!deleteCommand) {
-    return { ok: false, dropped: 0, detail: "no uiReview.run.rowTeardown.deleteCommand configured; cannot drop tagged rows" };
+    return { ok: false, dropped: 0, detail: "no uiReview.run.rowTeardown.deleteCommand configured; cannot drop tagged rows (if the review database lives inside the worktree, set uiReview.run.rowTeardown.withWorktree: true)" };
   }
   const session = sessionFromManifest(rows);
   if (!session) {
@@ -264,12 +264,10 @@ async function dropRows({ rows }, { deleteCommand, cwd, run = runChild }) {
   return { ok: false, dropped: 0, detail: `rowTeardown.deleteCommand exit ${res.code}: ${res.stderr?.trim() || "no stderr"}` };
 }
 
-/** Resolve the project's row-delete command from the (worktree) config. Loaded
- * lazily — only when a confirmed manifest actually needs dropping — so a teardown
- * with no rows never reads config. */
-async function resolveDeleteCommand(repoRoot) {
+/** Resolve the project's row-teardown recipe from the (worktree) config. */
+async function resolveRowTeardown(repoRoot) {
   const { config } = await loadDevLoopConfig({ repoRoot });
-  return resolveUiReviewRunRecipe(config)?.rowTeardown?.deleteCommand ?? null;
+  return resolveUiReviewRunRecipe(config)?.rowTeardown ?? null;
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, run = runChild } = {}) {
@@ -291,6 +289,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     ? null
     : (typeof rawWorktreePath === "string" && rawWorktreePath.trim().length > 0 ? rawWorktreePath : options.repoRoot);
 
+  // Read before teardown removes the worktree. A load error leaves it false, and
+  // the dropRows seam then reports the failure.
+  const rowTeardown = options.confirm && dropCwd !== null
+    ? await resolveRowTeardown(dropCwd).catch(() => null)
+    : null;
+
   const result = await teardown(
     {
       provisionResult,
@@ -298,6 +302,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       rowManifest,
       gist: gistFromReport(reportResult),
       confirm: options.confirm,
+      rowsInWorktree: rowTeardown?.withWorktree === true,
       stopApp: options.stopApp,
     },
     {
@@ -307,7 +312,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       // emits a manifest; this seam deletes exactly the rows the app tagged with
       // that session via the project's rowTeardown.deleteCommand. The delete
       // command is resolved lazily (only a confirmed manifest reaches this seam).
-      dropRows: async (a) => dropRows(a, { deleteCommand: await resolveDeleteCommand(dropCwd), cwd: dropCwd, run }),
+      dropRows: async (a) => dropRows(a, { deleteCommand: (await resolveRowTeardown(dropCwd))?.deleteCommand, cwd: dropCwd, run }),
       removeWorktree: (a) => removeWorktree(options.repoRoot, a),
       log: (msg) => stderr.write(`[ui-review-teardown] ${msg}\n`),
     },
