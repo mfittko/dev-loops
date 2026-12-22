@@ -28,7 +28,7 @@ import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
-import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure,isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
@@ -897,7 +897,8 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  *   (never fetched anywhere sharing this .git) OR a `.devloops` that DOES
  *   exist at this ref failed to read for some other reason (oversized blob,
  *   object-store error) — either way the caller decides: the checkpoint
- *   detector falls back to the invoking checkout's config, and merge-pr
+ *   detector falls back to the invoking checkout's config for the head read
+ *   and fails closed with `config_load_failed` for the base read, and merge-pr
  *   refuses with `configError`. Never silently take DEFAULTS in place of
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
@@ -927,9 +928,8 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
       // The path exists at this ref but reading it failed (e.g. it exceeds
       // maxBuffer, or another object-store error) — this is NOT absence, so
       // it must fail CLOSED (never fall through to a later extension, and
-      // never reach the raw:null/head-defaults branch below), forcing the
-      // caller to fall back to invokingConfig instead of silently loosening
-      // enforcement to head defaults.
+      // never reach the raw:null/head-defaults branch below), so the caller
+      // cannot silently loosen enforcement to head defaults.
       return { ok: false };
     }
   }
@@ -951,7 +951,9 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
  * checkout, including a pre-merge main that predates the change — the ledger
  * BYTES already read from any checkout (readLedgerProvenanceInAny), but the
  * angle-contract config they're checked against was still the invoking
- * checkout's, producing false out-of-pool/missing-mandatory violations.
+ * checkout's, producing false out-of-pool violations for renamed or regrouped
+ * angles. A missing base mandatory angle is a real violation: the base floor
+ * (resolveBaseFloorConfig) keeps it required.
  *
  * extensionDefaults and `.pi/dev-loop/defaults` still come from `repoRoot` on
  * disk — only the `.devloops` primary-override layer is re-sourced from the
@@ -996,7 +998,7 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
   return loaded.config;
 }
 
-// The mandatory-angle floor comes from the base ref, so a PR head cannot narrow it. Never falls back.
+// The mandatory-angle floor comes from the base ref, so a PR head's `.devloops` cannot narrow it. Never falls back.
 async function resolveBaseFloorConfig({ repoRoot, baseRefName }) {
   const ref = `origin/${baseRefName}`;
   const source = readHeadDevloopsSource(repoRoot, ref);

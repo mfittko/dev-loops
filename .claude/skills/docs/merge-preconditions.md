@@ -254,7 +254,9 @@ The ledger bytes are read from ANY checkout (`resolveLedgerCheckouts`: main plus
 worktree). The config sources of a valid fan-out are split per key:
 
 - Each gate's mandatory angles are the union of the base set and the PR head set. The head
-  cannot remove a base mandatory angle through `enabled: false` or by dropping `mandatory: true`.
+  `.devloops` cannot remove a base mandatory angle through `enabled: false` or by dropping
+  `mandatory: true`. The extension defaults and `.pi/dev-loop/defaults` layers come from the
+  invoking checkout's disk, so an entry disabled there still removes the angle.
 - The angle pool and `gates.fanout.groups` come from the **PR HEAD commit's committed `.devloops`**.
 - Gate activation (`required`), the `gates.fanout.sizeTiers` switch and the reviewer floor come
   from the invoking checkout.
@@ -262,14 +264,20 @@ worktree). The config sources of a valid fan-out are split per key:
   runs with `--skip-fanout-ledger-check` and does not enforce angle coverage. A base ref or base
   `.devloops` that cannot be loaded fails closed with `config_load_failed`: run
   `git fetch origin <baseRefName>` or fix the base `.devloops`, then call `merge-pr` again.
+  The `gate-evidence` CI workflow and `reconcile-gate-evidence-status.mjs` also pass
+  `--base-ref-name`, so a base `.devloops` that does not load fails them with
+  `config_load_failed` too, although CI does not check angle coverage. Head-declared keys do not
+  apply to the base read.
   Without `--base-ref-name` (direct detector runs), the floor is the invoking checkout's config.
 - To rename or remove a base mandatory angle, use two steps. First, the PR keeps the old angle
   enabled in the head pool (it may drop `mandatory: true`) and its gate round covers the old
-  angle, for example through `write-gate-context.mjs --angles`. Second, a follow-up PR removes or
-  disables the old angle after the base no longer marks it mandatory.
+  angle. A PR that edits `.devloops` can fire the `config_source_touch` floor (light mode
+  enabled), which discards an explicit `--angles` list. Add the `gate:full` label to the PR, then
+  run `write-gate-context.mjs --angles` with a list that includes the old angle. Second, a
+  follow-up PR removes or disables the old angle after the base no longer marks it mandatory.
 
 `buildFanoutEnforcement` in `scripts/github/detect-checkpoint-evidence.mjs`
-reads it via `git show <headSha>:.devloops` (same bare/`.yaml`/`.yml`/`.json` precedence as
+reads the head config via `git show <headSha>:.devloops` (same bare/`.yaml`/`.yml`/`.json` precedence as
 the disk loader) and re-parses it with `loadDevLoopConfig`'s `devloopsOverride` option.
 Extension defaults and `.pi/dev-loop/defaults` still come from the invoking checkout's disk.
 When the head commit is not resolvable locally, resolution falls back to the invoking

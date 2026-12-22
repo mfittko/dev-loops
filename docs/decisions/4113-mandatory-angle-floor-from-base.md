@@ -22,4 +22,6 @@ Rejected alternatives: the floor from the invoking checkout's disk (a PR worktre
 
 ## Consequences
 
-A PR that renames or removes a base mandatory angle needs two PRs, as described in [merge preconditions](../../skills/docs/merge-preconditions.md). CI does not enforce angle coverage. Three risks stay open with their own follow-up issues: the head can weaken a mandatory angle's prompt, persona, scope, model or tier; head `gates.fanout.mode`, `groups` and `maxAnglesPerGroup` can lower the reviewer count; and the reviewer tier bound comes from a head-written artifact.
+A PR that renames or removes a base mandatory angle needs two PRs, as described in [merge preconditions](../../skills/docs/merge-preconditions.md). CI does not enforce angle coverage. The `gate-evidence` CI workflow and `reconcile-gate-evidence-status.mjs` also pass `--base-ref-name`, so a base `.devloops` that does not load fails them with `config_load_failed`. Head-declared keys do not apply to the base read.
+
+Four residual risks stay open. [Issue 4113](https://github.com/mfittko/dev-loops/issues/4113) records the first three: the head can weaken a mandatory angle's prompt, persona, scope, model or tier; head `gates.fanout.mode`, `groups` and `maxAnglesPerGroup` can lower the reviewer count; and the reviewer tier bound comes from a head-written artifact. The fourth: the extension defaults and `.pi/dev-loop/defaults` layers come from the invoking checkout's disk, so an entry disabled there still removes a base mandatory angle.
