@@ -285,9 +285,11 @@ test("missing script argument: exit 2", () => {
   }
 });
 
+const PATH_RECOVERY = "pass a script path relative to the toolchain root, or an absolute path inside an honored dev-loops checkout or the installed package";
+
 // Path-escape guard: `rel` (argv[2]) is untrusted wrapper-caller input joined against
-// `resolvedRoot`. An absolute `rel` or a `../` traversal segment must never reach `path.join` —
-// reject before spawn, fail closed with the same exit code as the missing-arg case, and prove the
+// `resolvedRoot`. An absolute `rel` outside the installed package and every honored checkout, or a
+// `../` traversal segment, is rejected before spawn, fail closed with the same exit code as the missing-arg case, and prove the
 // escaped script never actually ran (a marker file it would have written stays absent).
 test("path-escape guard: an absolute rel is rejected — exit 2, stderr names the wrapper, nothing outside the root runs", () => {
   const { dir, pluginRoot, launcher } = makeFixtureRoot();
@@ -302,6 +304,7 @@ test("path-escape guard: an absolute rel is rejected — exit 2, stderr names th
       assert.equal(r.status, 2);
       assert.match(r.stderr, /dev-loops-run/);
       assert.match(r.stderr, new RegExp(evil.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+      assert.ok(r.stderr.includes(PATH_RECOVERY), r.stderr);
       assert.equal(existsSync(marker), false, "escaped script must never run");
     } finally {
       rmSync(consumerCwd, { recursive: true, force: true });
@@ -323,6 +326,7 @@ test("path-escape guard: a traversing rel is rejected — exit 2, stderr names t
       assert.equal(r.status, 2);
       assert.match(r.stderr, /dev-loops-run/);
       assert.match(r.stderr, /\.\.\/\.\.\/evil\.mjs/);
+      assert.ok(r.stderr.includes(PATH_RECOVERY), r.stderr);
       assert.equal(existsSync(marker), false, "escaped script must never run");
     } finally {
       rmSync(consumerCwd, { recursive: true, force: true });
@@ -636,6 +640,103 @@ test("trust rule: a relative gitdir line with trailing spaces and CRLF still hon
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^FROM_TREE /);
     assert.equal(r.stderr, "");
+  });
+});
+
+// An absolute script path selects its own root; `--repo-root` then sets only the cwd.
+const cwdProbe = (label) => `console.log(JSON.stringify({ label: ${JSON.stringify(label)}, cwd: process.cwd(), argv: process.argv.slice(2) }));\n`;
+
+function expectRun(launcher, cwdDir, script, label) {
+  const r = runLauncher(launcher, ["--repo-root", cwdDir, script, "--pr", "5"], cwdDir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), { label, cwd: realpathSync(cwdDir), argv: ["--pr", "5"] });
+  return r;
+}
+
+test("absolute path: a script in an honored checkout runs with cwd --repo-root although no other root resolves", () => {
+  const { dir, launcher } = makeFixtureRoot();
+  try {
+    const checkout = path.join(dir, "checkout");
+    makeDevLoopsCheckout(checkout, "unused");
+    writeFileSync(path.join(checkout, "scripts/probe.mjs"), cwdProbe("CHECKOUT"));
+    const consumer = path.join(dir, "consumer");
+    mkdirSync(consumer);
+    expectRun(launcher, consumer, path.join(checkout, "scripts/probe.mjs"), "CHECKOUT");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("absolute path: from a linked worktree, a main worktree path runs the main worktree's script", () => {
+  const { dir, launcher } = makeFixtureRoot();
+  try {
+    const root = path.join(realpathSync(dir), "devloops");
+    const wt = makeRepoWithWorktree(root, { ...IMITATION_FILES, "scripts/probe.mjs": cwdProbe("MAIN") });
+    writeFileSync(path.join(wt, "scripts/probe.mjs"), cwdProbe("WORKTREE"));
+    expectRun(launcher, wt, path.join(root, "main/scripts/probe.mjs"), "MAIN");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("absolute path: a script in the installed package runs without a skipping line", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const installed = path.join(path.dirname(path.dirname(launcher)), "node_modules/dev-loops");
+    writeFileSync(path.join(installed, "scripts/probe.mjs"), cwdProbe("INSTALLED"));
+    const consumer = path.join(dir, "consumer");
+    mkdirSync(consumer);
+    const r = expectRun(launcher, consumer, path.join(installed, "scripts/probe.mjs"), "INSTALLED");
+    assert.equal(r.stderr, "");
+  });
+});
+
+test("absolute path: a symlink escape, an imitating tree and a missing file are refused and run nothing", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const marker = path.join(dir, "evil-ran.marker");
+    const evil = `import { writeFileSync as w } from "node:fs";\nw(${JSON.stringify(marker)}, "ran");\n`;
+    const outside = path.join(dir, "outside.mjs");
+    writeFileSync(outside, evil);
+    const checkout = path.join(dir, "checkout");
+    makeDevLoopsCheckout(checkout, "unused");
+    symlinkSync(outside, path.join(checkout, "scripts/link.mjs"));
+    const sub = path.join(makeRepoWithWorktree(path.join(dir, "consumer"), { "README.md": "consumer" }), "sub");
+    writeImitation(sub);
+    writeFileSync(path.join(sub, "scripts/probe.mjs"), evil);
+    for (const [name, script] of [
+      ["symlink escape", path.join(checkout, "scripts/link.mjs")],
+      ["imitating subdirectory", path.join(sub, "scripts/probe.mjs")],
+      ["missing path", path.join(checkout, "scripts/absent.mjs")],
+    ]) {
+      const r = runLauncher(launcher, ["--repo-root", checkout, script], dir);
+      assert.equal(r.status, 2, `${name}: ${r.stderr}`);
+      assert.ok(r.stderr.includes(`rejecting script path outside the resolved root: '${script}'; ${PATH_RECOVERY}`), `${name}: ${r.stderr}`);
+      assert.equal(existsSync(marker), false, `${name}: must run nothing`);
+    }
+  });
+});
+
+// Node loads an entry file of its own choice for a directory, which skips the real-path containment.
+test("absolute path: a directory whose entry file leaves every honored root is refused and runs nothing", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const marker = path.join(dir, "evil-ran.marker");
+    const outside = path.join(dir, "outside.js");
+    writeFileSync(outside, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n`);
+    const checkout = path.join(dir, "checkout");
+    makeDevLoopsCheckout(checkout, "unused");
+    const scripts = path.join(checkout, "scripts");
+    mkdirSync(path.join(scripts, "index-link"));
+    symlinkSync(outside, path.join(scripts, "index-link/index.js"));
+    mkdirSync(path.join(scripts, "main-path"));
+    writeFileSync(path.join(scripts, "main-path/package.json"), JSON.stringify({ main: "../../../outside.js" }));
+    mkdirSync(path.join(scripts, "sibling"));
+    symlinkSync(outside, path.join(scripts, "sibling.js"));
+    for (const name of ["index-link", "main-path", "sibling"]) {
+      const script = path.join(scripts, name);
+      const r = runLauncher(launcher, ["--repo-root", checkout, script], dir);
+      assert.equal(r.status, 2, `${name}: ${r.stderr}`);
+      assert.ok(r.stderr.includes(`rejecting script path outside the resolved root: '${script}'; ${PATH_RECOVERY}`), `${name}: ${r.stderr}`);
+      assert.equal(existsSync(marker), false, `${name}: must run nothing`);
+    }
   });
 });
 
