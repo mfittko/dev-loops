@@ -6,6 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { shellQuote } from "@dev-loops/core/cli/primitives";
+
 import { buildFanoutEnforcement, buildPreMergeGateCheck, parseDetectCheckpointEvidenceCliArgs } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { rejectedFingerprints } from "../../scripts/loop/_operator-focus.mjs";
@@ -83,7 +85,10 @@ test("CLI: --operator-focus-file parses a path, refuses an empty one and is docu
   assert.equal(parseDetectCheckpointEvidenceCliArgs([...base, "--operator-focus-file", "tmp/f.json"]).operatorFocusFile, "tmp/f.json");
   assert.throws(() => parseDetectCheckpointEvidenceCliArgs([...base, "--operator-focus-file", " "]), /operator-focus-file/);
   assert.throws(() => parseDetectCheckpointEvidenceCliArgs([...base, "--operator-focus-file"]), /operator-focus-file/);
-  assert.match(runCli(["--help"]).stdout, /--operator-focus-file <path>.*reject:/s);
+  const help = runCli(["--help"]).stdout;
+  assert.match(help, /--operator-focus-file <path>.*reject:/s);
+  assert.match(help, /\{ "ok": false, "error": "\.\.\.", "recovery": "\.\.\." \}\n\s*A missing or malformed --operator-focus-file/);
+  assert.match(help, /^  1  .*missing or malformed focus file/m);
 });
 
 test("CLI: a missing or malformed focus file exits 1 with the gate check-operator-focus recovery", async () => {
@@ -91,12 +96,12 @@ test("CLI: a missing or malformed focus file exits 1 with the gate check-operato
   try {
     const malformed = path.join(dir, "bad.json");
     await writeFile(malformed, "{not json", "utf8");
-    for (const file of [path.join(dir, "missing.json"), malformed]) {
+    for (const file of [path.join(dir, "focus $(x).json"), malformed]) {
       const result = runCli(["--repo", "owner/repo", "--pr", "1", "--operator-focus-file", file]);
       assert.equal(result.status, 1);
       const out = JSON.parse(result.stderr.trim().split("\n").pop());
       assert.match(out.error, /GATE-EXEC-OPERATOR-FOCUS/);
-      assert.ok(out.recovery.includes(`gate check-operator-focus --operator-focus-file ${JSON.stringify(file)}`), out.recovery);
+      assert.ok(out.recovery.includes(`gate check-operator-focus --operator-focus-file ${shellQuote(file)}`), out.recovery);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

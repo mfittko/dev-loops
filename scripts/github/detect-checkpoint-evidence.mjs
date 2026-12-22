@@ -26,6 +26,7 @@ import { countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding } fr
 import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-rest-fallback.mjs";
 import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
@@ -172,13 +173,15 @@ Output (stdout, JSON; always includes preMergeGateCheck):
 Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
   { "ok": false, "error": "..." }
+  { "ok": false, "error": "...", "recovery": "..." }
+  A missing or malformed --operator-focus-file writes this shape.
   A failed pre-merge check also carries draftGate and preApprovalGate (headSha, verdict) so a follow-up reviewer can read the latest trusted verdict head.
   { "ok": false, "error": "...", "status": "...", "message": "...", "staleRunner": {...}, "staleRunnerCheck": { "ok": false, "failures": [...] }, "preMergeGateCheck": { "ok": false, "failures": [...] } }
   A stale or signalled runner claim (stale_runner, exit_signal_recorded) writes this shape. Its preMergeGateCheck carries failures only, with no draftGate or preApprovalGate.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (gate evidence is valid)
-  1  Argument error, gh failure, malformed gh JSON, or missing required pre-merge gate evidence.
+  1  Argument error, missing or malformed focus file, gh failure, malformed gh JSON, or missing required pre-merge gate evidence.
   2  Invalid --jq filter.
   3  Comment trust config refused (stderr JSON with a state field).`.trim();
 const parseError = buildParseError(USAGE);
@@ -1467,7 +1470,7 @@ async function main() {
     try {
       options.rejectedActFps = rejectedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
     } catch (error) {
-      const recovery = `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(options.operatorFocusFile)}, fix the file, then run detect-checkpoint-evidence again`;
+      const recovery = `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${shellQuote(options.operatorFocusFile)}, fix the file, then run detect-checkpoint-evidence again`;
       process.stderr.write(`${formatCliError(Object.assign(error, { recovery }))}\n`);
       process.exitCode = 1;
       return;
