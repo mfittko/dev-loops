@@ -1,7 +1,8 @@
 import { runChild as _runChild } from "../cli/primitives.mjs";
 import { runPickupRefinementGate } from "../loop/issue-refinement-artifact.mjs";
 import { loadStateColumnMap, LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES } from "../loop/queue-board-sync.mjs";
-import { resolveProjectSelector, parseItemRef } from "./resolve-project.mjs";
+import { resolveProjectSelector, parseItemRef, readDevloopsSettings } from "./resolve-project.mjs";
+import { resolvePriorities } from "../config/config.mjs";
 import { ghGraphql } from "../github/gh.mjs";
 import { assertIssuePromotable, editIssue } from "../github/issue-ops.mjs";
 import { OWNERSHIP_STATE } from "../github/ownership-helpers.mjs";
@@ -78,22 +79,22 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   // a caller that omits cwd never derives the column and skips the gate.
   let refinement = null;
   let pickupColumn = null;
+  let priorities; // undefined without cwd: placement uses the default levels
   if (typeof cwd === "string" && cwd.length > 0) {
     const { columnNames, error: columnError } = loadStateColumnMap(cwd);
     pickupColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
+    // Mirror queue add: on a malformed `.devloops`, stop a move into the pickup column for any item
+    // type. An unparseable file hides a renamed pickup column, so this check covers only the default
+    // name "Next Up". Moves into other columns are unaffected.
+    if (columnError && toColumn === pickupColumn) {
+      throw Object.assign(
+        new Error(`could not resolve the pickup column (config read/parse error: ${columnError})`),
+        { code: "CONFIG_ERROR" },
+      );
+    }
+    // Refuses a malformed `priorities` key before any write into the pickup column.
+    if (toColumn === pickupColumn) priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
     if (issueNumber !== null && pickupColumn && toColumn === pickupColumn) {
-      // Mirror queue add's fail-closed posture on a malformed `.devloops` when the
-      // interactive path supplied cwd AND the target is actually the pickup
-      // column: a config parse failure must never silently bypass the just-moved
-      // pickup refinement gate (the exact sibling asymmetry this issue closes).
-      // Scoped here (after the pickup-column guard) so an unrelated column move
-      // is not over-broadened into a hard CONFIG_ERROR failure.
-      if (columnError) {
-        throw Object.assign(
-          new Error(`could not resolve the pickup column (config read/parse error: ${columnError})`),
-          { code: "CONFIG_ERROR" },
-        );
-      }
       const decision = await runPickupRefinementGate({ issueNumber, repo, env, runChild: child, auto: false, repoRoot: cwd });
       refinement = { refined: decision.action === "enqueue" };
       // QUEUE-NEXT-UP-OWNERSHIP: refuse another human's issue, claim an unassigned one.
@@ -122,7 +123,7 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   // Placement needs no cwd: without config the default Next Up name applies. Only the gates above need cwd.
   const placementColumn = pickupColumn ?? DEFAULT_STATE_COLUMN_NAMES[LOGICAL_COLUMN.NEXT_UP];
   const placement = toColumn === placementColumn
-    ? await placeInNextUp({ projectId: project.id, itemId, repo, nextUpColumn: toColumn, labels: contentLabelNames(match), env, runChild: child })
+    ? await placeInNextUp({ projectId: project.id, itemId, repo, nextUpColumn: toColumn, labels: contentLabelNames(match), priorities, env, runChild: child })
     : null;
 
   return {
