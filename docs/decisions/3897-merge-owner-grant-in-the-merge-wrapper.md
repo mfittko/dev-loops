@@ -20,15 +20,13 @@ The merge wrapper itself refuses a caller that is not the main orchestrator sess
 - Pi has no approval guard hook, so the `tool_call` handler keeps a session with a role from writing, editing or naming the approval directory.
 - Pi file-writing tools, checked on Pi 1.10.0 with pi-subagents 0.90.0. The handler covers `write` and `edit` (`path`), `bash` and `powershell` (`command`), and `subagent` and `subagent_launch` (`output`, `sessionDir`). `visual_explainer` and `telegram_bind` write into their own directories and are not checked. Other installed or later extensions, and calls nested in `codemode`, are unverified.
 - The writer `writeMergeOwnerGrant` joins the names that the approval guard denies.
-- The writers pass `process.env` in production, so the directory override never applies there. Tests inject an env object (Pi) or redirect the account home with a preload (Claude Code hook).
+- The Pi writer and the merge run's consume pass `process.env` itself in production, so the directory override never applies to them. The Claude Code hook passes a copy of `process.env`, so a hook test can isolate the directory with the override variables. A redirected write can only lead to a refusal. Pi tests inject an env object.
 
-## Guidance-first answers (`PURPOSE-GUIDANCE-FIRST`)
+## Consequences
 
-- Harm: a merge run outside the orchestrator.
-- Recovery: the subagent hands back the merge-ready evidence and the orchestrator merges.
-- Why guidance plus a later check is not enough: a later check does not undo a merge.
+The guard refuses a subagent's merge run whatever the spelling of the script path, within the limits listed below. The orchestrator's merge command needs no new flag or operator step.
 
-## Residual risk
+### Residual risk
 
 No marker is unforgeable. Each harness runs its subagents as the same OS user as the main session. A same-user process that bypasses the hooks can write a grant (a glob or variable path to the directory, or a script that calls the writer) or drop the marker (`env -u CLAUDECODE`). A signature adds nothing, because the key lives in the same directory. The guard stops every subagent run that takes no such deliberate step, whatever the spelling of the script path.
 
@@ -49,6 +47,12 @@ Narrower gaps:
 - The 30 seconds include the time of a permission prompt and of earlier commands in the same Bash call.
 - A host with two copies of the Bash gate hook leaves one extra grant per command, which expires after 30 seconds.
 - With the Claude Code sandbox enabled, its read deny on the approval directory makes every consume fail, so every merge under Claude Code refuses (the ADR 0315 deadlock).
+
+## Guidance-first answers (`PURPOSE-GUIDANCE-FIRST`)
+
+- Harm: a merge run outside the orchestrator.
+- Recovery: the subagent hands back the merge-ready evidence and the orchestrator merges.
+- Why guidance plus a later check is not enough: a later check does not undo a merge.
 
 ## Rejected alternatives
 

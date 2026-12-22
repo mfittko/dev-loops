@@ -128,7 +128,7 @@ The merge wrapper refuses a merge run that holds no main-session grant (`merge_o
 - Pi: a non-empty `PI_SESSION_ID` switches it on, and the `tool_call` handler writes the grant for an untagged main session. `test/extension-pi-readonly-role-gate.test.mjs` pins the writes.
 - Codex: there is no hook and no writer. A verified native Codex child without either marker is refused. A Codex main thread is not checked. A Codex child that inherits a Claude Code or Pi marker needs a grant.
 
-A subagent command whose command word is `claude` or `pi` is denied on Claude Code (`decideBashGateDeny`) and on Pi (`tool_call`, any session with a role). Pi also denies such a session a write, edit or `bash` mention of the approval directory, which the approval guard hook covers on Claude Code. Codex has neither deny.
+A subagent command whose command word is `claude` or `pi` is denied on Claude Code (`decideBashGateDeny`) and on Pi (`tool_call`, any session with a role). Pi also denies such a session a `write` or `edit` of a path in the approval directory, a `bash` or `powershell` command that names the directory, a `subagent` or `subagent_launch` `output` or `sessionDir` path in it, and every `bash` or `powershell` command while the session cwd is inside it. On Claude Code the approval guard hook covers writes, edits and Bash mentions. Codex has neither deny.
 
 `test/github/merge-pr.test.mjs` pins the requirement and the refusal for each case.
 
