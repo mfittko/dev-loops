@@ -85,11 +85,11 @@ test("a template pull line whose root is not a known checkout records nothing an
   });
 });
 
-test("parseFixerPullCommand marks only the plain bound template line and ignores the lookup and root forms", async () => {
+test("parseFixerPullCommand marks the bound template line, plain or with the root prefix, and ignores the lookup form", async () => {
   await withRepo(async (root) => {
     assert.deepEqual(parseFixerPullCommand(`${PULL} --role fixer ${ID}`, root), { ...ENTRY, template: true });
     assert.equal(parseFixerPullCommand(`${PULL} --role fixer`, root), null);
-    assert.equal(parseFixerPullCommand(`dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs --role fixer ${ID}`, root), null);
+    assert.deepEqual(parseFixerPullCommand(`dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs --role fixer ${ID}`, root), { ...ENTRY, template: true });
     assert.equal(parseFixerPullCommand(`${PULL} --role review ${ID}`, root), null);
   });
 });
