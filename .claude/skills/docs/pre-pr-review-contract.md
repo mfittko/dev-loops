@@ -170,7 +170,7 @@ follow the source and live-root checks in `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`
 
 Explicit full `operation: complete` requires the authenticated `completesExecution` root `{ executionIdentity, heads[] }` (pull refuses without it) and consumes already-reviewed delivery with empty source
 selectors, exactly one authenticated ACT/THREAD/`ci-failure` source (for the `ci-failure` act-list rider, see the [gate fixer contract](gate-fixer-contract.md)) and only its own output authority.
-Follow `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`; THREAD reports exactly its pinned IDs, without ACT/history.
+Follow `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`; THREAD reports no ID outside its pinned IDs, without ACT/history.
 Preserve bootstrap/hash checks and immutable output; perform no source validation, stage or commit. Follow the completion order for the sole permitted push of the authenticated candidate to the verified branch when the remote trails it.
 Complete task prose overrides generic guidance and quoted JSON task fields without rewriting that evidence.
 
