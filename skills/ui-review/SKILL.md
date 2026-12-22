@@ -49,7 +49,7 @@ checkout, runs the frozen install for the present lockfile (`bun.lock`,
 worktree has no `node_modules`, runs pending dev-DB migrations,
 boots the app (output in `<tmpdir>/dev-loops-ui-review-pr-<n>-XXXXXX/boot.log`) and polls an HTTP
 readiness probe. It fails closed to a stated stop
-reason on: a primary-checkout target, a missing run recipe, a run-recipe `cwd`
+reason on: a primary-checkout target, a failed frozen install (`dependency install failed`, finding kind `dep-install`), a missing run recipe, a run-recipe `cwd`
 that resolves outside the provisioned worktree, a destructive migration lacking
 `--ack-destructive-migration`, a boot process that exits early (`boot-exited`,
 with exit code and log tail), a `readyUrl` that already answers before boot
