@@ -3405,7 +3405,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     // GATE-EXEC-OPERATOR-FOCUS: on a ready PR whose open threads are all gate threads of operator-closed fingerprints, the round may post; the clean post resolves them. A failed read leaves the flag false.
     let operatorClosedGateThreadsOnly = false;
-    if (deferred.size > 0 && !coordinationContext.prData?.isDraft && [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE].includes(coordinationContext.interpretation?.state)) {
+    if (deferred.size > 0 && !coordinationContext.prData?.isDraft && [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE, STATE.ROUND_CAP_REACHED].includes(coordinationContext.interpretation?.state)) {
       try {
         const login = await resolveAuthenticatedLogin(gh);
         const open = (await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh)).threads.filter((t) => !t.isResolved);

@@ -10669,7 +10669,7 @@ function makeAcRunChild({
 // Stage a repoRoot whose .devloops mirrors the real config with
 // requireFanoutEvidence flipped to the requested value (true for the
 // gate:full-label test, false otherwise).
-async function stageConfigRepoRoot(requireFanoutEvidence, { lightMode = true } = {}) {
+async function stageConfigRepoRoot(requireFanoutEvidence, { lightMode = true, maxCopilotRounds } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-1621-cfg-"));
   const real = await readFile(path.resolve(".devloops"), "utf8");
   // Patch the gates.requireFanoutEvidence value regardless of the literal's
@@ -10683,6 +10683,10 @@ async function stageConfigRepoRoot(requireFanoutEvidence, { lightMode = true } =
   if (!lightMode) {
     patched = patched.replace(/(lightMode:\s*\n\s*enabled:\s*)true/, "$1false");
     assert.match(patched, /lightMode:\s*\n\s*enabled:\s*false/, "patched .devloops must carry lightMode enabled: false");
+  }
+  if (maxCopilotRounds !== undefined) {
+    patched = patched.replace(/maxCopilotRounds:\s*\d+/, `maxCopilotRounds: ${maxCopilotRounds}`);
+    assert.ok(patched.includes(`maxCopilotRounds: ${maxCopilotRounds}`), "patched .devloops must carry the round cap");
   }
   // Fails loudly if the key is absent (no patch landed) instead of silently
   // leaking the real (fan-out-on) config into a fan-out-off test.
@@ -11520,8 +11524,8 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
 // fresh acceptance-criteria (or pr-checklist) review.
 const TICK_PROVENANCE = { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] };
 
-async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes, copilotOnEarlierHead }, fn) {
-  const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence, { lightMode });
+async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes, copilotOnEarlierHead, maxCopilotRounds }, fn) {
+  const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence, { lightMode, maxCopilotRounds });
   try {
     const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
     const ledgerBefore = await readFile(ledgerPath, "utf8");
@@ -15230,5 +15234,16 @@ test("entry: a Copilot review on an earlier head (already_fixed_needs_reply_reso
   });
   await withFocusRound(items, { reviewThreadNodes: [gateThreadNode("1111111111111111")], copilotOnEarlierHead: true }, async ({ post, focus }) => {
     await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus }), /reply\/resolve/);
+  });
+});
+
+test("entry: at the Copilot round cap (round_cap_reached) the absent-review fallback admits a round whose only open thread is the gate thread of a deferred fingerprint", async () => {
+  const items = [{ fingerprint: FOCUS_FP, decision: "defer" }];
+  const atCap = { copilotOnEarlierHead: true, maxCopilotRounds: 2 };
+  await withFocusRound(items, { reviewThreadNodes: [gateThreadNode(FOCUS_FP)], ...atCap }, async ({ post, focus }) => {
+    await post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus });
+  });
+  await withFocusRound(items, { reviewThreadNodes: [gateThreadNode("1111111111111111")], ...atCap }, async ({ post, focus }) => {
+    await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus }), /GATE-EXEC-ROUND-CAP-THREAD-ROUTE/);
   });
 });
