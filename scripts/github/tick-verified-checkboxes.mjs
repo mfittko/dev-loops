@@ -194,8 +194,18 @@ export async function tickCheckboxes(
   } = {},
 ) {
   const result = { ok: true };
+  // Order: PR body read, issue tick, PR write. A failed PR read then writes nothing, and
+  // editIssue() can refuse on ownership before any PR write.
+  // Reuse view-pr.mjs rather than re-implementing `gh pr view --json body`.
+  let currentPrBody = "";
+  if (options.pr !== undefined) {
+    const { pr } = await viewPr(
+      { repo: options.repo, pr: options.pr, fields: "body" },
+      { env, ghCommand, run },
+    );
+    if (typeof pr.body === "string") currentPrBody = pr.body;
+  }
   // Linked issue body — the sync that keeps the tracker's AC checkboxes honest.
-  // It runs first: editIssue() can refuse on ownership, and no PR write may precede that.
   if (options.issue !== undefined) {
     const currentBody = await fetchBody(
       { repo: options.repo, issue: options.issue },
@@ -212,17 +222,11 @@ export async function tickCheckboxes(
     result.issueUnmatched = r.unmatched;
     result.issueEdited = r.edited;
   }
-  // PR body — reuse view-pr.mjs rather than re-implementing `gh pr view --json body`.
   if (options.pr !== undefined) {
-    const { pr } = await viewPr(
-      { repo: options.repo, pr: options.pr, fields: "body" },
-      { env, ghCommand, run },
-    );
-    const currentBody = typeof pr.body === "string" ? pr.body : "";
-    const r = await applyTick(currentBody, options.verified, options.dryRun, (bodyFile, tickAuthority) =>
+    const r = await applyTick(currentPrBody, options.verified, options.dryRun, (bodyFile, tickAuthority) =>
       edit(
         { repo: options.repo, pr: options.pr, bodyFile, addAssignees: [], removeAssignees: [] },
-        { env, ghCommand, run, currentBody, ...tickAuthority },
+        { env, ghCommand, run, currentBody: currentPrBody, ...tickAuthority },
       ),
     );
     result.pr = options.pr;

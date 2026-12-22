@@ -211,19 +211,18 @@ test("runCli: --issue ticks the linked issue body via gh issue edit", async () =
 
 test("runCli: --pr and --issue together sync both bodies in one call", async () => {
   const { run, calls } = stubGh([
+    bodyJson("- [ ] Alpha\n"),   // gh pr view
     bodyJson("- [ ] Alpha\n"),   // gh issue view
     { stdout: '{"assignees":[]}' }, // edit-issue ownership read
     bodyJson("- [ ] Alpha\n"),   // edit-issue guard body read
     { stdout: "" },               // gh issue edit
-    bodyJson("- [ ] Alpha\n"),   // gh pr view
     { stdout: "url\n" },          // gh pr edit
   ]);
   const stdout = captureStream();
   const code = await runCli(["--repo", "o/n", "--pr", "17", "--issue", "42", "--verified", "Alpha"], { run, stdout });
   assert.equal(code, 0);
   assert.equal(calls.length, 6);
-  assert.equal(calls[0][0], "issue");
-  assert.equal(calls[4][0], "pr");
+  assert.deepEqual(calls.map((args) => `${args[0]} ${args[1]}`).filter((c) => c === "pr view" || c.endsWith(" edit")), ["pr view", "issue edit", "pr edit"]);
   assert.match(stdout.get(), /"pr":17/);
   assert.match(stdout.get(), /"edited":true/);
   assert.match(stdout.get(), /"issue":42/);
@@ -232,6 +231,7 @@ test("runCli: --pr and --issue together sync both bodies in one call", async () 
 
 test("runCli: --pr and --issue on an issue assigned to another person edits neither body", async () => {
   const { run, calls } = stubGh([
+    bodyJson("- [ ] Alpha\n"),                  // gh pr view
     bodyJson("- [ ] Alpha\n"),                  // gh issue view
     { stdout: '{"assignees":[{"login":"alice"}]}' }, // edit-issue ownership read
     { stdout: '{"login":"bob"}' },               // viewer login
@@ -240,6 +240,15 @@ test("runCli: --pr and --issue on an issue assigned to another person edits neit
   const code = await runCli(["--repo", "o/n", "--pr", "17", "--issue", "42", "--verified", "Alpha"], { run, stderr, env: {} });
   assert.equal(code, 1);
   assert.match(stderr.get(), /alice/);
+  assert.equal(calls.filter((args) => args[1] === "edit").length, 0);
+});
+
+test("runCli: --pr and --issue with a failing gh pr view edits neither body", async () => {
+  const { run, calls } = stubGh([{ code: 1, stderr: "no such PR" }]);
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--pr", "17", "--issue", "42", "--verified", "Alpha"], { run, stderr, stdout: captureStream() });
+  assert.equal(code, 1);
+  assert.match(stderr.get(), /gh pr view failed: no such PR/);
   assert.equal(calls.filter((args) => args[1] === "edit").length, 0);
 });
 
