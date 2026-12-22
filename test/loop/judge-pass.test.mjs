@@ -2483,12 +2483,12 @@ const coercedBy = (judgeFix, issues = [10, 2883], over = {}) => {
   return rejectClosingRefRemoval([f], issues) === 1 && f.judgeDisposition === "reject";
 };
 
-test("a judge act that swaps Closes for Refs on a slice PR is coerced to reject naming SPEC-SLICE-PR-KEEPS-CLOSING-REF", () => {
+test("a judge act that swaps Closes for Refs on a slice PR is coerced to reject naming closing_ref_kept", () => {
   const closesToRefs = actFix("Replace `Closes #10` with `Refs #10` in the PR body.", { summary: "AC unmet" });
   const realFix = actFix("Guard the null branch.", { summary: "bug" });
   assert.equal(rejectClosingRefRemoval([closesToRefs, realFix], [10]), 1);
   assert.equal(closesToRefs.judgeDisposition, "reject");
-  assert.match(closesToRefs.judgeReason, /SPEC-SLICE-PR-KEEPS-CLOSING-REF/);
+  assert.equal(closesToRefs.judgeReason, "closing_ref_kept: the remedy removes the PR's only closing reference to the issue a Non-goals reopen line names.");
   assert.equal(realFix.judgeDisposition, "act");
   const noReopen = actFix("Replace `Closes #10` with `Refs #10`.");
   assert.equal(rejectClosingRefRemoval([noReopen], []), 0);

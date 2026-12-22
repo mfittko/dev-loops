@@ -42,7 +42,7 @@ import {
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { prBodyReopensIssue, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { prBodyReopensIssue, rejectClosingRefRemoval, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -346,7 +346,10 @@ test("renderFindingLine: renders the NORMALIZED severity, never the raw padded i
 test("a finding line and an inline comment header for each tool-written judge reason name no internal ID", () => {
   const verdict = { headSha: HEAD_SHA, scopeDrift: { verdict: "within_scope", rationale: "r" }, dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", rationale: "r", resurfaces: "fp-old" }] };
   const judged = (severity, options) => applyJudgeDispositions([{ severity, angle: "docs", summary: "wording" }], verdict, options).findings[0];
+  const closing = { severity: "medium", angle: "docs", summary: "wording", judgeDisposition: "act", judgeFix: "Replace `Closes #10` with `Refs #10`." };
+  rejectClosingRefRemoval([closing], [10]);
   const cases = {
+    closing_ref_kept: closing,
     operator_reject: judged("medium", { operatorRejected: ["fp-old"] }),
     operator_defer: judged("medium", { operatorDeferred: ["fp-old"] }),
     low_floor: judged("nit", { round: 2 }),
