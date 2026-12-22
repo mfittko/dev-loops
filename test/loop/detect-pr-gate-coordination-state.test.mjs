@@ -3407,6 +3407,24 @@ test("loadRecordedDesignerEvidence reads a recorded evidence file / null when ab
   await rm(dir, { recursive: true, force: true });
 });
 
+test("buildGateCoordinationEvaluatorInput lists only the inline verdicts that the merge check refuses for gate:full", () => {
+  const build = (fanoutEnforcement) => buildGateCoordinationEvaluatorInput({
+    context: { prData: {}, interpretation: {}, disposition: {}, gateEvidence: { fanoutEnforcement } },
+    draftGateConfig: {},
+    preApprovalGateConfig: {},
+  }).gateFullInvalidated;
+  const gates = [
+    { name: "draft_gate", executionMode: "inline_single_agent" },
+    { name: "pre_approval_gate", executionMode: "fanout_fanin" },
+  ];
+  assert.deepEqual(build({ required: true, hasFullLabel: true, gates }), ["draft_gate"]);
+  assert.deepEqual(build({ required: true, hasFullLabel: false, gates }), []);
+  // requireFanoutEvidence off (no hasFullLabel) and a verdict with no recorded mode never invalidate.
+  assert.deepEqual(build({ required: false, gates: [] }), []);
+  assert.deepEqual(build({ required: true, hasFullLabel: true, gates: [{ name: "draft_gate" }] }), []);
+  assert.deepEqual(build(undefined), []);
+});
+
 // #1472: buildGateCoordinationEvaluatorInput is the exact function
 // detectPrGateCoordinationState calls to assemble evaluatePrGateCoordination's
 // input — not a re-implementation. Mutation check: replacing
@@ -4239,14 +4257,12 @@ async function runNotVerifiedFixture({ handoffHead, handoffRaw, active, receiptM
       headSha: handoffHead ?? HEAD_SHA,
       dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: "fed9876543fed9876543fed9876543fed9876543", disposition: "tackled" }],
     }));
-    const checkerCalls = [];
     if (active) {
       const output = path.join(fixerDir, "f1-0000abcd", "fixer-disposition.json");
       const source = path.join(fixerDir, "source.json");
-      const act = active === "omitted ACT";
-      const bytes = JSON.stringify(act ? [{ fingerprint: "0123456789abcdef", summary: "fix", judgeDisposition: "act" }] : { threads: [{ threadId: "PRRT_T1" }] });
+      const bytes = JSON.stringify({ threads: [{ threadId: "PRRT_T1" }] });
       await writeFile(source, bytes);
-      const workOrder = { role: "fixer", phase: "full", target: { repo: REPO, pr: PR }, headSha: HEAD_SHA, outputRefs: [output], requiredReads: [{ kind: act ? "act-list" : "threads", path: source, sha256: createHash("sha256").update(bytes).digest("hex") }] };
+      const workOrder = { role: "fixer", phase: "full", target: { repo: REPO, pr: PR }, headSha: HEAD_SHA, outputRefs: [output], requiredReads: [{ kind: "threads", path: source, sha256: createHash("sha256").update(bytes).digest("hex") }] };
       workOrder.authority = { sourceDigest: sha256Hex(JSON.parse(bytes)).slice(7) };
       const planPath = path.join(fixerDir, "fixer-emit-plan.json");
       const plan = { workOrder, workOrderDigest: workOrderDigest(workOrder), workOrderRef: `fixer:${REPO}#${PR}:${HEAD_SHA}:f1-0000abcd`, executionIdentity: "f1-0000abcd" };
@@ -4264,11 +4280,6 @@ async function runNotVerifiedFixture({ handoffHead, handoffRaw, active, receiptM
       const checkpoint = path.join(tempDir, "tmp", "gate-findings", "owner-repo", `pr-${PR}`, `fixer-disposition-${HEAD_SHA}.json`);
       await mkdir(path.dirname(checkpoint), { recursive: true });
       await writeFile(checkpoint, JSON.stringify({ headSha: HEAD_SHA, dispositions: [] }));
-      if (act) checkerCalls.push(
-        { assertArgs: ["pr", "view", String(PR), "--json", "headRefOid,statusCheckRollup,baseRefName"], stdout: jsonLine({ headRefOid: HEAD_SHA, statusCheckRollup: [], baseRefName: "main" }) },
-        { assertArgs: ["api", "graphql"], stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [{ id: "PRRT_ACT", isResolved: false, comments: { nodes: [{ id: "c1", databaseId: 1, body: "<!-- dev-loops:finding 0123456789abcdef -->", authorAssociation: "OWNER", author: { login: "gate", __typename: "User" } }] } }] } } } } }) },
-        { assertArgs: ["api", "user"], stdout: jsonLine({ login: "gate" }) },
-      );
     }
     const env = await writeGhStub(tempDir, [
       {
@@ -4291,7 +4302,6 @@ async function runNotVerifiedFixture({ handoffHead, handoffRaw, active, receiptM
         }]]),
       },
       { assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/pulls/${PR}/reviews?per_page=100`], stdout: jsonLine([[]]) },
-      ...checkerCalls,
       { assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'], stdout: "\n" },
     ]);
 
@@ -4308,7 +4318,7 @@ async function runNotVerifiedFixture({ handoffHead, handoffRaw, active, receiptM
   }
 }
 
-for (const [active, failure] of [["missing", /result_missing/], ["empty", /PRRT_T1/], ["malformed", /not valid JSON/], ["stale", /not the observed head/], ["omitted ACT", /PRRT_ACT/]]) {
+for (const [active, failure] of [["missing", /result_missing/], ["empty", /PRRT_T1/], ["malformed", /not valid JSON/], ["stale", /not the observed head/]]) {
   test(`gate warns on active full ${active} output despite an empty complete checkpoint (advisory)`, async () => {
     await runNotVerifiedFixture({ active }, (result) => {
       assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION);

@@ -244,7 +244,9 @@ test("a missing --input emits ok:false JSON on stdout and exits 1", async () => 
 });
 
 test("coordinator help names Codex and malformed paired arguments retain failure JSON", async () => {
-  assert.match((await runNode(["--help"])).stdout, /claude\|pi\|codex/);
+  const help = (await runNode(["--help"])).stdout;
+  assert.match(help, /claude\|pi\|codex/);
+  assert.match(help, /startup\.lightweightKey/);
   for (const args of [["--harness", "codex"], ["--entry", "direct"], ["--harness", "codex", "--entry", "bad"]]) {
     const result = await runNode(["--input", "missing.json", ...args]);
     assert.equal(result.code, 1);

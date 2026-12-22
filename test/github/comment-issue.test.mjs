@@ -21,6 +21,34 @@ const stubGh = (responses) => makeGhStub(responses);
 
 const MARKER = "<!-- dev-loops:comment -->";
 const GRILL_HEADING = "## 🔬 Grill / refinement results";
+// Every test that asserts a posted body passes an explicit env.
+const UNNAMED = "*Posted through dev-loops*";
+const signed = (body, line = UNNAMED) => `${body.trimEnd()}\n\n${line}`;
+const post = async (options, env = {}) => {
+  const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
+  await commentIssue({ repo: "o/n", issue: 7, ...options }, { env, run });
+  return calls[0][6];
+};
+
+for (const [name, env, line] of [
+  ["Claude Code", { CLAUDECODE: "1" }, "*Posted by Claude Code through dev-loops*"],
+  ["Codex", { CODEX_THREAD_ID: "t1" }, "*Posted by Codex through dev-loops*"],
+  ["Pi", { PI_CODING_AGENT: "true" }, "*Posted by Pi through dev-loops*"],
+  ["no harness without evidence", {}, UNNAMED],
+  ["no harness for a blank CODEX_THREAD_ID", { CODEX_THREAD_ID: "  " }, UNNAMED],
+  ["Claude Code ahead of Pi", { CLAUDECODE: "1", PI_CODING_AGENT: "true" }, "*Posted by Claude Code through dev-loops*"],
+  ["Codex ahead of Pi", { CODEX_THREAD_ID: "t1", PI_CODING_AGENT: "true" }, "*Posted by Codex through dev-loops*"],
+]) {
+  test(`commentIssue: the last line names ${name}`, async () => {
+    assert.equal(await post({ body: "hello  \n\n" }, env), `${MARKER}\nhello\n\n${line}`);
+  });
+}
+
+test("runCli: --help documents the attribution line", async () => {
+  const stdout = captureStream();
+  assert.equal(await runCli(["--help"], { stdout }), 0);
+  assert.match(stdout.get(), /\*Posted by <harness> through dev-loops\*[^]*Claude Code[^]*Codex[^]*Pi[^]*Claude Code shell[^]*no proof of identity\s+and no approval[^]*proves nothing about its author[^]*Do not add your own signature line\./);
+});
 
 test("parseCommentIssueCliArgs: parses repo/issue/body", () => {
   const out = parseCommentIssueCliArgs(["--repo", "o/n", "--issue", "7", "--body", "hi"]);
@@ -57,10 +85,10 @@ test("commentIssue: an --allowed-refs deliberate cross-ref posts", async () => {
   const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
   const result = await commentIssue(
     { repo: "o/n", issue: 7, body: "deliberate cross-ref to issue #1670", allowedRefs: ["1670"] },
-    { run },
+    { env: {}, run },
   );
   assert.equal(result.ok, true);
-  assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", `${MARKER}\ndeliberate cross-ref to issue #1670`]);
+  assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", signed(`${MARKER}\ndeliberate cross-ref to issue #1670`)]);
 });
 
 test("commentIssue: a raw unallowlisted id still refuses (guard, #1731)", async () => {
@@ -90,10 +118,10 @@ test("commentIssue: posts via gh issue comment and returns the URL", async () =>
   const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
   const result = await commentIssue(
     { repo: "o/n", issue: 7, body: "hello" },
-    { run },
+    { env: {}, run },
   );
   assert.deepEqual(result, { ok: true, repo: "o/n", issue: 7, commentUrl: COMMENT_URL });
-  assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", `${MARKER}\nhello`]);
+  assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", signed(`${MARKER}\nhello`)]);
 });
 
 // Issue 3783 slice B1: a loop comment carries the marker that the grill detector exempts.
@@ -110,22 +138,15 @@ test("commentIssue: the marker is prepended unless the body already opens as a l
     ["see <!-- dev-loops:x --> later", `${MARKER}\nsee <!-- dev-loops:x --> later`],
   ];
   for (const [body, posted] of cases) {
-    const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
-    await commentIssue({ repo: "o/n", issue: 7, body }, { run });
-    assert.equal(calls[0][6], posted, JSON.stringify(body));
+    assert.equal(await post({ body }), signed(posted), JSON.stringify(body));
   }
 });
 
 // Round trip against the real detector, so a drift in the heading literal fails here.
 test("commentIssue: a posted grill results comment is recognised and a posted plain comment is exempt", async () => {
-  const post = async (body) => {
-    const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
-    await commentIssue({ repo: "o/n", issue: 7, body }, { run });
-    return calls[0][6];
-  };
-  const results = await post(`${GRILL_HEADING}\n\nNo gaps.`);
+  const results = await post({ body: `${GRILL_HEADING}\n\nNo gaps.` });
   assert.equal(detectGrillProvenance([results]).provenanceRecorded, true);
-  const plain = await post("a follow-up note");
+  const plain = await post({ body: "a follow-up note" });
   const comments = [
     { body: results, createdAt: "2026-12-01T00:00:00Z" },
     { body: plain, createdAt: "2026-12-02T00:00:00Z" },
@@ -134,14 +155,9 @@ test("commentIssue: a posted grill results comment is recognised and a posted pl
 });
 
 test("commentIssue: an --operator-input comment is posted unmarked and counts after the latest results comment", async () => {
-  const post = async (options) => {
-    const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
-    await commentIssue({ repo: "o/n", issue: 7, ...options }, { run });
-    return calls[0][6];
-  };
   const results = await post({ body: `${GRILL_HEADING}\n\nNo gaps.` });
   const relayed = await post({ body: "operator adds: also cover X", operatorInput: true });
-  assert.equal(relayed, "operator adds: also cover X");
+  assert.equal(relayed, signed("operator adds: also cover X"));
   const comments = [
     { body: results, createdAt: "2026-12-01T00:00:00Z" },
     { body: relayed, createdAt: "2026-12-02T00:00:00Z" },
@@ -192,9 +208,9 @@ test("commentIssue: reads the body from --body-file", async () => {
     const file = join(dir, "body.md");
     await writeFile(file, "from a file\n");
     const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
-    const result = await commentIssue({ repo: "o/n", issue: 7, bodyFile: file }, { run });
+    const result = await commentIssue({ repo: "o/n", issue: 7, bodyFile: file }, { env: {}, run });
     assert.equal(result.ok, true);
-    assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", `${MARKER}\nfrom a file\n`]);
+    assert.deepEqual(calls[0], ["issue", "comment", "7", "--repo", "o/n", "--body", signed(`${MARKER}\nfrom a file\n`)]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -220,9 +236,9 @@ test("commentIssue: rejects an empty --body", async () => {
 test("comment-issue --body-file - posts the stdin body under node", async () => {
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-stdin-"));
   try {
-    const { env } = await writeGhStub(dir, [{ assertArgs: ["issue", "comment", "7", "--body", `${MARKER}\nfrom stdin`], stdout: `${COMMENT_URL}\n` }]);
+    const { env } = await writeGhStub(dir, [{ assertArgs: ["issue", "comment", "7", "--body", signed(`${MARKER}\nfrom stdin`, "*Posted by Claude Code through dev-loops*")], stdout: `${COMMENT_URL}\n` }]);
     const script = fileURLToPath(new URL("../../scripts/github/comment-issue.mjs", import.meta.url));
-    const res = spawnSync(Bun.which("node") ?? "node", [script, "--repo", "o/n", "--issue", "7", "--body-file", "-"], { env, input: "from stdin", encoding: "utf8" });
+    const res = spawnSync(Bun.which("node") ?? "node", [script, "--repo", "o/n", "--issue", "7", "--body-file", "-"], { env: { ...env, CLAUDECODE: "1" }, input: "from stdin", encoding: "utf8" });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(JSON.parse(res.stdout).commentUrl, COMMENT_URL);
   } finally {

@@ -2536,10 +2536,9 @@ async function withFixerHandoff(fn, { checkpoint = false, active, receiptMtime }
       const head = "a".repeat(40);
       const output = path.join(fixerDir, "f1-0000abcd", "fixer-disposition.json");
       const source = path.join(fixerDir, "source.json");
-      const act = active === "omitted ACT";
-      const bytes = JSON.stringify(act ? [{ fingerprint: "0123456789abcdef", summary: "fix", judgeDisposition: "act" }] : { threads: [{ threadId: "PRRT_T1" }] });
+      const bytes = JSON.stringify({ threads: [{ threadId: "PRRT_T1" }] });
       await writeFile(source, bytes);
-      const workOrder = { role: "fixer", phase: "full", target: { repo: "owner/repo", pr: 17 }, headSha: head, outputRefs: [output], requiredReads: [{ kind: act ? "act-list" : "threads", path: source, sha256: createHash("sha256").update(bytes).digest("hex") }] };
+      const workOrder = { role: "fixer", phase: "full", target: { repo: "owner/repo", pr: 17 }, headSha: head, outputRefs: [output], requiredReads: [{ kind: "threads", path: source, sha256: createHash("sha256").update(bytes).digest("hex") }] };
       workOrder.authority = { sourceDigest: sha256Hex(JSON.parse(bytes)).slice(7) };
       const planPath = path.join(fixerDir, "fixer-emit-plan.json");
       const plan = { workOrder, workOrderDigest: workOrderDigest(workOrder), workOrderRef: `fixer:owner/repo#17:${head}:f1-0000abcd`, executionIdentity: "f1-0000abcd" };
@@ -2580,16 +2579,11 @@ const PROCEED = (headRefOid) => [
   { assertArgs: PR_VIEW_ARGS, stdout: JSON.stringify({ headRefOid, isDraft: false, reviews: [] }) },
 ];
 
-for (const [active, failure, opts] of [["missing", /result_missing/], ["empty", /PRRT_T1/], ["malformed", /not valid JSON/], ["stale", /not the observed head/], ["omitted ACT", /PRRT_ACT/], ["empty", /result_predates_pull/, { receiptMtime: new Date("2999-01-01T00:00:00Z") }]]) {
+for (const [active, failure, opts] of [["missing", /result_missing/], ["empty", /PRRT_T1/], ["malformed", /not valid JSON/], ["stale", /not the observed head/], ["empty", /result_predates_pull/, { receiptMtime: new Date("2999-01-01T00:00:00Z") }]]) {
   test(`Copilot request proceeds with a warning for active full ${active} output (${failure.source})`, async () => {
     await withFixerHandoff(async (repoRoot) => {
       const headRefOid = "a".repeat(40);
-      const extra = active === "omitted ACT" ? [
-        { assertArgs: ["pr", "view", "17", "--json", "headRefOid,statusCheckRollup,baseRefName"], stdout: JSON.stringify({ headRefOid, statusCheckRollup: [], baseRefName: "main" }) },
-        { assertArgs: GRAPHQL_ARGS, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [{ id: "PRRT_ACT", isResolved: false, comments: { nodes: [{ id: "c1", databaseId: 1, body: "<!-- dev-loops:finding 0123456789abcdef -->", authorAssociation: "OWNER", author: { login: "gate", __typename: "User" } }] } }] } } } } }) },
-        { assertArgs: ["api", "user"], stdout: '{"login":"gate"}' },
-      ] : [];
-      const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [FIXER_REQUESTED, { assertArgs: PR_VIEW_ARGS, stdout: JSON.stringify({ headRefOid, isDraft: false, reviews: [] }) }, ...extra, ...PROCEED(headRefOid)], { repoRoot });
+      const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [FIXER_REQUESTED, { assertArgs: PR_VIEW_ARGS, stdout: JSON.stringify({ headRefOid, isDraft: false, reviews: [] }) }, ...PROCEED(headRefOid)], { repoRoot });
       assert.equal(result.status, "requested");
       assert.equal(result.nextAction, undefined);
       assert.match(result.fixerDispositionWarning.warning, failure);
