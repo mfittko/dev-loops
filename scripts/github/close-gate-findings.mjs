@@ -40,6 +40,7 @@ import { prBodySha256, readGateContext, readReviewedBodySha256 } from "./write-g
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
+import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
 import { readSealed, writeSealed } from "./_gate-artifact-seal.mjs";
 
@@ -66,7 +67,7 @@ selected, at any severity and round (ADR 0089): it gets no
 stamp, no reply, no resolve, and no deferral entry, and stays open until an act
 close resolves it. Four exceptions: (0) a thread
 the fixed-act close resolves (fixedActClosed); (1) a thread whose markers are all judge \`act\`
-with remedyKind evidence_only is closed with an evidence-only reply (evidenceOnlyClosed); (2) a thread whose markers are all judge \`act\` with remedyKind pr_body is closed with a reply citing the PR-body change by its two digest prefixes (no commit) once the live PR body digest differs from the digest the disposing ledger recorded (else the gate context's digest at each marker's verdict head) (prBodyActClosed; an unchanged digest leaves it open; for a ledger with no recorded digest, a missing, unreadable or ambiguous context digest, a context rebuilt at the same head, a digest found only in a non-reviewed checkout or an unknown verdict head records body_read_unrecorded; a failed live body read records body_read_failed, both in dispositionFailures); (3) a nit member
+with remedyKind evidence_only is closed with an evidence-only reply (evidenceOnlyClosed); (2) a thread whose markers are all judge \`act\` with remedyKind pr_body is closed with a reply citing the PR-body change by its two digest prefixes (no commit) once the live PR body differs from the pr-body read whose digest the disposing ledger recorded (else the gate context's digest at each marker's verdict head), ignoring checkbox state (prBodyActClosed; an unchanged body, or a checkbox tick or untick alone, leaves it open; for a ledger with no recorded digest, a missing, unreadable or ambiguous context digest, a context rebuilt at the same head, a digest found only in a non-reviewed checkout or an unknown verdict head records body_read_unrecorded, as does a retained pr-body file that is missing, unreadable or does not match the recorded digest in any checkout; a failed live body read records body_read_failed, both in dispositionFailures); (3) a nit member
 of a judge-deferred mixed cluster closes with the cluster rationale ("Closed at gate close"),
 with no stamp and no filing. Otherwise only a thread whose every marker the judge
 disposed \`defer\` is replied-to + resolved ("deferred at gate close"), whatever its
@@ -134,7 +135,7 @@ Output (stdout, JSON):
   { "ok": true, "repo": "...", "pr": 42, "gate": "...", "headSha": "...", "round": N,
     "deferredResolved": <threads the judge deferred, plus nit members of a judge-deferred cluster, reply+resolved this pass; 0 when none qualify>,
     "evidenceOnlyClosed": <threads whose every marker is a judge act with remedyKind evidence_only, reply+resolved with no stamp and no filing; 0 when none qualify>,
-    "prBodyActClosed": <threads whose every marker is a judge act with remedyKind pr_body, reply+resolved with no stamp and no filing because the live PR body digest differs from the digest recorded at the verdict head; 0 when none qualify>,
+    "prBodyActClosed": <threads whose every marker is a judge act with remedyKind pr_body, reply+resolved with no stamp and no filing because the live PR body differs, checkbox state ignored, from the body recorded at the verdict head; 0 when none qualify>,
     "rejectClosed": <judge-rejected question threads and judge-rejected medium/low/nit defect threads reply+resolved this pass (ADR 0088, 0144); 0 when none qualify>,
     "unresolvedGateThreadCount": <gate-authored threads still unresolved after the defer, reject-close, evidence-only and PR-body act passes; the gate-close assertion (fetchDraftGateEvidence / ready-for-review) refuses ready-for-review while non-zero (#1585); folded findings (#2263) never create a thread, so they never enter this count>,
     "foldedFiled": <#2263: folded (below gates.<gate>.inlineSeverityFloor) non-nit findings the judge disposed defer, newly listed in the deferral comment this pass, from the ledger directly (they carry no thread of their own); on a PR target no comment is posted and it counts the folded entries recorded in the verdict body's Details block under any group (Deferred, Rejected or Not judged; only a Deferred-group marker carries issue=<pr>); a nit is never filed>,
@@ -909,12 +910,16 @@ async function readRecordedBodyDigest(options, verdictHead, repoRoot) {
   }
 }
 
-// The digest of the recorded pr-body read after the deferral release (ADR 3892) rewrote its single same-repository closing
-// reference; null when the recorded body has no single local closing reference. The body comes from the digest-keyed file
-// write-gate-context retains (`<gate>-<head>.pr-body-<digest12>.md`), which a same-head context rebuild never rewrites. A missing
-// or unreadable file throws body_read_unrecorded, so the thread stays open. write-gate-context writes the file under the tmp of
-// the checkout it ran in (the reviewed worktree), so each ledger checkout's tmp is probed first, then the configured tmpRoot;
-// the error is thrown only when no root holds the file. A live body equal to the result carries only the
+// prBodySha256 with every checkbox row rebuilt unticked, so a tick or untick alone never reads as a PR-body edit. The rebuild
+// also normalizes the spacing around the box, which the tick tool collapses.
+const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(CHECKBOX_ROW_RE, "$1$2$3 [ ] $5$6")).join("\n"));
+
+// The checkbox-neutral digests of the recorded pr-body read and, when it has a single same-repository closing reference, of
+// that body after the deferral release (ADR 3892) rewrote the reference. The body comes from the digest-keyed file
+// write-gate-context retains (`<gate>-<head>.pr-body-<digest12>.md`), which a same-head context rebuild never rewrites. A missing,
+// unreadable or non-matching file (its digest differs from the recorded one) throws body_read_unrecorded, so the thread stays
+// open. write-gate-context writes the file under the tmp of the checkout it ran in (the reviewed worktree), so each ledger
+// checkout's tmp is probed first, then the configured tmpRoot; the error is thrown only when no root holds a matching file. A live body equal to the result carries only the
 // tool's own edit, never the judge's PR-body remedy.
 async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot) {
   const suffix = `.pr-body-${digest.slice(0, 12)}.md`;
@@ -923,28 +928,33 @@ async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, 
   let lastError;
   for (const bodyPath of new Set(bodyPaths)) {
     try {
-      text = await readFile(bodyPath, "utf8");
+      const candidate = await readFile(bodyPath, "utf8");
+      if (prBodySha256(candidate) !== digest) throw new Error(`${bodyPath} does not match the recorded digest`);
+      text = candidate;
       break;
     } catch (err) {
       lastError = err;
     }
   }
   if (text === undefined) {
-    throw new Error(`body_read_unrecorded: the pr-body file for digest ${digest.slice(0, 12)} at ${verdictHead} is not readable in any checkout (${lastError instanceof Error ? lastError.message : String(lastError)}); left open`);
+    throw new Error(`body_read_unrecorded: the pr-body file for digest ${digest.slice(0, 12)} at ${verdictHead} is not readable or does not match in any checkout (${lastError instanceof Error ? lastError.message : String(lastError)}); left open`);
   }
   const local = closingRefs(text, repo).filter((ref) => ref.repo === "");
-  return local.length === 1 ? prBodySha256(releaseClosingRefs(text, { ownRepo: repo, issue: local[0].number, pr })) : null;
+  const bodies = local.length === 1 ? [text, releaseClosingRefs(text, { ownRepo: repo, issue: local[0].number, pr })] : [text];
+  return bodies.map(checkboxNeutralSha256);
 }
 
 // PR-body act close (GATE-EXEC-THREAD-DISPOSITION): a gate-authored thread whose every marker the judge disposed `act`
-// with remedyKind pr_body closes once the live PR body digest differs from the pr-body digest the gate context recorded at
-// that marker's verdict head. The changed digest is the evidence (ADR 0271); the reply cites both digests and no commit.
-// An unchanged digest leaves the thread open silently, and so does a live body equal to the deferral release of the recorded
-// body (ADR 3892: the tool's own edit is not the remedy); an unrecorded or unreadable baseline fails closed in dispositionFailures.
+// with remedyKind pr_body closes once the live PR body differs from the pr-body read recorded at that marker's verdict head.
+// The comparison ignores checkbox state: it uses checkbox-neutral digests, so a tick or untick alone is no edit. The changed
+// body is the evidence (ADR 0271); the reply cites both raw digests and no commit. An unchanged body leaves the thread open
+// silently, and so does a live body equal to the deferral release of the recorded body (ADR 3892: the tool's own edit is
+// not the remedy); an unrecorded or unreadable baseline fails closed in dispositionFailures.
 async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, ledgerPath, currentBodySha256 = null, allowedRefs = [] }, { env, ghCommand, runChild }) {
   let prBodyActClosed = 0;
   const dispositionFailures = [];
   let liveDigest;
+  let liveNeutralDigest;
   let liveFailure = null; // A failed live read is cached once per run and recorded for each candidate.
   for (const thread of threads) {
     if (thread.isResolved || thread.author !== login) continue;
@@ -959,25 +969,26 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
         continue;
       }
       const recorded = [];
-      const releasedDigests = [];
+      const unchangedDigests = [];
       for (const { head: verdictHead, digest: ledgerDigest } of judgement.verdicts) {
         // The disposing ledger's own digest wins; the context path (with its fail-closed refusals) serves only a ledger that recorded none.
         const digest = ledgerDigest ?? (verdictHead ? await readRecordedBodyDigest({ repo, pr, gate, findingsLedger: ledgerPath }, verdictHead, repoRoot) : null);
         if (!digest) throw new Error(`body_read_unrecorded: no pr-body digest is recorded for the verdict head of thread ${thread.threadId} (${verdictHead || "unknown head"}); left open`);
         recorded.push(digest);
-        const released = await readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot);
-        if (released) releasedDigests.push(released);
+        unchangedDigests.push(...await readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot));
       }
       if (liveFailure) throw new Error(liveFailure);
       if (liveDigest === undefined) {
         try {
-          liveDigest = prBodySha256((await runGhJson(["pr", "view", String(pr), "--repo", repo, "--json", "body"], { env, ghCommand, runChild })).body);
+          const { body } = await runGhJson(["pr", "view", String(pr), "--repo", repo, "--json", "body"], { env, ghCommand, runChild });
+          liveDigest = prBodySha256(body);
+          liveNeutralDigest = checkboxNeutralSha256(body);
         } catch (err) {
           liveFailure = `body_read_failed: ${err instanceof Error ? err.message : String(err)}`;
           throw new Error(liveFailure);
         }
       }
-      if (recorded.includes(liveDigest) || releasedDigests.includes(liveDigest)) continue; // The body edit is not applied yet (the release rewrite alone is not the remedy).
+      if (unchangedDigests.includes(liveNeutralDigest)) continue; // The body edit is not applied yet (a tick or the release rewrite alone is not the remedy).
       const summary = escapeProse(extractFindingSummary(thread.body)).replace(/"/g, "'");
       const was = [...new Set(recorded)].map((d) => d.slice(0, 12)).join(", ");
       const message = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest ${was} to ${liveDigest.slice(0, 12)}), so no file change applies.`;

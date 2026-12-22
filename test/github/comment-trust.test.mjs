@@ -119,6 +119,7 @@ test("planBatchReplyTargets skips an all-untrusted thread even when its message 
   const parsed = parseReviewThreads({ data: { repository: { pullRequest: { reviewThreads: { nodes: [node("T1", comment("c1", "outsider", "NONE", "x"))] } } } } });
   assert.equal(parsed.threads[0].untrusted, true);
   assert.deepEqual(planBatchReplyTargets(parsed, "all").matchedTargets, []);
+  assert.deepEqual(planBatchReplyTargets(parsed, "all", { includeResolved: true }).matchedTargets, []);
 });
 
 const truncatedThread = (id, commentNodes) => ({ ...node(id, commentNodes[0]), comments: { pageInfo: { hasNextPage: true }, nodes: commentNodes } });
@@ -129,6 +130,7 @@ test("a truncated thread with an untrusted first page is trust-incomplete: a blo
   assert.equal(parsed.threads[0].trustIncomplete, true);
   assert.equal(parsed.summary.unresolvedThreads, 1);
   assert.deepEqual(planBatchReplyTargets(parsed, "all").matchedTargets, []);
+  assert.deepEqual(planBatchReplyTargets(parsed, "all", { includeResolved: true }).matchedTargets, []);
   assert.deepEqual(parseUnresolvedThreadBodies(raw).threads, []);
   const trusted = parseReviewThreads({ data: { repository: { pullRequest: { reviewThreads: { nodes: [truncatedThread("T2", [comment("c1", "maint", "OWNER", "fix")])] } } } } });
   assert.equal(trusted.threads[0].trustIncomplete, undefined);
