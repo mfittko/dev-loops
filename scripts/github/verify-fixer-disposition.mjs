@@ -53,6 +53,7 @@ re-verified live) before the loop may request/dispatch/post another review or
 gate round.
 For an act-list work order the verifier checks the site coverage records a handoff carries;
 an act item without a record is not refused.
+A work order with source: "threads" needs no disposition entry for a pinned thread.
 Required:
   --repo <owner/name>   Repository slug (e.g. owner/repo)
   --pr <number>         Pull request number
@@ -360,7 +361,8 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   if (threadsRead) {
     const disposed = new Set(handoff.dispositions.map((entry) => entry.threadId));
     const missing = source.threads.filter((thread) => !disposed.has(thread.threadId));
-    if (missing.length) throw new Error(`the handoff has no disposition entry for source thread(s) ${missing.map((thread) => thread.threadId).join(", ")}`);
+    // A gate-fix `threads` order writes no dispositions; the coordinator replies to its threads.
+    if (order.source !== "threads" && missing.length) throw new Error(`the handoff has no disposition entry for source thread(s) ${missing.map((thread) => thread.threadId).join(", ")}`);
     if (complete) {
       const pinned = new Set(source.threads.map((thread) => thread.threadId));
       const extra = [...disposed].filter((id) => !pinned.has(id));

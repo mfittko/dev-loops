@@ -1827,6 +1827,18 @@ test("a gate-fix act-list handoff holding only headSha passes --check with an op
   });
 });
 
+for (const check of [true, false]) test(`a gate-fix threads handoff with no disposition entry passes without a reply or resolve (check=${check})`, async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const handoff = { headSha: HEAD_SHA, ...(check ? {} : { declined: [{ id: "PRRT_SOURCE", reason: "out of scope" }] }) };
+    const fixerPlan = await deliver(repoRoot, [], { threads: { threads: [{ threadId: "PRRT_SOURCE" }] }, source: "threads", handoffText: JSON.stringify(handoff) });
+    const { deps, calls } = runtime([threadsCallEntry([actThread("PRRT_SOURCE", [gateComment("c1", 101)])]), ...ciEntries(HEAD_SHA)], repoRoot);
+    const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check }, deps);
+    assert.equal(result.complete, true);
+    assert.equal((await checkpointFiles(repoRoot)).length, check ? 0 : 1);
+    assert.equal(calls.some((call) => call.args.includes("POST") || call.args.some((arg) => String(arg).includes("mutation"))), false);
+  });
+});
+
 test("--report-path creates a missing parent directory and a failed publish keeps the original refusal error", async () => {
   await withRepoRoot(async (root) => {
     const f = await threadFixture(root);
