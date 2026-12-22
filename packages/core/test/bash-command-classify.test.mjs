@@ -42,6 +42,7 @@ import {
   commandContainsRawPrBodyEdit,
   commandContainsRawPrBodyApiWrite,
   commandContainsDetachedWaitTool,
+  commandIsBoundedSleepLoop,
   commandContainsInlineInterpreter,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
@@ -2329,4 +2330,145 @@ test("shellWriteTargets reads every output redirect base with a trailing `|` or 
   }
   assert.deepEqual(shellWriteTargets("echo x >| f; rm src/a.mjs"), [w("f"), w("src/a.mjs", "remove")]);
   for (const command of ["echo x >&2", "echo x 2>&1", "echo x >&-"]) assert.deepEqual(shellWriteTargets(command), [], command);
+});
+
+const BOUNDED_EXAMPLE = "for i in {1..40}; do test -s result.json && break; sleep 4; done";
+
+test("commandContainsDetachedWaitTool allows a for loop with literal rounds and sleeps up to 170 seconds", () => {
+  for (const cmd of [
+    BOUNDED_EXAMPLE,
+    "for i in {1..170}; do test -f f && break; sleep 1; done",
+    "for i in {5..1}; do pgrep -x foo || break; sleep 2; done",
+    "for i in {1..30}; do grep -q done log.txt 2>/dev/null && break; sleep 5; done",
+    "for i in {1..3}\ndo\n  echo i >/dev/null 2>&1\n  sleep 1\ndone",
+    "for i in {1..3}; do test -f f && break 1; sleep 1; done",
+    "for i in {1..3}; do test -s ~/f && break; sleep 1; done",
+    "for i in {1..3}; do\n\tgrep -q -E done ~/log && break; sleep 1; done",
+    "for i in {1..3}; do [ -s f ] && break; sleep 1; done",
+    "for i in {1..3}; do jq -e .ok f && break; sleep 1; done",
+  ]) assert.equal(commandContainsDetachedWaitTool(cmd), false, cmd);
+});
+
+test("commandContainsDetachedWaitTool keeps the deny for every sleep loop that is not bounded", () => {
+  const body = (inner) => `for i in {1..3}; do ${inner}; sleep 1; done`;
+  for (const cmd of [
+    "for i in $(seq 1 40); do sleep 1; done",
+    "for i in 1 2 3; do sleep 1; done",
+    "for ((i=0;i<3;i++)); do sleep 1; done",
+    "for i in {1..40..2}; do sleep 1; done",
+    "for i in {1..$n}; do sleep 1; done",
+    "for i in {1..3}; do sleep $d; done",
+    "for i in {1..3}; do sleep 4s; done",
+    "for i in {1..3}; do sleep 1 2; done",
+    "for i in {1..10}; do [ -s f ] && break; sleep 0.5; done",
+    "for i in {1..1000000}; do sleep 0.0001; done",
+    "for i in {1..171}; do sleep 1; done",
+    "for i in {1..43}; do sleep 4; done",
+    "for i in {1..3}; do sleep 9999; done",
+    "for i in {1..40}; do test -f f && break; sleep 4; done; sleep 1",
+    "for i in {1..3}; do for j in {1..3}; do sleep 1; done; done",
+    body("sh -c 'sleep 1'"),
+    body("echo `date`"),
+    "for i in {1..3}; do gh pr view 5 && break; sleep 1; done",
+    body("curl -s u"),
+    body("git ls-remote o"),
+    body("node scripts/x.mjs"),
+    body("dev-loops-run --repo-root . scripts/loop/path-exists.mjs --path f"),
+    body("timeout 5 sleep 1"),
+    body("printf -v PATH x"),
+    body('[ "$(gh pr view 5)" = MERGED ]'),
+    body("grep -q x <(gh pr view 5)"),
+    body("ls /tmp(e:'gh pr view 5':)"),
+    body("[[ 'a[$(gh pr view 5)]' -eq 0 ]]"),
+    body("echo x > >(gh pr view 5)"),
+    body("echo x > out"),
+    body("test $'\\x28' = x"),
+    `PATH=/x; ${BOUNDED_EXAMPLE}`,
+    "for path in {1..3}; do sleep 1; done",
+    "for i in {1..3}; do sleep 1; done &",
+    "for i in {1..3}; do sleep 1; done <<'EOF'\nx\nEOF",
+    // Any `$` can hide, run or assign what the tokenizer does not see.
+    body('test -v "$_{$\'\'{functions[echo]::=print x}:+1}"'),
+    body("echo $i[PATH=5]; grep x f"),
+    body("echo $i"),
+    // A second `{` is another zsh brace form that can write a file or assign.
+    body("echo {PATH}/dev/null"),
+    body("test {-v,'path[PATH=5]'}"),
+    // `-v` and `-t` evaluate their operand as arithmetic, which assigns.
+    body("test -v 'path[PATH=5]'"),
+    body("test -t '1,PATH=5'"),
+    body("[ -v 'path[PATH=5]' ]"),
+    body("test '-t' 1"),
+    // A filename glob in a `test` or `[` argument can expand to `-t` or `-v`.
+    body("test -[t] '1,i=5'"),
+    body("[ -? x ]"),
+    body("test *"),
+    body("test -[t] '1,PATH=5'"),
+    body("test -[v] 'PWD[PATH=5]'"),
+    // grep may be ugrep, whose long options run commands.
+    body("grep --filter='*:gh pr view 5' x f"),
+    body("grep -@ x f"),
+    // zsh assigns MATCH for a regex match.
+    body("[ a =~ b ]"),
+    body("test a -regex-match b"),
+    body("test a -pcre-match b"),
+    // zsh extendedglob can expand `^`, `#` and a non-leading `~`.
+    body("test ^zzz x"),
+    body("test a#b x"),
+    body("test -t~x x"),
+    body("[ ~/a~b ]"),
+    // A character outside tab, newline and printable ASCII, such as a non-ASCII blank.
+    body("test -f\u00a0f"),
+    "for i in {1..3}; do sleep 1; done >/dev/null",
+    // A redirection without a command word: zsh runs $NULLCMD for it.
+    body(">/dev/null"),
+    body("2>&1"),
+    "for i in {1..3}; do >/dev/null; sleep 1; done",
+    // `break` evaluates its argument as arithmetic.
+    "for i in {1..3}; do break '1+0*PATH=5'; sleep 1; done",
+    "for i in {1..3}; do break 0; sleep 1; done",
+    `for i in {1..3}; do echo "\${x%"'"}"; gh pr view 5 && break; echo \\'; sleep 1; done`,
+    body('[ "${ gh pr view 5; }" = MERGED ]'),
+    body("echo ${PATH::=/x}"),
+    body("echo $[1]"),
+    // A backslash-newline before `#'` makes the tokenizer read a shell comment as a quote.
+    "for i in {1..3}; do echo \\\n#'\ngh pr view 5 && break\necho \\\n#'\nsleep 1; done",
+    // Endpoints above 2^53 lose precision.
+    "for i in {9223372036854775000..9223372036854775200}; do sleep 170; done",
+  ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
+  assert.equal(commandIsBoundedSleepLoop(`echo \`${BOUNDED_EXAMPLE}\``), false);
+});
+
+test("commandContainsDetachedWaitTool denies a sleep loop inside a backtick substitution", () => {
+  for (const cmd of [
+    `echo \`${BOUNDED_EXAMPLE}\``,
+    "echo `while true; do sleep 1; done`",
+    "x=`until false; do sleep 1; done`",
+    'echo "`while true; do sleep 1; done`"',
+    "echo $(echo `while true; do sleep 1; done`)",
+    "echo `echo \\`while true; do sleep 1; done\\``",
+    "bash -c 'echo `while true; do sleep 1; done`'",
+    "while true; do echo `sleep 1`; done",
+    // Inside double quotes the shell removes the `\` of `\"` in a backtick body.
+    'echo "`bash -c \\"while true; do sleep 1; done\\"`"',
+    // A complete backtick body gets the executed-heredoc check.
+    "echo `cat > l.sh <<'EOF'\nwhile true; do sleep 1; done\nEOF\nbash l.sh`",
+    // Unquoted, `\"` stays a literal quote and the loop runs.
+    'echo `echo \\"; while true; do sleep 1; done; echo \\"`',
+  ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
+  for (const cmd of [
+    "echo `date`",
+    'echo "`echo \\"sleep 1\\"`"',
+    "echo `cat <<'EOF'\nwhile true; do sleep 1; done\nEOF\n`",
+    "echo `sleep 1`",
+    "echo '`while true; do sleep 1; done`'",
+    "echo \\`while true\\; do sleep 1\\; done\\`",
+  ]) assert.equal(commandContainsDetachedWaitTool(cmd), false, cmd);
+});
+
+test("commandContainsDetachedWaitTool denies a detached wait inside a bounded loop", () => {
+  for (const inner of ["nohup sleep 1;", "disown;", "node scripts/loop/probe-copilot-review.mjs --pr 5 &"]) {
+    const cmd = `for i in {1..3}; do ${inner} sleep 1; done`;
+    assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
+  }
 });
