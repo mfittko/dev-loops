@@ -585,6 +585,16 @@ test("a low act stays act in draft round 2 and past the cap round, and a low def
   assert.deepEqual(lowFloorDispose("defer", { round: 4 }), [["reject", "low_floor"]]);
 });
 
+test("the low floor and question defer reasons read as a code and a plain explanation", () => {
+  const reasonOf = (severity, round) => {
+    const findings = ledger(locatedFinding({ severity, clusterId: 0 }));
+    const dispositions = [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", rationale: "in scope" }];
+    return runJudgePass(findings, verdict({ dispositions }), HEAD, { round }).enriched[0].judgeReason;
+  };
+  assert.equal(reasonOf("nit", 2), "low_floor (a low or nit finding closes without a fix after round 1)");
+  assert.equal(reasonOf("question", 1), "question_defer (a question never blocks the PR)");
+});
+
 test("a judged reject of a low keeps its own reason from round 2 on (ADR 0339)", () => {
   assert.deepEqual(lowFloorDispose("reject", { round: 3 }), [["reject", "out"]]);
 });
@@ -989,7 +999,7 @@ test("judgePassCli: a reworded finding that the operator rejected stays reject, 
     focus: [{ fingerprint: fp, decision: "reject: keep Closes" }],
   });
   assert.equal(payload.actCount, 0);
-  assert.deepEqual([enriched.findings[0].judgeDisposition, enriched.findings[0].judgeReason], ["reject", `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${fp}`]);
+  assert.deepEqual([enriched.findings[0].judgeDisposition, enriched.findings[0].judgeReason], ["reject", `operator_reject (the operator rejected this finding in an earlier round): ${fp}`]);
   // The durable ledger: write-gate-findings-log reads the same emitted plan and the same verdict.
   const tmpRoot = path.join(tmpDir, "tmp");
   const judgeDir = buildGateArtifactPath({ repo: "mfittko/dev-loops", pr: 1658, gate: "draft_gate", headSha: HEAD, tmpRoot, dir: "gate-judge" });
@@ -999,7 +1009,7 @@ test("judgePassCli: a reworded finding that the operator rejected stays reject, 
     findings: JSON.stringify([round2]), judgeVerdict: path.join(judgeDir, execution, "judge-verdict.json"), tmpRoot,
   }, { repoRoot: tmpDir });
   const [logged] = JSON.parse(await readFile(written.path, "utf8")).findings;
-  assert.deepEqual([logged.judgeDisposition, logged.judgeReason, logged.resurfaces], ["reject", `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${fp}`, fp]);
+  assert.deepEqual([logged.judgeDisposition, logged.judgeReason, logged.resurfaces], ["reject", `operator_reject (the operator rejected this finding in an earlier round): ${fp}`, fp]);
   assert.equal(fingerprintFinding(logged), "6bd6b89fc0048af4", "the written round 2 entry is the reworded finding");
 });
 
@@ -1010,7 +1020,7 @@ test("judgePassCli: a reworded operator defer stays defer in rounds 2 and 3 and 
   const roundTwo = stubDeferralDeps({ closing: [2425] });
   const second = await runDeferRound({ findings: [finding({ severity: "medium", summary: "the pid of the guard holder is missing" })], dispositions: [RESURFACE(fp)], deps: roundTwo.deps, focus });
   assert.equal(second.payload.actCount, 0);
-  assert.deepEqual([second.enriched.findings[0].judgeDisposition, second.enriched.findings[0].judgeReason], ["defer", `operator_defer (GATE-EXEC-OPERATOR-FOCUS): ${fp}`]);
+  assert.deepEqual([second.enriched.findings[0].judgeDisposition, second.enriched.findings[0].judgeReason], ["defer", `operator_defer (the operator deferred this finding in an earlier round): ${fp}`]);
   assert.equal(roundTwo.commentCalls.length, 1);
   assert.match(roundTwo.commentCalls[0].body, new RegExp(fp), "the deferral entry carries the round 1 fingerprint");
   // Round 3: the target already lists the round 1 fingerprint, so a further rewording adds no comment.
@@ -2436,7 +2446,7 @@ test("issue 3723: judgePassCli returns questions[] for a question disposed defer
 
 test("issue 3723: questionsForHandback lists a judge-deferred question once, including an operator_defer entry", () => {
   const q = (over) => ({ severity: "question", judgeDisposition: "defer", summary: "why", fingerprint: "aaaaaaaaaaaaaaaa", ...over });
-  assert.deepEqual(questionsForHandback([q({}), q({}), q({ fingerprint: "bbbbbbbbbbbbbbbb", judgeReason: "operator_defer (GATE-EXEC-OPERATOR-FOCUS): fp-old" }), q({ judgeDisposition: "act", fingerprint: "cccccccccccccccc" }), q({ severity: "medium", fingerprint: "dddddddddddddddd" })]),
+  assert.deepEqual(questionsForHandback([q({}), q({}), q({ fingerprint: "bbbbbbbbbbbbbbbb", judgeReason: "operator_defer (the operator deferred this finding in an earlier round): fp-old" }), q({ judgeDisposition: "act", fingerprint: "cccccccccccccccc" }), q({ severity: "medium", fingerprint: "dddddddddddddddd" })]),
     [{ fingerprint: "aaaaaaaaaaaaaaaa", summary: "why" }, { fingerprint: "bbbbbbbbbbbbbbbb", summary: "why" }]);
 });
 

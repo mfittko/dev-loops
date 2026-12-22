@@ -47,6 +47,7 @@ import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coo
 import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { applyJudgeDispositions } from "@dev-loops/core/loop/gate-fanin";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -340,6 +341,25 @@ test("renderFindingLine: renders the NORMALIZED severity, never the raw padded i
   const marker = buildNonLocatableFindingMarker({ severity: "  high  ", angle: "security", summary: "injection" }, { round: 1 });
   assert.equal(parseFindingMarker(marker).severity, "high");
   assert.equal(parseFindingMarker(marker).disposition, null); // "high" never defers
+});
+
+test("a finding line and an inline comment header for each tool-written judge reason name no internal ID", () => {
+  const verdict = { headSha: HEAD_SHA, scopeDrift: { verdict: "within_scope", rationale: "r" }, dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", rationale: "r", resurfaces: "fp-old" }] };
+  const judged = (severity, options) => applyJudgeDispositions([{ severity, angle: "docs", summary: "wording" }], verdict, options).findings[0];
+  const cases = {
+    operator_reject: judged("medium", { operatorRejected: ["fp-old"] }),
+    operator_defer: judged("medium", { operatorDeferred: ["fp-old"] }),
+    low_floor: judged("nit", { round: 2 }),
+    question_defer: judged("question", { round: 1 }),
+  };
+  for (const [code, finding] of Object.entries(cases)) {
+    for (const text of [renderFindingLine(finding), renderInlineCommentBody(finding, { round: 2 })]) {
+      assert.ok(text.includes(code), text);
+      assert.doesNotMatch(text, /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b/);
+      assert.doesNotMatch(text, /\bADR \d{4}\b/);
+      assert.doesNotMatch(text, /\bissue \d+\b/);
+    }
+  }
 });
 
 // A hostile severity string carrying an embedded newline must never place
