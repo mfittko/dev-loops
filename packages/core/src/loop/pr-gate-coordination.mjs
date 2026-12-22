@@ -219,7 +219,8 @@ export function isCleanDraftVerdict(comment) {
   return normalized.visible && normalized.verdict === "clean" && normalized.headSha !== null;
 }
 
-function toGateStatus(comment, marker, currentHeadSha, unresolvedGateThreadCount) {
+// `invalidated`: the merge check refuses this verdict (GATE-EXEC-LIGHT-ESCALATION), so its marker is never clean.
+function toGateStatus(comment, marker, currentHeadSha, unresolvedGateThreadCount, invalidated = false) {
   const normalizedComment = normalizeGateComment(comment);
   const normalizedMarker = normalizeGateComment(marker);
   const markerHeadMatches = normalizedMarker.headSha !== null
@@ -247,7 +248,7 @@ function toGateStatus(comment, marker, currentHeadSha, unresolvedGateThreadCount
   // thread names its own remedy; an unreadable count names retrying the read
   // instead).
   const gateThreadCountUnreadable = safeThreadCount === -1;
-  const markerVerdictClean = normalizedMarker.visible && markerHeadMatches && normalizedMarker.verdict === "clean" && normalizedMarker.contractComplete;
+  const markerVerdictClean = !invalidated && normalizedMarker.visible && markerHeadMatches && normalizedMarker.verdict === "clean" && normalizedMarker.contractComplete;
 
   return {
     visible: normalizedComment.visible,
@@ -1184,8 +1185,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
         : lifecycleState);
   const sameHeadCleanConverged = input.sameHeadCleanConverged === true || gateEntryConverged;
 
-  const draftGate = toGateStatus(input.draftGate, input.draftGateMarker, currentHeadSha, input.unresolvedGateThreadCount);
-  const preApprovalGate = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha);
+  const invalidated = Array.isArray(input.gateFullInvalidated) ? input.gateFullInvalidated : [];
+  const draftGate = toGateStatus(input.draftGate, input.draftGateMarker, currentHeadSha, input.unresolvedGateThreadCount, invalidated.includes("draft_gate"));
+  const preApprovalGate = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha, undefined, invalidated.includes("pre_approval_gate"));
   // A base-merge carried verdict (ADR 0186) proves the review, not the new head's CI.
   const draftGateCarried = draftGate.currentHeadClean && trimmedOrNull(input.draftGateMarker?.carriedFrom) !== null;
   const draftGateAlreadySatisfied = !prDraft && (draftGate?.cleanEvidenceExists ?? false);
@@ -1253,7 +1255,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // GATE-EXEC-OPERATOR-FOCUS: a posted round whose every open act item the operator deferred or rejected routes to the clean-verdict post, then the ready flip.
   // The gate threads of deferred or rejected findings stay open until the clean post, which replies to and resolves them (upsert-checkpoint-verdict.mjs), so the count excludes them when the detector supplies it.
   const nonDeferredGateThreads = input.unresolvedUndeferredGateThreadCount ?? input.unresolvedGateThreadCount;
-  const deferredClean = actList?.deferredAll === true && actListHeadBound && draftGate.currentHead && draftGate.contractComplete
+  const deferredClean = !invalidated.includes("draft_gate") && actList?.deferredAll === true && actListHeadBound && draftGate.currentHead && draftGate.contractComplete
     // The thread condition currentHeadClean applies (toGateStatus): no signal or a count of 0; a positive, -1 or malformed count blocks.
     && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
     && (draftGate.verdict === "findings_present" || draftGate.verdict === "blocked");
@@ -1632,10 +1634,27 @@ function evaluatePrGateCoordinationCore(input = {}) {
     PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
   ];
 
+  // A ready PR has no legal draft round, so an invalidated draft_gate verdict goes back to draft first. The list holds only a verdict at the current head, or one carried or converged to it.
+  if (!prDraft && invalidated.includes("draft_gate")) {
+    pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+    pushUnique(forbiddenActions, postDraftForbidden);
+    return result({
+      lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
+      loopDisposition: DISPOSITION.BLOCKED,
+      gateBoundary: PR_CHECKPOINT.BLOCKED,
+      nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
+      ...remedyOrOperator(input, (repo, pr) => ({
+        command: `node <dev-loops-package-root>/cli/index.mjs pr convert-to-draft --repo ${repo} --pr ${pr}`,
+        summary: "Convert the PR to draft, then run the full draft_gate round.",
+      })),
+      reason: "The PR carries the `gate:full` label, so the merge check refuses its inline `draft_gate` verdict. A ready PR has no legal draft round: convert it to draft and run the full `draft_gate`.",
+    });
+  }
+
   // GATE-EXEC-THREAD-DISPOSITION: a ready PR whose posted pre_approval_gate round at the current head has every open act item closed by a coordinator decline reply
   // takes the clean post, as the draft_gate route does; the detector supplies the list only for a ready PR (`gate: "pre_approval_gate"`).
   // `bodyOnlyRetire` takes the gate round instead: the round's ledger predates the edited PR body.
-  const preApprovalDeferredClean = !prDraft && input.bodyOnlyRetire !== true && actList?.deferredAll === true && actListHeadBound
+  const preApprovalDeferredClean = !prDraft && !invalidated.includes("pre_approval_gate") && input.bodyOnlyRetire !== true && actList?.deferredAll === true && actListHeadBound
     && preApprovalGate.currentHead && preApprovalGate.contractComplete && !preApprovalGate.currentHeadClean
     && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
     && (preApprovalGate.verdict === "findings_present" || preApprovalGate.verdict === "blocked");
@@ -1689,7 +1708,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // A ready PR whose current-head pre_approval_gate marker is clean and whose every open thread is gate-authored has no fixer work: the same-head clean repost closes the defer, reject, evidence-only and pr_body threads.
   const gateThreadsOnly = Number.isInteger(input.unresolvedGateThreadCount) && input.unresolvedGateThreadCount > 0
     && input.unresolvedGateThreadCount === unresolvedThreadCount;
-  if (!prDraft && preApprovalGate.currentHeadClean && gateThreadsOnly) {
+  // Marker cleanness without the gate:full invalidation: the close-only repost posts no verdict, and the full round follows once the threads are closed.
+  const preApprovalMarkerClean = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha).currentHeadClean;
+  if (!prDraft && preApprovalMarkerClean && gateThreadsOnly) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, postDraftForbidden);
     return result({
@@ -1806,7 +1827,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
   // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from a round at a head other than this one, so a fix pass or a rebase already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
   // GATE-EXEC-OPERATOR-FOCUS: the poster found every open thread to be a gate thread of an operator-deferred or operator-rejected fingerprint, which the clean post resolves.
-  const operatorClosedOnly = input.operatorClosedGateThreadsOnly === true;
+  // A gate:full invalidation withholds the clean post, so the all-closed act list admits the full round while its gate threads are still open.
+  const operatorClosedOnly = input.operatorClosedGateThreadsOnly === true
+    || (invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound && gateThreadsOnly && input.unresolvedUndeferredGateThreadCount === 0);
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && (input.staleGateRoundThreadsOnly === true || operatorClosedOnly)) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
     pushUnique(forbiddenActions, [

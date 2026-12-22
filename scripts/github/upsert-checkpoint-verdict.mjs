@@ -3511,10 +3511,16 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       if (closeOnlyCandidate) {
         try {
           const closeOnlyLedger = await loadMatchingFindingsLedger(options, canonicalHeadSha);
-          if (closeOnlyLedger) {
+          // gate:full invalidates an inline marker, so a fan-out ledger over it is an unposted verdict, not a repost.
+          const fullVerdictUnposted = evidence.fanoutEnforcement?.hasFullLabel === true
+            && evidence.preApprovalGateMarker?.executionMode === "inline_single_agent"
+            && closeOnlyLedger?.executionMode === "fanout_fanin";
+          if (closeOnlyLedger && !fullVerdictUnposted) {
             return { ok: true, action: "noop", executionMode: closeOnlyLedger.executionMode, reason: "same-head clean pre_approval_gate repost: no review posted, the gate-thread close runs", repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, currentHeadSha: evidence.currentHeadSha };
           }
-          closeOnlyRefusal = "no --findings-ledger was given";
+          closeOnlyRefusal = fullVerdictUnposted
+            ? "the full-review verdict is not posted yet; post it after the block named above clears"
+            : "no --findings-ledger was given";
         } catch (ledgerError) {
           closeOnlyRefusal = ledgerError.message;
         }
