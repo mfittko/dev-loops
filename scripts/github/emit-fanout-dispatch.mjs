@@ -107,8 +107,9 @@ Optional:
                                receipt and a post-pull result per angle), and each artifact carries
                                that entry's executionIdentity stamp (a blocked one needs none). A unit with no prior
                                plan entry, no matching receipt or no post-pull result stays
-                               pending. An artifact that validateAngleResult rejects
-                               does not count as finished, so its unit stays pending.
+                               pending. An artifact that validateAngleResult rejects or
+                               that declares carriedFromHead does not count as finished,
+                               so its unit stays pending.
                                An acceptance-criteria or pr-checklist artifact whose
                                verifiedItems entry is outside the context's verifiedItemLabels
                                does not count as finished, so its unit stays pending. When every pending unit is dropped the
