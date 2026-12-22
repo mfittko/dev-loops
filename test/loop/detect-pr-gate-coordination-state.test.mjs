@@ -6301,7 +6301,7 @@ test("a draft round past the ceiling routes with a grant of that round and is re
     assert.equal(refused.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, `round ${round}`);
     assert.equal(refused.result.blockedOn, "operator_decision");
     assert.ok(refused.result.recovery.includes(`\`Grant draft_gate round ${round} for owner/repo PR #10 at head ${refused.headSha}?\``), refused.result.recovery);
-    assert.match(refused.result.recovery, /Keyless exit: without the hook key \(Pi, Codex, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/);
+    assert.match(refused.result.recovery, /Keyless exit: without the hook key \(a keyless Pi or Codex host, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/);
     const grantEnv = makeRoundGrantEnv();
     const granted = await detectDraftPastScope({ fresh: true, sets, grant: { ...grantEnv, round } });
     assert.notEqual(granted.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, granted.result.reason);
