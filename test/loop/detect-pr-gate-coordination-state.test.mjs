@@ -3407,12 +3407,6 @@ test("loadRecordedDesignerEvidence reads a recorded evidence file / null when ab
   await rm(dir, { recursive: true, force: true });
 });
 
-// #1472: buildGateCoordinationEvaluatorInput is the exact function
-// detectPrGateCoordinationState calls to assemble evaluatePrGateCoordination's
-// input — not a re-implementation. Mutation check: replacing
-// `context.snapshot?.unresolvedThreadCount ?? null` with a hardcoded `null`
-// in that function fails this assertion, unlike a test that reproduces the
-// object literal independently.
 test("buildGateCoordinationEvaluatorInput lists only the inline verdicts that the merge check refuses for gate:full", () => {
   const build = (fanoutEnforcement) => buildGateCoordinationEvaluatorInput({
     context: { prData: {}, interpretation: {}, disposition: {}, gateEvidence: { fanoutEnforcement } },
@@ -3431,6 +3425,12 @@ test("buildGateCoordinationEvaluatorInput lists only the inline verdicts that th
   assert.deepEqual(build(undefined), []);
 });
 
+// #1472: buildGateCoordinationEvaluatorInput is the exact function
+// detectPrGateCoordinationState calls to assemble evaluatePrGateCoordination's
+// input — not a re-implementation. Mutation check: replacing
+// `context.snapshot?.unresolvedThreadCount ?? null` with a hardcoded `null`
+// in that function fails this assertion, unlike a test that reproduces the
+// object literal independently.
 test("buildGateCoordinationEvaluatorInput threads unresolvedThreadCount from context.snapshot (#1472)", () => {
   const context = {
     repo: "owner/repo",
