@@ -138,12 +138,16 @@ Optional:
                                lightMode.maxCopilotRounds ?? 1, refinement.
                                maxCopilotRounds), as the loop does.
   --operator-focus-file <path> The operator focus file the gate rounds of this PR
-                               used. The deferral follow-up step drops each deferred
-                               finding whose fingerprint the file rejects (a
-                               "reject:" decision); a "defer" decision keeps it.
+                               used. The evidence probe gets the same path, and the
+                               act-list check drops each open act item whose
+                               fingerprint the file rejects (a "reject:" decision);
+                               a "defer" decision or a fixer decline keeps the
+                               failure. The deferral follow-up step drops each deferred
+                               finding the file rejects; a "defer" decision keeps it.
                                Read before any other step, also under --check; a
                                missing, unreadable or malformed file refuses with a
-                               recovery. Without the flag every bullet is filed.
+                               recovery. Without the flag no act item is closed
+                               this way and every bullet is filed.
 
 Preconditions (each refuses with a machine-readable reason naming the failing one):
   gate_evidence_run (waits up to 540 s for a queued or in-progress Gate
@@ -325,18 +329,18 @@ export function parseMergePrCliArgs(argv) {
 // current-head pre_approval_gate verdicts, unresolved threads, the runner lock,
 // and fan-out provenance — reused wholesale (non-goal: do not re-derive the set).
 const DETECT_EVIDENCE_PATH = fileURLToPath(new URL("./detect-checkpoint-evidence.mjs", import.meta.url));
-export function buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha }) {
+export function buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha, operatorFocusFile }) {
   // ADR 0234: head-declared keys are untrusted data; the detector binds them to the head SHA and only widens what the trusted schema tolerates.
   const keys = Array.isArray(headDeclaredKeys) && headDeclaredKeys.length > 0 && headDeclaredKeysSha
     ? [`--head-declared-keys=${JSON.stringify({ declaredKeys: headDeclaredKeys })}`, `--head-declared-keys-sha=${headDeclaredKeysSha}`]
     : [];
-  return [DETECT_EVIDENCE_PATH, "--repo", repo, "--pr", String(pr), ...(baseRefName ? ["--base-ref-name", baseRefName] : []), ...(readOnly ? ["--read-only"] : []), ...(patchId ? ["--patch-id", patchId] : []), ...keys];
+  return [DETECT_EVIDENCE_PATH, "--repo", repo, "--pr", String(pr), ...(baseRefName ? ["--base-ref-name", baseRefName] : []), ...(readOnly ? ["--read-only"] : []), ...(patchId ? ["--patch-id", patchId] : []), ...(operatorFocusFile ? ["--operator-focus-file", operatorFocusFile] : []), ...keys];
 }
-function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha }) {
+function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha, operatorFocusFile }) {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha }),
+      buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha, operatorFocusFile }),
       { env, cwd, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         let parsed = null;
@@ -1132,7 +1136,7 @@ export async function mergePr(options, runtime = {}) {
 
   // The artifact is untrusted data bound to this head; a missing, expired or mismatched one yields [] and keeps the fail-closed result.
   const headDeclaredKeys = await fetchHeadDeclaredKeys({ repo: options.repo, pr: options.pr, headSha: currentHeadSha });
-  const evidence = await detectEvidence({ repo: options.repo, pr: options.pr, env, cwd, baseRefName, readOnly: options.check === true, patchId: currentPatchId, headDeclaredKeys, headDeclaredKeysSha: currentHeadSha });
+  const evidence = await detectEvidence({ repo: options.repo, pr: options.pr, env, cwd, baseRefName, readOnly: options.check === true, patchId: currentPatchId, headDeclaredKeys, headDeclaredKeysSha: currentHeadSha, operatorFocusFile: options.operatorFocusFile });
   if (!headDeclaredKeys?.length && Array.isArray(evidence.failures)) {
     const recovery = "recovery: when the head schema declares the key, rerun the head's pull_request Gate evidence run (gh run rerun <run-id>) or push a new commit, then call merge-pr again; otherwise remove the key from .devloops";
     evidence.failures = evidence.failures.map((f) => (String(f).includes("config_load_failed") ? `${f}; ${recovery}` : f));

@@ -74,7 +74,7 @@ fails closed at fan-out.
 
 | Rule | Claude Code | Pi |
 |---|---|---|
-| `COPILOT-FOLLOWUP-WAIT-TOOLS`: sleep loops are denied (`commandIsSleepLoop`; the owner rule defines the whole-command policy) | Claude enforced now (PreToolUse Bash-gate) | Pi not yet enforced; inherits when the Pi deny-set slices land |
+| `COPILOT-FOLLOWUP-WAIT-TOOLS`: sleep loops are denied (`commandIsSleepLoop`; the owner rule defines the whole-command policy), except a bounded `for i in {a..b}` local loop with at most 170 s of sleep (`commandIsBoundedSleepLoop`) | Claude enforced now (PreToolUse Bash-gate) | Pi not yet enforced; inherits when the Pi deny-set slices land |
 
 ## Comment trust predicate
 
@@ -137,6 +137,14 @@ The Claude PreToolUse seam keeps two Bash-gate rules the shared module does not 
 ## Project agent set on Pi
 
 `.pi/agents` is an untracked, gitignored directory (decision record 0173, amending the layout convention from issues 1606 and 1655). `provision-worktree.mjs` renders the Pi-valid copies of `agents/*.agent.md` into it on worktree create and reuse. The `tool_call` handler runs the `agent_set_not_rendered` check only in a dev-loops checkout and reads nothing in any other repo. There it refuses a `subagent` launch when a file the render itself writes (a `*.agent.md` name found in the packaged agents source directory) still lists `search` or `execute`. No global copy is checked (operator decisions: https://github.com/mfittko/dev-loops/issues/2865#issuecomment-6299207997 and https://github.com/mfittko/dev-loops/issues/2865#issuecomment-6300286134). The Pi `session_start` handler also renders `.pi/agents` from `agents/` when the project root is a dev-loops checkout (`package.json` names `dev-loops` and an `agents/` directory exists). The project root is the nearest ancestor of the launch cwd holding a `.pi` or `.agents` directory (the walk Pi uses; `.git` does not stop it, the home directory does: `~/.pi` and `~/.agents` never make it a project), else the launch cwd. Never restore a symlink at `.pi/agents`. The `agent_set_not_rendered` preflight cannot read Pi's project-trust state, so it cannot tell whether Pi loads the project agents in `.pi/agents`; its refusal text says so. The sources keep the neutral vocabulary and the Claude assets are unchanged.
+
+<!-- pi-only -->
+Direct `subagent` calls retain the whole-set `agent_set_not_rendered` check. Fresh workflow children that emit `subagent_launch` inspect only the selected packaged project file, so an unrelated stale file does not block them. Availability checks apply to fresh direct calls, including from children that load this extension, and to these fresh workflow launches. Pi-subagents 0.90.0 does not register `subagent_launch` inside child agents, so workflows started there are not covered. Launches that emit no tool call and workflow resumes are also outside these availability checks.
+
+The availability checks use the selected packaged project file only if its real path is inside the rendered directory. An existing selected file there without a complete frontmatter block is treated as unreadable (`agent_set_not_rendered`); an absent file does not block. With explicit `options.machine` placement, the preflight inspects the session project because the launch `cwd` refers to the destination. Direct calls with `agentScope: "user"` (at the top level or in `options`) skip availability checks but keep the whole-set check, including refusals for raw-source symlinks. The extension does not discover user or consumer agents and shares the existing project-trust ceiling.
+
+The preflight refuses with `unsupported_child_tools` when the selected file lists tools absent from `pi.getAllTools()`, naming the file and missing tools. It refuses before the child starts with `model_not_enabled` when the dispatch `model` override (or the rendered `model:` pin if the override is unset or blank) cannot resolve against `ctx.modelRegistry.getAvailable()`. Inheritance passes without a lookup. Matching honors exact IDs, provider qualification, the session provider for ambiguous bare IDs, and pi-subagents' separator, case, and date normalization. The check tries a literal ID before removing a recognized thinking suffix; an unknown suffix stays part of the ID. The full catalogue identifies provider prefixes even when a provider is unavailable; neither `enabledModels` nor `ctx.scopedModels` determines availability. To recover, enable the missing tools or model provider in Pi, use an available provider-qualified model, or correct the packaged allowlist or `.devloops` model pin and re-render.
+<!-- /pi-only -->
 
 ## Non-goals
 
