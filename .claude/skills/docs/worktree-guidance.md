@@ -270,7 +270,9 @@ changes (tracked or untracked, not gitignored) is skipped too.
 `merge-pr.mjs` runs this cleanup itself after a confirmed merge, keyed on the
 merged head branch and head SHA. It skips the cleanup when its own cwd or
 script file is inside the worktree. Run the command above manually only as the
-fallback when that step reports a skip or an error.
+fallback when that step reports a skip or an error. The command deletes no
+branch, so after it removes the worktree, run
+`git update-ref -d refs/heads/<branch> <merged-head-sha>` from the main checkout.
 
 The `merge-pr.mjs` step also deletes the local head branch, only when no
 worktree (the main checkout and worktrees outside the namespace included) has it
@@ -381,7 +383,9 @@ branch when practical.
 A merge through `merge-pr.mjs` removes the merged branch's worktree. After a
 merge that reports a cleanup skip, or when the work is abandoned, run
 `cleanup-worktree.mjs` promptly ([Post-merge cleanup](#post-merge-cleanup),
-`WORKTREE-CLEANUP`).
+`WORKTREE-CLEANUP`). That command deletes no branch, so after a skipped merge
+cleanup, once it removes the worktree, run
+`git update-ref -d refs/heads/<branch> <merged-head-sha>` from the main checkout.
 
 ## Never `git stash` in a shared-`.git` layout
 

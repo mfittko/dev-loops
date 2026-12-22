@@ -216,6 +216,7 @@ function deleteBranchAtHead(root, branch, headSha, gitCommand, left) {
   const git = (args) => execFileSync(gitCommand, args, { ...gitOptions(), cwd: root, timeout: left() });
   const failed = (err) => kept(`git could not delete ${ref} (${detail(err)}); recovery: run \`git update-ref -d ${ref} ${headSha}\` from the main checkout`);
   let holder;
+  // shortcut: a worktree mid-rebase or mid-bisect lists as detached and is not seen as a holder; extend this check if that case loses work.
   try {
     holder = listWorktreeEntries(root, { gitCommand, timeout: left() }).find((e) => e.branch === ref);
   } catch (err) {
