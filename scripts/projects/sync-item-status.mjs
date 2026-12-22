@@ -20,7 +20,9 @@ PR opened → "In Progress", merged → "Done"). Resolves the board from .devloo
 and uses local gh auth.
 
 This command is BEST-EFFORT and NON-FATAL: a board that is not configured, an
-item that is not on the board, or any GitHub API failure exits 0 with a JSON
+item that is not on the board, a move to Next Up of an issue assigned to
+another human (code ASSIGNED_TO_OTHER), a move to Next Up of an issue that
+fails the refinement check, or any GitHub API failure exits 0 with a JSON
 result describing the skip/failure. It never fails the caller except under
 --silent, where a falsy --jq predicate maps to exit 1 by design.
 
@@ -41,6 +43,7 @@ Output (stdout):
   JSON: the syncBoardStatus result, e.g.
     { ok: true, skipped: false, result: { item: { newColumn } } }
     { ok: true, skipped: true, reason: "board not configured" }
+    { ok: true, skipped: true, code: "ASSIGNED_TO_OTHER", reason: "..." }
 
 ${JQ_OUTPUT_USAGE}
 
@@ -186,7 +189,8 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), sy
   // syncBoardStatus owns the fail-open contract: a not-configured board, an
   // item not on the board, or any gh/API failure resolves to a skipped/failure
   // result rather than throwing. We surface that result verbatim and exit 0.
-  return syncBoardStatus(repo, cwd, item, toColumn, env, { runChild: child });
+  // cwd lets the core move run the pickup-column checks (QUEUE-NEXT-UP-OWNERSHIP).
+  return syncBoardStatus(repo, cwd, item, toColumn, env, { runChild: child, cwd });
 }
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────

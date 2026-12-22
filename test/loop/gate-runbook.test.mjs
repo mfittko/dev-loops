@@ -7,20 +7,45 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
-import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS, RUNBOOK_COMMAND, buildGateRunbook, runbookRuleIds } from "../../scripts/loop/gate-runbook.mjs";
+import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mjs";
 import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DOCS = path.join(ROOT, "skills/docs");
+const TEMPLATE_SOURCE = path.join(ROOT, "agents/templates/gate-coordinator.md");
+const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs");
 const FANOUT_FILE = "gate-coordinator-fanout-contract.md";
 const contract = readFileSync(path.join(DOCS, CONTRACT_FILE), "utf8");
 const coordinatorRules = readFileSync(path.join(DOCS, "gate-coordinator-contract.md"), "utf8");
 const fanoutRules = readFileSync(path.join(DOCS, FANOUT_FILE), "utf8");
 const docsText = GATE_DOCS.map((n) => readFileSync(path.join(DOCS, n), "utf8")).join("\n");
+// The gate-coordinator role template (ADR 2482, slice S5) is the round runbook: `docsDir` sits two directories below the package root that holds `agents/templates/`.
+const buildGateRunbook = ({ docsDir = DOCS } = {}) => {
+  const result = buildSourceTemplate("gate-coordinator", { docsDir });
+  return result.ok ? { ok: true, runbook: result.text } : result;
+};
 const built = buildGateRunbook();
 const runbook = built.runbook;
+// A package root holding the skills (the rule markers of the worker rules live outside skills/docs) and the template source, so a fixture can change one of them.
+const withPackage = (fn, { docs = true } = {}) => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
+  const docsDir = path.join(base, "skills/docs");
+  try {
+    cpSync(path.join(ROOT, "skills"), path.join(base, "skills"), { recursive: true });
+    mkdirSync(path.join(base, "agents/templates"), { recursive: true });
+    cpSync(TEMPLATE_SOURCE, path.join(base, "agents/templates/gate-coordinator.md"));
+    if (!docs) { rmSync(docsDir, { recursive: true, force: true }); mkdirSync(docsDir, { recursive: true }); }
+    return fn(docsDir, base);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+};
+test("the gate-coordinator runbook cites the round rule", () => {
+  assert.match(runbook, /GATE-EXEC-GATE-COORDINATOR-ROUND/);
+});
 test("Codex retains a final tool recheck after the pre-claim capability check", () => {
   assert.match(runbook, /Recheck tools after preflight:.*collaboration\.spawn_agent/);
   assert.match(runbook, /Head or route may have changed/);
@@ -33,15 +58,12 @@ test("Codex retains a final tool recheck after the pre-claim capability check", 
 });
 const RULE_ID = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 const LAUNCHER = 'dev-loops-run --repo-root "$W" ';
-// The launcher prefix in the template (`"$W"`) or in a round render (the literal checkout, single-quoted).
-const LAUNCHER_RE = /^dev-loops-run --repo-root (?:"\$W"|'(?:[^']|'\\'')*') /;
-
-function run(args, options = {}) {
-  return spawnSync(process.execPath, [path.join(ROOT, "scripts/loop/gate-runbook.mjs"), ...args], { encoding: "utf8", ...options });
-}
+// The launcher prefix in the template (`"$W"`) or in a substituted round (the literal checkout, single-quoted).
+const LAUNCHER_RE = /^dev-loops-run --repo-root (?:"[^"]*"|'(?:[^']|'\\'')*') /;
 
 // Every backticked command in the runbook (launcher form and prefixless `gate <sub>` form), in text order.
-function runbookCommands(text = runbook) {
+// The runbook proper ends at `## Dispatch`; the later sections hold the dispatch boundary, result, boundary and typed-result rules, which hold no round step.
+function runbookCommands(text = runbook.split("\n## Dispatch")[0]) {
   const commands = [];
   for (const [, span] of text.matchAll(/`([^`\n]+)`/g)) {
     const body = span.replace(LAUNCHER_RE, "");
@@ -71,11 +93,11 @@ const linksAsProcedure = (line) => CONTRACT_LINK.test(line) && (!CITED_RULE.test
 
 test("AC1: the runbook pins the exact command sequence and each contract-owned input binding", () => {
   assert.equal(built.ok, true);
-  assert.equal(SUBCOMMAND_ROUTES.gate.runbook, "scripts/loop/gate-runbook.mjs");
+  assert.equal(SUBCOMMAND_ROUTES.gate.runbook, undefined, "gate runbook is no longer a command");
   const names = runbookCommands().map((c) => c.name);
   assert.deepEqual(names, [
-    "resolve-validation", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
-    "wait-pr-checks", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
+    "resolve-validation", "capture-review-threads", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
+    "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
     "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);
   for (const { name, script } of runbookCommands()) assert.ok(existsSync(path.join(ROOT, script)), `${name} runs no script: ${script}`);
@@ -126,32 +148,43 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   assert.ok(fanoutRules.includes("wait-for-units --emit-plan <path> [--unit <scope>]"), "contract no longer shows the --emit-plan/--unit join");
   assert.match(fanoutRules, /maxConcurrent/);
   const agent = readFileSync(path.join(ROOT, "agents/gate-coordinator.agent.md"), "utf8");
-  assert.match(agent, /gate runbook/);
-  assert.match(agent, /only required read/);
+  assert.match(agent, /pull-work-order\.mjs --role gate-coordinator <executionIdentity>/);
+  assert.doesNotMatch(agent, /gate runbook/);
 });
 
 test("AC1: the review route skips the lifecycle steps and omits the CI, spec and judge flags", () => {
-  assert.match(runbook, /skip steps 2b, 4, 5, 6 and 11 to 13, omit `--ci-file` \(step 7\), `--spec-authority` \(steps 10 and 14\) and every judge flag/);
+  assert.match(runbook, /skip steps 2b, 4, 5 and 11 to 13, omit `--spec-authority` \(steps 10 and 14\) and every judge flag/);
   for (const step of ["2b", "4", "5", "6"]) assert.match(runbook, new RegExp(`^${step}\\. [^\\n]*(?:Skip on \`review\`|Skip on \`review\` and)`, "m"), `step ${step} lacks its review skip`);
   assert.match(runbook, /`review` also passes no `--spec-authority`/);
-  assert.match(runbook, /Pass `--ci-file` on `draft_gate` and `pre_approval_gate`/);
+  assert.match(runbook, /Pass `--ci-file`, the result of step 6/);
+  assert.match(runbook, /Pass no `--ci-file`\. On `draft_gate` the emitter reads current-head CI itself/);
   assert.match(runbook, /The gate token is `draft` for `draft_gate` and `preApproval` for `pre_approval_gate`/);
 });
 
-test("AC1: the inline path prints its prerequisites, escalation check and a writer-valid write without --inline-reason", () => {
+test("AC1: the inline path prints its prerequisites, escalation check and a writer-valid write with --inline-reason and verifiedItems", () => {
   const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
   const write = commandOf("write-findings-log", (s) => s.includes("inline_single_agent")).span;
-  for (const flag of ["--verdict", "--execution-mode inline_single_agent", '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
-  assert.doesNotMatch(write, /--inline-reason/);
-  assert.doesNotMatch(runbook, /--inline-reason/);
+  for (const flag of ["--verdict", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "$F/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
   assert.ok(step.indexOf("do steps 3 and 4") < step.indexOf("inline-findings.json") && step.indexOf("--inline-severities") < step.indexOf(write), "the inline prerequisites and escalation check precede the write");
-  assert.match(step, /the resolver's `reason` and the findings summary \(the writer takes no reason flag\)/);
+  assert.match(step, /\{ "findings": \[\.\.\.\], "verifiedItems": \[\.\.\.\] \}/);
+  assert.ok(step.indexOf(`REASON="$(jq -r '.reason + (if .source then " (" + .source + ")" else "" end)' "$F/dispatch.json")"`) < step.indexOf(write), "REASON is set before the write uses it");
+  assert.match(commandOf("resolve-gate-dispatch").span, /> "\$F\/dispatch\.json"/);
+  assert.match(runbook, /\nREASON=<resolver reason>\n/);
+});
+
+test("AC4: the inline step verifies rows by reading the diff, the PR body and the validation record, runs no suite and reports an unverified row with defectKey", () => {
+  const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
+  assert.match(step, /verify each PR-body Acceptance criteria and Definition of done row only by reading the diff, the PR body and the validation record/);
+  assert.match(step, /run no suite/);
+  assert.match(step, /Report every row you do not verify as a finding with `defectKey` set to the row label/);
+  assert.match(step, /a row with no ID prefix is reported with no `defectKey` and its summary quotes the row/);
 });
 
 test("AC1: a resolver fallback continues with full dispatch, CI opt-out continues, and the zero count omits the flag", () => {
   assert.match(runbook, /jq -e --arg p "\$PREV" '\.fallback == true and \.prevHead == \$p' "\$G\/\$GATE-\$H\.carry-forward-plan\.json"/);
   assert.match(runbook, /carry nothing and continue with the full dispatch\. On any other non-zero exit stop and hand back the refusal/);
-  assert.match(runbook, /unless the gate's `requireCi` is false \(`gates\.draft` or `gates\.preApproval`\): stop on that refusal, and continue when `requireCi` is false/);
+  assert.match(runbook, /unless the gate's `requireCi` is false \(`gates\.preApproval`\): stop on that refusal, and continue when `requireCi` is false/);
+  assert.match(runbook, /unless `gates\.draft` sets `requireCi` false: stop on that refusal\./);
   assert.match(runbook, /At a `count` of 0 omit `--expected-dispatch-units`/);
   assert.match(runbook, /A `count` of 0 means every angle is carried: dispatch no reviewer, skip steps 8 and 9, and continue at step 10/);
 });
@@ -166,7 +199,7 @@ test("AC1: spec source is routed, never defaulted to the PR body", () => {
 test("AC1: shell values are quoted, so a spaced path and a JSON array reach the CLI as one argument", () => {
   for (const { span } of runbookCommands().filter((c) => c.span.startsWith(LAUNCHER))) assert.equal(hasUnquotedExpansion(span), false, `unquoted expansion: ${span}`);
   assert.equal(hasUnquotedExpansion("--carried-angles $CARRIED"), true, "the probe detects an unquoted expansion");
-  for (const assignment of ['W="<review-target root>"', 'R="<owner/name>"', 'SLUG="$(echo "$R" | tr / -)"', 'G="$W/tmp/gate-context/$SLUG/pr-$N"']) assert.ok(runbook.includes(assignment), `unquoted assignment: ${assignment}`);
+  for (const assignment of ['W="<target.checkout of your context>"', 'R="<target.repo>"', 'SLUG="$(echo "$R" | tr / -)"', 'G="$W/tmp/gate-context/$SLUG/pr-$N"']) assert.ok(runbook.includes(assignment), `unquoted assignment: ${assignment}`);
   const env = { PATH: process.env.PATH, W: "/tmp/a b", F: "/tmp/a b/f", G: "/tmp/a b/g", SLUG: "o-r", N: "7", GATE: "draft_gate", H: "abc", CARRIED: '["x y","z"]', PLAN: "/tmp/a b/plan.json" };
   const [carried] = shellArgs('--carried-angles "$CARRIED"', env).slice(1);
   assert.equal(carried, '["x y","z"]');
@@ -202,7 +235,8 @@ test("AC3: every rule ID in the runbook resolves to a rule marker, and every coo
   for (const f of readdirSync(DOCS).filter((n) => n.endsWith(".md"))) {
     for (const m of readFileSync(path.join(DOCS, f), "utf8").matchAll(/<!--\s*rule:\s*([A-Z0-9-]+)\s*-->/g)) marked.add(m[1]);
   }
-  for (const id of runbookRuleIds(runbook)) assert.ok(marked.has(id), `${id} has no rule marker`);
+  // The worker rules that precede the source name rules outside skills/docs, so scan the source.
+  for (const id of runbookRuleIds(readFileSync(TEMPLATE_SOURCE, "utf8"))) assert.ok(marked.has(id), `${id} has no rule marker`);
   // Owned by the coordinator: named in its own rule body, in its agent definition, or listed here.
   const body = coordinatorRules.split("<!-- rule: GATE-EXEC-GATE-COORDINATOR -->")[1].split(/<!-- rule: /)[0];
   const agent = readFileSync(path.join(ROOT, "agents/gate-coordinator.agent.md"), "utf8");
@@ -233,44 +267,53 @@ test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pas
   assert.match(runbook, /changed-paths --base <approvals head> --head "\$H"`/);
 });
 
+test("steps 9 and 12 and the stop conditions stop a hard 4xx or a capacity error with dispatch_escalated", () => {
+  assert.match(runbook, /A capacity error \(exhausted credits, balance, quota or usage limit, any or no status code\) is a hard 4xx\. Join running units, then stop with `dispatch_escalated`/);
+  assert.match(runbook, /On a judge failure that is neither a hard 4xx nor a capacity error, emit and dispatch once more at the same head\. Otherwise stop with `dispatch_escalated`/);
+  assert.match(runbook, /a dispatch fails with a hard 4xx or a capacity error \(`dispatch_escalated`: role `review`\/`judge`, gate, head, verbatim error\)/);
+});
+
+test("a contract that loses dispatch_escalated fails closed as contract_drift", () => {
+  withPackage((docsDir) => {
+    writeFileSync(path.join(docsDir, FANOUT_FILE), fanoutRules.replaceAll("dispatch_escalated", "a stop"));
+    const body = buildGateRunbook({ docsDir });
+    assert.equal(body.reason, "contract_drift");
+    assert.match(body.error, /dispatch_escalated/);
+  });
+});
+
 test("AC3: a contract that loses a pinned phrase fails closed as contract_drift", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
-  try {
-    cpSync(DOCS, dir, { recursive: true });
-    writeFileSync(path.join(dir, FANOUT_FILE), fanoutRules.replaceAll("30s/60s/120s", "a backoff schedule"));
-    const result = run(["--docs-dir", dir]);
-    assert.equal(result.status, 1);
-    const body = JSON.parse(result.stderr);
+  withPackage((docsDir) => {
+    writeFileSync(path.join(docsDir, FANOUT_FILE), fanoutRules.replaceAll("30s/60s/120s", "a backoff schedule"));
+    const body = buildGateRunbook({ docsDir });
+    assert.equal(body.ok, false);
     assert.equal(body.reason, "contract_drift");
     assert.match(body.error, /30s\/60s\/120s/);
     assert.match(body.recovery, /^operator: /);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 });
 
 test("AC3: a pin that only a non-gate doc holds still fails closed as contract_drift", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
-  try {
-    cpSync(DOCS, dir, { recursive: true });
-    writeFileSync(path.join(dir, FANOUT_FILE), fanoutRules.replaceAll("30s/60s/120s", "a backoff schedule"));
-    writeFileSync(path.join(dir, "anti-patterns.md"), "30s/60s/120s\n", { flag: "a" });
-    assert.equal(JSON.parse(run(["--docs-dir", dir]).stderr).reason, "contract_drift");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  withPackage((docsDir) => {
+    writeFileSync(path.join(docsDir, FANOUT_FILE), fanoutRules.replaceAll("30s/60s/120s", "a backoff schedule"));
+    writeFileSync(path.join(docsDir, "anti-patterns.md"), "30s/60s/120s\n", { flag: "a" });
+    assert.equal(buildGateRunbook({ docsDir }).reason, "contract_drift");
+  });
 });
 
-test("the runbook keeps the carry set on a stopped round and emits a completed resume without --pending", () => {
+test("the runbook keeps the carry set on a stopped round and resumes a round with a keyed plan through --pending", () => {
   assert.match(runbook, /set `CARRIED` from it and add `--carried-angles "\$CARRIED"` here/);
-  assert.match(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
+  const step = runbook.slice(runbook.indexOf("\n7. Emit."), runbook.indexOf("\n8. "));
+  assert.match(step, /With `\$G\/\$GATE-\$H\.emit-plan\.json` or its `\.prior` sidecar and no findings log \(`\$T\/gate-findings\/\$SLUG\/pr-\$N\/\$GATE-\$H\.json`\), add `--pending`, never a full emission; its all-finished refusal runs fan-in \(step 10\) without `--expected-dispatch-units`\. After a carry-forward/);
+  assert.match(step, /Else emit in full: a head with a findings log keeps its posted-verdict refusal\. `GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION` \(Stop conditions\) owns the `operator:` retirement\./);
+  assert.doesNotMatch(step, /approved question|GATE-COMMENT-BLOCKED-BY/);
+  assert.doesNotMatch(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
 });
 
-test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the runbook stays within 17,000 characters", () => {
-  // The CONTRACT= line embeds the install path, so measure with a fixed 200-character path budget.
-  const contractPath = path.join(DOCS, CONTRACT_FILE);
-  const budgeted = runbook.length - contractPath.length + 200;
-  assert.ok(budgeted <= 17000, `runbook is ${budgeted} characters with a 200-character path budget`);
+test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the template source stays within 23,500 characters", () => {
+  // The source (the runbook with its dispatch, result and boundary sections) carries no checkout path, so its length is the budget.
+  const length = readFileSync(TEMPLATE_SOURCE, "utf8").length;
+  assert.ok(length <= 23500, `the template source is ${length} characters`);
   const commands = runbookCommands();
   assert.ok(commands.every((c) => c.script && c.script !== "..."), "the launcher placeholder is not a command");
   const usage = new Map();
@@ -289,7 +332,7 @@ test("AC4: every runbook command and prose flag appears in its CLI usage, every 
   // Flags named in prose must exist in some script the runbook runs (`--review` is the dev-loop route name, not a script flag).
   const everyUsage = [...usage.values()].join("\n");
   for (const flag of new Set(runbook.match(/--[a-z][a-z-]*/g))) {
-    if (flag === "--review" || flag === "--arg") continue; // `--arg` is a jq flag
+    if (flag === "--review" || flag === "--arg" || flag === "--role" || flag === "--repo-root") continue; // `--arg` is a jq flag; `--role` and `--repo-root` belong to the pull and launcher lines
     assert.match(everyUsage, new RegExp(`${flag}(?![\\w-])`), `no script usage lists the prose flag ${flag}`);
   }
 });
@@ -307,93 +350,61 @@ test("AC4: the command extractor reads prefixless and repeated forms and skips t
 });
 
 test("AC5: a missing contract or an unresolved rule marker fails closed with an operator recovery that names the absolute file or rule ID", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
-  try {
-    const missing = run(["--docs-dir", dir]);
-    assert.notEqual(missing.status, 0);
-    const missingBody = JSON.parse(missing.stderr);
-    assert.equal(missingBody.reason, "contract_missing");
-    assert.match(missingBody.recovery, /^operator: /);
-    assert.ok(missingBody.recovery.includes(path.join(dir, CONTRACT_FILE)), "the recovery names the absolute contract file");
-    assert.ok(missingBody.recovery.endsWith(`rerun ${RUNBOOK_COMMAND}.`));
-
-    cpSync(DOCS, dir, { recursive: true });
-    const stripped = readFileSync(path.join(dir, FANOUT_FILE), "utf8").replace("<!-- rule: GATE-EXEC-HARNESS-JOIN -->", "");
-    writeFileSync(path.join(dir, FANOUT_FILE), stripped);
-    const unresolved = run(["--docs-dir", dir]);
-    assert.notEqual(unresolved.status, 0);
-    const body = JSON.parse(unresolved.stderr);
+  const recovery = "then pull the role template again.";
+  withPackage((docsDir) => {
+    const missing = buildGateRunbook({ docsDir });
+    assert.equal(missing.reason, "contract_missing");
+    assert.match(missing.recovery, /^operator: /);
+    assert.ok(missing.recovery.includes(path.join(docsDir, CONTRACT_FILE)), "the recovery names the absolute contract file");
+    assert.ok(missing.recovery.endsWith(recovery));
+  }, { docs: false });
+  withPackage((docsDir) => {
+    writeFileSync(path.join(docsDir, FANOUT_FILE), readFileSync(path.join(docsDir, FANOUT_FILE), "utf8").replace("<!-- rule: GATE-EXEC-HARNESS-JOIN -->", ""));
+    const body = buildGateRunbook({ docsDir });
     assert.equal(body.reason, "rule_unresolved");
     assert.match(body.recovery, /^operator: .*GATE-EXEC-HARNESS-JOIN/);
-    assert.ok(body.recovery.endsWith(`rerun ${RUNBOOK_COMMAND}.`));
-    for (const recovery of [missingBody.recovery, body.recovery]) {
-      assert.doesNotMatch(recovery, /git checkout/);
-      assert.doesNotMatch(recovery, /dev-loops gate runbook/);
-      assert.match(recovery, /dev-loops-run --repo-root <checkout> cli\/index\.mjs gate runbook/);
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    assert.ok(body.recovery.endsWith(recovery));
+    assert.doesNotMatch(body.recovery, /git checkout|gate runbook/);
+  });
 });
 
 test("AC4: a docs directory that lacks an actor gate doc refuses contract_missing and names that file", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
-  try {
-    cpSync(DOCS, dir, { recursive: true });
-    rmSync(path.join(dir, FANOUT_FILE));
-    const result = run(["--docs-dir", dir]);
-    assert.equal(result.status, 1);
-    const body = JSON.parse(result.stderr);
+  withPackage((docsDir) => {
+    rmSync(path.join(docsDir, FANOUT_FILE));
+    const body = buildGateRunbook({ docsDir });
     assert.equal(body.reason, "contract_missing");
-    assert.ok(body.error.includes(path.join(dir, FANOUT_FILE)), "the error names the missing actor doc");
-    assert.ok(body.recovery.includes(path.join(dir, FANOUT_FILE)), "the recovery names the missing actor doc");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    assert.ok(body.error.includes(path.join(docsDir, FANOUT_FILE)), "the error names the missing actor doc");
+    assert.ok(body.recovery.includes(path.join(docsDir, FANOUT_FILE)), "the recovery names the missing actor doc");
+  });
 });
 
-test("AC5: an uppercase hyphenated docs directory name is not read as a rule ID and the real path is printed", () => {
-  const base = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
-  const dir = path.join(base, "MY-DOCS-DIR");
+test("AC5: an uppercase hyphenated package directory name is not read as a rule ID", () => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
+  const pkg = path.join(base, "MY-PKG-DIR");
   try {
-    cpSync(DOCS, dir, { recursive: true });
-    const result = run(["--docs-dir", dir]);
-    assert.equal(result.status, 0, result.stderr);
-    assert.ok(result.stdout.includes(path.join(dir, CONTRACT_FILE)), "the runbook prints the real contract path");
+    mkdirSync(path.join(pkg, "agents/templates"), { recursive: true });
+    cpSync(TEMPLATE_SOURCE, path.join(pkg, "agents/templates/gate-coordinator.md"));
+    cpSync(path.join(ROOT, "skills"), path.join(pkg, "skills"), { recursive: true });
+    const result = buildGateRunbook({ docsDir: path.join(pkg, "skills/docs") });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.runbook, runbook, "the template holds no checkout path, so the same bytes build under another root");
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
 });
 
-test("AC5: an unknown flag prints the message and usage as text, exits 1 and writes no stdout", () => {
-  const result = run(["--bogus"]);
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /Usage: gate-runbook\.mjs/);
-});
-
-test("AC5: --docs-dir accepts a real directory", () => {
-  const accepted = run(["--docs-dir", "skills/docs"], { cwd: ROOT });
-  assert.equal(accepted.status, 0);
-  assert.equal(accepted.stdout, runbook);
-});
-
-test("AC6: Pi, Claude Code and Codex read the same runbook through the agent definition and its generated asset", () => {
+test("AC6: Pi, Claude Code and Codex read the same round brief through the agent definition and its generated asset", () => {
   const source = readFileSync(path.join(ROOT, "agents/gate-coordinator.agent.md"), "utf8");
   const claude = readFileSync(path.join(ROOT, ".claude/agents/gate-coordinator.md"), "utf8");
   // Pi and Codex read agents/gate-coordinator.agent.md directly; no generated Pi or Codex asset is tracked. Claude Code reads the generated copy.
   for (const text of [source, claude]) {
-    assert.ok(text.includes("cli/index.mjs gate runbook --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>"));
-    assert.match(text, /On any runbook failure \(a refusal, an error with no `recovery` field, or a checkout without the `gate runbook` subcommand\), stop and return the error as the round result, and run no recovery\./);
-    assert.doesNotMatch(text, /follow its `recovery` field/);
+    assert.ok(text.includes("`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`"));
+    assert.ok(text.includes("`dev-loops-run scripts/github/pull-work-order.mjs --role gate-coordinator <executionIdentity>`"));
+    assert.match(text, /On any pull failure \(a refusal, or an error with no `recovery` field\), stop and return the error as the round result, and run no recovery\./);
+    assert.doesNotMatch(text, /gate runbook|follow its `recovery` field/);
   }
   assert.match(source, /^tools: .*\bsubagent\b/m, "Pi dispatches through the subagent tool");
-  const probe = spawnSync("git", ["-C", ROOT, "ls-files", ".codex", ".pi/agents", "codex"], { encoding: "utf8", env: gitEnvNoDirOverrides() });
-  assert.equal(probe.status, 0, `git ls-files failed: ${probe.stderr}`);
-  assert.doesNotMatch(probe.stdout, /gate-coordinator/, "a generated Pi or Codex gate-coordinator asset is now tracked: assert it here");
-  assert.doesNotMatch(runbook, /--harness claude/);
-  const cli = spawnSync(process.execPath, [path.join(ROOT, "cli/index.mjs"), "gate", "runbook"], { encoding: "utf8", cwd: ROOT, env: { ...process.env, DEVLOOPS_CHECKOUT_DELEGATED: undefined } });
-  assert.equal(cli.stdout, runbook);
+  assert.equal(runbook.split("\n").filter((line) => line.includes("Models (MAIN-CLAUDE-DISPATCH-MODEL)")).length, 1, "one model rule");
   // The Pi step on the same runbook keeps the blocking join, and the harness-neutral dispatch rules stay named.
   assert.match(runbook, /On Pi send the wave as ONE `subagent` call/);
   assert.match(runbook, /GATE-EXEC-HARNESS-JOIN/);
@@ -402,7 +413,7 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
 test("issue 3884: a refused fan-in runs one --pending --retry-pending replacement pass, and a second refusal stops as units_stalled", () => {
   const step = runbook.split(/^10\. /m)[1].split(/^11\. /m)[0];
   assert.match(step, /The first non-zero exit of a round starts one replacement pass/);
-  assert.match(step, /starts one replacement pass \(GATE-EXEC-HARNESS-JOIN\)/);
+  assert.match(step, /starts one replacement pass \(GATE-EXEC-WAVE-JOIN\)/);
   assert.match(step, /A non-zero exit of that emission stops with `units_stalled`, the first refusal, `missing` empty\./);
   assert.match(step, /A second refusal stops with `units_stalled`; `missing` names each stdout unit of the replacement emission/);
   assert.match(step, /at most once per round: step 7 with `--pending --retry-pending`, steps 8 and 9 for its stdout `units`, then fan-in again with its `count`/);
@@ -410,112 +421,8 @@ test("issue 3884: a refused fan-in runs one --pending --retry-pending replacemen
   assert.doesNotMatch(step, /v1\.2\.0|hand[- ]?back|\bask\b|retire|retirement|--retry-crashed/i);
 });
 
-test("AC6: the USAGE, CLI description and changelog call the output a pinned projection, never compiled or generated", () => {
-  const surfaces = [
-    run(["--help"]).stdout,
-    readFileSync(path.join(ROOT, "cli/index.mjs"), "utf8").match(/"runbook": "[^"]*"/)[0],
-    readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8").split("\n").find((line) => line.includes("(#3096)")),
-  ];
-  for (const text of surfaces) {
-    assert.match(text, /pinned projection/);
-    assert.doesNotMatch(text, /compiled|generated gate/i);
-  }
-});
-
 test("issue 3723: the round-result block returns questions from judge-pass", () => {
   assert.match(runbook, /\noverridden, questions: from judge-pass, if present\n/);
-});
-
-// issue 3745: round mode renders literal absolute paths so the Bash gate hook resolves every redirect target.
-const ROUND = ["--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", "a".repeat(40)];
-const ROUND_VARIABLE = /\$\{?(?:W|R|N|GATE|H|SLUG|G|F|A|D|CONTRACT)(?![A-Za-z0-9_])/;
-const writeTargets = (text) => runbookCommands(text).flatMap((c) => shellWriteTargets(c.span)).filter((t) => t.op === "write" && (t.unresolvable || t.path.startsWith("/"))); // the classifier also reads a `write-*` script's flags as relative writes; a redirect target is absolute or unresolvable
-
-test("issue 3745: round mode renders resolvable literal paths under <W>/tmp", () => {
-  const W = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
-  try {
-    spawnSync("git", ["init", "-q", W], { env: gitEnvNoDirOverrides() });
-    const result = run(ROUND, { cwd: W });
-    assert.equal(result.status, 0, result.stderr);
-    const targets = writeTargets(result.stdout);
-    assert.equal(targets.length, writeTargets(runbook).length);
-    assert.ok(targets.length >= 9);
-    for (const t of targets) {
-      assert.equal(t.unresolvable, false, JSON.stringify(t));
-      assert.ok(t.path.startsWith(`${W}/tmp/`), t.path);
-    }
-    assert.doesNotMatch(result.stdout, ROUND_VARIABLE);
-    const head = "a".repeat(40);
-    for (const p of [`${W}/tmp/gate-context/o-r-x/pr-7`, `${W}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${head}`, `${W}/tmp/gate-judge/o-r-x/pr-7/draft_gate-${head}`]) {
-      assert.ok(result.stdout.includes(p), p);
-    }
-    assert.match(result.stdout, /\$FOCUS/);
-    assert.match(result.stdout, /--gate "draft_gate"/);
-  } finally { rmSync(W, { recursive: true, force: true }); }
-});
-
-test("issue 3745: an uppercase head SHA is accepted and rendered lowercase", () => {
-  const result = run(["--repo", "o/r", "--pr", "7", "--gate", "review", "--head-sha", "AB".repeat(20)]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.ok(result.stdout.includes(`review-${"ab".repeat(20)}`));
-  assert.ok(!result.stdout.includes("AB".repeat(20)));
-});
-
-test("issue 3745: shell-significant checkout names stay literal inside the double-quoted words", () => {
-  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
-  const W = path.join(base, 'review-$HOME-"q"');
-  try {
-    mkdirSync(W);
-    spawnSync("git", ["init", "-q", W], { env: gitEnvNoDirOverrides() });
-    const result = run(ROUND, { cwd: W });
-    assert.equal(result.status, 0, result.stderr);
-    assert.ok(result.stdout.includes(`'${W.replaceAll("'", `'\\''`)}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${"a".repeat(40)}/findings.json'`));
-    const targets = writeTargets(result.stdout);
-    assert.ok(targets.length >= 9);
-    for (const t of targets) {
-      assert.equal(t.unresolvable, false, JSON.stringify(t));
-      assert.ok(t.path.startsWith(`${W}/tmp/`), t.path);
-    }
-  } finally { rmSync(base, { recursive: true, force: true }); }
-});
-
-test("issue 3745: a checkout named with a quote and a placeholder is substituted in one pass", () => {
-  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
-  const W = path.join(base, "q'x $F");
-  try {
-    mkdirSync(W);
-    spawnSync("git", ["init", "-q", W], { timeout: 30_000, env: gitEnvNoDirOverrides() });
-    const result = run(ROUND, { cwd: W });
-    assert.equal(result.status, 0, result.stderr);
-    const targets = writeTargets(result.stdout);
-    assert.ok(targets.length >= 9);
-    // The classifier flags a literal `$F` in single quotes as unresolvable, so check the parsed path only.
-    for (const t of targets) assert.ok(t.path.startsWith(`${W}/tmp/`), t.path);
-    assert.ok(result.stdout.includes(`dev-loops-run --repo-root '${W.replaceAll("'", `'\\''`)}' `));
-  } finally { rmSync(base, { recursive: true, force: true }); }
-});
-
-test("issue 3745: no flags render the template; invalid or partial flags exit 1 with usage", () => {
-  assert.equal(run([]).stdout, runbook);
-  const H = "a".repeat(40);
-  const bad = [
-    ["--repo", "o/r"],
-    ["--repo", "nope", "--pr", "7", "--gate", "review", "--head-sha", H],
-    ["--repo", "o/r", "--pr", "0", "--gate", "review", "--head-sha", H],
-    ["--repo", "o/r", "--pr", "x", "--gate", "review", "--head-sha", H],
-    ["--repo", "o/r", "--pr", "7", "--gate", "other", "--head-sha", H],
-    ["--repo", "o/r", "--pr", "7", "--gate", "review", "--head-sha", "abc"],
-    ["--repo", 'o/r";x;"', "--pr", "7", "--gate", "review", "--head-sha", H],
-  ];
-  for (const args of bad) {
-    const result = run(args);
-    assert.equal(result.status, 1, args.join(" "));
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /Usage: gate-runbook/);
-    assert.doesNotMatch(result.stderr, /^\{/m);
-  }
-  const help = run(["--help"]).stdout;
-  for (const flag of ["--repo", "--pr", "--gate", "--head-sha"]) assert.ok(help.includes(flag), flag);
 });
 
 test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
@@ -524,80 +431,90 @@ test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
   }
   assert.equal(runbook.split("No `FOCUS`: omit it.").length - 1, 3);
   assert.doesNotMatch(runbook, /decision file|focus\.json|hand back the conflict/);
-  assert.match(runbook, /\nFOCUS=<operator focus file from the round arguments, else unset>\n/);
+  assert.match(runbook, /\nFOCUS=<path of the pinned required read of kind operator-focus, else unset>\n/);
 });
 
-// round mode prints every round value literally, so the coordinator runs the text verbatim.
+// issue 3745: the Bash gate resolves a redirect target only from a literal path, so the context carries the round's literal
+// directories and the coordinator writes each command with them.
+const HEAD = "a".repeat(40);
+const ROUND_VARIABLE = /\$\{?(?:W|R|N|GATE|H|SLUG|G|F|A|D)(?![A-Za-z0-9_])/g;
 const HOOK = path.join(ROOT, ".claude/hooks/pre-tool-use-bash-gate.mjs");
-const roundRender = (cwd, env = process.env) => {
-  const result = run(ROUND, { cwd, env });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout;
+const emitRound = (root, extra = []) => {
+  initGitFixture(root, { branch: "issue-1" });
+  ensureTrustConfigCheckout(root, EMIT);
+  const emitted = spawnSync(process.execPath, [EMIT, "--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD, "--harness", "claude", ...extra], { cwd: root, encoding: "utf8" });
+  assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+  const plan = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `draft_gate-${HEAD}`, "current.json"), "utf8"));
+  return plan.workOrder;
 };
-const hookLines = (text) => {
-  const spans = [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]).filter((s) => /^(?:dev-loops-run|jq|git|mkdir)\b/.test(s));
-  const block = text.match(/## Variables\n\n```sh\n([\s\S]*?)\n```/)[1].split("\n").filter(Boolean);
-  return [...spans, ...block].map((line) => line.replace(/<[^<>\n]+>/g, "sample"));
+const withRoot = (fn) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
+  try { return fn(root); } finally { rmSync(root, { recursive: true, force: true }); }
 };
-const tempCheckout = (source) => {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
-  spawnSync("git", ["init", "-q", dir], { timeout: 30_000, env: gitEnvNoDirOverrides() });
-  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: source ? "dev-loops" : "consumer-app" }));
-  mkdirSync(path.join(dir, "scripts"));
-  return dir;
+const literalRound = (text, order) => {
+  const values = { W: order.target.checkout, R: order.target.repo, N: String(order.target.pr), GATE: order.gate, H: order.headSha, SLUG: "o-r-x", G: order.round.paths.context, F: order.round.paths.fanin, A: order.round.paths.judge, D: path.join(order.roleTemplate.toolchainRoot, "skills/docs") };
+  return text.replace(ROUND_VARIABLE, (match) => values[match.replace(/[${}]/g, "")]);
 };
-const { DEVLOOPS_AGENT_OVERRIDES: _unused, ...ENV_NO_OVERRIDE } = process.env;
 
-test("every round command and Variables line passes the coordinator Bash hook", () => {
-  const lines = hookLines(roundRender(ROOT));
-  assert.ok(lines.length >= 30, String(lines.length));
-  for (const command of lines) {
-    const result = spawnSync(process.execPath, [HOOK], { encoding: "utf8", timeout: 30_000, input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, agent_type: "gate-coordinator", cwd: ROOT }), env: { ...process.env, DEVLOOPS_COORDINATOR_READONLY: "1" } });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, "", command);
-  }
+test("issue 3745: the context carries the round's literal directories and agent types, and its commands resolve under <W>/tmp", () => {
+  withRoot((root) => {
+    const order = emitRound(root);
+    assert.deepEqual(order.round.paths, {
+      context: `${root}/tmp/gate-context/o-r-x/pr-7`, fanin: `${root}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${HEAD}`, judge: `${root}/tmp/gate-judge/o-r-x/pr-7/draft_gate-${HEAD}`,
+    });
+    assert.deepEqual(Object.keys(order.round.agentTypes), ["review", "judge"]);
+    assert.deepEqual({ repo: order.target.repo, pr: order.target.pr, checkout: order.target.checkout, gate: order.gate, headSha: order.headSha }, { repo: "o/r-x", pr: 7, checkout: root, gate: "draft_gate", headSha: HEAD });
+    const text = literalRound(runbook, order);
+    const targets = runbookCommands(text).flatMap((c) => shellWriteTargets(c.span)).filter((t) => t.op === "write" && (t.unresolvable || t.path.startsWith("/")));
+    assert.ok(targets.length >= 9);
+    for (const t of targets) {
+      assert.equal(t.unresolvable, false, JSON.stringify(t));
+      assert.ok(t.path.startsWith(`${root}/tmp/`), t.path);
+    }
+  });
 });
 
-test("the round render names and assigns no round variable", () => {
-  const text = roundRender(ROOT);
-  assert.doesNotMatch(text, ROUND_VARIABLE);
-  assert.doesNotMatch(text, /^(?:W|R|N|GATE|H|SLUG|G|F|A|D|CONTRACT)=/m);
-  assert.doesNotMatch(text, /Repeat the variables/);
-  assert.match(text, /Set each remaining variable in the Bash call that uses it/);
-  for (const name of ["PJ", "PRIORS", "PREV", "HARNESS", "BASE", "FOCUS"]) assert.match(text, new RegExp(`(?:^|\\n|; )${name}=`));
+test("every round command passes the coordinator Bash hook once its round values are literal", () => {
+  withRoot((root) => {
+    const order = emitRound(root);
+    // The hook resolves a path against the repository it runs in, so the round values name this checkout.
+    const spans = [...literalRound(runbook, order).replaceAll(order.target.checkout, realpathSync(ROOT)).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]).filter((s) => /^(?:dev-loops-run|jq|git -C|mkdir)\b/.test(s)).map((line) => line.replace(/<[^<>\n]+>/g, "sample"));
+    assert.ok(spans.length >= 30, String(spans.length));
+    for (const command of spans) {
+      const result = spawnSync(process.execPath, [HOOK], { encoding: "utf8", timeout: 30_000, input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, agent_type: "gate-coordinator", cwd: ROOT }), env: { ...process.env, DEVLOOPS_COORDINATOR_READONLY: "1" } });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "", command);
+    }
+  });
 });
 
 test("step 1 creates the round directories as its own command before any write", () => {
   const step1 = (text) => text.slice(text.indexOf("\n1. Head check"), text.indexOf("\n2. Validation"));
   assert.match(step1(runbook), /`mkdir -p "\$F" "\$A"`/);
   assert.doesNotMatch(runbook, /; mkdir/);
-  const text = roundRender(ROOT);
-  const head = "a".repeat(40);
-  const root = realpathSync(ROOT);
-  assert.ok(step1(text).includes(`\`mkdir -p '${root}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${head}' '${root}/tmp/gate-judge/o-r-x/pr-7/draft_gate-${head}'\``), step1(text));
-  assert.ok(text.indexOf("mkdir -p") < text.indexOf(" > "));
+  assert.ok(runbook.indexOf("mkdir -p") < runbook.indexOf(" > "));
 });
 
-test("with the review and judge overrides the round dispatch types pass the agent hook", () => {
-  const dir = tempCheckout(false);
-  let types;
-  try {
-    const text = roundRender(dir, { ...process.env, DEVLOOPS_AGENT_OVERRIDES: "review,judge" });
-    types = [...text.matchAll(/subagent_type: "([^"]+)"/g)].map((m) => m[1]);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-  assert.deepEqual(types, ["review", "judge"]);
+test("the review and judge dispatch types come from the context and pass the agent hook with and without the override", () => {
+  assert.match(runbook, /`subagent_type` = `round\.agentTypes\.review` of your context/);
+  assert.match(runbook, /`subagent_type` = `round\.agentTypes\.judge` of your context/);
+  assert.doesNotMatch(runbook, /subagent_type: "/);
+  withRoot((root) => {
+    const types = Object.values(emitRound(root).round.agentTypes);
+    assert.ok(types.every((type) => /^(?:dev-loops:)?(?:review|judge)$/.test(type)), types.join());
+  });
   for (const [type, id] of [["review", "r1-abcdef01"], ["judge", "j1-abcdef01"]]) {
     const prompt = `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${id}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
     assert.equal(decideAgentDispatch({ callerAgentType: "gate-coordinator", targetAgentType: type, prompt, agentOverrides: "review,judge" }).decision, "allow", type);
   }
 });
 
-test("without the override the round agent types follow the checkout kind", () => {
-  const source = tempCheckout(true);
-  const plain = tempCheckout(false);
-  try {
-    const types = (cwd) => [...roundRender(cwd, ENV_NO_OVERRIDE).matchAll(/subagent_type: "([^"]+)"/g)].map((m) => m[1]);
-    assert.deepEqual(types(source), ["review", "judge"]);
-    assert.deepEqual(types(plain), ["dev-loops:review", "dev-loops:judge"]);
-  } finally { rmSync(source, { recursive: true, force: true }); rmSync(plain, { recursive: true, force: true }); }
+test("the operator focus file is a pinned required read of the context when the dispatcher names one", () => {
+  withRoot((root) => {
+    const focus = path.join(root, "focus.json");
+    writeFileSync(focus, '{ "round": "check the docs" }\n');
+    const [read] = emitRound(root, ["--operator-focus-file", focus]).requiredReads;
+    assert.deepEqual({ kind: read.kind, path: read.path, bytes: read.bytes, before: read.before }, { kind: "operator-focus", path: focus, bytes: 30, before: "round" });
+    assert.match(read.sha256, /^[0-9a-f]{64}$/);
+  });
 });

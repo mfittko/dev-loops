@@ -4570,6 +4570,56 @@ test("upsert-checkpoint-verdict self-heals a ready PR via draft transition, pres
   }, { prefix: "dev-loops-upsert-self-heal-transition-" });
 });
 
+for (const [name, ledgerInlineReason] of [["accepts the ledger's inline reason", "small change"], ["refuses a ledger with no inline reason before the PR is converted to draft", undefined]]) {
+  test(`upsert-checkpoint-verdict's draft-transition path with an inline --findings-ledger ${name} (#3948)`, async () => {
+    await withTempDir(async (tempDir) => {
+      const headSha = "abc1234000000000000000000000000000000000";
+      const cleanPreApprovalComment = {
+        id: 501,
+        body: ["### Gate review: `pre_approval_gate`", "", `**Reviewed head SHA:** \`${headSha}\``, "**Verdict:** clean", "**Execution mode:** fanout_fanin", "", "**Findings summary:** no issues found", "", "**Next action:** await final human approval"].join("\n"),
+        html_url: "https://github.com/owner/repo/pull/17#issuecomment-501",
+        updated_at: "2026-05-30T17:00:00Z",
+      };
+      const prFacts = (isDraft) => JSON.stringify({
+        number: 17, state: "OPEN", isDraft, headRefOid: headSha, body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [],
+        statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+        reviews: [{ id: 1, author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", submittedAt: "2026-05-30T16:00:00Z", commit: { oid: headSha } }],
+      }) + "\n";
+      const coordination = (isDraft) => [
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"], stdout: prFacts(isDraft) },
+        { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
+        { assertArgs: ["api", "graphql", "pr=17"], stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n' },
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"], stdout: `{"headRefOid":"${headSha}"}\n` },
+        { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: JSON.stringify([[cleanPreApprovalComment]]) + "\n" },
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: "src/index.ts\n" },
+      ];
+      const ghEntries = ledgerInlineReason === undefined ? coordination(false) : [
+        ...coordination(false),
+        { assertArgs: ["api", "graphql", "name=repo", "number=17"], stdout: '{"data":{"repository":{"pullRequest":{"id":"PR_node","isDraft":false}}}}\n' },
+        { assertArgs: ["api", "graphql", "pullRequestId=PR_node"], stdout: '{"data":{"convertPullRequestToDraft":{"pullRequest":{"id":"PR_node","isDraft":true}}}}\n' },
+        ...coordination(true),
+        // The ledger round's own reads are not stubbed: the recursive post stops there, which restores ready.
+        { assertArgs: ["pr", "ready", "17", "--repo", "owner/repo"], stdout: "{}\n" },
+      ];
+      const { runChild, calls } = makeGhMock(ghEntries, { matchMode: "claims" });
+      await writeFile(path.join(tempDir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");
+      const ledgerPath = await writeVerdictLedger(tempDir, { overallVerdict: "clean", gate: "draft_gate", ledgerExecutionMode: "inline_single_agent", ledgerInlineReason });
+      const post = () => upsertCheckpointVerdict({
+        repo: "owner/repo", pr: 17, gate: "draft_gate", headSha, findingsLedger: ledgerPath, nextAction: "mark ready for review",
+      }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), repoRoot: tempDir, runChild });
+      if (ledgerInlineReason === undefined) {
+        await assert.rejects(post, /write-gate-findings-log --inline-reason, or pass --inline-reason here/);
+        assert.equal(JSON.stringify(calls.map(({ args }) => args)).includes("convertPullRequestToDraft"), false);
+        return;
+      }
+      // Reaching the conversion proves the ledger reason satisfied the inline-reason refusal before the transition.
+      await assert.rejects(post, /no unclaimed gh fixture matched: api user/);
+      const ghLog = JSON.stringify(calls.map(({ args }) => args));
+      assert.ok(ghLog.includes("convertPullRequestToDraft"), "the PR was converted to draft");
+    }, { prefix: "dev-loops-upsert-inline-ledger-transition-" });
+  });
+}
+
 test("upsert-checkpoint-verdict's draft-transition restore-failed error advises `dev-loops pr restore-ready` only after a CLEAN post (#2355)", async () => {
   // Same self-heal shape as the #891 test above, but `markPrReady` fails after
   // a successful post. `dev-loops pr restore-ready` requires a clean
@@ -10030,32 +10080,19 @@ test("#1912: findOwnPendingReview fail-closed guard — a pending entry with a n
   }, { prefix: "dev-loops-upsert-review-malformed-pending-" });
 });
 
-test("#1912 (Copilot): a FOREIGN same-head pending review (no dev-loops gate-review header — e.g. a human's manual draft) is NEVER submitted or deleted (data-loss guard); the round falls through to create", async () => {
+test("#1912 (Copilot): a FOREIGN same-head pending review (no dev-loops gate-review header — e.g. a human's manual draft) is NEVER submitted or deleted (data-loss guard); the call refuses with own_pending_review_blocks_post and leaves the draft untouched", async () => {
   await withTempDir(async (tempDir) => {
     const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
     // A manual review-in-progress on the same token: same head, integer id. Its
     // body QUOTES the dev-loops header lower down (citing another comment) but
-    // does NOT start with it — the start-anchored guard must treat it as absent
-    // so the tool never clobbers the human's draft (#1912 Copilot round 2).
+    // does NOT start with it — the start-anchored header match must not recognize
+    // the draft, so the call refuses and leaves the human's draft untouched
+    // (#1912 Copilot round 2).
     const foreignPending = { id: 5555, state: "PENDING", commit_id: SINGLE_SURFACE_HEAD, user: { login: "gate-bot" }, body: "WIP: still drafting my own comments\n\n> quoting the bot: ### Gate review: `review`\n" };
-    const entries = [
+    const { runChild, calls } = makeGhMock([
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([foreignPending]) + "\n" },
-      { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
-      {
-        assertArgs: ["api", "graphql"],
-        assertArgContains: ["reviewThreads"],
-        stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }) + "\n",
-      },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
-        stdout: '{"id":963,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-963"}\n',
-      },
-    ];
-    const { runChild, calls } = makeGhMock(entries);
-    const result = await upsertCheckpointVerdict({
+    ]);
+    await assert.rejects(upsertCheckpointVerdict({
       repo: "owner/repo",
       pr: 17,
       gate: "review",
@@ -10064,11 +10101,14 @@ test("#1912 (Copilot): a FOREIGN same-head pending review (no dev-loops gate-rev
       findingsLedger: ledgerPath,
       executionMode: "fanout_fanin",
       submit: "comment",
-    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
-    assert.equal(result.action, "created");
-    // The human's draft (id 5555) is never submitted or deleted.
-    assert.equal(calls.find((c) => c.args.includes("DELETE") && c.args.includes("repos/owner/repo/pulls/17/reviews/5555")), undefined);
-    assert.equal(calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews/5555/events")), undefined);
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir }), (error) => {
+      assert.equal(error.reason, "own_pending_review_blocks_post");
+      assert.equal(error.reviewId, 5555);
+      assert.match(error.recovery, /^operator: submit or delete pending review 5555.*rerun --submit pending/);
+      return true;
+    });
+    // The human's draft (id 5555) is never submitted, rewritten or deleted, and no create is sent.
+    assert.equal(calls.some((c) => ["POST", "PUT", "DELETE"].some((m) => c.args.includes(m))), false);
   }, { prefix: "dev-loops-upsert-review-foreign-pending-" });
 });
 
@@ -10198,7 +10238,7 @@ test("normalizeStructuredFindings aliases the legacy severity so no posted body 
 
 const VERDICT_LEDGER_HEAD = "abc1234000000000000000000000000000000000";
 
-async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority }) {
+async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority, ledgerExecutionMode, ledgerInlineReason }) {
   const ledgerPath = path.join(tempDir, "verdict-ledger.json");
   const log = {
     repo: "owner/repo",
@@ -10221,6 +10261,8 @@ async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings =
   if (specAuthority !== undefined) {
     log.specAuthority = specAuthority;
   }
+  if (ledgerExecutionMode !== undefined) log.executionMode = ledgerExecutionMode;
+  if (ledgerInlineReason !== undefined) log.inlineReason = ledgerInlineReason;
   await writeFile(ledgerPath, JSON.stringify(log), "utf8");
   return ledgerPath;
 }
@@ -10488,9 +10530,10 @@ function makeAcRunChild({
   // Fail every `gh issue view` after this many successful ones (null: never).
   failIssueViewAfter = null,
   failIssueViewCount = Infinity,
+  reviewThreadNodes = [],
 } = {}) {
   const calls = [];
-  const control = { failBodyEdit };
+  const control = { failBodyEdit, threadReads: 0 };
   let issueViews = 0;
   // Body edits (`gh pr|issue edit --body-file`) update the served bodies, so a
   // re-read after an edit sees the edited text. `editedBodies` records each one.
@@ -10535,8 +10578,12 @@ function makeAcRunChild({
     if (a.includes("-X") && (a.includes("PUT") || a.includes("PATCH")) && a.includes("pulls/17/reviews")) return { code: 0, stdout: '{"id":91,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-91"}\n', stderr: "" };
     if (a.includes("-X") && a.includes("PATCH") && a.includes("issues/comments")) return { code: 0, stdout: '{"id":91,"html_url":"https://github.com/owner/repo/pull/17#issuecomment-91"}\n', stderr: "" };
     if (a.includes("requested_reviewers")) return { code: 0, stdout: '{"users":[],"teams":[]}\n', stderr: "" };
+    if (a.includes("api") && a.includes("user") && control.failUser === true) return { code: 1, stdout: "", stderr: "HTTP 502: user lookup failed\n" };
     if (a.includes("api") && a.includes("user")) return { code: 0, stdout: '{"login":"gate-bot"}\n', stderr: "" };
-    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }) + "\n", stderr: "" };
+    if (a.includes("resolveReviewThread")) return { code: 0, stdout: JSON.stringify({ data: { resolveReviewThread: { thread: { id: args.find((arg) => arg.startsWith("threadId="))?.slice(9), isResolved: true } } } }) + "\n", stderr: "" };
+    if (a.includes("/replies")) return { code: 0, stdout: '{"id":9001,"html_url":"https://github.com/owner/repo/pull/17#discussion_r9001"}\n', stderr: "" };
+    if (a.includes("graphql") && a.includes("reviewThreads") && control.failThreadsAfter !== undefined && ++control.threadReads > control.failThreadsAfter) return { code: 1, stdout: "", stderr: "HTTP 502: thread read failed\n" };
+    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: reviewThreadNodes } } } } }) + "\n", stderr: "" };
     if (a.includes("graphql")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n', stderr: "" };
     if (a.includes("issues/17/comments")) return { code: 0, stdout: JSON.stringify(trustCommentFixtures(issueComments)) + "\n", stderr: "" };
     if (a.includes("pulls/17/reviews")) return { code: 0, stdout: JSON.stringify(trustCommentFixtures(reviews)) + "\n", stderr: "" };
@@ -10558,7 +10605,7 @@ function makeAcRunChild({
 // Stage a repoRoot whose .devloops mirrors the real config with
 // requireFanoutEvidence flipped to the requested value (true for the
 // gate:full-label test, false otherwise).
-async function stageConfigRepoRoot(requireFanoutEvidence) {
+async function stageConfigRepoRoot(requireFanoutEvidence, { lightMode = true } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-1621-cfg-"));
   const real = await readFile(path.resolve(".devloops"), "utf8");
   // Patch the gates.requireFanoutEvidence value regardless of the literal's
@@ -10567,7 +10614,12 @@ async function stageConfigRepoRoot(requireFanoutEvidence) {
   // fails loudly instead of leaking the real (fan-out-on) config into a test
   // that expects fan-out off.
   const want = `requireFanoutEvidence: ${requireFanoutEvidence}`;
-  const patched = real.replace(/requireFanoutEvidence:\s*(true|false)\b/, want);
+  let patched = real.replace(/requireFanoutEvidence:\s*(true|false)\b/, want);
+  // The inline carve-out under requireFanoutEvidence needs lightMode; a test can switch it off.
+  if (!lightMode) {
+    patched = patched.replace(/(lightMode:\s*\n\s*enabled:\s*)true/, "$1false");
+    assert.match(patched, /lightMode:\s*\n\s*enabled:\s*false/, "patched .devloops must carry lightMode enabled: false");
+  }
   // Fails loudly if the key is absent (no patch landed) instead of silently
   // leaking the real (fan-out-on) config into a fan-out-off test.
   assert.ok(patched.includes(want), `patched .devloops must carry ${want}`);
@@ -11370,8 +11422,9 @@ const COMPOSITION_UNCHECKED_AC_PR_BODY = [
   "- none", "",
 ].join("\n");
 
-function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBody = TICKED_AC_ISSUE_BODY, failBodyEdit = false, failIssueViewAfter = null, failIssueViewCount, closingIssues = [900], extraIssueBodies = {} } = {}) {
+function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBody = TICKED_AC_ISSUE_BODY, failBodyEdit = false, failIssueViewAfter = null, failIssueViewCount, closingIssues = [900], extraIssueBodies = {}, reviewThreadNodes, copilotOnEarlierHead = false } = {}) {
   return makeAcRunChild({
+    reviewThreadNodes,
     isDraft: false,
     // Only issue 900 has a body; any other linked issue fails every fetch.
     closingIssues: closingIssues.map((number) => ({ number })),
@@ -11383,7 +11436,8 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
     failIssueViewCount,
     reviews: [1, 2, 3, 4, 5].map((i) => ({
       author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED",
-      submittedAt: `2026-06-01T20:0${i}:00Z`, commit: { oid: `${i}`.repeat(40) },
+      // Open threads with a Copilot review on the current head read as unresolved feedback; without it they read as already fixed.
+      submittedAt: `2026-06-01T20:0${i}:00Z`, commit: { oid: reviewThreadNodes?.length && !copilotOnEarlierHead && i === 5 ? GATE_FULL_HEAD : `${i}`.repeat(40) },
     })),
     issueComments: [{
       id: 91,
@@ -11402,14 +11456,14 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
 // fresh acceptance-criteria (or pr-checklist) review.
 const TICK_PROVENANCE = { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] };
 
-async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority }, fn) {
-  const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence);
+async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes, copilotOnEarlierHead }, fn) {
+  const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence, { lightMode });
   try {
-    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority });
+    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
     const ledgerBefore = await readFile(ledgerPath, "utf8");
     const { runChild, calls, editedBodies, control } = gate === "draft_gate"
       ? makeAcRunChild({ isDraft: true, prBody })
-      : makeCompositionRunChild(prBody, extraComments, { prFiles, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies });
+      : makeCompositionRunChild(prBody, extraComments, { prFiles, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, reviewThreadNodes, copilotOnEarlierHead });
     const post = (overrides = {}, deps = {}) => upsertCheckpointVerdict({
       repo: "owner/repo", pr: 17, gate, headSha: GATE_FULL_HEAD,
       findingsSummary: "review round summary",
@@ -11810,8 +11864,9 @@ test("tick: a failed post-tick issue re-fetch cannot drop the unverified issue A
 test("clean guards give the ledger path (rerun the gate for verifiedItems) and the ledger-less path (tick with the CLI before posting)", async () => {
   const guidance = (message) => {
     assert.match(message, /verifiedItems of the acceptance-criteria and pr-checklist review angles/);
-    assert.match(message, /When the ledger carries trusted verifiedItems from a fan-out round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate/);
-    assert.match(message, /Otherwise \(no ledger, an inline round, or a ledger without a fresh acceptance-criteria or pr-checklist review\), tick the verified items with scripts\/github\/tick-verified-checkboxes\.mjs before posting/);
+    assert.match(message, /When the ledger carries trusted verifiedItems from a fan-out round or an admissible inline round, have those reviewers verify the satisfied items, or finish the remaining work, then rerun the gate/);
+    assert.match(message, /Otherwise \(no ledger, or a ledger without a fresh acceptance-criteria or pr-checklist review\), get fresh evidence at the current head through the gate path; agents never tick/);
+    assert.doesNotMatch(message, /tick-verified-checkboxes/);
     assert.match(message, /step 5 of skills\/docs\/acceptance-criteria-verification\.md/);
     assert.doesNotMatch(message, /Tick the satisfied ACs in the tracker issue|Tick the verified boxes via/);
     return true;
@@ -11865,6 +11920,88 @@ for (const [name, provenance] of [
     });
   });
 }
+
+// An inline post carries only --findings-ledger: the ledger supplies mode, reason, verdict and verified items.
+const LEDGER_ONLY = { executionMode: undefined, inlineReason: undefined, findingsSummary: undefined, nextAction: undefined };
+
+test("inline ledger: a pre_approval_gate post with only --findings-ledger ticks its verifiedItems and posts clean", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "  small   change " }, async ({ post, postedBody, editedBodies }) => {
+    const result = await post(LEDGER_ONLY);
+    assert.equal(result.action, "created");
+    assert.equal(editedBodies.length, 1);
+    for (const item of TICK_ITEMS) assert.match(editedBodies[0].body, new RegExp(`^- \\[x\\] ${item}$`, "m"));
+    assert.match(postedBody(), /\*\*Verdict:\*\* clean/);
+    assert.match(postedBody(), /inline_single_agent — small change/);
+  });
+});
+
+test("inline ledger: a draft_gate post with only --findings-ledger succeeds", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: DEFAULT_TEST_PR_BODY, gate: "draft_gate", ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "small change" }, async ({ post, postedBody }) => {
+    assert.equal((await post(LEDGER_ONLY)).action, "created");
+    assert.match(postedBody(), /\*\*Verdict:\*\* clean/);
+  });
+});
+
+for (const [name, ledgerInlineReason] of [["no inlineReason", undefined], ["a blank inlineReason", "   "]]) {
+  test(`inline ledger: a post with ${name} and no --inline-reason is refused with both recoveries`, async () => {
+    await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason }, async ({ post, calls }) => {
+      await assert.rejects(() => post(LEDGER_ONLY), /write-gate-findings-log --inline-reason, or pass --inline-reason here/);
+      assert.equal(bodyEdited(calls), false);
+      assert.equal(reviewPosted(calls), false);
+    });
+  });
+}
+
+test("inline ledger: an explicit --inline-reason wins over the ledger value", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "ledger reason" }, async ({ post, postedBody }) => {
+    await post({ ...LEDGER_ONLY, inlineReason: "explicit reason" });
+    assert.match(postedBody(), /inline_single_agent — explicit reason/);
+    assert.doesNotMatch(postedBody(), /ledger reason/);
+  });
+});
+
+test("inline ledger: a fan-out ledger without a fresh acceptance-criteria or pr-checklist review is refused and ticks nothing", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "fanout_fanin" }, async ({ post, calls }) => {
+    await assert.rejects(() => post({ executionMode: "fanout_fanin", inlineReason: undefined, findingsSeverityCounts: CLEAN_COUNTS }), /fan-?out|provenance/i);
+    assert.equal(bodyEdited(calls), false);
+  });
+});
+
+test("inline ledger: an inline ledger the fan-out enforcement refuses ticks nothing", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, requireFanoutEvidence: true, lightMode: false, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "small change" }, async ({ post, calls }) => {
+    await assert.rejects(() => post(LEDGER_ONLY), /fan-?out/i);
+    assert.equal(bodyEdited(calls), false);
+    assert.equal(reviewPosted(calls), false);
+  });
+});
+
+test("inline ledger: an explicit fanout_fanin mode over an inline ledger keeps the provenance rule and ticks nothing", async () => {
+  // Every mandatory angle is present, but the acceptance-criteria and pr-checklist reviews are carried, so only the posted-mode guard of ledgerVerifiesChecklist separates this ledger from a ticking inline ledger.
+  const carriedProvenance = {
+    distinctReviewers: 5,
+    perAngle: ["pr-checklist", "acceptance-criteria", "kiss", "contradiction-lens", "holistic"]
+      .map((angle) => ({ angle, reviewer: `reviewer-${angle}`, ...(["pr-checklist", "acceptance-criteria"].includes(angle) ? { carriedFromHead: "1".repeat(40) } : {}) })),
+  };
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: carriedProvenance, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "small change" }, async ({ post, postedBody, calls }) => {
+    await post({ ...LEDGER_ONLY, executionMode: "fanout_fanin", findingsSeverityCounts: CLEAN_COUNTS });
+    assert.equal(bodyEdited(calls), false);
+    assert.match(postedBody(), /\*\*Verdict:\*\* blocked/);
+  });
+});
+
+test("inline ledger: a ledger inlineReason over 2000 characters is refused", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: "x".repeat(2001) }, async ({ post, calls }) => {
+    await assert.rejects(() => post(LEDGER_ONLY), /--inline-reason/);
+    assert.equal(bodyEdited(calls), false);
+  });
+});
+
+test("inline ledger: a non-string ledger inlineReason fails closed", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, provenance: null, ledgerExecutionMode: "inline_single_agent", ledgerInlineReason: 42 }, async ({ post, calls }) => {
+    await assert.rejects(() => post(LEDGER_ONLY), /"inlineReason" must be a string/);
+    assert.equal(bodyEdited(calls), false);
+  });
+});
 
 test("tick: a fanout_fanin ledger whose provenance misses a mandatory angle is refused before any body edit", async () => {
   await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS }, async ({ post, calls }) => {
@@ -13574,10 +13711,10 @@ test("deriveEffectiveNextAction names the ci_red fixer route for failing CI when
 });
 
 test("deriveEffectiveNextAction joins the steps of several causes and keeps the fix round for a findings cause", () => {
-  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails");
+  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "approve the merge at this head for a size escalate, or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails");
   assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["findings", "ci"]), "rerun gate");
   assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, []), "stay draft and fix");
-  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block");
+  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "approve the merge at this head for a size escalate, or fix the size evidence for a size block");
 });
 
 // AC9/AC10: composeBlockedBy keeps `findings` in a mixed block, or the emitter refuses a legitimate fix round with blocked_without_findings.
@@ -14410,6 +14547,96 @@ test("human mode: a question the judge moved from act to defer is listed with th
   }, { prefix: "dev-loops-upsert-human-question-defer-" });
 });
 
+test("human mode: each act cluster renders one item with its judgeTitle and its highest severity", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", ...extra });
+    const findings = [
+      act({ clusterId: 0, severity: "low", summary: "First wording of the leak.", judgeTitle: "The handle leaks on error" }),
+      act({ clusterId: 0, severity: "high", summary: "Second wording of the leak.", judgeTitle: "The handle leaks on error" }),
+      act({ clusterId: 0, severity: "medium", summary: "Third wording of the leak." }),
+      act({ clusterId: 1, summary: "The retry loop swallows the error." }),
+      act({ clusterId: 2, summary: "The name is odd." }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const visible = humanVisiblePart(body);
+    const items = visible.split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 3, visible);
+    assert.ok(items.includes("- 🔴 **High (blocking):** The handle leaks on error"), visible);
+    assert.doesNotMatch(visible, /wording of the leak/);
+  }, { prefix: "dev-loops-upsert-human-cluster-" });
+});
+
+test("human mode: a tie of equal severity takes the first member, and a question member is primary over a medium one", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", ...extra });
+    const findings = [
+      act({ clusterId: 0, summary: "First of the tie." }),
+      act({ clusterId: 0, summary: "Second of the tie." }),
+      act({ clusterId: 1, summary: "A medium wording." }),
+      act({ clusterId: 1, severity: "question", summary: "Is this wording right?" }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const visible = humanVisiblePart(body);
+    const items = visible.split("\n").filter((line) => line.startsWith("- "));
+    assert.deepEqual(items, ["- 🟠 **Medium:** First of the tie.", "- 🔵 **Question:** Is this wording right?"], visible);
+  }, { prefix: "dev-loops-upsert-human-cluster-primary-" });
+});
+
+test("human mode: a non-integer clusterId groups by fingerprint, not by cluster", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", clusterId: 1.5, ...extra });
+    const { body } = await humanRound(tempDir, [act({ summary: "Alpha text." }), act({ summary: "Beta text." }), act({ angle: "scope", summary: "Beta text." })], { judgeSpecSource: "issue" });
+    const items = humanVisiblePart(body).split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 2, items.join("\n"));
+  }, { prefix: "dev-loops-upsert-human-cluster-fraction-" });
+});
+
+test("human mode: a cluster with an inline comment renders no body item", async () => {
+  await withTempDir(async (tempDir) => {
+    const findings = [
+      humanAt({ clusterId: 3, judgeDisposition: "act", summary: "The cursor never closes." }),
+      bodyOnly({ clusterId: 3, judgeDisposition: "act", angle: "docs", summary: "The cursor stays open." }),
+    ];
+    const { body, comments } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    assert.equal(comments.length, 1);
+    assert.doesNotMatch(humanVisiblePart(body), /cursor stays open/);
+  }, { prefix: "dev-loops-upsert-human-cluster-inline-" });
+});
+
+test("human mode: a defer cluster renders one item and unclustered findings dedup by fingerprint", async () => {
+  await withTempDir(async (tempDir) => {
+    const defer = (extra) => bodyOnly({ judgeDisposition: "defer", judgeReason: "outside this change", followUpIssueNumber: 5, angle: "docs", ...extra });
+    const findings = [
+      defer({ clusterId: 4, summary: "Split the module." }),
+      defer({ clusterId: 4, angle: "scope", summary: "Split that module." }),
+      bodyOnly({ angle: "docs", judgeDisposition: "act", summary: "The label is unclear." }),
+      bodyOnly({ angle: "scope", judgeDisposition: "act", summary: "The label is unclear." }),
+      bodyOnly({ angle: "docs", judgeDisposition: "act", summary: "The label is missing." }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const visible = humanVisiblePart(body);
+    const [more, later = ""] = visible.split("**Later, not for this PR**");
+    assert.equal(later.split("\n").filter((line) => line.startsWith("- ")).length, 1, visible);
+    assert.equal(more.split("\n").filter((line) => line.startsWith("- ")).length, 2, visible);
+  }, { prefix: "dev-loops-upsert-human-cluster-defer-" });
+});
+
+test("human mode: unclustered findings with one summary in different files render one item per file, for files and file shapes", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = (extra) => bodyOnly({ angle: "docs", judgeDisposition: "act", summary: "The label is unclear.", ...extra });
+    const findings = [
+      act({ files: ["a.mjs"] }),
+      act({ files: ["b.mjs"] }),
+      act({ file: "c.mjs" }),
+      act({ file: "d.mjs" }),
+      act({ angle: "scope", files: ["a.mjs"] }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const items = humanVisiblePart(body).split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 4, items.join("\n"));
+  }, { prefix: "dev-loops-upsert-human-unclustered-files-" });
+});
+
 test("human mode: the rejected group lists every finding with its judge reason in the collapsed block only", async () => {
   // The rejected question goes into the collapsed block with the other rejected findings, not into the visible part.
   const rejectedQuestion = humanAt({ severity: "question", summary: "Is the cache needed here?", judgeDisposition: "reject", judgeReason: "not for this change" });
@@ -14625,3 +14852,309 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) {
     assert.equal(calls.some((call) => call.args.some((arg) => String(arg).endsWith("/events"))), false);
   });
 }
+
+// A CRLF draft still matches, and an unrecognized own pending draft refuses every mode.
+const toCrlf = (text) => text.replace(/\n/g, "\r\n");
+const CRLF_HUMAN_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(HUMAN_PENDING_BODY) };
+const CRLF_WRAPPED_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(wrapHuman(HUMAN_PENDING_BODY)) };
+// Human-mode body: boundary line, visible part with no refused term, collapsed details block.
+const CRLF_HUMAN_MODE_PENDING = { ...OWN_PENDING_REVIEW, body: toCrlf(`old opener\n\n<!-- dev-loops:human-review -->\n\n- **note:** please read the details\n\n<details>\n<summary>dev-loops review details</summary>\n\n${HUMAN_PENDING_BODY}\n\n</details>\n`) };
+
+for (const [label, pending] of [["a CRLF mechanical draft", CRLF_HUMAN_PENDING], ["a CRLF wrapped draft", CRLF_WRAPPED_PENDING], ["a CRLF human-mode draft", CRLF_HUMAN_MODE_PENDING]]) {
+  for (const submit of ["comment", "approve"]) {
+    for (const withOpener of [true, false]) {
+      test(`issue 4141: ${submit} over ${label} ${withOpener ? "with" : "without"} an opener submits the same review`, async () => {
+        await withTempDir(async (tempDir) => {
+          const { run, calls } = await runHumanStyle(tempDir, { submit, pending: [pending], extra: withOpener ? {} : { humanOpenerFile: undefined } });
+          const result = await run();
+          assert.equal(result.action, "submitted");
+          assert.equal(result.commentId, 8001);
+          assert.equal(calls.filter((c) => c.args.includes("repos/owner/repo/pulls/17/reviews/8001/events")).length, 1);
+          assert.equal(calls.some((c) => c.args.includes("DELETE")), false);
+        }, { prefix: "dev-loops-upsert-crlf-draft-" });
+      });
+    }
+  }
+}
+
+for (const [label, pending] of [["a CRLF draft", CRLF_HUMAN_PENDING], ["a CRLF human-mode draft", CRLF_HUMAN_MODE_PENDING]]) {
+  test(`issue 4141: --submit pending with an opener over ${label} finds the draft instead of refusing`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { call, calls } = await runHumanStyle(tempDir, { submit: "pending", pending: [pending], extra: { interactiveConfirm: false } });
+      const result = await call();
+      assert.equal(result.action, "updated");
+      assert.equal(result.commentId, 8001);
+      assert.equal(calls.some((c) => c.args.includes("POST")), false);
+    }, { prefix: "dev-loops-upsert-crlf-pending-" });
+  });
+}
+
+test("issue 4141: --submit pending without an opener over a CRLF human-mode draft is a noop", async () => {
+  await withTempDir(async (tempDir) => {
+    const { call, calls } = await runHumanStyle(tempDir, { submit: "pending", pending: [CRLF_HUMAN_MODE_PENDING], extra: { humanOpenerFile: undefined, interactiveConfirm: false } });
+    assert.equal((await call()).action, "noop");
+    assert.equal(writeCalls(calls).length, 0);
+  }, { prefix: "dev-loops-upsert-crlf-pending-noop-" });
+});
+
+test("issue 4141: an approve preview then a comment preview on one human-mode draft both succeed and write nothing", async () => {
+  await withTempDir(async (tempDir) => {
+    const { call, calls } = await runHumanStyle(tempDir, { submit: "approve", pending: [CRLF_HUMAN_MODE_PENDING] });
+    assert.equal((await call()).action, "preview");
+    assert.equal((await call({ submit: "comment" })).action, "preview");
+    assert.equal(writeCalls(calls).length, 0);
+  }, { prefix: "dev-loops-upsert-crlf-previews-" });
+});
+
+const UNRECOGNIZED_PENDING = { ...OWN_PENDING_REVIEW, body: "my own hand-written draft" };
+for (const [submit, withOpener] of [["pending", false], ["comment", false], ["approve", false], ["request-changes", false], ["discard", false], ["approve", true]]) {
+  test(`issue 4141: --submit ${submit}${withOpener ? " with an opener" : ""} refuses with own_pending_review_blocks_post over an unrecognized own draft`, async () => {
+    await withTempDir(async (tempDir) => {
+      const extra = { ...(withOpener ? {} : { humanOpenerFile: undefined }), ...(submit === "pending" ? { interactiveConfirm: false } : {}) };
+      const { call, calls } = await runHumanStyle(tempDir, { submit, pending: [UNRECOGNIZED_PENDING], extra });
+      await assert.rejects(call(), (error) => {
+        assert.equal(error.reason, "own_pending_review_blocks_post");
+        assert.equal(error.reviewId, 8001);
+        assert.match(error.message, /review gate header/);
+        assert.match(error.recovery, /^operator: submit or delete pending review 8001/);
+        return true;
+      });
+      assert.equal(writeCalls(calls).length, 0);
+    }, { prefix: "dev-loops-upsert-unrecognized-pending-" });
+  });
+}
+
+// ADR 2149: a follow-up ledger lists every earlier item with its status and names the head it follows.
+const FOLLOW_UP_FROM = "b".repeat(40);
+const FOLLOW_UP_PRIOR_ITEMS = [
+  { id: "PRRT_one", status: "addressed", summary: "Guard the empty input.", evidence: "src/db.mjs now checks it" },
+  { id: "finding:0123456789abcdef", status: "not_addressed", summary: "Close the cursor on error." },
+  { id: "PRRT_three", status: "not_checked", summary: "Rename the helper." },
+];
+const followUpLedger = (tempDir) => writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", priorItems: FOLLOW_UP_PRIOR_ITEMS, followUpFromHead: FOLLOW_UP_FROM });
+const followUpArgs = (ledgerPath, extra) => ({
+  repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, nextAction: "none — informational review, no re-gate required",
+  findingsLedger: ledgerPath, executionMode: "fanout_fanin", ...extra,
+});
+
+test("ADR 2149: a review post for a bot author lists every earlier item with its status and names the followed head", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await followUpLedger(tempDir);
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":961,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-961"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.ok(body.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
+    assert.match(body, /- `addressed` Guard the empty input\./);
+    assert.match(body, /- `still open` Close the cursor on error\./);
+    assert.match(body, /- `not checked` Rename the helper\./);
+    assert.doesNotMatch(body, /not_addressed|not_checked/);
+    assert.deepEqual(result.openEarlierItems.map((item) => item.status), ["not_addressed", "not_checked"]);
+  }, { prefix: "dev-loops-upsert-earlier-items-bot-" });
+});
+
+test("ADR 2149: a pending review for a human author holds the earlier items only in the collapsed block", async () => {
+  await withTempDir(async (tempDir) => {
+    await writeFile(path.join(tempDir, ".devloops"), HUMAN_RENDER_CONFIG, "utf8");
+    const ledgerPath = await followUpLedger(tempDir);
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null, author: HUMAN_AUTHOR }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":962,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-962"}\n' },
+    ]);
+    await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "pending" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.ok(body.includes(HUMAN_BLOCK_OPEN));
+    assert.doesNotMatch(humanVisiblePart(body), /Earlier items|still open|not checked/);
+    const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
+    assert.ok(block.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
+    assert.match(block, /`still open` Close the cursor on error\./);
+  }, { prefix: "dev-loops-upsert-earlier-items-human-" });
+});
+
+test("ADR 2149: a follow-up review with no earlier item names the followed head, and a long item list names every item and leaves the evidence text out", async () => {
+  await withTempDir(async (tempDir) => {
+    const post = async (ledgerOptions) => {
+      const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", ...ledgerOptions });
+      const { runChild, calls } = makeGhMock([
+        ...reviewGateFindingSurfaceEntries({ files: null }),
+        { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":964,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-964"}\n' },
+      ]);
+      await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+      return JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText).body;
+    };
+    const none = await post({ followUpFromHead: FOLLOW_UP_FROM });
+    assert.ok(none.includes(`**Earlier items (follow-up of \`${FOLLOW_UP_FROM}\`):**`));
+    assert.match(none, /- none/);
+    const many = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: Array.from({ length: 30 }, (_, i) => ({ id: `PRRT_${i}`, status: "not_addressed", summary: `Item ${i}.` })) });
+    for (let i = 0; i < 30; i += 1) assert.match(many, new RegExp(`- \`still open\` Item ${i}\\.`));
+    assert.doesNotMatch(many, /more earlier item/);
+    const late = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: Array.from({ length: 30 }, (_, i) => ({ id: `PRRT_${i}`, status: i >= 28 ? "not_addressed" : "addressed", summary: `Item ${i}.`, evidence: "e".repeat(600) })) });
+    for (let i = 0; i < 30; i += 1) assert.match(late, new RegExp(`- \`${i >= 28 ? "still open" : "addressed"}\` Item ${i}\\.`));
+    assert.doesNotMatch(late, /e{10}/);
+    const few = await post({ followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_0", status: "addressed", summary: "Item 0.", evidence: "e".repeat(600) }] });
+    assert.match(few, /e{300}/);
+    assert.doesNotMatch(few, /e{301}/);
+  }, { prefix: "dev-loops-upsert-earlier-items-cap-" });
+});
+
+test("ADR 2149: approve previews and creates from a follow-up ledger while an item is not_addressed", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await followUpLedger(tempDir);
+    const args = followUpArgs(ledgerPath, { submit: "approve", interactiveConfirm: true });
+    const runtime = (runChild) => ({ env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const preview = makeGhMock(reviewGateFindingSurfaceEntries({ files: null }));
+    const previewed = await upsertCheckpointVerdict(args, runtime(preview.runChild));
+    assert.equal(previewed.action, "preview");
+    assert.match(previewed.previewBody, /`still open` Close the cursor on error\./);
+    const confirm = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":963,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-963"}\n' },
+    ]);
+    const created = await upsertCheckpointVerdict({ ...args, confirmedPreview: previewed.previewSha256 }, runtime(confirm.runChild));
+    assert.equal(created.action, "created");
+    assert.equal(created.openEarlierItems.length, 2);
+    assert.equal(JSON.parse(confirm.calls.find((c) => c.args.includes("POST")).stdinText).event, "APPROVE");
+  }, { prefix: "dev-loops-upsert-earlier-items-approve-" });
+});
+
+test("ADR 2149: a same-head pending review hands back the open earlier items on every result", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledger = { verdict: "clean", overallVerdict: "clean", priorItems: FOLLOW_UP_PRIOR_ITEMS, followUpFromHead: FOLLOW_UP_FROM };
+    const { run, call } = await runHumanStyle(tempDir, { submit: "approve", ledger });
+    const preview = await call();
+    assert.equal(preview.action, "preview");
+    assert.deepEqual(preview.openEarlierItems.map((item) => item.status), ["not_addressed", "not_checked"]);
+    const submitted = await run();
+    assert.equal(submitted.action, "submitted");
+    assert.deepEqual(submitted.openEarlierItems.map((item) => item.status), ["not_addressed", "not_checked"]);
+    const pending = await runHumanStyle(tempDir, { submit: "pending", ledger, extra: { interactiveConfirm: false, humanOpenerFile: undefined } });
+    assert.deepEqual((await pending.call()).openEarlierItems.map((item) => item.status), ["not_addressed", "not_checked"]);
+  }, { prefix: "dev-loops-upsert-earlier-items-pending-" });
+});
+
+test("ADR 2149: an earlier item neutralizes an @login in its summary and its evidence", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_at", status: "not_addressed", summary: "@alice please add a guard.", evidence: "ask @bob1 first" }] });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":966,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-966"}\n' },
+    ]);
+    await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.ok(body.includes("@​alice please add a guard."));
+    assert.ok(body.includes("@​bob1"));
+    assert.doesNotMatch(body, /@(alice|bob1)/);
+  }, { prefix: "dev-loops-upsert-earlier-items-mention-" });
+});
+
+test("ADR 2149: an earlier item keeps a code span after a number sign, an at sign and an underscore name", async () => {
+  await withTempDir(async (tempDir) => {
+    const text = "see #`12` and @`alice` and `__tests__`";
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_cs", status: "not_addressed", summary: text, evidence: text }] });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":964,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-964"}\n' },
+    ]);
+    await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.equal(body.split("`12`").length - 1, 2);
+    assert.equal(body.split("`alice`").length - 1, 2);
+    assert.equal(body.split("`__tests__`").length - 1, 2);
+    assert.doesNotMatch(body, /[#@]\w/);
+  }, { prefix: "dev-loops-upsert-earlier-items-codespan-" });
+});
+
+test("ADR 2149: an earlier item with markdown brackets renders with one escape, not a corrupted entity", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean", followUpFromHead: FOLLOW_UP_FROM, priorItems: [{ id: "PRRT_br", status: "not_addressed", summary: "See [the docs](x).", evidence: "see [note] too" }] });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":965,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-965"}\n' },
+    ]);
+    await upsertCheckpointVerdict(followUpArgs(ledgerPath, { submit: "comment" }), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const { body } = JSON.parse(calls.find((c) => c.args.includes("POST")).stdinText);
+    assert.match(body, /&#91;/);
+    assert.doesNotMatch(body, /&91;/);
+  }, { prefix: "dev-loops-upsert-earlier-items-escape-" });
+});
+
+// GATE-EXEC-OPERATOR-FOCUS: an operator-closed act item holds back no verified row, and the entry check admits a round whose only open threads are the gate threads of closed fingerprints.
+const FOCUS_ACT = openAct({ judgeCriterion: "ac:0" });
+const FOCUS_FP = fingerprintFinding(FOCUS_ACT);
+const gateThreadNode = (fp, author = "gate-bot", id = "T-focus") => ({
+  id,
+  isResolved: false,
+  isOutdated: false,
+  path: "a.mjs",
+  line: 1,
+  comments: { nodes: [{ id: `gid-${id}`, databaseId: 701, body: `${buildFindingMarker({ fp, severity: "medium", angle: "acceptance-criteria", round: 1 })}\nfinding ${fp}`, authorAssociation: "OWNER", author: { login: author, __typename: "User" } }] },
+});
+async function withFocusRound(items, round, fn) {
+  await withTempDir(async (tempDir) => {
+    const focus = path.join(tempDir, "focus.json");
+    await writeFile(focus, JSON.stringify({ items }), "utf8");
+    // The pin is a linked-issue digest, not the PR body's: no spec id resolves, as in a real run on a tracker-backed PR.
+    const pin = await writeTickPin("issue-pin.json", `sha256:${"e".repeat(64)}`);
+    await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, verifiedItems: TICK_ITEMS, findings: [FOCUS_ACT], ...round }, (ctx) => fn({ ...ctx, focus, post: (overrides = {}, deps) => ctx.post({ specAuthority: pin, ...overrides }, deps) }));
+  }, { prefix: "dev-loops-operator-closed-tick-" });
+}
+
+test("tick: an operator-deferred or operator-rejected act item naming ac:0 holds back no row and the verdict is clean", async () => {
+  for (const decision of ["defer", "reject: the row is out of scope"]) {
+    await withFocusRound([{ fingerprint: FOCUS_FP, decision }], {}, async ({ post, editedBodies, postedBody, focus }) => {
+      const result = await post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus });
+      assert.doesNotMatch(editedBodies[0].body, /- \[ \]/, decision);
+      assert.equal(result.gateBlockers, undefined, decision);
+      assert.match(postedBody(), /\*\*Verdict:\*\* clean/, decision);
+    });
+  }
+});
+
+test("tick: the same act item without a focus file, or with a focus file that closes another fingerprint, still holds its row and composes blocked", async () => {
+  await withFocusRound([{ fingerprint: "0000000000000000", decision: "defer" }], {}, async ({ post, editedBodies, focus }) => {
+    for (const operatorFocusFile of [undefined, focus]) {
+      const result = await post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile });
+      assert.ok(result.gateBlockers?.length > 0, `focus ${operatorFocusFile}`);
+    }
+    for (const edited of editedBodies) assert.match(edited.body, /- \[ \] criterion number 1$/m);
+  });
+});
+
+test("entry: a ready PR whose only open thread is the gate thread of a deferred fingerprint is admitted; every other open-thread shape still refuses", async () => {
+  const items = [{ fingerprint: FOCUS_FP, decision: "defer" }];
+  const admit = async (reviewThreadNodes, withFocus = true) => {
+    let outcome;
+    await withFocusRound(items, { reviewThreadNodes }, async ({ post, focus }) => {
+      outcome = await post({ findingsSeverityCounts: CLEAN_COUNTS, ...(withFocus ? { operatorFocusFile: focus } : {}) }).then(() => "admitted", (error) => error.message);
+    });
+    return outcome;
+  };
+  assert.equal(await admit([gateThreadNode(FOCUS_FP)]), "admitted");
+  assert.match(await admit([gateThreadNode(FOCUS_FP), gateThreadNode("1111111111111111", "gate-bot", "T-other")]), /Actionable unresolved feedback/);
+  assert.match(await admit([gateThreadNode(FOCUS_FP), gateThreadNode(FOCUS_FP, "someone-else", "T-foreign")]), /Actionable unresolved feedback/);
+  assert.match(await admit([gateThreadNode("1111111111111111")]), /Actionable unresolved feedback/);
+  assert.match(await admit([gateThreadNode(FOCUS_FP)], false), /Actionable unresolved feedback/);
+  // A failed thread read after the coordination load leaves the flag false, so the refusal stands.
+  await withFocusRound(items, { reviewThreadNodes: [gateThreadNode(FOCUS_FP)] }, async ({ post, focus, control }) => {
+    control.failThreadsAfter = 1;
+    await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus }), /Actionable unresolved feedback/);
+    assert.ok(control.threadReads > 1, "the poster's own thread read ran and failed");
+  });
+  // A failed login lookup leaves the flag false, so the refusal stands.
+  await withFocusRound(items, { reviewThreadNodes: [gateThreadNode(FOCUS_FP)] }, async ({ post, focus, control }) => {
+    control.failUser = true;
+    await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus }), /Actionable unresolved feedback/);
+  });
+});
+
+test("entry: a Copilot review on an earlier head (already_fixed_needs_reply_resolve) admits a round whose only open thread is the gate thread of a deferred fingerprint", async () => {
+  const items = [{ fingerprint: FOCUS_FP, decision: "defer" }];
+  await withFocusRound(items, { reviewThreadNodes: [gateThreadNode(FOCUS_FP)], copilotOnEarlierHead: true }, async ({ post, focus }) => {
+    await post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus });
+  });
+  await withFocusRound(items, { reviewThreadNodes: [gateThreadNode("1111111111111111")], copilotOnEarlierHead: true }, async ({ post, focus }) => {
+    await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus }), /reply\/resolve/);
+  });
+});

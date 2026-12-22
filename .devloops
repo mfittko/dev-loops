@@ -7,6 +7,11 @@ inputSource: tracker
 refinement:
   maxCopilotRounds: 0
 
+ci:
+  # Every PR head of this repository gains the unfiltered CI workflow, so a
+  # head with no checks is never green.
+  headsNeverCheckless: true
+
 gates:
   # Fail-closed enforcement that gate verdicts were produced by the
   # fan-out/fan-in review sub-loop (executionMode fanout_fanin + a findings-log
@@ -194,7 +199,7 @@ workflow:
 localImplementation:
   lightMode:
     enabled: true
-    maxFiles: 2
+    maxFiles: 10
     maxLines: 40 # micro-PR ceiling (ADR 0108)
 
 # Model tiers (skills/docs/pre-pr-review-contract.md).
@@ -202,7 +207,8 @@ localImplementation:
 # switchable here in `models.tiers`; no other file needs to change. On Claude
 # every dispatch passes the resolved model as the Agent `model` parameter; the
 # agent frontmatter baked from built-in policy is only the fallback.
-#   low           routine roles: developer, fixer, dev-loop, gate-coordinator, docs, quality.
+#   low           routine roles: dev-loop, gate-coordinator, docs, quality.
+#   dev           developer and fixer.
 #   high          review, judge, refiner and every gate angle.
 #   pre-pr-strong the pre-push reviewer.
 # Roles resolve a model via resolveRoleModel(config, { role, harness }); phase
@@ -215,26 +221,31 @@ models:
       conductor: { model: gpt-6.3-astra }
       tiers:
         low: { model: gpt-6.2-sol }
+        dev: { model: gpt-6.2-sol }
         high: { model: gpt-6.3-astra }
         pre-pr-strong: { model: gpt-6.3-astra }
       roles:
         dev-loop: { model: gpt-6.3-astra }
         gate-coordinator: { model: gpt-6.3-astra }
+  # The `:high` suffix on a Pi value sets the Pi thinking level of that model.
   tiers:
     low:
       claude: sonnet
-      pi: openai-codex/gpt-6.2-sol
+      pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214
+    dev:
+      claude: sonnet
+      pi: openai-codex/gpt-6.2-sol:high
     high:
       claude: opus
-      pi: openai-codex/gpt-6.2-astra
+      pi: openai-codex/gpt-6.3-astra:high
     pre-pr-strong:
       claude: opus
-      pi: openai-codex/gpt-6.2-astra
+      pi: openai-codex/gpt-6.3-astra:high
   roleTiers:
     pre-push-reviewer: pre-pr-strong
     judge: high
-    developer: low
-    fixer: low
+    developer: dev
+    fixer: dev
     dev-loop: low
     gate-coordinator: low
 

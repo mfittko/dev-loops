@@ -92,8 +92,10 @@ the PR has exactly one closing issue reference; with no closing reference, a lon
 a folded entry is recorded by its Details marker in the verdict-body group it renders under (Deferred, Rejected or Not judged; only thread and Deferred-group markers carry issue=<pr>),
 a stamped thread by its thread marker (issue=<pr>) plus resolving reply. This tool never creates an issue. A fingerprint the
 target already lists is not appended again. A target that came from the closing
-relationship is released after its comment: the PR body stops closing it (ADR 3892)
-and the result carries closingRelationship { issue, released, reason, recovery }. A FILED thread's marker is stamped
+relationship is released after its comment when a Non-goals reopen line in the PR body names it
+(a non-last slice): the PR body stops closing it (ADR 3892). A last slice keeps its closing
+reference (ADR 4122; merge-pr files a follow-up issue after the merge). The result carries
+closingRelationship { issue, released, reason, recovery }. A FILED thread's marker is stamped
 \`disposition=deferred issue=<n>\` (n = the target's number) before it is resolved, so
 on a linked-issue target the deferral is never parked only in the thread marker and the ephemeral tmp
 findings ledger (on a PR target a stamped thread's marker and resolving reply are the record). A contract-violating disposition=deferred stamp — on a thread the judge did not

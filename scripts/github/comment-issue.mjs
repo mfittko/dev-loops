@@ -8,8 +8,6 @@ import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "./create-pr.mjs";
-import { applyDevloopsBoard } from "../projects/_resolve-project.mjs";
-import { main as reorderQueueItem } from "../projects/reorder-queue-item.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
 import {
@@ -39,15 +37,19 @@ Optional:
   --standing-authorization      Assert a recorded standing operator authorization. Clears
                                 only the Copilot body-disposition \`operator\` marker.
                                 Accepted forms: bare, =true, =1. Any other value keeps the refusal.
+  --operator-input              Relayed operator input that adds to or changes a spec. Posts the body
+                                unmarked. Bare form only; any =<value> is an error. Refused when the
+                                first non-empty line is already marked (see Marker).
 Marker: the posted body starts with \`<!-- dev-loops:comment -->\` unless its first non-empty line already
-starts with \`<!-- dev-loops:\` or is the grill results heading, so the grill's spec-changed check skips it.
-Refusal: a body with an operator-owned line (\`approve merge\`, \`approve release v<version>\`,
+starts with \`<!-- dev-loops:\` or is the grill results heading, so the grill's spec-changed check skips it,
+unless \`--operator-input\` is set, which posts the body unmarked so that it counts.
+Refusal: a body with an operator-owned line (\`approve merge\`, \`approve light-track\`, \`approve release v<version>\`,
 \`adr-tripwire:allow\`, or a Copilot \`operator\` marker without the flag) is refused with
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "issue": 17, "commentUrl": "https://github.com/owner/repo/issues/17#issuecomment-123" }
 Board: a grill results comment on a grill-clean \`prio:0\` or \`prio:1\` issue moves its card to Next Up
-(added when missing; \`prio:0\` then goes to the top). A repo with no board makes no board call. The
+(added when missing) and lands by its priority label. A repo with no board makes no board call. The
 step has a 20 s budget. A board failure writes one plaintext stderr line starting
 \`board: grill-clean promotion failed:\` and leaves exit 0 and the stdout JSON unchanged.
 Error output (stderr, JSON; the board line above is the one plaintext exception on exit 0):
@@ -70,6 +72,7 @@ export function parseCommentIssueCliArgs(argv) {
       "body-file": { type: "string" },
       "allowed-refs": { type: "string" },
       "standing-authorization": { type: "boolean" },
+      "operator-input": { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -84,6 +87,7 @@ export function parseCommentIssueCliArgs(argv) {
     bodyFile: undefined,
     allowedRefs: [],
     standingAuthorization: false,
+    operatorInput: false,
     jq: undefined,
     silent: false,
   };
@@ -122,6 +126,11 @@ export function parseCommentIssueCliArgs(argv) {
       options.standingAuthorization = token.value === undefined || /^(?:true|1)$/iu.test(String(token.value).trim());
       continue;
     }
+    if (token.name === "operator-input") {
+      if (token.value !== undefined) throw parseError("--operator-input takes no value");
+      options.operatorInput = true;
+      continue;
+    }
     if (token.name === "allowed-refs") {
       options.allowedRefs = parseAllowedRefsCsv(requireTokenValue(token, parseError), "--allowed-refs", parseError);
       continue;
@@ -146,17 +155,22 @@ export function parseCommentIssueCliArgs(argv) {
   return options;
 }
 
-const LOOP_COMMENT_MARKER = "<!-- dev-loops:comment -->";
+export const LOOP_COMMENT_MARKER = "<!-- dev-loops:comment -->";
 // Must equal RESULTS_COMMENT_HEADING in packages/core/src/loop/refinement-grill-state.mjs.
 const GRILL_RESULTS_HEADING = "## 🔬 Grill / refinement results";
 
 // A comment posted here is loop-owned, so the grill detector must not read it as a spec change.
 // The marker goes first unless the first non-empty line already marks the comment.
-const firstLine = (body) => body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
+// Relayed operator input is the exception: it stays unmarked so that the detector counts it.
+export const firstLine = (body) => body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
+
+export const isAlreadyMarked = (body) => {
+  const first = firstLine(body);
+  return first.startsWith("<!-- dev-loops:") || first === GRILL_RESULTS_HEADING;
+};
 
 function withLoopCommentMarker(body) {
-  const first = firstLine(body);
-  return first.startsWith("<!-- dev-loops:") || first === GRILL_RESULTS_HEADING ? body : `${LOOP_COMMENT_MARKER}\n${body}`;
+  return isAlreadyMarked(body) ? body : `${LOOP_COMMENT_MARKER}\n${body}`;
 }
 
 // Post the comment via `gh issue comment`, then read its URL back from
@@ -164,14 +178,18 @@ function withLoopCommentMarker(body) {
 // success — capture it so callers don't need a follow-up read.
 export async function commentIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
   // Resolve once here so the check sees the same text that is posted (stdin reads once).
-  const body = withLoopCommentMarker(await resolveCommentBody(options));
+  const resolved = await resolveCommentBody(options);
+  if (options.operatorInput && isAlreadyMarked(resolved)) {
+    throw new Error("--operator-input refused: the first non-empty line is a dev-loops marker or the grill results heading, so the comment would stay uncounted. Remove that line and rerun.");
+  }
+  const body = options.operatorInput ? resolved : withLoopCommentMarker(resolved);
   return coreCommentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
 }
 
 const GRILL_BOARD_BUDGET_MS = 20000;
 
 // Best-effort board step after a grill results comment: a grill-clean issue with `prio:0` or `prio:1`
-// moves to Next Up (added when missing); `prio:0` then goes to the top. A card in In Progress, Done
+// moves to Next Up (added when missing) and lands by its priority label. A card in In Progress, Done
 // or On hold stays. Returns the failure text, or null when it succeeded or had nothing to do.
 async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun, budgetMs }) {
   // Board config lives at the repo root, whatever subdirectory the command runs from.
@@ -200,8 +218,7 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run }) {
     const read = await run("gh", ["api", `repos/${repo}/issues/${issue}`, "--jq", "{pr: (.pull_request != null), labels: [.labels[].name]}"], env);
     if (read.code !== 0) throw new Error(read.stderr?.trim() || `gh exit code ${read.code}`);
     const { pr, labels } = JSON.parse(read.stdout);
-    const top = labels.includes("prio:0");
-    if (pr || !(top || labels.includes("prio:1"))) return null;
+    if (pr || !(labels.includes("prio:0") || labels.includes("prio:1"))) return null;
     const facts = await fetchSpecChangeFacts({ repo, number: issue, env, runChild: run });
     const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
       body: facts.body,
@@ -215,18 +232,13 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run }) {
     const nextUp = columnNames[LOGICAL_COLUMN.NEXT_UP];
     const board = await enqueueBoardItem({ repo, itemNumber: issue, column: nextUp, cwd, env, runChild: run });
     if (!board.enqueued) return board.reason;
-    let status = board.status;
-    if (board.alreadyPresent && status !== nextUp) {
-      if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], "On hold"].includes(status)) return null;
-      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: status });
+    // QUEUE-NEXT-UP-PRIORITY-ORDER: the add and the move place the card by its priority label.
+    if (board.placement?.ok === false) return board.placement.reason;
+    if (board.alreadyPresent && board.status !== nextUp) {
+      if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], "On hold"].includes(board.status)) return null;
+      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status });
       if (moved.skipped) return moved.reason;
-      if (moved.result.item.unchanged) return null;
-      status = moved.result?.item?.newColumn;
-    }
-    if (top && status === nextUp) {
-      const args = { repo, _subcommand: "move-to-top", _positional: [String(issue)] };
-      applyDevloopsBoard(args, cwd);
-      await reorderQueueItem(args, { env, runChild: run });
+      if (moved.result?.placement?.ok === false) return moved.result.placement.reason;
     }
     return null;
   } catch (error) {

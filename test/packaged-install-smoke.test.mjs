@@ -161,6 +161,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       ["loop", "ui-review-drive", "--help"],
       ["loop", "ui-review-diagnose", "--help"],
       ["loop", "ui-review-report", "--help"],
+      ["loop", "ui-review-submit", "--help"],
       ["loop", "ui-review-teardown", "--help"],
       ["loop", "visual-grill-capture", "--help"],
       // Resolves the new scripts/loop -> scripts/github cross-module import

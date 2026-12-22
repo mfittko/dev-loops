@@ -22,20 +22,21 @@ import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mj
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
+import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile } from "./_operator-focus.mjs";
 
-const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--allowed-file <path>]... [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>]]
-       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>]
-Derives the coordinator work order from the resolved handoff envelope. The allowed-file list
-always includes changes/<issue>-*.md (the PR number for a unit without an issue).
-A fresh entry (--entry fresh) has no startup output: its context holds the target, the route flags (--review, --ui-review, --lightweight, --auto) and the start values as the typed startup field and no handoff, and the role template tells the coordinator to run loop startup itself with those flags. The start is exactly one of --issue, --pr, --spike, --plan-file or an issue-less --lightweight, the same exclusions as loop startup. A --spike or --plan-file start carries its path (resolved against the working directory) as startup.spike or startup.planFile. An issue-less --lightweight start needs --lightweight-text <text>, an input of this emitter only because loop startup takes no text: the context carries it as startup.lightweightText, the task of the coordinator, and the text is required and refused anywhere else. The unit of such a start is keyed by spike-, plan- or light- and 16 hex of the sha256 of the path or the trimmed text, in place of the number: the same start emitted again supersedes the earlier unit and another path or text is another unit. Every refusal carries a recovery.
+const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>] [--operator-focus-file <path>]]
+       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight | --ux-refine] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>] [--operator-focus-file <path>]
+--operator-focus-file <path> (every entry, with --harness) validates the orchestrator's focus file (GATE-EXEC-OPERATOR-FOCUS), writes a normalized copy next to the unit and stores operatorFocus { path, round?, items? } in the order. The focus bytes change the digest and so the unit; a malformed file refuses before materialization.
+Derives the coordinator work order from the resolved handoff envelope. The order names no file allowlist.
+A fresh entry (--entry fresh) has no startup output: its context holds the target, the route flags (--review, --ui-review, --ux-refine, --lightweight, --auto) and the start values as the typed startup field and no handoff, and the role template tells the coordinator to run loop startup itself with those flags. The start is exactly one of --issue, --pr, --spike, --plan-file or an issue-less --lightweight, the same exclusions as loop startup. A --spike or --plan-file start carries its path (resolved against the working directory) as startup.spike or startup.planFile. An issue-less --lightweight start needs --lightweight-text <text>, an input of this emitter only because loop startup takes no text: the context carries it as startup.lightweightText, the task of the coordinator, and the text is required and refused anywhere else. The unit of such a start is keyed by spike-, plan- or light- and 16 hex of the sha256 of the path or the trimmed text, in place of the number: the same start emitted again supersedes the earlier unit and another path or text is another unit. A --ux-refine start is keyed ux-<n> by its issue number: it never supersedes the implementation unit of the issue, and a second --ux-refine start for the issue supersedes the first. Every refusal carries a recovery.
 The order pins each handoff required read (kind, path, sha256, bytes) and, when materialized, its role template, stored under <tmp-root>/role-templates/ (ADR 2482).
 With --harness and --entry it also materializes the order under <tmp-root>/coordinator-work-orders/ (one order-<executionIdentity>.md per execution)
 (default: the main checkout's tmp/) and prints {ok,workOrderRef,workOrderDigest,executionIdentity,
 dispatchPrompt,dispatchPayload,planPath}. Dispatch dispatchPayload unchanged. A changed order has a new
 digest and ref; a resume re-emits the same ref under a fresh execution identity. Any other harness refuses.
 Codex emits {task_name,message,fork_turns:"none"} plus non-null native model/reasoning_effort
-from models.harnesses.codex.conductor. The claude payload adds the config-resolved dev-loop role
-model when it is non-null. Config errors stop before materialization for codex and claude; native rejection
+from models.harnesses.codex.conductor. The claude and pi payloads add the config-resolved dev-loop role
+model when it is non-null. Config errors stop before materialization for codex, claude and pi; native rejection
 must stop dispatch without dropping overrides or launching an inherited replacement.
 After the exact pull, verify/read codexBootstrap
 contracts from the emitting toolchain before scoped work. Native dispatch has no cwd argument.
@@ -45,15 +46,16 @@ A failure ignores --fields and --jq.
 Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage on success output.`;
 
 // ref = coordinator:<owner/repo>#<unit key>:<entry>:<12 hex of the digest>; executionIdentity = c<emit ms>-<8 hex>.
-// The unit key is the issue or PR number, or spike-|plan-|light- and 16 hex of the sha256 of the start (see unitKey).
-const COORDINATOR_REF_RE = /^coordinator:([^/\s#]+\/[^/\s#]+)#(\d+|(?:spike|plan|light)-[0-9a-f]{16}):(queue|direct|fresh):([0-9a-f]{12})$/;
+// The unit key is the issue or PR number, ux-<n> for a --ux-refine start, or spike-|plan-|light- and 16 hex of the sha256 of the start (see unitKey).
+const COORDINATOR_REF_RE = /^coordinator:([^/\s#]+\/[^/\s#]+)#(\d+|ux-\d+|(?:spike|plan|light)-[0-9a-f]{16}):(queue|direct|fresh):([0-9a-f]{12})$/;
 const ENTRIES = ["queue", "direct", "fresh"];
-const FRESH_ONLY_OPTIONS = ["issue", "pr", "spike", "plan-file", "review", "ui-review", "lightweight", "lightweight-text", "auto"];
+const FRESH_ONLY_OPTIONS = ["issue", "pr", "spike", "plan-file", "review", "ui-review", "ux-refine", "lightweight", "lightweight-text", "auto"];
 const HELP_RECOVERY = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms";
 const TOOLCHAIN_ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
 
 /** The unit key of a work order: its issue or PR number, or, for a start with neither, a hash of the spike path, the plan-file path or the trimmed issue-less lightweight text (never a number, always filesystem-safe). */
 function unitKey({ target, startup = {} }) {
+  if (startup.uxRefine && target.issue) return `ux-${target.issue}`; // read-only start: never supersedes the implementation unit of the issue
   if (target.issue ?? target.pr) return String(target.issue ?? target.pr);
   const [kind, value] = startup.spike !== undefined ? ["spike", startup.spike] : startup.planFile !== undefined ? ["plan", startup.planFile] : ["light", startup.lightweightText?.trim() ?? ""];
   return `${kind}-${materializationHash(value).slice("sha256:".length, "sha256:".length + 16)}`;
@@ -190,9 +192,9 @@ registerWorkOrderRole("coordinator", {
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
   let values;
   const options = {
-    input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" }, "allowed-file": { type: "string", multiple: true },
-    harness: { type: "string" }, entry: { type: "string" }, "tmp-root": { type: "string" },
-    review: { type: "boolean" }, "ui-review": { type: "boolean" }, lightweight: { type: "boolean" }, auto: { type: "boolean" },
+    input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" },
+    harness: { type: "string" }, entry: { type: "string" }, "tmp-root": { type: "string" }, "operator-focus-file": { type: "string" },
+    review: { type: "boolean" }, "ui-review": { type: "boolean" }, "ux-refine": { type: "boolean" }, lightweight: { type: "boolean" }, auto: { type: "boolean" },
     spike: { type: "string" }, "plan-file": { type: "string" }, "lightweight-text": { type: "string" },
     help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
   };
@@ -212,28 +214,35 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       return 0;
     }
     const fresh = values.entry === "fresh";
-    if (fresh ? values.input || values["allowed-file"] || !values.harness : !values.input) {
-      return fail(fresh ? "--entry fresh takes --harness and one start (--repo with --issue, --pr, --spike, --plan-file or an issue-less --lightweight), and no --input or --allowed-file" : "--input is required", USAGE, undefined, undefined, HELP_RECOVERY);
+    if (fresh ? values.input || !values.harness : !values.input) {
+      return fail(fresh ? "--entry fresh takes --harness and one start (--repo with --issue, --pr, --spike, --plan-file or an issue-less --lightweight), and no --input" : "--input is required", USAGE, undefined, undefined, HELP_RECOVERY);
     }
-    if (!fresh && FRESH_ONLY_OPTIONS.some((option) => values[option] !== undefined)) return fail("--issue, --pr, --spike, --plan-file, --review, --ui-review, --lightweight, --lightweight-text and --auto apply only to --entry fresh", USAGE, undefined, undefined, HELP_RECOVERY);
+    if (!fresh && FRESH_ONLY_OPTIONS.some((option) => values[option] !== undefined)) return fail("--issue, --pr, --spike, --plan-file, --review, --ui-review, --ux-refine, --lightweight, --lightweight-text and --auto apply only to --entry fresh", USAGE, undefined, undefined, HELP_RECOVERY);
     if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE, undefined, undefined, HELP_RECOVERY);
     if (values.harness) assertDispatchAdapter("coordinator", values.harness); // refuse before input consumption or materialization
+    if (values["operator-focus-file"] === "") return fail("--operator-focus-file must not be an empty value", USAGE, undefined, undefined, "pass the path of the operator focus file, or omit the flag");
+    if (values["operator-focus-file"] !== undefined && !values.harness) return fail("--operator-focus-file needs --harness and --entry: the focus rides the materialized order", USAGE, undefined, undefined, HELP_RECOVERY);
+    // A malformed focus file refuses here, before any materialization.
+    const focus = await readOperatorFocusFile(values["operator-focus-file"] && path.resolve(cwd, values["operator-focus-file"])).catch((error) => {
+      if (!(error instanceof OperatorFocusRefusal)) throw error;
+      throw new WorkOrderRefusal("invalid_operator_focus", error.message, false, `run \`dev-loops-run cli/index.mjs gate check-operator-focus --operator-focus-file ${values["operator-focus-file"]}\`, fix the file, then emit again`);
+    });
     if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`, false, `operator: rerun the emitter with --entry ${ENTRIES.join(", ")} (one of them)`);
-    const dispatchConfig = values.harness === "codex" || values.harness === "claude"
+    const dispatchConfig = values.harness === "codex" || values.harness === "claude" || values.harness === "pi"
       ? assertConfigLoaded(await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })) : null;
     const nativeOverrides = values.harness === "codex" ? resolveConductorDispatch(dispatchConfig, { harness: "codex" }).nativeOverrides : {};
-    const model = values.harness === "claude" ? resolveRoleModel(dispatchConfig.config, { role: "dev-loop", harness: "claude" }) : null;
+    const model = values.harness === "claude" || values.harness === "pi" ? resolveRoleModel(dispatchConfig.config, { role: "dev-loop", harness: values.harness }) : null;
     const absolute = (p) => (p === undefined || p.trim() === "" ? p : path.resolve(cwd, p)); // a blank path stays blank: the builder refuses it
     const asCount = (text) => (text === undefined ? undefined : /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN);
     const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
     const bootstrap = values.harness === "codex" ? codexBootstrap(cwd) : undefined;
     const built = fresh
       ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr), startup: Object.fromEntries([
-        ["review", values.review], ["uiReview", values["ui-review"]], ["lightweight", values.lightweight], ["auto", values.auto],
+        ["review", values.review], ["uiReview", values["ui-review"]], ["uxRefine", values["ux-refine"]], ["lightweight", values.lightweight], ["auto", values.auto],
         // `loop startup` resolves a path against its cwd (path.resolve); the context carries the absolute path so the coordinator's cwd cannot change the start.
         ["spike", absolute(values.spike)], ["planFile", absolute(values["plan-file"])], ["lightweightText", values["lightweight-text"]?.trim()],
       ].filter(([, value]) => value !== undefined && value !== false)) })
-      : buildCoordinatorWorkOrder({ envelope, allowedFiles: values["allowed-file"] ?? [], pinnedReads: await pinHandoffReads(envelope?.requiredReads) });
+      : buildCoordinatorWorkOrder({ envelope, pinnedReads: await pinHandoffReads(envelope?.requiredReads) });
     let workOrder = bootstrap ? { ...built.workOrder, codexBootstrap: bootstrap } : built.workOrder;
     let workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
     const out = { ok: true, workOrder, workOrderDigest };
@@ -249,6 +258,16 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
       const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`];
       workOrder = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot, keys }) };
+      // The normalized copy is named by its own bytes, so the path never depends on the digest that pins `round` and `items`.
+      if (focus) {
+        const text = `${JSON.stringify(focus)}\n`;
+        const focusPath = path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(workOrder.target.repo), unitKey(workOrder), `operator-focus-${materializationHash(text).slice(7, 23)}.json`);
+        await mkdir(path.dirname(focusPath), { recursive: true });
+        const tempPath = `${focusPath}.tmp-${randomBytes(4).toString("hex")}`;
+        await writeFile(tempPath, text);
+        await rename(tempPath, focusPath);
+        workOrder = { ...workOrder, operatorFocus: { path: focusPath, ...focus }, ...operatorFocusDigestEntry(focus) };
+      }
       assertContextReads("coordinator", { requiredReads: workOrder.handoff?.requiredReads ?? [], suggestedReads: workOrder.suggestedReads }, resolveRepoRoot(cwd));
       workOrderDigest = digestWorkOrder(workOrder);
       const unit = await materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry: values.entry, tmpRoot });

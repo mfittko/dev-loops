@@ -126,6 +126,8 @@ test("workflow preserves native inventory runs and read-only PR consumption with
     assert.match(gate.if, /github.ref == format\('refs\/heads\/\{0\}', github.event.repository.default_branch\)/);
   }
   assert.equal(jobs["publish-timings"]["continue-on-error"], true);
+  // A status function disables the implicit success(), which skips the job when a smoke job was skipped.
+  assert.match(jobs["publish-timings"].if, /!cancelled\(\) && needs\.verify\.result == 'success'/);
   assert.ok(jobs.verify.needs.includes("verify-suite"));
 });
 

@@ -276,7 +276,7 @@ export async function captureDescriptorScreen(
     }
     const { config } = await loadConfig({ repoRoot });
     const recipe = resolveUiReviewDriveRecipe(config);
-    browser = await launchBrowser();
+    browser = await launchBrowser({ repoRoot });
     const context = await browser.newContext();
     const page = await context.newPage();
     if (recipe) {

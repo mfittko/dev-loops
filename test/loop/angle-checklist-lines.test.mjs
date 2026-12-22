@@ -9,9 +9,10 @@ import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
 // A1, A2, A5 and A7 merged into K2, I2, CS1 and PK1 (same-angle duplicates).
 const A_LINES = {
   K2: ["holistic", "confirm it accepts exactly what the producer now emits"],
-  I2: ["input-validation", "(quoting, continuations, substitutions, abbreviations, nesting, case)"],
+  I2: ["input-validation", "shell parser"],
+  C4: ["coverage", "one test per trigger it names"],
   A3: ["state-concurrency", "retained versus live copies, interrupted writes, symlinks and stale remote refs"],
-  A4: ["contract-surface", "Trace each refusal remedy and documented command through the target CLI parser"],
+  A4: ["contract-surface", "rebuild its argv"],
   CS1: ["contract-surface", "skills/docs, docs/decisions, exit-code tables and JSDoc"],
   A6: ["determinism", "caller cwd, a checkout subdirectory, relative path arguments, inherited GIT_* env vars"],
   A8: ["contradiction-lens", "Check each new instruction against agents/*.agent.md"],

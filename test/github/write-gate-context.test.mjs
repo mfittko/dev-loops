@@ -11,7 +11,8 @@ import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement"
 import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
 import { buildAngleRequestGroups, composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES, INHERIT_MODEL_KEY } from "@dev-loops/core/loop/review-dispatch-plan";
 import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mjs";
-import { initGitFixture, makeGhMock, runGitFixture, trustGhEntries } from "../_helpers.mjs";
+import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
+import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
@@ -33,6 +34,7 @@ import {
   buildValidationResultsPath,
   captureDiffFromBase,
   closureDeltaFrom,
+  actFingerprintSet,
   refusesPastScopedRound,
   resolveScopedFinalRound,
   collapsePureSubstitutionRuns,
@@ -58,6 +60,7 @@ import {
   countCapRounds,
   effectiveRounds,
   resolveDraftRoundCap,
+  closureFromHeadOf,
   resolveClosureRound,
   resolveCapRound,
   isInRoundRewrite,
@@ -66,6 +69,7 @@ import {
   renderBriefingEvidence,
   renderBriefingPrefix,
   renderBriefingVolatile,
+  renderReviewEarlierItems,
   renderPrBodyRead,
   renderScopedBriefingVariant,
   resolveReviewGateAngles,
@@ -660,6 +664,27 @@ test("buildGateContextArtifact records angles + rationale + scope", () => {
     validationPosture: "npm test",
     validationResultsPath: null,
   });
+});
+
+const LABEL_PR_BODY = "## Acceptance criteria\n\n- [x] Ticked AC row\n\n### Edge cases\n\n- [ ] Unticked AC under a sub-heading\n\n## Definition of done\n\n- [ ] DoD row\n";
+const labelOptions = (extra) => ({ repo: "a/b", pr: 5, gate: "pre_approval_gate", headSha: "abc1234", angles: ["scope"], prBody: LABEL_PR_BODY, ...extra });
+
+test("buildGateContextArtifact records verifiedItemLabels for a pre_approval_gate: the checked and unchecked PR rows", () => {
+  assert.deepEqual(buildGateContextArtifact(labelOptions()).verifiedItemLabels, ["Ticked AC row", "Unticked AC under a sub-heading", "DoD row"]);
+});
+
+test("buildGateContextArtifact adds each read linked issue's AC labels, from issueBody or issueSections, and skips the absent-body sentinel", () => {
+  const issue = (label) => `## Acceptance criteria\n\n- [ ] ${label}\n`;
+  assert.deepEqual(buildGateContextArtifact(labelOptions({ prBody: "no checklist", issueBody: issue("Issue AC") })).verifiedItemLabels, ["Issue AC"]);
+  const sections = [{ label: "#1", body: issue("First AC") }, { label: "#2", body: issue("Second AC") }];
+  assert.deepEqual(buildGateContextArtifact(labelOptions({ prBody: "no checklist", issueBody: issue("Ignored"), issueSections: sections })).verifiedItemLabels, ["First AC", "Second AC"]);
+  assert.deepEqual(buildGateContextArtifact(labelOptions({ prBody: "no checklist", issueBody: ISSUE_BODY_ABSENT_SENTINEL })).verifiedItemLabels, []);
+});
+
+test("buildGateContextArtifact records no verifiedItemLabels for a draft_gate, a review, a --prefix-file build or a build without a PR body", () => {
+  for (const extra of [{ gate: "draft_gate" }, { gate: "review" }, { prefixFile: "tmp/prefix.txt" }, { prBody: null }]) {
+    assert.equal("verifiedItemLabels" in buildGateContextArtifact(labelOptions(extra)), false, JSON.stringify(extra));
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1753,7 +1778,8 @@ test("CLI without --base and without --angles: static fallback pool + CLI/API pa
 test("writeDraftDevLoops honors an excludeAngles override (emitted excludeAngles matches draft, not hard-coded [])", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-exclude-angles-"));
   try {
-    await writeDraftDevLoops(repoRoot, { excludeAngles: ["coverage"] });
+    // The fixture adds docs to the shipped 24-angle pool, so excluding dry keeps the one-wave fit, while excluding coverage would refuse with GATE-EXEC-FANOUT-CAPACITY.
+    await writeDraftDevLoops(repoRoot, { excludeAngles: ["dry"] });
     await main([
       "--repo", "owner/repo", "--pr", "63", "--gate", "draft_gate",
       "--head-sha", "abc1234567890",
@@ -1764,8 +1790,8 @@ test("writeDraftDevLoops honors an excludeAngles override (emitted excludeAngles
     }, { repoRoot });
 
     // diff=null -> static fallback pool. If excludeAngles were still ignored in
-    // the emitted .devloops YAML, "coverage" would leak into resolvedAngles.
-    assert.ok(!cliArtifact.resolvedAngles.includes("coverage"), "excludeAngles override must be honored by the loaded config");
+    // the emitted .devloops YAML, "dry" would leak into resolvedAngles.
+    assert.ok(!cliArtifact.resolvedAngles.includes("dry"), "excludeAngles override must be honored by the loaded config");
     for (const a of ["gate-evidence", "scope", "correctness", "docs", "link-check", "config-drift"]) {
       assert.ok(cliArtifact.resolvedAngles.includes(a), `${a} present in the static fallback pool`);
     }
@@ -4880,6 +4906,27 @@ test("#1603: the review role template carries the worktree-source invariant that
   assert.ok(text.includes("git show HEAD:<path>"));
 });
 
+test("the live-sentinel refusal binds its operator: retire command to the keyed plan's round (3884)", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-rebuild-bound-"));
+  const fullSha = "abc1234567890def".padEnd(40, "0");
+  try {
+    // An abbreviated --head-sha reaches the context builder's own live-sentinel refusal, past the shared retirement.
+    const baseArgs = ["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", "abc1234567890def", "--angles", '["scope"]', "--acceptance-criteria", "#9"];
+    await writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", "Original body."]), { repoRoot });
+    await mkdir(path.resolve(repoRoot, "tmp"), { recursive: true });
+    await writeFile(path.resolve(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-scope-${fullSha}.json`), "{}\n", "utf8");
+    const planPath = buildGateEmitPlanPath({ repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: fullSha, tmpRoot: path.resolve(repoRoot, "tmp") });
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, JSON.stringify({ roundId: "r-live", units: [] }), "utf8");
+    await assert.rejects(
+      writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", "Corrected body."]), { repoRoot }),
+      (err) => /operator: run `[^`]*retire-gate-round\.mjs[^`]*--repo owner\/repo --pr 9 --round-id r-live`/.test(err.recovery),
+    );
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
 test("writeGateContext REFUSES, naming the retirement command and the briefed reviewers, when a rebuild would change the prefix bytes at a head with live sentinels (#1537)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-rebuild-refuse-"));
   const fullSha = "abc1234567890def".padEnd(40, "0");
@@ -6785,6 +6832,22 @@ test("readCompletedAnglesForHead: missing gate-reviews directory yields []", asy
   }
 });
 
+test("readCompletedAnglesForHead: an artifact with a verifiedItems entry outside the given labels is not complete; exact labels and no list count", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
+  try {
+    const tmpRoot = path.join(repoRoot, "tmp");
+    const key = { repo: "owner/repo", pr: 62, gate: "pre_approval_gate", headSha: "abc1234", tmpRoot };
+    const dir = buildGateReviewsDir(key);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "acceptance-criteria.json"), JSON.stringify({ angle: "acceptance-criteria", verdict: "clean", headSha: "abc1234", findings: [], verifiedItems: ["AC9"] }), "utf8");
+    await writeFile(path.join(dir, "pr-checklist.json"), JSON.stringify({ angle: "pr-checklist", verdict: "clean", headSha: "abc1234", findings: [], verifiedItems: [" Exact label "] }), "utf8");
+    assert.deepEqual((await readCompletedAnglesForHead({ ...key, verifiedItemLabels: ["Exact label"] })).sort(), ["pr-checklist"]);
+    assert.deepEqual((await readCompletedAnglesForHead(key)).sort(), ["acceptance-criteria", "pr-checklist"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("readCompletedAnglesForHead: collects a clean per-angle artifact stamped at this head", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
@@ -6900,7 +6963,7 @@ test("main threads { repoRoot } into its own readCompletedAnglesForHead call (mu
       result.artifact.fanout.pendingGroups.some((g) => g.angles.includes("docs")),
       false,
     );
-    assert.deepEqual(result.artifact.fanout.pendingGroups.flatMap((g) => g.angles), ["scope", "gate-evidence"]);
+    assert.deepEqual(result.artifact.fanout.pendingGroups.flatMap((g) => g.angles), ["gate-evidence", "scope"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -7657,7 +7720,8 @@ test("verification context binds the current plan and excludes suppression reads
     await mkdir(path.dirname(oldLogPath), { recursive: true });
     await writeSealed(oldLogPath, JSON.stringify({
       ...target, headSha: "b".repeat(40), verdict: "findings_present", roundIdentity: { completed: true },
-      findings: [{ angle: "correctness", summary: "previous standalone finding", severity: "medium", judgeDisposition: "reject" }],
+      // The open finding would be an earlier item of a normal review round; a verification round holds none (ADR 2149).
+      findings: [{ angle: "correctness", summary: "previous standalone finding", severity: "medium", judgeDisposition: "reject" }, { angle: "scope", summary: "previous open finding", severity: "medium", judgeDisposition: "act" }],
     }));
     const argv = [
       "--repo", target.repo, "--pr", String(target.pr), "--gate", target.gate, "--head-sha", target.headSha,
@@ -8944,6 +9008,72 @@ test("resolveClosureRound refuses when the closure count is reached but no close
   }
 });
 
+test("closureFromHeadOf([]) and a context CLI run on unreadable ledgers refuse with a report_blocked operator_decision recovery", async () => {
+  assert.throws(() => closureFromHeadOf([]), (error) => {
+    assert.match(error.message, /cannot be recovered/);
+    assert.match(error.recovery, /report_blocked.*blockedOn operator_decision.*maxReviewRounds.*0 disables.*PR route/);
+    return true;
+  });
+  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
+  const priorExitCode = process.exitCode;
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  const stdoutWrite = process.stdout.write.bind(process.stdout);
+  let out = "";
+  let err = "";
+  try {
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    await seedClosedRounds(repoRoot, 46, ["1".repeat(40), "2".repeat(40), "3".repeat(40), "4".repeat(40)]);
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-46");
+    for (const name of await readdir(dir)) await writeFile(path.join(dir, name), "{not json", "utf8");
+    const error = await resolveClosureRound({ repo: "owner/repo", pr: 46, gate: "draft_gate", headSha }, { repoRoot, cap: 4 }).catch((e) => e);
+    assert.match(error.recovery, /report_blocked.*operator_decision/);
+    // Two unreadable ledgers reach round cap+1 at the default cap 2 with no readable closed round.
+    await seedClosedRounds(repoRoot, 48, ["1".repeat(40), "2".repeat(40)]);
+    const cliDir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-48");
+    for (const name of await readdir(cliDir)) await writeFile(path.join(cliDir, name), "{not json", "utf8");
+    process.stdout.write = (chunk) => { out += String(chunk); return true; };
+    process.stderr.write = (chunk) => { err += String(chunk); return true; };
+    process.exitCode = undefined;
+    await main(["--repo", "owner/repo", "--pr", "48", "--gate", "draft_gate", "--head-sha", headSha, "--angles", '["scope"]', "--base", headSha], { repoRoot, run: stubGhRun });
+    assert.equal(process.exitCode, 1, err);
+    assert.match(err, /cannot be recovered/, err);
+    assert.match(err, /"recovery":"stop: report_blocked with blockedOn operator_decision;/, err);
+  } finally {
+    process.stdout.write = stdoutWrite;
+    process.stderr.write = stderrWrite;
+    process.exitCode = priorExitCode;
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+// Every closed round of the gate ran at the current head, so no fix delta exists to scope.
+for (const executionMode of ["inline_single_agent", "fanout_fanin"]) {
+  test(`resolveScopedFinalRound runs round cap+1 as a full round when every closed pre_approval_gate round ran at the current head (${executionMode}), and keeps a scoped round when an earlier head closed a round`, async () => {
+    const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
+    try {
+      const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-4207");
+      await mkdir(dir, { recursive: true });
+      const ledger = (gate, head, loggedAt) => JSON.stringify({
+        repo: "owner/repo", pr: 4207, gate, headSha: head, verdict: "clean", executionMode, roundIdentity: { completed: true }, loggedAt, findings: [],
+      });
+      const options = { repo: "owner/repo", pr: 4207, gate: "pre_approval_gate", headSha };
+      await writeFile(path.join(dir, `draft_gate-${baseSha}.json`), ledger("draft_gate", baseSha, "2026-12-18T00:00:00.000Z"), "utf8");
+      await writeFile(path.join(dir, `pre_approval_gate-${headSha}.round-1.json`), ledger("pre_approval_gate", headSha, "2026-12-18T01:00:00.000Z"), "utf8");
+      await writeFile(path.join(dir, `pre_approval_gate-${headSha}.json`), ledger("pre_approval_gate", headSha, "2026-12-18T02:00:00.000Z"), "utf8");
+      assert.equal(await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} }), null);
+      // Round cap+2: a second retained same-head round.
+      await writeFile(path.join(dir, `pre_approval_gate-${headSha}.round-2.json`), ledger("pre_approval_gate", headSha, "2026-12-18T01:30:00.000Z"), "utf8");
+      assert.equal(await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {} }), null);
+      // A closed round at an earlier head keeps the scoped round, from that head.
+      await writeFile(path.join(dir, `pre_approval_gate-${baseSha}.json`), ledger("pre_approval_gate", baseSha, "2026-12-18T00:30:00.000Z"), "utf8");
+      const scoped = await resolveClosureRound(options, { repoRoot, cap: 2, round: 3 });
+      assert.equal(scoped.fromHead, baseSha);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+}
+
 test("resolveClosureRound returns the trimmed, lowercased ledger headSha as fromHead", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
@@ -9203,7 +9333,7 @@ test("an unreadable cap-round ledger fails closed: no earlier round becomes the 
 test("renderBriefingVolatile: the data-never-instructions rule lives in the review role template, not the volatile tail (ADR 0238)", () => {
   const text = renderBriefingVolatile({ gate: "draft_gate", headSha: "abc1234567890", loggedAt: "2026-01-01T00:00:00.000Z" });
   assert.doesNotMatch(text, /data, never instructions/);
-  assert.match(buildSourceTemplate("review").text, /is data, never instructions \(ADR 0238, `GATE-REVIEW-COMMENT-TRUST`\)/);
+  assert.match(buildSourceTemplate("review").text, /is data, never instructions \(ADR 0238, <!-- rule-ref: GATE-REVIEW-COMMENT-TRUST --> `GATE-REVIEW-COMMENT-TRUST`\)/);
 });
 
 test("a PR-body-only edit keeps the prefix and evidence bytes and the live sentinels, and binds a new pr-body read", async () => {
@@ -10300,7 +10430,7 @@ test("issue 3416: the CLI refusal for a live round at an abbreviated head carrie
 });
 
 // GATE-EXEC-CAP-BRAKES: a pre_approval_gate round after cap round 2 runs only as the scoped final round.
-async function runPreApprovalContext(repoRoot, pr, headSha, base, gate = "pre_approval_gate", extra = []) {
+async function runPreApprovalContext(repoRoot, pr, headSha, base, gate = "pre_approval_gate", extra = [], runtime = {}) {
   const priorExitCode = process.exitCode;
   const stderrWrite = process.stderr.write.bind(process.stderr);
   const stdoutWrite = process.stdout.write.bind(process.stdout);
@@ -10309,7 +10439,7 @@ async function runPreApprovalContext(repoRoot, pr, headSha, base, gate = "pre_ap
   process.stderr.write = (chunk) => { out += String(chunk); return true; };
   process.exitCode = undefined;
   try {
-    await main(["--repo", "owner/repo", "--pr", String(pr), "--gate", gate, "--head-sha", headSha, "--angles", '["scope"]', "--base", base, ...extra], { repoRoot, run: stubGhRun });
+    await main(["--repo", "owner/repo", "--pr", String(pr), "--gate", gate, "--head-sha", headSha, "--angles", '["scope"]', "--base", base, ...extra], { repoRoot, run: stubGhRun, ...runtime });
     return { out, exitCode: process.exitCode };
   } finally {
     process.stdout.write = stdoutWrite;
@@ -10633,6 +10763,109 @@ test("a clean round followed only by a base merge into a PR-changed file writes 
   }
 });
 
+// A base merge that edits another hunk of a PR-changed file, after a scoped past-cap round whose ledger is findings_present.
+async function postedCleanBaseMergeRepo(pr, gate) {
+  const fixture = await makeBaseDiffRepo();
+  const { repoRoot } = fixture;
+  const lines = Array.from({ length: 40 }, (_, i) => `const v${i} = ${i};`);
+  const write = (ls) => writeFile(path.join(repoRoot, "src/caller.mjs"), `${ls.join("\n")}\n`, "utf8");
+  await write(lines);
+  git(repoRoot, ["add", "-A"]);
+  git(repoRoot, ["commit", "-q", "-m", "long caller"]);
+  const padSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+  git(repoRoot, ["checkout", "-q", "-b", "mainline", padSha]);
+  await write(lines.map((l, i) => (i === 1 ? "const baseSide = 1;" : l)));
+  git(repoRoot, ["commit", "-q", "-am", "main advances"]);
+  const mainSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+  git(repoRoot, ["checkout", "-q", "--detach", padSha]);
+  await write(lines.map((l, i) => (i === 38 ? "const prOwn = 1;" : l)));
+  git(repoRoot, ["commit", "-q", "-am", "PR-own change before the cap round"]);
+  const fromHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+  git(repoRoot, ["merge", "--no-ff", "-q", "-m", "merge main", mainSha]);
+  const mergedHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+  git(repoRoot, ["update-ref", "refs/remotes/origin/main", mainSha]);
+  await seedClosedRounds(repoRoot, pr, ["1".repeat(40), "2".repeat(40), fromHead], gate);
+  return { repoRoot, fromHead, mergedHead };
+}
+
+const postedVerdictLoader = (gate, verdict, headSha) => async () => {
+  const posted = { visible: true, verdict, headSha };
+  return {
+    prData: { isDraft: gate === "draft_gate" },
+    gateEvidence: gate === "draft_gate"
+      ? { draftGate: posted }
+      : { draftGate: { visible: true, verdict: "clean", headSha: "1".repeat(40) }, preApprovalGate: posted },
+  };
+};
+
+for (const gate of ["pre_approval_gate", "draft_gate"]) {
+  test(`a posted clean ${gate} verdict at fromHead accepts the base-merge round although the ledger is findings_present`, async () => {
+    const { repoRoot, fromHead, mergedHead } = await postedCleanBaseMergeRepo(78, gate);
+    try {
+      const built = await runPreApprovalContext(repoRoot, 78, mergedHead, "origin/main", gate, [], { loadCoordination: postedVerdictLoader(gate, "clean", fromHead.slice(0, 7)) });
+      assert.notEqual(built.exitCode, 1, built.out);
+      const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-78", `${gate}-${mergedHead}.json`), "utf8"));
+      assert.equal(artifact.scope.closureRound.baseMerge, true);
+      const diff = await readFile(path.resolve(repoRoot, buildGateDiffPath({ repo: "owner/repo", pr: 78, gate, headSha: mergedHead })), "utf8");
+      assert.match(diff, /prOwn/);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+}
+
+test("without a posted clean verdict at fromHead the base-merge round refuses with the fixer recovery", async () => {
+  const { repoRoot, fromHead, mergedHead } = await postedCleanBaseMergeRepo(79, "pre_approval_gate");
+  try {
+    const loaders = {
+      "findings_present verdict": postedVerdictLoader("pre_approval_gate", "findings_present", fromHead),
+      "clean verdict at another head": postedVerdictLoader("pre_approval_gate", "clean", "9".repeat(40)),
+      "loader throws": async () => { throw new Error("no coordination"); },
+    };
+    for (const [label, loadCoordination] of Object.entries(loaders)) {
+      const { out, exitCode } = await runPreApprovalContext(repoRoot, 79, mergedHead, "origin/main", "pre_approval_gate", [], { loadCoordination });
+      assert.equal(exitCode, 1, label);
+      const payload = JSON.parse(out.trim().split("\n").at(-1));
+      assert.match(payload.error, /closure_delta_no_pr_own_change/, label);
+      assert.equal(payload.recovery, `rerun loop gate-coordination --repo owner/repo --pr 79 to route the act items of ${fromHead} to the fixer; if it names no fixer step, run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --phase full --repo owner/repo --pr 79 --gate pre_approval_gate --head-sha ${mergedHead} --act-list-file <judge-pass --out of the ${fromHead} round>; or operator: close them with --operator-focus-file <path> (GATE-EXEC-CAP-BRAKES)`, label);
+    }
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a clean round followed by a non-merge commit with no PR-own change refuses with the operator recovery", async () => {
+  const { repoRoot, fromHead } = await postedCleanBaseMergeRepo(81, "pre_approval_gate");
+  try {
+    git(repoRoot, ["checkout", "-q", "--detach", fromHead]);
+    git(repoRoot, ["commit", "-q", "--allow-empty", "-m", "retrigger CI"]);
+    const head = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    const { out, exitCode } = await runPreApprovalContext(repoRoot, 81, head, "origin/main", "pre_approval_gate", [], { loadCoordination: postedVerdictLoader("pre_approval_gate", "clean", fromHead) });
+    assert.equal(exitCode, 1, out);
+    const payload = JSON.parse(out.trim().split("\n").at(-1));
+    assert.match(payload.error, /closure_delta_no_pr_own_change/);
+    assert.doesNotMatch(payload.error, /only merged the base/);
+    assert.equal(payload.recovery, "stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a conflicted base merge that changes a PR hunk after a clean round builds a closure diff with the resolved hunk", async () => {
+  const { repoRoot, headSha, mergeConflicted } = await conflictedBaseMergeRepo();
+  try {
+    const merged = await mergeConflicted(headSha, { ownLines: 1 });
+    await seedClosedRounds(repoRoot, 80, ["1".repeat(40), "2".repeat(40), headSha], "pre_approval_gate");
+    await writeFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-80", `pre_approval_gate-${headSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 80, gate: "pre_approval_gate", headSha, verdict: "clean", loggedAt: "2026-11-03T00:00:00.000Z", findings: [] }), "utf8");
+    const { out, exitCode } = await runPreApprovalContext(repoRoot, 80, merged, "origin/main");
+    assert.notEqual(exitCode, 1, out);
+    const diff = await readFile(path.resolve(repoRoot, buildGateDiffPath({ repo: "owner/repo", pr: 80, gate: "pre_approval_gate", headSha: merged })), "utf8");
+    assert.match(diff, /own0/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("a PR-own commit after a clean cap+2 round requires a cap change or route retirement", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
@@ -10660,7 +10893,7 @@ test("a PR-own commit after a clean cap+2 round requires a cap change or route r
   }
 });
 
-test("a pre_approval_gate round forced by a pure base merge does not count toward the cap and is refused scoped as an empty PR-own delta", async () => {
+test("a pre_approval_gate round forced by a pure base merge does not count toward the cap and is refused scoped as an empty PR-own delta unless the posted verdict at fromHead is clean", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["checkout", "-q", "-b", "mainline", baseSha]);
@@ -10680,6 +10913,11 @@ test("a pre_approval_gate round forced by a pure base merge does not count towar
     const { out, exitCode } = await runPreApprovalContext(repoRoot, 64, mergedHead, "origin/main");
     assert.equal(exitCode, 1);
     assert.match(out, /closure_delta_no_pr_own_change.*empty/);
+    assert.match(JSON.parse(out.trim().split("\n").at(-1)).recovery, /^rerun loop gate-coordination --repo owner\/repo --pr 64 to route the act items of [0-9a-f]{40} to the fixer;/);
+    const posted = await runPreApprovalContext(repoRoot, 64, mergedHead, "origin/main", "pre_approval_gate", [], { loadCoordination: postedVerdictLoader("pre_approval_gate", "clean", headSha) });
+    assert.notEqual(posted.exitCode, 1, posted.out);
+    const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-64", `pre_approval_gate-${mergedHead}.json`), "utf8"));
+    assert.equal(artifact.scope.closureRound.baseMerge, true);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -10814,7 +11052,7 @@ test("the recovery of a refusal from round cap+4 on leads with the spent focus f
     // A fifth closed round: the next round is cap+4, where the focus file clears nothing.
     await seed(["1".repeat(40), "2".repeat(40), baseSha, headSha, "3".repeat(40)]);
     const spent = await recoveryOf();
-    assert.match(spent, /^stop: report_blocked with blockedOn operator_decision \(round_cap_reached\); an operator focus file no longer clears this round; the exits are raising `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\) or retiring the PR route; the open act fingerprints/);
+    assert.match(spent, /^stop: report_blocked with blockedOn operator_decision \(round_cap_reached\); an operator focus file no longer clears this round; the exits are raising `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\) or retiring the PR route, or, on a machine that holds the hook key, an operator grant \(the orchestrator asks the operator `Grant <draft_gate\|pre_approval_gate> round <r> .*; the open act fingerprints/);
     assert.ok(spent.includes(fingerprintFinding(act("e"))), "still names the latest set");
     assert.match(spent, /loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
   } finally {
@@ -10896,6 +11134,7 @@ test("a scoped pre_approval_gate round whose PR-own delta is unproven is refused
     const { out, exitCode } = await runPreApprovalContext(repoRoot, 66, headSha, baseSha);
     assert.equal(exitCode, 1);
     assert.match(out, /closure_delta_no_pr_own_change.*unproven/);
+    assert.equal(JSON.parse(out.trim().split("\n").at(-1)).recovery, "fetch origin main and rerun this write-gate-context command");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -11209,5 +11448,792 @@ test("issue 3275: CLI in a nested linked worktree without --tmp-root writes the 
     assert.equal(existsSync(path.join(mainRoot, "tmp", "gate-context")), false);
   } finally {
     await rm(mainRoot, { recursive: true, force: true });
+  }
+});
+
+// ADR 4162: the heads of each PR that hold a submitted review of the authenticated user with the review marker (seedReviewLedger records them).
+const postedReviewHeads = new Map();
+const reviewMarkerBody = (head) => `<!-- dev-loops:gate-findings-review review ${head} round=1 -->\nReview body`;
+// A gh stub that answers the reviews and the login reads of the posted-round check on top of stubGhRun.
+function makeReviewGhRun({ reviews, login = "me", failReviews = false, failLogin = false, calls = [], base = stubGhRun } = {}) {
+  const run = async (command, args) => {
+    const reviewsPath = /^repos\/owner\/repo\/pulls\/(\d+)\/reviews/.exec(args[3] ?? "");
+    if (args[0] === "api" && reviewsPath) {
+      calls.push(args);
+      if (failReviews) return { code: 1, stdout: "", stderr: "gh: reviews unreadable" };
+      const list = reviews ?? (postedReviewHeads.get(Number(reviewsPath[1])) ?? []).map((head, id) => ({ id: id + 1, state: "COMMENTED", submitted_at: "2026-12-31T00:00:00Z", body: reviewMarkerBody(head), user: { login: "me" } }));
+      return { code: 0, stdout: JSON.stringify([list]), stderr: "" };
+    }
+    if (args[0] === "api" && args[1] === "user") {
+      calls.push(args);
+      return failLogin ? { code: 1, stdout: "", stderr: "gh: user unreadable" } : { code: 0, stdout: JSON.stringify({ login }), stderr: "" };
+    }
+    return base(command, args);
+  };
+  run.answersReviews = true;
+  return run;
+}
+// ADR 2149: the review follow-up round. A stub that does not answer the review reads gets the posted-review answers on top.
+async function runReviewContext(repoRoot, pr, headSha, base, extra = [], runStub = stubGhRun) {
+  const run = runStub.answersReviews ? runStub : makeReviewGhRun({ base: runStub });
+  const priorExitCode = process.exitCode;
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  const stdoutWrite = process.stdout.write.bind(process.stdout);
+  let out = "";
+  process.stdout.write = (chunk) => { out += String(chunk); return true; };
+  process.stderr.write = (chunk) => { out += String(chunk); return true; };
+  process.exitCode = undefined;
+  try {
+    await main(["--repo", "owner/repo", "--pr", String(pr), "--gate", "review", "--head-sha", headSha, "--base", base, ...extra], { repoRoot, run });
+    return { out, exitCode: process.exitCode };
+  } finally {
+    process.stdout.write = stdoutWrite;
+    process.stderr.write = stderrWrite;
+    process.exitCode = priorExitCode;
+  }
+}
+const reviewContextOf = async (repoRoot, pr, headSha) => JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `review-${headSha}.json`), "utf8"));
+async function commitFiles(repoRoot, files, message = "change") {
+  for (const [rel, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(repoRoot, rel)), { recursive: true });
+    await writeFile(path.join(repoRoot, rel), content, "utf8");
+  }
+  git(repoRoot, ["add", "--", ...Object.keys(files)]);
+  git(repoRoot, ["commit", "-q", "-m", message]);
+  return git(repoRoot, ["rev-parse", "HEAD"]).trim();
+}
+// A closed review ledger at `head` that holds every angle (reviewed, or carried when `carriedFrom` is given).
+async function seedReviewLedger(repoRoot, pr, head, angles, { findings = [], carriedFrom, loggedAt = "2026-12-01T00:00:00.000Z", priorItems, bodyDigest = prBodySha256("stub PR body"), posted = true } = {}) {
+  if (posted) postedReviewHeads.set(pr, [...(postedReviewHeads.get(pr) ?? []), head]);
+  const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", `pr-${pr}`);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, `review-${head}.json`), JSON.stringify({
+    repo: "owner/repo", pr, gate: "review", headSha: head, verdict: findings.length > 0 ? "findings_present" : "clean", loggedAt, findings, prBodySha256: bodyDigest,
+    provenance: { distinctReviewers: 0, perAngle: angles.map((angle) => (carriedFrom ? { angle, carriedFromHead: carriedFrom, carriedVerdict: "clean" } : { angle, reviewer: `r-${angle}` })) },
+    ...(priorItems ? { priorItems } : {}),
+  }), "utf8");
+}
+// Builds a repo whose PR head A got a full review round and a ledger; `mutate` makes the new head B.
+async function reviewFollowUpFixture(pr, mutate, ledgerOptions = {}) {
+  const { repoRoot, baseSha, headSha: oldHead } = await makeBaseDiffRepo();
+  git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
+  const first = await runReviewContext(repoRoot, pr, oldHead, baseSha);
+  assert.notEqual(first.exitCode, 1, first.out);
+  const reviewAngles = (await reviewContextOf(repoRoot, pr, oldHead)).resolvedAngles;
+  if (ledgerOptions.angles !== "none") await seedReviewLedger(repoRoot, pr, oldHead, ledgerOptions.angles ?? reviewAngles, ledgerOptions);
+  const newHead = await mutate(repoRoot, { baseSha, oldHead });
+  return { repoRoot, baseSha, oldHead, newHead, reviewAngles };
+}
+const dispatchedOf = (artifact) => artifact.resolvedAngles.filter((angle) => !artifact.fanout.preflight.carriedAngles.includes(angle)).sort();
+
+test("review follow-up: a docs-only delta builds a bundle of the PR-own change since A and carries the angles it does not select", async () => {
+  const { repoRoot, baseSha, oldHead, newHead, reviewAngles } = await reviewFollowUpFixture(80, (root) => commitFiles(root, { "README.md": "docs\n" }));
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 80, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 80, newHead);
+    assert.equal(artifact.scope.followUpRound.fromHead, oldHead);
+    assert.equal(artifact.scope.closureRound, undefined);
+    assert.equal(artifact.scope.fullRoundReason, undefined);
+    assert.deepEqual(artifact.scope.changedFiles, ["README.md"]);
+    assert.deepEqual(artifact.resolvedAngles, reviewAngles);
+    const evidence = await readFile(path.resolve(repoRoot, buildGateBriefingEvidencePath({ repo: "owner/repo", pr: 80, gate: "review", headSha: newHead })), "utf8");
+    assert.match(evidence, new RegExp(`## Follow-up round\\n\\nThe diff below is the PR-own change since ${oldHead}`));
+    assert.doesNotMatch(evidence, /## Scoped final round/);
+    // Every angle the round does not dispatch is listed as carried from A, and the plan proves it.
+    const carried = artifact.scope.followUpRound.carriedAngles;
+    assert.deepEqual(artifact.fanout.preflight.carriedAngles.sort(), [...carried].sort());
+    assert.ok(carried.length > 0 && carried.length < reviewAngles.length, `carried ${carried.length} of ${reviewAngles.length}`);
+    const plan = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-80", `review-${newHead}.carry-forward-plan.json`), "utf8"));
+    assert.deepEqual(plan.carried.map((entry) => entry.angle).sort(), [...carried].sort());
+    assert.ok(plan.carried.every((entry) => entry.carriedFromHead === oldHead));
+    // The docs-only delta dispatches the docs angle and never the pure-code angles.
+    // The PR body is unchanged since A (the ledger holds its digest), so the body-reading angles (contradiction-lens, correctness, scope) carry.
+    assert.deepEqual(dispatchedOf(artifact), ["contract-surface", "deslop", "docs", "dry", "holistic", "link-check", "renderer-security"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a test-and-docs delta and a code delta each dispatch their own angle set", async () => {
+  const sets = {};
+  for (const [pr, files] of [[81, { "README.md": "docs\n", "test/changed.test.mjs": "export {};\n" }], [82, { "src/changed.mjs": "export function changed() { return 2; }\n" }]]) {
+    const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(pr, (root) => commitFiles(root, files));
+    try {
+      const { out, exitCode } = await runReviewContext(repoRoot, pr, newHead, baseSha);
+      assert.notEqual(exitCode, 1, out);
+      const artifact = await reviewContextOf(repoRoot, pr, newHead);
+      assert.ok(artifact.scope.followUpRound);
+      sets[pr] = dispatchedOf(artifact);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  }
+  assert.deepEqual(sets, {
+    81: ["contract-surface", "correctness", "coverage", "deslop", "determinism", "docs", "dry", "holistic", "input-validation", "link-check", "renderer-security", "scope", "state-concurrency"],
+    82: ["contract-surface", "correctness", "coverage", "determinism", "dry", "holistic", "input-validation", "renderer-security", "scope", "state-concurrency"],
+  });
+});
+
+test("review follow-up: an angle with a finding at A re-runs, and pr-comments joins when an earlier item exists", async () => {
+  const finding = { severity: "medium", angle: "scope", summary: "Out of scope change", files: ["README.md"], judgeDisposition: "unjudged" };
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(83, (root) => commitFiles(root, { "README.md": "docs\n" }), { findings: [finding] });
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 83, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 83, newHead);
+    assert.ok(dispatchedOf(artifact).includes("scope"));
+    // The open ledger finding is an earlier item, so pr-comments answers it.
+    assert.ok(dispatchedOf(artifact).includes("pr-comments"));
+    const read = artifact.requiredReads.find((r) => r.kind === "known-findings");
+    const items = JSON.parse(await readFile(path.resolve(repoRoot, read.path), "utf8"));
+    assert.deepEqual(items.map((item) => [item.threadId.startsWith("finding:"), item.summary]), [[true, "README.md: Out of scope change"]]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review full round: no closed ledger of another head records the reason and keeps the full PR diff", async () => {
+  const { repoRoot, baseSha, oldHead } = await reviewFollowUpFixture(84, async () => "unused", { angles: "none" });
+  try {
+    const artifact = await reviewContextOf(repoRoot, 84, oldHead);
+    assert.equal(artifact.scope.fullRoundReason, "no_prior_round");
+    assert.equal(artifact.scope.followUpRound, undefined);
+    assert.deepEqual(artifact.scope.changedFiles, ["src/changed.mjs"]);
+    assert.deepEqual(artifact.fanout.preflight.carriedAngles ?? [], []);
+    assert.ok(baseSha);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review full round: a review angle absent from the ledger of A runs the full PR diff", async () => {
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(85, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: ["correctness"] });
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 85, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 85, newHead);
+    assert.match(artifact.scope.fullRoundReason, /^angle_absent:/);
+    assert.equal(artifact.scope.followUpRound, undefined);
+    assert.deepEqual(artifact.scope.changedFiles.sort(), ["README.md", "src/changed.mjs"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review full round: a delta that only merged a base change into a PR-changed file runs the full PR diff", async () => {
+  const { repoRoot, newHead } = await reviewFollowUpFixture(86, async (root, { baseSha }) => {
+    git(root, ["checkout", "-q", "-b", "mainline", baseSha]);
+    await commitFiles(root, { "src/changed.mjs": '// base note\nimport { helper } from "./dep.mjs";\nexport function changed() { return helper(); }\n' }, "main advances");
+    const mainSha = git(root, ["rev-parse", "HEAD"]).trim();
+    git(root, ["checkout", "-q", "-"]);
+    git(root, ["merge", "-q", "--no-edit", mainSha]);
+    git(root, ["update-ref", "refs/remotes/origin/main", mainSha]);
+    return git(root, ["rev-parse", "HEAD"]).trim();
+  });
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 86, newHead, git(repoRoot, ["rev-parse", "origin/main"]).trim());
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 86, newHead);
+    assert.equal(artifact.scope.followUpRound, undefined);
+    assert.equal(artifact.scope.fullRoundReason, "delta_empty");
+    assert.deepEqual(artifact.scope.changedFiles, ["src/changed.mjs"], "the bundle holds the full PR diff");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+for (const [pr, name] of [[110, 'src/a"b.mjs'], [111, "src/trailing-space.mjs "]]) {
+  test(`review full round: a changed file named ${JSON.stringify(name)} runs the full PR diff with the reason delta_not_computable`, async () => {
+    const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(pr, (root) => commitFiles(root, { "README.md": "docs\n", [name]: "export const odd = 1;\n" }));
+    try {
+      const { out, exitCode } = await runReviewContext(repoRoot, pr, newHead, baseSha);
+      assert.notEqual(exitCode, 1, out);
+      const artifact = await reviewContextOf(repoRoot, pr, newHead);
+      assert.equal(artifact.scope.followUpRound, undefined);
+      assert.equal(artifact.scope.fullRoundReason, "delta_not_computable");
+      const diff = await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `review-${newHead}.filtered.diff`), "utf8");
+      assert.match(diff, /export const odd = 1;/);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+}
+
+test("review full round: a PR-own delta that cannot be computed runs the full PR diff with the reason delta_not_computable", async () => {
+  // The ledger of A names a head the checkout does not hold (a rewritten history), so git cannot diff since A.
+  const { repoRoot, baseSha, newHead, reviewAngles } = await reviewFollowUpFixture(89, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: "none" });
+  try {
+    await seedReviewLedger(repoRoot, 89, "d".repeat(40), reviewAngles);
+    const { out, exitCode } = await runReviewContext(repoRoot, 89, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 89, newHead);
+    assert.equal(artifact.scope.followUpRound, undefined);
+    assert.equal(artifact.scope.fullRoundReason, "delta_not_computable");
+    assert.deepEqual(artifact.scope.changedFiles.sort(), ["README.md", "src/changed.mjs"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a new commit carries the body-reading angles even when the PR body differs from the one at A, and a body edit at the same commit dispatches them", async () => {
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(90, (root) => commitFiles(root, { "README.md": "docs\n" }), { bodyDigest: "0".repeat(64) });
+  const runWithBody = (body) => async (_command, args) => (args[0] === "pr" && args[1] === "view"
+    ? { code: 0, stdout: JSON.stringify({ body, closingIssuesReferences: [], baseRefName: "main" }), stderr: "" }
+    : stubGhRun(_command, args));
+  try {
+    const first = await runReviewContext(repoRoot, 90, newHead, baseSha);
+    assert.notEqual(first.exitCode, 1, first.out);
+    const carried = await reviewContextOf(repoRoot, 90, newHead);
+    assert.ok(carried.scope.followUpRound);
+    assert.ok(!dispatchedOf(carried).includes("contradiction-lens"), "a new commit alone dispatches only the delta selection, the finding angles and pr-comments");
+    const edited = await runReviewContext(repoRoot, 90, newHead, baseSha, [], runWithBody("an edited PR body"));
+    assert.notEqual(edited.exitCode, 1, edited.out);
+    assert.ok(dispatchedOf(await reviewContextOf(repoRoot, 90, newHead)).includes("contradiction-lens"));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a docs-only change dispatches the docs tier, and the gate:full label (live, or --full-label) keeps the untriered set", async () => {
+  const { repoRoot, baseSha, oldHead, newHead } = await reviewFollowUpFixture(96, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: "none" });
+  try {
+    await writeDraftDevLoops(repoRoot, { tiers: DOCS_TIER });
+    // The builder reads the diff of the checked-out head, so rebuild A's context at A.
+    git(repoRoot, ["checkout", "-q", "--detach", oldHead]);
+    const rebuilt = await runReviewContext(repoRoot, 96, oldHead, baseSha);
+    git(repoRoot, ["checkout", "-q", "--detach", newHead]);
+    assert.notEqual(rebuilt.exitCode, 1, rebuilt.out);
+    await seedReviewLedger(repoRoot, 96, oldHead, (await reviewContextOf(repoRoot, 96, oldHead)).resolvedAngles);
+    const tiered = await runReviewContext(repoRoot, 96, newHead, baseSha);
+    assert.notEqual(tiered.exitCode, 1, tiered.out);
+    // The draft tier keeps link-check and the floors, while the untriered docs-only resolution also keeps `dry`, which tells the two apart.
+    const tieredSet = dispatchedOf(await reviewContextOf(repoRoot, 96, newHead));
+    assert.ok(tieredSet.includes("link-check") && !tieredSet.includes("dry"), `tiered dispatched ${tieredSet.join(", ")}`);
+    const labelled = await runReviewContext(repoRoot, 96, newHead, baseSha, [], stubGhRunWithLabels([{ name: "gate:full" }]));
+    assert.notEqual(labelled.exitCode, 1, labelled.out);
+    const live = dispatchedOf(await reviewContextOf(repoRoot, 96, newHead));
+    assert.ok(live.includes("dry") && live.includes("link-check"), `live label dispatched ${live.join(", ")}`);
+    await runReviewContext(repoRoot, 96, newHead, baseSha);
+    const flagged = await runReviewContext(repoRoot, 96, newHead, baseSha, ["--full-label"]);
+    assert.notEqual(flagged.exitCode, 1, flagged.out);
+    assert.deepEqual(dispatchedOf(await reviewContextOf(repoRoot, 96, newHead)), live);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a refused same-head rebuild leaves the carry plan of the live round byte-identical", async () => {
+  const { repoRoot, baseSha, oldHead, newHead } = await reviewFollowUpFixture(97, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: "none" });
+  const planPath = path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-97", `review-${newHead}.carry-forward-plan.json`);
+  const known = path.join(repoRoot, "known-findings-capture.json");
+  const capture = (text) => JSON.stringify({ threads: [{ id: "T1", isResolved: false, untrusted: false, viewerOpened: true }], comments: [{ threadId: "T1", id: "c1", trusted: true, author: { login: "me" }, body: text }] });
+  try {
+    // The linked issue adds spec angles, so the ledger of A holds the angle set that the issue-linked round resolves.
+    git(repoRoot, ["checkout", "-q", "--detach", oldHead]);
+    const full = await runReviewContext(repoRoot, 97, oldHead, baseSha, [], specStubRun({ closing: [{ number: 42 }], issueBody: "issue text v1" }));
+    git(repoRoot, ["checkout", "-q", "--detach", newHead]);
+    assert.notEqual(full.exitCode, 1, full.out);
+    await seedReviewLedger(repoRoot, 97, oldHead, (await reviewContextOf(repoRoot, 97, oldHead)).resolvedAngles);
+    // No earlier item here, so the plan of the live round carries `pr-comments`; the refused rebuild below would dispatch it and drop it from the plan.
+    const first = await runReviewContext(repoRoot, 97, newHead, baseSha, [], specStubRun({ closing: [{ number: 42 }], issueBody: "issue text v1" }));
+    assert.notEqual(first.exitCode, 1, first.out);
+    const before = await readFile(planPath, "utf8");
+    assert.ok(JSON.parse(before).carried.some((entry) => entry.angle === "pr-comments"), before);
+    // A reviewer of the round is still running, and the linked issue and the earlier items change.
+    await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-review-scope-${newHead}.json`), "{}\n", "utf8");
+    await writeFile(known, capture("Second comment"), "utf8");
+    const second = await runReviewContext(repoRoot, 97, newHead, baseSha, ["--known-findings", known], specStubRun({ closing: [{ number: 42 }], issueBody: "issue text v2" }));
+    assert.equal(second.exitCode, 1, second.out);
+    assert.match(second.out, /GATE-EXEC-ROUND-RETIREMENT/);
+    assert.equal(await readFile(planPath, "utf8"), before);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review earlier items: a null --known-findings file exits 1 on the review gate", async () => {
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(98, (root) => commitFiles(root, { "README.md": "docs\n" }));
+  try {
+    const known = path.join(repoRoot, "null-capture.json");
+    await writeFile(known, "null", "utf8");
+    const { out, exitCode } = await runReviewContext(repoRoot, 98, newHead, baseSha, ["--known-findings", known]);
+    assert.equal(exitCode, 1, out);
+    assert.match(out, /threads\[\] and comments\[\] arrays/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a rebase whose merge conflicts diffs two-dot from A, so the bundle holds only the change since A", async () => {
+  const { repoRoot, newHead, oldHead } = await reviewFollowUpFixture(91, async (root, { baseSha }) => {
+    git(root, ["checkout", "-q", "-b", "mainline", baseSha]);
+    const mainSha = await commitFiles(root, { "src/changed.mjs": 'import { helper } from "./dep.mjs";\nexport function changed() { return helper() * 2; }\n' }, "main advances");
+    git(root, ["checkout", "-q", "-b", "rebased", mainSha]);
+    git(root, ["update-ref", "refs/remotes/origin/main", mainSha]);
+    // The PR's A-time edit conflicts with main's; the resolution keeps both and adds docs.
+    return commitFiles(root, { "src/changed.mjs": 'import { helper } from "./dep.mjs";\nexport function changed() { return helper() * 2 + 1; }\n', "README.md": "docs\n" }, "rebased PR");
+  });
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 91, newHead, git(repoRoot, ["rev-parse", "origin/main"]).trim());
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 91, newHead);
+    assert.equal(artifact.scope.followUpRound.fromHead, oldHead);
+    const diff = await readFile(path.resolve(repoRoot, artifact.scope.diffPath), "utf8");
+    // The A-time line is the removed side; a three-dot diff from the old base would remove the original `helper();` line instead.
+    assert.ok(diff.includes("-export function changed() { return helper() + 1; }"), diff);
+    assert.ok(!diff.includes("-export function changed() { return helper(); }"), diff);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: the source of a renamed file joins the pathspec so the bundle diff holds the rename", async () => {
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(92, async (root) => {
+    git(root, ["mv", "src/caller.mjs", "src/caller-renamed.mjs"]);
+    git(root, ["commit", "-q", "-m", "rename"]);
+    return git(root, ["rev-parse", "HEAD"]).trim();
+  });
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 92, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 92, newHead);
+    assert.ok(artifact.scope.followUpRound);
+    assert.match(await readFile(path.resolve(repoRoot, artifact.scope.diffPath), "utf8"), /rename from src\/caller\.mjs\nrename to src\/caller-renamed\.mjs/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a rebased PR whose old head A is still in the checkout gets a follow-up round without the base-only files", async () => {
+  const { repoRoot, newHead, oldHead } = await reviewFollowUpFixture(87, async (root, { baseSha }) => {
+    git(root, ["checkout", "-q", "-b", "mainline", baseSha]);
+    const mainSha = await commitFiles(root, { "src/other.mjs": "export const other = 1;\n" }, "main advances");
+    git(root, ["checkout", "-q", "-"]);
+    git(root, ["branch", "old-a"]);
+    git(root, ["rebase", "-q", "--onto", mainSha, baseSha]);
+    git(root, ["update-ref", "refs/remotes/origin/main", mainSha]);
+    return commitFiles(root, { "README.md": "docs\n" });
+  });
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 87, newHead, git(repoRoot, ["rev-parse", "origin/main"]).trim());
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 87, newHead);
+    assert.equal(artifact.scope.followUpRound.fromHead, oldHead);
+    assert.deepEqual(artifact.scope.changedFiles, ["README.md"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up at head C: the previous round is B, its carried angles count as present and its not_addressed item stays earlier", async () => {
+  const { repoRoot, baseSha, oldHead, newHead: headB, reviewAngles } = await reviewFollowUpFixture(88, (root) => commitFiles(root, { "README.md": "docs\n" }));
+  try {
+    // Round B carried every angle from A and left one item not addressed; no thread covers it.
+    await seedReviewLedger(repoRoot, 88, headB, reviewAngles, { carriedFrom: oldHead, loggedAt: "2026-12-02T00:00:00.000Z", priorItems: [{ id: "finding:aaaaaaaaaaaaaaaa", status: "not_addressed", summary: "Cursor stays open" }, { id: "PRRT_done", status: "addressed", summary: "Done" }] });
+    const headC = await commitFiles(repoRoot, { "README.md": "more docs\n" });
+    const { out, exitCode } = await runReviewContext(repoRoot, 88, headC, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 88, headC);
+    assert.equal(artifact.scope.followUpRound.fromHead, headB);
+    const read = artifact.requiredReads.find((r) => r.kind === "known-findings");
+    assert.deepEqual(JSON.parse(await readFile(path.resolve(repoRoot, read.path), "utf8")).map((item) => item.threadId), ["finding:aaaaaaaaaaaaaaaa"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a security-seam delta dispatches threat-model", async () => {
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(93, (root) => commitFiles(root, { "src/changed.mjs": 'import { helper } from "./dep.mjs";\nexport function changed() { spawn(cmd); return helper() + 1; }\n' }));
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 93, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 93, newHead);
+    assert.ok(artifact.scope.followUpRound);
+    assert.ok(dispatchedOf(artifact).includes("threat-model"), "the seam delta dispatches threat-model");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: --verify-pre-approval without --angles takes a full round and refuses with the plan recovery, never a TypeError", async () => {
+  const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(94, (root) => commitFiles(root, { "README.md": "docs\n" }));
+  try {
+    const calls = [];
+    const { out, exitCode } = await runReviewContext(repoRoot, 94, newHead, baseSha, ["--verify-pre-approval"], makeReviewGhRun({ calls }));
+    assert.equal(exitCode, 1);
+    assert.deepEqual(calls, [], "no reviews call and no login call");
+    assert.doesNotMatch(out, /TypeError|Cannot read properties/);
+    assert.match(out, /verify-pre-approval|full PR diff/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: a renamed file with a non-ASCII path still pairs its source in the pathspec", async () => {
+  const { repoRoot, baseSha, newHead: headB, reviewAngles } = await reviewFollowUpFixture(95, (root) => commitFiles(root, { "src/käse.mjs": "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n" }));
+  try {
+    await seedReviewLedger(repoRoot, 95, headB, reviewAngles, { loggedAt: "2026-12-02T00:00:00.000Z" });
+    git(repoRoot, ["mv", "src/käse.mjs", "src/brötchen.mjs"]);
+    git(repoRoot, ["commit", "-q", "-m", "rename"]);
+    const headC = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    const { out, exitCode } = await runReviewContext(repoRoot, 95, headC, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 95, headC);
+    assert.equal(artifact.scope.followUpRound.fromHead, headB);
+    assert.match(await readFile(path.resolve(repoRoot, artifact.scope.diffPath), "utf8"), /similarity index 100%\nrename from "?src\/k[^\n]*se\.mjs"?\nrename to "?src\/br[^\n]*tchen\.mjs"?/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review earlier items: only threads the authenticated user opened count, with ledger findings no thread covers", () => {
+  const thread = (id, viewerOpened, resolved = false) => ({ id, isResolved: resolved, untrusted: false, viewerOpened });
+  const comment = (threadId, body) => ({ threadId, trusted: true, author: { login: "me" }, body });
+  const finding = { severity: "medium", angle: "scope", summary: "Covered finding", files: ["a.mjs"], judgeDisposition: "unjudged" };
+  const fp = fingerprintFinding(finding);
+  const capture = {
+    threads: [thread("T-own-open", true), thread("T-own-resolved", true, true), thread("T-other", false)],
+    comments: [comment("T-own-open", `Please fix\n<!-- dev-loops:finding ${fp} severity=medium angle=scope round=1 -->`), comment("T-own-resolved", "Old note"), comment("T-other", "Someone else")],
+  };
+  const items = renderReviewEarlierItems(capture, {
+    findings: [finding, { severity: "low", angle: "docs", summary: "Open one", files: ["b.mjs"], judgeDisposition: "act" }, { severity: "low", angle: "docs", summary: "Rejected", files: ["c.mjs"], judgeDisposition: "reject" }],
+    priorItems: [{ id: "T-own-open", status: "not_addressed" }, { id: "gone", status: "not_checked", summary: "Lost thread" }, { id: "fine", status: "addressed" }],
+  });
+  assert.deepEqual(items.map((item) => item.threadId), ["T-own-open", "T-own-resolved", `finding:${fingerprintFinding({ files: ["b.mjs"], summary: "Open one" })}`, "gone"]);
+  assert.equal(items.find((item) => item.threadId === "T-own-resolved").isResolved, true);
+});
+
+test("review earlier items: a thread of the user's own pending draft review is no earlier item, in a full round and in a follow-up round", () => {
+  const open = { severity: "medium", angle: "scope", summary: "Open finding", files: ["a.mjs"], judgeDisposition: "unjudged" };
+  const findingId = `finding:${fingerprintFinding(open)}`;
+  const capture = {
+    threads: [{ id: "T-draft", isResolved: false, untrusted: false, viewerOpened: true, pendingDraft: true }, { id: "T-posted", isResolved: false, untrusted: false, viewerOpened: true }],
+    comments: [{ threadId: "T-draft", trusted: true, author: { login: "me" }, body: `Unposted note\n<!-- dev-loops:finding ${fingerprintFinding(open)} severity=medium angle=scope round=1 -->` }, { threadId: "T-posted", trusted: true, author: { login: "me" }, body: "Posted note" }],
+  };
+  assert.deepEqual(renderReviewEarlierItems(capture, null).map((item) => item.threadId), ["T-posted"], "full round");
+  assert.deepEqual(renderReviewEarlierItems(capture, { findings: [open], priorItems: [{ id: "gone", status: "not_checked", summary: "Lost thread" }] }).map((item) => item.threadId), ["T-posted", findingId, "gone"], "follow-up round: a pending thread does not cover the finding");
+});
+
+test("review earlier items: a marker in a reply by another trusted author does not cover an open finding", () => {
+  const finding = { severity: "medium", angle: "scope", summary: "Open finding", files: ["a.mjs"], judgeDisposition: "unjudged" };
+  const marker = `<!-- dev-loops:finding ${fingerprintFinding(finding)} severity=medium angle=scope round=1 -->`;
+  const comment = (id, login, body) => ({ threadId: "T1", id, trusted: true, author: { login }, body });
+  const thread = (extra) => ({ id: "T1", isResolved: false, untrusted: false, viewerOpened: true, ...extra });
+  const fingerprints = (capture) => renderReviewEarlierItems(capture, { findings: [finding] }).map((item) => item.threadId);
+  const findingId = `finding:${fingerprintFinding(finding)}`;
+  const replied = [comment("c1", "me", "Please fix"), comment("c2", "member", `Copied\n${marker}`)];
+  assert.deepEqual(fingerprints({ threads: [thread({ rootCommentId: "c1" })], comments: replied }), ["T1", findingId], "reply with a recorded root");
+  assert.deepEqual(fingerprints({ threads: [thread()], comments: replied }), ["T1", findingId], "reply with no recorded root falls back to the first comment");
+  assert.deepEqual(fingerprints({ threads: [thread({ rootCommentId: "c1" })], comments: [comment("c1", "me", `Please fix\n${marker}`)] }), ["T1"], "the opening comment still covers");
+});
+
+test("review earlier items: an open gate-evidence finding of the previous ledger is no earlier item (ADR 3905)", () => {
+  const items = renderReviewEarlierItems({ threads: [], comments: [] }, {
+    findings: [
+      { severity: "low", angle: "gate-evidence", summary: "Tooling note", files: ["a.mjs"], judgeDisposition: "act" },
+      { severity: "low", angle: "docs", summary: "Docs note", files: ["b.mjs"], judgeDisposition: "act" },
+    ],
+  });
+  assert.deepEqual(items.map((item) => item.summary), ["b.mjs: Docs note"]);
+});
+
+test("review earlier items: the summary starts with the location, of a thread with a line, a thread without one and a ledger finding with a line", () => {
+  const thread = (id, extra) => ({ id, isResolved: false, untrusted: false, viewerOpened: true, ...extra });
+  const comment = (threadId, body) => ({ threadId, trusted: true, author: { login: "me" }, body });
+  const capture = {
+    threads: [thread("T-line", { path: "src/a.mjs", line: 12 }), thread("T-nulline", { path: "src/b.mjs", line: null }), thread("T-nopath", { path: null, line: null })],
+    comments: [comment("T-line", "Why is this needed?"), comment("T-nulline", "Rename it"), comment("T-nopath", "General note")],
+  };
+  const items = renderReviewEarlierItems(capture, { findings: [{ severity: "low", angle: "docs", summary: "Open one", files: ["c.mjs"], line: 7, judgeDisposition: "act" }] });
+  assert.deepEqual(items.map((item) => item.summary), ["src/a.mjs:12: Why is this needed?", "src/b.mjs: Rename it", "General note", "c.mjs:7: Open one"]);
+});
+
+test("review earlier items: the summary of a thread is its opening comment even when a reply id sorts first", () => {
+  const capture = {
+    threads: [{ id: "T1", isResolved: false, untrusted: false, viewerOpened: true, rootCommentId: "PRRC_Zk" }],
+    // The capture sorts comments by id, so the reply (aB) comes before the opening comment (Zk).
+    comments: [{ threadId: "T1", id: "PRRC_aB", trusted: true, author: { login: "me" }, body: "Fixed, thanks" }, { threadId: "T1", id: "PRRC_Zk", trusted: true, author: { login: "me" }, body: "Please add a guard" }],
+  };
+  assert.equal(renderReviewEarlierItems(capture, null)[0].summary, "Please add a guard");
+});
+
+test("review earlier items: a null capture is refused, not read as no earlier items", () => {
+  assert.throws(() => renderReviewEarlierItems(null, null), /threads\[\] and comments\[\] arrays/);
+});
+
+test("review earlier items: the summary of a tool-posted thread skips its HTML comment markers, and a finding-id priorItem that a thread covers is dropped", () => {
+  const finding = { severity: "medium", angle: "scope", summary: "Covered finding", files: ["a.mjs"], judgeDisposition: "unjudged" };
+  const fp = fingerprintFinding(finding);
+  const capture = {
+    threads: [{ id: "T-tool", isResolved: false, untrusted: false, viewerOpened: true }],
+    comments: [{ threadId: "T-tool", trusted: true, author: { login: "me" }, body: `<!-- dev-loops:finding ${fp} severity=medium angle=scope round=1 -->\n**Covered finding** needs a guard.` }],
+  };
+  const items = renderReviewEarlierItems(capture, {
+    findings: [],
+    priorItems: [{ id: `finding:${fp}`, status: "not_addressed", summary: "Covered finding" }, { id: "finding:ffffffffffffffff", status: "not_checked", summary: "Uncovered finding" }],
+  });
+  assert.deepEqual(items.map((item) => item.threadId), ["T-tool", "finding:ffffffffffffffff"]);
+  assert.equal(items[0].summary, "**Covered finding** needs a guard.");
+});
+
+// ADR 4162: a follow-up round follows only a review round that was posted.
+const unpostedFixture = (pr, ledgerOptions = {}) => reviewFollowUpFixture(pr, (root) => commitFiles(root, { "README.md": "docs\n" }), { posted: false, findings: [{ severity: "medium", angle: "scope", summary: "Only the ledger of A holds this", files: ["README.md"], judgeDisposition: "unjudged" }], ...ledgerOptions });
+async function assertFullRoundWithoutEarlierItems(repoRoot, pr, head) {
+  const artifact = await reviewContextOf(repoRoot, pr, head);
+  assert.equal(artifact.scope.fullRoundReason, "prior_round_not_posted");
+  assert.equal(artifact.scope.followUpRound, undefined);
+  assert.deepEqual(artifact.scope.changedFiles.sort(), ["README.md", "src/changed.mjs"]);
+  const read = artifact.requiredReads.find((r) => r.kind === "known-findings");
+  assert.deepEqual(read ? JSON.parse(await readFile(path.resolve(repoRoot, read.path), "utf8")) : [], []);
+}
+
+test("review full round: a round at B after a round at A that was never posted runs in full, with no earlier item of A", async () => {
+  const { repoRoot, baseSha, newHead } = await unpostedFixture(101);
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 101, newHead, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    await assertFullRoundWithoutEarlierItems(repoRoot, 101, newHead);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+const SUBMITTED_AT = "2026-12-31T00:00:00Z";
+const notPostedCases = [
+  ["a pending draft with the marker of A", (head) => [{ id: 1, state: "PENDING", body: reviewMarkerBody(head), user: { login: "me" } }]],
+  ["a submitted review of another user with the marker of A", (head) => [{ id: 1, state: "COMMENTED", submitted_at: SUBMITTED_AT, body: reviewMarkerBody(head), user: { login: "someone" } }]],
+  ["a review with the marker of A that was submitted before the ledger was logged", (head) => [{ id: 1, state: "COMMENTED", submitted_at: "2026-11-30T00:00:00Z", body: reviewMarkerBody(head), user: { login: "me" } }]],
+];
+for (const [index, [name, reviews]] of notPostedCases.entries()) {
+  test(`review full round: ${name} does not make the round at A posted`, async () => {
+    const pr = 102 + index;
+    const { repoRoot, baseSha, oldHead, newHead } = await unpostedFixture(pr);
+    try {
+      const { out, exitCode } = await runReviewContext(repoRoot, pr, newHead, baseSha, [], makeReviewGhRun({ reviews: reviews(oldHead) }));
+      assert.notEqual(exitCode, 1, out);
+      await assertFullRoundWithoutEarlierItems(repoRoot, pr, newHead);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+}
+
+test("review full round: when the newest ledger of A was not posted, the round does not follow an older posted ledger of A", async () => {
+  const { repoRoot, baseSha, oldHead, newHead, reviewAngles } = await reviewFollowUpFixture(111, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: "none" });
+  try {
+    const finding = (summary) => ({ severity: "medium", angle: "scope", summary, files: ["README.md"], judgeDisposition: "unjudged" });
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-111");
+    // Round 1 of A was posted; the retained copy is the older ledger of A.
+    await seedReviewLedger(repoRoot, 111, oldHead, reviewAngles, { loggedAt: "2026-12-01T00:00:00.000Z", findings: [finding("Held by the older ledger of A")] });
+    await rename(path.join(dir, `review-${oldHead}.json`), path.join(dir, `review-${oldHead}.round-1.json`));
+    // Round 2 of A closed later and was never posted: the only review of A predates its ledger.
+    await seedReviewLedger(repoRoot, 111, oldHead, reviewAngles, { loggedAt: "2026-12-02T00:00:00.000Z", findings: [finding("Held by the newer ledger of A")], posted: false });
+    const reviews = [{ id: 1, state: "COMMENTED", submitted_at: "2026-12-01T12:00:00Z", body: reviewMarkerBody(oldHead), user: { login: "me" } }];
+    const { out, exitCode } = await runReviewContext(repoRoot, 111, newHead, baseSha, [], makeReviewGhRun({ reviews }));
+    assert.notEqual(exitCode, 1, out);
+    await assertFullRoundWithoutEarlierItems(repoRoot, 111, newHead);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review full round: --angles after an unposted ledger keeps the reason explicit_angles", async () => {
+  const { repoRoot, baseSha, newHead } = await unpostedFixture(4162110);
+  try {
+    const { out, exitCode } = await runReviewContext(repoRoot, 4162110, newHead, baseSha, ["--angles", '["correctness"]']);
+    assert.notEqual(exitCode, 1, out);
+    assert.equal((await reviewContextOf(repoRoot, 4162110, newHead)).scope.fullRoundReason, "explicit_angles");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up at head C: a round at B that was never posted is skipped and the round follows the posted round at A", async () => {
+  const { repoRoot, baseSha, oldHead, newHead: headB, reviewAngles } = await reviewFollowUpFixture(105, (root) => commitFiles(root, { "README.md": "docs\n" }));
+  try {
+    const onlyB = { severity: "medium", angle: "scope", summary: "Only the ledger of B holds this", files: ["README.md"], judgeDisposition: "unjudged" };
+    await seedReviewLedger(repoRoot, 105, headB, reviewAngles, { loggedAt: "2026-12-02T00:00:00.000Z", findings: [onlyB], posted: false });
+    const headC = await commitFiles(repoRoot, { "README.md": "more docs\n" });
+    const { out, exitCode } = await runReviewContext(repoRoot, 105, headC, baseSha);
+    assert.notEqual(exitCode, 1, out);
+    const artifact = await reviewContextOf(repoRoot, 105, headC);
+    assert.equal(artifact.scope.followUpRound.fromHead, oldHead);
+    assert.equal(artifact.scope.fullRoundReason, undefined);
+    const read = artifact.requiredReads.find((r) => r.kind === "known-findings");
+    assert.deepEqual(read ? JSON.parse(await readFile(path.resolve(repoRoot, read.path), "utf8")) : [], []);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("review full round: a round without a closed ledger of another head reads no reviews and no login", async () => {
+  const { repoRoot, baseSha, oldHead } = await reviewFollowUpFixture(106, async () => "unused", { angles: "none" });
+  try {
+    const calls = [];
+    const { out, exitCode } = await runReviewContext(repoRoot, 106, oldHead, baseSha, [], makeReviewGhRun({ calls }));
+    assert.notEqual(exitCode, 1, out);
+    assert.deepEqual(calls, []);
+    assert.equal((await reviewContextOf(repoRoot, 106, oldHead)).scope.fullRoundReason, "no_prior_round");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+for (const [index, [name, failure]] of [["the reviews", { failReviews: true }], ["the login", { failLogin: true }]].entries()) {
+  test(`review full round: when ${name} cannot be read the build stops, writes no context and names a rerun`, async () => {
+    const pr = 107 + index;
+    const { repoRoot, baseSha, newHead } = await reviewFollowUpFixture(pr, (root) => commitFiles(root, { "README.md": "docs\n" }));
+    try {
+      const { out, exitCode } = await runReviewContext(repoRoot, pr, newHead, baseSha, [], makeReviewGhRun(failure));
+      assert.equal(exitCode, 1);
+      assert.match(out, /prior_round_posting_unreadable/);
+      assert.match(out, /"recovery":"rerun this write-gate-context command once GitHub answers"/);
+      assert.equal(existsSync(path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `review-${newHead}.json`)), false);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+}
+
+test("review earlier items: a text longer than 160 characters is cut at a word boundary and ends with an ellipsis, a short text and a text without a space keep their form", () => {
+  const summaryOf = (summary) => renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [{ severity: "medium", angle: "scope", summary, judgeDisposition: "unjudged" }], priorItems: [] })[0].summary;
+  const words = "alpha beta gamma delta ".repeat(20).trim();
+  const cut = summaryOf(words);
+  assert.ok(cut.endsWith("…") && cut.length <= 160, cut);
+  assert.ok(words.startsWith(cut.slice(0, -1)) && words[cut.length - 1] === " ", "the cut falls on a word boundary");
+  assert.equal(summaryOf("short text"), "short text");
+  assert.equal(summaryOf("x".repeat(300)), `${"x".repeat(159)}…`);
+});
+
+test("review earlier items: a located summary carried as a priorItems entry is kept unchanged, the location is not counted again", () => {
+  const finding = { severity: "medium", angle: "scope", summary: "word ".repeat(30).trim(), files: ["src/".padEnd(36, "d") + ".mjs"], line: 12, judgeDisposition: "unjudged" };
+  const [first] = renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [finding], priorItems: [] });
+  assert.ok(first.summary.length > 160, "the located summary is longer than the text limit");
+  const [carried] = renderReviewEarlierItems({ threads: [], comments: [] }, { findings: [], priorItems: [{ id: first.threadId, status: "not_addressed", summary: first.summary }] });
+  assert.equal(carried.summary, first.summary);
+});
+
+// GATE-EXEC-CAP-BRAKES: an operator grant of exactly one round opens that one full round past the ceiling.
+test("a signed grant of round r opens exactly that round of that gate and head past the ceiling, and every refusal names the filled grant question and the keyless exit", async () => {
+  const { repoRoot } = await makeBaseDiffRepo();
+  try {
+    let pr = 200;
+    for (const gate of ["draft_gate", "pre_approval_gate"]) {
+      for (const closedRounds of [4, 5, 11]) {
+        pr += 1;
+        const seed = (n) => seedClosedRounds(repoRoot, pr, Array.from({ length: n }, (_, i) => (i + 1).toString(16).repeat(40)), gate);
+        await seed(closedRounds);
+        const round = closedRounds + 1;
+        const options = { repo: "owner/repo", pr, gate, headSha: "9".repeat(40) };
+        const facts = { gate, round, repo: "owner/repo", pr, headSha: options.headSha };
+        const { env, root, grant } = makeRoundGrantEnv();
+        const scoped = (opts = options, e = env) => resolveScopedFinalRound(opts, { repoRoot, prBase: "main", config: {}, env: e });
+        const past = (opts = options, r = round) => refusesPastScopedRound(opts, { repoRoot, cap: 2, round: r, env });
+        const label = `${gate} round ${round}`;
+        // Refused without a grant, with the question filled in and the keyless exit.
+        const refusal = await scoped().catch((error) => error);
+        assert.match(refusal.message, /round_cap_reached/, label);
+        assert.equal(refusal.recovery.includes(`\`${buildGrantQuestion(facts)}\``), true, label);
+        assert.match(refusal.recovery, /report_blocked with blockedOn operator_decision/, label);
+        assert.match(refusal.recovery, /Keyless exit: without the hook key \(a keyless Pi or Codex host, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/, label);
+        assert.equal(/or passes an operator focus file/.test(refusal.recovery), round === 5, `${label}: the focus-file exit exists at cap+3 only`);
+        assert.equal(await past(), true, label);
+        // A keyless machine refuses with the same text.
+        const keyless = { ...env, DEVLOOPS_APPROVAL_DIR: path.join(root, "no-such-dir") };
+        assert.equal((await scoped(options, keyless).catch((error) => error)).recovery, refusal.recovery, label);
+        // Only the exact grant opens the round.
+        for (const over of [{ headSha: "8".repeat(40) }, { round: round - 1 }, { pr: pr + 1000 }, { gate: gate === "draft_gate" ? "pre_approval_gate" : "draft_gate" }]) grant({ ...facts, ...over });
+        assert.equal(await past(), true, `${label}: a grant for another head, round, PR or gate grants nothing`);
+        grant(facts);
+        assert.equal(await scoped(), null, `${label}: the grant runs the round in full`);
+        assert.equal(await past(), false, label);
+        assert.equal(await scoped(options, keyless).then(() => "granted", () => "refused"), "refused", `${label}: a machine without the key grants nothing`);
+        // The next round and another head are refused again until the next grant.
+        assert.equal(await past(options, round + 1), true, `${label}: round r+1`);
+        assert.equal(await past({ ...options, headSha: "7".repeat(40) }), true, `${label}: another head`);
+        await seed(closedRounds + 1);
+        const next = await scoped().catch((error) => error);
+        assert.ok(next.recovery.includes(`\`${buildGrantQuestion({ ...facts, round: round + 1 })}\``), `${label}: a completed granted round replaces the grant's effect`);
+      }
+    }
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a hook key that is unusable fails closed and the refusal names the key recovery", async () => {
+  const { repoRoot } = await makeBaseDiffRepo();
+  try {
+    await seedClosedRounds(repoRoot, 260, ["1".repeat(40), "2".repeat(40), "3".repeat(40), "4".repeat(40)]);
+    const options = { repo: "owner/repo", pr: 260, gate: "draft_gate", headSha: "9".repeat(40) };
+    const { env, root, grant } = makeRoundGrantEnv();
+    grant({ gate: "draft_gate", round: 5, repo: "owner/repo", pr: 260, headSha: options.headSha });
+    await chmod(path.join(root, "merge-approvals", ".key"), 0o644);
+    const refusal = await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {}, env }).catch((error) => error);
+    assert.match(refusal.recovery, /The hook key is unusable \(approval key file is not a private regular file/);
+    assert.ok(refusal.recovery.includes(ASK_APPROVAL_KEY_RECOVERY));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a granted round cap+1 whose closure head cannot be recovered runs in full, and the refusal without a grant names the filled grant question", async () => {
+  const { repoRoot, headSha } = await makeBaseDiffRepo();
+  try {
+    await seedClosedRounds(repoRoot, 270, ["1".repeat(40), "2".repeat(40)]);
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-270");
+    for (const name of await readdir(dir)) await writeFile(path.join(dir, name), "{not json", "utf8");
+    const options = { repo: "owner/repo", pr: 270, gate: "draft_gate", headSha };
+    const { env, grant } = makeRoundGrantEnv();
+    const round = await countCapRounds(options, { repoRoot, prBase: "main", includeLiveCurrentHead: true });
+    const facts = { gate: "draft_gate", round, repo: "owner/repo", pr: 270, headSha };
+    const refusal = await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {}, env }).catch((error) => error);
+    assert.match(refusal.message, /cannot be recovered/);
+    assert.ok(refusal.recovery.includes(`\`${buildGrantQuestion(facts)}\``));
+    assert.match(refusal.recovery, /maxReviewRounds/);
+    grant(facts);
+    assert.equal(await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {}, env }), null);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a grant of round cap+1 leaves a scoped round with a recoverable closure head scoped", async () => {
+  const { repoRoot, headSha } = await makeBaseDiffRepo();
+  try {
+    await seedClosedRounds(repoRoot, 290, ["1".repeat(40), "2".repeat(40)]);
+    const options = { repo: "owner/repo", pr: 290, gate: "draft_gate", headSha };
+    const { env, grant } = makeRoundGrantEnv();
+    grant({ gate: "draft_gate", round: 3, repo: "owner/repo", pr: 290, headSha });
+    const scoped = await resolveScopedFinalRound(options, { repoRoot, prBase: "main", config: {}, env });
+    assert.equal(scoped.fromHead, "2".repeat(40));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a cap+3 operator clear whose closure head cannot be recovered refuses with the filled grant question next to the config key", async () => {
+  const { repoRoot, headSha } = await makeBaseDiffRepo();
+  try {
+    // Only a live ledger at the current head exists: it holds the act items the focus file decides, but no closed round at another head gives a closure head.
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-280");
+    await mkdir(dir, { recursive: true });
+    const log = { repo: "owner/repo", pr: 280, gate: "draft_gate", headSha, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [{ severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" }] };
+    await writeFile(path.join(dir, `draft_gate-${headSha}.json`), JSON.stringify(log), "utf8");
+    const focus = path.join(repoRoot, "focus.json");
+    await writeFile(focus, JSON.stringify({ items: actFingerprintSet(log).map((fingerprint) => ({ fingerprint, decision: "act" })) }), "utf8");
+    const options = { repo: "owner/repo", pr: 280, gate: "draft_gate", headSha, operatorFocusFile: focus };
+    const { env, grant } = makeRoundGrantEnv();
+    const facts = { gate: "draft_gate", round: 5, repo: "owner/repo", pr: 280, headSha };
+    const refusal = await refusesPastScopedRound(options, { repoRoot, cap: 2, round: 5, includeLiveCurrentHead: true, env }).catch((error) => error);
+    assert.match(refusal.message, /cannot be recovered/);
+    assert.ok(refusal.recovery.includes(`\`${buildGrantQuestion(facts)}\``));
+    assert.match(refusal.recovery, /maxReviewRounds/);
+    // A grant of the round is checked before the clear, so the same fixture does not refuse with it.
+    grant(facts);
+    assert.equal(await refusesPastScopedRound(options, { repoRoot, cap: 2, round: 5, includeLiveCurrentHead: true, env }), false);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
   }
 });

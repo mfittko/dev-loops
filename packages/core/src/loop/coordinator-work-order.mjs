@@ -11,7 +11,7 @@ import path from "node:path";
 import { workOrderDigest } from "./work-order-digest.mjs";
 import { validateHandoffEnvelope } from "./handoff-envelope.mjs";
 
-const INPUT_KEYS = new Set(["envelope", "allowedFiles", "pinnedReads"]);
+const INPUT_KEYS = new Set(["envelope", "pinnedReads"]);
 
 // C9: the order names the rule owners (`<doc>#<RULE-ID>`) and carries no rule prose.
 // A guard failure stays a failure and is reported, never bypassed.
@@ -33,26 +33,19 @@ export class CoordinatorWorkOrderRefusal extends Error {
   constructor(message, recovery) { super(message); this.recovery = recovery; }
 }
 
-/** `changes/<n>-*.md`: n is the unit's issue number; the PR number only for a lightweight (specSource pr_body) unit. */
-export function changesFragmentGlob(target, specSource) {
-  const n = target?.issue ?? (specSource === "pr_body" ? target?.pr : undefined);
-  if (!Number.isInteger(n) || n < 1) throw new CoordinatorWorkOrderRefusal("coordinator target names no issue number (a PR number is accepted only for a lightweight pr_body unit)");
-  return `changes/${n}-*.md`;
-}
-
-/** The route flags a fresh entry carries as `startup`: `review`, `uiReview` and `lightweight` are `loop startup` flags; `auto` is the operator's autonomy request (`loop startup` has no `--auto`). */
-export const FRESH_STARTUP_FLAGS = ["review", "uiReview", "lightweight", "auto"];
+/** The route flags a fresh entry carries as `startup`: `review`, `uiReview`, `uxRefine` and `lightweight` are `loop startup` flags; `auto` is the operator's autonomy request (`loop startup` has no `--auto`). */
+export const FRESH_STARTUP_FLAGS = ["review", "uiReview", "uxRefine", "lightweight", "auto"];
 /** The start identities that are a value, not a flag: `spike` and `planFile` are the `--spike` and `--plan-file` paths; `lightweightText` is the emitter-only text of an issue-less `--lightweight` start (`loop startup` takes none). */
 export const FRESH_STARTUP_VALUES = ["spike", "planFile", "lightweightText"];
 
-const FRESH_FORMS = "exactly one of --issue <n> [--lightweight], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)";
+const FRESH_FORMS = "exactly one of --issue <n> [--lightweight | --ux-refine], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)";
 
 /**
  * The context of a fresh coordinator entry (ADR 2482): a target, the route flags of `startup` and no handoff envelope. The
  * coordinator resolves state with `loop startup` itself (the fresh entry of its role template). The start identity is one of
  * `issue`, `pr`, `startup.spike`, `startup.planFile` or the issue-less `startup.lightweight` with its `startup.lightweightText`
  * (the target then names the repository only). Throws CoordinatorWorkOrderRefusal, with a recovery, for a start that `loop startup`
- * rejects: two identities, `review` and `uiReview` without `pr` or together, `lightweight` with anything but `issue` or the
+ * rejects: two identities, `review` and `uiReview` without `pr` or together, `uxRefine` without `issue` or with `lightweight`, `lightweight` with anything but `issue` or the
  * issue-less start, and for a missing or blank text of an issue-less start or a text anywhere else.
  */
 export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} } = {}) {
@@ -65,6 +58,7 @@ export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }
   const identities = [issue, pr, startup.spike, startup.planFile].filter((value) => value !== undefined).length;
   if (identities > 1) throw refuse("--issue, --pr, --spike and --plan-file are mutually exclusive; provide exactly one");
   if ((startup.review || startup.uiReview) && (pr === undefined || (startup.review && startup.uiReview))) throw refuse("--review and --ui-review take a pull request target and exclude each other");
+  if (startup.uxRefine && (issue === undefined || startup.lightweight || startup.review || startup.uiReview)) throw refuse("--ux-refine takes --issue <n> and no other selector (not --lightweight, --review, --ui-review, --pr, --spike or --plan-file)");
   if (startup.lightweight && startup.planFile !== undefined) throw refuse("--lightweight and --plan-file are opposites; provide only one");
   if (startup.lightweight && identities > 0 && issue === undefined) throw refuse("--lightweight is a modifier for --issue, or stands alone with --lightweight-text for an issue-less start");
   const issueless = identities === 0;
@@ -81,23 +75,17 @@ export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }
  */
 export function buildCoordinatorWorkOrder(input) {
   const unknown = Object.keys(input ?? {}).filter((key) => !INPUT_KEYS.has(key));
-  if (unknown.length > 0) throw new CoordinatorWorkOrderRefusal(`coordinator work order accepts only envelope and allowedFiles (plus the emitter's pinnedReads); refused: ${unknown.join(", ")}`);
-  const { envelope, allowedFiles = [], pinnedReads } = input ?? {};
+  if (unknown.length > 0) throw new CoordinatorWorkOrderRefusal(`coordinator work order accepts only envelope (plus the emitter's pinnedReads); refused: ${unknown.join(", ")}`);
+  const { envelope, pinnedReads } = input ?? {};
   const valid = validateHandoffEnvelope(envelope);
   if (!valid.ok) throw new CoordinatorWorkOrderRefusal(`handoff envelope is invalid: ${valid.errors.map((e) => e.field).join(", ")}`);
   if (envelope.overrides !== undefined) throw new CoordinatorWorkOrderRefusal("handoff envelope overrides are not a coordinator source; re-resolve without overrides");
-  if (!Array.isArray(allowedFiles) || allowedFiles.some((p) => typeof p !== "string" || /[\u0000-\u001f\u007f\\]/.test(p))) {
-    throw new CoordinatorWorkOrderRefusal("allowedFiles must be repository-relative paths without control characters or backslashes");
-  }
-  const ownGlob = changesFragmentGlob(envelope.target, envelope.specSource);
-  const normalized = allowedFiles.map((p) => p.split("/").filter((seg) => seg !== "" && seg !== ".").join("/"));
-  if (normalized.some((p, i) => p === "" || p.split("/").includes("..") || allowedFiles[i].startsWith("/"))) {
-    throw new CoordinatorWorkOrderRefusal("allowedFiles must be repository-relative paths");
-  }
-  // Own-fragment guard: closed allowlist. The first segment must be a plain name that is not `changes` in any case; globs, extglobs and whitespace refuse.
-  const coversChanges = (p) => p !== ownGlob && !(/^[A-Za-z0-9._-]+$/.test(p.split("/")[0]) && p.split("/")[0].toLowerCase() !== "changes");
-  if (normalized.some(coversChanges)) {
-    throw new CoordinatorWorkOrderRefusal(`allowedFiles may name only the unit's own ${ownGlob}`);
+  // A unit needs an issue number; the PR number serves a lightweight (specSource pr_body) unit or a stateless route
+  // (review, ui_review, ux_refine, wait_watch: no unitBoundaries and no routeKind), which is ownership-exempt.
+  const stateless = envelope.unitBoundaries === undefined && envelope.routeKind === undefined;
+  const n = envelope.target?.issue ?? (envelope.specSource === "pr_body" || stateless ? envelope.target?.pr : undefined);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new CoordinatorWorkOrderRefusal("coordinator target names no issue number (a PR number is accepted only for a lightweight pr_body unit or a stateless route)", "link a closing issue or a lone `Refs #N [slice: <id>]` line to the PR, or make the PR body a valid lightweight spec, then run `loop startup` again");
   }
   // gateState.derivedAt is a collection timestamp, not semantic; every other envelope field is retained.
   const { gateState, ...handoff } = envelope;
@@ -127,7 +115,6 @@ export function buildCoordinatorWorkOrder(input) {
     operation: "coordinate",
     target: envelope.target,
     handoff: { ...handoff, gateState: semanticGateState },
-    allowedFiles: [...new Set([...normalized, ownGlob])].sort(),
     ruleReferences: RULE_REFERENCES,
   };
   return { workOrder, workOrderDigest: workOrderDigest(workOrder) };

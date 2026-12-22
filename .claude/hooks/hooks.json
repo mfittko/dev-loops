@@ -56,15 +56,6 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-use-ask-approval.mjs\""
           }
         ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-use-merge.mjs\""
-          }
-        ]
       }
     ],
     "SubagentStop": [

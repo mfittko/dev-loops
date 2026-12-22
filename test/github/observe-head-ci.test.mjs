@@ -112,6 +112,26 @@ test("a cancelled run with an in-progress same-name twin reads pending", async (
   assert.equal(checkRuns.nonLoopDerivedCount, 1);
 });
 
+test("a check-state mismatch carries the Actions runId parsed from details_url, and omits it for another URL", async () => {
+  const mixed = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z" };
+  const { checkRuns } = await observe(
+    stubRunChild({
+      checkRuns: {
+        code: 0,
+        stdout: JSON.stringify({
+          check_runs: [
+            { ...mixed, details_url: "https://github.com/o/r/actions/runs/123/job/456" },
+            { ...mixed, name: "external", details_url: "https://ci.example.com/builds/9" },
+            { ...mixed, name: "no-url" },
+          ],
+        }),
+      },
+    }),
+  );
+  assert.deepEqual(checkRuns.checkStateMismatches.map(({ name, runId }) => [name, runId]), [["image", 123], ["external", undefined], ["no-url", undefined]]);
+  assert.ok(!Object.hasOwn(checkRuns.checkStateMismatches[1], "runId"));
+});
+
 test("loop-derived gate-evidence is excluded from counts and surfaced separately", async () => {
   const { checkRuns, statuses } = await observe(
     stubRunChild({

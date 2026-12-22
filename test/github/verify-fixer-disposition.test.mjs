@@ -229,12 +229,12 @@ const REF = `fixer:${REPO}#${PR}:${HEAD_SHA}:f1-0000abcd`;
 // receipt under <repoRoot>/tmp, and the disposition handoff at the plan's outputRef.
 async function deliver(repoRoot, dispositions, {
   handoffHead = HEAD_SHA, orderHead = HEAD_SHA, phase = "full", receipt = {}, writeReceipt = true, writeHandoff = true, pulledAt = new Date(Date.now() - 1000).toISOString(),
-  receiptMtime = null, handoffText = null, actList = null, editActListAfter = false, threads = null, review = null, operatorFocus = null, source = null, reviewShaPrefix = "", templateReceipt = {},
+  receiptMtime = null, handoffText = null, actList = null, editActListAfter = false, threads = null, review = null, operatorFocus = null, source = null, reviewShaPrefix = "", templateReceipt = {}, gate = null,
 } = {}) {
   const dir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", `pr-${PR}`);
   const outputRef = path.join(dir, "f1-0000abcd", "fixer-disposition.json");
   const actListPath = path.join(dir, "act-list.json");
-  const workOrder = { role: "fixer", phase, target: { repo: REPO, pr: PR }, headSha: orderHead, mutationAuthority: { branch: "issue-1" }, outputRefs: [outputRef], ...(source ? { source } : {}), ...(operatorFocus ? { operatorFocus, ...operatorFocusDigestEntry(operatorFocus) } : {}), ...(actList ? { requiredReads: [{ kind: "act-list", path: actListPath, sha256: createHash("sha256").update(JSON.stringify(actList)).digest("hex") }] } : {}) };
+  const workOrder = { role: "fixer", phase, target: { repo: REPO, pr: PR }, headSha: orderHead, mutationAuthority: { branch: "issue-1" }, outputRefs: [outputRef], ...(gate ? { gate } : {}), ...(source ? { source } : {}), ...(operatorFocus ? { operatorFocus, ...operatorFocusDigestEntry(operatorFocus) } : {}), ...(actList ? { requiredReads: [{ kind: "act-list", path: actListPath, sha256: createHash("sha256").update(JSON.stringify(actList)).digest("hex") }] } : {}) };
   const plan = { workOrderRef: REF, workOrderDigest: workOrderDigest(workOrder), executionIdentity: "f1-0000abcd", workOrder };
   if (threads) {
     const threadsSource = path.join(dir, "threads.json");
@@ -686,7 +686,7 @@ test("a check-less pushed head refuses ci_pending when the order head ran CI, na
       assert.match(error.message, /^ci_pending: /);
       assert.ok(error.message.includes(`wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`));
       assert.match(error.message, /then rerun this verifier command unchanged/);
-      assert.ok(error.message.includes(`--timeout ${DELIVERY_WAIT_SECONDS} `));
+      assert.ok(error.message.includes(`--timeout ${DELIVERY_WAIT_SECONDS} --no-claim `));
       return true;
     });
     assert.equal(hasPost(mock.calls), false);
@@ -865,6 +865,48 @@ test("a head whose only check run is gate-evidence is settled check-less and acc
     const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
     const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [{ name: "gate-evidence", status: "completed", conclusion: "success" }] }), compareEntry(f.head, "identical", f.head)]);
     assert.equal((await verifyFixerDisposition(f.options, mock.deps)).complete, true);
+  });
+});
+
+for (const [neverCheckless, outcome] of [[true, "refuses ci_pending naming wait-pr-checks"], [false, "settles"]]) {
+  test(`a check-less head with ci.headsNeverCheckless ${neverCheckless} ${outcome}`, async () => {
+    await withRepoRoot(async (root) => {
+      await writeFile(path.join(root, ".devloops"), `version: 1\nci:\n  headsNeverCheckless: ${neverCheckless}\n`);
+      const f = await threadFixture(root);
+      const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
+      const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [] }), compareEntry(f.head, "identical", f.head)]);
+      if (neverCheckless) {
+        await assert.rejects(verifyFixerDisposition(f.options, mock.deps), (error) => {
+          assert.match(error.message, /^ci_pending: /);
+          assert.ok(error.message.includes(`wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`));
+          return true;
+        });
+      } else {
+        assert.equal((await verifyFixerDisposition(f.options, mock.deps)).complete, true);
+      }
+    });
+  });
+}
+
+test("a check-less head with ci.headsNeverCheckless true refuses ci_pending when the verifier runs from a checkout subdirectory", async () => {
+  await withRepoRoot(async (root) => {
+    await writeFile(path.join(root, ".devloops"), "version: 1\nci:\n  headsNeverCheckless: true\n");
+    const f = await threadFixture(root);
+    const sub = path.join(f.root, "scripts");
+    await mkdir(sub, { recursive: true });
+    const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
+    const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [] }), compareEntry(f.head, "identical", f.head)]);
+    await assert.rejects(verifyFixerDisposition(f.options, { ...mock.deps, repoRoot: sub }), /ci_pending: /);
+  });
+});
+
+test("a check-less head with a malformed .devloops rejects and settles nothing", async () => {
+  await withRepoRoot(async (root) => {
+    const f = await threadFixture(root);
+    await writeFile(path.join(root, ".devloops"), "version: 1\nci: [\n");
+    const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
+    const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [] }), compareEntry(f.head, "identical", f.head)]);
+    await assert.rejects(verifyFixerDisposition(f.options, mock.deps));
   });
 });
 
@@ -1431,6 +1473,24 @@ test("deferred/foreign/newly-arrived threads are never replied to or resolved", 
     assert.equal(result.complete, true);
     // Only the read-only calls (live head + threads capture + one compare) — T2/T3 never touched.
     assert.equal(calls.length, 3);
+  });
+});
+
+test("a stated-surface coverage gap refuses with a recovery that names the next gate round", async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const actList = [{ fingerprint: "fp1", severity: "high", summary: "s", file: "skills/docs/x.md", judgeDisposition: "act", remedyKind: "doc_lag", siteQuery: "git grep -n x", statedSurfaces: ["skills/docs/x.md Resumed units bullet"] }];
+    const dispositions = [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["skills/docs/x.md:132"], sites: [{ site: "skills/docs/x.md:132", status: "fixed" }] }];
+    const fixerPlan = await deliver(repoRoot, dispositions, { actList, gate: "draft_gate" });
+    const { deps, calls } = runtime([], repoRoot);
+    await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp", check: true }, deps), (error) => {
+      assert.match(error.message, /GATE-EXEC-REMEDIATION-SITE-QUERY/);
+      assert.match(error.message, /recovery: .*loop gate-coordination --repo owner\/repo --pr 1975/);
+      assert.match(error.message, /draft_gate/);
+      assert.match(error.message, /do not re-dispatch/);
+      return true;
+    });
+    assert.equal(calls.length, 0);
+    assert.equal(existsSync(path.join(repoRoot, "tmp", "gate-findings")), false);
   });
 });
 

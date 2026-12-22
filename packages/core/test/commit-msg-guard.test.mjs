@@ -382,3 +382,22 @@ test("refuses to install into a linked worktree's own gitdir, not the common one
   }
 });
 
+for (const type of ["commonjs", "module"]) {
+  test(`the hook runs and still rejects bad messages in a repository whose package.json type is ${type}`, async () => {
+    const { dir, gitDir } = await repoFixture();
+    try {
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type }));
+      installCommitMsgGuard({ gitDir });
+      assert.equal(commitAttempt(dir, "fix(gate): do the thing").blocked, false);
+      const badSubject = commitAttempt(dir, "do the thing");
+      assert.equal(badSubject.blocked, true);
+      assert.match(badSubject.stderr, /conventional-commit form/);
+      const bareRef = commitAttempt(dir, "fix(gate): renumber item #42");
+      assert.equal(bareRef.blocked, true);
+      assert.match(bareRef.stderr, /bare #<digits> reference found/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+

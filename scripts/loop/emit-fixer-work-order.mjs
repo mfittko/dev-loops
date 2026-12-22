@@ -19,7 +19,7 @@ import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem } from "@dev-loops/core/loop/fi
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { WorkOrderRefusal, assertDispatchAdapter, assertDispatchPayload, buildDispatchPayload, fixerReportPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
-import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
+import { assertContextReads, harnessKeys, pinRoleTemplate } from "../github/_role-template.mjs";
 import { OperatorFocusRefusal, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
 import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fixer-admission.mjs";
 import { decideFixerRoundAuthority } from "./_fixer-round-authority.mjs";
@@ -36,15 +36,16 @@ import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { listRestPrReviews, normalizePrReviewsPayload, prReviewsApiArgs, resolveTrustedEvidencePredicate } from "../github/_gate-finding-surface.mjs";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
 import { isSanctionedCopilotReviewerLogin, isTrustedAssociation, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
+import { shellQuote } from "../_cli-primitives.mjs";
 import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.mjs";
 import { isCommitContainedByHead } from "../github/_commit-containment.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
-import { findHeadCiRun, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun } from "../github/rerun-failed-ci.mjs";
+import { SMOKE_JOB_NAMES, failedCauseJobs, findHeadCiRun, isGreen, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun, rerunCommand } from "../github/rerun-failed-ci.mjs";
 import { readPrViewOnce } from "../github/_pr-view-memo.mjs";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mjs";
 
-const USAGE = `Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>]
+const USAGE = `Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>] (--completion-only source: --act-list-file, --threads-file or --ci-file)
 Derives the fixer's work order from typed sources: the gate act list (judge-pass --out)
 or the unresolved review threads (capture-review-threads.mjs --repo --pr --unresolved --bodies --output <path>, a github-sourced capture bound to --repo and --pr).
 --review-id <node id> takes the body of one PR
@@ -53,8 +54,8 @@ read live from the PR and pinned as review-body.json; it refuses a bot other tha
 and takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus
 "failure", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:
 its handoff is { headSha } (with the declined array when an act-list order declines an item) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
-When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub: it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
---completion-only (--phase full, one --act-list-file or --threads-file source; no --operator-focus-file, the plan pins it) re-enters the incomplete full plan on disk for delivery only: it applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
+When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
+--completion-only (--phase full, one --act-list-file, --threads-file or --ci-file source; no --operator-focus-file, the plan pins it; with --ci-file no --act-list-file or --gate, the plan pins the rider) re-enters the incomplete full plan on disk for delivery only: a --ci-file is the plan's original, unchanged CI file, whose headSha stays at the plan head (not --head-sha once the fix is pushed). It applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
 The fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item), and the next gate round judges the fix at the pushed head. The mutation authority is
 the PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always ["."]). A PR head other than --head-sha refuses.
 An --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).
@@ -68,11 +69,11 @@ A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal 
 joinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.
 The work order pins its role template (the keyed section of its mode), stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.
 Each run supersedes the previous emission for this PR. Dispatch the printed
-dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude payload when non-null) unchanged; an
+dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude or Pi payload when non-null) unchanged; an
 unsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }
 that renders as a bounded, sanitized "Operator focus" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).
 A zero-thread --threads-file emission requires an --operator-focus-file with a round.
-An item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY); items need an
+An item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY), except a --ci-file order that also carries --act-list-file and is blocked by ci alone; items need an
 --act-list-file source (bound by fingerprint); a --threads-file source takes only a round. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.
 It accepts no other brief, payload or summary input.
 Exit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).`;
@@ -100,7 +101,6 @@ export function buildFixerDir({ repo, pr, tmpRoot }) {
 }
 
 // emitFixerWorkOrder renders the message for the target harness before it rethrows.
-const rerunRecovery = (repo, pr, headSha) => `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}`;
 async function readSource(kind, filePath, capture, recovery) {
   const bytes = await capture.read(filePath);
   if (bytes === null) throw new Refusal(`required fixer source ${kind} is missing or unreadable: ${filePath}`, undefined, recovery);
@@ -209,7 +209,7 @@ async function driftedRequiredRead(order, readBytes) {
  * bytes, the branch and the tree are authenticated first; any drift refuses before the first write. The emitter pushes nothing:
  * the complete order pins the authenticated candidate SHA (`candidateHead`) and its step 1 pushes exactly that commit.
  */
-async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, source, gate, prState, executionIdentity, config }) {
+async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, source, gate, prState, executionIdentity, config, harness }) {
   const refuse = (reason) => { throw new Refusal(`--completion-only refused: ${reason}`); };
   if (!originalBytes) refuse("no fixer plan exists for this PR");
   const original = JSON.parse(originalBytes), prior = original.workOrder;
@@ -226,9 +226,9 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   const baselines = [prior.headSha];
   // A second re-entry completes the same root execution as the first, so the root identity propagates.
   const root = original.workOrder?.completesExecution ?? { executionIdentity: original.executionIdentity, heads: baselines };
-  if (prior.source === "act-list") {
+  if (prior.source === "act-list" || prior.gate) {
     for (const root of new Set([path.resolve(tmpRoot), receiptTmpRoot, path.join(resolveRepoRoot(cwd), "tmp")])) {
-      if (findRetirementAfter(root, gate, baselines.at(-1), emittedAt(original.executionIdentity))) refuse("the plan's reviewed source round was retired");
+      if (findRetirementAfter(root, prior.gate, baselines.at(-1), emittedAt(original.executionIdentity))) refuse("the plan's reviewed source round was retired");
     }
   }
   const drifted = await driftedRequiredRead(prior, (file) => capture.read(file));
@@ -237,17 +237,20 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
     const unpulled = await verifyPulledResult({ resultPath: prior.outputRefs?.[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity });
     if (unpulled.reason === "receipt_missing") refuse(`the completion order ${original.workOrderRef} was emitted and never pulled; pull ${original.workOrderRef} and run its steps instead`);
   }
-  try { await authenticateOriginalPlan({ plan: original, canonical: planPath, emissionTmpRoot: path.resolve(tmpRoot), receiptTmpRoot, requireReceipt: true, read }); }
-  catch (error) { refuse(`the plan or its pull receipt does not authenticate (${error.message})`); }
+  // A plan emitted before template pinning has no template receipt; a plan that pins one needs it.
+  const requireTemplate = prior.roleTemplate !== undefined;
+  try { await authenticateOriginalPlan({ plan: original, canonical: planPath, emissionTmpRoot: path.resolve(tmpRoot), receiptTmpRoot, requireReceipt: true, requireTemplate, read }); }
+  catch (error) { throw new Refusal(`--completion-only refused: the plan or its pull receipt does not authenticate (${error.message})`, error.refusal, error.recovery); }
   if (prior.outputRefs?.length !== 1 || prior.outputRefs[0] !== path.join(dir, original.executionIdentity, "fixer-disposition.json")) refuse("the plan's output is not execution-derived");
-  const pulled = await verifyPulledResult({ resultPath: prior.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity });
-  if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; run the verifier steps of that order instead`);
+  const pulled = await verifyPulledResult({ resultPath: prior.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity, requireTemplate });
+  // A ci-failure order has no verifier step: its report is joined like every fixer report.
+  if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; ${sourceKind === "ci-failure" ? `join it with dev-loops gate wait-for-units --artifact ${shellQuote(prior.outputRefs[0])} --after ${shellQuote(planPath)}` : "run the verifier steps of that order"} instead`);
   if (!["result_missing", "result_predates_pull"].includes(pulled.reason)) refuse(`the plan's pull receipt is not valid (${pulled.reason})`);
   const pinned = prior.requiredReads.filter((entry) => entry.kind === sourceKind);
   if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind === "act-list" ? `; pass the plan's pinned act-list copy ${pinned[0].path} as --act-list-file` : ""}`);
   assertBranchHeadClean(cwd, prState.headRefName, candidate);
   try { gitIn(cwd, "merge-base", "--is-ancestor", prior.headSha, candidate); } catch { refuse(`the local HEAD ${candidate} is not a descendant of the plan head ${prior.headSha}; run a full gate round`); }
-  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only"], rooted: false, config });
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only", ...harnessKeys(harness)], config });
   const workOrder = { ...prior, roleTemplate, operation: "complete", completesExecution: root, headSha, candidateHead: candidate, executionRules: { contract: fileURLToPath(new URL("agents/fixer.agent.md", PACKAGE_ROOT)), phase: prior.phase },mutationAuthority: { ...prior.mutationAuthority, allowedPaths: [] }, outputRefs: [path.join(dir, executionIdentity, "fixer-disposition.json")],
     requiredReads: prior.requiredReads.map((read) => ({ ...read, before: "push" })), suggestedReads: [], planPath, prBodyFingerprints: undefined,
     contracts: await Promise.all(FIXER_CONTRACTS.map(async (rel) => ({ path: rel, digest: sha256(await readFile(new URL(rel, PACKAGE_ROOT))) }))) };
@@ -260,7 +263,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   await capture.preserve(planPath, path.resolve(tmpRoot), receiptTmpRoot);
   const promptPath = path.join(dir, "work-orders", `${executionIdentity}.md`);
   await capture.write(promptPath, text);
-  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple, rooted: false });
+  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple });
   const plan = { ...identityTriple, materializationHash: materializationHash(text), promptPath, dispatchPrompt, workOrder };
   const tempPath = `${planPath}.tmp-${executionIdentity}`;
   await capture.write(tempPath, `${JSON.stringify(plan, null, 2)}\n`);
@@ -279,7 +282,7 @@ export async function emitFixerWorkOrder({ harness, ...args }) {
   // The text follows the target --harness; without one it follows the emitting process env.
   const renderEnv = harness === undefined ? process.env : { CLAUDECODE: harness === "claude" ? "1" : undefined };
   try {
-    return await emitPlan({ ...args, renderEnv });
+    return await emitPlan({ ...args, harness, renderEnv });
   } catch (error) {
     if (error instanceof Refusal || error instanceof WorkOrderRefusal) error.message = renderCliText(error.message, { env: renderEnv });
     throw error;
@@ -306,7 +309,7 @@ export async function missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot
 async function emitPlan({
   repo, pr, headSha, phase, actListFile, gate, threadsFile, reviewId, ciFile, completionOnly = false, operatorFocusFile, cwd = process.cwd(), tmpRoot,
   fetchPr = defaultFetchPr, fetchVerdictMarkers = defaultFetchVerdictMarkers, fetchReview = defaultFetchReview, executionIdentity = `f${Date.now()}-${randomBytes(4).toString("hex")}`,
-  env = process.env, ghCommand = "gh", runChild, renderEnv, reclaimStaleLock = false,
+  env = process.env, ghCommand = "gh", runChild, renderEnv, reclaimStaleLock = false, harness,
 }) {
   if (!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) throw new Refusal(`--head-sha must be a full 40- or 64-char lowercase SHA, got ${headSha}`);
   if (!FIXER_PHASES.includes(phase)) throw new Refusal(`--phase must be one of ${FIXER_PHASES.join(", ")}, got ${phase}`);
@@ -314,7 +317,9 @@ async function emitPlan({
   if (reviewId !== undefined && !REVIEW_NODE_ID_PATTERN.test(reviewId)) throw new Refusal(`--review-id ${reviewId} is not a review node id (PRR_...); pass the id that scripts/github/view-pr.mjs --json reviews reports`);
   // A --ci-file source may carry the act list of a round whose verdict post was refused for red CI (the act list then rides as a second read).
   if ([ciFile ? undefined : actListFile, threadsFile, reviewId, ciFile].filter(Boolean).length !== 1) throw new Refusal("pass exactly one of --act-list-file, --threads-file, --review-id and --ci-file (--act-list-file may accompany --ci-file)", "ambiguous_source", "Pass one source flag; to fix an unposted act list together with red CI, pass --ci-file <wait-pr-checks JSON> --act-list-file <judge-pass --out> --gate <gate>.");
-  if (completionOnly && (reviewId || ciFile || operatorFocusFile)) throw new Refusal("--completion-only takes --phase full and one --act-list-file or --threads-file source, with no --review-id, --ci-file or --operator-focus-file: the incomplete plan pins them");
+  if (completionOnly && (reviewId || operatorFocusFile)) throw new Refusal("--completion-only takes --phase full and one --act-list-file, --threads-file or --ci-file source, with no --review-id or --operator-focus-file: the incomplete plan pins them");
+  if (completionOnly && ciFile && actListFile) throw new Refusal("--completion-only --ci-file takes no --act-list-file or --gate: the incomplete plan pins the act-list rider and its gate", undefined,
+    `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness ${harness} --repo ${shellQuote(repo)} --pr ${shellQuote(pr)} --head-sha ${headSha} --phase full --completion-only --ci-file ${shellQuote(ciFile)}${tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : ""}`);
   if (actListFile && !GATE_NAMES.includes(gate)) throw new Refusal(`--act-list-file needs --gate ${GATE_NAMES.join("|")}, got ${gate}`);
   if (!actListFile && gate) throw new Refusal("--gate applies only to an --act-list-file source");
   const ciActFile = ciFile ? actListFile : undefined;
@@ -340,10 +345,10 @@ async function emitPlan({
   if (errors?.length > 0) throw new Refusal(`dev-loops config is invalid; fix it before emitting: ${errors.map((e) => e?.message ?? String(e)).join("; ")}`);
   if (completionOnly) {
     // Every drift check runs before the first write, including the preserve step (issue 2787 C14).
-    const sourceKind = actListFile ? "act-list" : "threads";
+    const sourceKind = ciFile ? "ci-failure" : actListFile ? "act-list" : "threads";
     const completion = await emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, gate,
-      source: await readSource(sourceKind, abs(actListFile ?? threadsFile), capture), prState: await fetchPr({ repo, pr }), executionIdentity, config });
-    return { ...completion, ...reclaimed, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
+      source: await readSource(sourceKind, abs(ciFile ?? actListFile ?? threadsFile), capture), prState: await fetchPr({ repo, pr }), executionIdentity, config, harness });
+    return { ...completion, ...reclaimed, fixerModel: resolveRoleModel(config, { role: "fixer", harness: harness === "pi" ? "pi" : "claude" }) };
   }
   await capture.preserve(planPath, path.resolve(tmpRoot), resolveGateArtifactTmpRoot(cwd)).catch(asRefusal);
 
@@ -364,11 +369,16 @@ async function emitPlan({
       const runtime = { env, ghCommand, runChild };
       const headRun = await findHeadCiRun({ repo, headSha }, runtime).catch(() => null);
       // A re-run already started (or the run is otherwise unsettled): emit nothing until CI settles, as the re-run script's run_in_progress refusal does.
-      if (headRun && headRun.status !== "completed") throw new Refusal(`CI run ${headRun.databaseId} attempt ${headRun.attempt} is ${headRun.status}, not completed; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, which waits for the run to complete (wait-pr-checks.mjs returns at once on a red head), then emit again`, undefined, rerunRecovery(repo, pr, headSha));
+      if (headRun && headRun.status !== "completed") throw new Refusal(`CI run ${headRun.databaseId} attempt ${headRun.attempt} is ${headRun.status}, not completed; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, which waits for the runs to complete (wait-pr-checks.mjs returns at once on a red head), then emit again`, undefined, rerunCommand({ repo, pr, headSha }));
       // A completed green run makes the red ci file stale: a fixer order would fix a head that has nothing to fix.
-      if (headRun?.conclusion === "success") throw new Refusal(`CI run ${headRun.databaseId} completed green, so ci file ${ciFile} is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
-      const run = headRun && isRerunnableAttempt(headRun.attempt) && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId }, runtime).catch(() => false) ? headRun : null;
-      if (run) throw new Refusal(`every failed job of CI run ${run.databaseId} attempt ${run.attempt} is a timed-out smoke job: a hang, not a code defect, so emit no fixer; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, then wait for CI again`, undefined, rerunRecovery(repo, pr, headSha));
+      if (headRun && isGreen(headRun)) throw new Refusal(`CI run ${headRun.databaseId} completed green, so ci file ${ciFile} is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
+      // One jobs read serves the stale check and the timeout test; a failed read keeps the fixer route.
+      const causes = headRun ? await failedCauseJobs({ repo, runId: headRun.databaseId }, runtime).catch(() => null) : null;
+      // The candidate may be another workflow's red run while the CI run is green: when none of its failed jobs is a ci-file check or a smoke job, the ci file is stale.
+      const ciNames = new Set([...ci.failedChecks.map((check) => check?.name), ...SMOKE_JOB_NAMES]);
+      if (causes?.length > 0 && !causes.some((job) => ciNames.has(job.name))) throw new Refusal(`CI run ${headRun.databaseId} has no failed job named in ci file ${ciFile}, so the file is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
+      const run = causes && isRerunnableAttempt(headRun.attempt) && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId, causes }, runtime).catch(() => false) ? headRun : null;
+      if (run) throw new Refusal(`every failed job of CI run ${run.databaseId} attempt ${run.attempt} is a timed-out smoke job: a hang, not a code defect, so emit no fixer; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha} --run-id ${run.databaseId}, then wait for CI again`, undefined, rerunCommand({ repo, pr, headSha }, run.databaseId));
     }
     },
     readCiActList: () => readSource("act-list", abs(ciActFile), capture, CI_ACT_RETRY),
@@ -380,7 +390,7 @@ async function emitPlan({
     },
   });
   // Fixer-emit carry seam (issue 2752 slice 4, ADR 0282): the origin head is the head of the latest closed earlier ledger. It is returned only when the gate's
-  // verdict is posted there and every PR blob is unchanged at the PR head (tooling rule ignored, nothing recorded). Any failure returns null (fail closed).
+  // verdict is posted there and every PR blob is unchanged at the PR head (nothing recorded). Any failure returns null (fail closed).
   const verdictPosted = (m) => Boolean(m?.[gate]?.visible && m[gate].contractComplete === true);
   let carryMemo;
   const ledgerPath = (head) => path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate, headSha: head, tmpRoot: tmpRoot || resolveGateArtifactTmpRoot(resolveRepoRoot(cwd)) }));
@@ -494,7 +504,7 @@ async function emitPlan({
     fullLabel: prState.labels?.some((label) => (label?.name ?? label) === GATE_FULL_LABEL),
     seamInput: { repo, pr, headSha },
   }, repoRoot);
-  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: [`mode:${FIXER_MODES[source.read.kind]}`], rooted: false, config, angleSelection });
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: [`mode:${FIXER_MODES[source.read.kind]}`, ...harnessKeys(harness)], config, angleSelection });
   const workOrder = {
     role: "fixer",
     roleTemplate,
@@ -527,7 +537,7 @@ async function emitPlan({
   const text = renderWorkOrder(workOrder, executionIdentity);
   const promptPath = path.join(dir, "work-orders", `${executionIdentity}.md`);
   await capture.write(promptPath, text);
-  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple, rooted: false });
+  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple });
   const plan = { ...identityTriple, materializationHash: materializationHash(text), promptPath, dispatchPrompt, workOrder };
   // Atomic: a concurrent pull never reads a half-written plan. One plan per PR names the only current unit.
   const tempPath = `${planPath}.tmp-${executionIdentity}`;
@@ -536,8 +546,8 @@ async function emitPlan({
   if ((baseMergeCapUsed || (carryMemo && await carryMemo)) && currentHeadLedgerExists()) throw new Refusal(`a gate round ledger appeared at ${headSha} while the work order was prepared; the carried verdict no longer authorizes a fixer, so re-run the emit`, "ledger_appeared");
   await rename(tempPath, planPath);
   // The coordinator's gate wait-for-units --artifact path: the fixer's join report (published last), else the hand-back itself.
-  // fixerModel is returned, not persisted in the plan: the Claude Agent `model` from the config validated above.
-  return { ...plan, ...reclaimed, ...(prBodyItems.length > 0 ? { prBodyItems } : {}), planPath, joinRef: reviewId ? fixerReportPath(outputRef) : outputRef, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
+  // fixerModel is returned, not persisted in the plan: the Claude or Pi dispatch `model` from the config validated above.
+  return { ...plan, ...reclaimed, ...(prBodyItems.length > 0 ? { prBodyItems } : {}), planPath, joinRef: reviewId ? fixerReportPath(outputRef) : outputRef, fixerModel: resolveRoleModel(config, { role: "fixer", harness: harness === "pi" ? "pi" : "claude" }) };
   } finally { await capture.release(); }
 }
 
@@ -547,8 +557,8 @@ export function buildFixerDispatchPayload({ harness, plan, cwd = process.cwd(), 
 }
 
 /** Refuses a payload that is not exactly the harness adapter payload for the plan's pointer (same keys, same values). */
-export function assertFixerDispatchPayload({ harness, payload, plan, cwd = process.cwd(), model = null }) {
-  assertDispatchPayload({ role: "fixer", harness, payload, identity: plan, cwd, model, rooted: false });
+export function assertFixerDispatchPayload({ harness, payload, plan, tmpRoot, cwd = process.cwd(), model = null }) {
+  assertDispatchPayload({ role: "fixer", harness, payload, identity: plan, cwd, model, tmpRoot });
 }
 
 const emittedAt = (executionIdentity) => Number(/^f(\d+)-/.exec(executionIdentity ?? "")?.[1]) || 0;
@@ -564,8 +574,10 @@ function completeAdmissionError(order) {
   if (typeof order.mutationAuthority.branch !== "string" || !order.mutationAuthority.branch.trim()
     || !Array.isArray(order.outputRefs) || order.outputRefs.length !== 1 || typeof order.outputRefs[0] !== "string"
     || typeof order.executionRules?.contract !== "string") return "complete requires branch, single output and execution rules";
-  if (!["act-list", "threads"].includes(order.source) || !required(order.source)
-    || ofKind(order.source === "act-list" ? "threads" : "act-list").length || !digest("sourceDigest")) return "complete requires exactly one authenticated ACT or THREAD source";
+  // A ci-failure order with `gate` carries its act-list rider as a second read.
+  const forbidden = { "act-list": ["threads"], threads: ["act-list"], "ci-failure": order.gate ? ["threads"] : ["threads", "act-list"] }[order.source];
+  if (!forbidden || !required(order.source) || forbidden.some((kind) => ofKind(kind).length)
+    || (order.source === "ci-failure" && order.gate && !required("act-list")) || !digest("sourceDigest")) return "complete requires exactly one authenticated ACT, THREAD or CI source";
   if (!/^[0-9a-f]{40}$/.test(order.candidateHead ?? "")) return "complete requires the authenticated candidateHead";
   return null;
 }
@@ -700,8 +712,8 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
       ...(fetchReview ? { fetchReview } : {}),
     });
     const { workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath, joinRef, fixerModel, staleLockReclaimed, prBodyItems } = plan;
-    // The Claude Agent `model` is the config-resolved fixer model; the frontmatter stays the fallback.
-    const model = values.harness === "claude" ? fixerModel : null;
+    // The Claude or Pi dispatch `model` is the config-resolved fixer model; the frontmatter stays the fallback.
+    const model = values.harness === "claude" || values.harness === "pi" ? fixerModel : null;
     const dispatchPayload = buildFixerDispatchPayload({ harness: values.harness, plan, cwd, model });
     return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, ...(staleLockReclaimed ? { staleLockReclaimed } : {}), ...(prBodyItems ? { prBodyItems } : {}) });
   } catch (err) {

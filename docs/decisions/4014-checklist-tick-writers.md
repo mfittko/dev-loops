@@ -6,6 +6,8 @@ Accepted, 2026-12-13 ([issue 3785](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 3785](./3785-pr-checklists-from-the-issue-matrix.md) for who can tick checklist rows.
 
+Amended by [ADR 3948](./3948-inline-ledger-verified-items-tick.md): the poster also ticks the `verifiedItems` of an admissible inline ledger.
+
 ## Context
 
 An ordinary PR body edit could mark a row complete without verifying it.

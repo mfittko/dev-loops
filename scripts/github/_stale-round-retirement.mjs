@@ -4,12 +4,12 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { listOpenActItems, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
 import { isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mjs";
-import { retireGateRound } from "./retire-gate-round.mjs";
+import { readEmitPlan, retireGateRound } from "./retire-gate-round.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
 import { gateScopePrefix } from "./_gate-names.mjs";
 import { sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import { HUMAN_SPEC_DECISION_OUTCOME } from "@dev-loops/core/loop/spec-authority";
-import { buildGateArtifactPath, buildGateEmitPlanPath,buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
 
 // Only a missing path is absent. Any other error (EACCES, ENOTDIR, EIO) could hide a verdict or a live round, so it propagates and the caller fails closed.
 const exists = (file) => access(file).then(() => true, (err) => {
@@ -44,8 +44,10 @@ const shortDigest = (digest) => String(digest).replace(/^sha256:/, "").slice(0, 
  * The runnable retire-gate-round command for one round: the launcher, the full head, a fixed reason and every path
  * shell-quoted (safe-charset paths stay bare; a checkout path with a space or a `$` stays one literal argument). `findingsDir` null names the round by --repo and --pr.
  */
-export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null, repo, pr, reason }) {
-  return `dev-loops-run scripts/github/retire-gate-round.mjs --gate ${gate} --head-sha ${headSha} --reason ${shellQuote(reason)} --tmp-root ${shellQuote(tmpRoot)} ${findingsDir ? `--findings-dir ${shellQuote(findingsDir)}` : `--repo ${repo} --pr ${pr}`}`;
+export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null, repo, pr, reason, roundId = null }) {
+  // A bound command (roundId set) always names --repo and --pr: the tool keys the emit plan with them.
+  const target = findingsDir ? `--findings-dir ${shellQuote(findingsDir)}${roundId ? ` --repo ${repo} --pr ${pr}` : ""}` : `--repo ${repo} --pr ${pr}`;
+  return `dev-loops-run scripts/github/retire-gate-round.mjs --gate ${gate} --head-sha ${headSha} --reason ${shellQuote(reason)} --tmp-root ${shellQuote(tmpRoot)} ${target}${roundId ? ` --round-id ${shellQuote(roundId)}` : ""}`;
 }
 
 /**
@@ -165,7 +167,7 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
       return {
         refusal: {
           error: `GATE-EXEC-ROUND-RETIREMENT: refusing to retire the ${gate} round at head ${head}: a verdict is already recorded at ${marker}. A posted verdict is never retired automatically.`,
-          recovery: `operator: confirm the verdict at ${marker} is superseded, then run \`${buildRetireCommand({ gate, headSha: head, tmpRoot, findingsDir: hasFindings ? findingsDir : null, repo, pr, reason: `operator confirmed the verdict at ${head} is superseded` })}\``,
+          recovery: `operator: confirm the verdict at ${marker} is superseded, then run \`${buildRetireCommand({ gate, headSha: head, tmpRoot, findingsDir: hasFindings ? findingsDir : null, repo, pr, roundId: await readBoundRoundId({ repo, pr, gate, headSha: head, planRoot: findingsTmpRoot, tmpRoot }), reason: `operator confirmed the verdict at ${head} is superseded` })}\``,
         },
       };
     }
@@ -177,7 +179,7 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
     return {
       refusal: {
         error: `GATE-EXEC-ROUND-RETIREMENT: refusing to retire the ${gate} round at head ${head}: ${liveSentinels.length} reviewer sentinel(s) have no findings artifact newer than them, so their reviewers may still be running (${liveSentinels.sort().join(", ")}). Retiring now would orphan them.`,
-        recovery: buildLiveRoundRecovery({ gate, headSha: head, tmpRoot, findingsDir: hasFindings ? findingsDir : null, repo, pr }),
+        recovery: buildLiveRoundRecovery({ gate, headSha: head, tmpRoot, findingsDir: hasFindings ? findingsDir : null, repo, pr, roundId: await readBoundRoundId({ repo, pr, gate, headSha: head, planRoot: findingsTmpRoot, tmpRoot }) }),
       },
     };
   }
@@ -248,20 +250,16 @@ async function findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDi
   return null;
 }
 
-// The persisted emit plan, or the sidecar that survives its removal at the start of an emission; null when neither parses.
-async function readEmitPlan(key) {
-  const planPath = buildGateEmitPlanPath(key);
-  for (const file of [planPath, `${planPath}.prior`]) {
-    try {
-      return JSON.parse(await readFile(file, "utf8"));
-    } catch { /* try the sidecar, then treat the unit as live */ }
-  }
-  return null;
+// The roundId that binds a retire command to the round the plan records now. Null (the unbound command) when the plan sits under a root other than the command's --tmp-root, because the tool reads the plan under --tmp-root and a bound command would refuse round_mismatch in a loop.
+export async function readBoundRoundId({ repo, pr, gate, headSha, planRoot, tmpRoot }) {
+  if (path.resolve(planRoot) !== path.resolve(tmpRoot)) return null;
+  const roundId = (await readEmitPlan({ repo, pr, gate, headSha, tmpRoot: planRoot }))?.roundId;
+  return typeof roundId === "string" && roundId.trim() !== "" ? roundId : null;
 }
 
 /** The recovery for a round whose reviewers may still run: wait for their findings, re-emit the pending units (a crashed unit with --retry-crashed), and name `operator` before the retire command so no coordinator runs it unattended. */
-export function buildLiveRoundRecovery({ gate, headSha, tmpRoot, findingsDir = null, repo, pr }) {
-  return `wait for the running reviewers to write their findings, then run emit-fanout-dispatch.mjs --pending (it drops the units whose artifacts are newer than the context and whose pull receipt verifies); for a crashed unit, run emit-fanout-dispatch.mjs --pending with --retry-crashed and the unit name; for a rebuilt briefing, operator: run \`${buildRetireCommand({ gate, headSha, tmpRoot, findingsDir, repo, pr, reason: `operator confirmed the reviewers of ${headSha} are no longer running` })}\``;
+export function buildLiveRoundRecovery({ gate, headSha, tmpRoot, findingsDir = null, repo, pr, roundId = null }) {
+  return `wait for the running reviewers to write their findings, then run emit-fanout-dispatch.mjs --pending (it drops the units whose artifacts are newer than the context and whose pull receipt verifies); for a crashed unit, run emit-fanout-dispatch.mjs --pending with --retry-crashed and the unit name; for a rebuilt briefing, operator: run \`${buildRetireCommand({ gate, headSha, tmpRoot, findingsDir, repo, pr, roundId, reason: `operator confirmed the reviewers of ${headSha} are no longer running` })}\``;
 }
 
 /**

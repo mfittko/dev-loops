@@ -59,6 +59,7 @@ import {
   classifyOwnership,
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
+import { fetchAssignees, resolveViewerLogin } from "@dev-loops/core/github/issue-ops";
 import { editIssue } from "../github/edit-issue.mjs";
 import { editPr } from "../github/edit-pr.mjs";
 
@@ -181,39 +182,6 @@ function collapseToTarget(items) {
     };
   }
   return { ok: true, target: itemToTarget(items[0]), source: "in-progress" };
-}
-
-// Single-contributor ownership gate for Next Up pickup: fetch the
-// target's current assignees via `gh`. Resolves the viewer login only when a
-// non-copilot assignee is present, keeping the copilot/empty cases immune to
-// viewer-login resolution failures (same posture as resolve-dev-loop-startup).
-async function fetchAssignees(target, repo, { env, runChild }) {
-  const viewArgs = target.kind === "pr" ? ["pr", "view"] : ["issue", "view"];
-  const result = await runChild("gh", [...viewArgs, String(target.number), "--repo", repo, "--json", "assignees"], env);
-  if (result.code !== 0) {
-    throw new Error(`gh ${viewArgs.join(" ")} ${target.number} failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  }
-  const payload = JSON.parse(result.stdout);
-  return Array.isArray(payload?.assignees) ? payload.assignees : [];
-}
-
-async function resolveViewerLogin({ env, runChild }) {
-  const result = await runChild("gh", ["api", "user"], env);
-  if (result.code !== 0) {
-    throw new Error(
-      `Unable to resolve the current GitHub viewer login (gh api user failed: ${result.stderr.trim() || `exit code ${result.code}`}); cannot verify or claim single-contributor ownership — fail closed. Check \`gh auth status\` and retry.`,
-    );
-  }
-  let login;
-  try {
-    login = JSON.parse(result.stdout)?.login;
-  } catch (err) {
-    throw new Error(`Unable to parse gh api user output while resolving the viewer login: ${err.message}`);
-  }
-  if (typeof login !== "string" || login.length === 0) {
-    throw new Error("gh api user returned no login; cannot verify or claim single-contributor ownership — fail closed.");
-  }
-  return login;
 }
 
 // Memoized viewer-login resolution shared across Next Up candidates within one

@@ -5,7 +5,8 @@ import { resolveProjectSelector, applyDevloopsBoard, parseItemRef } from "./_res
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { ghGraphql } from "@dev-loops/core/github/gh";
-import { validateProjectsRepo, paginateNodes, extractStatus, resolveProjectItem, resolveBoardProject, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
+import { fetchAllItems, positionMutation } from "@dev-loops/core/projects/next-up-placement";
+import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage:
   dev-loops queue reorder --repo <owner/name> --project <number|id|board-uri> --item <number|node-id> [--after <number|node-id>]
@@ -119,57 +120,6 @@ function parseCliArgs(argv) {
   }
   return args;
 }
-// ── GraphQL fragments ────────────────────────────────────────────────────
-
-const GET_PROJECT_ITEMS_BY_CONTENT = [
-  "query($projectId:ID!, $after:String) {",
-  "  node(id:$projectId) {",
-  "    ... on ProjectV2 {",
-  "      items(first:10, after:$after, orderBy:{field:POSITION, direction:ASC}) {",
-  "        pageInfo { hasNextPage endCursor }",
-  "        nodes {",
-  "          id",
-  "          fieldValues(first:20) {",
-  "            nodes {",
-  "              ... on ProjectV2ItemFieldSingleSelectValue {",
-  "                field { ... on ProjectV2SingleSelectField { id name } }",
-  "                name",
-  "              }",
-  "            }",
-  "          }",
-  "          content {",
-  "            ... on Issue { __typename number repository { nameWithOwner } }",
-  "            ... on PullRequest { __typename number repository { nameWithOwner } }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-const UPDATE_ITEM_POSITION = [
-  "mutation($projectId:ID!, $itemId:ID!, $afterId:ID) {",
-  "  updateProjectV2ItemPosition(input:{projectId:$projectId, itemId:$itemId, afterId:$afterId}) {",
-  "    clientMutationId",
-  "  }",
-  "}"
-].join("\n");
-
-
-// ── Fetch all project items (paginated, position order) ────────────────
-
-function fetchAllItems(projectId, env, runChild) {
-  return paginateNodes({
-    query: GET_PROJECT_ITEMS_BY_CONTENT,
-    variables: { projectId },
-    selectConnection: (payload) => payload?.data?.node?.items,
-    env,
-    runChild,
-    entity: "items",
-  });
-}
-
 function describeItem(node) {
   return {
     itemId: node.id,
@@ -198,15 +148,6 @@ async function snapshotOrder(projectId, repo, statusFilter, env, runChild) {
 // Project and repo scope mismatches fail closed with ITEM_NOT_FOUND.
 async function resolveRef(itemRef, { projectId, projectTitle, repo, env, child }) {
   return describeItem(await resolveProjectItem({ projectId, projectTitle, repo, itemRef, env, runChild: child }));
-}
-
-function executePosition(projectId, itemId, afterId) {
-  return {
-    query: UPDATE_ITEM_POSITION,
-    variables: afterId
-      ? { projectId, itemId, afterId }
-      : { projectId, itemId },
-  };
 }
 
 // ── Legacy flag form: --item [--after] ────────────────────────────────────
@@ -285,7 +226,7 @@ async function executeReorder(subcommand, refs, args, { env, child, repo, projec
     }));
   }
 
-  const mutations = plan.map((m) => executePosition(project.id, m.item.itemId, m.afterItem ? m.afterItem.itemId : null));
+  const mutations = plan.map((m) => positionMutation(project.id, m.item.itemId, m.afterItem ? m.afterItem.itemId : null));
 
   // Status column for the diff snapshot: use the primary moved item's status.
   const statusFilter = resolved[0].status ?? null;

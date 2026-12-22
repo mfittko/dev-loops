@@ -7,6 +7,7 @@ import { onTestFinished, test } from "bun:test";
 import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, repeatedLinesContent, runIdFreeEnv, NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 import { parsePrePrReadyGateCliArgs, prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mjs";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "../../scripts/github/ready-for-review.mjs";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
 
 const GH_RUNNER = Symbol("pre-pr-ready-gate-gh-runner");
@@ -655,6 +656,30 @@ test("prBodySpec: a tracker-backed PR whose body fails the PR-description contra
   assert.match(stderrParsed.error, /missing_definition_of_done/);
   assert.match(stderrParsed.error, /missing_explicit_non_goals/);
   assert.equal(stderrParsed.prBodySpec.ok, false);
+  assert.equal(stderrParsed.recovery, PR_BODY_SPEC_RECOVERY);
+});
+
+test("comment discipline: a flagged comment blocks the raw gh pr ready path with a named recovery (ADR 4129)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-comment-discipline-block-"));
+  onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
+
+  const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir);
+  const { env } = await writeGhStub(tmpDir, [
+    { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
+    { stdout: JSON.stringify([makeDraftGateComment(headSha.slice(0, 7))]) },
+    ...gateCloseStubs(),
+  ]);
+  const runChild = env[GH_RUNNER];
+  const result = await prePrReadyGate({ repo: "owner/repo", pr: 42 }, {
+    env: runIdFreeEnv(Object.fromEntries(Object.entries(env))),
+    ghCommand: "gh",
+    repoRoot: tmpDir,
+    runChild,
+    evaluateCommentDiscipline: async () => ({ outcome: "block", reasons: ["scripts/sample.mjs:1 cites an issue"] }),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /blocked by comment discipline: scripts\/sample\.mjs:1/);
+  assert.equal(result.recovery, COMMENT_DISCIPLINE_RECOVERY);
 });
 
 test("prBodySpec: a tracker-backed PR with a fully compliant body passes the raw gh pr ready path (green path, AC6)", async () => {

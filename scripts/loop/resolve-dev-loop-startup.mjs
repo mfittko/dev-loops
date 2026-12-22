@@ -60,6 +60,7 @@ import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-cont
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
   GRILL_STATE,
+  SPEC_CHANGED_SINCE_GRILL_REASON,
   buildSpecChangeFactsGhArgs,
   interpretRefinementGrillState,
   parseSpecChangeFacts,
@@ -76,6 +77,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 // resolving there threw "Cannot find module" and disabled linkage resolution.
 // Matches the module-relative sibling pattern (ui-review-diagnose.mjs).
 const SPEC_CHANGE_READ_FAILED_REASON = "spec_change_read_failed";
+const regrillCommand = (issue) => `\`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself)`;
 const DETECT_LINKED_ISSUE_PR_SCRIPT = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "../github/detect-linked-issue-pr.mjs",
@@ -107,7 +109,7 @@ Optional modifier:
                  assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim runs separately for every started lane in a board-configured repo, with or without --claim. An issue without a clean grill stops first, before any claim write. Pass it
                  only when the user explicitly asked to start or continue that
                  exact target. With --pr, an unreadable linked issue refuses
-                 the claim. Rejected with --review/--ui-review/--input/
+                 the claim. Rejected with --review/--ui-review/--ux-refine/--input/
                  --plan-file/--spike and with no target. Outside native Codex, a
                  started --claim also reports runContext: it reuses the lane's
                  run id, or mints one into <linked worktree>/.pi/dev-loop-run-context.json
@@ -127,6 +129,13 @@ Optional modifier:
                  the default continue_on_pr path.
                  Rejected without --pr, or combined with --issue/--input/
                  --plan-file/--spike, and mutually exclusive with --review.
+  --ux-refine    With --issue <n> alone: route the issue to the read-only ux_refine
+                 strategy (the UX persona study of the grill) on an issue whose grill is
+                 not clean. It makes no claim, assignee, board, worktree, branch or PR
+                 write and needs no ownership. An issue that has an open linked PR is refused
+                 (the grill study belongs to the issue before its PR). Rejected with --claim, --lightweight, --review,
+                 --ui-review, --base, --pr, --input, --plan-file, --spike and without
+                 --issue; rerun with --issue <n> --ux-refine and no other selector.
   --lightweight  With --issue: use the PR body as the spec-of-record
                  (canonicalSpecSource: pr_body) — no phase/plan doc minted or
                  committed. Same gate sequence; only the backing artifact
@@ -148,6 +157,10 @@ Optional modifier:
                  issue-less PR-first at ANY change scope (the whole eligibility
                  gate is skipped; gate dispatch still resolves review depth
                  from scope on its own).
+  --base <branch> With --lightweight used alone: measure the change scope against
+                 <branch> (the parent branch of a stacked local branch) instead
+                 of the default branch. It must be an existing local or remote
+                 branch other than the current branch.
   --no-reconcile Skip the board claim that runs before the bundle and the
                  best-effort board self-heal that normally runs after
                  the bundle is emitted. For read-only callers (e.g. the inspect
@@ -174,10 +187,11 @@ const raceStartupBudget = (work) => Promise.race([
 
 // The post-emit board self-heal is a WRITE path with its own `gh` fan-out. It
 // runs only for a target-resolving invocation, and never for the read-only
-// review route or a caller that passed --no-reconcile (the inspect viewer's
+// review and ux_refine routes or a caller that passed --no-reconcile (the inspect viewer's
 // handoff-envelope preview).
 export function shouldRunStartupReconcile(options) {
   return options.review !== true
+    && options.uxRefine !== true
     && options.reconcile !== false
     && (options.issue !== undefined || options.pr !== undefined);
 }
@@ -195,7 +209,6 @@ const STRATEGY_REQUIRED_READS = {
   ],
   issue_intake: [
     SHARED_PUBLIC_CONTRACT,
-    SHARED_RETROSPECTIVE_CONTRACT,
     "skills/copilot-pr-followup/SKILL.md",
     "skills/docs/copilot-loop-operations.md",
     "skills/docs/issue-intake-procedure.md",
@@ -203,24 +216,18 @@ const STRATEGY_REQUIRED_READS = {
   ],
   copilot_pr_followup: [
     SHARED_PUBLIC_CONTRACT,
-    SHARED_RETROSPECTIVE_CONTRACT,
     "skills/copilot-pr-followup/SKILL.md",
     "skills/docs/copilot-loop-operations.md",
-    "skills/docs/decision-record-contract.md",
   ],
   external_pr_followup: [
     SHARED_PUBLIC_CONTRACT,
-    SHARED_RETROSPECTIVE_CONTRACT,
     "skills/copilot-pr-followup/SKILL.md",
     "skills/docs/copilot-loop-operations.md",
-    "skills/docs/decision-record-contract.md",
   ],
   reviewer_fixer: [
     SHARED_PUBLIC_CONTRACT,
-    SHARED_RETROSPECTIVE_CONTRACT,
     "skills/copilot-pr-followup/SKILL.md",
     "skills/docs/copilot-loop-operations.md",
-    "skills/docs/decision-record-contract.md",
   ],
   wait_watch: [
     SHARED_PUBLIC_CONTRACT,
@@ -241,6 +248,10 @@ const STRATEGY_REQUIRED_READS = {
     SHARED_PUBLIC_CONTRACT,
     "skills/review/SKILL.md",
   ],
+  ux_refine: [
+    "skills/loop-grill/SKILL.md",
+    "skills/docs/main-agent-contract.md",
+  ],
   none: [SHARED_PUBLIC_CONTRACT],
 };
 const STRATEGY_ASYNC_DISPATCH = {
@@ -252,6 +263,7 @@ const STRATEGY_ASYNC_DISPATCH = {
   wait_watch: true,
   final_approval: false,
   ui_review: false,
+  ux_refine: false,
   review: false,
   none: false,
 };
@@ -270,6 +282,7 @@ export const STRATEGY_OWNERSHIP_GATE = {
   reviewer_fixer: true,
   final_approval: true,
   ui_review: false,
+  ux_refine: false,
   review: false,
   wait_watch: false,
 };
@@ -287,6 +300,7 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
     spike: undefined,
     lightweight: false,
     uiReview: false,
+    uxRefine: false,
     review: false,
     claim: false,
     reconcile: true,
@@ -301,7 +315,9 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
       "plan-file": { type: "string" },
       spike: { type: "string" },
       lightweight: { type: "boolean" },
+      base: { type: "string" },
       "ui-review": { type: "boolean" },
+      "ux-refine": { type: "boolean" },
       review: { type: "boolean" },
       claim: { type: "boolean" },
       repo: { type: "string" },
@@ -347,8 +363,17 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
       options.lightweight = true;
       continue;
     }
+    if (token.name === "base") {
+      options.base = requireTokenValue(token, parseError);
+      if (options.base.startsWith("-")) throw parseError("--base <branch> must not start with '-'.");
+      continue;
+    }
     if (token.name === "ui-review") {
       options.uiReview = true;
+      continue;
+    }
+    if (token.name === "ux-refine") {
+      options.uxRefine = true;
       continue;
     }
     if (token.name === "review") {
@@ -372,6 +397,13 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
+  }
+  // --ux-refine is the read-only UX-refinement route of one issue: no other selector may combine with it (a claim or a lightweight spec would write before the design is decided).
+  if (options.uxRefine && (options.issue === undefined || options.pr !== undefined || options.inputPath !== undefined || options.planFile !== undefined || options.spike !== undefined || options.claim || options.lightweight || options.review || options.uiReview || options.base !== undefined)) {
+    throw parseError("--ux-refine is only valid with --issue <n> alone (rejected with --claim, --lightweight, --review, --ui-review, --base, --pr, --input, --plan-file, --spike, or with no --issue): rerun with --issue <n> --ux-refine and no other selector.");
+  }
+  if (options.base !== undefined && (!options.lightweight || options.issue !== undefined || options.pr !== undefined || options.inputPath !== undefined || options.planFile !== undefined || options.spike !== undefined)) {
+    throw parseError("--base <branch> is only valid with --lightweight used alone (issue-less PR-first).");
   }
   const modeCount = [options.inputPath, options.issue, options.pr, options.planFile, options.spike].filter(v => v !== undefined).length;
   if (modeCount > 1) {
@@ -910,7 +942,7 @@ export function buildReadyStart({ repo, pr }) {
     nextAction: `PR #${pr} is an open, ready PR owned by this loop: a valid start target. Run the ready-start pre-flight \`${preflight}\` and follow its nextAction.`,
   };
 }
-export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, inputSource, uiReview = false, review = false, claim = false, expectedIssue, env = process.env }) {
+export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }) {
   // The viewer-login memo exists to dedupe gh calls WITHIN one resolution
   // (PR + linked-issue checks); reset it per invocation so a long-lived
   // process (or test) never reuses a stale login across resolutions.
@@ -931,7 +963,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
   if (issue !== undefined) {
     const resolvedTargetPreference = targetPreference ?? resolveTargetPreference(repoRoot);
     const resolvedInputSource = normalizeConfigInputSource(inputSource);
-    if (resolvedTargetPreference === "prefer_local" && resolvedInputSource === "phase-docs") {
+    if (!uxRefine && resolvedTargetPreference === "prefer_local" && resolvedInputSource === "phase-docs") {
       return {
         intent: "start_issue_locally",
         mode: "bounded_handoff",
@@ -967,6 +999,9 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         `issueLinkageResolution: linked-PR detection failed for issue #${issue} (${err instanceof Error ? err.message : String(err)}) — refusing to fabricate "resolved_no_open_pr" because a transient failure would misroute an issue that has an open linked PR. Re-run once GitHub/detect-linked-issue-pr is reachable.`,
       );
     }
+    if (uxRefine && linkagePayload?.hasOpenLinkedPr) {
+      throw new Error(`--ux-refine refused: issue #${issue} already has open linked PR #${linkagePayload.prNumber}, and UX refinement runs before implementation. Continue the PR with \`loop startup --pr ${linkagePayload.prNumber}\`.`);
+    }
     if (linkagePayload?.hasOpenLinkedPr) {
       // The linked PR is found via timeline events; the PR route checks its
       // own closing issue against `expectedIssue` before any claim write.
@@ -977,17 +1012,23 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     let grillState;
     // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: the issue is ready exactly when its grill is clean.
     let issueReadiness = "ready";
-    {
+    // The UX refinement is part of the grill, so it runs on an issue whose grill is not clean and reads no grill state.
+    if (!uxRefine) {
       try {
         const facts = parseSpecChangeFacts(ghJson(buildSpecChangeFactsGhArgs({ repo, number: issue }), repoRoot, env));
-        const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
+        const snapshot = buildGrillFactsSnapshot({
           body: facts.body,
           comments: facts.comments,
           bodyLastEditedAt: facts.lastEditedAt,
           commentsTruncated: facts.commentsTruncated,
           // Same repo-anchored resolver as runPickupRefinementGate, so both agree on a linked-doc-only issue.
           resolveLinkedDoc: repoLinkedDocResolver(repoRoot),
-        }));
+        });
+        // ADR 4135 (r26): a spec change after the grill warns here and stops nothing; every later check still runs.
+        if (snapshot.specChangedSinceGrill) {
+          warnings.push(`grill: GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL (${SPEC_CHANGED_SINCE_GRILL_REASON}): a comment or body edit came after what the latest grill results comment covers. Run the delta re-grill with ${regrillCommand(issue)}.`);
+        }
+        const grill = interpretRefinementGrillState({ ...snapshot, specChangedSinceGrill: false });
         grillState = { state: grill.state, reason: grill.reason ?? null };
         if (grill.state !== GRILL_STATE.GRILL_CLEAN) {
           issueReadiness = "needs_clarification";
@@ -1030,9 +1071,9 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     const issueAssignmentState = routingOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_COPILOT
       ? "assigned_to_copilot"
       : "unassigned";
-    const loopState = "issue_intake_start";
+    const loopState = uxRefine ? "issue_ux_refine_start" : "issue_intake_start";
     const result = {
-      intent: "start_issue_locally",
+      intent: uxRefine ? "refine_issue_ux" : "start_issue_locally",
       mode: "bounded_handoff",
       targetPreference: resolvedTargetPreference,
       artifactState: "not_applicable",
@@ -1054,10 +1095,10 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     // Scoped single-contributor ownership gate (ADR 0042): peek the strategy
     // the pure routing evaluator would select for this exact canonical
     // state, then enforce ownership only when that strategy is gated
-    // (STRATEGY_OWNERSHIP_GATE). Every strategy reachable from the --issue
-    // path today is gated, so this peek is defensive/future-proofing — but
-    // it is the one mechanism, shared with the --pr path below, so a future
-    // issue-reachable exempt strategy is covered for free. Bypassed
+    // (STRATEGY_OWNERSHIP_GATE). The peek skips the ownership check for the
+    // exempt ux_refine strategy on the --issue path, so a --ux-refine start
+    // runs on an issue assigned to another user or to no one. It is the one
+    // mechanism, shared with the --pr path below. Bypassed
     // (read-only inspection, e.g. info.mjs) skips enforcement entirely,
     // regardless of strategy — resolveAuthoritativeStartupResumeBundle itself
     // never shells out, so this peek costs no extra gh calls.
@@ -1126,8 +1167,9 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
   if (!review && !uiReview && !prRead) {
     throw new Error(`PR #${pr} could not be read; fail closed — do not guess routing ownership.${claim ? " --claim was not applied." : ""}`);
   }
-  if (!review && !uiReview && artifactState !== "open") {
-    throw startupRefusal("pr_not_open", `PR #${pr} is ${artifactState}; a coordinator starts only on an open PR. Reopen the PR or start a new target.${claim ? " --claim was not applied." : ""}`,
+  if (artifactState !== "open") {
+    const what = review || uiReview ? "there is nothing to review" : "a coordinator starts only on an open PR";
+    throw startupRefusal("pr_not_open", `PR #${pr} is ${artifactState}; ${what}. Reopen the PR or start a new target.${claim ? " --claim was not applied." : ""}`,
       { state: artifactState }, "operator");
   }
   if (!review && !uiReview && !prJson?.author?.login) {
@@ -1374,6 +1416,30 @@ export function buildSpikeInput({ spikeFilePath }) {
 // the common names.
 const ISSUELESS_BASE_REF_CANDIDATES = ["origin/HEAD", "origin/main", "origin/master", "main", "master"];
 
+const OVER_THRESHOLD_RECOVERY = "On a branch stacked on another local branch, rerun with `--base <parent-branch>` to measure against the parent. Otherwise provide `--issue <n>`, or set `localImplementation.issueless` in .devloops for any-scope issue-less PR-first.";
+
+/**
+ * Check that `--base` names an existing branch ref other than the current branch.
+ * Matches the exact ref name (for-each-ref), never a revision expression such as `feature~1` or `main^{tree}`.
+ * Returns `{ ref }` or `{ refusal }` (invalid_base, also when git itself fails, so the error names `--base`).
+ */
+function resolveBaseBranchRef(cwd, base) {
+  const git = (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
+  const invalid = { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} is not an existing branch other than the current branch` } };
+  try {
+    const refs = git(["for-each-ref", "--format=%(refname)", `refs/heads/${base}`, `refs/remotes/${base}`]).split("\n");
+    const ref = [`refs/heads/${base}`, `refs/remotes/${base}`].find((candidate) => refs.includes(candidate));
+    if (!ref) return invalid;
+    let currentRef = "";
+    try { currentRef = git(["symbolic-ref", "-q", "HEAD"]); } catch (error) { if (error.status !== 1) throw error; /* detached HEAD */ }
+    if (ref === currentRef) return invalid;
+    return { ref };
+  } catch (error) {
+    if (error.status === 1) return invalid;
+    return { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} could not be checked (${String(error.stderr || error.message).trim()})` } };
+  }
+}
+
 function resolveIssuelessMergeBase(cwd, candidates) {
   for (const ref of candidates) {
     try {
@@ -1408,9 +1474,9 @@ function configuredBaseBranch(config) {
  * full-fanout gate dispatch, so "genuinely small" means the same thing
  * everywhere in the repo. Refusal reasons: light_mode_disabled,
  * scope_detection_failed, over_threshold, config_source_touch and
- * size_outcome_unavailable.
+ * size_outcome_unavailable and invalid_base.
  *
- * Scope is measured from the merge-base with the default branch to the
+ * Scope is measured from the merge-base with the default branch or `--base` parent to the
  * working tree (`git diff --stat <merge-base>`), so multi-commit branches and
  * uncommitted changes are both counted — a HEAD~1-only measure would fail
  * open on a branch whose earlier commits already exceed the threshold. Fails
@@ -1421,25 +1487,30 @@ function configuredBaseBranch(config) {
  * process.cwd() is never relied on implicitly.
  * The optional `detectChangedFiles` and `evaluateSize` seams default to the real readers; tests inject failures.
  */
-export function resolveIssuelessLightweightEligibility(config, cwd, { detectChangedFiles = detectWorkingTreeChangedFiles, evaluateSize = evaluateWorkingTreeSizeBudget } = {}) {
+export function resolveIssuelessLightweightEligibility(config, cwd, { detectChangedFiles = detectWorkingTreeChangedFiles, evaluateSize = evaluateWorkingTreeSizeBudget, base } = {}) {
   const threshold = resolveLightMode(config);
   if (!threshold) {
     return { eligible: false, reason: "light_mode_disabled" };
   }
+  // An explicit --base names the parent of a stacked branch and replaces the default-branch candidates; an unusable value fails closed.
+  const baseCheck = base === undefined ? {} : resolveBaseBranchRef(cwd, base);
+  if (baseCheck.refusal) return baseCheck.refusal;
+  const baseRef = baseCheck.ref ?? null;
   // A configured workflow.baseBranch takes priority over the generic
   // candidate list — the whole point of the config knob is that the default
   // branch is NOT the right merge-base (e.g. a spike branch that must never
   // measure scope against main). Unset stays the plain candidate list.
   const configuredBase = configuredBaseBranch(config);
-  const candidates = configuredBase
+  const defaultCandidates = configuredBase
     ? [`origin/${configuredBase}`, configuredBase]
     : ISSUELESS_BASE_REF_CANDIDATES;
+  const candidates = baseRef ? [baseRef] : defaultCandidates;
   const mergeBase = resolveIssuelessMergeBase(cwd, candidates);
   if (mergeBase === null) {
     return {
       eligible: false,
       reason: "scope_detection_failed",
-      detail: `no merge-base with any default-branch candidate (${candidates.join(", ")})`,
+      detail: baseRef ? `no merge-base with the --base ref (${baseRef})` : `no merge-base with any default-branch candidate (${candidates.join(", ")})`,
     };
   }
   // detectScope with only `base` diffs base..working-tree in one measure
@@ -1493,14 +1564,16 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
  * worktree-isolation guard like the plan-file/spike paths: there is no issue
  * number to key a worktree on.
  */
-export function buildLightweightIssuelessInput({ config, cwd }) {
+export function buildLightweightIssuelessInput({ config, cwd, base }) {
   // localImplementation.issueless sanctions issue-less PR-first at ANY
   // change scope — for consumers whose spec of record lives in an external
   // tracker and who cannot mint a GitHub issue for big work. Review depth is
   // unaffected: gate dispatch re-measures scope itself and fails safe to
   // full_fanout over threshold.
-  if (!resolveIssuelessEnabled(config)) {
-    const eligibility = resolveIssuelessLightweightEligibility(config, cwd);
+  // An explicit --base is validated even when issueless sanctions any scope.
+  const issueless = resolveIssuelessEnabled(config);
+  if (!issueless || base !== undefined) {
+    const eligibility = issueless ? (resolveBaseBranchRef(cwd, base).refusal ?? { eligible: true }) : resolveIssuelessLightweightEligibility(config, cwd, { base });
     if (!eligibility.eligible) {
       if (eligibility.reason === "light_mode_disabled") {
         throw new Error("--lightweight without --issue (issue-less PR-first) requires localImplementation.lightMode.enabled in .devloops; enable light mode, set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.");
@@ -1514,7 +1587,15 @@ export function buildLightweightIssuelessInput({ config, cwd }) {
       if (eligibility.reason === "config_source_touch") {
         throw new Error("--lightweight without --issue (issue-less PR-first) requires no dev-loop config-source edit, which could reclassify its own code as docs. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.");
       }
-      throw new Error(`--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold.maxFiles} non-doc files, maxLines=${eligibility.threshold.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`);
+      if (eligibility.reason === "invalid_base") {
+        throw new Error(`--lightweight without --issue (issue-less PR-first) refused: ${eligibility.detail}. Pass the parent branch name to --base.`);
+      }
+      throw startupRefusal(
+        "over_threshold",
+        `--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold.maxFiles} non-doc files, maxLines=${eligibility.threshold.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`,
+        undefined,
+        OVER_THRESHOLD_RECOVERY,
+      );
     }
   }
   return {
@@ -1663,8 +1744,8 @@ export function buildResolveDevLoopStartupResult(input, {
     input = { ...input, retrospectiveCheckpointState: checkpointState };
   }
   const bundle = withParentIssue(resolveAuthoritativeStartupResumeBundle(input), input.currentState?.target?.parentIssue);
-  // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: every target preference stops and
-  // routes back to the grill (prefer_local never reads issueReadiness).
+  // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: a failed spec-change read stops every
+  // target preference and routes to a startup retry (prefer_local never reads issueReadiness).
   if (issueReadinessReason === SPEC_CHANGE_READ_FAILED_REASON) {
     const issue = input.currentState?.target?.issue;
     return {
@@ -1688,11 +1769,12 @@ export function buildResolveDevLoopStartupResult(input, {
     return withGrillState({
       ...buildNeedsReconcileStartupResult(
         bundle,
-        `Stop and reconcile issue #${issue}, refusing the claim: no clean grill (${issueReadinessReason}). It needs a "🔬 Grill / refinement results" comment newer than every spec change, a valid AC / DoD matrix (or linked refinement doc), a Non-goals section, a "## Simplest design" section and a "simplicity-review:" line. Run the grill with \`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself), then re-run startup (rules GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL, GRILL-SUBLOOP-SIMPLICITY-REVIEW).${worktreeRefusal ? ` Also: ${worktreeRefusal}` : ""}`,
+        `Stop and reconcile issue #${issue}, refusing the claim: no clean grill (${issueReadinessReason}). It needs a "🔬 Grill / refinement results" comment, a valid AC / DoD matrix (or linked refinement doc), a Non-goals section, a "## Simplest design" section and a "simplicity-review:" line. Run the grill with ${regrillCommand(issue)}, then re-run startup (rule GRILL-SUBLOOP-SIMPLICITY-REVIEW).${worktreeRefusal ? ` Also: ${worktreeRefusal}` : ""}`,
         pendingRetrospectives,
       ),
       issueReadiness: input.issueReadiness,
       issueReadinessReason,
+      ...(input.warnings ? { warnings: input.warnings } : {}),
     });
   }
   const strategyKey = bundle.selectedStrategy ?? "none";
@@ -1739,6 +1821,7 @@ export function buildResolveDevLoopStartupResult(input, {
     ...(canonicalSpecSource !== null ? { canonicalSpecSource } : {}),
     ...(draftStartApplies ? { draftStart } : {}),
     ...(readyStartApplies ? { readyStart } : {}),
+    ...(input.warnings ? { warnings: input.warnings } : {}),
     bundle: routedBundle,
   });
 }
@@ -1917,6 +2000,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       cwd: sessionCwd,
       targetPreference,
       inputSource,
+      uxRefine: options.uxRefine,
       claim: options.claim,
       env: adapter.getEnv(),
     });
@@ -1927,7 +2011,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
   } else if (options.lightweight) {
     // --lightweight used ALONE (no other mode flag): issue-less PR-first.
-    input = buildLightweightIssuelessInput({ config: devLoopConfig, cwd: repoRoot });
+    input = buildLightweightIssuelessInput({ config: devLoopConfig, cwd: repoRoot, base: options.base });
   } else {
     input = buildAutoResolvedInput({
       pr: options.pr,
@@ -1949,7 +2033,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.claim && result.ok === true) {
     result = await withPrRunnerClaim(result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
   }
-  if (options.issue !== undefined && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
+  if (options.issue !== undefined && !options.uxRefine && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
     result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv() });
   }
   if (result.ok === false) {

@@ -142,9 +142,7 @@ const HOOK_BUNDLE = [
       ['"../loop/work-order-digest.mjs"', '"./_work-order-digest.mjs"'],
     ],
   },
-  // main-checkout fast-forward support shared by the Pi and Claude post-merge hooks.
   { source: "packages/core/src/loop/worktree-guard.mjs", target: ".claude/hooks/_worktree-guard.mjs", rewrites: [] },
-  { source: "packages/core/src/loop/main-checkout-ff.mjs", target: ".claude/hooks/_main-checkout-ff.mjs", rewrites: [] },
   // Fixer grant loader binds each plan to its workOrderDigest (ADR 0106).
   { source: "packages/core/src/loop/work-order-digest.mjs", target: ".claude/hooks/_work-order-digest.mjs", rewrites: [] },
   // One retirement predicate for the pull and the fixer hooks (ADR 0107).

@@ -89,6 +89,70 @@ test("editPr: throws when gh fails", async () => {
   );
 });
 
+const WENT_WRONG = { code: 1, stderr: "GraphQL: Something went wrong while executing your query." };
+
+test("editPr: a 'Something went wrong' error after a landed body edit returns success with readBack", async () => {
+  const { run, calls } = makeGhStub([WENT_WRONG, { stdout: JSON.stringify({ body: "Body\r\n\n" }) }]);
+  const result = await editPr({ repo: "o/n", pr: 17, body: "Body", addAssignees: [], removeAssignees: [] }, { run });
+  assert.deepEqual(result, { ok: true, repo: "o/n", pr: 17, edited: ["body"], readBack: true });
+  assert.deepEqual(calls[1], ["pr", "view", "17", "--repo", "o/n", "--json", "body"]);
+});
+
+test("editPr: a 'Something went wrong' error after a lost body edit throws with a recovery", async () => {
+  const { run } = makeGhStub([WENT_WRONG, { stdout: JSON.stringify({ body: "old" }) }]);
+  await assert.rejects(
+    () => editPr({ repo: "o/n", pr: 17, body: "Body", addAssignees: [], removeAssignees: [] }, { run }),
+    (error) => /Something went wrong/.test(error.message) && /view-pr\.mjs/.test(error.recovery),
+  );
+});
+
+test("editPr: a 'Something went wrong' error on a non-body edit throws with a recovery and reads nothing back", async () => {
+  const { run, calls } = makeGhStub([WENT_WRONG]);
+  await assert.rejects(
+    () => editPr({ repo: "o/n", pr: 17, title: "New", addAssignees: [], removeAssignees: [] }, { run }),
+    (error) => /view-pr\.mjs/.test(error.recovery),
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("editPr: a 'Something went wrong' error with an unreadable read-back throws with a recovery", async () => {
+  const { run, calls } = makeGhStub([WENT_WRONG, { code: 1, stderr: "view failed" }]);
+  await assert.rejects(
+    () => editPr({ repo: "o/n", pr: 17, body: "Body", addAssignees: [], removeAssignees: [] }, { run }),
+    (error) => /Something went wrong/.test(error.message) && /view-pr\.mjs/.test(error.recovery),
+  );
+  assert.equal(calls.length, 2);
+});
+
+test("editPr: a 'Something went wrong' error on a body plus title edit reads nothing back and carries a recovery", async () => {
+  const { run, calls } = makeGhStub([WENT_WRONG]);
+  await assert.rejects(
+    () => editPr({ repo: "o/n", pr: 17, title: "New", body: "Body", addAssignees: [], removeAssignees: [] }, { run }),
+    (error) => /view-pr\.mjs/.test(error.recovery),
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("editPr --sync-checklists: a 'Something went wrong' error reads the rendered body back and returns readBack", async () => {
+  let sent;
+  const gh = makeGhStub([
+    { match: (args) => args[0] === "issue", resp: { stdout: JSON.stringify({ body: SYNC_ISSUE }) } },
+    { match: (args) => { if (args[0] === "pr" && args[1] === "edit") sent = args[args.indexOf("--body") + 1]; return args[1] === "edit"; }, resp: WENT_WRONG },
+    { match: (args) => args[0] === "pr" && args[1] === "view", resp: { get stdout() { return JSON.stringify({ body: sent }); } } },
+  ]);
+  const result = await editPr(syncOpts, { run: gh.run, fetchPrContext: syncContext(syncLive("Refs #9 [slice: pack]", "- [ ] x")) });
+  assert.equal(result.readBack, true);
+  assert.deepEqual(result.edited, ["body"]);
+});
+
+test("runCli: a 'Something went wrong' error prints the recovery field", async () => {
+  const { run } = makeGhStub([WENT_WRONG]);
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--pr", "17", "--title", "New"], { run, stdout: captureStream(), stderr });
+  assert.equal(code, 1);
+  assert.match(JSON.parse(stderr.get()).recovery, /view-pr\.mjs/);
+});
+
 test("runCli: --jq extracts an edited field; --silent maps to exit code", async () => {
   const { run } = stubGh();
   const stdout = captureStream();
@@ -524,7 +588,7 @@ test("editPr refuses new AC and DoD ticks and names the authorized recovery", as
   const { run, calls } = stubGh();
   await assert.rejects(
     () => editPr(editOpts({ body: live.replaceAll("[ ]", "[x]"), allowTick: true }), { run, currentBody: live }),
-    /CHECKLIST-SCOPE-ONE-MODEL.*2 checked row.*"Tests pass".*"Docs updated".*pre_approval verdict poster.*tick-verified-checkboxes\.mjs/s,
+    /CHECKLIST-SCOPE-ONE-MODEL.*2 checked row.*"Tests pass".*"Docs updated".*pre_approval verdict poster.*no linked issue.*operator.*tick-verified-checkboxes\.mjs.*Agents never tick/s,
   );
   assert.equal(calls.length, 0);
   assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--body", "x", "--allow-tick"]), /--allow-tick/);
@@ -622,6 +686,97 @@ test("parseEditPrCliArgs: --sync-checklists is an edit and refuses --body and --
   assert.equal(parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--sync-checklists"]).syncChecklists, true);
   assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--sync-checklists", "--body", "x"]), /neither --body nor --body-file/);
   assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--sync-checklists", "--body-file", "f"]), /neither --body nor --body-file/);
+});
+
+// runCli renders the checklist sections of a linked body from the issue matrix before the guards and the write.
+const cliGh = (issueBody, liveBody = "") => makeGhStub([
+  { match: (args) => args[0] === "issue", resp: { stdout: JSON.stringify({ body: issueBody }) } },
+  { match: (args) => args[0] === "pr" && args[1] === "view", resp: { stdout: JSON.stringify({ headRefName: "x", closingIssuesReferences: [], body: liveBody }) } },
+  { match: (args) => args[0] === "pr" && args[1] === "edit", resp: { stdout: "https://github.com/o/n/pull/5\n" } },
+]);
+const cliEditBody = (gh) => { const edit = gh.calls.find((args) => args[0] === "pr" && args[1] === "edit"); return edit?.[edit.indexOf("--body") + 1]; };
+const cliBodyFile = (body) => { const file = join(mkdtempSync(join(tmpdir(), "edit-pr-render-")), "body.md"); writeFileSync(file, body); return file; };
+const placeholderBody = (ref) => `${ref}\n\n## Acceptance criteria\n\n- [ ] Placeholder, rendered from the issue matrix.\n\n## Definition of done\n\n- [ ] Placeholder, rendered from the issue matrix.\n\n## Non-goals\n\n- none\n`;
+
+test("runCli: --body-file and --body with a slice line render the matrix rows over the placeholders", async () => {
+  for (const flags of [["--body-file", cliBodyFile(placeholderBody("Refs #9 [slice: pack]"))], ["--body", placeholderBody("Refs #9 [slice: pack]")]]) {
+    const gh = cliGh(SYNC_ISSUE);
+    assert.equal(await runCli(["--repo", "o/n", "--pr", "5", ...flags], { run: gh.run, stdout: captureStream(), stderr: captureStream() }), 0);
+    const body = cliEditBody(gh);
+    assert.match(body, /- \[ \] the pack slice packs the units/u);
+    assert.match(body, /- \[ \] a pack test proves the units/u);
+    assert.doesNotMatch(body, /Placeholder|judge/u);
+  }
+});
+
+const MERGE_LINE = "Merge conditions, outside the checklist: draft_gate passes on the final head.";
+const CLOSES_ISSUE = ["## AC / DoD matrix", "", "| Acceptance criterion | Completion evidence |", "|---|---|", "| the whole change works | a test proves it |", "", MERGE_LINE, ""].join("\n");
+
+test("runCli: a Closes body renders the matrix rows and the Merge conditions line over the placeholders", async () => {
+  const gh = cliGh(CLOSES_ISSUE);
+  assert.equal(await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(placeholderBody("Closes #9"))], { run: gh.run, stdout: captureStream(), stderr: captureStream() }), 0);
+  const body = cliEditBody(gh);
+  assert.match(body, /- \[ \] the whole change works/u);
+  assert.ok(body.includes(`\n${MERGE_LINE}\n`));
+  assert.doesNotMatch(body, /Placeholder/u);
+});
+
+test("runCli: --body-file - reads stdin once and writes the rendered body", () => {
+  const modUrl = new URL("../../scripts/github/edit-pr.mjs", import.meta.url).href;
+  const driver = join(mkdtempSync(join(tmpdir(), "edit-pr-render-stdin-")), "driver.mjs");
+  writeFileSync(
+    driver,
+    `import { runCli } from ${JSON.stringify(modUrl)};\n` +
+      "const calls = [];\n" +
+      `const issueBody = ${JSON.stringify(CLOSES_ISSUE)};\n` +
+      "const run = async (_cmd, args) => { calls.push(args); const out = args[0] === \"issue\" ? JSON.stringify({ body: issueBody }) : args[1] === \"view\" ? JSON.stringify({ headRefName: \"x\", closingIssuesReferences: [], body: \"\" }) : \"\"; return { code: 0, stdout: out, stderr: \"\" }; };\n" +
+      "const sink = { write() {} };\n" +
+      "const code = await runCli([\"--repo\", \"o/n\", \"--pr\", \"5\", \"--body-file\", \"-\"], { run, stdout: sink, stderr: sink });\n" +
+      "const edits = calls.filter((args) => args[0] === \"pr\" && args[1] === \"edit\");\n" +
+      "process.stdout.write(JSON.stringify({ code, edits }));\n",
+  );
+  const res = spawnSync((Bun.which("node") ?? "node"), [driver], { input: placeholderBody("Closes #9"), encoding: "utf8" });
+  assert.equal(res.status, 0, res.stderr);
+  const { code, edits } = JSON.parse(res.stdout);
+  assert.equal(code, 0);
+  assert.equal(edits.length, 1);
+  const body = edits[0][edits[0].indexOf("--body") + 1];
+  assert.match(body, /- \[ \] the whole change works/u);
+  assert.doesNotMatch(body, /Placeholder/u);
+});
+
+test("runCli: a slice id no Slice cell names is refused before any gh pr edit, naming the recovery", async () => {
+  const gh = cliGh(SYNC_ISSUE);
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(placeholderBody("Refs #9 [slice: nobody]"))], { run: gh.run, stdout: captureStream(), stderr });
+  assert.equal(code, 1);
+  assert.equal(gh.calls.some((args) => args[1] === "edit"), false);
+  assert.match(JSON.parse(stderr.get()).error, /Recovery: add or fix the Slice cell with `issue edit`, or fix the `\[slice: <id>\]` line with `edit-pr` \(a `pr-<N>` slice id renders every row\)/u);
+});
+
+test("runCli: a body with no linked issue is written as given", async () => {
+  const gh = cliGh(SYNC_ISSUE);
+  const body = placeholderBody("No reference here");
+  assert.equal(await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(body)], { run: gh.run, stdout: captureStream(), stderr: captureStream() }), 0);
+  assert.equal(cliEditBody(gh), body);
+  assert.equal(gh.calls.some((args) => args[0] === "issue"), false);
+});
+
+test("runCli: a body whose issue has no valid matrix is written as given", async () => {
+  const gh = cliGh("## Summary\n\nno matrix here\n");
+  const body = placeholderBody("Refs #9 [slice: pack]");
+  assert.equal(await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(body)], { run: gh.run, stdout: captureStream(), stderr: captureStream() }), 0);
+  assert.equal(cliEditBody(gh), body);
+});
+
+test("runCli: the untick guard checks the rendered body", async () => {
+  const live = "Refs #9 [slice: pack]\n\n## Acceptance criteria\n\n- [x] the pack slice packs the units\n\n## Definition of done\n\n- [ ] a pack test proves the units\n";
+  const gh = cliGh(SYNC_ISSUE, live);
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--pr", "5", "--body-file", cliBodyFile(placeholderBody("Refs #9 [slice: pack]"))], { run: gh.run, stdout: captureStream(), stderr });
+  assert.equal(code, 1);
+  assert.equal(gh.calls.some((args) => args[1] === "edit"), false);
+  assert.match(JSON.parse(stderr.get()).error, /untick or remove 1 checked row.*the pack slice packs the units/su);
 });
 
 const attemptEdit = (live, body) => editPr(

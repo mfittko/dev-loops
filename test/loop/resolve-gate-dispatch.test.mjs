@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, execSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 
 import { parseSeverities, run as runDispatchIn } from "../../scripts/loop/resolve-gate-dispatch.mjs";
 
@@ -15,7 +17,7 @@ const SCRIPT = fileURLToPath(
 /** Minimal isolated git fixture with a light-mode-enabled `.devloops`, one
  * base commit, and a caller-supplied head commit — mirrors the fixture
  * pattern already used by test/loop/check-adr-tripwire.test.mjs. */
-async function makeFixture({ devloops, headFiles }) {
+async function makeFixture({ devloops, headFiles, baseFiles = {} }) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "resolve-gate-dispatch-"));
   const fixture = path.join(tmp, "repo");
   await mkdir(fixture, { recursive: true });
@@ -25,6 +27,10 @@ async function makeFixture({ devloops, headFiles }) {
   );
   await writeFile(path.join(fixture, ".devloops"), devloops);
   await writeFile(path.join(fixture, "base.md"), "base\n");
+  for (const [relPath, content] of Object.entries(baseFiles)) {
+    await mkdir(path.dirname(path.join(fixture, relPath)), { recursive: true });
+    await writeFile(path.join(fixture, relPath), content);
+  }
   execSync("git add . && git commit -qm base && git branch base", { cwd: fixture, stdio: "ignore" });
   for (const [relPath, content] of Object.entries(headFiles)) {
     const abs = path.join(fixture, relPath);
@@ -110,6 +116,47 @@ test("a diff touching a risk path forces full_fanout even though it is tiny and 
     const result = runDispatch(fixture);
     assert.equal(result.mode, "full_fanout");
     assert.equal(result.reason, "risk_path_touch");
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+const releaseManifest = (version, over = {}) => `${JSON.stringify({ name: "x", version, scripts: { test: "t" }, dependencies: { "@dev-loops/core": `^${version}` }, ...over }, null, 2)}\n`;
+const RELEASE_BASE = { "package.json": releaseManifest("1.0.0"), "packages/core/package.json": releaseManifest("1.0.0") };
+
+test("a version-only release diff resolves inline, and a manifest that also changes scripts resolves risk_path_touch", async () => {
+  const release = await makeFixture({
+    devloops: LIGHT_DEVLOOPS,
+    baseFiles: RELEASE_BASE,
+    headFiles: { "package.json": releaseManifest("1.1.0"), "packages/core/package.json": releaseManifest("1.1.0") },
+  });
+  const scripts = await makeFixture({
+    devloops: LIGHT_DEVLOOPS,
+    baseFiles: RELEASE_BASE,
+    headFiles: { "package.json": releaseManifest("1.1.0"), "packages/core/package.json": releaseManifest("1.1.0", { scripts: { test: "changed" } }) },
+  });
+  try {
+    const exempt = runDispatch(release.fixture);
+    assert.equal(exempt.mode, "inline");
+    assert.equal(exempt.reason, "under_threshold");
+    assert.equal(exempt.floors.riskPath, false);
+    const touched = runDispatch(scripts.fixture);
+    assert.equal(touched.mode, "full_fanout");
+    assert.equal(touched.reason, "risk_path_touch");
+  } finally {
+    await rm(release.tmp, { recursive: true, force: true });
+    await rm(scripts.tmp, { recursive: true, force: true });
+  }
+});
+
+test("resolveGateDispatchMode without versionOnlyManifests returns risk_path_touch for the version-only release files", async () => {
+  const { loadDevLoopConfig, resolveGateDispatchMode } = await import("@dev-loops/core/config");
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "x\n" } });
+  try {
+    const { config } = await loadDevLoopConfig({ repoRoot: fixture });
+    const facts = { changedFiles: ["package.json", "packages/core/package.json"], sizeOutcome: { outcome: "pass", wholeLogicLoc: 0, tierLogicLoc: { t1: 0 } } };
+    assert.equal(resolveGateDispatchMode(config, "draft", facts).reason, "risk_path_touch");
+    assert.equal(resolveGateDispatchMode(config, "draft", { ...facts, versionOnlyManifests: facts.changedFiles }).mode, "inline");
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -301,7 +348,7 @@ test("an inline-severity escalation forces full fan-out", async () => {
 });
 
 /** Call run() in process with a stub runner for the live labels read; returns the parsed stdout and exit code. */
-async function runLive(fixture, extraArgs, stub) {
+async function runLive(fixture, extraArgs, stub, env = process.env) {
   const cwd = process.cwd();
   const write = process.stdout.write;
   const errWrite = process.stderr.write;
@@ -312,7 +359,7 @@ async function runLive(fixture, extraArgs, stub) {
   process.stderr.write = (chunk) => { err += chunk; return true; };
   process.exitCode = undefined;
   try {
-    await runDispatchIn(["--gate", "draft", "--base", "base", "--head", "HEAD", ...extraArgs], { run: stub });
+    await runDispatchIn(["--gate", "draft", "--base", "base", "--head", "HEAD", ...extraArgs], { run: stub, env });
   } finally {
     process.stdout.write = write;
     process.stderr.write = errWrite;
@@ -384,4 +431,136 @@ test("a label flag naming gate:full skips the live read", async () => {
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// The operator's light-track grant (GATE-EXEC-PROPORTIONALITY): an over-threshold PR reads it lazily, and only with --repo and --pr.
+// ---------------------------------------------------------------------------
+
+const GRANT_OPTIONS = [{ label: "Yes", description: "Approve the light track" }, { label: "No", description: "Do not approve" }];
+const NO_KEY_DIR = path.join(os.tmpdir(), `resolve-gate-dispatch-nokey-${process.pid}`);
+
+/** Writes signed light-track grants into a fresh approval directory and returns the env the grant reader sees. */
+function grantEnv(grants) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "resolve-gate-dispatch-grants-"));
+  const dir = path.join(root, ".config", "dev-loops", "merge-approvals");
+  mkdirSync(path.dirname(dir), { recursive: true });
+  const env = { DEVLOOPS_APPROVAL_DIR: dir, DEVLOOPS_APPROVAL_TEST_MODE: "1" };
+  for (const { targetType, pr, repo = "o/n", tamper = false } of grants) {
+    const text = buildLightTrackQuestion({ repo, targetType, pr });
+    const q = { question: text, header: "Light track", options: GRANT_OPTIONS, multiSelect: false };
+    const { id } = writeApprovalRecord({ approval: extractYesLightTrack({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }), session: "s1" }, { ...process.env, ...env });
+    if (tamper) {
+      const file = path.join(dir, `${id}.json`);
+      writeFileSync(file, readFileSync(file, "utf8").replace("Yes", "Yes "));
+    }
+  }
+  return { env, root };
+}
+
+const ref = (number, repo = "o/n") => ({ number, repository: { name: repo.split("/")[1], owner: { login: repo.split("/")[0] } } });
+const LINKED_ISSUE = { body: "", closingIssuesReferences: [ref(42)], isCrossRepository: false };
+
+/** A runner for the live label read and the PR facts read of the grant. */
+function dispatchStub(facts, calls = []) {
+  return async (_command, args) => {
+    calls.push(args.join(" "));
+    const fields = args[args.indexOf("--json") + 1];
+    return { code: 0, stdout: JSON.stringify(fields === "labels" ? { labels: [] } : facts), stderr: "" };
+  };
+}
+
+/** runLive with an injected env: only an injected env object redirects the approval directory (and only with the test flag). */
+const runGranted = (fixture, env, stub, extraArgs = ["--repo", "o/n", "--pr", "7"]) => runLive(fixture, extraArgs, stub, { ...process.env, ...env });
+
+const OVER_FILES = { "src/a.css": "a{}\n", "src/b.css": "b{}\n", "src/c.css": "c{}\n" };
+const TWO_FILE_DEVLOOPS = "version: 1\nlocalImplementation:\n  lightMode:\n    enabled: true\n    maxFiles: 2\n    maxLines: 100\n";
+const withFixture = async (headFiles, grants, fn) => {
+  const { tmp, fixture } = await makeFixture({ devloops: TWO_FILE_DEVLOOPS, headFiles });
+  const { root, env } = grantEnv(grants);
+  try {
+    await fn({ fixture, env });
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+};
+
+for (const [title, grants, facts, source] of [
+  ["a verified grant on its one closing issue", [{ targetType: "issue", pr: 42 }], LINKED_ISSUE, "issue #42"],
+  ["a verified grant on the PR itself with no linked issue", [{ targetType: "PR", pr: 7 }], { body: "", closingIssuesReferences: [], isCrossRepository: false }, "PR #7"],
+  ["a verified grant on its issue after the deferral flow replaced Closes with Refs", [{ targetType: "issue", pr: 42 }], { body: "Refs #42 [slice: s2]", closingIssuesReferences: [], isCrossRepository: false }, "issue #42"],
+]) {
+  test(`an over-threshold PR that touches no floor dispatches inline with ${title}`, async () => {
+    await withFixture(OVER_FILES, grants, async ({ fixture, env }) => {
+      const { result } = await runGranted(fixture, env, dispatchStub(facts));
+      assert.deepEqual([result.mode, result.reason, result.source], ["inline", "operator_light_track", source]);
+      assert.deepEqual(result.lightTrack, { granted: true, source, recovery: null });
+      assert.equal(result.floors.sizeCap, false);
+    });
+  });
+}
+
+for (const [title, facts, grants, recovery] of [
+  ["no grant", LINKED_ISSUE, [{ targetType: "issue", pr: 99 }], /ask the light-track question for issue #42: "Approve light track for o\/n issue #42\?"/],
+  ["a record that does not verify", LINKED_ISSUE, [{ targetType: "issue", pr: 42, tamper: true }], /ask the light-track question for issue #42/],
+  ["a grant for another repo", LINKED_ISSUE, [{ targetType: "issue", pr: 42, repo: "x/y" }], /ask the light-track question for issue #42/],
+  ["a grant for another PR", { body: "", closingIssuesReferences: [], isCrossRepository: false }, [{ targetType: "PR", pr: 8 }], /Approve light track for o\/n PR #7\?/],
+  ["two linked issues and no grant on the PR", { body: "", closingIssuesReferences: [ref(42), ref(43)], isCrossRepository: false }, [{ targetType: "issue", pr: 42 }], /Approve light track for o\/n PR #7\?/],
+  ["a closing reference to an issue in another repo", { body: "", closingIssuesReferences: [ref(42, "x/y")], isCrossRepository: false }, [{ targetType: "issue", pr: 42 }], /Approve light track for o\/n PR #7\?/],
+  ["a fork PR", { ...LINKED_ISSUE, isCrossRepository: true }, [{ targetType: "issue", pr: 42 }], /fork PR takes the full gates/],
+]) {
+  test(`${title} dispatches full_fanout and the output names the recovery`, async () => {
+    await withFixture(OVER_FILES, grants, async ({ fixture, env }) => {
+      const { result } = await runGranted(fixture, env, dispatchStub(facts));
+      assert.deepEqual([result.mode, result.reason, result.lightTrack.granted], ["full_fanout", "over_threshold", false]);
+      assert.match(result.lightTrack.recovery, recovery);
+    });
+  });
+}
+
+test("a host without the key dispatches full_fanout and the output names the recovery", async () => {
+  await withFixture(OVER_FILES, [], async ({ fixture }) => {
+    const { result } = await runGranted(fixture, { DEVLOOPS_APPROVAL_DIR: NO_KEY_DIR, DEVLOOPS_APPROVAL_TEST_MODE: "1" }, dispatchStub(LINKED_ISSUE));
+    assert.deepEqual([result.mode, result.reason, result.lightTrack.granted], ["full_fanout", "over_threshold", false]);
+    assert.match(result.lightTrack.recovery, /holds no light-track key/);
+  });
+});
+
+// An over-threshold PR that another floor stops keeps its over_threshold decision as today and reads no grant (the lifted predicate refuses), so the output never asks for a grant that cannot help.
+for (const [floor, devloops, headFiles, reason, extraArgs] of [
+  ["a risk path", TWO_FILE_DEVLOOPS, { ...OVER_FILES, "scripts/loop/some-gate-helper.mjs": "export const x = 1;\n" }, "over_threshold"],
+  ["a config source", TWO_FILE_DEVLOOPS, { ...OVER_FILES, ".devloops": `${TWO_FILE_DEVLOOPS}# changed\n` }, "over_threshold"],
+  ["an escalate size outcome", `${TWO_FILE_DEVLOOPS}gates:\n  size:\n    absoluteHardLoc: 1\n`, OVER_FILES, "over_threshold"],
+  ["a block size outcome", `${TWO_FILE_DEVLOOPS}gates:\n  size:\n    tiers:\n      t1:\n        patterns:\n          - notes/readme.md\n        sliceHardLoc: 1000\n`, { ...OVER_FILES, "notes/readme.md": "x\n" }, "over_threshold"],
+  ["a nonzero T1 slice", `${TWO_FILE_DEVLOOPS}gates:\n  size:\n    tiers:\n      t1:\n        patterns:\n          - src/b.css\n        sliceHardLoc: 1000\n`, OVER_FILES, "over_threshold"],
+  ["an unclassified path", TWO_FILE_DEVLOOPS, { ...OVER_FILES, "weird/thing.xyz": "x\n" }, "over_threshold"],
+  ["the gate:full label", TWO_FILE_DEVLOOPS, OVER_FILES, "gate_full_label", ["--repo", "o/n", "--pr", "7", "--full-label"]],
+]) {
+  test(`an over-threshold PR that touches ${floor} dispatches ${reason} and reads no grant`, async () => {
+    const { tmp, fixture } = await makeFixture({ devloops, headFiles });
+    const { root, env } = grantEnv([{ targetType: "issue", pr: 42 }]);
+    const calls = [];
+    try {
+      const { result } = await runGranted(fixture, env, dispatchStub(LINKED_ISSUE, calls), extraArgs);
+      assert.deepEqual([result.mode, result.reason, "lightTrack" in result], ["full_fanout", reason, false]);
+      assert.deepEqual(calls.filter((c) => c.includes("closingIssuesReferences")), []);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test("an under-threshold PR and an over-threshold run without --repo and --pr read no grant", async () => {
+  const calls = [];
+  await withFixture({ "src/a.css": "a{}\n" }, [{ targetType: "issue", pr: 42 }], async ({ fixture, env }) => {
+    const { result } = await runGranted(fixture, env, dispatchStub(LINKED_ISSUE, calls));
+    assert.deepEqual([result.mode, result.reason, "lightTrack" in result], ["inline", "under_threshold", false]);
+  });
+  await withFixture(OVER_FILES, [{ targetType: "issue", pr: 42 }], async ({ fixture, env }) => {
+    const { result } = await runGranted(fixture, env, dispatchStub(LINKED_ISSUE, calls), []);
+    assert.deepEqual([result.mode, result.reason, "lightTrack" in result], ["full_fanout", "over_threshold", false]);
+  });
+  assert.deepEqual(calls.filter((c) => c.includes("closingIssuesReferences")), []);
 });

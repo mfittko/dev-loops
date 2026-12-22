@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson, isRateLimitError } from "@dev-loops/core/github/gh";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import {
@@ -18,6 +19,7 @@ import {
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { observeHeadCiSignals } from "./observe-head-ci.mjs";
+import { rerunCommand } from "./rerun-failed-ci.mjs";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mjs";
 const USAGE = `Usage: probe-ci-status.mjs --repo <owner/name> (--pr <number> | --commit <oid>) [--timeout <seconds>] [--poll-interval-ms <n>]
 Block-wait on a PR's combined CI check/status state (GitHub Actions + CircleCI +
@@ -44,7 +46,10 @@ Output (stdout, JSON):
   Optional PR field: "checkStateMismatches": [{ "name": "...", "status": "in_progress",
     "conclusion": "success", "completed_at": "...", "reason": "..." }].
   Present only for visible, non-loop-derived mixed check states. Diagnostic only:
-  GitHub still reports in_progress, so the check remains pending.
+  GitHub still reports in_progress, so the check remains pending. An entry carries
+  "runId" when its details_url names a GitHub Actions run. An unsettled "pending" or
+  "timeout" result with such an entry also carries "recovery": the rerun-failed-ci.mjs
+  --check-state-mismatch command for that run; run it once per head, then wait again.
   Commit-scoped (--commit): the COMBINED GitHub Actions workflow-run state for
   that commit (e.g. the post-merge "main jobs green" check) — any run failure
   is "failure", any run still queued/in_progress is "pending", otherwise "success".
@@ -79,6 +84,9 @@ No-checks rule (grace, race-safe):
   grace settle and no --timeout 0 settle).
   (--timeout 0 single check has no waiting budget, so a clean no-checks head
   settles immediately.)
+  Exception: with ci.headsNeverCheckless: true in .devloops, a check-less head
+  never settles success; the watch runs to timeout and a --timeout 0 check stays
+  unsettled.
 Diagnostic output (stderr):
   { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }
   ${JQ_OUTPUT_ERROR_ENVELOPE}
@@ -348,7 +356,7 @@ function buildPollDelayMs(watchStartedAtMs, timeoutMs, pollIntervalMs, attempt, 
   return Math.max(0, scheduledAtMs - nowMs);
 }
 
-function settledResult(state, { settled, status }) {
+function settledResult(state, { settled, status, recovery }) {
   return {
     ok: true,
     status,
@@ -357,6 +365,7 @@ function settledResult(state, { settled, status }) {
     failedChecks: state.failedChecks,
     excludedFailureDetails: state.excludedFailureDetails ?? [],
     ...(state.checkStateMismatches?.length > 0 ? { checkStateMismatches: state.checkStateMismatches } : {}),
+    ...(recovery ? { recovery } : {}),
     headSha: state.headSha,
     attempts: state.attempts,
   };
@@ -382,13 +391,15 @@ export const ZERO_ALLOCATION_STALL_BAIL_MS = 300_000; // ~5 minutes
  * Map a head CI state to a terminal watcher status, or null when still in flight.
  * - failure / success classify immediately (a check is terminal).
  * - none (zero checks, clean fetch, no expected checks) settles success only
- *   after NO_CHECKS_GRACE_POLLS consecutive observations (see constant).
+ *   after NO_CHECKS_GRACE_POLLS consecutive observations (see constant), unless
+ *   `ci.headsNeverCheckless` is set: then it never settles.
  * - fetchError / expected-but-unreported checks → pending (keep polling).
  */
-function terminalStatusFor({ ciStatus, noChecks }, consecutiveNoChecks, graceFloor) {
+function terminalStatusFor({ ciStatus, noChecks }, consecutiveNoChecks, graceFloor, headsNeverCheckless) {
   if (ciStatus === "failure") return "failure";
   if (ciStatus === "success") return "success";
-  if (noChecks && consecutiveNoChecks >= graceFloor) return "success";
+  // `ci.headsNeverCheckless`: a head with no run yet is never green; keep polling to the budget.
+  if (!headsNeverCheckless && noChecks && consecutiveNoChecks >= graceFloor) return "success";
   return null;
 }
 
@@ -403,9 +414,13 @@ export async function watchCiStatus(
     runChild = defaultRunChild,
     onBaseline = undefined,
     onStall = undefined,
+    headsNeverCheckless = undefined,
   } = {},
 ) {
   const leaseCwd = resolveRepoRoot(process.cwd());
+  // Strict load: a broken `.devloops` throws instead of reading as off and settling a false green.
+  const neverCheckless = headsNeverCheckless
+    ?? (await loadDevLoopConfigStrict({ repoRoot: leaseCwd })).config.ci?.headsNeverCheckless === true;
   // options.baselineSha lets a retried watch keep the first watch's baseline, so a
   // push between the two still short-circuits to "changed".
   const baselineSha = options.baselineSha ?? (await fetchPrHeadSha(
@@ -493,7 +508,7 @@ export async function watchCiStatus(
     );
     lastPoll = { ...state, headSha: currentSha };
     consecutiveNoChecks = state.noChecks ? consecutiveNoChecks + 1 : 0;
-    const terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor);
+    const terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor, neverCheckless);
     if (terminal !== null) {
       return settledResult({ ...state, headSha: currentSha, attempts: attempt }, {
         settled: true,
@@ -515,9 +530,12 @@ export async function watchCiStatus(
   }
   // Budget exhausted while still pending: report the last poll. A zero-timeout
   // single check reports the live "pending" state; a real watch budget reports "timeout".
+  // A mismatch owned by an Actions run names one bounded recovery; the check itself stays pending ("PR wait check-state mismatch diagnostic" in skills/docs/copilot-ci-status-contract.md).
+  const mismatchRunId = lastPoll.checkStateMismatches?.find((entry) => entry.runId)?.runId;
   return settledResult({ ...lastPoll, attempts: attemptBudget }, {
     settled: false,
     status: options.timeoutMs === 0 ? "pending" : "timeout",
+    ...(mismatchRunId ? { recovery: rerunCommand({ repo: options.repo, pr: options.pr, headSha: lastPoll.headSha, checkStateMismatch: true }, mismatchRunId) } : {}),
   });
 }
 

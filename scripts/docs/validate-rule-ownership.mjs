@@ -295,6 +295,8 @@ const KNOWN_INTENTIONAL_DUPLICATE_SENTENCES = new Set([
   "- required acceptance criteria are missing",
   // The developer and fixer templates share this hard limit verbatim.
   "Never pass or , run the merge script, or write or request an line.",
+  // The review, judge and fixer templates share the structural-quality guidance sentence verbatim.
+  "A diff that adds a hard guardrail, refusal or required hand-back must answer the three questions of <!-- rule-ref: PURPOSE-GUIDANCE-FIRST --> ; when the third answer is yes, that is a finding.",
 ]);
 
 const USAGE = `Usage: validate-rule-ownership.mjs [--help]

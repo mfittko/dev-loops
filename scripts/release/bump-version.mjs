@@ -179,10 +179,14 @@ export function writeClaudePluginPin(repoRoot, version) {
 
 /**
  * Fold every `## <version>-<prerelease>` section (optional `v`, optional trailing
- * text) into one `## <version>` section at the `## Unreleased` position (or the
- * first folded section's position). Pure: no I/O. Entries keep Unreleased-first,
+ * text) into one `## <version>` section at the existing stable section's position,
+ * else the `## Unreleased` position, else the first folded section's position.
+ * Pure: no I/O. Entries keep the existing stable section first, then Unreleased,
  * then prerelease file order; a repeated entry line keeps its first occurrence.
- * Fails closed on an ungroupable prerelease line or an existing `## <version>`.
+ * Fails closed on an ungroupable prerelease line, or an existing `## <version>`
+ * next to prerelease sections. With pending fragments and no prerelease section,
+ * an existing `## <version>` joins the merge FIRST, so its entries precede the
+ * fragment entries (a late fix folds into a stable release PR).
  * A prerelease target folds nothing. With no prerelease sections and no pending
  * fragments the changelog is returned unchanged (any Unreleased body is stamped as-is).
  *
@@ -204,9 +208,10 @@ export function foldPrereleaseSections(changelog, version, hasFragments = false)
   if (pre.length > 0 && versionHeadingRe(version, "m").test(changelog)) {
     throw new Error(`CHANGELOG.md already has a "## ${version}" section and prerelease section(s) to fold into it; resolve by hand before bumping`);
   }
+  const existing = unreleased && hasFragments ? sections.find((s) => versionHeadingRe(version).test(lines[s.start])) : undefined;
   const merged = new Map(FRAGMENT_SECTIONS.map((name) => [name, []]));
   const seen = new Set();
-  for (const s of [...(unreleased ? [unreleased] : []), ...pre]) {
+  for (const s of [...(existing ? [existing] : []), ...(unreleased ? [unreleased] : []), ...pre]) {
     const heading = lines[s.start].trim();
     const { ordered, errors } = groupUnreleasedLines(lines.slice(s.start + 1, s.end), `"${heading}"`);
     if (errors.length > 0) throw new Error(`${errors[0]}; fold it by hand before bumping`);
@@ -223,11 +228,11 @@ export function foldPrereleaseSections(changelog, version, hasFragments = false)
     ...FRAGMENT_SECTIONS.filter((n) => merged.get(n).length > 0).flatMap((n) => ["", `### ${n}`, "", ...merged.get(n)]),
     "",
   ];
-  const anchor = unreleased ?? pre[0];
+  const anchor = existing ?? unreleased ?? pre[0];
   const out = lines.slice(0, heads[0]);
   for (const s of sections) {
     if (s === anchor) out.push(...block);
-    else if (s !== unreleased && !pre.includes(s)) out.push(...lines.slice(s.start, s.end));
+    else if (s !== unreleased && s !== existing && !pre.includes(s)) out.push(...lines.slice(s.start, s.end));
   }
   return out.join("\n");
 }
@@ -360,6 +365,8 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
   // section's entries. Fail closed whenever the target section is already
   // present AND there is anything to stamp (pending fragments, or a live
   // Unreleased section from the legacy direct-edit path — e.g. a partial bump).
+  // One exception: a STABLE target with pending fragments and no live Unreleased
+  // folds the fragments into the existing section (foldPrereleaseSections).
   // The pure idempotent re-run (target stamped, no Unreleased, no fragments)
   // still falls through to stampChangelog's own no-op.
   // Detect the target heading by PRESENCE, not by populated content: an existing
@@ -367,9 +374,9 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
   // Same heading shape extractChangelogSection matches (version, optional "v").
   const targetAlreadyStamped = versionHeadingRe(version, "m").test(currentChangelog);
   const hasUnreleased = currentChangelog.split("\n").some((line) => UNRELEASED_HEADING_RE.test(line));
-  if (targetAlreadyStamped && (fragments.length > 0 || hasUnreleased)) {
+  if (targetAlreadyStamped && (hasUnreleased || (fragments.length > 0 && version.includes("-")))) {
     throw new Error(
-      `CHANGELOG.md already has a "## ${version}" section; assembling ${fragments.length} pending fragment(s) or stamping the existing "## Unreleased" would duplicate that heading and omit entries. Fold pending notes into the existing section or bump a new version.`,
+      `CHANGELOG.md already has a "## ${version}" section; stamping the existing "## Unreleased" or assembling ${fragments.length} pending fragment(s) into a prerelease target would duplicate that heading and omit entries. Only a stable target folds pending fragments into its existing section; otherwise fold the pending notes (the Unreleased entries or the fragment files) into the existing section by hand or bump a new version.`,
     );
   }
   const { changelog: assembledChangelog, consumed } = assembleFragments({

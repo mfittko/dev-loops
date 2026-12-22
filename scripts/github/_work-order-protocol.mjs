@@ -25,19 +25,16 @@ export { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, canonicalizeWorkOrde
 export const materializationHash = sha256Hex;
 export const EMITTED_WORKER_ROLES = Object.freeze([...WORKER_CONTEXT_ROLES, "refiner"]);
 
-// The one source of the generic worker rules; templates use a checkout-independent root.
-const workerRules = (proseContract, packageRoot = "the dev-loops package root") => `## Worker rules
+// The role template holds no checkout path (ADR 2482): the contracts resolve against the `roleTemplate.toolchainRoot` of the execution context (an absolute path outside the digest); a lookup has no context and prints the same root as its `toolchainRoot:` line.
+export const TEMPLATE_WORKER_RULES = `## Worker rules
 
-- Before drafting or revising GitHub prose, including findings or replies someone else will post, read and apply the GitHub prose contract at \`${proseContract}\`.
+- Before drafting or revising GitHub prose, including findings or replies someone else will post, read and apply the GitHub prose contract at \`<toolchainRoot>/skills/docs/github-prose.md\`.
 - Parse JSON with \`jq\` (when your role's Bash allowlist permits it) or a tool's \`--jq\` flag. Never run an inline interpreter (\`node -e\`, \`python3 -c\`, a heredoc interpreter). A scratch \`.mjs\`, \`.py\` or \`.sh\` script run in place of a denied command counts as an inline interpreter (\`OPS-NO-INLINE-INTERPRETER\`).
 - Write repository files and JSON outputs only with the file-write and file-edit tools, and only when your role writes files; a coordinator delegates edits. Never write a repository file with a redirect, \`tee\`, \`sed -i\` or \`perl -i\` (\`OPS-EDITOR-TOOL-WRITES\`).
 - Never run \`git stash\` (\`WORKTREE-NO-STASH\`).
 - Never wait with \`sleep\`, a poll loop or a backgrounded probe. Use the bounded foreground probe, or a harness background command awaited through its exit notification (\`COPILOT-FOLLOWUP-WAIT-TOOLS\`).
-- Run repository scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of ${packageRoot}. Never search for them with \`find /\`.
+- Run repository scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of the \`roleTemplate.toolchainRoot\` of your execution context, or the \`toolchainRoot:\` line of a template lookup (\`<toolchainRoot>\`). Never search for them with \`find /\`.
 - On a denial whose text ends with a \`policy-hook:\` line, run the named compliant form once, only when your role permits that action. On any other denial, stop and report the denial verbatim. The stop applies to an optional check as well (\`OPS-POLICY-HOOK-DENIAL-RECOVERABLE\`).`;
-export const WORKER_RULE_BLOCK = workerRules(path.join(TOOLCHAIN_ROOT, "skills/docs/github-prose.md"));
-// The role template holds no checkout path (ADR 2482): the same rules, with the contracts resolved against the `roleTemplate.toolchainRoot` of the execution context (an absolute path outside the digest); a lookup has no context and prints the same root as its `toolchainRoot:` line.
-export const TEMPLATE_WORKER_RULES = workerRules("<toolchainRoot>/skills/docs/github-prose.md", "the `roleTemplate.toolchainRoot` of your execution context, or the `toolchainRoot:` line of a template lookup (`<toolchainRoot>`)");
 
 // Under the 600 s DEV-LOOP-PROBE-TIMEOUT-CEILING; wait-pr-checks caps each call at WAIT_CAP_MS and returns `pending` (issue 3099).
 export const DELIVERY_WAIT_SECONDS = 540;
@@ -89,16 +86,16 @@ export const filterTemplateSections = (text, keys = []) => text.replace(SECTION_
 
 /**
  * Publish one emitted unit (the last step of an emission, after its context is on disk): write its execution index entry
- * and return the compact dispatch pointer. `rooted: false` names the plain launcher (the fixer boundary takes no root form).
+ * and return the compact dispatch pointer.
  */
-export async function publishExecution({ tmpRoot, identity, rooted = true }) {
-  const dispatchPrompt = buildDispatchPointer({ ...identity, ...(rooted ? { tmpRoot } : {}) });
+export async function publishExecution({ tmpRoot, identity }) {
+  const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot });
   await writeExecutionIndex(tmpRoot, identity);
   return dispatchPrompt;
 }
 
 // The one dispatch-adapter table (ADR 2482): each role names the agent a harness launches; a role without an entry has no agent definition.
-const DISPATCH_AGENTS = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop", ...Object.fromEntries(EMITTED_WORKER_ROLES.map((role) => [role, role])) };
+const DISPATCH_AGENTS = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop", "gate-coordinator": "gate-coordinator", ...Object.fromEntries(EMITTED_WORKER_ROLES.map((role) => [role, role])) };
 const IDENTITY_PREFIX_OF = Object.fromEntries(Object.entries(IDENTITY_ROLES).map(([prefix, role]) => [role, prefix]));
 export const DISPATCH_HARNESSES = ["claude", "pi", "codex"];
 
@@ -111,6 +108,9 @@ export function claudeAgentType(agent, cwd = process.cwd(), env = process.env) {
   } catch { /* not a source checkout */ }
   return `dev-loops:${agent}`;
 }
+
+/** The Claude agent types a gate coordinator dispatches its round children as in `cwd` (the context carries them, so the template names no checkout rule). */
+export const gateChildAgentTypes = (cwd) => ({ review: claudeAgentType("review", cwd), judge: claudeAgentType("judge", cwd) });
 
 /** The agent a harness launches for `role`. Any role or harness without an adapter refuses with `unsupported_adapter`, never a prose fallback. */
 export function assertDispatchAdapter(role, harness) {
@@ -125,7 +125,7 @@ export function assertDispatchAdapter(role, harness) {
 export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null }) {
   const agent = assertDispatchAdapter(role, harness);
   if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} work order`, prompt, ...(model ? { model } : {}) };
-  if (harness === "pi") return { agent, task: prompt, ...(model && EMITTED_WORKER_ROLES.includes(role) ? { model } : {}) };
+  if (harness === "pi") return { agent, task: prompt, ...(model ? { model } : {}) };
   const prefix = IDENTITY_PREFIX_OF[role];
   if (typeof executionIdentity !== "string" || !new RegExp(`^${prefix}\\d+-[0-9a-f]{8}$`).test(executionIdentity)) {
     throw new WorkOrderRefusal("invalid_execution_identity", `Codex ${role} execution identity must match ${prefix}<digits>-<8 lowercase hex>`, false, "operator: re-run the emitter for this unit and dispatch the execution identity it prints");
@@ -134,8 +134,8 @@ export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(
 }
 
 /** Refuse a dispatch payload that is not exactly the adapter payload for the unit's pointer (same keys, same values). */
-export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, rooted = true, tmpRoot }) {
-  const expected = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer({ ...identity, ...(rooted ? { tmpRoot } : {}) }), cwd, executionIdentity: identity.executionIdentity, model });
+export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, tmpRoot }) {
+  const expected = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer({ ...identity, tmpRoot }), cwd, executionIdentity: identity.executionIdentity, model });
   const keys = Object.keys(expected);
   if (Object.keys(payload ?? {}).length !== keys.length || keys.some((key) => !Object.hasOwn(payload, key) || payload[key] !== expected[key])) {
     throw new WorkOrderRefusal("dispatch_payload_mismatch", `the ${harness} ${role} dispatch must be ${JSON.stringify(expected)} unchanged`);
@@ -218,9 +218,10 @@ export class WorkOrderRefusal extends Error {
   constructor(refusal, message, retryable = false, recovery = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
 }
 
-// A worker ref survives replacement, so a late pull must publish only to its own execution.
+// A worker ref (and a gate-coordinator round ref) survives replacement, so a late pull must publish only to its own execution.
 function receiptName(ref, execution) {
-  const worker = EMITTED_WORKER_ROLES.includes(ref.split(":", 1)[0]);
+  const role = ref.split(":", 1)[0];
+  const worker = EMITTED_WORKER_ROLES.includes(role) || role === "gate-coordinator";
   return `${sha256Hex(worker ? `${ref}\n${execution}` : ref)}.json`;
 }
 export const pullReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", receiptName(ref, execution));

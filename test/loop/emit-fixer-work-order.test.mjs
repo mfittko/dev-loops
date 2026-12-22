@@ -29,7 +29,7 @@ import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-dispos
 import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { addLocalOrigin, ensureOriginHead, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
+import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 
 // Cases spawn the emitter CLI repeatedly, which can outlast the 5 s default under CI load.
@@ -39,8 +39,11 @@ const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mjs");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
 const HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-write-guard.mjs");
+const LAUNCHER = path.join(REPO_ROOT, ".claude/bin/dev-loops-run");
 const REPO = "o/r";
 const PR = 7;
+// The tmp root of an emitted unit: the dispatch pointer names its checkout with `--repo-root`.
+const tmpRootOf = (unit) => path.resolve(path.dirname(unit.planPath), "../../..");
 // An act item as judge-pass emits it: carrying the canonical fingerprint.
 const withFp = (item) => ({ ...item, fingerprint: fingerprintFinding(item) });
 const ACT = [withFp({ severity: "high", angle: "correctness", summary: "null deref", file: "src/a.mjs", line: 3, judgeDisposition: "act", siteQuery: "git grep -n deref -- src" })];
@@ -490,7 +493,10 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     const canonical = await readFile(path.join(REPO_ROOT, "agents/templates/fixer.md"), "utf8");
     const setup = (body) => body.slice(body.indexOf("## Procedure"), body.indexOf("## Validation and regeneration"));
     const operations = await readFile(path.join(REPO_ROOT, "skills/docs/copilot-loop-operations.md"), "utf8");
-    for (const delivery of [rule, setup(canonical)]) {
+    // Codex-only text reaches only a Codex pull (ADR 2482, builder slice); a Claude or Pi pull holds none of it.
+    assert.doesNotMatch(await templateOf((await emit({ harness: "claude" })).workOrder), /OPS-CODEX-RUNTIME-SETUP/);
+    const codexRule = await templateOf((await emit({ harness: "codex" })).workOrder);
+    for (const delivery of [codexRule, setup(canonical)]) {
       assert.match(delivery, /OPS-CODEX-RUNTIME-SETUP/);
       assert.match(delivery, /after.*(?:pinned|verified).*read/i);
     }
@@ -699,7 +705,8 @@ test("an act-list source and a threads source emit a full-phase order with no de
       assert.match(text, /Post no thread reply and resolve no thread/);
       assert.match(text, /add a `declined` array to the handoff, one `\{ "id": "<id>", "reason": "<text>" \}` per declined item: the id is the thread id for a `threads` source and the fingerprint for an `act-list` source/);
       assert.match(text, /4\. Only when CI is green, write the handoff/);
-      assert.doesNotMatch(text, /reply-resolve-review-thread/);
+      // The inlined GATE-EXEC-THREAD-DISPOSITION rule names the closing sweep's script; only the fixer's own steps must not.
+      assert.doesNotMatch(text.split("\n## Rules\n")[0], /reply-resolve-review-thread/);
     }
   });
 });
@@ -720,7 +727,7 @@ test("the fixer template names the targeted test form for every harness and the 
       assert.equal(unit.workOrder.executionRules.mutation, undefined);
       const template = await templateOf(unit.workOrder);
       assert.match(template, /When the repository holds `scripts\/run-bun-test\.mjs`, test files run only through `node scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
-      assert.match(template, /Run each repo-relative `node scripts\/\.\.\.` form of this template from the root of the mutation worktree\. Under Claude Code, run each such form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`/);
+      assert.match(template, /Run each repo-relative `node scripts\/\.\.\.` form of this template from the root of the mutation worktree\. Under Claude Code, run each such form and each `node <emitting-root>\/<path>` form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`, with `<emitting-root>\/<path>` kept absolute\./);
       assert.doesNotMatch(template.split("\n## Rules\n")[0], /<dev-loops-package-root>/);
       assert.match(template, /Before your first edit, read `PRE-PR-DEVELOPER-SELF-CHECK`/);
     }
@@ -1025,7 +1032,7 @@ test("AC1/AC2/AC5: --review-id emits a review-body work order whose snapshot, di
     assert.deepEqual(JSON.parse(bytes), { repo: REPO, pr: PR, reviewId: "PRR_H1", state: "CHANGES_REQUESTED", commitId: head, author: "alice", authorAssociation: "COLLABORATOR",
       submittedAt: review.submitted_at, body: review.body, bodySha256: createHash("sha256").update(review.body).digest("hex") });
     assert.deepEqual(workOrder.mutationAuthority, { repo: REPO, pr: PR, branch: "issue-1", allowedPaths: ["."] });
-    for (const harness of ["claude", "pi"]) assertFixerDispatchPayload({ harness, payload: buildFixerDispatchPayload({ harness, plan: unit }), plan: unit });
+    for (const harness of ["claude", "pi"]) assertFixerDispatchPayload({ harness, payload: buildFixerDispatchPayload({ harness, plan: unit }), plan: unit, tmpRoot: tmpRootOf(unit) });
     assert.match(await templateOf(unit.workOrder), /No thread exists to reply to or resolve[\s\S]*posts the reply comment/);
     // The same review ID with another body is another work order.
     const edited = await emitReview(emit, [reviewFor(head, { body: "Please rename foo to baz.\n" })]);
@@ -1157,13 +1164,13 @@ test("F1: missing or conflicting source and authority refuse before dispatch", a
     assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
     assert.equal((await emit({ gate: "pre_approval_gate", phase: "full" })).workOrder.source, "act-list");
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "low" })]));
-    // GATE-EXEC-LOW-ROUND-FLOOR: pre_approval_gate applies the past-cap rule in every round, so a low-only act list is refused (PR 2945 replay).
-    await assert.rejects(emit({ gate: "pre_approval_gate" }), (e) => e.refusal === "low_floor" && /at pre_approval_gate/.test(e.message));
+    // ADR 4083: a low-only act list the judge kept reaches the fixer at pre_approval_gate (PR 2945 replay, L166).
+    assert.equal((await emit({ gate: "pre_approval_gate", phase: "full" })).workOrder.source, "act-list");
     await rm(path.join(wt, ".devloops.json"));
     // A nit-only list is fixable in draft round 1 below the cap; refused on a gate with no round count.
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "nit" })]));
     assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
-    await assert.rejects(emit({ gate: "pre_approval_gate" }), (e) => e.refusal === "low_floor" && /at pre_approval_gate/.test(e.message));
+    await assert.rejects(emit({ gate: "pre_approval_gate" }), (e) => e.refusal === "low_floor" && /outside draft_gate round 1/.test(e.message));
     await writeFile(files.actList, JSON.stringify(ACT));
     await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ autonomy: { humanMergeOnly: "nope" } }));
     await assert.rejects(emit(), /dev-loops config is invalid|Schema validation failed/);
@@ -1214,8 +1221,8 @@ test("F1/F4: changing act list, threads, branch, phase or head changes the diges
 test("F2: dispatchPrompt is the shared envelope, fits the cap for a worst-case ref, and refuses appended prose", async () => {
   await withFixture(async ({ emit }) => {
     const unit = await emit();
-    assert.equal(unit.dispatchPrompt, buildDispatchPointer(unit));
-    assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
+    assert.equal(unit.dispatchPrompt, buildDispatchPointer({ ...unit, tmpRoot: tmpRootOf(unit) }));
+    assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run --repo-root ${path.dirname(tmpRootOf(unit))} scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
     assert.throws(() => buildDispatchPointer({ ...unit, executionIdentity: `${unit.executionIdentity} and also refactor the parser` }), /EXECUTION_IDENTITY_RE/);
     // The unit's execution index entry (ADR 0115) sits under the emit plan's tmp root.
     const tmpRoot = path.resolve(path.dirname(unit.planPath), "../../..");
@@ -1277,9 +1284,10 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
           assert.match(payload.task_name, /^[a-z0-9_]+$/);
           assert.equal(payload.fork_turns, "none");
         }
-        assert.equal(payload[textKey], buildDispatchPointer(unit));
+        const tmpRoot = tmpRootOf(initial);
+        assert.equal(payload[textKey], buildDispatchPointer({ ...unit, tmpRoot }));
         assert.ok(Buffer.byteLength(payload[textKey]) <= DISPATCH_POINTER_MAX_BYTES);
-        assertFixerDispatchPayload({ harness, payload, plan: unit, cwd: wt, model: harness === "claude" ? "opus" : null });
+        assertFixerDispatchPayload({ harness, payload, plan: unit, tmpRoot, cwd: wt, model: harness === "claude" ? "opus" : null });
       }
       assert.deepEqual(initial.dispatchPayload, resumed);
       if (harness === "codex") {
@@ -1288,11 +1296,11 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
           assert.throws(() => buildFixerDispatchPayload({ harness, plan: { ...plan, executionIdentity } }), /execution identity/i);
         }
         for (const bad of [{ ...resumed, task_name: "fixer_other" }, { ...resumed, fork_turns: "all" }, { message: resumed.message, task_name: resumed.task_name }, Object.assign(Object.create(resumed), { extra1: 1, extra2: 2, extra3: 3 })]) {
-          assert.throws(() => assertFixerDispatchPayload({ harness, payload: bad, plan, cwd: wt }), (err) => err.refusal === "dispatch_payload_mismatch" && err.message.includes('"fork_turns":"none"'));
+          assert.throws(() => assertFixerDispatchPayload({ harness, payload: bad, plan, tmpRoot: tmpRootOf(initial), cwd: wt }), (err) => err.refusal === "dispatch_payload_mismatch" && err.message.includes('"fork_turns":"none"'));
         }
       }
       for (const bad of [{ ...resumed, [textKey]: `${resumed[textKey]} Also refactor the parser.` }, { ...resumed, [textKey]: `Context: x. ${resumed[textKey]}` }, { ...resumed, extra: "prose" }, ...(harness === "claude" ? [{ ...resumed, description: "fix the parser" }, { ...resumed, subagent_type: "fixer" }] : [])]) {
-        assert.throws(() => assertFixerDispatchPayload({ harness, payload: bad, plan, cwd: wt, model: harness === "claude" ? "opus" : null }), (err) => err.refusal === "dispatch_payload_mismatch");
+        assert.throws(() => assertFixerDispatchPayload({ harness, payload: bad, plan, tmpRoot: tmpRootOf(initial), cwd: wt, model: harness === "claude" ? "opus" : null }), (err) => err.refusal === "dispatch_payload_mismatch");
       }
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
@@ -1743,6 +1751,40 @@ const bash = (cwd, command, agentId = AGENT, env = gitFreeEnv()) => {
   return result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput.permissionDecision : "allow";
 };
 
+test("F5: a fixer of a second repository writes after its root-form pulls, with the hooks running in the session repository", async () => {
+  await withFixture(async ({ root, wt, emit }) => {
+    await withTempDir(async (dir) => {
+      const sessionRepo = await realpath(dir);
+      initGitFixture(sessionRepo, { branch: "main" });
+      const unit = await emit();
+      const contextLine = /`([^`]+)`/.exec(unit.dispatchPrompt)[1];
+      const templateLine = `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs --role fixer ${unit.executionIdentity}`;
+      assert.equal(contextLine, `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${unit.executionIdentity}`);
+      assert.equal(unit.workOrder.roleTemplate.root, root, "the pinned template carries the loop root, so its pull line names it");
+      const target = path.join(wt, "src", "x.mjs");
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, "x\n");
+      assert.equal(hook(sessionRepo, target), "deny", "a fixer that did not pull has no grant");
+      assert.equal(bash(sessionRepo, `${contextLine}; :`), "deny", "a modified pull line binds nothing");
+      // Run each printed line itself through the launcher, from the session repository, as the fixer's shell does.
+      const pullLine = (line) => spawnSync(process.execPath, [LAUNCHER, ...line.split(" ").slice(1)], { cwd: sessionRepo, encoding: "utf8", env: gitFreeEnv() }).status;
+      const markerCount = async () => (await readdir(path.join(root, "tmp", "work-order-receipts", "fixer-agents")).catch(() => [])).length;
+      assert.equal(bash(sessionRepo, contextLine), "allow");
+      assert.equal(pullLine(contextLine), 0);
+      const before = await markerCount();
+      assert.equal(bash(sessionRepo, `${templateLine}; :`), "deny", "a modified template line binds nothing");
+      assert.equal(await markerCount(), before, "the modified line left the marker count unchanged");
+      assert.equal(bash(sessionRepo, templateLine), "allow");
+      assert.equal(pullLine(templateLine), 0);
+      assert.equal(hook(sessionRepo, target), "allow");
+      assert.equal(hook(sessionRepo, target, "agent-b"), "deny", "another agent never pulled");
+      const markers = (repo) => readdir(path.join(repo, "tmp", "work-order-receipts", "fixer-agents")).catch(() => []);
+      assert.equal((await markers(root)).length, 2, "both markers land under the loop repository");
+      assert.equal((await markers(sessionRepo)).length, 0, "no marker lands under the session repository");
+    }, { prefix: "dev-loops-fixer-session-" });
+  });
+});
+
 test("F5: a grant binds to the agent_id that ran the pull; a replacement re-pull takes it over; no agent_id gets nothing", async () => {
   await withFixture(async ({ wt, emit }) => {
     const unit = await emit();
@@ -2088,7 +2130,7 @@ test("issue 2752 slice 4: an act-list emit at a base-merged head carries the ver
   });
 });
 
-test("issue 2752 slice 4: the seam ignores the gate-tooling rule (a gate-script and .devloops in the base delta)", async () => {
+test("issue 2752 slice 4: the seam carries a base delta that touches a gate script or .devloops", async () => {
   for (const baseFile of ["scripts/github/write-gate-context.mjs", ".devloops"]) {
     await withFixture(async (fx) => {
       const { over } = await verdictCarryScenario(fx, { baseFile });
@@ -2269,8 +2311,9 @@ test("review source: a non-array review list, a missing commit_id, an empty id a
 
 // --ci-file source (issue 2787 C11, ADR 0235): the wait-pr-checks JSON of a red head.
 const ciFailureFor = (head, over = {}) => ({ ok: true, status: "failure", ciStatus: "failure", settled: true, headSha: head, failedChecks: [{ name: "build (24)", conclusion: "failure" }], ...over });
+const ciFileOf = (fx) => path.join(path.dirname(fx.files.actList), "ci.json");
 const emitCi = async (fx, over = {}, file = ciFailureFor(fx.head)) => {
-  const ciFile = path.join(path.dirname(fx.files.actList), "ci.json");
+  const ciFile = ciFileOf(fx);
   if (file !== null) await writeFile(ciFile, typeof file === "string" ? file : JSON.stringify(file));
   return fx.emit({ actListFile: undefined, gate: undefined, ciFile, phase: "full", ...over });
 };
@@ -2287,10 +2330,14 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(text, /"lint \\"x\\""/);
     const template = await templateOf(workOrder);
     assert.match(template, /git ls-remote origin/);
-    assert.match(template, /wait-pr-checks\.mjs[^`]* --baseline-sha <confirmed SHA> --timeout 540`/);
+    assert.match(template, /wait-pr-checks\.mjs[^`]* --baseline-sha <confirmed SHA> --timeout 540 --no-claim`/);
     assert.match(template, /Keep the confirmed SHA on every retry\. On `changed`, hand back `ci_pending` without a success artifact/);
     assert.doesNotMatch(template, /--timeout 900/);
     assert.match(template, /If it prints `outcome: "pending"` \(exit 2\), run its `reissue` command unchanged in the foreground/);
+    assert.doesNotMatch(template, /retry the original command/);
+    assert.match(template, /run its last printed `reissue` command in the foreground, or the original command when none was printed/);
+    assert.match(template, /a `timeout` with no `reissue`: the budget is spent and you start no new wait\)/);
+    assert.match(template, /names the confirmed SHA and the sentence "the authorized wait has ended; no runner claim taken \(`--no-claim`\), so the fixer releases nothing\."/);
     assert.match(template, /never read raw `gh pr checks` or run `gh run watch`/);
     assert.match(template, /hand back `ci_failed` with the failing check names/);
     assert.match(template, /\{ "headSha": "<full pushed SHA>" \}/);
@@ -2320,8 +2367,20 @@ test("issue 3251: a smoke-only red head whose failed jobs carry GitHub timeout a
     ]);
     const ghCalls = (mock) => mock.calls.filter((c) => c.command === "gh").length;
     const timedOut = gh([{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }], ["The action 'Run inspect-run viewer WebKit smoke' has timed out after 10 minutes."]);
-    const recovery = `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${REPO} --pr ${PR} --head-sha ${fx.head}`;
-    await assert.rejects(emitCi(fx, { runChild: timedOut.runChild }, smokeOnly), (error) => /timed-out smoke job.*rerun-failed-ci\.mjs/.test(error.message) && error.recovery === recovery);
+    const recovery = `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${REPO} --pr ${PR} --head-sha ${fx.head} --run-id 7`;
+    await assert.rejects(emitCi(fx, { runChild: timedOut.runChild }, smokeOnly), (error) => /timed-out smoke job.*rerun-failed-ci\.mjs.*--run-id 7/.test(error.message) && error.recovery === recovery);
+    // Issue 3992: two not-green workflows at the head make the lookup ambiguous, so the fixer order is emitted and no re-run is named.
+    const ambiguous = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "failure", attempt: 1 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "other-ci", status: "completed", conclusion: "failure", attempt: 1 }]) }]);
+    assert.equal((await emitCi(fx, { runChild: ambiguous.runChild }, smokeOnly)).workOrder.source, "ci-failure");
+    // Issue 3992: every newest run green keeps the stale-green refusal.
+    const allGreen = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 1 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "other-ci", status: "completed", conclusion: "success", attempt: 1 }]) }]);
+    await assert.rejects(emitCi(fx, { runChild: allGreen.runChild }, smokeOnly), /completed green.*stale/);
+    // Issue 3992: the CI run is green and a Gate evidence run is the newest failed run of another workflow: the smoke-only ci file is stale, no fixer order.
+    const otherWorkflowRed = makeGhMock([
+      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 2 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "Gate evidence", status: "completed", conclusion: "failure", attempt: 1 }]) },
+      { assertArgs: ["view", "8"], stdout: JSON.stringify({ jobs: [{ databaseId: 21, name: "gate-evidence", conclusion: "failure" }] }) },
+    ]);
+    await assert.rejects(emitCi(fx, { runChild: otherWorkflowRed.runChild }, smokeOnly), (error) => /no failed job named in ci file.*stale/.test(error.message) && error.recovery === `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`);
     // The re-run keeps the run id, so the attempt must make the attempt 2 refusal differ from attempt 1 (RECOVERY-COMMAND-REQUIRED).
     const attempt2 = makeGhMock([
       { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", attempt: 2 }]) },
@@ -2356,26 +2415,42 @@ test("issue 3251: a smoke-only red head whose failed jobs carry GitHub timeout a
     assert.equal(ghCalls(loneVerifyOther), 2);
     // A re-run already started (attempt 2 in progress): emit nothing until CI settles.
     const inProgress = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "in_progress", attempt: 2 }]) }]);
-    await assert.rejects(emitCi(fx, { runChild: inProgress.runChild }, smokeOnly), (error) => /attempt 2 is in_progress, not completed.*rerun-failed-ci\.mjs/.test(error.message) && error.recovery === recovery);
+    const plainRecovery = `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${REPO} --pr ${PR} --head-sha ${fx.head}`;
+    await assert.rejects(emitCi(fx, { runChild: inProgress.runChild }, smokeOnly), (error) => /attempt 2 is in_progress, not completed.*rerun-failed-ci\.mjs/.test(error.message) && !/--run-id/.test(error.message) && error.recovery === plainRecovery);
     assert.equal(ghCalls(inProgress), 1);
+    // A run of another workflow is in progress while the CI run is red: the same plain recovery, so the script waits across workflows.
+    const otherInProgress = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 9, status: "in_progress", attempt: 1, workflowDatabaseId: 2, workflowName: "Gate evidence" }, { databaseId: 7, status: "completed", conclusion: "failure", attempt: 1, workflowDatabaseId: 1, workflowName: "CI" }]) }]);
+    await assert.rejects(emitCi(fx, { runChild: otherInProgress.runChild }, smokeOnly), (error) => /CI run 9 attempt 1 is in_progress/.test(error.message) && !/--run-id/.test(error.message) && error.recovery === plainRecovery);
     // The re-run completed green: the red ci file is stale, so no fixer order.
     const green = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", conclusion: "success", attempt: 2 }]) }]);
     await assert.rejects(emitCi(fx, { runChild: green.runChild }, smokeOnly), (error) => /completed green.*stale/.test(error.message) && error.recovery === `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`);
     assert.equal(ghCalls(green), 1);
-    // A run with no numeric attempt fails closed to the fixer route and never reads the jobs.
-    const noAttempt = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed" }]) }]);
+    // Issue 3992: a Gate evidence run at the attempt cap beside a green CI run still refuses the stale smoke-only ci file.
+    const otherAtCap = makeGhMock([
+      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 1 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "Gate evidence", status: "completed", conclusion: "failure", attempt: DEFAULT_MAX_ATTEMPTS }]) },
+      { assertArgs: ["view", "8"], stdout: JSON.stringify({ jobs: [{ databaseId: 21, name: "gate-evidence", conclusion: "failure" }] }) },
+    ]);
+    await assert.rejects(emitCi(fx, { runChild: otherAtCap.runChild }, smokeOnly), /no failed job named in ci file.*stale/);
+    // A run with no numeric attempt reads the jobs, skips the timeout test and keeps the fixer route.
+    const noAttempt = makeGhMock([
+      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed" }]) },
+      { assertArgs: ["view", "7"], stdout: JSON.stringify({ jobs: [{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }] }) },
+    ]);
     assert.equal((await emitCi(fx, { runChild: noAttempt.runChild }, smokeOnly)).workOrder.source, "ci-failure");
-    assert.equal(ghCalls(noAttempt), 1);
+    assert.equal(ghCalls(noAttempt), 2);
   });
 });
 
 test("issue 3251: a timed-out smoke run at the re-run cap, or a failed live read, falls through to the fixer route", async () => {
   await withFixture(async (fx) => {
     const smokeOnly = ciFailureFor(fx.head, { failedChecks: [{ name: "viewer-smoke" }] });
-    // At the cap the re-run script would refuse, so the emitter keeps the fixer route and never reads the jobs.
-    const atCap = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", attempt: DEFAULT_MAX_ATTEMPTS }]) }]);
+    // At the cap the re-run script would refuse, so the emitter keeps the fixer route and skips the timeout annotations read.
+    const atCap = makeGhMock([
+      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", attempt: DEFAULT_MAX_ATTEMPTS }]) },
+      { assertArgs: ["view", "7"], stdout: JSON.stringify({ jobs: [{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }] }) },
+    ]);
     assert.equal((await emitCi(fx, { runChild: atCap.runChild }, smokeOnly)).workOrder.source, "ci-failure");
-    assert.equal(atCap.calls.filter((c) => c.command === "gh").length, 1);
+    assert.equal(atCap.calls.filter((c) => c.command === "gh").length, 2);
     // A gh failure in the live read never blocks the fixer.
     const ghDown = makeGhMock([{ assertArgs: ["list"], exitCode: 1, stdout: "", stderr: "HTTP 502" }]);
     assert.equal((await emitCi(fx, { runChild: ghDown.runChild }, smokeOnly)).workOrder.source, "ci-failure");
@@ -2399,7 +2474,8 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     assert.equal(unit.workOrder.siteCoverage, undefined);
     const text = await templateOf(unit.workOrder);
     assert.match(text, /CI failure orders report only `\{ headSha \}`/);
-    assert.match(text, /Run the `siteQuery` at the head and fix every site it returns/);
+    assert.match(text, /Apply `GATE-EXEC-REMEDIATION-SITE-QUERY` under Rules/);
+    assert.match(text, /### GATE-EXEC-REMEDIATION-SITE-QUERY\n/);
     assert.match(text, /The CI artifact contains only `\{ headSha \}`/);
     assert.doesNotMatch(text, /the full handoff carries|Record site coverage per act item/, "CI must not use a site-coverage artifact");
     assert.match(text, /When your execution context has an `act-list` read, also fix every act item in it/);
@@ -2471,8 +2547,8 @@ test("issue 2787 C17: a ci-failure plan emits the claude, pi and codex adapter p
     const unit = await emitCi(fx);
     for (const [harness, textKey] of [["claude", "prompt"], ["pi", "task"], ["codex", "message"]]) {
       const payload = buildFixerDispatchPayload({ harness, plan: unit, cwd: fx.wt });
-      assert.equal(payload[textKey], buildDispatchPointer(unit));
-      assertFixerDispatchPayload({ harness, payload, plan: unit, cwd: fx.wt });
+      assert.equal(payload[textKey], buildDispatchPointer({ ...unit, tmpRoot: tmpRootOf(unit) }));
+      assertFixerDispatchPayload({ harness, payload, plan: unit, tmpRoot: tmpRootOf(unit), cwd: fx.wt });
     }
   });
 });
@@ -2505,6 +2581,7 @@ test("issue 2787 C11: a wide red result carries the first 50 names cut at 200 ch
 // An incomplete full plan is delivered by --completion-only (issue 2787 C13/C14).
 const pulledFull = async (fx, route) => {
   const unit = route === "ACT" ? await (await fx.prepareFull()).full()
+    : route === "CI" ? await emitCi(fx)
     : await fx.emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: fx.files.threads });
   assert.equal((await pullLocal(unit, fx.wt)).status, 0);
   git(fx.wt, "commit", "-q", "--allow-empty", "-m", "fixing F");
@@ -2514,7 +2591,8 @@ const pulledFull = async (fx, route) => {
 const reenter = (fx, route, over = {}) => {
   const live = fx.tip();
   return fx.emit({ phase: "full", completionOnly: true, headSha: live, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }),
-    ...(route === "THREAD" ? { actListFile: undefined, gate: undefined, threadsFile: fx.files.threads } : {}), ...over });
+    ...(route === "THREAD" ? { actListFile: undefined, gate: undefined, threadsFile: fx.files.threads } : {}),
+    ...(route === "CI" ? { actListFile: undefined, gate: undefined, ciFile: ciFileOf(fx) } : {}), ...over });
 };
 const noWrite = async (unit) => {
   assert.equal(existsSync(path.join(path.dirname(unit.planPath), unit.executionIdentity, "original-fixer-emit-plan.json")), false);
@@ -2531,7 +2609,7 @@ test("issue 2787 C14: a retired gate round refuses --completion-only with no wri
   });
 });
 
-for (const route of ["ACT", "THREAD"]) {
+for (const route of ["ACT", "THREAD", "CI"]) {
   test(`issue 2787 C14: --completion-only re-enters an incomplete ${route} plan with delivery-only authority`, async () => {
     await withFixture(async (fx) => {
       const old = await pulledFull(fx, route);
@@ -2540,8 +2618,8 @@ for (const route of ["ACT", "THREAD"]) {
       assert.equal(unit.workOrder.operation, "complete");
       assert.equal(Object.hasOwn(unit.workOrder, "angleSelection"), false);
       assert.deepEqual(unit.workOrder.mutationAuthority.allowedPaths, []);
-      assert.equal(unit.workOrder.requiredReads.filter((read) => read.kind === (route === "ACT" ? "threads" : "act-list")).length, 0);
-      assert.equal(unit.workOrder.requiredReads.filter((read) => read.kind === (route === "ACT" ? "act-list" : "threads")).length, 1);
+      assert.deepEqual(unit.workOrder.requiredReads.map((read) => read.kind), [{ ACT: "act-list", THREAD: "threads", CI: "ci-failure" }[route]]);
+      if (route === "CI") assert.equal(unit.workOrder.requiredReads[0].sha256, sha256Hex(await readFile(ciFileOf(fx))).replace("sha256:", ""));
       assert.equal(JSON.parse(await readFile(unit.planPath)).workOrderRef, unit.workOrderRef);
       assert.deepEqual(await readFile(path.join(path.dirname(unit.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), oldPlan);
       assert.equal(await readFile(unit.promptPath, "utf8"), renderWorkOrder(unit.workOrder, unit.executionIdentity));
@@ -2553,7 +2631,7 @@ for (const route of ["ACT", "THREAD"]) {
       assert.equal(pull(unit, fx.wt).status, 0, "the unchanged consumer admission accepts the order");
       assert.equal(refusal(pull(old, fx.wt)), "stale_dispatch");
       // Cross-harness row (issue 1086): the completion-only plan builds a valid dispatch payload for every harness.
-      for (const harness of ["claude", "pi", "codex"]) assertFixerDispatchPayload({ harness, payload: buildFixerDispatchPayload({ harness, plan: unit, cwd: fx.wt }), plan: unit, cwd: fx.wt });
+      for (const harness of ["claude", "pi", "codex"]) assertFixerDispatchPayload({ harness, payload: buildFixerDispatchPayload({ harness, plan: unit, cwd: fx.wt }), plan: unit, tmpRoot: tmpRootOf(unit), cwd: fx.wt });
     });
   });
 }
@@ -2571,6 +2649,31 @@ test("a consumer .devloops low tier reaches the Claude fixer model on the normal
     assert.equal(completion.workOrder.operation, "complete");
     assert.equal(completion.fixerModel, "sonnet");
     assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: completion, cwd: fx.wt, model: completion.fixerModel }).model, "sonnet");
+  });
+});
+
+test("a consumer .devloops Pi tier model for the fixer reaches the Pi fixerModel on the normal and the --completion-only emission (#4169)", async () => {
+  await withFixture(async (fx) => {
+    await writeFile(path.resolve(fx.wt, git(fx.wt, "rev-parse", "--git-path", "info/exclude")), ".devloops.json\n");
+    await writeFile(path.join(fx.wt, ".devloops.json"), JSON.stringify({ version: 1, models: { tiers: { low: { claude: "sonnet", pi: "pi-low" } } } }));
+    const normal = await fx.emit({ phase: "full", harness: "pi" });
+    assert.equal(normal.fixerModel, "pi-low");
+    assert.equal(buildFixerDispatchPayload({ harness: "pi", plan: normal, cwd: fx.wt, model: normal.fixerModel }).model, "pi-low");
+    const old = await pulledFull(fx, "ACT");
+    assert.equal((await pullLocal(old, fx.wt)).status, 0);
+    const completion = await reenter(fx, "ACT", { harness: "pi" });
+    assert.equal(completion.fixerModel, "pi-low");
+  });
+});
+
+test("the emitter CLI with --harness pi prints the .devloops Pi tier model on dispatchPayload (#4169)", async () => {
+  await withFixture(async ({ root, wt, head, files }) => {
+    await writeFile(path.resolve(wt, git(wt, "rev-parse", "--git-path", "info/exclude")), ".devloops.json\n");
+    await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, models: { tiers: { low: { claude: "sonnet", pi: "pi-low" } } } }));
+    await writeFile(files.threads, JSON.stringify(THREADS));
+    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--threads-file", files.threads, "--harness", "pi", "--tmp-root", path.join(root, "tmp")], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
+    assert.equal(code, 0, stdout);
+    assert.equal(JSON.parse(stdout).dispatchPayload.model, "pi-low");
   });
 });
 
@@ -2620,22 +2723,114 @@ test("issue 2787 C14: a descendant live head re-enters; a diverged head refuses 
   });
 });
 
-test("AC1b: --completion-only after a crash before the push emits at the plan head and pins the local commit for step 1", async () => {
+for (const route of ["ACT", "CI"]) test(`AC1b: --completion-only after a crash before the push emits at the plan head and pins the local commit for step 1 (${route})`, async () => {
   await withFixture(async (fx) => {
-    const old = await pulledFull(fx, "ACT");
+    const old = await pulledFull(fx, route);
     const planHead = old.workOrder.headSha, candidate = fx.tip();
     assert.notEqual(candidate, planHead);
-    const unit = await reenter(fx, "ACT", { headSha: planHead, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: planHead }) });
+    const unit = await reenter(fx, route, { headSha: planHead, harness: route === "CI" ? "claude" : "codex", fetchPr: async () => ({ headRefName: "issue-1", headRefOid: planHead }) });
     assert.equal(unit.workOrder.operation, "complete");
     assert.equal(unit.workOrder.headSha, planHead);
     assert.equal(unit.workOrder.candidateHead, candidate);
+    if (route === "CI") {
+      assert.deepEqual(unit.workOrder.mutationAuthority.allowedPaths, []);
+      assert.deepEqual(unit.workOrder.requiredReads.map((read) => [read.kind, read.sha256]), [["ci-failure", old.workOrder.requiredReads[0].sha256]]);
+      assert.deepEqual(unit.workOrder.roleTemplate.keys, ["mode:completion-only"]);
+    }
     const text = renderWorkOrder(unit.workOrder);
     assert.ok(text.includes(`"candidateHead": "${candidate}"`), "the context pins the local commit");
     const template = await templateOf(unit.workOrder);
     assert.match(template, /Step 1 of the delivery steps: stop and report when the local HEAD is not `candidateHead`/);
     assert.ok(template.includes("`git push origin HEAD`"));
-    assert.match(template, /Only the completion order may authorize pushing `candidateHead` to the verified branch when the remote trails it/);
+    // Only the codex text carries this sentence.
+    if (route === "ACT") assert.match(template, /Only the completion order may authorize pushing `candidateHead` to the verified branch when the remote trails it/);
     assert.match(template, /When the remote head already equals `candidateHead`, push nothing/);
+    assert.equal(pull(unit, fx.wt).status, 0);
+    assert.equal(refusal(pull(old, fx.wt)), "stale_dispatch");
+  });
+});
+
+// Issue 4243: the ci-failure source, with and without the act-list rider.
+const pulledRider = async (fx) => {
+  await writeCurrentLog(path.join(fx.root, "tmp"), fx.head, ACT);
+  const unit = await emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" });
+  assert.equal((await pullLocal(unit, fx.wt)).status, 0);
+  git(fx.wt, "commit", "-q", "--allow-empty", "-m", "fixing F");
+  return unit;
+};
+
+test("issue 4243: --completion-only re-enters a ci-failure plan with its act-list rider and gate", async () => {
+  await withFixture(async (fx) => {
+    const old = await pulledRider(fx);
+    const unit = await reenter(fx, "CI");
+    assert.equal(unit.workOrder.operation, "complete");
+    assert.equal(unit.workOrder.gate, "draft_gate");
+    const pins = ({ workOrder }) => workOrder.requiredReads.map(({ kind, path: file, sha256 }) => ({ kind, path: file, sha256 }));
+    assert.deepEqual(pins(unit).map((read) => read.kind), ["ci-failure", "act-list"]);
+    assert.deepEqual(pins(unit), pins(old));
+    assert.equal(pull(unit, fx.wt).status, 0);
+  });
+});
+
+test("issue 4243: a retired gate round refuses --completion-only over a ci-failure plan with a rider, with no write", async () => {
+  await withFixture(async (fx) => {
+    const old = await pulledRider(fx);
+    const file = path.join(fx.root, "tmp/retired-gate-rounds", fx.head, "r1/retirement.json");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ gate: "draft_gate", retiredAt: new Date(Number(old.executionIdentity.slice(1).split("-")[0]) + 1).toISOString() }));
+    await assert.rejects(reenter(fx, "CI"), /retired/);
+    await noWrite(old);
+  });
+});
+
+test("issue 4243: --completion-only --ci-file with --act-list-file refuses with the re-run command and writes nothing", async () => {
+  await withFixture(async (fx) => {
+    const old = await pulledRider(fx);
+    const plan = await readFile(old.planPath);
+    const live = fx.tip();
+    await assert.rejects(reenter(fx, "CI", { harness: "claude", actListFile: fx.files.actList, gate: "draft_gate" }), {
+      message: /--completion-only .*--act-list-file/,
+      recovery: `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness claude --repo ${REPO} --pr ${PR} --head-sha ${live} --phase full --completion-only --ci-file ${ciFileOf(fx)}`,
+    });
+    const tmpRoot = path.join(fx.root, "tmp");
+    await assert.rejects(reenter(fx, "CI", { harness: "claude", actListFile: fx.files.actList, gate: "draft_gate", tmpRoot }), {
+      recovery: `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness claude --repo ${REPO} --pr ${PR} --head-sha ${live} --phase full --completion-only --ci-file ${ciFileOf(fx)} --tmp-root ${tmpRoot}`,
+    });
+    assert.deepEqual(await readFile(old.planPath), plan);
+    await noWrite(old);
+  });
+});
+
+test("issue 4243: admission refuses a ci-failure completion order whose act-list read does not match its gate", async () => {
+  await withFixture(async (fx) => {
+    await pulledRider(fx);
+    const unit = await reenter(fx, "CI");
+    const plan = JSON.parse(await readFile(unit.planPath));
+    const { gate: _gate, ...gateless } = plan.workOrder;
+    const unread = { ...plan.workOrder, requiredReads: plan.workOrder.requiredReads.filter((read) => read.kind !== "act-list") };
+    for (const workOrder of [unread, gateless]) {
+      await writeFile(unit.planPath, JSON.stringify({ ...plan, workOrder }));
+      const { stale } = await locateFixerUnit({ ref: unit.workOrderRef, cwd: fx.wt, tmpRoots: [path.join(fx.root, "tmp")] });
+      assert.match(stale, /complete requires exactly one authenticated/);
+    }
+  });
+});
+
+test("issue 4243: an unpulled ci-failure completion order refuses a second re-entry, and a report after its pull names the join", async () => {
+  await withFixture(async (fx) => {
+    await pulledFull(fx, "CI");
+    const first = await reenter(fx, "CI");
+    const plan = await readFile(first.planPath);
+    await assert.rejects(reenter(fx, "CI"), (error) => /emitted and never pulled/.test(error.message) && error.message.includes(first.workOrderRef));
+    assert.deepEqual(await readFile(first.planPath), plan);
+    await noWrite(first);
+    assert.equal((await pullLocal(first, fx.wt)).status, 0);
+    const report = first.workOrder.outputRefs[0];
+    await mkdir(path.dirname(report), { recursive: true });
+    await writeFile(report, "{}\n");
+    await assert.rejects(reenter(fx, "CI"), (error) => error.message.includes(`gate wait-for-units --artifact ${report} --after ${first.planPath}`) && !/verifier/.test(error.message));
+    assert.deepEqual(await readFile(first.planPath), plan);
+    await noWrite(first);
   });
 });
 
@@ -2718,20 +2913,26 @@ for (const route of ["ACT", "THREAD"]) {
   });
 }
 
-for (const [drift, expected] of [["source", /threads differs from the plan/], ["tree", /clean committed authority changed/], ["branch", /differs from the plan's branch/], ["receipt", /does not authenticate/], ["plan", /does not authenticate|differs/], ["head", /PR head is/]]) {
-  test(`issue 2787 C14: drift of the ${drift} refuses with no write`, async () => {
+for (const route of ["THREAD", "CI"]) for (const [drift, expected] of [["source", /(threads|ci-failure) differs from the plan/], ["tree", /clean committed authority changed/], ["branch", /differs from the plan's branch/], ["receipt", /does not authenticate/], ["plan", /does not authenticate|differs/], ["head", /PR head is/], ["ancestry", /not a descendant of the plan head/]]) {
+  test(`issue 2787 C14: drift of the ${drift} refuses with no write (${route})`, async () => {
     await withFixture(async (fx) => {
-      const old = await pulledFull(fx, "THREAD");
+      const old = await pulledFull(fx, route);
       const plan = await readFile(old.planPath);
       let over = {};
-      if (drift === "source") await writeFile(fx.files.threads, JSON.stringify({ ...THREADS, threads: [{ ...THREADS.threads[0], body: "edited" }] }));
+      if (drift === "ancestry") {
+        git(fx.wt, "reset", "-q", "--hard", `${fx.head}~1`);
+        git(fx.wt, "commit", "-q", "--allow-empty", "-m", "diverged");
+        over = { headSha: fx.head, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: fx.head }) };
+      }
+      if (drift === "source" && route === "CI") await writeFile(ciFileOf(fx), JSON.stringify(ciFailureFor(fx.head, { failedChecks: [{ name: "edited" }] })));
+      if (drift === "source" && route === "THREAD") await writeFile(fx.files.threads, JSON.stringify({ ...THREADS, threads: [{ ...THREADS.threads[0], body: "edited" }] }));
       if (drift === "tree") await writeFile(path.join(fx.wt, "dirty.txt"), "x");
       if (drift === "branch") over = { fetchPr: async () => ({ headRefName: "other", headRefOid: fx.head }) };
       if (drift === "head") over = { fetchPr: async () => ({ headRefName: "issue-1", headRefOid: "b".repeat(40) }) };
       if (drift === "receipt") await rm(pullReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef));
       if (drift === "plan") await writeFile(old.planPath, JSON.stringify({ ...JSON.parse(plan), workOrderDigest: "0".repeat(64) }));
       const before = await readFile(old.planPath);
-      await assert.rejects(reenter(fx, "THREAD", over), expected);
+      await assert.rejects(reenter(fx, route, over), expected);
       assert.deepEqual(await readFile(old.planPath), before);
       await noWrite(old);
       assert.equal((await readdir(path.join(path.dirname(old.planPath), "work-orders"))).length, 1, "no new work order text");
@@ -2747,11 +2948,13 @@ test("issue 2787 C14: --completion-only takes phase full, one source and no othe
   });
 });
 
-test("Claude fixer dispatch payload carries the resolved model only when non-null; Pi and Codex payloads never do", () => {
+test("Claude and Pi fixer dispatch payloads carry the resolved model only when non-null; the Codex payload never does", () => {
   const plan = { executionIdentity: "f1700000000000-0a1b2c3d", dispatchPrompt: "pointer" };
-  assert.equal("model" in buildFixerDispatchPayload({ harness: "claude", plan }), false);
-  assert.equal(buildFixerDispatchPayload({ harness: "claude", plan, model: "sonnet" }).model, "sonnet");
-  for (const harness of ["pi", "codex"]) assert.equal("model" in buildFixerDispatchPayload({ harness, plan, model: "sonnet" }), false);
+  for (const harness of ["claude", "pi"]) {
+    assert.equal("model" in buildFixerDispatchPayload({ harness, plan }), false);
+    assert.equal(buildFixerDispatchPayload({ harness, plan, model: "sonnet" }).model, "sonnet");
+  }
+  assert.equal("model" in buildFixerDispatchPayload({ harness: "codex", plan, model: "sonnet" }), false);
   const unit = { executionIdentity: plan.executionIdentity, workOrderRef: "fixer:o/r#1:abcdef123456", workOrderDigest: `sha256:${"a".repeat(64)}` };
   assertFixerDispatchPayload({ harness: "claude", payload: buildFixerDispatchPayload({ harness: "claude", plan: { ...plan, dispatchPrompt: buildDispatchPointer(unit) }, model: "sonnet" }), plan: unit, model: "sonnet" });
   assert.throws(() => assertFixerDispatchPayload({ harness: "claude", payload: buildFixerDispatchPayload({ harness: "claude", plan: { ...plan, dispatchPrompt: buildDispatchPointer(unit) } }), plan: unit, model: "sonnet" }), (err) => err.refusal === "dispatch_payload_mismatch");
@@ -3015,6 +3218,43 @@ test("issue 3981: a plan that pins a role template still needs its template rece
     await rm(templateReceiptPath(path.join(root, "tmp"), old.workOrderRef));
     const bytes = await readFile(old.planPath);
     await assert.rejects(emit({ phase: "full" }), /original pull receipt failed: template_receipt_missing/);
+    assert.deepEqual(await readFile(old.planPath), bytes);
+  });
+});
+
+test("issue 3983: --completion-only delivers a pulled plan that pins no role template and pins the completion-only template", async () => {
+  await withFixture(async (fx) => {
+    const old = await pulledFull(fx, "ACT");
+    const bytes = await makePreS1(old, fx.root);
+    const unit = await reenter(fx, "ACT");
+    assert.equal(unit.workOrder.operation, "complete");
+    assert.deepEqual(unit.workOrder.roleTemplate.keys, ["mode:completion-only"]);
+    assert.equal(unit.workOrder.completesExecution.executionIdentity, old.executionIdentity);
+    assert.deepEqual(await readFile(path.join(path.dirname(unit.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), bytes);
+  });
+});
+
+test("issue 3983: --completion-only refuses a pin-less plan whose receipt carries a wrong digest", async () => {
+  await withFixture(async (fx) => {
+    const old = await pulledFull(fx, "ACT");
+    const bytes = await makePreS1(old, fx.root, { workOrderDigest: `sha256:${"0".repeat(64)}` });
+    await assert.rejects(reenter(fx, "ACT"), /original pull receipt failed: digest_mismatch/);
+    assert.deepEqual(await readFile(old.planPath), bytes);
+  });
+});
+
+test("issue 3983: --completion-only on a plan that pins a role template needs its template receipt and names the operator recovery", async () => {
+  await withFixture(async (fx) => {
+    const old = await pulledFull(fx, "ACT");
+    await rm(templateReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef));
+    const bytes = await readFile(old.planPath);
+    const live = fx.tip();
+    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", live, "--phase", "full", "--completion-only", "--act-list-file", fx.files.actList, "--gate", "draft_gate", "--harness", "claude", "--tmp-root", path.join(fx.root, "tmp")], { cwd: fx.wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }) });
+    const body = JSON.parse(stdout);
+    assert.equal(code, 1);
+    assert.equal(body.refusal, "original_receipt_invalid");
+    assert.match(body.error, /template_receipt_missing/);
+    assert.match(body.recovery, /^operator: /);
     assert.deepEqual(await readFile(old.planPath), bytes);
   });
 });

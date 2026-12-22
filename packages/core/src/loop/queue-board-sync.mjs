@@ -357,7 +357,8 @@ export async function syncBoardStatus(
     } else {
       log(`[board-sync] sync failed (fail-open) for item ${itemNumber} → "${targetColumn}": ${reason}`);
     }
-    return { ok: true, skipped: true, reason };
+    // A refused promotion stays non-fatal but keeps its code, so the caller can tell it from a hiccup.
+    return { ok: true, skipped: true, reason, ...(err?.code === "ASSIGNED_TO_OTHER" ? { code: err.code } : {}) };
   }
 }
 

@@ -26,9 +26,9 @@ import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
 // way, unvalidated here.
 function unwrapFindingsPayload(parsed) {
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.findings)) {
-    return { findings: parsed.findings, overallVerdict: parsed.overallVerdict, provenance: parsed.provenance, verifiedItems: parsed.verifiedItems };
+    return { findings: parsed.findings, overallVerdict: parsed.overallVerdict, provenance: parsed.provenance, verifiedItems: parsed.verifiedItems, priorItems: parsed.priorItems, followUpFromHead: parsed.followUpFromHead };
   }
-  return { findings: parsed, overallVerdict: undefined, provenance: undefined, verifiedItems: undefined };
+  return { findings: parsed, overallVerdict: undefined, provenance: undefined, verifiedItems: undefined, priorItems: undefined, followUpFromHead: undefined };
 }
 
 /**
@@ -77,6 +77,6 @@ export async function resolveFindingsInput(options, { parseError, validate }) {
     }
     flagLabel = "--findings";
   }
-  const { findings: payload, overallVerdict, provenance, verifiedItems } = unwrapFindingsPayload(parsed);
-  return { findings: validate(payload, flagLabel), overallVerdict, provenance, verifiedItems };
+  const { findings: payload, overallVerdict, provenance, verifiedItems, priorItems, followUpFromHead } = unwrapFindingsPayload(parsed);
+  return { findings: validate(payload, flagLabel), overallVerdict, provenance, verifiedItems, priorItems, followUpFromHead };
 }

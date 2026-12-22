@@ -20,11 +20,12 @@ in order, threading each result JSON into the next; there is no chaining helper.
 
 The two browser-driving stages (`ui-review-drive`, and the `visual-grill-capture`
 stage the loop-grill uses) launch headless WebKit through Playwright, an
-optional peer dependency. Install it once where a UI review runs:
-`npm install --save-dev @playwright/test`, then
+optional peer dependency. Both stages load `@playwright/test` from the reviewed
+worktree (`--repo-root`), never from the dev-loops install. Install it in that
+worktree: `npm install --save-dev @playwright/test`, then
 `npx playwright install webkit`. When the package or the browser binary is
 missing, both stages stop with those instructions as the stop reason and carry no
-failure entries. Thread `failures` onward, even on stopped results: runner-unavailable has none, while a missing recipe carries a `must-fix`. Diagnose never drops a failure; a setup gap must not become a PR defect.
+failure entries. Thread `failures` onward, even on stopped results: runner-unavailable has none, while a missing recipe carries a `must-fix`. Diagnose never drops a failure; a setup gap must not become a PR defect. A drive that ran 0 steps (a stop, or a recipe that selects no flow) is incomplete: diagnose emits `driveIncomplete` with `ok: false`, and the report writes `UI drive incomplete: <reason>` as the first summary line with verdict `COMMENT`, never a clean `APPROVE`.
 
 `@axe-core/playwright` is a separate opt-in
 (`npm install --save-dev @axe-core/playwright`) for the computed-a11y artifact.
@@ -99,6 +100,21 @@ screenshots, screens skipped, the fixed no-retry policy) is logged.
 
 Flow selection is a bounded heuristic over an explicit allowlist, never an unbounded crawl. The project declares the drive recipe (`uiReview.login`, `interstitials`, `flows`, `caps`, `serverLogPath`) as described in the [UI-Review Run/Auth Recipe Contract](../docs/ui-review-recipe-contract.md#uireviewlogin--dev-login-recipe).
 
+### Light profile
+
+A PR with a verified light-track grant (ADR 4190) can run the light profile in place of the flow walk:
+`node <dev-loops-package-root>/cli/index.mjs loop ui-review-drive --repo-root <p> --app-url <url> --output-dir <p> --profile light --pr <n> [--repo <slug>] [--out <p>]`.
+The coordinator or operator passes the flag; a grant never selects the profile. Before it launches a browser, the drive reads the grant (`readLightTrack`, `dispatch` boundary). Without one it stops with `ok: false`, `stopped: true`, the reader's `recovery` and no browser. The recovery is to run the drive without `--profile`. Pi and Codex hold no grant at this boundary and keep the full route.
+
+The matrix is `uiReview.light` in `.devloops`: named `states` (`{ name, path }`), `viewports` and optional `locales` ([contract](../docs/ui-review-recipe-contract.md#uireviewlight--light-profile-matrix)). For each locale the drive opens one context with that `locale`, logs in once and captures every state at every viewport through a `goto` (the `{locale}` token in `path` is replaced). It ignores `uiReview.flows` and `--changed-path` and runs no step but `goto`. The result carries `coverage: { expected, captured, missing }`. A cell that a cap drops, a failed `goto` or a capture without a screenshot is `missing`, and a missing cell makes diagnose emit `driveIncomplete` (report: `UI drive incomplete:`, verdict `COMMENT`). The caps apply to each locale column (states fit `maxFlows`, viewports fit `maxStepsPerFlow`, states times viewports fit `maxScreenshots`). When cells are missing, shrink the matrix (states, viewports or locales) and rerun the drive. A cell dropped inside one locale column clears only when the states or viewports shrink.
+
+Run the [vision template](../dev-loop/templates/ui-vision-review.md) over the captured named states, limited to the `layout-geometry` and `visual` lenses. The `reviewBrief` passed to the template names those two lenses and tells the reviewer to emit no `a11y` or `interaction` finding. The two fixed acceptance criteria are:
+
+1. Every text in each captured state fits its container (no clipping, truncation, overflow or overlap).
+2. Each listed state renders the change that the linked issue or PR describes.
+
+Converge the findings with `loop ui-review-converge --input <file>`; the converge seam accepts the two-lens set. Submit with `loop ui-review-submit`. The summary file names the profile `light`, the coverage (captured of expected cells, each missing cell) and the two lenses that ran. A light converge outcome is never designer review evidence (ADR 0041).
+
 ## Diagnose + anchor
 
 Map each captured failure to a source line and then to a PR diff anchor via
@@ -141,6 +157,31 @@ auto-submits. A confirmed user-facing server error (a must-fix error-response /
 server-log-exception) maps to `REQUEST_CHANGES` only when submit is authorized;
 otherwise the review stays pending with the severity recorded. Submitting via the
 events endpoint is a separate authorized action outside this stage.
+
+`node <dev-loops-package-root>/cli/index.mjs loop ui-review-submit --pr <n> --head <sha> --review-id <id> --author <login> --summary-file <p> [--repo <slug>] [--confirmed-preview <sha256>] [--out <p>]`
+is the sanctioned path to submit the pending review as a Comment, with an adjudicated
+summary above the original report. The coordinator runs it without `--confirmed-preview`.
+That call writes nothing and prints `previewBody` and `previewSha256`. The coordinator
+hands back both and its own command line word for word. Only the main session asks the
+operator through the question tool. After the operator approves the Comment event, the
+main session reruns that command line with `--confirmed-preview <previewSha256>`
+appended (the hand-back split of ADR 3878). The command refuses a changed head, a review
+of another author, a review that is not pending and a body that carries an
+operator-owned line. It re-reads the review after the submit and exits 1 with
+`verification_failed` on a mismatch. It sends only the `COMMENT` event.
+
+Order, for both profiles: submit the pending UI review with `loop ui-review-submit`, or discard it, before the next gate verdict post. A verdict post that meets the one-pending-review limit submits an own tool draft as a `COMMENT` review.
+
+GitHub calls on the Comment path, for the permissions of an approval step:
+
+- Report: the `loop info` read, a secret gist (`gh gist create`, off Claude Code only, without `--hosted-url`) and the pending-review POST with no `event`.
+- Report with `--dry-run`: the `loop info` read only.
+- Submit without `--confirmed-preview`: reads only.
+- Submit with `--confirmed-preview`: the same reads, the `COMMENT` event and the read-back.
+
+A Comment-only authorization covers the pending-review POST and the `COMMENT` event, because only the `COMMENT` submit publishes the staged review. A pending review is visible only to its author and approves nothing. Under a Comment-only authorization, run the report without `--submit-authorized`, which only records `REQUEST_CHANGES` guidance.
+
+When staging is refused, hand the operator `htmlPath` and `reviewFile`, and run teardown with the report result file as `--report-result`. Teardown with `--confirm` also drops the drive's rows, removes the worktree and prunes a published gist, so first copy any artifact out of the worktree. When an approval step refuses the report command before it runs, rerun it with `--dry-run --out <p>`: that run writes the artifact and the review file and makes no GitHub write. When the poster fails inside the run, the report exits 1 with `ok: false`, `error` and `recovery`. GitHub may have accepted the POST, so check the PR for an own pending review before you rerun the report. If the result holds `hosting.gist`, rerun with `--hosted-url <gist URL>` and a new `--out` path, and keep the refused result for teardown, because only it names the gist.
 
 The stage always produces a CSP-safe, fully inlined HTML artifact. The hosting path per harness and its fail-closed case are in [Artifact hosting (Stage 4)](../docs/ui-review-recipe-contract.md#artifact-hosting-stage-4). The review body links a hosted artifact when one exists and otherwise states the artifact is unhosted with the reason, so the review never blocks on hosting.
 

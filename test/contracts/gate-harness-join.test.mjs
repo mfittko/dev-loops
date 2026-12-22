@@ -2,20 +2,31 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
 const GATE_DOC = "skills/docs/gate-coordinator-fanout-contract.md";
-const rule = async () => {
+// The parent-edge rule keeps the Pi, Codex and in-flight report text; the gate coordinator's wave join is its own rule.
+const block = async (id) => {
   const content = await readRepo(GATE_DOC);
-  const start = content.indexOf("<!-- rule: GATE-EXEC-HARNESS-JOIN -->");
+  const start = content.indexOf(`<!-- rule: ${id} -->`);
   assert.ok(start !== -1, "expected the rule marker");
-  return content.slice(start, content.indexOf("**Re-run rule:**", start));
+  const end = content.indexOf("<!-- rule: ", start + 1);
+  return content.slice(start, end === -1 ? content.length : end);
 };
+const rule = () => block("GATE-EXEC-HARNESS-JOIN");
+const waveRule = () => block("GATE-EXEC-WAVE-JOIN");
 
 test("the join rule is defined once and keeps the Pi blocking join", async () => {
   assert.equal((await readRepo(GATE_DOC)).split("rule: GATE-EXEC-HARNESS-JOIN").length - 1, 1);
   assert.match(await rule(), /Pi: .*`async: false`.*`runs\.all`.*`bg_wait`/);
 });
 
-test("the rule names the command, its outcomes and the stall stop", async () => {
+test("the parent-edge rule joins the --review judge with a foreground wait and holds no in-round wave step", async () => {
   const text = await rule();
+  assert.match(text, /`--review` route the dev-loop coordinator joins the Phase 3\.5 judge it dispatches with a foreground `gate wait-for-units --judge-plan <path>`/);
+  assert.doesNotMatch(text, /three consecutive `timeout` outcomes|dead unit|Blocked unit|`consolidate-fanin`/);
+  assert.equal((await readRepo(GATE_DOC)).split("rule: GATE-EXEC-WAVE-JOIN").length - 1, 1);
+});
+
+test("the wave-join rule names the command, its outcomes and the stall stop", async () => {
+  const text = await waveRule();
   assert.match(text, /gate wait-for-units --emit-plan <path> \[--unit <scope>\]\.\.\.`/);
   assert.match(text, /--judge-plan/);
   assert.match(text, /`all_done`/);
@@ -23,8 +34,8 @@ test("the rule names the command, its outcomes and the stall stop", async () => 
   assert.match(text, /`round_retired`/);
 });
 
-test("the rule handles a notification in five ordered steps", async () => {
-  const text = await rule();
+test("the wave-join rule handles a notification in five ordered steps", async () => {
+  const text = await waveRule();
   assert.match(text, /1\. It reads the command's typed outcome first\. On `all_done`.*no-op/);
   assert.match(text, /2\. On `timeout`.*does not reset the consecutive-`timeout` count/);
   assert.match(text, /3\. A notification that reports a failed unit triggers `GATE-EXEC-DISPATCH-RETRY-BACKOFF`.*"has not reported yet" is never trusted over the command/);
@@ -32,31 +43,33 @@ test("the rule handles a notification in five ordered steps", async () => {
   assert.match(text, /5\. The coordinator never ends its turn with the command running in the background/);
 });
 
-test("the rule forbids every non-command wait by purpose", async () => {
-  const text = await rule();
+test("the wave-join rule forbids every non-command wait by purpose", async () => {
+  const text = await waveRule();
   for (const form of ["`until`, `while` or `for` poll loop", "`sleep`", "`read -t`", "`ls ... | wc -l`", "`run_in_background` wait", "`Monitor`", "A loop rewritten to a different test form is the same breach"]) {
     assert.ok(text.includes(form), `expected ${form}`);
   }
 });
 
 test("the gate coordinator hands back once, after the join", async () => {
-  assert.match(await rule(), /hands back its round result once.*never hands back an interim completion while a dispatched unit is pending/s);
-  for (const file of ["agents/gate-coordinator.agent.md", ".claude/agents/gate-coordinator.md"]) {
-    assert.match(await readRepo(file), /Return it once, after your wave join completes \(Pi: the blocking join; Claude Code: `wait-for-units` returns `all_done`\) or you stop with `units_stalled`, `round_retired` or `ci_not_green`, or at step 0 with `FANOUT_UNAVAILABLE` when the dispatch tool is absent\. Never hand back an interim completion/);
+  assert.match(await waveRule(), /hands back its round result once.*never hands back an interim completion while a dispatched unit is pending/s);
+  for (const file of ["agents/templates/gate-coordinator.md"]) {
+    assert.match(await readRepo(file), /Return the typed round result that `GATE-EXEC-GATE-COORDINATOR` lists once, after step 14 or at a stop condition\. Never hand back an interim result while a dispatched unit is pending, except the forced hand-back that `GATE-EXEC-WAVE-JOIN` allows\. Reviewer and judge outputs stay in your context\./);
   }
 });
 
 test("the gate coordinator names the command on Claude Code and does not require Pi joins", async () => {
-  for (const file of ["agents/gate-coordinator.agent.md", ".claude/agents/gate-coordinator.md"]) {
+  for (const file of ["agents/templates/gate-coordinator.md"]) {
     const text = await readRepo(file);
     assert.match(text, /gate wait-for-units/);
-    assert.match(text, /from the lane's linked worktree as `dev-loops-run --repo-root <worktree> cli\/index\.mjs gate wait-for-units`/);
+    assert.match(text, /`dev-loops-run --repo-root "\$W" cli\/index\.mjs gate wait-for-units --emit-plan "\$G\/\$GATE-\$H\.emit-plan\.json" --unit <scope> --timeout 540`/);
+    assert.match(text, /in the foreground, with an explicit `--timeout`/);
     assert.doesNotMatch(text, /async: false|bg_wait/);
   }
 });
 
 test("the join surfaces name the command and the notification join", async () => {
-  assert.match(await readRepo("agents/templates/coordinator.md"), /On Claude Code, the gate coordinator joins .*gate wait-for-units`.*never dismissed as a repeat/);
+  assert.match(await readRepo("agents/templates/coordinator.md"), /Claude Code gate coordinator and developer: their completion notification is the join signal and is never dismissed as a repeat/);
+  assert.match(await readRepo("agents/templates/coordinator.md"), /Claude Code judge on the `--review` route: a foreground `gate wait-for-units --judge-plan <path>`/);
   assert.match(await readRepo("skills/docs/main-agent-contract.md"), /gate coordinator's completion notification is the join signal for its round and is never dismissed as a repeat/);
   assert.match(await readRepo("skills/docs/anti-patterns.md"), /on Claude Code, one foreground `[^`]*gate wait-for-units` call per wave/);
   assert.match(await readRepo(GATE_DOC), /completion is detected under Claude Code by `[^`]*gate wait-for-units`/);

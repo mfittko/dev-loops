@@ -123,7 +123,7 @@ test("a named job that did not fail refuses job_mismatch", async () => {
 
 test("refuses when the head has no run, with the stable no_run token", async () => {
   const { call } = await run([{ stdout: "[]" }]);
-  await assert.rejects(call(), (error) => /^no_run: no ci\.yml run/.test(error.message) && error.recovery === waitRecovery);
+  await assert.rejects(call(), (error) => /^no_run: no CI run/.test(error.message) && error.recovery === waitRecovery);
 });
 
 test("parses args, requires --repo, --pr and --head-sha, and rejects a head that is not a full 40-hex SHA", () => {
@@ -165,4 +165,164 @@ test("the timeout matcher accepts the runner-named job timeout and rejects non-t
   const check = (message) => isSmokeTimeoutOnlyRun({ repo: "owner/repo", runId: 99 }, { env: {}, runChild: makeGhMock([jobs({ databaseId: 11, name: "viewer-smoke", conclusion: "cancelled" }), annotations(11, message)]).runChild });
   for (const message of [JOB_TIMEOUT, RUNNER_JOB_TIMEOUT, STEP_TIMEOUT, BARE_STEP_TIMEOUT]) assert.equal(await check(message), true, message);
   for (const message of ["Process completed with exit code 1.", "The operation was canceled.", ""]) assert.equal(await check(message), false, message);
+});
+
+// Multi-workflow lookup (issue 3992): the run is resolved from the head's runs, not from a hard-coded ci.yml.
+const wf = (databaseId, workflowDatabaseId, workflowName, over = {}) => ({ databaseId, workflowDatabaseId, workflowName, status: "completed", conclusion: "failure", attempt: 1, headSha: opts.headSha, ...over });
+const runs = (...entries) => ({ assertArgs: ["list"], stdout: JSON.stringify(entries) });
+const rerun99 = { assertArgs: ["rerun", "99", "--failed"], stdout: "" };
+const smokeCauses = [jobs({ databaseId: 11, name: "viewer-smoke", conclusion: "cancelled" }), annotations(11, JOB_TIMEOUT)];
+
+test("re-runs a failed run of a workflow not named ci.yml, resolved from the head's runs", async () => {
+  const { call, calls } = await run([runs(wf(99, 1, "other-ci"), wf(50, 2, "docs", { conclusion: "success" })), ...smokeCauses, rerun99]);
+  assert.deepEqual(await call(), { ok: true, action: "rerun", runId: 99, attempt: 2 });
+  assert.ok(!JSON.stringify(calls).includes("--workflow"), "no workflow is hard-coded");
+});
+
+test("an older failed run of a workflow whose newest run is green is not a candidate", async () => {
+  const { call } = await run([runs(wf(60, 1, "ci", { conclusion: "success" }), wf(61, 1, "ci"), wf(99, 2, "other-ci")), ...smokeCauses, rerun99]);
+  assert.equal((await call()).runId, 99);
+});
+
+test("two not-green newest runs refuse ambiguous_run naming each run, with a --run-id recovery that keeps --job and --reason", async () => {
+  const { call, calls } = await run([runs(wf(99, 1, "ci"), wf(98, 2, "other-ci"))], NAMED);
+  await assert.rejects(call(), (error) => /^ambiguous_run.*run 99 \(ci\).*run 98 \(other-ci\)/.test(error.message)
+    && error.recovery === `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha} --run-id <run id> --job 'test (shard 2)' --reason 'flake: no defect'`);
+  assert.equal(calls.length, 1);
+});
+
+test("one non-cancelled not-green run beside a cancelled one is the candidate; two cancelled or two non-cancelled still refuse; a lone cancelled stays", async () => {
+  const cancelled = (id, wfId, name) => wf(id, wfId, name, { conclusion: "cancelled" });
+  const picked = await run([runs(wf(99, 1, "CI"), cancelled(98, 2, "Gate evidence")), ...smokeCauses, rerun99]);
+  assert.equal((await picked.call()).runId, 99);
+  const bothCancelled = await run([runs(cancelled(99, 1, "CI"), cancelled(98, 2, "Gate evidence"))]);
+  await assert.rejects(bothCancelled.call(), (error) => /^ambiguous_run/.test(error.message));
+  const bothFailed = await run([runs(wf(99, 1, "CI"), wf(98, 2, "other-ci"), cancelled(97, 3, "Gate evidence"))]);
+  await assert.rejects(bothFailed.call(), (error) => /^ambiguous_run/.test(error.message));
+  const lone = await run([runs(cancelled(99, 1, "CI"), wf(98, 2, "docs", { conclusion: "success" })), ...smokeCauses, rerun99]);
+  assert.equal((await lone.call()).runId, 99);
+});
+
+test("all newest runs green resolves a green run, so run_succeeded is refused", async () => {
+  const { call } = await run([runs(wf(99, 1, "ci", { conclusion: "success" }), wf(98, 2, "docs", { conclusion: "success" }))]);
+  await assert.rejects(call(), (error) => /^run_succeeded/.test(error.message));
+});
+
+test("--run-id acts on the named run through gh run view", async () => {
+  const { call, calls } = await run([{ assertArgs: ["view", "99"], stdout: JSON.stringify(wf(99, 1, "other-ci")) }, ...smokeCauses, rerun99], { runId: "99" });
+  assert.equal((await call()).runId, 99);
+  assert.ok(!JSON.stringify(calls).includes("--workflow"), "no workflow is hard-coded");
+});
+
+test("--run-id of a run at another head refuses no_run with the command without --run-id, and makes no rerun call", async () => {
+  const { call, calls } = await run([{ assertArgs: ["view", "99"], stdout: JSON.stringify(wf(99, 1, "ci", { headSha: "b".repeat(40) })) }], { runId: "99" });
+  await assert.rejects(call(), (error) => /^no_run/.test(error.message) && error.recovery === `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha}`);
+  assert.equal(calls.length, 1);
+});
+
+test("--run-id of a run that does not exist refuses no_run naming the id, with the command without --run-id, and makes no rerun call", async () => {
+  const { call, calls } = await run([{ assertArgs: ["view", "404404"], exitCode: 1, stderr: "HTTP 404: Not Found" }], { runId: "404404" });
+  await assert.rejects(call(), (error) => /^no_run: CI run 404404 does not exist/.test(error.message) && error.recovery === `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha}`);
+  assert.equal(calls.length, 1);
+});
+
+test("--run-id read that fails for another reason keeps the Failed to read error", async () => {
+  const { call } = await run([{ assertArgs: ["view", "99"], exitCode: 1, stderr: "HTTP 502: Bad Gateway" }], { runId: "99" });
+  await assert.rejects(call(), /Failed to read CI run 99: HTTP 502/);
+});
+
+test("an in-progress run beside a failed workflow is waited for before ambiguous_run is counted", async () => {
+  const { call, calls } = await run([runs(wf(99, 1, "ci", { status: "in_progress", conclusion: null }), wf(98, 2, "other-ci")), runs(wf(99, 1, "ci"), wf(98, 2, "other-ci"))]);
+  await assert.rejects(call(), (error) => /^ambiguous_run/.test(error.message));
+  assert.equal(calls.length, 2);
+});
+
+test("a failed run beside a workflow that stays in progress through the wait refuses ambiguous_run with a --run-id recovery, without a rerun call", async () => {
+  const stuck = runs(wf(99, 1, "ci", { status: "in_progress", conclusion: null }), wf(98, 2, "other-ci"));
+  const { call, calls } = await run([stuck, stuck], NAMED);
+  await assert.rejects(call(), (error) => /^ambiguous_run.*run 99 \(ci\).*run 98 \(other-ci\)/.test(error.message)
+    && error.recovery === `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha} --run-id <run id> --job 'test (shard 2)' --reason 'flake: no defect'`);
+  assert.equal(calls.length, 2);
+});
+
+test("a single in-progress run after the wait keeps run_in_progress", async () => {
+  const stuck = runs(wf(99, 1, "ci", { status: "in_progress", conclusion: null }), wf(98, 2, "other-ci", { conclusion: "success" }));
+  const { call } = await run([stuck, stuck]);
+  await assert.rejects(call(), (error) => /^run_in_progress/.test(error.message));
+});
+
+test("a skipped newest run counts as green, so the older failed run of that workflow is not a candidate", async () => {
+  const { call } = await run([runs(wf(60, 1, "ci", { conclusion: "skipped" }), wf(61, 1, "ci"))]);
+  await assert.rejects(call(), (error) => /^run_succeeded/.test(error.message));
+});
+
+test("--run-id must be a positive integer", () => {
+  const base = ["--repo", "o/r", "--pr", "7", "--head-sha", opts.headSha];
+  assert.equal(parseRerunFailedCiCliArgs([...base, "--run-id", "12"]).runId, "12");
+  for (const bad of ["0", "-1", "abc", "1.5"]) assert.throws(() => parseRerunFailedCiCliArgs([...base, "--run-id", bad]), /--run-id must be a positive integer/, bad);
+});
+
+// --check-state-mismatch: a green run whose check run GitHub still reports in_progress.
+const mismatchRun = (over = {}) => ({ assertArgs: ["view", "99"], matchByClaims: true, stdout: JSON.stringify(wf(99, 1, "ci", { conclusion: "success", ...over })) });
+const mismatchRead = (runId = 99) => [
+  { assertArgContains: ["check-runs"], matchByClaims: true, stdout: JSON.stringify({ check_runs: [{ name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: `https://github.com/owner/repo/actions/runs/${runId}/job/456` }] }) },
+  { assertArgContains: ["/status"], matchByClaims: true, stdout: JSON.stringify({ statuses: [] }) },
+];
+const mismatchRerun = { assertArgs: ["rerun", "99"], assertArgNotContains: ["--failed"], matchByClaims: true, stdout: "" };
+const MISMATCH = { runId: "99", checkStateMismatch: true };
+const mismatchCommand = `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha ${opts.headSha} --run-id 99 --check-state-mismatch`;
+const reran = (calls) => calls.some((call) => call.args.includes("rerun"));
+
+test("--check-state-mismatch re-runs the whole green run once a fresh read still shows its mismatch", async () => {
+  const { call, calls } = await run([mismatchRun(), ...mismatchRead(), mismatchRerun], MISMATCH);
+  assert.deepEqual(await call(), { ok: true, action: "rerun", runId: 99, attempt: 2, checkStateMismatches: ["image"] });
+  assert.deepEqual(calls.at(-1).args, ["run", "rerun", "99", "--repo", "owner/repo"]);
+});
+
+test("--check-state-mismatch refuses a run of another head with no_run and no rerun call", async () => {
+  const { call, calls } = await run([mismatchRun({ headSha: "b".repeat(40) })], MISMATCH);
+  await assert.rejects(call(), (error) => /^no_run/.test(error.message) && !/drop --run-id/.test(error.message) && error.recovery === waitRecovery);
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch refuses when the check-run read fails and says so", async () => {
+  const badRead = { assertArgContains: ["check-runs"], matchByClaims: true, stdout: JSON.stringify({ check_runs: "bad" }) };
+  const { call, calls } = await run([mismatchRun(), badRead, mismatchRead()[1]], MISMATCH);
+  await assert.rejects(call(), (error) => /^no_check_state_mismatch: the check-run read .* failed/.test(error.message) && error.recovery === waitRecovery);
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch refuses a run still in progress after the wait with the wait recovery and no rerun call", async () => {
+  const { call, calls } = await run([mismatchRun({ status: "in_progress" }), mismatchRun({ status: "in_progress" })], MISMATCH);
+  await assert.rejects(call(), (error) => /^run_in_progress/.test(error.message) && error.recovery === waitRecovery);
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch refuses a red run with run_not_green and the wait recovery, so the fixer route stays open", async () => {
+  const { call, calls } = await run([mismatchRun({ conclusion: "failure" })], MISMATCH);
+  await assert.rejects(call(), (error) => /^run_not_green/.test(error.message) && error.recovery === waitRecovery);
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch refuses when the fresh read shows no mismatch for the run, and for another run's mismatch", async () => {
+  for (const reads of [[{ assertArgContains: ["check-runs"], matchByClaims: true, stdout: JSON.stringify({ check_runs: [] }) }, mismatchRead()[1]], mismatchRead(98)]) {
+    const { call, calls } = await run([mismatchRun(), ...reads], MISMATCH);
+    await assert.rejects(call(), (error) => /^no_check_state_mismatch/.test(error.message) && error.recovery === waitRecovery);
+    assert.equal(reran(calls), false);
+  }
+});
+
+test("--check-state-mismatch refuses a run at attempt 3 with the operator recovery and no rerun call", async () => {
+  const { call, calls } = await run([mismatchRun({ attempt: 3 })], MISMATCH);
+  await assert.rejects(call(), (error) => /^attempt_cap/.test(error.message) && error.recovery === "operator: re-run CI run 99 in the GitHub UI after checking the stuck check");
+  assert.equal(reran(calls), false);
+});
+
+test("--check-state-mismatch needs --run-id and excludes --job and --reason; the recovery command round-trips through the parser", () => {
+  const base = ["--repo", "o/r", "--pr", "7", "--head-sha", opts.headSha];
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--check-state-mismatch"]), /needs --run-id/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--run-id", "9", "--check-state-mismatch", "--job", "a", "--reason", "x"]), /excludes --job and --reason/);
+  assert.equal(parseRerunFailedCiCliArgs([...base, "--run-id", "9", "--check-state-mismatch"]).checkStateMismatch, true);
+  const parsed = parseRerunFailedCiCliArgs(mismatchCommand.split(" ").slice(2));
+  assert.deepEqual([parsed.runId, parsed.checkStateMismatch, parsed.repo], ["99", true, "owner/repo"]);
 });

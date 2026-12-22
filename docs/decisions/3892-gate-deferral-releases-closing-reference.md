@@ -6,6 +6,8 @@ Accepted, 2026-12-09 ([issue 3892](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 0228](./0228-slice-pr-keeps-closing-ref.md) and [ADR 0342](./0342-slice-ref-spec-authority.md) for the gate deferral case only, and extends [ADR 3893](./3893-refs-slice-line-binds-target-issue.md) to the deferral target. Every other decision of these records stays in force.
 
+Amended by [ADR 4122](./4122-last-slice-pr-closes-and-files-deferral-follow-up.md).
+
 ## Context
 
 A lifecycle gate that defers work records it on the PR's linked issue. The PR keeps its closing reference to that issue, so a merge closes the tracker that holds the deferral. ADR 0228 and ADR 0342 say that a Closes-to-Refs swap goes through the operator. A later body edit that makes the swap by hand leaves the PR with a lone `Refs #N [slice: <id>]` line, the target resolver finds no closing reference, and the deferral falls back to the PR.

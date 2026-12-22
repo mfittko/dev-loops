@@ -31,7 +31,13 @@ export function runActionlint(args, { cwd = process.cwd(), actionlintBin = "acti
   return spawnSync(actionlintBin, args, { cwd, encoding: "utf8" });
 }
 
+const USAGE = "Usage: lint-workflows.mjs (no flags; lints .github/workflows with actionlint from the repo root)";
+
 function main() {
+  if (process.argv.includes("--help")) {
+    console.log(USAGE);
+    process.exit(0);
+  }
   const repoRoot = resolveRepoRoot(process.cwd());
   const result = runActionlint([], { cwd: repoRoot });
 

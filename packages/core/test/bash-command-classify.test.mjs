@@ -42,8 +42,6 @@ import {
   commandContainsRawPrBodyEdit,
   commandContainsRawPrBodyApiWrite,
   commandContainsDetachedWaitTool,
-  commandIsSleepPollLoop,
-  commandIsFileMarkerPollLoop,
   commandContainsInlineInterpreter,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
@@ -715,7 +713,7 @@ test("commandContainsDetachedWaitTool detects banned detach/poll wrappers", () =
   // guard, main/coordinator context — subagent context is covered separately below).
   assert.equal(commandContainsDetachedWaitTool("nohup node scripts/foo.mjs > /tmp/x.log 2>&1 &"), true);
   for (const c of ["echo 'node scripts/loop/probe-copilot-review.mjs --pr 5 &' | bash", "git rebase -x 'node scripts/loop/probe-copilot-review.mjs --pr 5 &' HEAD~1", "git rebase --exec='node scripts/loop/probe-copilot-review.mjs --pr 5 &' HEAD~1", "export PATH=tmp:$PATH; grep -ec 'node scripts/loop/probe-copilot-review.mjs --pr 5 &'", "source tmp/f.sh; grep 'node scripts/loop/probe-copilot-review.mjs --pr 5 &'", "echo $(echo 'x; nohup node scripts/loop/probe-copilot-review.mjs --pr 5 &')", "echo `echo 'x; nohup y'`"]) assert.equal(commandContainsDetachedWaitTool(c), true, c);
-  for (const c of ['echo "while" "sleep" gh', "grep -c 'node -e x' README.md", "echo eval 'node -e x'"]) assert.equal(commandContainsDetachedWaitTool(c) || commandIsSleepPollLoop(c) || commandContainsInlineInterpreter(c), false, c);
+  for (const c of ['echo "while" "sleep" gh', "grep -c 'node -e x' README.md", "echo eval 'node -e x'"]) assert.equal(commandContainsDetachedWaitTool(c) || commandContainsInlineInterpreter(c), false, c);
   assert.equal(commandContainsDetachedWaitTool("disown"), true);
   assert.equal(commandContainsDetachedWaitTool("tmux new-session -d -s loop"), true);
   assert.equal(commandContainsDetachedWaitTool("screen -dmS loop"), true);
@@ -732,10 +730,8 @@ test("commandContainsDetachedWaitTool detects banned detach/poll wrappers", () =
   assert.equal(commandContainsDetachedWaitTool("echo disown is a shell builtin"), false);
   // a polling loop with a LEADING expression is still a polling loop
   assert.equal(commandContainsDetachedWaitTool("gh pr view 1 && while ! gh pr view 1; do sleep 5; done"), true);
-  // a bare mention of `gh` inside another word (grep gh-notes) is NOT a GitHub poll call (commandIsSleepPollLoop);
-  // AC1 of #3028 widened the ban, so the loop is still denied as a sleep loop.
+  // AC1 of #3028 widened the ban, so a loop that sleeps is denied whatever its body calls.
   assert.equal(commandContainsDetachedWaitTool("for i in $(seq 1 3); do sleep 1; grep gh-notes x; done"), true);
-  assert.equal(commandIsSleepPollLoop("for i in $(seq 1 3); do sleep 1; grep gh-notes x; done"), false);
   // until/seq loop forms are detected too
   assert.equal(commandContainsDetachedWaitTool("until gh pr view 1; do sleep 5; done"), true);
   assert.equal(commandContainsDetachedWaitTool("seq 1 10 | while read i; do sleep 1; gh pr view 1; done"), true);
@@ -746,14 +742,12 @@ test("commandContainsDetachedWaitTool detects banned detach/poll wrappers", () =
   // loop-state must be a command-head CALL, not a substring of a grep/echo target
   // AC1 of #3028 widened the ban: any loop containing sleep is denied.
   assert.equal(commandContainsDetachedWaitTool("for i in $(seq 1 3); do sleep 1; grep loop-state x; done"), true);
-  assert.equal(commandIsSleepPollLoop("for i in $(seq 1 3); do sleep 1; grep loop-state x; done"), false);
   assert.equal(commandContainsDetachedWaitTool("while true; do sleep 1; loop-state status; done"), true);
 });
 
-// #2317: a bare FILE-MARKER poll loop (no gh/loop-state call — commandIsSleepPollLoop's territory)
-// is a separate orphan pattern under Claude Code: a `<tasks>/<id>.done` sentinel Claude Code never
-// writes, so the loop never exits and, once backgrounded, orphans with no async wake to reap it.
-test("commandIsFileMarkerPollLoop denies bare file-marker poll loops, verb-independent (#2317)", () => {
+// #2317: a bare FILE-MARKER poll loop is an orphan pattern under Claude Code: a `<tasks>/<id>.done`
+// sentinel Claude Code never writes, so the loop never exits and, once backgrounded, orphans with no async wake to reap it.
+test("commandContainsDetachedWaitTool denies bare file-marker poll loops, verb-independent (#2317)", () => {
   // DENY: two distinct loop verbs (verb-independence) plus [[ ]] and `test -f` forms.
   const whileLoop = 'while [ ! -f "$TASKS/$AGENT.done" ]; do sleep 5; done';
   const untilLoop = "until [ -e /tmp/agent.done ]; do sleep 10; done";
@@ -761,7 +755,6 @@ test("commandIsFileMarkerPollLoop denies bare file-marker poll loops, verb-indep
   const doubleBracket = "while [[ -f /tmp/x.done ]]; do sleep 5; done";
   const testForm = "while test -f /tmp/x.done; do sleep 5; done";
   for (const cmd of [whileLoop, untilLoop, forLoop, doubleBracket, testForm]) {
-    assert.equal(commandIsFileMarkerPollLoop(cmd), true, `commandIsFileMarkerPollLoop: ${cmd}`);
     assert.equal(commandContainsDetachedWaitTool(cmd), true, `commandContainsDetachedWaitTool: ${cmd}`);
   }
 
@@ -770,20 +763,11 @@ test("commandIsFileMarkerPollLoop denies bare file-marker poll loops, verb-indep
   const bodyFile = "gh issue create --body-file /tmp/issue-body.md";
   const quotedExample = 'echo "poll: while [ -f done ]; do sleep 1; done"';
   for (const cmd of [quotedBody, bodyFile, quotedExample]) {
-    assert.equal(commandIsFileMarkerPollLoop(cmd), false, `commandIsFileMarkerPollLoop: ${cmd}`);
     assert.equal(commandContainsDetachedWaitTool(cmd), false, `commandContainsDetachedWaitTool: ${cmd}`);
   }
 
-  // The existing false positive is also fixed: a quoted body containing while/sleep/done no longer
-  // matches commandIsSleepPollLoop (it blocked filing issue #2317 itself).
-  assert.equal(
-    commandIsSleepPollLoop('gh issue create --title x --body "spin: while gh ...; do sleep 5; done"'),
-    false,
-  );
-
-  // No-regression sanity: a gh-call poll loop with no file test stays owned by
-  // commandIsSleepPollLoop, not commandIsFileMarkerPollLoop.
-  assert.equal(commandIsFileMarkerPollLoop("until gh pr view 5; do sleep 5; done"), false);
+  // A quoted body containing while/sleep/done never denies (it blocked filing issue #2317 itself).
+  assert.equal(commandContainsDetachedWaitTool('gh issue create --title x --body "spin: while gh ...; do sleep 5; done"'), false);
 });
 
 // H1 (#2317 follow-up): the `-c` exemption in stripQuotedLiterals was too narrow — only a bare `-c`
@@ -793,30 +777,24 @@ test("commandIsFileMarkerPollLoop denies bare file-marker poll loops, verb-indep
 // `c`, an optional `--` terminator, `--command`, or `eval`.
 test("H1: stripQuotedLiterals no-regression — bash -lc/-ec/eval poll-loop payloads are still denied", () => {
   const lcLoop = "bash -lc 'until gh pr view 5 --json state; do sleep 5; done'";
-  assert.equal(commandIsSleepPollLoop(lcLoop), true);
   assert.equal(commandContainsDetachedWaitTool(lcLoop), true);
 
   const evalLoop = "eval 'until gh pr view 5; do sleep 5; done'";
-  assert.equal(commandIsSleepPollLoop(evalLoop), true);
   assert.equal(commandContainsDetachedWaitTool(evalLoop), true);
 
   const fileMarkerLcLoop = "bash -lc 'while [ -f x.done ]; do sleep 5; done'";
-  assert.equal(commandIsFileMarkerPollLoop(fileMarkerLcLoop), true);
   assert.equal(commandContainsDetachedWaitTool(fileMarkerLcLoop), true);
 
   // --command (long flag) and -c -- (short flag + terminator) are separate alternatives in the
   // exemption regex — untested until now, so a regression to either one would silently blank the
   // real payload and let the loop slip the deny (fail OPEN).
   const commandFlagLoop = "bash --command 'until gh pr view 5; do sleep 5; done'";
-  assert.equal(commandIsSleepPollLoop(commandFlagLoop), true);
   assert.equal(commandContainsDetachedWaitTool(commandFlagLoop), true);
 
   const cDashDashLoop = "bash -c -- 'until gh pr view 5; do sleep 5; done'";
-  assert.equal(commandIsSleepPollLoop(cDashDashLoop), true);
   assert.equal(commandContainsDetachedWaitTool(cDashDashLoop), true);
 
   const fileMarkerCDashDashLoop = "bash -c -- 'while [ -f x.done ]; do sleep 5; done'";
-  assert.equal(commandIsFileMarkerPollLoop(fileMarkerCDashDashLoop), true);
   assert.equal(commandContainsDetachedWaitTool(fileMarkerCDashDashLoop), true);
 });
 
@@ -826,22 +804,13 @@ test("H1: stripQuotedLiterals no-regression — bash -lc/-ec/eval poll-loop payl
 // to `-[A-Za-z]*c[A-Za-z]*` so `c` may appear anywhere in the cluster.
 test("H2: stripQuotedLiterals no-regression — -c-not-last short-flag clusters (-cl/-ci) still deny", () => {
   const clLoop = "bash -cl 'until gh pr view 5; do sleep 5; done'";
-  assert.equal(commandIsSleepPollLoop(clLoop), true);
   assert.equal(commandContainsDetachedWaitTool(clLoop), true);
 
   const fileMarkerClLoop = "bash -cl 'while [ -f x.done ]; do sleep 5; done'";
-  assert.equal(commandIsFileMarkerPollLoop(fileMarkerClLoop), true);
+  assert.equal(commandContainsDetachedWaitTool(fileMarkerClLoop), true);
 
   const ciLoop = "bash -ci 'until gh pr view 5; do sleep 5; done'";
   assert.equal(commandContainsDetachedWaitTool(ciLoop), true);
-});
-
-// H1 follow-up: commandIsFileMarkerPollLoop's operator class deliberately excludes string tests
-// (-z/-n) and the numeric/terminal test (-t) — none of those test a marker FILE. A while/sleep loop
-// keyed on one of those must NOT be flagged as a file-marker poll loop.
-test("H1: commandIsFileMarkerPollLoop excludes string (-z/-n) test operators", () => {
-  assert.equal(commandIsFileMarkerPollLoop('while [ -z "$x" ]; do sleep 5; done'), false);
-  assert.equal(commandIsFileMarkerPollLoop('while [ -n "$x" ]; do sleep 5; done'), false);
 });
 
 test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever the condition (#3028)", () => {
@@ -983,17 +952,7 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
 // still false-positive-denied (AC2 only held for single-line bodies).
 test("M1: a multi-line quoted --body is stripped and does not false-positive deny", () => {
   const multiLineBody = `gh issue create --title t --body "Repro steps:\nwhile [ -f x.done ]; do sleep 5; done\nEnd of repro."`;
-  assert.equal(commandIsSleepPollLoop(multiLineBody), false);
-  assert.equal(commandIsFileMarkerPollLoop(multiLineBody), false);
   assert.equal(commandContainsDetachedWaitTool(multiLineBody), false);
-});
-
-// M3 (#2317 follow-up): commandIsFileMarkerPollLoop's operator class was too narrow ([efsd] only),
-// missing common bash FILE-test operators like -e (default) and -r (readable) that a marker-poll
-// loop may plausibly use.
-test("M3: commandIsFileMarkerPollLoop denies additional bash FILE-test operators (-e, -r)", () => {
-  assert.equal(commandIsFileMarkerPollLoop("until [ -e /tmp/a.done ]; do sleep 5; done"), true);
-  assert.equal(commandIsFileMarkerPollLoop('while [ -r "$m.done" ]; do sleep 5; done'), true);
 });
 
 // M2 replacement (#2317 follow-up): the pre-existing `--body-file /path` ALLOW case proves nothing —
@@ -1002,8 +961,6 @@ test("M3: commandIsFileMarkerPollLoop denies additional bash FILE-test operators
 // separate --body-file pointing at a path.
 test("M2: gh issue create with poll-loop tokens only inside a quoted --title (not --body-file) allows", () => {
   const cmd = 'gh issue create --title "poll: while [ -f x.done ]; do sleep 5; done" --body-file /tmp/b.md';
-  assert.equal(commandIsSleepPollLoop(cmd), false);
-  assert.equal(commandIsFileMarkerPollLoop(cmd), false);
   assert.equal(commandContainsDetachedWaitTool(cmd), false);
 });
 
@@ -1015,19 +972,17 @@ test("M2: gh issue create with poll-loop tokens only inside a quoted --title (no
 // preserved (fail-closed direction) ahead of the -c/eval exemption check.
 test("H3: stripQuotedLiterals preserves a quoted command substitution/backtick — no regression on the gh/loop-state ban", () => {
   const cmdSubstLoop = 'while [ "$(gh pr view 5)" != MERGED ]; do sleep 5; done';
-  assert.equal(commandIsSleepPollLoop(cmdSubstLoop), true);
   assert.equal(commandContainsDetachedWaitTool(cmdSubstLoop), true);
 
   const backtickLoop = 'until [ "' + "`gh pr view 5`" + '" = OPEN ]; do sleep 5; done';
-  assert.equal(commandIsSleepPollLoop(backtickLoop), true);
+  assert.equal(commandContainsDetachedWaitTool(backtickLoop), true);
 
   const loopStateCmdSubstLoop = 'while [ "$(loop-state status)" != done ]; do sleep 5; done';
-  assert.equal(commandIsSleepPollLoop(loopStateCmdSubstLoop), true);
+  assert.equal(commandContainsDetachedWaitTool(loopStateCmdSubstLoop), true);
 
   // AC2 still holds: a quoted --body with NO command substitution is still blanked.
   const quotedBodyNoSubst = 'gh issue create --title x --body "while [ -f x.done ]; do sleep 5; done"';
-  assert.equal(commandIsSleepPollLoop(quotedBodyNoSubst), false);
-  assert.equal(commandIsFileMarkerPollLoop(quotedBodyNoSubst), false);
+  assert.equal(commandContainsDetachedWaitTool(quotedBodyNoSubst), false);
 });
 
 test("commandContainsDetachedWaitTool detects bare-& backgrounded wait/probe scripts (#2065)", () => {
@@ -1844,14 +1799,14 @@ test("tokenizeShellCommand: malformed input is incomplete and the classifier den
     assert.equal(commandContainsInlineInterpreter(c), true, c);
   }
   // an unterminated quote leaves the rest of the command unquoted for the poll-loop classifiers
-  assert.equal(commandIsSleepPollLoop("echo 'x; while true; do gh pr view 5; sleep 5; done"), true);
-  assert.equal(commandIsSleepPollLoop("echo 'x' ; while true; do gh pr view 5; sleep 5; done"), true);
+  assert.equal(commandContainsDetachedWaitTool("echo 'x; while true; do gh pr view 5; sleep 5; done"), true);
+  assert.equal(commandContainsDetachedWaitTool("echo 'x' ; while true; do gh pr view 5; sleep 5; done"), true);
   // a terminated quote span after the earliest unclosed opener stays raw executable text
-  assert.equal(commandIsSleepPollLoop("echo $(echo 'while true; do gh pr view 5; sleep 5; done'"), true);
-  assert.equal(commandIsSleepPollLoop("cat <<EOF 'while true; do gh pr view 5; sleep 5; done'\nx"), true);
-  // an executed single-quoted poll loop stays denied, as do the inert echo and sed forms (as on origin/main; the sed-expression and echo $(...) poll cases move to v1.0.10); a later eval, sh -c or $_ re-runs the quoted span
-  for (const c of ["echo 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; eval \"$_\"", "printf '%s' 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; eval \"$_\"", "echo 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; bash -c \"$_\"", "echo 'while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done' > l.sh; bash l.sh", "perl -e 'system q(while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done)'", "sed -n 's/`gh pr view 5`/while sleep 5/e' f", "sed -i 's/`gh pr view 5`/while sleep 5/' f", "sed -n 's/`gh pr view 5`/while sleep 5/p' f", "echo 'while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done'", "echo 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'", "sed -n --expression='s/`gh pr view 5`/while sleep 5/e' f"]) assert.equal(commandIsSleepPollLoop(c), true, c);
-  assert.equal(commandIsSleepPollLoop("gh issue create --body 'while true; do sleep 5; gh pr view 5; done'"), false);
+  assert.equal(commandContainsDetachedWaitTool("echo $(echo 'while true; do gh pr view 5; sleep 5; done'"), true);
+  assert.equal(commandContainsDetachedWaitTool("cat <<EOF 'while true; do gh pr view 5; sleep 5; done'\nx"), true);
+  // a single-quoted loop is text to the tokenizer, even when a later eval, sh -c, script or sed expression re-runs it (ADR 0244 accepts that gap)
+  for (const c of ["echo 'while [ \"`gh pr view 5`\" != MERGED ]; do sleep 5; done'; eval \"$_\"", "echo 'while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done' > l.sh; bash l.sh", "perl -e 'system q(while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done)'", "sed -n 's/`gh pr view 5`/while sleep 5/e' f", "echo 'while [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done'"]) assert.equal(commandContainsDetachedWaitTool(c), false, c);
+  assert.equal(commandContainsDetachedWaitTool("gh issue create --body 'while true; do sleep 5; gh pr view 5; done'"), false);
   // a quote pair after an unclosed opener keeps the permissive callers (-X GET, foreign --repo) from allowing
   assert.equal(commandContainsRawPrBodyApiWrite(`gh api repos/mfittko/dev-loops/pulls/5 -f body=x -f "title=$(echo ' -X GET ' ; true)"`, "mfittko/dev-loops"), true);
   assert.equal(commandContainsRawPrBodyEdit(`gh pr edit 5 --body x --title "$(echo ' --repo other/x ' ; true)"`, "mfittko/dev-loops"), true);
@@ -1866,7 +1821,7 @@ test("tokenizeShellCommand: CRLF heredoc, real comments and nesting cap (#2442)"
   const cmdText = "echo a # it's\ngh pr edit 5 --body \"Closes #12\"";
   const parsed = tokenizeShellCommand(cmdText);
   assert.deepEqual(parsed.comments, ["# it's"]);
-  assert.equal(commandIsSleepPollLoop('git commit -m "docs: never poll (#12): while true; do gh pr view; sleep 5; done"'), false);
+  assert.equal(commandContainsDetachedWaitTool('git commit -m "docs: never poll (#12): while true; do gh pr view; sleep 5; done"'), false);
   const nested = "node -e 'evil'\n: \"" + "$(".repeat(5000);
   assert.equal(tokenizeShellCommand(nested).incomplete, true);
   assert.equal(commandContainsInlineInterpreter(nested), true);
@@ -1881,36 +1836,27 @@ test("stripQuotedLiterals is built on tokenizeShellCommand and the regex pairing
 
 test("stripQuotedLiterals callers keep their decisions on tokenizer-backed quoting (#2442)", () => {
   // a quoted literal is data; an apostrophe inside a double-quoted word or comment does not pair across it
-  assert.equal(commandIsSleepPollLoop('gh issue create --body "while true; do gh pr view 5; sleep 5; done"'), false);
-  assert.equal(commandIsSleepPollLoop("# don't\nwhile true; do gh pr view 5; sleep 5; done # it's"), true);
-  assert.equal(commandIsSleepPollLoop('while [ "$(gh pr view 5)" != MERGED ]; do sleep 5; done'), true);
-  assert.equal(commandIsSleepPollLoop("bash -c 'while true; do gh pr view 5; sleep 5; done'"), true);
-  assert.equal(commandIsFileMarkerPollLoop("echo \"it's\"; while [ ! -f tmp/done ]; do sleep 2; done"), true);
-  assert.equal(commandIsFileMarkerPollLoop("echo 'while [ ! -f tmp/done ]; do sleep 2; done'"), false);
+  assert.equal(commandContainsDetachedWaitTool('gh issue create --body "while true; do gh pr view 5; sleep 5; done"'), false);
+  assert.equal(commandContainsDetachedWaitTool("# don't\nwhile true; do gh pr view 5; sleep 5; done # it's"), true);
+  assert.equal(commandContainsDetachedWaitTool('while [ "$(gh pr view 5)" != MERGED ]; do sleep 5; done'), true);
+  assert.equal(commandContainsDetachedWaitTool("bash -c 'while true; do gh pr view 5; sleep 5; done'"), true);
+  assert.equal(commandContainsDetachedWaitTool("echo \"it's\"; while [ ! -f tmp/done ]; do sleep 2; done"), true);
+  assert.equal(commandContainsDetachedWaitTool("echo 'while [ ! -f tmp/done ]; do sleep 2; done'"), false);
 });
 
-test("the wait and poll predicates trust the tokenizer near former quote-pairing hazards (#2442 slice 2)", () => {
+test("the wait predicate trusts the tokenizer near former quote-pairing hazards (#2442 slice 2)", () => {
   const LOOP = "while true; do gh pr view 5; sleep 5; done";
-  // the poll predicates keep origin/main's coarse stripper: a quote-pairing hazard keeps the quoted loop visible (fail closed)
-  for (const c of [
-    `# it's\necho 'LOOP'`.replace("LOOP", LOOP),
-    `echo "a \\" ; ${LOOP}"`,
-    `echo $'a\\' ; ${LOOP} '`,
-    `cat <<'EOF'\nit's\nEOF\necho '${LOOP}'`,
-    `echo it\\'s; echo '${LOOP}'`,
-  ]) assert.equal(commandIsSleepPollLoop(c), true, c);
   // the same hazard text around a real loop stays denied
-  for (const c of [`# it's\n${LOOP}`, `echo it\\'s; ${LOOP}`, `echo "a \\" b"; ${LOOP}`, `cat <<'EOF'\nit's\nEOF\n${LOOP}`]) assert.equal(commandIsSleepPollLoop(c), true, c);
+  for (const c of [`# it's\n${LOOP}`, `echo it\\'s; ${LOOP}`, `echo "a \\" b"; ${LOOP}`, `cat <<'EOF'\nit's\nEOF\n${LOOP}`]) assert.equal(commandContainsDetachedWaitTool(c), true, c);
 });
 
-test("an unmatched quote inside an unquoted backtick span is a quote-pairing hazard; balanced spans still blank (#2442)", () => {
-  // accepted: the old regex paired the quote inside the backticks with the quote before sleep
-  assert.equal(commandIsSleepPollLoop("while :; do `true '`; 'sleep' 5; gh pr view 5; done"), true);
+test("an unmatched quote inside an unquoted backtick span still leaves the real loop denied (#2442)", () => {
+  assert.equal(commandContainsDetachedWaitTool("while :; do `true '`; 'sleep' 5; gh pr view 5; done"), true);
   // an escaped backtick before the span must not shift the span pairing
-  assert.equal(commandIsSleepPollLoop("echo \\` ; while :; do `true '`; 'sleep' 5; gh pr view 5; done"), true);
-  // rejected: a quote-free backtick span is no hazard, so a quoted loop still blanks
-  assert.equal(commandIsSleepPollLoop("echo 'while :; do gh pr view 5; sleep 5; done' `b`"), false);
-  assert.equal(commandIsSleepPollLoop("while :; do `true`; sleep 5; gh pr view 5; done"), true);
+  assert.equal(commandContainsDetachedWaitTool("echo \\` ; while :; do `true '`; 'sleep' 5; gh pr view 5; done"), true);
+  // a quoted loop beside a quote-free backtick span is data
+  assert.equal(commandContainsDetachedWaitTool("echo 'while :; do gh pr view 5; sleep 5; done' `b`"), false);
+  assert.equal(commandContainsDetachedWaitTool("while :; do `true`; sleep 5; gh pr view 5; done"), true);
 });
 
 test("review fixes: hazard text keeps the body flag visible, nested quotes are a hazard, heredoc queue is per sequence, ANSI-C delimiters decode", () => {
@@ -1940,39 +1886,34 @@ test("slice 2: the wait predicate ignores operators and names in data, and still
     `bash <<'EOF'\nnode ${PROBE} &\nEOF`,
     `bash <<< 'node ${PROBE} &'`,
     `bash -c -e 'node ${PROBE} &'`,
-    "cat > tmp/x <<EOF\n$(while true; do gh pr view 5; sleep 5; done)\nEOF",
     "# don't\nwhile [ \"$(gh pr view 5)\" != MERGED ]; do sleep 5; done # it's",
     `cat > tmp/r.sh <<'EOF'\nnode ${PROBE} &\nEOF\nbash tmp/r.sh`,
     "while :; do `true '`; 'sleep' 5; gh pr view 5; done", // a quoted whole-word keyword still runs
   ]) assert.equal(commandContainsDetachedWaitTool(c), true, c);
 });
 
-test("slice 2: a written script run through a wrapper, runner payload, glob or alias, an eval-ed or piped substitution heredoc, a git/env host and process substitution stay visible (#2442)", () => {
+test("slice 2: a sleep loop in an executed heredoc (written script run later, grouped pipe to sh, unquoted substitution, process substitution) is denied, a data heredoc is allowed, and the nohup and inline-interpreter rows still deny (#2442)", () => {
   const LOOP = "while true; do gh pr view 5; sleep 5; done";
   for (const c of [
-    `cat > tmp/l.sh <<'EOF'\n${LOOP}\nEOF\ntimeout 600 bash tmp/l.sh`,
-    `cat > tmp/l.sh <<'EOF'\n${LOOP}\nEOF\nchmod +x tmp/l.sh && tmp/l.sh`,
-    `cat > tmp/l.sh <<'EOF'\n${LOOP}\nEOF\ncd tmp && env bash ./l.sh`,
     `cat > tmp/l.sh <<'EOF'\n${LOOP}\nEOF\nnohup /abs/tmp/l.sh`,
-    `x=$(cat <<'EOF'\n${LOOP}\nEOF\n); eval "$x"`,
-    `tee >(sh) <<'EOF'\n${LOOP}\nEOF`,
-    `cat <<'EOF' > >(bash)\n${LOOP}\nEOF`,
     `echo "$(cat <<'EOF'\n${LOOP}\nEOF)rest"`,
-    `cat > tmp/l.sh <<'EOF'\n${LOOP}\nEOF\nbash -c 'bash tmp/l.sh'`,
-    `echo "$(cat <<'EOF'\n${LOOP}\nEOF\n)" > tmp/l.sh; bash tmp/l.sh`,
-    `cat &> tmp/l.sh <<'EOF'\n${LOOP}\nEOF\nbash tmp/l.sh`,
-  ]) assert.equal(commandIsSleepPollLoop(c), true, c);
+    `{\ncat <<'EOF'\n${LOOP}\nEOF\n} | sh`,
+    `cat > tmp/x <<EOF\n$(${LOOP})\nEOF`,
+    `tee >(sh) <<'EOF'\n${LOOP}\nEOF`,
+    `cat > tmp/l.sh <<'EOF'\n${LOOP}\nEOF\nbash tmp/l.sh`,
+    // `>|` and `>&` are write operators; the written file run by path stays denied
+    `cat >| x.sh <<'EOF'\n${LOOP}\nEOF\n./x.sh`,
+    `cat >|x.sh <<'EOF'\n${LOOP}\nEOF\n./x.sh`,
+    `cat >&x.sh <<'EOF'\n${LOOP}\nEOF\n./x.sh`,
+    `cat >| /tmp/x.sh <<'EOF'\n${LOOP}\nEOF\n/tmp/x.sh`,
+  ]) assert.equal(commandContainsDetachedWaitTool(c), true, c);
+  // `>&2` duplicates a descriptor and writes no file, so the heredoc stays data
+  assert.equal(commandContainsDetachedWaitTool(`cat >&2 <<'EOF'\n${LOOP}\nEOF\n./x.sh`), false);
+  for (const c of ["while ! gh pr view 5; do sleep 5; done", "while [ ! -f tmp/done ]; do sleep 2; done"]) assert.equal(commandContainsDetachedWaitTool(`cat > f.md <<'EOF'\n${c}\nEOF`), false, c);
   for (const c of INLINE_DENY_ROWS) assert.equal(commandContainsInlineInterpreter(c), true, c);
 });
 
-test("slice 2: any multi-segment command keeps every heredoc body visible, whatever hides the exec redirect (#2442)", () => {
-  const c = "eval 'exec >l.sh'\ncat <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF\nbash l.sh";
-  assert.equal(commandIsSleepPollLoop(c) && commandContainsDetachedWaitTool(c), true);
-});
-
 test("slice 2: the sanctioned single-segment shapes stay visible when an executor hides inside them, and executor arguments are payloads (#2442)", () => {
-  const t = "tee />(sh) <<'EOF'\nwhile true; do gh pr view 5; sleep 5; done\nEOF";
-  assert.equal(commandIsSleepPollLoop(t) && commandContainsDetachedWaitTool(t), true);
   assert.equal(commandContainsInlineInterpreter("git commit -m \"$(cat <<'EOF'\nnode -e 'x'\nEOF\n)\""), false);
   assert.equal(commandContainsInlineInterpreter("gh pr create --body \"$(cat <<'EOF'\nnode -e 'x'\nEOF\n)\""), true); // gh is no text host: the heredoc body stays visible
 });
@@ -2258,8 +2199,31 @@ test("commandNamesMergeScript is true for every command that names the script, d
 });
 
 test("a hyphenated word such as git for-each-ref is not a loop keyword; a real for loop still is (issue 3471)", () => {
-  assert.equal(commandIsSleepPollLoop("git for-each-ref refs/heads; sleep 1; gh pr view 5"), false);
-  assert.equal(commandIsSleepPollLoop("for i in 1 2; do gh pr view 5; sleep 1; done"), true);
+  assert.equal(commandContainsDetachedWaitTool("git for-each-ref refs/heads; sleep 1; gh pr view 5"), false);
+  assert.equal(commandContainsDetachedWaitTool("for i in 1 2; do gh pr view 5; sleep 1; done"), true);
+});
+
+test("a data heredoc body that names a polling loop does not trigger the wait ban; a loop fed to a shell does", () => {
+  for (const c of [
+    "cat > f.md <<'EOF'\nwhile ! gh pr view 5; do sleep 5; done\nEOF",
+    "cat > f.md <<'EOF'\nit's: while ! gh pr view 5; do sleep 5; done\nEOF",
+    "cat > f.md <<'EOF'\nwhile [ ! -f tmp/done ]; do sleep 2; done\nEOF",
+    "cat > f.md <<'EOF'\nit's: while [ -f tmp/done ]; do sleep 2; done\nEOF",
+    "cat > notes.md <<'EOF'\nuntil grep -q x f; do sleep 3; done\nEOF\ngit add notes.md",
+    "cat > notes.md <<'EOF' && git add notes.md\nuntil grep -q x f; do sleep 3; done\nEOF",
+    "cat > notes.md <<'EOF'; echo ok\nwhile ! gh pr view 5; do sleep 5; done\nEOF",
+    "cat > l.sh <<'EOF'\nuntil grep -q x f; do sleep 3; done\nEOF\n./other.sh", // a written script that nothing runs stays data
+  ]) assert.equal(commandContainsDetachedWaitTool(c), false, c);
+  for (const c of [
+    "bash <<'EOF'\nwhile ! gh pr view 5; do sleep 5; done\nEOF",
+    "cat <<'EOF' | bash\nwhile ! gh pr view 5; do sleep 5; done\nEOF",
+    "cat <<'EOF' | bash\nuntil grep -q x f; do sleep 3; done\nEOF",
+    "cat > l.sh <<'EOF'\nuntil grep -q x f; do sleep 3; done\nEOF\nbash l.sh",
+    "cat > /tmp/x.sh <<'EOF'\nuntil grep -q x f; do sleep 3; done\nEOF\n/tmp/x.sh",
+    "cat > x.sh <<'EOF'\nuntil grep -q x f; do sleep 3; done\nEOF\n./x.sh",
+    "tee x.sh <<'EOF'\nuntil grep -q x f; do sleep 3; done\nEOF\n./x.sh",
+    'while [ "$(gh pr view 5)" != MERGED ]; do sleep 5; done',
+  ]) assert.equal(commandContainsDetachedWaitTool(c), true, c);
 });
 
 test("shellWriteTargets reads every `<>` redirect form (issue 3744)", () => {

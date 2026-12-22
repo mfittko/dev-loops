@@ -6,6 +6,7 @@ import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mjs";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mjs";
 import { extractLoneRefsIssue } from "./closing-ref-guard.mjs";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mjs";
+import { classifyOwnership, ownershipNeedsViewerLogin, OWNERSHIP_STATE } from "./ownership-helpers.mjs";
 
 /**
  * Core `gh issue` operations, extracted from the thin CLI wrappers under
@@ -635,4 +636,67 @@ export async function detectLinkedIssuePrs({ repo, issues }, { env = process.env
     }
   }
   return result;
+}
+
+// ── single-contributor ownership reads ─────────────────────────────────
+
+// Fetch the target's current assignees via `gh`. The viewer login is resolved
+// separately and only when a non-copilot assignee is present, keeping the
+// copilot/empty cases immune to viewer-login resolution failures.
+export async function fetchAssignees(target, repo, { env, runChild }) {
+  const viewArgs = target.kind === "pr" ? ["pr", "view"] : ["issue", "view"];
+  const result = await runChild("gh", [...viewArgs, String(target.number), "--repo", repo, "--json", "assignees"], env);
+  if (result.code !== 0) {
+    throw new Error(`gh ${viewArgs.join(" ")} ${target.number} failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
+  }
+  const payload = JSON.parse(result.stdout);
+  if (!Array.isArray(payload?.assignees)) {
+    throw new Error(`gh ${viewArgs.join(" ")} ${target.number} returned no assignees array; cannot verify ownership — fail closed.`);
+  }
+  return payload.assignees;
+}
+
+export async function resolveViewerLogin({ env, runChild }) {
+  const result = await runChild("gh", ["api", "user"], env);
+  if (result.code !== 0) {
+    throw new Error(
+      `Unable to resolve the current GitHub viewer login (gh api user failed: ${result.stderr.trim() || `exit code ${result.code}`}); cannot verify or claim single-contributor ownership — fail closed. Check \`gh auth status\` and retry.`,
+    );
+  }
+  let login;
+  try {
+    login = JSON.parse(result.stdout)?.login;
+  } catch (err) {
+    throw new Error(`Unable to parse gh api user output while resolving the viewer login: ${err.message}`);
+  }
+  if (typeof login !== "string" || login.length === 0) {
+    throw new Error("gh api user returned no login; cannot verify or claim single-contributor ownership — fail closed.");
+  }
+  return login;
+}
+
+/**
+ * QUEUE-NEXT-UP-OWNERSHIP: read an issue's assignees before it enters the
+ * pickup column. Throws `ASSIGNED_TO_OTHER` when another human is assigned
+ * (alone or alongside the viewer); otherwise returns the ownership state so
+ * the caller can claim an `unassigned` issue. A `copilot-swe-agent` assignee
+ * classifies the issue as Copilot-owned also when a human is co-assigned, as
+ * in the startup ownership gate: no refusal and no viewer login read.
+ */
+export async function assertIssuePromotable({ issueNumber, repo, env, runChild }) {
+  const assignees = await fetchAssignees({ kind: "issue", number: issueNumber }, repo, { env, runChild });
+  if (assignees.some((a) => typeof a?.login !== "string" || a.login.length === 0)) {
+    throw new Error(`QUEUE-NEXT-UP-OWNERSHIP: issue #${issueNumber} has assignees without a login; cannot verify ownership — fail closed.`);
+  }
+  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? await resolveViewerLogin({ env, runChild }) : null;
+  const ownership = classifyOwnership(assignees, viewerLogin);
+  if (ownership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
+    throw Object.assign(
+      new Error(
+        `QUEUE-NEXT-UP-OWNERSHIP: issue #${issueNumber} is assigned to ${ownership.foreignLogins.join(", ")}; the loop does not move another contributor's issue into the pickup column. Ask the assignee to unassign the issue, or review its PR with \`dev-loops loop startup --pr <pr> --review\`.`,
+      ),
+      { code: "ASSIGNED_TO_OTHER" },
+    );
+  }
+  return ownership.state;
 }

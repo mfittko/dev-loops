@@ -70,7 +70,8 @@ Output (stdout, JSON):
     "findings": [ { severity, kind, message, exception:{type,message}, source:{file,line}|null,
                     anchor:{path,line,side}|null, anchorable, nonAnchorableReason, evidence } ],
     "counts": { total, anchorable, nonAnchorable },
-    "states": [ { flow, step, screenshotPath } ] }
+    "states": [ { flow, step, screenshotPath } ],
+    "driveIncomplete": string|null }  (set, with ok:false, when the drive ran 0 steps or a light-profile coverage cell is missing)
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
@@ -134,6 +135,19 @@ export function normalizePrInfo(info, pr) {
   };
 }
 
+/** A drive that ran no steps never exercised the UI, so its result is not a clean review. */
+export function driveIncompleteReason(drive) {
+  if (!(Array.isArray(drive?.steps) && drive.steps.length > 0)) {
+    return (typeof drive?.stopReason === "string" && drive.stopReason) || "the drive ran 0 steps";
+  }
+  // Light profile: any cell the matrix expected but the drive did not capture makes the result unclean.
+  const missing = Array.isArray(drive?.coverage?.missing) ? drive.coverage.missing : [];
+  if (missing.length === 0) return null;
+  const cell = (c) => `${c.state} ${c.viewport?.width}x${c.viewport?.height}${c.locale ? ` ${c.locale}` : ""}`;
+  const listed = missing.slice(0, 5).map(cell).join(", ");
+  return `light profile captured ${drive.coverage.captured?.length ?? 0} of ${drive.coverage.expected?.length ?? missing.length} expected cell(s); ${missing.length} missing (${listed}${missing.length > 5 ? ", ..." : ""})`;
+}
+
 function loadPrInfo(pr, repo, cwd) {
   return normalizePrInfo(loadLoopInfo(pr, repo, cwd), pr);
 }
@@ -168,8 +182,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     diffOutput,
   });
 
-  // ok reflects a clean review (no findings), consistent with the drive stage.
-  const result = { ok: counts.total === 0, pr, findings, counts, states };
+  // ok reflects a clean review: no findings and a drive that ran.
+  const driveIncomplete = driveIncompleteReason(drive);
+  const result = { ok: counts.total === 0 && driveIncomplete === null, pr, findings, counts, states, driveIncomplete };
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
 }
 

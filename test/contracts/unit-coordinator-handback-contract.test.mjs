@@ -39,8 +39,8 @@ test("hand-back: the successor brief derives only from authoritative state", () 
   assert.deepEqual(first.unitBoundaries, second.unitBoundaries);
   // No producer input can carry a coordinator-authored brief or envelope override.
   const envelope = { ...first, gateState: { ...first.gateState } };
-  for (const key of ["brief", "summaryFile", "payload"]) {
-    assert.throws(() => buildCoordinatorWorkOrder({ envelope, [key]: "x" }), /accepts only envelope and allowedFiles/);
+  for (const key of ["brief", "summaryFile", "payload", "allowedFiles"]) {
+    assert.throws(() => buildCoordinatorWorkOrder({ envelope, [key]: "x" }), /accepts only envelope \(plus/);
   }
   assert.throws(
     () => buildCoordinatorWorkOrder({ envelope: { ...envelope, overrides: { customStopAt: [] } } }),

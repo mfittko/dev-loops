@@ -8,6 +8,8 @@ Amends [ADR 0188](./0188-low-nit-never-block.md) for the `draft_gate` low case o
 
 Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): a `failOpen` `defer` on a `low` cluster is not floored.
 
+Amended by [ADR 4083](./4083-judge-kept-low-reaches-the-fixer.md): an `act` on a cluster holding a `low` keeps its disposition in every round and reaches the fixer.
+
 ## Context
 
 ADR 0188 floored a `nit` cluster at `reject` from draft round 2 on and fixed a `low` in every round until the cap. ADR 0196 floored a `low` at `defer` at `pre_approval_gate`. ADRs 0251 and 0252 made the cap a soft cap, and ADRs 0189 and 0191 fixed how the round is counted and made a past-cap medium disposition final. A `defer` needs a follow-up issue, so in practice lanes fixed every low.

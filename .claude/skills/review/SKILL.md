@@ -18,7 +18,7 @@ lifecycle transition, waits on CI, auto-resolves, or satisfies lifecycle evidenc
 board move, or assignee claim. Enter either from the interactive review-intent
 shortcut or deterministically via `loop startup --pr <n> --review`; neither path
 consults the single-contributor ownership gate. Read the
-[ownership boundary](../docs/public-dev-loop-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup)
+[ownership boundary](../docs/public-dev-loop-maintainer-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup)
 when distinguishing this route from write-capable follow-up, which stays gated.
 
 ## Interface
@@ -49,6 +49,8 @@ summary, since the coordinator runs no judge phase (`GATE-EXEC-GATE-COORDINATOR`
 then runs Phase 3.5 below, rewrites the durable ledger with the judge flags, and runs the
 `upsert-checkpoint-verdict.mjs` post, then hands back. The `dev-loop` agent posts `--submit comment --auto` when its execution context has `startup.auto`. Otherwise it posts `--submit pending`. When the result carries `openerPath`, it writes the opener there and reruns the first post's command with `--human-opener-file <openerPath>` added. It then hands back `commentUrl`, `openerPath` and `submitCommand` with `nextAction: phase4_submit_choice`, as the Phase 4 Coordinator hand-back bullet states. The main session asks the interactive submit question as this review flow's own question (`MAIN-AGENT-OPERATOR-QUESTION-SCOPE`). For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then creates the review directly through the selected non-pending mode, built from `submitCommand` without `--human-opener-file <openerPath>` or `--require-pending`, keeping that mode's preview and confirmation safeguards.
 
+Follow-up round (ADR 2149, amended by ADR 4162): a repeat `review` round at a new head follows the latest closed `review` ledger of another head that was posted (head A). A ledger counts as posted when the authenticated user holds a submitted review with the `dev-loops:gate-findings-review review <head> round=<n>` marker of its head, submitted at or after the `loggedAt` of the ledger; a pending draft does not count. Only the newest closed ledger of a head can count as posted, so an older ledger of the same head is superseded. The builder skips the ledgers that were not posted, so a round never lists the findings that the author has not seen as earlier items. The context builder scopes the bundle to the PR-own change since A, dispatches only the angles that the dynamic resolution of both lifecycle gates selects for that change, the angles with a finding at A and `pr-comments` when an earlier item exists (the `gate:full` label skips the diff-class tier and keeps the untiered dynamic selection; a rebuild at the same commit after a PR body edit also dispatches the angles that read the PR body), and lists every other angle as carried from A in the context and the ledger. The round is a full round on the full PR diff, with the reason recorded in `scope.fullRoundReason`, when no closed ledger of another head exists (`no_prior_round`), closed ledgers of another head exist and none was posted (`prior_round_not_posted`; the builder reads the reviews and the login of the PR for this, and a failed read stops the build with a rerun as the recovery), the PR-own change since A cannot be computed or is empty (a base-only merge), or a `review` angle is absent from the ledger of A. A rebased PR whose head A is still in the checkout gets a follow-up round. The earlier items of every round are the review threads that the authenticated user opened and submitted (a thread of a pending draft review is left out) and the open findings and not-addressed items of the posted ledger of A that no such thread covers. Only the `pr-comments` angle answers them, and the ledger records `addressed`, `not_addressed` or `not_checked` for each. No answer content refuses a round, and approve stays possible while an item is not addressed.
+
 In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It emits the coordinator work order with `dev-loops-run --repo-root <checkout> scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` (plus `--auto` when the operator gave it), dispatches the printed `dispatchPayload` unchanged and waits for its hand-back. The coordinator runs `loop startup --pr <n> --review` from that context. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`. When the result carries `openerPath`, it writes the human-style opener there and reruns the first post's command with `--human-opener-file <openerPath>` added. It then hands back `commentUrl`, `openerPath` and `submitCommand` as the Phase 4 Coordinator hand-back bullet states. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it. For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then creates the review directly through the selected non-pending mode, built from `submitCommand` without `--human-opener-file <openerPath>` or `--require-pending`, keeping that mode's preview and confirmation safeguards.
 
 Every command of this route runs with the round's checkout as the launcher root (`WORKTREE-SCRIPT-LAUNCHER-CWD`), also in a session of another repository.
@@ -56,9 +58,9 @@ Every command of this route runs with the round's checkout as the launcher root 
 1. **Phase 1 — context-builder.** `dev-loops-run scripts/github/write-gate-context.mjs
    --repo <owner/repo> --pr <n> --gate review --head-sha <sha> --base <ref>
    [...]` — the SAME build-once neutral bundle (diff + adjacent code) draft/
-   pre-approval get. Angle resolution for `review` is NOT dynamic/tiered: it is
+   pre-approval get. On a first or full round, angle resolution for `review` is NOT dynamic/tiered: it is
    the deterministic UNION of `draft`'s and `preApproval`'s configured angle
-   sets (`resolveReviewGateAngles` in `write-gate-context.mjs`). The
+   sets (`resolveReviewGateAngles` in `write-gate-context.mjs`); a repeat round follows the follow-up paragraph above. The
    spec-of-record-dependent angles — `acceptance-criteria`, `pr-checklist`,
    and `pr-description` — are each DROPPED (with a recorded
    rationale entry, reason `"no spec-of-record"`) only when the PR closes no
@@ -81,7 +83,8 @@ Every command of this route runs with the round's checkout as the launcher root 
    `scripts/github/pull-work-order.mjs` and the `<executionIdentity>`,
    ADR 0115). The reviewer runs the line exactly as dispatched
    and follows the pulled work order, which references the identical neutral
-   evidence and carries its angle prompts — unchanged from draft/
+   evidence and names its angles (their prompts are keyed `angle:<name>`
+   sections of the pinned review template) — unchanged from draft/
    pre-approval fan-out; no new reviewer angles, no bespoke review agent.
 4. **Phase 3 — fan-in + post.** `dev-loops-run scripts/loop/consolidate-fanin.mjs
    --gate review [...] --emit-plan <emit-plan-path> --ledger-out <path>`
@@ -117,7 +120,8 @@ Every command of this route runs with the round's checkout as the launcher root 
       `spec-context.mjs` failure in (a) or (b) (a `code: "RATE_LIMITED"` envelope, a
       fetch error, an unreadable `--content-file`) never falls through: post the
       review unjudged with `--judge-spec-source unavailable --judge-unavailable-reason
-      judge_failed`, never aborted.
+      judge_failed`, never aborted. A `spec-context.mjs` call waits up to 540 s for a GraphQL
+      rate-limit reset in one call, outside the capped waits of `GATE-EXEC-BOUNDED-WAIT-CAP`.
    3. When `specSource` is `none` (no usable PR scope), do not run the judge. Post
       with `--judge-spec-source none`.
    4. Otherwise run the lifecycle judge path with `--gate review`:
@@ -199,7 +203,7 @@ Every command of this route runs with the round's checkout as the launcher root 
        and the whole mechanical report inside a collapsed `<details>` block (markers
        kept); on `approve` the block's `Next action` line reads `none; the reviewer approved this PR.`
        For a human author the pending draft already renders in the human mode: inline comments with a severity label (`🔴 **High (blocking):**`, `🟠 **Medium:**`, `🟡 **Low:**`, `⚪ **Nit:**`, `🔵 **Question:**`), the problem and failing case, then `**Suggested fix:**`
-       (a `suggestion` block when the fix is one fenced block; the judge's wording replaces the reviewer's text when the comment is the only inline comment of its cluster); a visible body with the opener, "A few more things" and "Later, not for this PR" (each item opens with its label; a question keeps its whole summary, and a question that `judge-pass` moved from act to defer is listed under "A few more things"); and the one collapsed block at the end
+       (a `suggestion` block when the fix is one fenced block; the judge's wording replaces the reviewer's text when the comment is the only inline comment of its cluster); a visible body with the opener, "A few more things" and "Later, not for this PR" (one item per judge cluster, with the cluster's `judgeTitle` as its text; each item opens with its label; a question keeps its whole text (the `judgeTitle`, else the summary), and a question that `judge-pass` moved from act to defer is listed under "A few more things"); and the one collapsed block at the end
        with the metadata, where the rejected group lists every rejected finding with its judge reason. A vocabulary guard refuses gate words, angle labels and rule ids in the visible part: for a hit in the opener, edit the opener file; for a hit in a finding,
        reword it, rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending`; when the refused comment shows the judge's wording, the one recovery is to reword the finding or the judge's detail and fix text, whichever holds the word, then rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending`; for a hit in the kept part of an existing same-head pending draft, run `--submit discard --interactive-confirm` first (then the same call with `--confirmed-preview` and the returned preview sha256), then reword, rewrite the ledger, rerun `--submit pending` and rerun the pending opener call as the Coordinator hand-back bullet states. It refuses with a named recovery on `--auto`, a missing
        `--interactive-confirm` (except `--submit pending`), a missing or non-pending/comment/approve `--submit`, a `--confirmed-preview` hash that no longer matches the body (re-run without it), an empty or
@@ -231,6 +235,7 @@ Every command of this route runs with the round's checkout as the launcher root 
      `commentUrl`, `openerPath` and `submitCommand` word for word with the line
      "Pending draft staged. Run Phase 4 in the interactive session: <submitCommand>."
      When the post result carries `operatorOnly` (findings with the angle `gate-evidence`, left out of the posted review), the hand-back also lists them for the operator.
+     When the post result carries `openEarlierItems` (the earlier items of a `review` round that are `not_addressed` or `not_checked`), the hand-back names each one with its status, so the operator sees them in the submit question.
      The coordinator writes the opener at `openerPath` (human author only), then reruns the first post's command with `--human-opener-file <openerPath>` added
      (the same repo, PR, gate, head SHA, ledger and Phase 3.5 judge flags, no `--interactive-confirm`), and hands back after that call succeeds.
      `<openerPath>` is the first result's `openerPath` word for word, and the hand-back carries the `submitCommand` of that second call.

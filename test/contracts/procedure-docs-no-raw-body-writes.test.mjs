@@ -103,6 +103,8 @@ const ALLOWLIST = [
   { file: "skills/docs/merge-preconditions.md", ctx: "prefer it over a raw gh pr edit --remove-reviewer" },
   { file: "skills/docs/decision-record-contract.md", ctx: "JSON line after the gh pr create" },
   { file: "commands/loop-enqueue.command.md", ctx: "do not call raw gh issue create" },
+  // The generated command catalog quotes the create-pr.mjs Usage line verbatim; it names the wrapped args only.
+  { file: "skills/docs/command-catalog.md", ctx: "create-pr.mjs [gh pr create args...] " },
 ];
 
 test("no procedure doc prescribes a raw `gh issue|pr create|edit|comment` in a command context", () => {

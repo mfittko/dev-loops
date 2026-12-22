@@ -37,6 +37,10 @@ test("parseReviewThreads normalizes fixture-backed review thread data", async ()
       id: "t-1",
       isResolved: false,
       reviewId: null,
+      viewerOpened: false,
+      rootCommentId: "c-1",
+      path: null,
+      line: null,
       untrusted: false,
       untrustedAuthors: [],
       isActionable: true,
@@ -49,6 +53,10 @@ test("parseReviewThreads normalizes fixture-backed review thread data", async ()
       id: "t-2",
       isResolved: true,
       reviewId: null,
+      viewerOpened: false,
+      rootCommentId: "c-2",
+      path: null,
+      line: null,
       untrusted: false,
       untrustedAuthors: [],
       isActionable: false,
@@ -61,6 +69,11 @@ test("parseReviewThreads normalizes fixture-backed review thread data", async ()
       id: "t-3",
       isResolved: false,
       reviewId: null,
+      viewerOpened: false,
+      // The fixture lists c-4 first, so c-4 opened the thread even though the sorted comments start with c-3.
+      rootCommentId: "c-4",
+      path: null,
+      line: null,
       untrusted: false,
       untrustedAuthors: [],
       isActionable: false,
@@ -145,6 +158,10 @@ test("parseReviewThreads preserves numeric review comment database ids for REST 
       id: "THREAD_123",
       isResolved: false,
       reviewId: null,
+      viewerOpened: false,
+      rootCommentId: "PRRC_node_9",
+      path: null,
+      line: null,
       untrusted: false,
       untrustedAuthors: [],
       isActionable: true,
@@ -249,6 +266,18 @@ test("parseReviewThreads attributes each thread to its root comment's review", (
     ],
   });
   assert.deepEqual(result.threads.map((thread) => thread.reviewId), ["PRR_1", null]);
+});
+
+test("parseReviewThreads exports the root comment id (before the id sort), the path and the line of each thread", () => {
+  const result = parseReviewThreads({
+    threads: [
+      { id: "t-1", isResolved: false, path: "src/a.mjs", line: 12, comments: [{ id: "PRRC_Zk", body: "root", author: { login: "x" } }, { id: "PRRC_aB", body: "reply", author: { login: "y" } }] },
+      { id: "t-2", isResolved: false, path: "src/b.mjs", line: null, comments: [{ id: "c-3", body: "c", author: { login: "x" } }] },
+      { id: "t-3", isResolved: false, path: "", comments: [{ id: "c-4", body: "d", author: { login: "x" } }] },
+    ],
+  });
+  assert.deepEqual(result.threads.map((thread) => [thread.rootCommentId, thread.path, thread.line]), [["PRRC_Zk", "src/a.mjs", 12], ["c-3", "src/b.mjs", null], ["c-4", null, null]]);
+  assert.deepEqual(result.comments.filter((comment) => comment.threadId === "t-1").map((comment) => comment.id), ["PRRC_Zk", "PRRC_aB"].sort((a, b) => a.localeCompare(b)));
 });
 
 // ADR 0238 / AC6: behavioral cases that exercise parseReviewThreads itself (not only the trust module).

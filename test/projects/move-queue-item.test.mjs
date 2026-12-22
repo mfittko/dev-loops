@@ -14,13 +14,26 @@ import {
   fieldsResponse as getFieldsResponse,
   issueSideItemsResponse,
   itemNodeResponse,
+  itemsByContentResponse,
 } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-function mockRunChild(responses) {
+// Ownership reads and the claim edit are answered by argv so they never shift the
+// positional graphql responses. Default: Copilot-assigned, so no claim runs.
+// `calls` records every gh argv in order.
+function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [], rawAssignees = null } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
+    calls.push(args);
+    if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) {
+      if (assignees instanceof Error) return { code: 1, stdout: "", stderr: assignees.message };
+      return { code: 0, stdout: rawAssignees ?? JSON.stringify({ assignees }), stderr: "" };
+    }
+    if (args[0] === "api" && args[1] === "user") {
+      return viewer === null ? { code: 1, stdout: "", stderr: "no auth" } : { code: 0, stdout: JSON.stringify({ login: viewer }), stderr: "" };
+    }
+    if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
     if (callIndex >= responses.length) {
       throw new Error(`Unexpected gh call #${callIndex + 1} (only ${responses.length} mocked)`);
     }
@@ -611,7 +624,7 @@ describe("move-queue-item", () => {
     it("moves by number an item the listing omits but projectItems returns", async () => {
       const calls = [];
       const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: "2392", toColumn: "Next Up" },
+        { repo: "mfittko/dev-loops", project: "1", item: "2392", toColumn: "In Progress" },
         {
           env: {},
           runChild: recordingRunChild(
@@ -724,7 +737,7 @@ describe("move-queue-item", () => {
     it("moves by node ID an item the listing omits", async () => {
       const calls = [];
       const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: "PVTI_new", toColumn: "Next Up" },
+        { repo: "mfittko/dev-loops", project: "1", item: "PVTI_new", toColumn: "In Progress" },
         {
           env: {},
           runChild: recordingRunChild(
@@ -1160,6 +1173,227 @@ describe("move-queue-item", () => {
       assert.equal(result.ok, true);
       assert.equal(result.item.newColumn, "Next Up");
       assert.equal("refinement" in result, false);
+    });
+  });
+
+  describe("QUEUE-NEXT-UP-OWNERSHIP (pickup-column move)", () => {
+    const REFINED_BODY = "## AC / DoD matrix\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n- none";
+    const ARGS = { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" };
+    const isEdit = (a) => a[0] === "issue" && a[1] === "edit";
+    const isMutation = (a) => a.some((x) => typeof x === "string" && /mutation/u.test(x));
+
+    // Backlog -> `toColumn` for issue #10; the body read only happens for the pickup column.
+    function responses({ pickup = true, write = true } = {}) {
+      return [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([STATUS_FIELD]) },
+        { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("Issue", 10), "Backlog")]) },
+        ...(pickup ? [{ payload: { body: REFINED_BODY } }] : []),
+        ...(write ? [{ payload: updateItemFieldResponse() }] : []),
+      ];
+    }
+
+    async function withCwd(fn) {
+      const dir = mkdtempSync(nodePath.join(tmpdir(), "move-queue-ownership-"));
+      try {
+        return await fn(dir);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    it("assigns @me to an unassigned issue before the Status mutation", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses(), { assignees: [], calls }) });
+        assert.equal(result.item.newColumn, "Next Up");
+        const edit = calls.findIndex(isEdit);
+        assert.ok(edit >= 0, "expected an issue edit");
+        assert.deepEqual(calls[edit].slice(-2), ["--add-assignee", "@me"]);
+        assert.ok(edit < calls.findIndex(isMutation), "the assignee write must precede the Status mutation");
+      });
+    });
+
+    it("refuses an issue assigned only to another human, or co-assigned with the viewer, with no write", async () => {
+      await withCwd(async (cwd) => {
+        for (const assignees of [[{ login: "alice" }], [{ login: "viewerlogin" }, { login: "alice" }]]) {
+          const calls = [];
+          await assert.rejects(
+            () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { assignees, viewer: "viewerlogin", calls }) }),
+            (err) => err.code === "ASSIGNED_TO_OTHER" && /alice/u.test(err.message) && !/viewerlogin/u.test(err.message)
+              && /dev-loops loop startup --pr <pr> --review/u.test(err.message),
+          );
+          assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+        }
+      });
+    });
+
+    it("moves an issue assigned to the viewer alone or to Copilot without an assignee write", async () => {
+      await withCwd(async (cwd) => {
+        for (const [assignees, viewer] of [[[{ login: "viewerlogin" }], "viewerlogin"], [[{ login: "copilot-swe-agent" }], null]]) {
+          const calls = [];
+          const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses(), { assignees, viewer, calls }) });
+          assert.equal(result.item.newColumn, "Next Up");
+          assert.equal(calls.some(isEdit), false);
+          assert.equal(calls.some((a) => a[0] === "api" && a[1] === "user"), viewer !== null);
+        }
+      });
+    });
+
+    it("refuses with no write when the assignee read fails", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        await assert.rejects(
+          () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { assignees: new Error("boom"), calls }) }),
+          /gh issue view 10 failed: boom/u,
+        );
+        assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+      });
+    });
+
+    it("refuses with no write when a human assignee needs a viewer login that cannot be resolved", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        await assert.rejects(
+          () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { assignees: [{ login: "alice" }], viewer: null, calls }) }),
+          /Unable to resolve the current GitHub viewer login/u,
+        );
+        assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+      });
+    });
+
+    it("refuses with no write when the assignee payload is malformed", async () => {
+      await withCwd(async (cwd) => {
+        for (const opts of [{ rawAssignees: "{}" }, { assignees: [{}, { login: "" }, null] }, { assignees: [{ login: "viewerlogin" }, {}], viewer: "viewerlogin" }]) {
+          const calls = [];
+          await assert.rejects(
+            () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { ...opts, calls }) }),
+            (err) => err instanceof Error && err.code === undefined && /fail closed/u.test(err.message),
+          );
+          assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
+        }
+      });
+    });
+
+    it("treats an assignee whose login differs from the viewer only in case as the viewer", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses(), { assignees: [{ login: "Me" }], viewer: "me", calls }) });
+        assert.equal(result.item.newColumn, "Next Up");
+        assert.equal(calls.some(isEdit), false);
+      });
+    });
+
+    it("reads no assignees for a move into another column", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main({ ...ARGS, toColumn: "In Progress" }, { env: {}, cwd, runChild: mockRunChild(responses({ pickup: false }), { assignees: [{ login: "alice" }], calls }) });
+        assert.equal(result.item.newColumn, "In Progress");
+        assert.equal(calls.some((a) => a[0] === "issue" && a[1] === "view"), false);
+      });
+    });
+  });
+
+  describe("QUEUE-NEXT-UP-PRIORITY-ORDER (pickup-column move)", () => {
+    const REFINED_BODY = "## AC / DoD matrix\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n- none";
+    const ARGS = { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" };
+    const isPosition = (a) => a.some((x) => typeof x === "string" && x.includes("updateProjectV2ItemPosition"));
+    const withLabels = (content, ...names) => ({ ...content, labels: { nodes: names.map((name) => ({ name })) } });
+    const listed = (id, number, status, ...names) => makeItemNode(id, withLabels(makeContent("Issue", number), ...names), status);
+    const positionResponse = { payload: { data: { updateProjectV2ItemPosition: { clientMutationId: null } } } };
+
+    // Resolution of issue #10 (status `from`, labels `names`), the gate read, the Status write, then `tail`.
+    function responses({ from = "Backlog", to = "Next Up", names = [], pickup = true, tail = [] } = {}) {
+      return [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([STATUS_FIELD]) },
+        { payload: issueSideItemsResponse([makeItemNode("PVTI_1", withLabels(makeContent("Issue", 10), ...names), from)]) },
+        ...(pickup && from !== "Next Up" ? [{ payload: { body: REFINED_BODY } }] : []),
+        ...(from !== to ? [{ payload: updateItemFieldResponse() }] : []),
+        ...tail,
+      ];
+    }
+
+    async function withCwd(fn) {
+      const dir = mkdtempSync(nodePath.join(tmpdir(), "move-queue-placement-"));
+      try {
+        return await fn(dir);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    it("places a prio:1 card after the last prio:1 card with one position call", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const board = itemsByContentResponse([
+          listed("PVTI_a", 1, "Next Up", "prio:0"),
+          listed("PVTI_b", 2, "Next Up", "prio:1"),
+          listed("PVTI_c", 3, "Backlog", "prio:1"),
+          listed("PVTI_d", 4, "Next Up", "prio:2"),
+        ]);
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ names: ["prio:1"], tail: [{ payload: board }, positionResponse] }), { calls }) });
+        assert.equal(result.item.newColumn, "Next Up");
+        assert.deepEqual(result.placement, { ok: true, afterId: "PVTI_b" });
+        const positions = calls.filter(isPosition);
+        assert.equal(positions.length, 1);
+        assert.ok(positions[0].includes("itemId=PVTI_1") && positions[0].includes("afterId=PVTI_b"));
+      });
+    });
+
+    it("places the card when no cwd is supplied (default Next Up name, no refinement gate)", async () => {
+      const calls = [];
+      const board = itemsByContentResponse([listed("PVTI_a", 1, "Next Up", "prio:0")]);
+      const result = await main(ARGS, { env: {}, runChild: mockRunChild(responses({ pickup: false, tail: [{ payload: board }, positionResponse] }), { calls }) });
+      assert.deepEqual(result.placement, { ok: true, afterId: "PVTI_a" });
+      assert.equal(calls.filter(isPosition).length, 1);
+    });
+
+    it("moves a card into an empty Next Up to the top", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ tail: [{ payload: itemsByContentResponse([]) }, positionResponse] }), { calls }) });
+        assert.deepEqual(result.placement, { ok: true, afterId: null });
+        assert.equal(calls.filter(isPosition)[0].some((x) => x.startsWith("afterId=")), false);
+      });
+    });
+
+    for (const [name, tail] of [
+      ["board read", [{ error: "gh: simulated read failure" }]],
+      ["position mutation", [{ payload: itemsByContentResponse([]) }, { error: "gh: simulated mutation failure" }]],
+    ]) {
+      it(`keeps the Status write and reports placement ok:false when the ${name} fails`, async () => {
+        await withCwd(async (cwd) => {
+          const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ tail })) });
+          assert.equal(result.item.newColumn, "Next Up");
+          assert.equal(result.placement.ok, false);
+          assert.match(result.placement.reason, /simulated (read|mutation) failure/u);
+          assert.match(result.placement.reason, /queue reorder/u);
+          assert.match(result.placement.recovery, /^operator/u);
+        });
+      });
+    }
+
+    it("makes no position call for a move that leaves the Status unchanged", async () => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ from: "Next Up" }), { calls }) });
+        assert.equal(result.item.unchanged, true);
+        assert.equal(result.placement, undefined);
+        assert.equal(calls.some(isPosition), false);
+      });
+    });
+
+    it.each(["Backlog", "In Progress", "Done"])("makes no position call for a move into %s", async (column) => {
+      await withCwd(async (cwd) => {
+        const calls = [];
+        const result = await main({ ...ARGS, toColumn: column }, { env: {}, cwd, runChild: mockRunChild(responses({ from: column === "Backlog" ? "In Progress" : "Next Up", to: column, pickup: false }), { calls }) });
+        assert.equal(result.item.newColumn, column);
+        assert.equal(result.placement, undefined);
+        assert.equal(calls.some(isPosition), false);
+      });
     });
   });
 

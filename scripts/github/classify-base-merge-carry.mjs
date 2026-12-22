@@ -73,7 +73,7 @@ async function hunkDigest(bareGit, base, head, filePath) {
   const kept = [...header.filter((l) => /^(old|new|deleted file|new file) mode /.test(l)), ...(start === -1 ? [] : out.slice(start).filter((l) => /^[-+\\]/.test(l)))];
   return createHash("sha256").update(kept.join("\n")).digest("hex");
 }
-// Path bytes are decoded as latin1 (one-to-one), so distinct non-UTF-8 paths stay distinct; the gate-tooling matcher only matches ASCII directory names and file-name tokens.
+// Path bytes are decoded as latin1 (one-to-one), so distinct non-UTF-8 paths stay distinct.
 // A criss-cross history has several merge bases; any ambiguity fails closed.
 async function singleMergeBase(runGit, repoRoot, baseRef, head) {
   const bases = lines(await git(runGit, repoRoot, ["merge-base", "--all", baseRef, head]));
@@ -81,7 +81,7 @@ async function singleMergeBase(runGit, repoRoot, baseRef, head) {
   return bases[0];
 }
 
-export async function computeBaseMergeCarry({ prevHead, headSha, baseRef, repoRoot, runGit = runPinnedGit, ignoreGateTooling = false }) {
+export async function computeBaseMergeCarry({ prevHead, headSha, baseRef, repoRoot, runGit = runPinnedGit }) {
   try {
     const anc = await runGit(["merge-base", "--is-ancestor", prevHead, headSha], { repoRoot });
     if (anc.code === 1) throw new Error("prev-head is not an ancestor of head-sha");
@@ -132,13 +132,17 @@ export async function computeBaseMergeCarry({ prevHead, headSha, baseRef, repoRo
     return classifyBaseMergeCarry({
       sourceHead: prevHead, newHead: headSha, prBlobsBefore, prBlobsAfter,
       baseDeltaPaths, conflictResolutionHunks, resolutionPaths: [...resolutionPaths].sort(), resolutionMerges, prHunkDigests: Object.fromEntries(digestEntries),
-    }, { ignoreGateTooling });
+    });
   } catch (error) {
     return classifyBaseMergeCarry({ sourceHead: prevHead, newHead: headSha, detectionError: error instanceof Error ? error.message : String(error) });
   }
 }
 
 export async function main(argv = process.argv.slice(2), { repoRoot = process.cwd(), runGit = runPinnedGit } = {}) {
+  if (argv.includes("--help")) {
+    process.stdout.write(`${USAGE}\n`);
+    return;
+  }
   try {
     const { values } = parseArgs({
       args: argv,

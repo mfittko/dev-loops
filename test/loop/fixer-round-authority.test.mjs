@@ -1,6 +1,7 @@
 // Fixer emitter round authority, decided in memory: every fact arrives through a fake reader that logs its call, no process starts and no repository is built.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { BLOCKED_BY_OPERATOR_STEPS } from "@dev-loops/core/loop/gate-fanin";
 import { decideFixerRoundAuthority } from "../../scripts/loop/_fixer-round-authority.mjs";
 import { Refusal } from "../../scripts/loop/_fixer-admission.mjs";
 import { WorkOrderRefusal } from "../../scripts/github/_work-order-protocol.mjs";
@@ -90,7 +91,7 @@ test("a call with no act-list file, or a gate other than draft_gate and pre_appr
 test("a posted verdict blocked with no findings cause refuses blocked_without_findings and names the next step of each cause and sets recovery to them", async () => {
   const cases = [
     ["pre_approval_gate", ["unticked_checkboxes", "ci"], "rerun the pre_approval_gate at the current head so the acceptance-criteria and pr-checklist reviewers assess each unticked row; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails"],
-    ["draft_gate", ["size_budget", "ci"], "operator: approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails"],
+    ["draft_gate", ["size_budget", "ci"], "operator: approve the merge at this head for a size escalate, or fix the size evidence for a size block; wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails"],
   ];
   for (const [gate, blockedBy, steps] of cases) {
     const io = makeIo({ markers: { [gate]: { blockedBy } } });
@@ -101,6 +102,21 @@ test("a posted verdict blocked with no findings cause refuses blocked_without_fi
     assert.equal(error.recovery, steps);
     assert.doesNotMatch(error.message, /\btick\b/i);
     assert.ok(!io.ev.some((e) => e.startsWith("count")), "the refusal comes before any round count");
+  }
+});
+
+test("a --ci-file order after a verdict blocked only by ci is admitted, and the ci step names the ci_red fixer route", async () => {
+  for (const gate of ["draft_gate", "pre_approval_gate"]) {
+    const io = makeIo({ markers: { [gate]: { blockedBy: ["ci"] } }, cap: 0 });
+    assert.deepEqual(await decideFixerRoundAuthority(args({ gate, ciActFile: "act.json" }), io), { capRoundHead: HEAD });
+  }
+  assert.match(BLOCKED_BY_OPERATOR_STEPS.ci, /fix_ci_failure/);
+});
+
+test("a --ci-file order still refuses blocked_without_findings when ci is mixed with another no-findings cause or the cause is not ci", async () => {
+  for (const blockedBy of [["ci", "size_budget"], ["unticked_checkboxes", "ci"], ["size_budget"], ["unticked_checkboxes"]]) {
+    const error = await catches(decideFixerRoundAuthority(args({ ciActFile: "act.json" }), makeIo({ markers: { draft_gate: { blockedBy } } })));
+    assert.equal(error?.refusal, "blocked_without_findings", blockedBy.join(","));
   }
 });
 
@@ -403,7 +419,7 @@ test("a ledger-less head resolves its raw round with no PR base, so a base-only 
 // low_floor (GATE-EXEC-LOW-ROUND-FLOOR)
 
 const LOW_NIT = { lowNitOnly: true, actSeverities: ["nit"], guardParsed: [withFp({ ...BASE, severity: "nit", summary: "rename the local" })] };
-const LOW_FLOOR = (where) => `low_floor (GATE-EXEC-LOW-ROUND-FLOOR): act list act.json holds only low or nit items ${where}; low and nit findings no longer reach the fixer`;
+const LOW_FLOOR = (where) => `low_floor (GATE-EXEC-LOW-ROUND-FLOOR): act list act.json holds only nit items ${where}; nit findings no longer reach the fixer`;
 
 test("a nit-only act list below the cap is fixed in draft round 1 and refused in any later round", async () => {
   for (const severity of ["nit", " nit", " nit "]) {
@@ -426,14 +442,15 @@ test("a low act item, a mixed list and an empty severity list are not refused by
   assert.deepEqual(await decideFixerRoundAuthority(args({ lowNitOnly: false, actSeverities: ["nit"] }), makeIo({ rounds: 2, round: 2, cap: 4 })), { capRoundHead: HEAD }, "the floor reads only a low-or-nit-only list");
 });
 
-test("a low-fix-capped round refuses a low or nit list with the pre_approval_gate wording, and only for a low-or-nit-only list", async () => {
-  const capped = (over) => makeIo({ rounds: 1, cap: 4, resolve: () => ({ lowFixCapped: true, round: 1, cap: 4 }), ...over });
-  for (const [gate, severity] of [["pre_approval_gate", "low"], ["pre_approval_gate", "nit"], ["draft_gate", "low"]]) {
-    const error = await catches(decideFixerRoundAuthority(args({ ...LOW_NIT, gate, actSeverities: [severity] }), capped()));
-    assert.equal(error.refusal, "low_floor");
-    assert.equal(error.message, LOW_FLOOR("at pre_approval_gate"));
+// ADR 4083: replays PR 2945 round 5 and L166 (a judge-kept low reaches the fixer at pre_approval_gate, where the resolver counts round 0 and lowFixCapped is true).
+test("a pre_approval_gate act list holding a low reaches the fixer, and a nit-only list is refused", async () => {
+  const capped = (over) => makeIo({ rounds: 1, cap: 4, resolve: () => ({ lowFixCapped: true, round: 0, cap: 4 }), ...over });
+  for (const actSeverities of [["low"], ["low", "nit"], ["medium"]]) {
+    assert.deepEqual(await decideFixerRoundAuthority(args({ ...LOW_NIT, lowNitOnly: !actSeverities.includes("medium"), gate: "pre_approval_gate", actSeverities }), capped()), { capRoundHead: HEAD }, JSON.stringify(actSeverities));
   }
-  assert.deepEqual(await decideFixerRoundAuthority(args({ gate: "pre_approval_gate", actSeverities: ["medium"] }), capped()), { capRoundHead: HEAD });
+  const error = await catches(decideFixerRoundAuthority(args({ ...LOW_NIT, gate: "pre_approval_gate", actSeverities: ["nit"] }), capped()));
+  assert.equal(error.refusal, "low_floor");
+  assert.equal(error.message, LOW_FLOOR("outside draft_gate round 1"));
 });
 
 test("a nit-only act list at the cap round is refused outside round 1 and a low list reaches the fixer", async () => {

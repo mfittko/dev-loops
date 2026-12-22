@@ -45,7 +45,7 @@ A short orientation paragraph introduces the document; normative rules live only
 
 ## Reference syntax
 
-Use `&lt;!-- rule-ref: RULE-ID --&gt;` next to a cross-reference when a machine-checkable reference is useful. Markdown links may also use the rule ID as link text.
+Use `&lt;!-- rule-ref: RULE-ID --&gt;` next to a cross-reference when a machine-checkable reference is useful. Markdown links may also use the rule ID as link text. A rule-ref marker in a role template (`agents/templates/<role>.md`) delivers the ID to the role without the rule body; only the comment form is cite-only, and a markdown link with the rule ID as its text still inlines the rule.
 
 ## Cross-references
 

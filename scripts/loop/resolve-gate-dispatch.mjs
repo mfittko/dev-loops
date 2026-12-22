@@ -9,9 +9,10 @@ import {
   resolveLightMode,
   GATE_FULL_LABEL,
 } from "@dev-loops/core/config";
-import { detectScope } from "./detect-change-scope.mjs";
+import { detectScope, detectVersionOnlyManifests } from "./detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
 import { DIFF_ISOLATION_FLAGS, readFullLabel } from "../github/write-gate-context.mjs";
+import { readLightTrack } from "../github/_gate-light-track-grant.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { formatCliError } from "../_core-helpers.mjs";
@@ -31,8 +32,9 @@ Options:
   --head <ref>                 Head ref; ignored unless --base is also set
   --full-label                 PR has the ${GATE_FULL_LABEL} label (forces full fan-out)
   --inline-severities <csv>    Comma-separated severities from the inline pass (escalation phase)
-  --repo <owner/name>          With --pr and without --full-label, read the live PR label; a failed read counts as labelled
-  --pr <number>                PR number for the live label read (requires --repo)
+  --repo <owner/name>          With --pr and without --full-label, read the live PR label; a failed read counts as labelled.
+                               With --pr, an over_threshold result that a grant could lift to inline also reads the operator's light-track grant (keyed hosts only)
+  --pr <number>                PR number for the live label and grant reads (requires --repo)
   --help, -h                   Show this help
 The light-mode cap reads the weighted wholeLogicLoc from the size budget and the non-doc file
 count. It is the shared lightModeCapState predicate, which --lightweight startup eligibility
@@ -43,7 +45,11 @@ Output (stdout, JSON):
   { "ok": true, "gate": "draft", "scope": { "ok": true, "filesChanged": 9, "linesChanged": 300 }, "mode": "full_fanout", "reason": "over_threshold", "threshold": { "maxFiles": 2, "maxLines": 20, "riskPaths": [] }, "angles": [...], "groups": [...], "floors": {...} }
   { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "risk_path_touch"|"config_source_touch", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...} }
   { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "size_outcome_escalate"|"size_outcome_block"|"size_outcome_t1"|"size_outcome_unavailable"|"unclassifiable_diff", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...} }
+  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "inline", "reason": "operator_light_track", "source": "issue #42"|"PR #7", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...}, "lightTrack": { "granted": true, "source": "issue #42", "recovery": null } }
+  { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "over_threshold", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...}, "lightTrack": { "granted": false, "source": null, "recovery": "ask the light-track question for ..." } }
   { "ok": true, "gate": "draft", "scope": { "ok": false, ... }, "mode": "full_fanout", "reason": "scope_detection_failed", "threshold": null }
+The "lightTrack" key appears only when the grant was read (an over_threshold result with --repo and --pr that a grant could lift to inline).
+An operator_light_track result changes the gate execution mode only: pass no --lightweight flag downstream.
 Error output (stderr, JSON, the shared CLI error format — see formatCliError):
   { "ok": false, "error": "...", "recovery"?: "...", "hint"?: "run with --help for usage" }
 
@@ -146,7 +152,7 @@ function detectChangedFiles({ base, head, cwd }) {
   }
 }
 
-export async function run(argv, { run: runner } = {}) {
+export async function run(argv, { run: runner, env = process.env } = {}) {
   let opts;
   try {
     opts = parseCliArgs(argv);
@@ -230,15 +236,25 @@ export async function run(argv, { run: runner } = {}) {
     // file-kind-based lower bound of write-gate-context.mjs's authoritative
     // category-aware set, except that gate:full returns the full static pool
     // here. Both entry points still share this composer's floor determination.
-    const decision = resolveReviewProportionality(config, opts.gate, {
+    const facts = {
       scope,
       changedFiles,
       sizeOutcome,
       hasFullLabel: opts.hasFullLabel,
       inlineFindingSeverities: opts.inlineFindingSeverities,
-    });
+      versionOnlyManifests: detectVersionOnlyManifests({ base: opts.base, head: opts.head, cwd: process.cwd() }),
+    };
+    let decision = resolveReviewProportionality(config, opts.gate, facts);
+    // Lazy grant read: only an over-threshold PR with a known repo and number reads it, and only when the lifted predicate (the grant assumed)
+    // returns inline. Otherwise the over_threshold decision stands and nothing is read, as before the light track.
+    let lightTrack = null;
+    if (decision.reason === "over_threshold" && opts.repo != null
+      && resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true }).mode === "inline") {
+      lightTrack = await readLightTrack({ repo: opts.repo, pr: opts.pr, boundary: "dispatch", env, runChild: runner });
+      if (lightTrack.granted) decision = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true, lightTrackSource: lightTrack.source });
+    }
     process.exitCode = emitResult(
-      { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, threshold, angles: decision.angles, groups: decision.groups, floors: decision.floors },
+      { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, ...(decision.source ? { source: decision.source } : {}), threshold, angles: decision.angles, groups: decision.groups, floors: decision.floors, ...(lightTrack ? { lightTrack } : {}) },
       { jq: opts.jq, silent: opts.silent, fields: opts.fields },
     );
   } catch (err) {

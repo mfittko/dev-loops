@@ -18,6 +18,10 @@ import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";
 
+// The ready flip is the fail-closed point for these two checks (ADR 4129); `pr create` only warns.
+export const COMMENT_DISCIPLINE_RECOVERY = "run `dev-loops-run --repo-root <checkout> scripts/loop/emit-worker-work-order.mjs --role developer --harness <claude|pi|codex> --repo <owner/name> --pr <n> --instruction-file <path>` with a correction that names the flagged lines, dispatch its pointer, then rerun the ready flip";
+export const PR_BODY_SPEC_RECOVERY = "run `dev-loops-run --repo-root <checkout> cli/index.mjs pr edit --repo <owner/name> --pr <n> --body-file <file>` so the body carries the sections named in the error (skeleton: skills/dev-loop/templates/pr-body.md), then rerun the ready flip";
+
 const USAGE = `Usage: ready-for-review.mjs --repo <owner/name> --pr <number>
 Wrapper around gh pr ready that enforces gate-evidence validation and the
 fail-closed PR size budget (gates.size): a block outcome (an evidence failure:
@@ -228,7 +232,9 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     repoRoot,
   });
   if (adrTripwire.outcome === "block") {
-    throw new Error(`PR #${options.pr} blocked by the ADR tripwire: ${adrTripwire.reasons.join("; ")}`);
+    const blocked = new Error(`PR #${options.pr} blocked by the ADR tripwire: ${adrTripwire.reasons.join("; ")}`);
+    blocked.recovery = `Per ADR-OVER-WAIVER (skills/docs/decision-record-contract.md), add a docs/decisions/NNNN-*.md record to the PR, or get an operator adr-tripwire:allow line for a deliberate no-ADR case; then run ${skipCiPrecondition === true ? "node <dev-loops-package-root>/scripts/github/restore-ready.mjs" : "node <dev-loops-package-root>/cli/index.mjs pr ready-for-review"} --repo ${options.repo} --pr ${options.pr}`;
+    throw blocked;
   }
   // A PR that changes the .devloops standingAuthorizations block also needs a
   // fresh head-pinned human approval, even with its decision record present.
@@ -256,7 +262,7 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     repoRoot,
   });
   if (commentDiscipline.outcome === "block") {
-    throw new Error(`PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`);
+    throw Object.assign(new Error(`PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`), { recovery: COMMENT_DISCIPLINE_RECOVERY });
   }
   // Fail-closed PR-description contract for a TRACKER-BACKED PR (issue #1863):
   // mirrors pre-pr-ready-gate.mjs's guard on the raw `gh pr ready` path — no
@@ -270,7 +276,7 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: specIssues })
     : null;
   if (prBodySpec && !prBodySpec.ok) {
-    throw new Error(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`);
+    throw Object.assign(new Error(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`), { recovery: PR_BODY_SPEC_RECOVERY });
   }
   // restore-ready's seam (skipCiPrecondition) skipped CI, so the marker
   // verdict read above is the ONLY evidence the head is still clean; re-read

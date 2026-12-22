@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, WORKER_RULE_BLOCK, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mjs";
 import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mjs";
 import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
@@ -125,9 +125,8 @@ for (const harness of ["claude", "pi", "codex"]) {
         assert.equal(resumed.workOrderRef, first.workOrderRef);
         assert.equal(resumed.workOrderDigest, first.workOrderDigest);
         assert.notEqual(resumed.executionIdentity, first.executionIdentity);
-        const scoped = (await emit(ctx, harness, entry, ["--allowed-file", "src/a.mjs"])).out;
-        assert.notEqual(scoped.workOrderDigest, first.workOrderDigest);
-        assert.notEqual(scoped.workOrderRef, first.workOrderRef);
+        const plan = JSON.parse(await readFile(first.planPath, "utf8"));
+        assert.equal("allowedFiles" in plan.workOrder, false);
       });
     });
   }
@@ -209,6 +208,59 @@ test("fresh Codex issue dispatch pins the three required bootstrap contracts", a
   });
 });
 
+test("4225: a fresh --ux-refine emission carries startup.uxRefine on every harness", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    for (const harness of ["claude", "pi", "codex"]) {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", harness, "--repo", "o/r", "--issue", "42", "--ux-refine", "--auto", "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 0, `${harness}: ${result.stderr}`);
+      const { workOrder } = JSON.parse(await readFile(JSON.parse(result.stdout).planPath, "utf8"));
+      assert.deepEqual(workOrder.startup, { uxRefine: true, auto: true }, harness);
+      assert.deepEqual(workOrder.target, { repo: "o/r", issue: 42 }, harness);
+    }
+  });
+});
+
+test("4237: a --ux-refine unit is keyed ux-<n>, leaves the issue unit current, and a second one supersedes the first", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    const emit = async (...extra) => {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", ...extra, "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const pullCode = async (out) => (await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmp], { cwd: dir })).code;
+    const impl = await emit();
+    const ux1 = await emit("--ux-refine");
+    assert.equal(impl.workOrderRef.includes("#42:"), true);
+    assert.match(ux1.workOrderRef, /^coordinator:o\/r#ux-42:fresh:[0-9a-f]{12}$/);
+    assert.equal(await pullCode(impl), 0, "the implementation unit stays current");
+    assert.equal(await pullCode(ux1), 0, "the ux-<n> ref pulls");
+    const ux2 = await emit("--ux-refine", "--auto");
+    assert.notEqual(await pullCode(ux1), 0, "a second --ux-refine start supersedes the first");
+    assert.equal(await pullCode(ux2), 0);
+  });
+});
+
+test("4225: a fresh --ux-refine emission refuses without --issue and with --lightweight, each with a recovery", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    for (const extra of [["--pr", "7"], ["--issue", "42", "--lightweight"]]) {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--ux-refine", ...extra, "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 1, JSON.stringify(extra));
+      const refusal = JSON.parse(result.stdout);
+      assert.equal(refusal.ok, false);
+      assert.match(refusal.error, /--ux-refine takes --issue <n> and no other selector/);
+      assert.match(refusal.recovery, /--issue <n> \[--lightweight \| --ux-refine\]/);
+    }
+  });
+});
+
+test("4225: --ux-refine applies only to --entry fresh", async () => {
+  await withDirs(async (ctx) => {
+    const result = await runNode(script, ["--input", ctx.input, "--repo", "o/r", "--harness", "claude", "--entry", "direct", "--ux-refine", "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stdout).error, /--ux-refine.*apply only to --entry fresh/);
+  });
+});
+
 test("coordinator pulls deliver only the current entry and harness with the hand-back contract", async () => {
   const harnessHeading = { claude: "Claude CLI invocation", pi: "Pi CLI invocation", codex: "Codex bootstrap" };
   await withDirs(async (ctx) => {
@@ -226,7 +278,7 @@ test("coordinator pulls deliver only the current entry and harness with the hand
         assert.equal(template.code, 0, template.stderr);
         assert.equal(template.stdout.includes("## Fresh entry"), entry === "fresh");
         assert.deepEqual(Object.values(harnessHeading).filter((title) => template.stdout.includes(`## ${title}`)), [heading]);
-        assert.match(template.stdout, /After reading the handoff, load the public `dev-loop` skill \(`skills\/dev-loop\/SKILL\.md`\)/);
+        assert.match(template.stdout, /After reading the handoff, apply these `dev-loop` skill rules before executing `nextAction`: `DEV-LOOP-PREFLIGHT-PR-GATE`/);
         assert.match(template.stdout, /Hand back only at the run-ending cases in \[Unit coordinator boundaries\]/);
         assert.match(template.stdout, /startup-output path your unit ran.*openQuestions/);
         assert.match(template.stdout, /After opening the draft, reuse the existing envelope/);
@@ -268,7 +320,7 @@ test("Codex bootstrap refuses missing, empty, directory and redirected emitting 
     const loop = path.join(toolchain, "scripts/loop");
     await mkdir(loop, { recursive: true });
     await copyFile(script, path.join(loop, path.basename(script)));
-    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
+    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
       await symlink(path.resolve(relative), path.join(toolchain, relative));
     }
     const args = ["--input", ctx.input, "--repo", "o/r", "--harness", "codex", "--entry", "direct"];
@@ -294,7 +346,7 @@ test("Codex contract-only changes get a new reference and preserve the original 
     await mkdir(loop, { recursive: true });
     const isolatedScript = path.join(loop, path.basename(script));
     await copyFile(script, isolatedScript);
-    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
+    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
       await symlink(path.resolve(relative), path.join(toolchain, relative));
     }
     // The fourth file is the handoff read the context pins from the emitting toolchain.
@@ -402,7 +454,7 @@ test("C9 every cited rule owner exists as a rule marker in its document", () => 
 
 test("3098: the coordinator context cites PRE-PR-BEFORE-FIRST-PUSH; its template renders the worker rule block and the bare agent type sentence", () => {
   assert.ok(RULE_REFERENCES.operationalRules.includes("skills/docs/pre-pr-review-contract.md#PRE-PR-BEFORE-FIRST-PUSH"));
-  assert.equal(renderCoordinatorWorkOrder({ target: { repo: "o/r" } }).includes(WORKER_RULE_BLOCK), false, "the context holds no worker rules");
+  assert.equal(renderCoordinatorWorkOrder({ target: { repo: "o/r" } }).includes("## Worker rules"), false, "the context holds no worker rules heading");
   const template = readFileSync("agents/templates/coordinator.md", "utf8");
   assert.ok(template.includes("Dispatch a dev-loops child by its bare agent type (`developer`, `fixer`, `review`, `judge`) when `loop claude-launch` rendered an override for that role."));
   assert.ok(TEMPLATE_WORKER_RULES.includes("OPS-NO-INLINE-INTERPRETER"));
@@ -469,6 +521,94 @@ test("Claude coordinator dispatch carries the dev-loop model resolved from the c
     assert.equal(result.code, 0, result.stderr);
     assert.equal(out.dispatchPayload.model, "sonnet");
     assert.equal(out.workOrderDigest, zero.workOrderDigest);
-    for (const harness of ["pi", "codex"]) assert.equal("model" in (await emit(ctx, harness, "direct")).out.dispatchPayload, false);
+    assert.equal("model" in (await emit(ctx, "codex", "direct")).out.dispatchPayload, false);
+  });
+});
+
+test("Pi coordinator dispatch carries the dev-loop Pi model from the consumer .devloops; zero config adds none (#4169)", async () => {
+  await withDirs(async (ctx) => {
+    assert.equal("model" in (await emit(ctx, "pi", "direct")).out.dispatchPayload, false);
+    await writeFile(path.join(ctx.dir, ".devloops"), JSON.stringify({ version: 1, models: { tiers: { low: { pi: "pi-low" } }, roleTiers: { "dev-loop": "low" } } }));
+    const { result, out } = await emit(ctx, "pi", "direct");
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(out.dispatchPayload.model, "pi-low");
+  });
+});
+
+test("an invalid .devloops refuses a fresh Pi emission, and the next emission with a valid file succeeds (#4169)", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    const args = ["--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "42", "--tmp-root", tmp];
+    await writeFile(path.join(dir, ".devloops"), "{ not json");
+    const refused = await runNode(script, args, { cwd: dir });
+    assert.equal(refused.code, 1);
+    assert.equal(JSON.parse(refused.stdout).ok, false);
+    assert.match(JSON.parse(refused.stdout).error, /config_load_failed/);
+    assert.equal(existsSync(tmp), false);
+    await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, models: { roles: { "dev-loop": "pi-dev-loop" } } }));
+    const emitted = await runNode(script, args, { cwd: dir });
+    assert.equal(emitted.code, 0, emitted.stderr);
+    assert.equal(JSON.parse(emitted.stdout).dispatchPayload.model, "pi-dev-loop");
+  });
+});
+
+test("--operator-focus-file stores a normalized copy and operatorFocus on the fresh, queue and direct entries", async () => {
+  await withDirs(async (ctx) => {
+    const focusFile = path.join(ctx.dir, "focus.json");
+    await writeFile(focusFile, JSON.stringify({ round: "Ship  the <fix>", items: [{ fingerprint: "fp1", decision: "defer" }] }));
+    const entries = [["fresh", ["--issue", "42"]], ["queue", ["--input", ctx.input]], ["direct", ["--input", ctx.input]]];
+    for (const [entry, args] of entries) {
+      const base = ["--entry", entry, "--harness", "claude", "--repo", "o/r", "--tmp-root", ctx.tmp, ...args];
+      const plain = JSON.parse((await runNode(script, base, { cwd: ctx.dir })).stdout);
+      assert.equal(Object.hasOwn(JSON.parse(await readFile(plain.planPath, "utf8")).workOrder, "operatorFocus"), false);
+      const emitted = await runNode(script, [...base, "--operator-focus-file", focusFile], { cwd: ctx.dir });
+      assert.equal(emitted.code, 0, emitted.stderr);
+      const out = JSON.parse(emitted.stdout);
+      const { operatorFocus } = JSON.parse(await readFile(out.planPath, "utf8")).workOrder;
+      assert.deepEqual({ round: operatorFocus.round, items: operatorFocus.items }, { round: "Ship the fix", items: [{ fingerprint: "fp1", decision: "defer" }] });
+      assert.deepEqual(JSON.parse(await readFile(operatorFocus.path, "utf8")), { round: "Ship the fix", items: operatorFocus.items });
+      assert.notEqual(out.workOrderDigest, plain.workOrderDigest, entry);
+      // The same focus bytes give the same digest and unit.
+      const again = JSON.parse((await runNode(script, [...base, "--operator-focus-file", focusFile], { cwd: ctx.dir })).stdout);
+      assert.equal(again.workOrderDigest, out.workOrderDigest);
+      assert.equal(again.workOrderRef, out.workOrderRef);
+      // Changed focus bytes are another unit that supersedes the earlier one.
+      await writeFile(focusFile, JSON.stringify({ round: "Another decision" }));
+      const changed = JSON.parse((await runNode(script, [...base, "--operator-focus-file", focusFile], { cwd: ctx.dir })).stdout);
+      assert.notEqual(changed.workOrderDigest, out.workOrderDigest);
+      assert.notEqual(changed.workOrderRef, out.workOrderRef);
+      const pull = await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+      assert.equal(JSON.parse(pull.stdout).refusal, "dispatch_reference_mismatch", entry);
+      await writeFile(focusFile, JSON.stringify({ round: "Ship  the <fix>", items: [{ fingerprint: "fp1", decision: "defer" }] }));
+    }
+  });
+});
+
+test("--operator-focus-file refuses an empty value with a recovery", async () => {
+  await withDirs(async (ctx) => {
+    const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", ctx.tmp, "--operator-focus-file", ""], { cwd: ctx.dir });
+    assert.equal(result.code, 1);
+    const refusal = JSON.parse(result.stdout);
+    assert.match(refusal.error, /must not be an empty value/);
+    assert.match(refusal.recovery, /omit the flag/);
+    assert.equal(existsSync(path.join(ctx.tmp, "coordinator-work-orders")), false);
+  });
+});
+
+test("--operator-focus-file refuses a malformed file before materialization, and refuses without --harness", async () => {
+  await withDirs(async (ctx) => {
+    const focusFile = path.join(ctx.dir, "focus.json");
+    for (const body of ["{nope", JSON.stringify({ round: "x", extra: 1 })]) {
+      await writeFile(focusFile, body);
+      const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", ctx.tmp, "--operator-focus-file", focusFile], { cwd: ctx.dir });
+      assert.equal(result.code, 1);
+      const refusal = JSON.parse(result.stdout);
+      assert.equal(refusal.refusal, "invalid_operator_focus");
+      assert.match(refusal.error, /GATE-EXEC-OPERATOR-FOCUS/);
+      assert.match(refusal.recovery, /gate check-operator-focus --operator-focus-file .*fix the file, then emit again/);
+      assert.equal(existsSync(path.join(ctx.tmp, "coordinator-work-orders")), false);
+    }
+    const bare = await runNode(script, ["--input", ctx.input, "--repo", "o/r", "--operator-focus-file", focusFile], { cwd: ctx.dir });
+    assert.equal(bare.code, 1);
+    assert.match(JSON.parse(bare.stdout).error, /needs --harness and --entry/);
   });
 });

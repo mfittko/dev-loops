@@ -149,6 +149,6 @@ test("the CLI source carries no independent membership/union/additive classifier
 
 test("gate dispatch instructions use the context harness for Pi and Codex model selection", () => {
   const skill = read("skills/copilot-pr-followup/SKILL.md");
-  assert.match(skill, /harness: context\.harness, kind: "angle"/);
-  assert.doesNotMatch(skill, /role: angle, harness: "pi", kind: "angle"/);
+  assert.match(skill, /gate resolve-role --gate <operation> --angle <angle> --harness <harness>/);
+  assert.doesNotMatch(skill, /--angle <angle> --harness pi/);
 });

@@ -60,38 +60,27 @@ test("--scan lists the renamed identifier and the removed sentence still referen
   assert.equal((await validatePrePrReview({ cwd: dir })).ok, false);
 }));
 
-test("record refuses with pre_pr_stale_surface_unaddressed, then succeeds once the hits are fixed", withRepo(async (dir) => {
-  const refused = await run(dir, record);
-  assert.equal(refused.code, 1);
-  assert.equal(refused.err.code, "pre_pr_stale_surface_unaddressed");
-  assert.match(refused.err.error, /test\/pin\.test\.mjs:1/);
-  assert.equal((await validatePrePrReview({ cwd: dir })).ok, false);
-  write(dir, "test/pin.test.mjs", "const pinned = \"Reworded.\";\n");
-  write(dir, "src/use.mjs", "import { currentHelperName } from \"./helper.mjs\";\ncurrentHelperName();\n");
-  git(dir, "commit", "-q", "-a", "-m", "fix stale surface");
-  assert.equal((await run(dir, record)).code, 0);
+test("record accepts a branch whose hits stay unaddressed (advisory only, ADR 4077)", withRepo(async (dir) => {
+  assert.equal((await run(dir, ["--scan", "--base", "main"])).out.staleSurfaceHits.length > 0, true);
+  const written = await run(dir, record);
+  assert.equal(written.code, 0);
   assert.equal((await validatePrePrReview({ cwd: dir })).ok, true);
 }));
 
-test("a skips-file entry with a reason addresses a hit; an empty reason does not", withRepo(async (dir) => {
-  const skips = path.join(dir, "..", `skips-${path.basename(dir)}.json`);
-  const entries = (reason) => [{ site: "test/pin.test.mjs", reason }, { site: "src/use.mjs:1-2", reason }];
-  writeFileSync(skips, JSON.stringify(entries("  ")));
-  assert.equal((await run(dir, [...record, "--skips-file", skips])).err.code, "pre_pr_stale_surface_unaddressed");
-  writeFileSync(skips, JSON.stringify(entries("kept on purpose")));
-  assert.equal((await run(dir, [...record, "--skips-file", skips])).code, 0);
-  rmSync(skips);
+test("record mode no longer takes --skips-file", withRepo(async (dir) => {
+  const skips = path.join(dir, "skips.json");
+  writeFileSync(skips, "[]");
+  const refused = await run(dir, [...record, "--skips-file", skips]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.err.error, /skips-file/);
+  assert.equal((await validatePrePrReview({ cwd: dir })).ok, false);
 }));
 
-test("a truncated hit list needs a skip naming stale-surface-hits-truncated", withRepo(async (dir) => {
-  const { scanPrePrStaleSurface, requireStaleSurfaceAddressed } = await import("../../scripts/loop/_pre-pr-stale-surface.mjs");
+test("a truncated scan still reports truncation and needles for the reviewer", withRepo(async (dir) => {
+  const { scanPrePrStaleSurface } = await import("../../scripts/loop/_pre-pr-stale-surface.mjs");
   const scan = await scanPrePrStaleSurface({ cwd: dir, base: "main", staleSurface: () => ({ hits: [], truncated: true, truncatedNeedles: [{ needle: "x" }] }) });
   assert.equal(scan.staleSurfaceTruncated, true);
   assert.deepEqual(scan.truncatedNeedles, [{ needle: "x" }]);
-  assert.throws(() => requireStaleSurfaceAddressed(scan, []), /stale-surface-hits-truncated/);
-  const skip = (reason) => [{ sites: [{ site: "stale-surface-hits-truncated", status: "skipped", reason }] }];
-  assert.throws(() => requireStaleSurfaceAddressed(scan, skip("")), /stale-surface-hits-truncated/);
-  requireStaleSurfaceAddressed(scan, skip("read the rest by hand"));
 }));
 
 test("a missing commit object or an unresolvable base fails the scan", withRepo(async (dir) => {
@@ -117,9 +106,8 @@ test("the PR body is compared with the linked issue: a widened issue yields hits
   writeFileSync(body, PR_OLD);
   const stale = (await scan()).staleSurfaceHits.filter((h) => h.kind === "pr-body").map((h) => h.site).sort();
   assert.deepEqual(stale, ["issue-body/in-scope:2", "pr-body/in-scope:2"]);
-  const refused = await run(dir, [...record.filter((a) => a !== "--no-linked-issue"), "--body-file", body, "--issue", "7"], { readIssueBody });
-  assert.equal(refused.err.code, "pre_pr_stale_surface_unaddressed");
-  assert.match(refused.err.error, /pr-body\/in-scope:2/);
+  const written = await run(dir, [...record.filter((a) => a !== "--no-linked-issue"), "--body-file", body, "--issue", "7"], { readIssueBody });
+  assert.equal(written.code, 0);
   writeFileSync(body, PR_NEW);
   assert.deepEqual((await scan()).staleSurfaceHits.filter((h) => h.kind === "pr-body"), []);
   rmSync(body);

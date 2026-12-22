@@ -57,6 +57,8 @@ function advancingClockDeps(env, extra = {}) {
     // least one iteration, guaranteeing the co-located heartbeat fires.
     delayImpl: async (ms) => { nowMs += Math.min(ms, 1_000); },
     now: () => nowMs,
+    // Pinned off so the repo's own `.devloops` opt-in does not leak into these tests.
+    headsNeverCheckless: false,
     ...extra,
   };
 }

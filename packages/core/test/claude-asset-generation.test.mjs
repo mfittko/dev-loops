@@ -144,7 +144,7 @@ You are a focused implementation agent.
 - bullet one
 `;
 
-test("transformAgent maps tools (comma), drops Pi-only fields, keeps the body + generated note", () => {
+test("transformAgent maps tools (comma), drops Pi-only fields, keeps the body and writes no generated-file banner", () => {
   const out = transformAgent({ source: "agents/developer.agent.md", raw: AGENT_SRC });
   // `developer` is a low-tier role, so `model: "opus"` is stamped after tools (#1134).
   assert.match(out, /^---\nname: "developer"\ndescription: "Implements code\."\ntools: Read, Grep, Glob, Bash, Edit, Write\nmodel: "opus"\n---\n/);
@@ -152,7 +152,7 @@ test("transformAgent maps tools (comma), drops Pi-only fields, keeps the body + 
   for (const dropped of ["argument-hint", "systemPromptMode", "inheritProjectContext", "user-invocable", "maxSubagentDepth"]) {
     assert.equal(out.includes(`${dropped}:`), false, `${dropped} should be dropped`);
   }
-  assert.match(out, /<!-- GENERATED from agents\/developer\.agent\.md by/);
+  assert.doesNotMatch(out, /GENERATED from/);
   assert.match(out, /You are a focused implementation agent\.\n- bullet one/);
 });
 
@@ -294,9 +294,10 @@ test("Claude mirrors keep the resolved-model dispatch instruction outside pi-onl
   assert.match(owner, /gate resolve-role --role <name> --harness claude/);
   assert.match(owner, /Agent `model` parameter/);
   // Other surfaces reference the owner rule ID and keep the resolve-role command.
-  for (const rel of ["skills/local-implementation/SKILL.md", "agents/templates/coordinator.md", "agents/gate-coordinator.agent.md"]) {
+  for (const rel of ["skills/local-implementation/SKILL.md", "agents/templates/coordinator.md", "agents/templates/gate-coordinator.md"]) {
     const mirrored = stripPiOnlyBlocks(read(rel));
     assert.match(mirrored, /MAIN-CLAUDE-DISPATCH-MODEL/, rel);
-    assert.match(mirrored, /gate resolve-role --role [^\n]*--harness claude/, rel);
+    // The gate-coordinator step 9 resolves with its own harness variable.
+    assert.match(mirrored, rel.endsWith("gate-coordinator.md") ? /gate resolve-role --role [^\n]*--harness "\$HARNESS"/ : /gate resolve-role --role [^\n]*--harness claude/, rel);
   }
 });

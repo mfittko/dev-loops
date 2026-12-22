@@ -27,7 +27,7 @@ const BACKOFF_MAX_MS = 120_000;
 
 const DEFAULT_POLL_SECONDS = Math.floor(DEFAULT_POLL_INTERVAL_MS / 1000);
 
-const USAGE = `Usage: wait-pr-checks.mjs --repo <owner/name> --pr <number> [--timeout <seconds>] [--poll <seconds>]
+const USAGE = `Usage: wait-pr-checks.mjs --repo <owner/name> --pr <number> [--timeout <seconds>] [--poll <seconds>] [--no-claim]
 Block until the current head SHA's CI checks/statuses settle, or the wait
 budget elapses. Replaces hand-rolled \`until [ "$(gh pr checks | grep -c pending)" = 0 ]\`
 shell loops with a single deterministic call.
@@ -38,6 +38,10 @@ Optional:
   --timeout <seconds>     Total wait budget (default ${DEFAULT_TIMEOUT_SECONDS}; 0 = single
                           immediate check, no wait; fractions allowed)
   --poll <seconds>        Delay between polls (default ${DEFAULT_POLL_SECONDS})
+  --no-claim              Heartbeats refresh the caller's own runner claim but never take
+                          a missing one. A fixer passes it so it leaves no claim for its
+                          conductor to hit; recovery for a fixer that still owns the claim:
+                          resume that worker to run pr-runner-coordination.mjs handoff.
 One call waits at most ${WAIT_CAP_MS / 1000} seconds (GATE-EXEC-BOUNDED-WAIT-CAP). A longer --timeout
 returns status "timeout" with outcome "pending" (exit 2) and a "reissue" command
 carrying the remaining --timeout; run it.
@@ -49,7 +53,8 @@ Not-yet-registered-check race guard:
   check-less. A repo with no CI at all still settles after that grace instead
   of hanging to timeout. Exception: when the GraphQL head read is rate limited,
   the head is read over REST, expected checks are unknown, and a check-less head
-  stays pending (no grace settle).
+  stays pending (no grace settle). Exception: with ci.headsNeverCheckless: true
+  in .devloops, a check-less head never settles and the wait ends in timeout (exit 2).
 Output (stdout, JSON, the final per-check summary):
   { "ok": true, "status": "success"|"failure"|"pending"|"timeout"|"changed"|"stuck",
     "settled": bool, "ciStatus": "success"|"failure"|"pending"|"none",
@@ -60,6 +65,11 @@ Optional "checkStateMismatches": [{ "name": "...", "status": "in_progress",
 Only visible, non-loop-derived current-head checks with a valid completion time
 are reported. This diagnostic grants no settlement or approval authority: the
 check remains pending because GitHub still reports in_progress. Omitted when empty.
+An entry carries "runId" when its details_url names a GitHub Actions run. A "pending"
+or "timeout" result with such an entry also carries "recovery": the
+rerun-failed-ci.mjs --check-state-mismatch command for that run. Run it once per head,
+then wait again. When the result carries both "reissue" and "recovery", run the
+"recovery" first.
 "changed" means the head SHA advanced during the wait; re-baseline and re-run.
 "stuck" means a zero-allocation stall bail (#1631): every check-run stayed
 QUEUED with zero jobs allocated for ~5 min; bailed early instead of the full
@@ -112,6 +122,7 @@ export function parseWaitPrChecksCliArgs(argv) {
       pr: { type: "string" },
       timeout: { type: "string" },
       poll: { type: "string" },
+      "no-claim": { type: "boolean" },
       "baseline-sha": { type: "string" },
       "stall-started-at-ms": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
@@ -153,6 +164,10 @@ export function parseWaitPrChecksCliArgs(argv) {
     }
     if (token.name === "poll") {
       options.pollIntervalMs = parsePositiveInteger(requireTokenValue(token, parseError), "--poll", parseError) * 1000;
+      continue;
+    }
+    if (token.name === "no-claim") {
+      options.noClaim = true;
       continue;
     }
     // Internal: a re-issued capped wait carries the first call's baseline head and stall start.
@@ -207,7 +222,8 @@ export async function runCli(
     now = Date.now,
     runChild: runChildImpl = defaultRunChild,
     random = Math.random,
-    ensureOwnershipImpl = ensureAsyncRunnerOwnership,
+    ensureOwnershipImpl: ensureOwnershipBase = ensureAsyncRunnerOwnership,
+    headsNeverCheckless = undefined,
   } = {},
 ) {
   const requested = parseWaitPrChecksCliArgs(argv);
@@ -215,6 +231,10 @@ export async function runCli(
     stdout.write(`${USAGE}\n`);
     return 0;
   }
+  // --no-claim: heartbeats refresh the caller's own claim but never take a missing one.
+  const ensureOwnershipImpl = requested.noClaim
+    ? (args) => ensureOwnershipBase({ ...args, claimIfMissing: false })
+    : ensureOwnershipBase;
   // One call waits at most the cap (GATE-EXEC-BOUNDED-WAIT-CAP); a longer request returns a pending result.
   const { timeoutMs: cappedMs, remainingMs: capRemainingMs } = capWait(requested.timeoutMs);
   const options = { ...requested, timeoutMs: cappedMs };
@@ -254,7 +274,7 @@ export async function runCli(
         return watchCiStatus(
           { repo: options.repo, pr: options.pr, timeoutMs, pollIntervalMs: capRemainingMs > 0 ? Math.min(options.pollIntervalMs, options.timeoutMs) : options.pollIntervalMs, baselineSha, stallStartedAtMs },
           {
-            env, ghCommand, delayImpl, now, ensureOwnershipImpl, runChild,
+            env, ghCommand, delayImpl, now, ensureOwnershipImpl, runChild, headsNeverCheckless,
             onBaseline: (sha) => { baselineSha = sha; },
             onStall: (startedAtMs) => { stallStartedAtMs = startedAtMs; },
           },

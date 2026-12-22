@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { TEMPLATE_WORKER_RULES, WORKER_RULE_BLOCK } from "../../scripts/github/_work-order-protocol.mjs";
+import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mjs";
 import {
   buildGateBriefingPrefixPath,
   buildGateDiffPath,
@@ -122,7 +122,7 @@ test("work order: every reviewer prompt carries the worker rule block and stays 
     await writeRound(repoRoot);
     for (const unit of runEmit(repoRoot).units) {
       const prompt = await readFile(unit.promptPath, "utf8");
-      assert.equal(prompt.includes(WORKER_RULE_BLOCK), false, "the context holds no worker rule block");
+      assert.equal(prompt.includes("## Worker rules"), false, "the context holds no worker rules heading");
       assert.ok((await readFile(unit.workOrder.roleTemplate.path, "utf8")).includes(TEMPLATE_WORKER_RULES));
       assert.ok(Buffer.byteLength(prompt) < REVIEWER_WORK_ORDER_MAX_BYTES);
     }

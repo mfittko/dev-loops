@@ -17,7 +17,7 @@ const OWNERS = {
 };
 const RULE_OUTCOME = {
   "GATE-EXEC-JUDGE-PRIME-AUTHORITY": /the judge decides it/,
-  "GATE-EXEC-LOW-ROUND-FLOOR": /At `pre_approval_gate` it becomes `defer`/,
+  "GATE-EXEC-LOW-ROUND-FLOOR": /A judge `act` on a cluster holding a `low` stays `act` in every round and at `pre_approval_gate`/,
   "GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE": /`merge-pr.mjs` refuses until a fresh human APPROVED review or the head-pinned `approve merge <sha>` line/,
   "GATE-EXEC-OPERATOR-LINE-RELEASE-PUBLISH": /no agent pushes a stable tag or publishes/,
   "ADR-OVER-WAIVER": /the orchestrator adds the ADR to the PR/,
@@ -47,7 +47,7 @@ test("each rule has an owner-line with no loose modal wording that names a trigg
     assert.doesNotMatch(text, /\b(should|may|usually|where appropriate)\b/i, id);
     assert.match(text, /\b(When|If)\b/, `${id} trigger`);
     assert.match(text, /\b(judge|orchestrator|operator|refiner|`applyJudgeDispositions`)\b/, `${id} actor`);
-    assert.match(text, /ADR 0339 records the low floor|ADR 0188 records this rule|#2756/, id);
+    assert.match(text, /ADR 0339 records the `defer` floor|ADR 0188 records this rule|#2756/, id);
     assert.match(text, RULE_OUTCOME[id], `${id} outcome`);
   }
   // Negative fixture: a rule line without its outcome clause fails the outcome check.
@@ -65,7 +65,7 @@ test("the low/nit refusal and coercion code is pinned to the rule text", async (
   assert.match(text, /`low_floor`/);
   const code = "low_floor";
   assert.match(read("scripts/loop/_fixer-round-authority.mjs"), new RegExp(`"${code}", \`${code} \\(GATE-EXEC-LOW-ROUND-FLOOR\\)`));
-  assert.match(read("packages/core/src/loop/gate-fanin.mjs"), new RegExp(`${code} \\(GATE-EXEC-LOW-ROUND-FLOOR\\)`));
+  assert.match(read("packages/core/src/loop/gate-fanin.mjs"), new RegExp(`"${code} \\(a low or nit finding closes without a fix after round 1\\)"`));
 });
 
 // A paraphrased restatement of a rule outcome is a second definition even when no verbatim body is pasted (AC10).

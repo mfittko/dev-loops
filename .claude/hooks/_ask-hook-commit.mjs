@@ -23,8 +23,11 @@ const SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const QUESTION_RE = /^Approve hook commit for (\S+) lane (\S+) on branch (\S+) at parent ([0-9a-f]{40}) with diff (sha256:[0-9a-f]{64})\?$/u;
 const CONTROL_RE = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u; // every control, format, default-ignorable (Hangul filler, variation selector), line and paragraph separator character except tab and newline
 const OPTION_DESCRIPTIONS = { Yes: "Commit this hook diff", No: "Do not commit" };
+// The Yes description is this text, a blank line, then the canonical proposal: the dialog shows descriptions, and some builds refuse an option `preview` (ADR 4002 amendment).
+const YES_PREFIX = `${OPTION_DESCRIPTIONS.Yes}\n\n`;
 const PROPOSE = "dev-loops-run --repo-root <checkout> cli/index.mjs loop hook-commit-proposal --lane <kind>-<n>";
-export const SCRIPT_ROUTE = "Without the Claude Code ask dialog (Pi, Codex) the operator commits the hook files through the scoped script of the worktree guidance.";
+export const SCRIPT_ROUTE = `Without the Claude Code ask dialog (Pi, Codex, or a dialog the harness refuses) the commit is an operator action: operator: review the --lane output, then run --commit <digest> in a terminal (\`${PROPOSE} --commit <digest>\`).`;
+const SCANNER_MISSING_RECOVERY = "operator: review the --lane diff of the proposal, then commit the listed paths with a plain `git commit` in the lane worktree. The paths stay uncommitted and fail-closed until then.";
 export const HOOK_COMMIT_STALE_RECOVERY = `Recovery: the proposal changed after it was shown. Run \`${PROPOSE}\` again and ask the printed question once.`;
 
 /** A refusal with a stable code and the recovery step that follows it. */
@@ -63,9 +66,12 @@ export function parseHookCommitQuestion(text) {
   return buildHookCommitQuestion(facts) === text ? facts : null;
 }
 
-/** The text the operator sees as the `Yes` preview. The hook recomputes it and compares it byte for byte. */
-export function buildHookCommitPreview({ repo, lane, branch, parentSha, digest, paths, diff }) {
-  return `Repository: ${repo}\nLane: ${lane}\nBranch: ${branch}\nParent: ${parentSha}\nDigest: ${digest}\nPaths:\n${paths.map((p) => `- ${p}`).join("\n")}\n\nDiff:\n${diff}`;
+/** The diff file of a proposal, named by the real main checkout path, the lane and the digest. */
+const diffFilePath = (mainCheckout, lane, digest) => path.join(fs.realpathSync(mainCheckout), "tmp", "hook-commit-proposals", `${lane}-${digest.slice("sha256:".length)}.diff`);
+
+/** The canonical proposal text. The `Yes` description holds it after a fixed prefix; the hook recomputes it and compares byte for byte. The diff itself lives in `diffFile`. */
+export function buildHookCommitPreview({ repo, lane, branch, parentSha, digest, paths, diffFile }) {
+  return `Repository: ${repo}\nLane: ${lane}\nBranch: ${branch}\nParent: ${parentSha}\nDigest: ${digest}\nPaths:\n${paths.map((p) => `- ${p}`).join("\n")}\n\nDiff file: ${diffFile}`;
 }
 
 function laneContext(mainCheckout, lane) {
@@ -127,30 +133,37 @@ function proposalIn(ctx, env) {
   const badPath = names.find((n) => CONTROL_RE.test(n) || n.includes("\n"));
   if (badPath !== undefined || CONTROL_RE.test(diffText)) throw new HookCommitRefusal("control_characters", `the hook ${badPath === undefined ? "diff" : `path ${JSON.stringify(badPath)}`} holds a terminal control character that the approval dialog could hide`, "Remove the control characters from the hook file (only tab and newline are allowed), then run the proposal again.");
   const facts = { repo: ctx.repo, lane: ctx.lane, branch: ctx.branch, parentSha, digest: `sha256:${createHash("sha256").update(diff).digest("hex")}` };
-  const preview = buildHookCommitPreview({ ...facts, paths: names, diff: diffText });
-  return { ...facts, paths: names, diff: diffText, tree, preview };
+  const diffFile = diffFilePath(ctx.mainCheckout, ctx.lane, facts.digest);
+  const preview = buildHookCommitPreview({ ...facts, paths: names, diffFile });
+  return { ...facts, paths: names, diff: diffText, diffBytes: diff, diffFile, tree, preview, yesDescription: `${YES_PREFIX}${preview}` };
+}
+
+/** Write the raw diff bytes that the digest covers to the proposal's diff file; a partial file fails the answer-time digest check. */
+export function writeProposalDiffFile({ diffFile, diffBytes }) {
+  fs.mkdirSync(path.dirname(diffFile), { recursive: true });
+  fs.rmSync(diffFile, { force: true }); // replace a symlink at the path instead of writing through it
+  fs.writeFileSync(diffFile, diffBytes, { flag: "wx" }); // exclusive create refuses an entry that reappears after the removal
 }
 
 /**
- * Read-only proposal for a lane: the facts, the diff and the exact AskUserQuestion input.
- * @returns {{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, ask, tree, preview }}
+ * Proposal for a lane that writes nothing: the facts, the diff, the diff file path and the exact AskUserQuestion input.
+ * @returns {{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, diffBytes, diffFile, ask, tree, preview, yesDescription }}
  */
 export function computeProposal(mainCheckout, lane) {
   const ctx = laneContext(mainCheckout, lane);
   const p = withTempIndex((env) => proposalIn(ctx, env));
-  const options = [{ label: "Yes", description: OPTION_DESCRIPTIONS.Yes, preview: p.preview }, { label: "No", description: OPTION_DESCRIPTIONS.No }];
+  const options = [{ label: "Yes", description: p.yesDescription }, { label: "No", description: OPTION_DESCRIPTIONS.No }];
   return { ok: true, ...p, ask: { questions: [{ question: buildHookCommitQuestion(p), header: "Hook commit", multiSelect: false, options }] } };
 }
 
-// The operator sees the option text, so the agent may not reword it: Yes carries the preview, No carries nothing else.
-const keysAre = (o, keys) => Object.keys(o).sort().join() === keys.join();
-const isFixed = (o, label, keys) => o !== null && typeof o === "object" && o.label === label && o.description === OPTION_DESCRIPTIONS[label] && keysAre(o, keys);
+// The operator sees the option text, so the agent may not reword it: Yes carries the proposal in its description (no `preview` key), No carries nothing else.
+const isOption = (o, label) => o !== null && typeof o === "object" && o.label === label && Object.keys(o).sort().join() === "description,label";
 function hookCommitOptions(q) {
   const o = q?.options;
   if (q?.multiSelect === true || !Array.isArray(o) || o.length !== 2) return null;
   const yes = o.find((x) => x?.label === "Yes");
   const no = o.find((x) => x?.label === "No");
-  return isFixed(yes, "Yes", ["description", "label", "preview"]) && typeof yes.preview === "string" && isFixed(no, "No", ["description", "label"]) ? { preview: yes.preview } : null;
+  return isOption(yes, "Yes") && typeof yes.description === "string" && yes.description.startsWith(YES_PREFIX) && isOption(no, "No") && no.description === OPTION_DESCRIPTIONS.No ? { yesDescription: yes.description } : null;
 }
 
 /** True when the payload carries a question that equals the hook commit template, whatever its options. */
@@ -159,7 +172,7 @@ export function hasHookCommitQuestion(payload) {
   return Array.isArray(questions) && questions.some((q) => parseHookCommitQuestion(q?.question) !== null);
 }
 
-/** "approved" (with facts and preview), "declined", "malformed_options" (Yes to non-fixed options), "unknown_shape" or "other"; null without a hook commit question. */
+/** "approved" (with facts and the Yes description), "declined", "malformed_options" (Yes to non-fixed options), "unknown_shape" or "other"; null without a hook commit question. */
 export function classifyHookCommitAnswer(payload) {
   const questions = payload?.tool_input?.questions;
   const q = Array.isArray(questions) ? questions.find((x) => parseHookCommitQuestion(x?.question) !== null) : undefined;
@@ -168,14 +181,14 @@ export function classifyHookCommitAnswer(payload) {
   const answer = answers !== null && typeof answers === "object" && !Array.isArray(answers) ? answers[q.question] : undefined;
   if (typeof answer !== "string") return { outcome: "unknown_shape" };
   const options = hookCommitOptions(q);
-  if (answer === "Yes" && options) return { outcome: "approved", facts: parseHookCommitQuestion(q.question), preview: options.preview };
+  if (answer === "Yes" && options) return { outcome: "approved", facts: parseHookCommitQuestion(q.question), yesDescription: options.yesDescription };
   if (answer === "Yes") return { outcome: "malformed_options" };
   return { outcome: answer === "No" && options ? "declined" : "other" };
 }
 
 function scanApprovedDiff(ctx, env, scanScript) {
   // A consumer project has no dev-loops scanner; fail closed and point at the route that works there.
-  if (!fs.existsSync(scanScript)) throw new HookCommitRefusal("scanner_missing", `the staged secret scanner ${scanScript} does not exist`, `${SCRIPT_ROUTE} The commit stays uncommitted and fail-closed.`);
+  if (!fs.existsSync(scanScript)) throw new HookCommitRefusal("scanner_missing", `the staged secret scanner ${scanScript} does not exist`, SCANNER_MISSING_RECOVERY);
   try {
     execFileSync(process.execPath, [scanScript], { cwd: ctx.worktree, env: childEnv(env), timeout: SCAN_TIMEOUT_MS, maxBuffer: MAX_BUFFER, stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
@@ -191,10 +204,10 @@ function scanApprovedDiff(ctx, env, scanScript) {
 
 /**
  * Commit the approved diff. Recomputes the proposal and commits only when every bound fact and the
- * preview equal it. The ref update names the approved parent as its old value.
+ * Yes description equal it. The ref update names the approved parent as its old value.
  * @returns {{ sha: string, branch: string, paths: string[] }}
  */
-export function commitApprovedHookDiff({ facts, preview, mainCheckout, scanScript = path.join(mainCheckout, "scripts", "security", "scan-staged-diff.mjs") }) {
+export function commitApprovedHookDiff({ facts, yesDescription, mainCheckout, scanScript = path.join(mainCheckout, "scripts", "security", "scan-staged-diff.mjs") }) {
   if (!isValidBranchName(facts.branch)) throw new HookCommitRefusal("invalid_branch", `the branch name ${JSON.stringify(facts.branch)} is not a valid ref name`, HOOK_COMMIT_STALE_RECOVERY);
   const ctx = laneContext(mainCheckout, facts.lane);
   return withTempIndex((env) => {
@@ -203,7 +216,7 @@ export function commitApprovedHookDiff({ facts, preview, mainCheckout, scanScrip
       if (error?.code === "no_hook_changes") throw new HookCommitRefusal("stale_proposal", "stale proposal: the lane has no remaining hook diff, so it was committed or changed since the question", "Resume the lane. If hook changes remain, run the proposal again.");
       throw error;
     }
-    if (p.repo !== facts.repo || p.branch !== facts.branch || p.parentSha !== facts.parentSha || p.digest !== facts.digest || p.preview !== preview) {
+    if (p.repo !== facts.repo || p.branch !== facts.branch || p.parentSha !== facts.parentSha || p.digest !== facts.digest || p.yesDescription !== yesDescription) {
       throw new HookCommitRefusal("stale_proposal", "stale proposal: the branch, parent, paths or diff changed since the question", HOOK_COMMIT_STALE_RECOVERY);
     }
     scanApprovedDiff(ctx, env, scanScript);
@@ -225,9 +238,17 @@ export function hookCommitOutcome(payload, { mainCheckout, scanScript }) {
   if (!answer) return null;
   const tag = "HOOK-COMMIT-ASK-APPROVAL:";
   if (answer.outcome === "declined") return `${tag} the operator declined. Nothing committed and the hook diff stays in the worktree. Do not ask again; report the decline and wait for the operator.`;
-  if (answer.outcome === "malformed_options") return `${tag} nothing committed. The operator answered "Yes", but the question did not carry the fixed Yes (with preview) and No options, single select. Ask the unchanged \`ask\` input printed by \`${PROPOSE}\` once.`;
-  if (answer.outcome !== "approved") return `${tag} nothing committed. The answer was not exactly "Yes" to a question with the fixed Yes (with preview) and No options, single select, or the payload has an unknown shape. Asking again cannot help. ${SCRIPT_ROUTE}`;
+  if (answer.outcome === "malformed_options") return `${tag} nothing committed. The operator answered "Yes", but the question did not carry the fixed Yes (with the proposal in its description, no \`preview\`) and No options, single select. Ask the unchanged \`ask\` input printed by \`${PROPOSE}\` once.`;
+  if (answer.outcome !== "approved") return `${tag} nothing committed. The answer was not exactly "Yes" to a question with the fixed Yes (with the proposal in its description) and No options, single select, or the payload has an unknown shape. Asking again cannot help. ${SCRIPT_ROUTE}`;
   try {
+    // The operator read the diff in this file, so its bytes must still hash to the answered digest.
+    let fileDigest = null;
+    const diffFile = diffFilePath(mainCheckout, answer.facts.lane, answer.facts.digest);
+    try { fileDigest = `sha256:${createHash("sha256").update(fs.readFileSync(diffFile)).digest("hex")}`; } catch (error) {
+      // Only a missing file is a stale proposal; any other errno refuses with its own text.
+      if (error?.code !== "ENOENT") throw new HookCommitRefusal("diff_file_unreadable", `the diff file ${diffFile} cannot be read (${error?.code ?? error})`, `Recovery: remove whatever sits at ${diffFile}, then run \`${PROPOSE}\` again and ask the printed question once.`);
+    }
+    if (fileDigest !== answer.facts.digest) throw new HookCommitRefusal("stale_proposal", "stale proposal: the diff file is missing or differs from the answered digest", HOOK_COMMIT_STALE_RECOVERY);
     const { sha, branch, paths } = commitApprovedHookDiff({ ...answer, mainCheckout, ...(scanScript ? { scanScript } : {}) });
     return `${tag} committed ${sha} on ${branch} (${paths.length} path${paths.length === 1 ? "" : "s"} under ${HOOK_DIR}/). Nothing was pushed. Resume the lane.`;
   } catch (error) {

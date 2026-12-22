@@ -14,7 +14,7 @@
  * The mutually exclusive conductor selector requires explicit --harness codex
  * and returns nullable settings plus omitted-if-null nativeOverrides. Only
  * exit 0 permits dispatch; see skills/docs/main-agent-contract.md.
- * The role selector (--role <name> --harness <codex|claude>) also resolves the Claude Agent model.
+ * The role selector (--role <name> --harness <codex|claude|pi>) also resolves the Claude or Pi Agent model.
  *
  * Config-only (no git, no GitHub), matching the scripts/loop/ placement of
  * pre-flight-gate / gate-coordination. ALL angle-pool/eligibility logic lives
@@ -45,10 +45,10 @@ import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: resolve-reviewer-role.mjs --gate <${REVIEW_OPERATIONS.join("|")}> --angle <name> [--harness <pi|claude|codex>]
    or: resolve-reviewer-role.mjs --conductor --harness codex
-   or: resolve-reviewer-role.mjs --role <name> --harness <codex|claude>
+   or: resolve-reviewer-role.mjs --role <name> --harness <codex|claude|pi>
 
 --conductor selects Codex conductor settings and nativeOverrides without startup.
---role selects ordinary role settings: Codex settings, or the Claude Agent model with --harness claude. These selectors are mutually
+--role selects ordinary role settings: Codex settings, or the Agent model with --harness claude or pi. These selectors are mutually
 exclusive with each other and with --gate/--angle. Config errors refuse with exit 1.
 
 Resolve a gate angle's reviewer role for a review operation from the fully
@@ -75,9 +75,9 @@ Conductor mode — required:
                             Cannot be combined with --gate or --angle.
 
 Role mode — required:
-  --role <name> --harness <codex|claude>
-                            Claude prints {ok, role, harness:"claude", model, configErrors}; model is
-                            the Agent model alias to pass (null: pass none).
+  --role <name> --harness <codex|claude|pi>
+                            Claude and Pi print {ok, role, harness, model, configErrors}; model is
+                            the Agent model to pass (null on exit 0: pass none; a nonzero exit stops the dispatch).
                             Cannot be combined with --conductor, --gate or --angle.
 
 All modes — optional:
@@ -162,7 +162,7 @@ export function parseResolveReviewerRoleCliArgs(argv, { env = process.env } = {}
     if ((options.conductor && options.role !== null) || options.gate !== null || options.angle !== null) throw parseError("--conductor/--role cannot be mixed with each other or --gate or --angle");
     const selector = options.conductor ? "--conductor" : "--role";
     if (options.role === "") throw parseError("--role requires a nonempty name");
-    if (options.harness !== "codex" && !(options.harness === "claude" && options.role !== null)) throw parseError(`${selector} requires --harness codex${options.role !== null ? " or claude" : ""}`);
+    if (options.harness !== "codex" && !(["claude", "pi"].includes(options.harness) && options.role !== null)) throw parseError(`${selector} requires --harness codex${options.role !== null ? ", claude or pi" : ""}`);
     return options;
   }
   if (!options.gate) {
@@ -183,9 +183,9 @@ export function parseResolveReviewerRoleCliArgs(argv, { env = process.env } = {}
   return options;
 }
 
-/** The Agent `model` alias a Claude dispatcher passes for a routine role; null means pass none. */
-function resolveClaudeRoleModel({ config, errors = [] }, role) {
-  return { ok: errors.length === 0, role, harness: "claude", model: errors.length ? null : resolveRoleModel(config, { role, harness: "claude" }), configErrors: errors };
+/** The Agent `model` a Claude or Pi dispatcher passes for a routine role; null means pass none. */
+function resolveAgentRoleModel({ config, errors = [] }, role, harness) {
+  return { ok: errors.length === 0, role, harness, model: errors.length ? null : resolveRoleModel(config, { role, harness }), configErrors: errors };
 }
 
 export async function runCli(argv = process.argv.slice(2), { repoRoot = resolveRepoRoot(process.cwd()), env = process.env } = {}) {
@@ -195,7 +195,7 @@ export async function runCli(argv = process.argv.slice(2), { repoRoot = resolveR
     return { ok: true, help: true };
   }
   const loadResult = await loadDevLoopConfig({ repoRoot });
-  const result = options.role !== null && options.harness === "claude" ? resolveClaudeRoleModel(loadResult, options.role)
+  const result = options.role !== null && options.harness !== "codex" ? resolveAgentRoleModel(loadResult, options.role, options.harness)
     : options.conductor ? resolveConductorDispatch(loadResult, { harness: options.harness })
     : options.role !== null ? resolveRoleDispatch(loadResult, { role: options.role, harness: options.harness }) : resolveOperationReviewerRole(loadResult, {
     operation: options.gate,

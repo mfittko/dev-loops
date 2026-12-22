@@ -23,7 +23,7 @@ const RECORD_RE = /<!-- dev-loops:carried-heads:v1 (\{.*\}) -->/s;
 
 export function renderCarriedHeadsBody(entries) {
   // `>` is escaped so the JSON can never close the HTML comment early.
-  return `<!-- dev-loops:carried-heads:v1 ${JSON.stringify({ entries }).replace(/>/g, "\\u003e")} -->\nCarried gate verdict heads (machine record, see ADR 0186).`;
+  return `<!-- dev-loops:carried-heads:v1 ${JSON.stringify({ entries }).replace(/>/g, "\\u003e")} -->\nAn earlier gate review still applies to the newer commits of this PR, because they only merged the base branch.`;
 }
 
 function recordComment(comments) {
@@ -93,29 +93,17 @@ export async function carryGateMarker(marker, { gate, currentHeadSha, baseRef, r
 }
 
 /**
- * The converged-record recording seam (the body-only converged post): true only when the fixer commit's clean state stands for `headSha`
- * under the full classifier, including the gate-tooling rule. Any failure is false.
+ * The yes/no carry seam (the fixer emit, GATE-EXEC-POST-BEFORE-FIX, the body-only converged post, the gate
+ * coordination detector and the unobservable-review-request record): true only when a verdict posted at
+ * `originHead` may stand for `headSha` because every PR blob is identical at both heads (no conflict hunks).
+ * It records nothing and returns no verdict marker; `carryGateMarker` is the seam that records an entry.
+ * Any failure is false.
  */
-export async function convergedCarryAccepts({ originHead, headSha, baseRef, repoRoot }) {
+export async function fixerEmitCarryAccepts({ originHead, headSha, baseRef, repoRoot }) {
   if (!originHead || !headSha || !baseRef) return false;
   const evidence = await computeBaseMergeCarry({ prevHead: originHead, headSha, baseRef, repoRoot });
   return evidence.decision === "carry_verdict"
     && validateBaseMergeCarryEvidence(evidence, { expectedSourceHead: originHead, expectedNewHead: headSha }).ok;
-}
-
-/**
- * The fixer-emit carry seam (issue 2752 slice 4, GATE-EXEC-POST-BEFORE-FIX): true only when a verdict posted at
- * `originHead` may stand for `headSha` because every PR blob is identical at both heads (no conflict hunks).
- * It skips the gate-tooling rule, records nothing and returns no verdict marker, so it never satisfies a
- * verdict check in gate coordination or the merge gate (their validator recomputes with the tooling rule).
- * The unobservable-review-request record also calls it, to carry a threshold record across a base-only
- * merge. Any failure is false.
- */
-export async function fixerEmitCarryAccepts({ originHead, headSha, baseRef, repoRoot }) {
-  if (!originHead || !headSha || !baseRef) return false;
-  const evidence = await computeBaseMergeCarry({ prevHead: originHead, headSha, baseRef, repoRoot, ignoreGateTooling: true });
-  return evidence.decision === "carry_verdict"
-    && validateBaseMergeCarryEvidence(evidence, { expectedSourceHead: originHead, expectedNewHead: headSha, ignoreGateTooling: true }).ok;
 }
 
 /**

@@ -200,23 +200,27 @@ test("the Pi surface (package.json's pi manifest and the rendered agent) carries
 // ADR 0112: the gate coordinator is a dedicated agent definition.
 const GATE_COORDINATOR_AGENT = "agents/gate-coordinator.agent.md";
 
-test("the gate-coordinator agent names the rule, the verbatim relay and defers the typed round result to the rule", async () => {
-  const body = await readRepo(GATE_COORDINATOR_AGENT);
-  assert.match(body, /^name: "gate-coordinator"$/m);
+const GATE_COORDINATOR_TEMPLATE = "agents/templates/gate-coordinator.md";
+
+test("the gate-coordinator agent pulls its brief, and its role template names the rule, the verbatim relay and defers the typed round result to the rule", async () => {
+  const agent = await readRepo(GATE_COORDINATOR_AGENT);
+  assert.match(agent, /^name: "gate-coordinator"$/m);
+  assert.match(agent, /pull-work-order\.mjs --role gate-coordinator <executionIdentity>/);
+  const body = await readRepo(GATE_COORDINATOR_TEMPLATE);
   assert.match(body, /GATE-EXEC-GATE-COORDINATOR/);
-  // The agent cites the rule for the typed result; the contract owns the field list (asserted against the rule above).
+  // The template cites the rule for the typed result; the contract owns the field list (asserted against the rule above).
   assertClaims(body, [
-    ["relay", "`dispatchPrompt`", "byte for byte"],
+    ["`dispatchPrompt`", "byte for byte"],
     ["typed round result", "`GATE-EXEC-GATE-COORDINATOR`"],
-  ], "gate-coordinator agent");
+  ], "gate-coordinator template");
   const boundary = body.slice(body.indexOf("## Boundary"));
-  assertClaims(boundary, [["tracked-file edits", "verdict comment", "ready flip", "push", "merge", "fixer dispatch"]], "agent boundary");
+  assertClaims(boundary, [["tracked-file edits", "verdict comment", "ready flip", "push", "merge", "fixer dispatch"]], "template boundary");
 });
 
-test("renderPiAgent maps the gate-coordinator subagent tool to the Pi subagent tool", async () => {
+test("renderPiAgent maps the gate-coordinator subagent tool to the Pi subagent, subagent_supervisor and bg_wait tools", async () => {
   const rendered = renderPiAgent(await readRepo(GATE_COORDINATOR_AGENT));
   const toolsLine = rendered.split("\n").find((line) => line.startsWith("tools:"));
-  assert.deepEqual(toolsLine.slice("tools:".length).split(",").map((t) => t.trim()), ["read", "grep", "find", "ls", "bash", "write", "subagent"]);
+  assert.deepEqual(toolsLine.slice("tools:".length).split(",").map((t) => t.trim()), ["read", "grep", "find", "ls", "bash", "write", "subagent", "subagent_supervisor", "bg_wait"]);
 });
 
 test("every gate-coordinator dispatch site names the gate-coordinator agent", async () => {
@@ -287,31 +291,28 @@ test("the coordinator template reads only the gate coordinator's typed round res
   assert.match(content, /The coordinator reads only the gate coordinator's typed round result, as `GATE-EXEC-GATE-COORDINATOR` lists it\./);
 });
 
-test("the gate-coordinator Dispatch model rule is scoped to Claude Code in the Pi render", async () => {
-  const rendered = renderPiAgent(await readRepo(GATE_COORDINATOR_AGENT));
-  const rule = rendered.split("\n").filter((line) => line.includes("--harness claude"));
+test("the gate-coordinator step 9 model rule resolves per angle and per harness in the role template", async () => {
+  const rendered = await readRepo(GATE_COORDINATOR_TEMPLATE);
+  const rule = rendered.split("\n").filter((line) => line.startsWith("   Models (MAIN-CLAUDE-DISPATCH-MODEL)"));
   assert.equal(rule.length, 1);
-  assert.match(rule[0], /^- On Claude Code, /);
-  assert.match(rule[0], /Use the common model when every angle in the unit resolves to the same one, and the `review` role model otherwise/);
-  assert.match(rule[0], /On Pi, resolve each model with `resolveRoleModel\(config, \{ role, harness: "pi" \}\)`/);
-  assert.match(rule[0], /`kind: "angle"`/);
-  assert.match(rule[0], /only when non-null/);
+  assert.match(rule[0], /`dev-loops-run --repo-root "\$W" cli\/index\.mjs gate resolve-role --gate "\$GATE" --angle <angle> --harness "\$HARNESS"` per angle of the unit/);
+  assert.match(rule[0], /Use the common model, else the `review` role model \(`gate resolve-role --role review --harness "\$HARNESS"`\)/);
+  assert.match(rule[0], /Pass a non-null model only/);
 });
 
 // Issue 2505: the gate coordinator checks its own dispatch tool before any round work.
 const STEP0 = /step 0/i;
 
 test("the gate chain runs the step 0 dispatch-tool check before validation, context, carry-forward and emit", async () => {
-  for (const file of ["skills/copilot-pr-followup/SKILL.md", ".claude/skills/copilot-pr-followup/SKILL.md"]) {
-    const content = await readRepo(file);
-    const chainStart = content.indexOf("Both gates run this same checkpoint review chain");
-    const check = content.indexOf("0. **Capability check (step 0):**");
-    assert.ok(chainStart !== -1 && check > chainStart, `${file}: expected the step 0 capability check inside the gate chain`);
-    for (const later of ["gate resolve-validation", "write-gate-context.mjs", "resolve-angle-carry-forward.mjs", "emit-fanout-dispatch.mjs"]) {
-      assert.ok(check < content.indexOf(later, chainStart), `${file}: step 0 must precede ${later}`);
-    }
-    assert.match(collapse(content.slice(check, content.indexOf("1. **Context (Phase 1):**"))), /`Agent` on Claude Code, `subagent` on Pi/);
+  // The round steps live in the gate-coordinator template; the follow-up skill keeps no copy.
+  const content = await readRepo("agents/templates/gate-coordinator.md");
+  const chainStart = content.indexOf("## Steps");
+  const check = content.indexOf("0. Recheck tools after preflight");
+  assert.ok(chainStart !== -1 && check > chainStart, "expected the step 0 capability check inside the gate round steps");
+  for (const later of ["gate resolve-validation", "write-gate-context.mjs", "resolve-angle-carry-forward.mjs", "emit-fanout-dispatch.mjs"]) {
+    assert.ok(check < content.indexOf(later, chainStart), `step 0 must precede ${later}`);
   }
+  assert.match(collapse(content.slice(check, content.indexOf("1. Head check"))), /`Agent` \(Claude\), `subagent` \(Pi\)/);
 });
 
 test("the rule states the step 0 check, the no-emitter wording and the detail format", async () => {
@@ -340,14 +341,13 @@ test("the contract rule and the dev-loop agent pin the Claude Code gate topology
   }
 });
 
-test("the gate-coordinator agent definition states the step 0 check", async () => {
-  for (const file of [GATE_COORDINATOR_AGENT, ".claude/agents/gate-coordinator.md"]) {
-    const dispatch = collapse((await readRepo(file)).split("## Dispatch")[1].split("## Result")[0]);
-    assert.match(dispatch, STEP0, file);
-    assert.match(dispatch, /`Agent` on Claude Code, `subagent` on Pi/, file);
-    assert.match(dispatch, /FANOUT_UNAVAILABLE/, file);
-    assert.match(dispatch, /no emitter call/, file);
-    assert.match(dispatch, /no round id/, file);
+test("the gate-coordinator role template states the step 0 check", async () => {
+  for (const file of [GATE_COORDINATOR_TEMPLATE]) {
+    const text = collapse(await readRepo(file));
+    const step0 = text.split("0. Recheck tools after preflight: ")[1].split(" 1. Head check.")[0];
+    assert.match(step0, /`Agent` \(Claude\), `subagent` \(Pi\), `collaboration\.spawn_agent` \(Codex\)/, file);
+    assert.match(step0, /Absent: return `FANOUT_UNAVAILABLE_MESSAGE` \(`FANOUT_UNAVAILABLE`\) naming the tool; stop\./, file);
+    assert.match(text.split("## Stop conditions")[1].split("## ")[0], new RegExp(`${STEP0.source}.*finds no dispatch tool \\(\`FANOUT_UNAVAILABLE\`\\)`, "i"), file);
   }
 });
 
@@ -356,6 +356,7 @@ test("issue 3414 ac:2 the rule re-checks settled green CI immediately before fan
   assertClaims(ruleSection(content), [
     ["Immediately before", "Phase 2 fan-out", "MUST", "re-read current-head CI", "`wait-pr-checks.mjs --timeout 0`"],
     ["MUST", "emit-fanout-dispatch.mjs --ci-file", "typed observation", "`ci_not_green`"],
-    ["`wait_for_ci` for pending CI", "`fix_ci_failure` for red CI"],
+    ["`draft_gate`", "emitter reads current-head CI itself", "`--ci-file`", "optional override"],
+    ["`wait_for_ci` for pending CI","`fix_ci_failure` for red CI"],
   ], "pre-fan-out CI re-check");
 });

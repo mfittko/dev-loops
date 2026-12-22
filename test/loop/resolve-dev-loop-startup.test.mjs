@@ -16,6 +16,7 @@ import { boardRunChild } from "../projects/_fixtures.mjs";
 import {
   buildResolveDevLoopStartupResult,
   buildAutoResolvedInput,
+  buildLightweightIssuelessInput,
   parseResolveDevLoopStartupCliArgs,
   summarizeCanonicalState,
   resolveIssuelessLightweightEligibility,
@@ -140,6 +141,7 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
     spike: undefined,
     lightweight: false,
     uiReview: false,
+    uxRefine: false,
     review: false,
     claim: false,
     reconcile: true,
@@ -151,6 +153,7 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--no-reconcile"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--no-reconcile"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--review"])), false);
+  assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"])), false);
   assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--help"]), {
     help: true,
     inputPath: undefined,
@@ -160,6 +163,7 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
     spike: undefined,
     lightweight: false,
     uiReview: false,
+    uxRefine: false,
     review: false,
     claim: false,
     reconcile: true,
@@ -440,10 +444,8 @@ test("buildResolveDevLoopStartupResult maps linked Copilot follow-up to the PR f
   assert.equal(result.selectedStrategy, "copilot_pr_followup");
   assert.deepEqual(result.requiredReads, [
     "skills/docs/public-dev-loop-contract.md",
-    "skills/docs/retrospective-checkpoint-contract.md",
     "skills/copilot-pr-followup/SKILL.md",
     "skills/docs/copilot-loop-operations.md",
-    "skills/docs/decision-record-contract.md",
   ]);
   assert.equal(result.canonicalStateSummary.target.kind, "pr");
   assert.equal(result.canonicalStateSummary.target.pr, 92);
@@ -1615,7 +1617,7 @@ test("runCli --issue resolves linked-PR detection module-relative even when the 
   }, { prefix: "resolve-dev-loop-linkage-module-relative-" });
 });
 
-test("AC5 (3127): --issue reports needs_clarification / spec_changed_since_grill when a comment is newer than the latest grill", async () => {
+test("AC5 (3127): --issue warns and starts the claim when a comment is newer than the latest grill, and a missing simplicity-review line still stops it", async () => {
   const acBody = grilledFacts().body;
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.\n\nsimplicity-review: 0 findings, 0 corrected, 0 rejected", createdAt: "2026-11-06T10:00:00Z" };
   const resolveWith = async (comments, { grillStop = false } = {}) => withTempDir(async (tempDir) => {
@@ -1633,21 +1635,35 @@ test("AC5 (3127): --issue reports needs_clarification / spec_changed_since_grill
     return input;
   }, { prefix: "resolve-dev-loop-spec-changed-" });
 
-  const changed = await resolveWith([results, { body: "Decision: also cover the PR surface.", createdAt: "2026-11-06T11:00:00Z" }], { grillStop: true });
-  assert.equal(changed.issueReadiness, "needs_clarification");
-  assert.equal(changed.issueReadinessReason, "spec_changed_since_grill");
-  assert.equal(changed.warnings, undefined);
-  // The default prefer_local route never reads issueReadiness; the result
-  // builder still stops and routes the target back to the grill.
+  // r26 (#3906): a fold comment after the results comment warns and starts the claim.
+  const fold = { body: "Decision: also cover the PR surface.", createdAt: "2026-11-06T11:00:00Z" };
+  const changed = await resolveWith([results, fold]);
+  assert.equal(changed.issueReadiness, "ready");
+  assert.equal(changed.issueReadinessReason, undefined);
+  assert.equal(changed.grillState.state, "grill_clean");
+  assert.equal(changed.warnings.length, 1);
+  assert.match(changed.warnings[0], /GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL.*spec_changed_since_grill.*\/dev-loops:loop-grill 735 --auto.*\/loop-grill 735 --auto/);
   const routed = buildResolveDevLoopStartupResult({ ...changed, targetPreference: "prefer_local" }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir() });
-  assert.equal(routed.selectedStrategy, "none");
-  assert.equal(routed.issueReadiness, "needs_clarification");
-  assert.equal(routed.issueReadinessReason, "spec_changed_since_grill");
-  assert.match(routed.nextAction, /loop-grill 735 --auto/);
+  assert.notEqual(routed.selectedStrategy, "none");
+  assert.equal(routed.issueReadinessReason, undefined);
+  assert.equal(routed.warnings.length, 1);
+  assert.match(routed.warnings[0], /spec_changed_since_grill/);
+
+  // Adversarial: the same fold comment with no simplicity-review line still stops the claim.
+  const noReview = { ...results, body: "## 🔬 Grill / refinement results\n\nNo gaps were found." };
+  const stopped = await resolveWith([noReview, fold], { grillStop: true });
+  assert.equal(stopped.issueReadiness, "needs_clarification");
+  assert.equal(stopped.issueReadinessReason, "simplicity_review_missing");
+  assert.match(stopped.warnings[0], /spec_changed_since_grill/);
+  const stoppedRouted = buildResolveDevLoopStartupResult({ ...stopped, targetPreference: "prefer_local" }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir() });
+  assert.equal(stoppedRouted.selectedStrategy, "none");
+  assert.match(stoppedRouted.warnings[0], /spec_changed_since_grill/);
+  assert.match(stoppedRouted.nextAction, /loop-grill 735 --auto/);
 
   const clean = await resolveWith([{ body: "early note", createdAt: "2026-11-06T09:00:00Z" }, results]);
   assert.equal(clean.issueReadiness, "ready");
   assert.equal(clean.issueReadinessReason, undefined);
+  assert.equal(clean.warnings, undefined);
 });
 
 test("AC5 (3127): a failed spec-change read stops startup on prefer_local with a read-failed warning", async () => {
@@ -1683,10 +1699,12 @@ test("AC5 (3127): the freshness check runs when the issue body has an AC / DoD m
       { assertArgs: ["api", "graphql", "number=735", ".data.repository.issueOrPullRequest"],
         stdout: JSON.stringify({ body: noAcBody, lastEditedAt: null, comments: { nodes: [results, { body: "Decision: widen scope.", createdAt: "2026-11-06T11:00:00Z" }] } }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
+      parentEntry(735),
     ], { matchMode: "claims" });
     return buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
   }, { prefix: "resolve-dev-loop-spec-changed-noac-" });
-  assert.equal(changed.issueReadinessReason, "spec_changed_since_grill");
+  assert.equal(changed.issueReadinessReason, undefined);
+  assert.match(changed.warnings[0], /spec_changed_since_grill/);
 });
 
 test("3462: a clean body with an AC / DoD matrix and no 'Acceptance Criteria' heading is ready", async () => {
@@ -1864,7 +1882,7 @@ test("3462 AC3: --plan-file startup makes no gh call and does not stop at the gr
   }, { prefix: "resolve-dev-loop-grill-plan-file-" });
 });
 
-test("3462: startup and the detector CLI return the same state above 100 comments", async () => {
+test("3462: above 100 comments startup stops at provenance_missing with the spec-change warning while the detector keeps spec_changed_since_grill", async () => {
   const filler = Array.from({ length: 100 }, (_, i) => ({ body: `note ${i}`, createdAt: "2026-11-06T11:00:00Z" }));
   const node = { ...grilledFacts({ comments: filler }), comments: { pageInfo: { hasPreviousPage: true }, nodes: filler } };
   const results = grilledFacts().comments.nodes;
@@ -1888,8 +1906,11 @@ test("3462: startup and the detector CLI return the same state above 100 comment
     await runDetectorCli(["--body-file", bodyPath, "--comments-file", commentsPath, "--repo", "mfittko/dev-loops", "--number", "735"], { stdout, stderr: captureStream(), runChild });
     return JSON.parse(stdout.get());
   }, { prefix: "resolve-dev-loop-grill-window-cli-" });
-  assert.equal(startup.issueReadinessReason, "spec_changed_since_grill");
-  assert.equal(detector.reason, startup.issueReadinessReason);
+  // r26 (#3906): a truncated window with no results comment still stops startup at provenance_missing,
+  // with the spec-change warning; the detector still reports the spec change as its reason.
+  assert.equal(startup.issueReadinessReason, "provenance_missing");
+  assert.match(startup.warnings[0], /spec_changed_since_grill/);
+  assert.equal(detector.reason, "spec_changed_since_grill");
 });
 
 test("3462: an ungrilled issue assigned to another human keeps the ownership refusal", async () => {
@@ -1906,6 +1927,89 @@ test("3462: an ungrilled issue assigned to another human keeps the ownership ref
       /assigned to someone-else/,
     );
   }, { prefix: "resolve-dev-loop-grill-foreign-" });
+});
+
+test("4225: --issue <n> --ux-refine parses alone and every other selector refuses with the recovery", () => {
+  const opts = parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"]);
+  assert.equal(opts.uxRefine, true);
+  assert.equal(opts.issue, 7);
+  for (const args of [
+    ["--ux-refine"],
+    ["--issue", "7", "--ux-refine", "--claim"],
+    ["--issue", "7", "--ux-refine", "--lightweight"],
+    ["--pr", "7", "--ux-refine"],
+    ["--pr", "7", "--review", "--ux-refine"],
+    ["--input", "state.json", "--ux-refine"],
+  ]) {
+    assert.throws(() => parseResolveDevLoopStartupCliArgs(args), /rerun with --issue <n> --ux-refine and no other selector/, JSON.stringify(args));
+  }
+});
+
+test("4225: --ux-refine routes an ungrilled issue assigned to another user to ux_refine with no write call", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "someone-else" }] }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const input = buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    assert.equal(input.intent, "refine_issue_ux");
+    assert.equal(input.issueReadinessReason, undefined);
+    const result = buildResolveDevLoopStartupResult(input, { env: resolverTestEnv(), cwd: os.tmpdir() });
+    assert.equal(result.ok, true);
+    assert.equal(result.selectedStrategy, "ux_refine");
+    assert.deepEqual(result.requiredReads, ["skills/loop-grill/SKILL.md", "skills/docs/main-agent-contract.md"]);
+    assert.equal(result.canonicalStateSummary.requiresAsyncDispatch, false);
+    // Only the linkage, assignee and parent reads ran: no assignee, board or issue edit.
+    const calls = await loggedCalls(stub);
+    assert.equal(calls.some((args) => args.includes("edit") || args.includes("--add-assignee")), false, JSON.stringify(calls));
+  }, { prefix: "resolve-dev-loop-ux-refine-" });
+});
+
+test("4225: --ux-refine in a prefer_local phase-docs repository still routes to refine_issue_ux", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const input = buildAutoResolvedInput({ issue: 735, uxRefine: true, targetPreference: "prefer_local", inputSource: "phase-docs", cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    assert.equal(input.intent, "refine_issue_ux");
+  }, { prefix: "resolve-dev-loop-ux-refine-localfirst-" });
+});
+
+test("4225: runCli --issue --ux-refine emits the ux_refine route and makes no board or assignee write", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const result = await runNode(["--issue", "735", "--ux-refine"], {
+      cwd: tempDir,
+      env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).selectedStrategy, "ux_refine");
+    const calls = await loggedCalls(stub);
+    assert.equal(calls.some((args) => args.includes("project") || args.includes("edit") || args.includes("--add-assignee")), false, JSON.stringify(calls));
+  }, { prefix: "resolve-dev-loop-ux-refine-runcli-" });
+});
+
+test("4225: --ux-refine refuses an issue that already has an open linked PR", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
+    ], { matchMode: "claims" });
+    assert.throws(
+      () => buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } }),
+      /--ux-refine refused: issue #735 already has open linked PR #740/,
+    );
+  }, { prefix: "resolve-dev-loop-ux-refine-linked-" });
 });
 
 test("local-first phase-doc intake fires no tracker artifact / Copilot call before promotion (#953 AC3)", async () => {
@@ -2213,21 +2317,26 @@ for (const [state, facts] of [["closed", { state: "CLOSED" }], ["merged", { stat
 }
 
 for (const flag of ["--review", "--ui-review"]) {
-  test(`${flag} on a closed PR keeps today's result`, async () => {
-    await withTempDir(async (tempDir) => {
-      await initRepoWithOrigin(tempDir);
-      const stub = await writeGhStubHelper(tempDir, [
-        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ state: "CLOSED", closingIssuesReferences: [{ number: 735 }] })) },
-        VIEWER,
-      ], { matchMode: "claims" });
-      const result = await runNode(["--pr", "740", flag], { cwd: tempDir, env: gatedEnv(stub) });
-      assert.equal(result.code, 0, result.stderr);
-      const parsed = JSON.parse(result.stdout);
-      assert.doesNotMatch(result.stdout + result.stderr, /pr_not_open/);
-      assert.equal(parsed.canonicalStateSummary.artifactState, "closed");
-      assert.equal(parsed.canonicalStateSummary.target.issue, null);
+  for (const [state, facts] of [["closed", { state: "CLOSED" }], ["merged", { state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" }]]) {
+    test(`${flag} on an unassigned ${state} PR refuses with pr_not_open and no review hint`, async () => {
+      await withTempDir(async (tempDir) => {
+        await initRepoWithOrigin(tempDir);
+        const stub = await writeGhStubHelper(tempDir, [
+          { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ ...facts, assignees: [] })) },
+        ], { matchMode: "claims", logCalls: true });
+        const result = await runNodeHelper(scriptPath, ["--pr", "740", flag], { cwd: tempDir, env: gatedEnv(stub) });
+        assert.notEqual(result.code, 0);
+        const out = result.stdout + result.stderr;
+        assert.match(out, new RegExp(`pr_not_open: PR #740 is ${state}; there is nothing to review`));
+        assert.doesNotMatch(out, /--review|--ui-review/);
+        assert.deepEqual((await loggedCalls(stub)).map((args) => args.slice(0, 2)), [["pr", "view"]]);
+        const failure = JSON.parse(result.stderr.trim().split("\n").at(-1));
+        assert.equal(failure.reason, "pr_not_open");
+        assert.equal(failure.detail.state, state);
+        assert.equal(failure.recovery, "operator");
+      });
     });
-  });
+  }
 }
 
 for (const [label, closes, linked, claim] of [
@@ -3035,7 +3144,7 @@ test("#2456: --pr on an existing draft PR routes into draft_gate instead of the 
   }, { prefix: "resolve-dev-loop-draft-start-" });
 });
 
-// A merged or closed draft PR refuses with pr_not_open on the coordinator route (see the pr_not_open tests).
+// A merged or closed draft PR refuses with pr_not_open (see the pr_not_open tests).
 test("#2456: --pr on a non-draft or Copilot-assigned draft PR and --review/--ui-review on a draft PR carry no draftStart", async () => {
   const viewer = [{ login: "test-viewer" }];
   const copilot = [{ login: "copilot-swe-agent" }];
@@ -3664,7 +3773,7 @@ test("wait_watch narrows initial reading and fresh re-entry restores destination
     assert.deepEqual(next.requiredReads, refreshed.requiredReads);
     assert.equal(next.requiredReads.includes("skills/docs/wait-watch-procedure.md"), false);
     assert.ok(next.requiredReads.includes("skills/copilot-pr-followup/SKILL.md"));
-    assert.ok(next.requiredReads.includes("skills/docs/retrospective-checkpoint-contract.md"));
+    assert.equal(next.requiredReads.includes("skills/docs/retrospective-checkpoint-contract.md"), false);
   }
 });
 
@@ -4089,6 +4198,107 @@ test("resolveIssuelessLightweightEligibility: configured workflow.baseBranch ove
     assert.equal(result.eligible, true, JSON.stringify(result));
     assert.equal(result.scope.linesChanged, 1);
   }, { prefix: "resolve-dev-loop-basebranch-set-" });
+});
+
+// ── stacked branch: parent base (#4184) ───
+const STACKED_CONFIG = { version: 1, localImplementation: { lightMode: { enabled: true, maxFiles: 3, maxLines: 5 } } };
+
+test("resolveIssuelessLightweightEligibility: an unchanged stacked branch passes against its explicit --base parent", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir); // feature has no commits of its own
+    const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base: "integration" });
+    assert.equal(result.eligible, true, JSON.stringify(result));
+    assert.equal(result.scope.linesChanged, 0);
+  }, { prefix: "resolve-dev-loop-stacked-base-" });
+});
+
+test("resolveIssuelessLightweightEligibility: a stacked branch whose own change exceeds the threshold is refused with a recovery", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    await writeFile(path.join(tempDir, "own.mjs"), Array.from({ length: 10 }, (_, i) => `own-${i}\n`).join(""), "utf8");
+    execFileSync("git", ["add", "."], { cwd: tempDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "own big change"], { cwd: tempDir, stdio: "ignore" });
+    const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base: "integration" });
+    assert.equal(result.eligible, false, JSON.stringify(result));
+    assert.equal(result.reason, "over_threshold");
+    assert.equal(result.scope.linesChanged, 10, "measured against the parent, not main");
+    let refusal;
+    try { buildLightweightIssuelessInput({ config: STACKED_CONFIG, cwd: tempDir, base: "integration" }); } catch (error) { refusal = error; }
+    assert.equal(refusal?.reason, "over_threshold");
+    assert.match(refusal.recovery, /--base <parent-branch>/);
+    assert.match(refusal.recovery, /--issue <n>/);
+    assert.match(refusal.recovery, /localImplementation\.issueless/);
+  }, { prefix: "resolve-dev-loop-stacked-over-" });
+});
+
+test("resolveIssuelessLightweightEligibility: --base values that are not another existing branch fail closed naming --base", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tempDir, encoding: "utf8" }).trim();
+    execFileSync("git", ["update-ref", "refs/tags/v-tag", "HEAD"], { cwd: tempDir, stdio: "ignore" });
+    for (const base of ["HEAD", "@", "HEAD~1", sha, "v-tag", "feature", "no-such-branch", "-x", "feature~1", "integration~1", "integration^", "main^{tree}"]) {
+      const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base });
+      assert.equal(result.reason, "invalid_base", base);
+      assert.throws(() => buildLightweightIssuelessInput({ config: STACKED_CONFIG, cwd: tempDir, base }), /--base/, base);
+    }
+  }, { prefix: "resolve-dev-loop-stacked-bad-base-" });
+});
+
+test("resolveIssuelessLightweightEligibility: a remote parent whose last segment equals the current branch, and a tracked parent, are accepted", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    execFileSync("git", ["update-ref", "refs/remotes/origin/team/feature", "HEAD"], { cwd: tempDir, stdio: "ignore" });
+    execFileSync("git", ["branch", "--set-upstream-to=integration"], { cwd: tempDir, stdio: "ignore" });
+    for (const base of ["origin/team/feature", "integration"]) {
+      const result = resolveIssuelessLightweightEligibility(STACKED_CONFIG, tempDir, { base });
+      assert.equal(result.eligible, true, `${base}: ${JSON.stringify(result)}`);
+    }
+  }, { prefix: "resolve-dev-loop-stacked-remote-parent-" });
+});
+
+test("buildLightweightIssuelessInput: a git failure while checking --base names --base, not git diff", async () => {
+  await withTempDir(async (tempDir) => {
+    assert.throws(() => buildLightweightIssuelessInput({ config: STACKED_CONFIG, cwd: tempDir, base: "x" }), (error) => /--base/.test(error.message) && !/git diff failed/.test(error.message));
+  }, { prefix: "resolve-dev-loop-stacked-nogit-" });
+});
+
+test("buildLightweightIssuelessInput: an invalid --base is refused even when issueless sanctions any scope", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    const config = { ...STACKED_CONFIG, localImplementation: { ...STACKED_CONFIG.localImplementation, issueless: true } };
+    assert.throws(() => buildLightweightIssuelessInput({ config, cwd: tempDir, base: "integration^" }), /--base/);
+    assert.ok(buildLightweightIssuelessInput({ config, cwd: tempDir, base: "integration" }));
+  }, { prefix: "resolve-dev-loop-stacked-issueless-" });
+});
+
+test("parseResolveDevLoopStartupCliArgs: --base needs --lightweight alone and a non-dash value", () => {
+  assert.equal(parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "feature-a"]).base, "feature-a");
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "--x"]), /--base/);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "-x"]), /--base <branch> must not start with '-'/);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base=-x"]), /--base <branch> must not start with '-'/);
+  assert.throws(() => parseResolveDevLoopStartupCliArgs(["--base", "x"]), /--base/);
+  for (const mode of [["--issue", "1"], ["--pr", "1"], ["--input", "f.json"], ["--plan-file", "p.md"], ["--spike", "s.md"]]) {
+    assert.throws(() => parseResolveDevLoopStartupCliArgs([...mode, "--lightweight", "--base", "x"]), /--base/, mode[0]);
+  }
+});
+
+test("runCli --lightweight --base: reaches the eligibility check, and an oversized stacked change is refused with a recovery field", async () => {
+  await withTempDir(async (tempDir) => {
+    await initDivergedBaseBranchRepo(tempDir);
+    await writeFile(path.join(tempDir, ".devloops"), "version: 1\nlocalImplementation:\n  lightMode:\n    enabled: true\n    maxFiles: 3\n    maxLines: 5\n", "utf8");
+    const ok = await runNode(["--lightweight", "--base", "integration", "--no-reconcile"], { cwd: tempDir });
+    assert.equal(ok.code, 0, ok.stderr);
+    const own = Array.from({ length: 10 }, (_, i) => `own-${i}\n`).join("");
+    await writeFile(path.join(tempDir, "own.mjs"), own, "utf8");
+    execFileSync("git", ["add", "own.mjs"], { cwd: tempDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "own big change"], { cwd: tempDir, stdio: "ignore" });
+    // A real process: the in-process runNode drops the typed refusal's recovery field.
+    const refused = await runNodeHelper(scriptPath, ["--lightweight", "--base", "integration", "--no-reconcile"], { cwd: tempDir });
+    assert.notEqual(refused.code, 0);
+    const payload = JSON.parse(refused.stderr.trim().split("\n").pop());
+    assert.equal(payload.reason, "over_threshold");
+    assert.match(payload.recovery, /--base <parent-branch>.*--issue <n>.*localImplementation\.issueless/);
+  }, { prefix: "resolve-dev-loop-stacked-cli-" });
 });
 
 test("runCli --input STRIPS an injected canonicalSpecSource (injection guard, end-to-end)", async () => {

@@ -156,6 +156,32 @@ test("restores ready when CI is blocking but current-head draft_gate evidence is
   }
 });
 
+test("the ADR tripwire recovery names restore-ready, not pr ready-for-review", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-restore-ready-tripwire-"));
+  try {
+    const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir);
+    const env = await writeGhStub(tempDir, [
+      draftPrViewStub({ headSha, baseBranch }),
+      { stdout: JSON.stringify([cleanDraftGateComment(headSha)]) },
+      ...gateCloseStubs(),
+    ]);
+    await assert.rejects(
+      () => restoreReady({ repo: "owner/repo", pr: 17 }, {
+        env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }),
+        repoRoot: tempDir,
+        runChild: env[GH_RUNNER],
+        evaluateAdrTripwire: () => ({ outcome: "block", reasons: ["no record"] }),
+      }),
+      (error) => {
+        assert.match(error.recovery, /then run node <dev-loops-package-root>\/scripts\/github\/restore-ready\.mjs --repo owner\/repo --pr 17$/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("refuses without clean current-head draft_gate evidence, and never calls gh pr ready", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-restore-ready-no-evidence-"));
   try {

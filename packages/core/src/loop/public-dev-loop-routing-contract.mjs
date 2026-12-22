@@ -25,6 +25,7 @@ export const DEV_LOOP_PUBLIC_INTENT = Object.freeze({
   INSPECT_STATE: "inspect_state",
   REVIEW_PR: "review_pr",
   REVIEW_PR_UI: "review_pr_ui",
+  REFINE_ISSUE_UX: "refine_issue_ux",
 });
 
 export const DEV_LOOP_TARGET_KIND = Object.freeze({
@@ -78,6 +79,7 @@ export const DEV_LOOP_GATE = Object.freeze({
   REVIEWER_FIXER: "reviewer_fixer",
   COPILOT_PR_FOLLOWUP: "copilot_pr_followup",
   UI_REVIEW: "ui_review",
+  UX_REFINE: "ux_refine",
   REVIEW: "review",
   FAIL_CLOSED_RECONCILE: "fail_closed_reconcile",
 });
@@ -91,6 +93,7 @@ export const INTERNAL_DEV_LOOP_STRATEGY = Object.freeze({
   WAIT_WATCH: "wait_watch",
   FINAL_APPROVAL: "final_approval",
   UI_REVIEW: "ui_review",
+  UX_REFINE: "ux_refine",
   REVIEW: "review",
   NONE: null,
 });
@@ -272,6 +275,12 @@ export const PUBLIC_DEV_LOOP_GATE_CONTRACT = Object.freeze([
     routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
     selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW,
     summary: "an explicit UI-review request on a PR target routes to the ui_review running-app review strategy",
+  }),
+  Object.freeze({
+    gate: DEV_LOOP_GATE.UX_REFINE,
+    routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
+    selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE,
+    summary: "an explicit UX-refinement request on an issue target routes to the read-only ux_refine strategy",
   }),
   Object.freeze({
     gate: DEV_LOOP_GATE.REVIEW,

@@ -542,6 +542,50 @@ describe("reconcile-queue main (#1069)", () => {
     assert.deepEqual(result.reconciled, [{ number: 1196, from: "Backlog", to: "Done", ok: true }]);
   });
 
+  it("QUEUE-NEXT-UP-OWNERSHIP: a Next Up move of another human's issue is one ok:false row and the next item still moves", async () => {
+    const idA = "PVTI_lAHOAAT8js4BaBePzgxz5-A";
+    const idB = "PVTI_lAHOAAT8js4BaBePzgxz5-B";
+    const items = [
+      { itemId: idA, issueNumber: 1, prNumber: null, status: "In Progress" },
+      { itemId: idB, issueNumber: 2, prNumber: null, status: "In Progress" },
+    ];
+    const refinedBody = "## AC / DoD matrix\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n- none";
+    const node = (id, number) => ({ node: { id, isArchived: false, project: { id: "PVT_proj1" }, fieldValueByName: { name: "In Progress" }, content: { __typename: "Issue", number, repository: { nameWithOwner: "o/r" } } } });
+    const projects = { data: { user: { projectsV2: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ id: "PVT_proj1", number: 7, title: "Dev Loop Queue", url: "https://github.com/users/o/projects/7" }] } } } };
+    const fields = { data: { node: { fields: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ id: "PVTSSF_status", name: "Status", options: [{ id: "opt-ip", name: "In Progress" }, { id: "opt-nu", name: "Next Up" }] }] } } } };
+    const graphql = [
+      { data: { user: { id: "U_1" } } }, projects, fields, { data: node(idA, 1) }, { body: refinedBody },
+      { data: { user: { id: "U_1" } } }, projects, fields, { data: node(idB, 2) }, { body: refinedBody },
+      { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: idB } } } },
+    ];
+    const assigneesByIssue = { 1: [{ login: "alice" }], 2: [{ login: "copilot-swe-agent" }] };
+    const calls = [];
+    let graphqlCall = 0;
+    const runChild = async (_cmd, argv) => {
+      calls.push(argv);
+      if (argv[0] === "issue" && argv[1] === "view") return { code: 0, stdout: JSON.stringify({ assignees: assigneesByIssue[argv[2]] }), stderr: "" };
+      if (argv[0] === "api" && argv[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "viewerlogin" }), stderr: "" };
+      if (graphqlCall >= graphql.length) throw new Error(`Unexpected gh call: ${argv.join(" ")}`);
+      return { code: 0, stdout: JSON.stringify(graphql[graphqlCall++]), stderr: "" };
+    };
+
+    const result = await main(
+      { repo: "o/r", project: "7" },
+      {
+        env: {}, runChild, cwd: tmp(),
+        listItems: async () => ({ items }),
+        gatherFacts: async () => new Map([[idA, READY_LINKED_PR], [idB, READY_LINKED_PR]]),
+      },
+    );
+
+    assert.equal(result.moved, 1);
+    assert.equal(result.reconciled.length, 2);
+    assert.deepEqual({ ...result.reconciled[0], error: undefined }, { number: 1, from: "In Progress", to: "Next Up", ok: false, error: undefined });
+    assert.match(result.reconciled[0].error, /QUEUE-NEXT-UP-OWNERSHIP.*alice/u);
+    assert.deepEqual(result.reconciled[1], { number: 2, from: "In Progress", to: "Next Up", ok: true });
+    assert.equal(calls.some((a) => a[0] === "issue" && a[1] === "edit"), false);
+  });
+
   describe("claim-aware In Progress to Next Up", () => {
     const HOUR = 60 * 60 * 1000;
     const noGh = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: {} } }), stderr: "" });

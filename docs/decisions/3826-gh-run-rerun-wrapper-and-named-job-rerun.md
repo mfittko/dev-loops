@@ -6,6 +6,7 @@ Accepted — 2026-12-07 ([issue 3826](https://github.com/mfittko/dev-loops/issue
 
 Amends [3761](3761-raw-gh-wrapper-only-bash-gate-rule.md): its table denies every actor, and this change adds a row denied only for a subagent.
 Amends [0316](0316-ci-smoke-timeout-rerun-route.md): its script re-runs only a timed-out smoke job.
+Amended by [4090](4090-check-state-mismatch-names-a-bounded-rerun.md): the wrapper also re-runs a completed green run in the `--check-state-mismatch` mode.
 
 ## Context
 

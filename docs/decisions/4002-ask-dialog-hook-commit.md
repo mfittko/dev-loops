@@ -4,6 +4,10 @@
 
 Accepted, 2026-12-14 ([issue 4002](https://github.com/mfittko/dev-loops/issues/4002)).
 
+Amended by [4092](./4092-hook-commit-proposal-in-yes-description-and-commit-flag.md): the `Yes` description carries the proposal instead of `preview`, and `--commit <digest>` replaces the scoped script for the no-dialog route.
+
+Amended by [4221](./4221-hook-commit-diff-file.md): `loop hook-commit-proposal --lane` now writes one diff file, so the proposal command is no longer read-only.
+
 Builds on [0315](0315-ask-dialog-merge-approval-record.md): the same signed Claude question path carries a second question, and the ADR 0315 limits apply unchanged.
 
 ## Context

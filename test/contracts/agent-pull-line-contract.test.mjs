@@ -11,7 +11,7 @@ const headings = (text) => [...text.matchAll(/^#{2,3} (.+)$/gm)].map((match) => 
 
 // Agent source name, generated asset name and template of each migrated role.
 const ROLES = [
-  ...["review", "judge", "fixer", "refiner"].map((role) => [role, role, role]),
+  ...["review", "judge", "fixer", "refiner", "gate-coordinator", "developer", "docs", "quality"].map((role) => [role, role, role]),
   ["dev-loop", "dev-loop", "coordinator"],
 ];
 const OTHER_BRIEF_COMMANDS = /implementation-brief|gate runbook|view-issue\.mjs|view-pr\.mjs|emit-(?:fanout-dispatch|judge-work-order|fixer-work-order|coordinator-work-order|worker-work-order)\.mjs/;
@@ -30,5 +30,5 @@ for (const [agent, asset, template] of ROLES) {
 }
 
 test("the dev-loop agent names the hand-back validator with its --execution flag (A8)", () => {
-  assert.match(read("agents/dev-loop.agent.md"), /validate-coordinator-handback\.mjs --packet <path> --execution <executionIdentity>/);
+  assert.match(read("agents/dev-loop.agent.md"), /dev-loops-run --repo-root <checkout> scripts\/loop\/validate-coordinator-handback\.mjs --packet <path> --execution <executionIdentity>/);
 });

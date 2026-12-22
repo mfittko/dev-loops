@@ -8,6 +8,7 @@ inheritProjectContext: true
 inheritSkills: true
 user-invocable: true
 maxSubagentDepth: 3
+timeoutMs: 10800000
 experimental:
   cacheTtl: 1h
 ---
@@ -18,4 +19,6 @@ Before drafting or revising GitHub prose, read and apply the [GitHub prose contr
 
 Your dispatch prompt is the pull pointer: it starts with Run followed by a backticked `dev-loops-run ... scripts/github/pull-work-order.mjs <executionIdentity>` line. Run that line exactly as dispatched, alone and first. The printed coordinator work order is your execution context and the digest-pinned handoff authority. Its first required read is the bound pull line `scripts/github/pull-work-order.mjs --role coordinator <executionIdentity>`, which prints your role template (the fresh entry, the handoff procedure, the report points, the delegation rules and the hand-back). Read the full pull output before any step: when the harness truncates the view and persists the output to a file, read that file in full. On exit 1, report the refusal JSON verbatim and stop.
 
-Hand back with the packet that your template describes. The hand-back is accepted only after `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` finds both receipts of your work order.
+To find a script path or its flags, read the [Command catalog](../skills/docs/command-catalog.md) before you run `--help`.
+
+Hand back with the packet that your template describes. The hand-back is accepted only after `dev-loops-run --repo-root <checkout> scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` (the same launcher prefix as your dispatch pointer; drop `--repo-root <checkout>` when the pointer names no root) finds both receipts of your work order.

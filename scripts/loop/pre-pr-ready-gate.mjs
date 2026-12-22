@@ -6,7 +6,7 @@ import {
 } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { fetchDraftGateEvidence } from "../github/_gate-finding-surface.mjs";
-import { describeUnresolvedGateThreadReasons, fetchCiStatus } from "../github/ready-for-review.mjs";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus } from "../github/ready-for-review.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { parseArgs } from "node:util";
@@ -241,7 +241,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     repoRoot,
   });
   if (commentDiscipline.outcome === "block") {
-    return fail(`PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`, { ...passedGate, sizeBudget, adrTripwire, commentDiscipline });
+    return fail(`PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`, { ...passedGate, sizeBudget, adrTripwire, commentDiscipline, recovery: COMMENT_DISCIPLINE_RECOVERY });
   }
 
   // Fail-closed PR-description contract for a TRACKER-BACKED PR: the
@@ -259,7 +259,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: specIssues })
     : null;
   if (prBodySpec && !prBodySpec.ok) {
-    return fail(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`, { ...passedGate, sizeBudget, adrTripwire, prBodySpec });
+    return fail(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`, { ...passedGate, sizeBudget, adrTripwire, prBodySpec, recovery: PR_BODY_SPEC_RECOVERY });
   }
 
   return {

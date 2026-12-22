@@ -154,8 +154,9 @@ function timestampOrNull(value) {
 
 /**
  * True when the spec changed after the latest `🔬 Grill / refinement results`
- * comment: a counted (not loop-owned) comment was posted after it, or the body
- * `lastEditedAt` is after it. No results comment means false (the
+ * comment: a counted (not loop-owned) comment was posted after it, or any comment
+ * but a results comment in the `comments-through` window of the latest results
+ * comment, or the body `lastEditedAt` is after it. No results comment means false (the
  * provenance check owns that case). A results comment with no parseable `createdAt`, with none dated, fails closed, as does a
  * `commentsTruncated` window (the grill may be among the older comments). Pure.
  *
@@ -170,18 +171,30 @@ export function detectSpecChangedSinceGrill({ comments = [], bodyLastEditedAt = 
     const body = commentBody(comment);
     const time = timestampOrNull(comment?.createdAt);
     if (body !== null && time === null && isResultsComment(body)) undatedResults = true;
-    if (body !== null && time !== null && isResultsComment(body) && (latestGrill === null || time > latestGrill)) {
-      latestGrill = time;
-    }
+    if (body !== null && time !== null && isResultsComment(body) && (latestGrill === null || time > latestGrill)) latestGrill = time;
   }
   if (latestGrill === null) return undatedResults || commentsTruncated === true;
   const edited = timestampOrNull(bodyLastEditedAt);
   if (edited !== null && edited > latestGrill) return true;
+  const through = commentsThroughOf(latestResultsBody(list));
   return list.some((comment) => {
     const body = commentBody(comment);
     const time = timestampOrNull(comment?.createdAt);
-    return body !== null && time !== null && time > latestGrill && !isLoopOwnedComment(body);
+    if (body === null || time === null) return false;
+    if (time > latestGrill) return !isLoopOwnedComment(body);
+    // The `comments-through` window: any comment but a results comment, marked or not (ADR 4227).
+    return through !== null && time > through && !isResultsComment(body);
   });
+}
+
+// The `comments-through: <ISO 8601 timestamp>|none` line of a results comment, as epoch ms.
+// No line gives null (no window), and so does a prose mention. `none`, a non-ISO or unparseable value, or a
+// line-shaped variant (bullet, quote, upper-case, bold, code, indented) gives -Infinity (fail closed). Several lines: the earliest wins.
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+function commentsThroughOf(body) {
+  const lines = [...(body ?? "").matchAll(/^comments-through:[ \t]*(.*?)\s*$/gm)];
+  if (lines.length === 0) return /^[ \t>*+\-`_]*comments-through[ \t`*_]*:/im.test(body ?? "") ? Number.NEGATIVE_INFINITY : null;
+  return Math.min(...lines.map(([, value]) => (ISO_TIMESTAMP.test(value) ? timestampOrNull(value) : null) ?? Number.NEGATIVE_INFINITY));
 }
 
 // shortcut: reads the last 100 comments only; a window with no results comment but older comments fails closed (changed), page the connection if that false positive becomes common.
@@ -289,7 +302,7 @@ export function detectGrillProvenance(comments) {
 }
 
 // The latest results comment has the greatest parseable createdAt (a later position breaks ties); undated ones never count.
-function latestResultsBody(comments) {
+export function latestResultsBody(comments) {
   let latest = null;
   let latestTime = null;
   for (const comment of Array.isArray(comments) ? comments : []) {
@@ -367,8 +380,8 @@ export function normalizeGrillSnapshot(raw) {
     // never a standalone shortcut to grill_clean.
     provenanceRecorded: Boolean(raw.provenanceRecorded),
     provenanceBypass: Boolean(raw.provenanceRecorded) && Boolean(raw.provenanceBypass),
-    // a counted comment or a body edit after the latest results comment
-    // (detectSpecChangedSinceGrill), or a truncated window with no results comment.
+    // a counted comment or a body edit after the latest results comment, or any comment but a
+    // results comment in its comments-through window (detectSpecChangedSinceGrill), or a truncated window with no results comment.
     specChangedSinceGrill: Boolean(raw.specChangedSinceGrill),
     // DESIGN-SIMPLEST-FIRST: a `## Simplest design` body section and a
     // `simplicity-review:` line in the latest results comment.
@@ -388,7 +401,7 @@ const PROVENANCE_MISSING_NEXT_ACTION =
 const SIMPLICITY_NEXT_ACTION =
   "Re-grill: add the \"## Simplest design\" section to the body, run the fresh simplicity review, then post a results comment with the \"simplicity-review: <n> findings, <n> corrected, <n> rejected\" line";
 const SPEC_CHANGED_NEXT_ACTION =
-  "Re-grill: read the comments and body edits after the latest \"🔬 Grill / refinement results\" comment, fold the accepted content into the body and its AC / DoD matrix, then post a new results comment";
+  "Re-grill: read the comments after the `comments-through` timestamp of the latest \"🔬 Grill / refinement results\" comment (or after that comment when it has no such line) and the body edits after it, fold the accepted content into the body and its AC / DoD matrix, then post a new results comment";
 const REASON_NEXT_ACTIONS = {
   provenance_missing: PROVENANCE_MISSING_NEXT_ACTION,
   simplest_design_missing: SIMPLICITY_NEXT_ACTION,

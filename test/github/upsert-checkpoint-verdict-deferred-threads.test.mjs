@@ -55,8 +55,7 @@ test("3652: the clean post replies to and resolves only the gate thread of a def
     const replies = calls.filter((c) => c.a.includes("/replies"));
     assert.equal(replies.length, 1);
     assert.match(replies[0].a, /comments\/501\/replies/);
-    assert.match(replies[0].stdin, /Operator decision .*defer or reject/);
-    assert.match(replies[0].stdin, new RegExp(HEAD));
+    assert.equal(JSON.parse(replies[0].stdin).body, `Operator decision: the operator decided to defer or reject this finding, so the clean draft_gate verdict at head ${HEAD} stands and this thread closes without a fix.`);
   }, { prefix: "dev-loops-deferred-threads-" });
 });
 

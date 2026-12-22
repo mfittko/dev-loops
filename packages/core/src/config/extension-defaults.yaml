@@ -17,6 +17,16 @@ refinement:
   roles:
     - kiss
     - yagni
+  personas:
+    - id: desktop-user
+      device: desktop
+      brief: A desktop user with a mouse and keyboard who works through the main task on a wide screen.
+    - id: phone-user
+      device: phone
+      brief: A phone user on a small touch screen who works through the main task with one thumb.
+    - id: screen-reader-user
+      device: desktop
+      brief: A user who works with a screen reader or keyboard only, with no mouse and no sight of the layout.
 
 # Gate review angle definitions for all consumers. A bare string angle is
 # sugar for `{ name }`; `mandatory: true` marks an angle that always runs
@@ -34,7 +44,7 @@ gates:
           - "C1: For every new if, throw, catch, early return or refusal in your diff, add one test that reaches it."
           - "C2: For each new or renamed test, revert the code line its title names and rerun it; if it still passes, rename or tighten it."
           - "C3: In the hand-back, map every AC/DoD row and each item it enumerates to a test that calls the real entry point; list unmapped items."
-          - "C4: New state: test recovery after a crash, a same-head rebuild and a later-step replacement. New refusal: assert its `recovery` (REFINE-STATE-RECOVERY-ROWS)."
+          - "C4: New state: test recovery after crash, same-head rebuild, later-step replacement. Refusal: assert its `recovery` (REFINE-STATE-RECOVERY-ROWS). Documented recovery: one test per trigger it names."
         persona: review
         prompt: "Check whether tests cover the changed behavior adequately. Look for missing edge cases, untested error paths, and acceptance-criteria gaps. Also flag test-name quality issues: test names that misrepresent what is actually asserted, overly broad names that hide gaps, and names that don't match the behavior under test. Flag missing negative-case coverage: malformed-argument tests, error-contract tests, and edge-case coverage for boundary conditions, empty inputs, and unexpected states. Do not accept happy-path-only test suites."
       - name: correctness
@@ -60,7 +70,7 @@ gates:
         developer-checklist:
           - "CS1: When behavior changes but names stay, grep the rule ID and function name in skills/docs, docs/decisions, exit-code tables and JSDoc; fix each sentence describing the old behavior."
           - "CS2: When a flag, exit code, output key or refusal changes, update USAGE and the rule list; run each documented command and remedy."
-          - "A4: Trace each refusal remedy and documented command through the target CLI parser; flag a remedy that reproduces the same refusal or uses an unaccepted flag."
+          - "A4: Trace each remedy and documented command through the target CLI parser; replay each generated command with hostile values and rebuild its argv; flag a mismatch, a repeat refusal or a bad flag."
         persona: review
         prompt: Review this change for public contract-surface drift. Check whether documented schema fields, state/sentinel names, runtime values, tests, and CLI output agree. Verify CLI --help usage matches accepted flags. Compare stdout JSON success shape and stderr JSON error shape against documented examples. Flag optional fields documented as always emitted but conditionally omitted, or fields emitted but undocumented. Stay repo-agnostic; cite concrete changed files and give minimal fixes.
       - name: link-check
@@ -121,7 +131,7 @@ gates:
       - name: input-validation
         developer-checklist:
           - "I1: For each new catch or gh/git call, rethrow or return a typed error, not a default. Pass a timeout to every spawned child; run dev-loops-run scripts/loop/check-spawn-timeout.mjs --base <base>."
-          - "I2: Before writing a matcher or tokenizer, list every form the real consumer accepts (quoting, continuations, substitutions, abbreviations, nesting, case); add one accept and reject test each."
+          - "I2: For a matcher, tokenizer or shell parser, list each form the consumer accepts (quoting, operators, continuations, substitutions, abbreviations, nesting, case); test one accept and reject each."
         persona: review
         prompt: Review this change for input-validation drift. Check repo slug, issue number, host, SHA, whitespace, and sentinel normalization. Prefer shared parsers/helpers over ad hoc validation. Flag malformed inputs that slip through, confusing errors, path traversal-like segments, and inconsistent trimming/normalization across CLI/API entrypoints. Recommend minimal tests for accepted and rejected forms.
       - name: threat-model
@@ -207,8 +217,10 @@ gates:
           defects that would otherwise surface later in Copilot review or a
           consumer repo. Cite concrete file:line evidence for each finding and
           give a minimal fix. Respect declared non-goals — do not manufacture
-          scope. If the change is coherent and complete against the spec, return
-          clean.
+          scope. Ask what state from before this change the new code reads, and
+          which test covers it; report a read of pre-change state that no test
+          covers as a finding. If the change is coherent and complete against
+          the spec, return clean.
     # #1442 (ADR 0041 prose half): required fail-closed deslop angle for prose
     # deliverables. Runs the A/B-contrast-removal deslop step (ab-contrast-
     # deslop-step.md) — flag surviving binary-contrast constructions so the gate
@@ -301,13 +313,20 @@ gates:
     # is deliberately NOT grouped here because it is also a draft-gate angle, and
     # a global group naming it would peel it into a finalization unit in the draft
     # gate too. It stays an auto-chunk leftover in both gates.
+    # Carry-forward keeps a base unit whole, so code angles (scope, coverage,
+    # threat-model) sit in groups with other code angles and not with the
+    # always-run and mandatory process angles or the leftover pool: process
+    # holds [pr-description, gate-evidence, pr-checklist] and correctness-input
+    # holds [correctness, input-validation, scope, threat-model, coverage].
+    # The 24-angle gate:full round packs into one wave of at most 5 units
+    # (GATE-EXEC-FANOUT-CAPACITY).
     groups:
       - name: docs-surface
         angles: [docs, link-check, config-drift, contract-surface]
       - name: process
-        angles: [scope, pr-description, gate-evidence, pr-checklist]
+        angles: [pr-description, gate-evidence, pr-checklist]
       - name: correctness-input
-        angles: [correctness, input-validation]
+        angles: [correctness, input-validation, scope, threat-model, coverage]
       - name: determinism-state
         angles: [determinism, state-concurrency]
       - name: design-simplicity
@@ -426,8 +445,10 @@ gates:
           defects that would otherwise surface later in Copilot review or a
           consumer repo. Cite concrete file:line evidence for each finding and
           give a minimal fix. Respect declared non-goals — do not manufacture
-          scope. If the change is coherent and complete against the spec, return
-          clean.
+          scope. Ask what state from before this change the new code reads, and
+          which test covers it; report a read of pre-change state that no test
+          covers as a finding. If the change is coherent and complete against
+          the spec, return clean.
       - name: contradiction-lens
         persona: review
         prompt: "Apply STYLE-CONTRADICTION-LENS when the repo defines it (dev-loops: skills/docs/contract-style-guide.md): check every added or changed normative rule (MUST/SHOULD/MAY) against the repo's rule registry for opposing modality or a weaker restatement. Also flag statements in the diff, the PR body, touched contracts, or accepted decision records (for example docs/decisions/) that contradict each other. Cite both sides of each contradiction with file:line."

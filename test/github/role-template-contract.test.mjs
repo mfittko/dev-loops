@@ -15,12 +15,12 @@ import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT
 import {
   DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, EMITTED_WORKER_ROLES, TEMPLATE_WORKER_RULES, executionIndexPath, verifyExecutionReceipts, writeExecutionIndex, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest,
 } from "../../scripts/github/_work-order-protocol.mjs";
-import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
+import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleBlock, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
 import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mjs";
 import "../../scripts/github/pull-work-order.mjs"; // registers the review role; its imports register the judge, fixer and coordinator roles
 import { materializeCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
+import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
@@ -79,6 +79,17 @@ const emitters = {
     const out = JSON.parse(emitted.stdout);
     return { ...out, workOrder: JSON.parse(readFileSync(out.planPath, "utf8")).workOrder };
   },
+  async "gate-coordinator"(root, variant = 0) {
+    initGitFixture(root, { branch: "issue-1" });
+    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs"), [
+      "--repo", "o/r", "--pr", String(7 + variant), "--gate", "draft_gate", "--head-sha", String(variant + 5).repeat(40).slice(0, 40), "--harness", "claude",
+    ], root);
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const out = JSON.parse(emitted.stdout);
+    const context = run(PULL, [out.executionIdentity], root);
+    assert.equal(context.status, 0, context.stderr || context.stdout);
+    return { ...out, workOrder: JSON.parse(context.stdout.split("\n```json\n").at(-1).slice(0, -5)) };
+  },
 };
 for (const role of EMITTED_WORKER_ROLES) {
   emitters[role] = async (root, variant = 0) => {
@@ -123,9 +134,10 @@ const CONTEXT_KEYS = {
     "failedChecks", "failedChecksOmitted", "prBodyFingerprints"], // findings: the failed checks and the coordinator-owned PR-body items
   coordinator: [...COMMON_CONTEXT_KEYS,
     "entry", "startup", "handoff", // the findings or mode key: the entry, its flags and the handoff envelope
-    "allowedFiles", "ruleReferences"], // run values: the unit's file glob and the rule references of the entry
+    "ruleReferences"], // run values: the rule references of the entry
+  "gate-coordinator": [...COMMON_CONTEXT_KEYS, "gate", "angles", "round"], // identifiers: the gate of the round; the verification angle selection, as angle names only; run values: its literal directories and agent types
 };
-for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", role === "refiner" ? "findings" : "brief", "angleSelection"];
+for (const role of EMITTED_WORKER_ROLES) CONTEXT_KEYS[role] = [...COMMON_CONTEXT_KEYS, "specSource", "specRef", "specDigest", ...(role === "refiner" ? ["findings", "advisories"] : ["brief"]), "angleSelection"];
 
 // The line `## First required read` names (ADR 2482), as an argument list for the pull script.
 const firstReadLine = (context) => {
@@ -259,13 +271,13 @@ test("a context without an index entry, or an index entry without a context, ref
 
 test("the same inputs rebuild the same pin and the same stored file; a keyed pin names the same template bytes (A11, A5)", async () => {
   await withRoot(async (root) => {
-    const first = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"], rooted: false });
-    const again = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"], rooted: false });
+    const first = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"] });
+    const again = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"] });
     assert.deepEqual(first, again);
     assert.deepEqual(await readdir(path.join(root, "tmp", "role-templates")), [path.basename(first.path)]);
-    const keyed = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:completion-only"], rooted: false });
+    const keyed = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:completion-only"] });
     assert.deepEqual({ path: keyed.path, digest: keyed.digest }, { path: first.path, digest: first.digest });
-    await assert.rejects(pinRoleTemplate({ role: "gate-coordinator", tmpRoot: path.join(root, "tmp") }), { refusal: "role_template_missing" });
+    await assert.rejects(pinRoleTemplate({ role: "unregistered", tmpRoot: path.join(root, "tmp") }), { refusal: "role_template_missing" });
   });
 });
 
@@ -366,12 +378,62 @@ test("a template holds no run value; a changed source or rule text changes its d
   }))));
 });
 
+test("a rule-ref marker makes a rule ID cite-only, and a marker for an undefined rule refuses with rule_unresolved", async () => {
+  const stubs = (extra) => [...ruleIdsIn(TEMPLATE_WORKER_RULES).map((id) => `<!-- rule: ${id} -->\n\`${id}\`: stub text.\n`), "<!-- rule: TEST-ROLE-RULE-ONE -->\n`TEST-ROLE-RULE-ONE`: one.\n", "<!-- rule: TEST-ROLE-RULE-CITED -->\n`TEST-ROLE-RULE-CITED`: cited.\n", ...extra].join("\n");
+  const buildWith = async (root, procedure) => {
+    await mkdir(path.join(root, "skills/docs"), { recursive: true });
+    await mkdir(path.join(root, "agents/templates"), { recursive: true });
+    await writeFile(path.join(root, "skills/docs/rules.md"), stubs([]));
+    await writeFile(path.join(root, "agents/templates/review.md"), procedure);
+    return buildSourceTemplate("review", { docsDir: path.join(root, "skills/docs") });
+  };
+  await withRoot(async (root) => {
+    const cited = await buildWith(root, "Apply `TEST-ROLE-RULE-ONE` and <!-- rule-ref: TEST-ROLE-RULE-CITED --> `TEST-ROLE-RULE-CITED`.\n");
+    assert.equal(cited.ok, true, JSON.stringify(cited));
+    assert.ok(cited.text.includes("### TEST-ROLE-RULE-ONE"), "a plain mention inlines the rule");
+    assert.ok(cited.text.includes("`TEST-ROLE-RULE-CITED`"), "the cited ID stays as provenance");
+    assert.equal(cited.text.includes("### TEST-ROLE-RULE-CITED"), false, "a cited ID delivers no rule body");
+    const linked = await buildWith(root, "Apply [TEST-ROLE-RULE-CITED](rules.md).\n");
+    assert.ok(linked.text.includes("### TEST-ROLE-RULE-CITED"), "a link mention without the marker still inlines");
+    const tight = await buildWith(root, "Apply <!--rule-ref: TEST-ROLE-RULE-CITED--> `TEST-ROLE-RULE-CITED`.\n");
+    assert.equal(tight.text.includes("### TEST-ROLE-RULE-CITED"), false, "a no-space marker is cite-only like the validator accepts");
+    const bare = await buildWith(root, "Apply rule-ref: TEST-ROLE-RULE-CITED.\n");
+    assert.ok(bare.text.includes("### TEST-ROLE-RULE-CITED"), "bare rule-ref text without a comment still inlines");
+    const missing = await buildWith(root, "Apply <!-- rule-ref: TEST-ROLE-RULE-MISSING -->.\n");
+    assert.equal(missing.ok, false);
+    assert.equal(missing.reason, "rule_unresolved");
+    assert.ok(missing.recovery.length > 0, "the refusal names a recovery");
+  });
+});
+
+test("every role template cites DESIGN-SIMPLEST-FIRST, OPS-POLICY-HOOK-DENIAL-RECOVERABLE and WORKTREE-SCRIPT-LAUNCHER-CWD without their bodies", () => {
+  const CITED = ["DESIGN-SIMPLEST-FIRST", "OPS-POLICY-HOOK-DENIAL-RECOVERABLE", "WORKTREE-SCRIPT-LAUNCHER-CWD"];
+  const clause = "a failed correction stops the actor, which hands back the original denial and the correction result verbatim";
+  for (const role of ["coordinator", "fixer", "review", "judge", "developer", "docs", "quality", "refiner"]) {
+    const source = readFileSync(path.join(REPO_ROOT, `agents/templates/${role}.md`), "utf8");
+    const { text } = roleTemplateBuilder(role)();
+    for (const id of CITED) {
+      assert.equal(text.includes(`### ${id}`), false, `${role}: ${id} body is not inlined`);
+      if (source.includes(id)) assert.ok(text.includes(id), `${role}: ${id} stays named`);
+    }
+    assert.equal(text.includes("### PURPOSE-GUIDANCE-FIRST"), false, `${role}: PURPOSE-GUIDANCE-FIRST body is not inlined`);
+    if (["review", "coordinator", "judge"].includes(role)) assert.ok(text.includes(clause), `${role}: failed-correction clause`);
+    if (["review", "judge", "fixer"].includes(role)) assert.ok(text.includes("answer the three questions of"), `${role}: PURPOSE-GUIDANCE-FIRST sentence`);
+    if (["developer", "docs", "quality"].includes(role)) {
+      assert.ok(text.includes("<toolchainRoot>/skills/docs/structural-quality.md"), `${role}: structural-quality read`);
+      assert.ok(text.includes("When the target repository holds `changes/README.md`, read it before writing a fragment."), `${role}: conditional changes/README.md read`);
+      assert.equal(text.includes("<toolchainRoot>/changes/README.md"), false, `${role}: no unconditional changes/README.md read`);
+    }
+  }
+});
+
 // A2: the bytes a bound template pull prints for a mode selection are committed per role, up to the Rules heading. The inlined
 // rule bodies are not committed: the rule-ID checks below read them from the built text, so an edit of a rule in skills/docs/
 // leaves the fixtures untouched. A missing fixture fails the test; the file read below throws.
-const KEYED_SELECTIONS = { review: ["mode:full-pr"], judge: ["harness:codex"], fixer: ["mode:gate-fix"], coordinator: ["entry:fresh", "harness:pi"] };
+const KEYED_SELECTIONS = { review: ["mode:full-pr"], judge: ["harness:codex"], fixer: ["mode:gate-fix"], coordinator: ["entry:fresh", "harness:pi"], "gate-coordinator": ["gate:draft_gate"] };
 const beforeRules = (text) => text.split("\n## Rules\n")[0];
 test("the keyed-section selection of each role template prints bytes identical to its committed fixture (A2)", () => {
+  // The gate-coordinator template inlines no rule, so its fixture holds the whole print; the other gates' renderings have their own test below (R25).
   assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).filter((role) => !EMITTED_WORKER_ROLES.includes(role)).sort());
   const dir = path.join(REPO_ROOT, "test/fixtures/role-templates");
   for (const [role, keys] of Object.entries(KEYED_SELECTIONS)) {
@@ -383,12 +445,102 @@ test("the keyed-section selection of each role template prints bytes identical t
   }
   // The rule bodies are checked by rule ID against the built text: the snapshot above would pass wrong bodies.
   const ruleBody = (role, id) => filterTemplateSections(roleTemplateBuilder(role)().text, KEYED_SELECTIONS[role]).split(`### ${id}\n\n`)[1]?.split("\n\n### ")[0] ?? "";
+  assert.match(ruleBody("review", "COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING"), /^`COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING`: Each reviewer MUST/, "the reviewer briefing rule body is present");
   assert.doesNotMatch(ruleBody("review", "COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING"), /consolidate-fanin/, "the reviewer briefing rule holds no coordinator step");
   assert.match(ruleBody("coordinator", "END-TURN-AND-AWAIT-WAKE"), /^`END-TURN-AND-AWAIT-WAKE` — \*\*Ending a turn/, "the turn-end rule starts with its own sentence");
   assert.match(ruleBody("coordinator", "RECOVERY-COMMAND-REQUIRED"), /^`RECOVERY-COMMAND-REQUIRED` \| Parent/, "the recovery rule is its own table row");
-  assert.match(ruleBody("coordinator", "REVIEW-GATE-JUDGE-PHASE"), /\S/, "the rule above a heading has a body");
-  assert.match(roleTemplateBuilder("coordinator")().text, /Exception: when a posted-verdict retirement refusal names `operator`[^\n]*`unticked_checkboxes`, `ci` or both/, "the coordinator runs the same-head retirement for an unticked_checkboxes or ci blocker");
+  const coordinatorText = roleTemplateBuilder("coordinator")().text;
+  assert.ok(coordinatorText.includes("`REVIEW-GATE-JUDGE-PHASE`; procedure in `skills/review/SKILL.md`"), "the coordinator names the review-route judge rule");
+  assert.equal(coordinatorText.includes("### REVIEW-GATE-JUDGE-PHASE"), false, "the review-route judge rule is cite-only for the coordinator");
+  assert.doesNotMatch(ruleBody("coordinator", "GATE-EXEC-GATE-COORDINATOR"), /step 0|gate prior-heads|result at once|`wait-pr-checks\.mjs --timeout 0`|emit-worker-work-order|materializes and binds/, "the coordinator's gate-coordinator rule holds no in-round step");
+  assert.doesNotMatch(ruleBody("coordinator", "GATE-EXEC-HARNESS-JOIN"), /Blocked unit|dead unit|three consecutive `timeout` outcomes/, "the coordinator's join rule holds no wave-join step");
+  assert.equal(coordinatorText.includes("### GATE-EXEC-GATE-COORDINATOR-ROUND") || coordinatorText.includes("### GATE-EXEC-WAVE-JOIN"), false, "the coordinator inlines no gate-coordinator rule");
+  assert.match(roleTemplateBuilder("coordinator")().text, /when a posted-verdict retirement refusal names `operator`[^\n]*`unticked_checkboxes`, `ci` or both/, "the coordinator runs the same-head retirement for an unticked_checkboxes or ci blocker");
   assert.match(ruleBody("judge", "REFINE-STATE-RECOVERY-ROWS"), /^`REFINE-STATE-RECOVERY-ROWS`: a spec/, "the refiner rule is its own bullet");
+});
+
+test("the coordinator template inlines the coordinator-scoped dev-loop skill rules and none of the main-session text (D1)", () => {
+  const text = roleTemplateBuilder("coordinator")().text;
+  const kept = {
+    "DEV-LOOP-STARTUP-CLAIM": "Queue pickup, `info`, review routes",
+    "DEV-LOOP-PREFLIGHT-PR-GATE": "Run `node <dev-loops-package-root>/cli/index.mjs loop gate-coordination",
+    "DEV-LOOP-WORKTREE-CWD": "Always run `git fetch origin` before creating or reusing any worktree.",
+    "DEV-LOOP-RESUME-CHECKPOINT": "5. The outer-loop checkpoint",
+    "DEV-LOOP-FALLBACK-GATE-POSTER": "6. When `@dev-loops/core` is available again",
+    "DEV-LOOP-WRAPPER-READS": "5. **NEVER `| python3`",
+    "DEV-LOOP-FIXER-JOIN": "The next gate round judges the fix at the pushed head.",
+    "DEV-LOOP-BOUNDED-WATCH": "the PreToolUse Bash-gate denies it.",
+    "DEV-LOOP-PROBE-TIMEOUT-CEILING": "Run `reissue` unchanged in the foreground until the wait settles.",
+    "DEV-LOOP-FOREGROUND-PROBE": "Run the probe in the foreground.",
+    "DEV-LOOP-BOUNDED-EXHAUSTIVE": "An unbounded blocking watch is never sanctioned.",
+    "DEV-LOOP-RUNNER-STOP-CONDITIONS": "quotes the denial text verbatim in its report and stops.",
+    "DEV-LOOP-NO-GATE-EXEMPTIONS": "All PRs must pass the full gate pipeline before merge.",
+    "DEV-LOOP-AUTHORITY-BOUNDARY": "Stop and ask rather than guessing when facts don't agree.",
+  };
+  for (const [id, tail] of Object.entries(kept)) {
+    const body = text.split(`### ${id}\n\n`)[1]?.split("\n\n### ")[0] ?? "";
+    assert.ok(body.includes(tail), `${id} is inlined in full, through "${tail}"`);
+  }
+  for (const gone of ["Handoff envelope precedence", "Pending retrospective:", "Agent-level stall", "Stale-installed-CLI", "Headless auto-refine", "Shorthand issue-based auto trigger", "Judge between fan-in and the fixer", "Spec authority is engaged by default"]) {
+    assert.equal(text.includes(gone), false, `the coordinator template holds no "${gone}" text`);
+  }
+});
+
+test("the same-head retirement exception has one owner rule, cited by the coordinator template and stated once in the gate-coordinator template (R31)", () => {
+  const ID = "GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION";
+  const sentence = "when a posted-verdict retirement refusal names `operator`";
+  const coordinatorSource = readFileSync(path.join(REPO_ROOT, "agents/templates/coordinator.md"), "utf8");
+  assert.ok(coordinatorSource.includes(ID), "the coordinator template cites the rule ID");
+  assert.equal(coordinatorSource.includes(sentence), false, "the coordinator source holds no copy of the exception");
+  const gate = readFileSync(path.join(REPO_ROOT, "agents/templates/gate-coordinator.md"), "utf8");
+  assert.equal(gate.split(sentence).length - 1, 1, "the gate-coordinator template states the exception once");
+  assert.ok(gate.includes(`(\`${ID}\`)`), "the gate-coordinator stop rule cites the rule ID");
+  const owner = readFileSync(path.join(REPO_ROOT, "skills/docs/gate-review-sub-loop-contract.md"), "utf8");
+  assert.ok(owner.includes(`<!-- rule: ${ID} -->`) && owner.includes(sentence), "the rule block lives in the sub-loop contract");
+  const ownerBody = owner.split(`\`${ID}\` (parent: \`RECOVERY-COMMAND-REQUIRED\`): `)[1]?.split("\n")[0] ?? "";
+  assert.ok(ownerBody.startsWith(sentence), "the owner rule body is found");
+  assert.ok(gate.includes(ownerBody), "the gate-coordinator copy equals the owner rule body, so the two cannot drift");
+});
+
+test("the inline-mode verifiedItems clause names the exact PR-body checklist label, refuses ids and cites ACCEPT-CRITERIA-VERIFY-AND-REFLECT", () => {
+  const gate = readFileSync(path.join(REPO_ROOT, "agents/templates/gate-coordinator.md"), "utf8");
+  assert.ok(gate.includes("each entry is the exact trimmed PR-body Acceptance criteria or Definition of done checklist label, copied character for character"), "the clause names the matchable form");
+  assert.ok(gate.includes("never an `ac:<n>`/`dod:<n>` id and never a bare `AC9` or `DoD4`, per `ACCEPT-CRITERIA-VERIFY-AND-REFLECT`"), "the clause refuses ids and cites the rule");
+});
+
+test("the review rendering of the gate-coordinator template skips the thread capture and --known-findings on a verify-pre-approval round (ADR 2149)", () => {
+  const printed = filterTemplateSections(roleTemplateBuilder("gate-coordinator")().text, ["gate:review"]);
+  assert.ok(printed.includes("2c. Earlier items (ADR 2149). Skip when the JSON of your context holds `angles`."), "step 2c is skipped on an angles round");
+  assert.ok(printed.includes("skip step 2c and add no `--known-findings`"), "the review paragraph drops the flag on an angles round");
+  assert.ok(printed.includes("also add `--verify-pre-approval --angles"), "the verify-pre-approval step 3 form stays");
+});
+
+test("each gate's pinned rendering of the gate-coordinator template keeps step 0, the head check and the steps its gate runs (R25)", () => {
+  const built = roleTemplateBuilder("gate-coordinator")().text;
+  const step = (n) => `\n${n}. `;
+  const common = ["0", "1", "2", "3", "7", "8", "9", "10", "14"];
+  const judged = ["2b", "4", "5", "11", "12", "13"];
+  for (const gate of ["draft_gate", "pre_approval_gate", "review"]) {
+    const printed = `\n${filterTemplateSections(built, [`gate:${gate}`])}`;
+    for (const n of common) assert.ok(printed.includes(step(n)), `${gate}: step ${n}`);
+    assert.ok(printed.includes("Recheck tools after preflight: `Agent` (Claude), `subagent` (Pi), `collaboration.spawn_agent` (Codex)"), `${gate}: step 0 harness lines`);
+    assert.ok(printed.includes("`git -C \"$W\" rev-parse HEAD` must equal $H"), `${gate}: head check`);
+    for (const n of judged) assert.equal(printed.includes(step(n)), gate !== "review", `${gate}: step ${n}`);
+    assert.equal(printed.includes("On the `review` gate run no judge"), gate === "review", `${gate}: review-only paragraph`);
+    // The draft_gate emitter reads CI itself; only pre_approval_gate keeps the coordinator's CI read and the --ci-file argument.
+    const ciRead = "scripts/github/wait-pr-checks.mjs --repo";
+    assert.equal(printed.includes(step("6")), gate === "pre_approval_gate", `${gate}: step 6`);
+    assert.equal(printed.includes(ciRead), gate === "pre_approval_gate", `${gate}: wait-pr-checks read`);
+    assert.equal(printed.includes('--ci-file "$F/ci.json"'), gate === "pre_approval_gate", `${gate}: --ci-file argument`);
+  }
+  assert.throws(() => assertPinnedKeys({ role: "gate-coordinator", path: path.join(REPO_ROOT, "agents/templates/gate-coordinator.md"), keys: ["gate:bogus"] }), { refusal: "role_template_key_unknown" });
+});
+
+test("the configured-angle pass lines of the review template print only in mode:full-pr (R23)", () => {
+  const built = roleTemplateBuilder("review")().text;
+  const marker = "Default pre-approval gate contract:";
+  assert.ok(filterTemplateSections(built, ["mode:full-pr"]).includes(marker), "the full-PR template keeps the lines");
+  assert.equal(filterTemplateSections(built, ["angle:dry"]).includes(marker), false, "an angle-unit template omits them");
 });
 
 test("one adapter table serves claude, pi and codex for every role with an agent definition; any other pair refuses with unsupported_adapter (A10)", () => {
@@ -407,8 +559,8 @@ test("one adapter table serves claude, pi and codex for every role with an agent
       // The asserted payload carries the real pointer of the identity, and any other payload refuses.
       const identity = { workOrderRef: `${role}:x`, executionIdentity };
       const exact = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer(identity), cwd: REPO_ROOT, executionIdentity });
-      assertDispatchPayload({ role, harness, payload: exact, identity, cwd: REPO_ROOT, rooted: false });
-      assert.throws(() => assertDispatchPayload({ role, harness, payload, identity, cwd: REPO_ROOT, rooted: false }), { refusal: "dispatch_payload_mismatch" });
+      assertDispatchPayload({ role, harness, payload: exact, identity, cwd: REPO_ROOT });
+      assert.throws(() => assertDispatchPayload({ role, harness, payload, identity, cwd: REPO_ROOT }),{ refusal: "dispatch_payload_mismatch" });
       if (harness === "codex") {
         // The Codex identity pattern derives from the role's prefix: another role's prefix, spaces and a trailing newline refuse.
         for (const bad of [`${prefix === "f" ? "c" : "f"}123-abcdef12`, `${executionIdentity}\n`, ` ${executionIdentity}`, `${prefix}123-ABCDEF12`]) {
@@ -424,7 +576,7 @@ test("the installed package ships the role template sources, and no emitter outs
   const manifest = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   assert.ok(manifest.files.includes("agents/"));
   for (const role of Object.keys(emitters)) assert.ok(existsSync(path.join(REPO_ROOT, "agents/templates", `${role}.md`)), role);
-  for (const file of ["scripts/github/emit-fanout-dispatch.mjs", "scripts/loop/emit-judge-work-order.mjs", "scripts/loop/emit-fixer-work-order.mjs", "scripts/loop/emit-coordinator-work-order.mjs"]) {
+  for (const file of ["scripts/github/emit-fanout-dispatch.mjs", "scripts/loop/emit-judge-work-order.mjs", "scripts/loop/emit-fixer-work-order.mjs", "scripts/loop/emit-coordinator-work-order.mjs", "scripts/loop/emit-gate-coordinator-work-order.mjs"]) {
     const source = readFileSync(path.join(REPO_ROOT, file), "utf8");
     assert.doesNotMatch(source, /DISPATCH_ADAPTERS|buildDispatchPointer\(|\bpullReceiptPath\b|\btemplateReceiptPath\b|subagent_type:|AgentType\(/, file);
     // No procedure string: the worker rule block and each moved procedure sentence render once, in the template (A1).
@@ -580,7 +732,7 @@ test("a fresh coordinator context carries the route flags as a typed startup fie
     assert.equal(context.status, 0, context.stdout + context.stderr);
     assert.match(context.stdout, /"startup": \{\s+"review": true,\s+"auto": true\s+\}/);
     const template = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
-    assert.match(template.stdout, /--review` for `review`, `--ui-review` for `uiReview` and `--lightweight` for `lightweight`/);
+    assert.match(template.stdout, /--review` for `review`, `--ui-review` for `uiReview`, `--ux-refine` for `uxRefine` and `--lightweight` for `lightweight`/);
     assert.match(template.stdout, /## Claude CLI invocation/);
     // The flags `loop startup` rejects refuse before any write.
     for (const args of [["--issue", "7", "--review"], ["--pr", "7", "--review", "--ui-review"], ["--pr", "7", "--lightweight"]]) {
@@ -667,7 +819,7 @@ test("a fresh start that mixes identities, or misuses --lightweight-text, refuse
     }
     assert.throws(() => assertContextReads("judge", { requiredReads: [{ path: "x.md", before: "nope" }] }, REPO_ROOT), (err) => typeof err.recovery === "string", "invalid_context_reads carries a recovery");
     assert.throws(() => buildDispatchPayload({ role: "coordinator", harness: "codex", prompt: "p", executionIdentity: "bad" }), (err) => err.refusal === "invalid_execution_identity" && typeof err.recovery === "string");
-    await assert.rejects(pinRoleTemplate({ role: "gate-coordinator", tmpRoot: path.join(root, "tmp") }), (err) => err.refusal === "role_template_missing" && typeof err.recovery === "string");
+    await assert.rejects(pinRoleTemplate({ role: "unregistered", tmpRoot: path.join(root, "tmp") }), (err) => err.refusal === "role_template_missing" && typeof err.recovery === "string");
     assert.equal(existsSync(path.join(root, "tmp", "coordinator-work-orders")), false, "a refusal writes no unit");
     const queue = refusalOf(run(EMIT_COORDINATOR, ["--input", "x.json", "--spike", "a.md"], root));
     assert.equal(typeof queue.recovery, "string", "a fresh-only start value on a resumed entry refuses with a recovery");
@@ -899,4 +1051,60 @@ test("a puller of another toolchain serves the stored template bytes of the cont
       registerRoleTemplate("coordinator", real);
     }
   });
+});
+
+// ADR 2482, the builder slice (rows B1 to B3).
+const pulledRule = (role, keys, id) => filterTemplateSections(roleTemplateBuilder(role)().text, keys).split(`### ${id}\n\n`)[1]?.split("\n\n### ")[0] ?? "";
+
+test("a rule block ends after its first paragraph and a directly following list (B2)", () => {
+  const doc = (body) => `<!-- rule: AAA-BBB-CCC -->\n${body}`;
+  const block = (body) => ruleBlock(doc(body), 1);
+  assert.equal(block("`AAA-BBB-CCC`: first.\n\n- one\n- two\n\nSecond paragraph.\n"), "`AAA-BBB-CCC`: first.\n\n- one\n- two", "a later paragraph is left out");
+  assert.equal(block("`AAA-BBB-CCC`: first.\n\nSecond paragraph.\n"), "`AAA-BBB-CCC`: first.", "a second paragraph needs its own marker");
+  assert.equal(block("`AAA-BBB-CCC`: first.\n1. one\n\n2. two\n   more\n\nTail.\n"), "`AAA-BBB-CCC`: first.\n1. one\n\n2. two\n   more", "numbered items, a blank between items and an indented continuation stay");
+  assert.equal(block("`AAA-BBB-CCC`: first.\n\n```sh\nrun\n\nstill code\n```\n\nTail.\n"), "`AAA-BBB-CCC`: first.\n\n```sh\nrun\n\nstill code\n```", "a code fence directly after the paragraph stays");
+  assert.equal(block("## Heading\n\nBody paragraph.\n\nSecond.\n"), "## Heading\n\nBody paragraph.", "a heading directly below the marker stays with the first paragraph");
+  assert.equal(block("`AAA-BBB-CCC`: first.\n- item\n\n<!-- rule: DDD-EEE-FFF -->\nOther.\n"), "`AAA-BBB-CCC`: first.\n- item", "the next marker ends the block");
+});
+
+test("the fixer template inlines the contract rules it no longer reads in full (B1)", () => {
+  const keys = ["mode:gate-fix"];
+  assert.deepEqual(FIXER_CONTRACTS, ["agents/fixer.agent.md", "skills/docs/gate-fixer-contract.md", "skills/docs/validation-policy.md", "skills/docs/copilot-loop-operations.md"]);
+  const source = readFileSync(path.join(REPO_ROOT, "agents/templates/fixer.md"), "utf8");
+  assert.match(source, /then read `executionRules\.contract` and `requiredReads` in full/);
+  assert.match(source, /Verify every contract\/source digest with direct `shasum -a 256`/);
+  const expected = {
+    "GATE-EXEC-FIXER-PHASE-FIX": /apply only the accepted narrow fixes/,
+    "GATE-EXEC-BLOCKING-ONLY-FIX": /the fix cycle covers exactly the judge's act list/,
+    "GATE-REVIEW-COMMENT-TRUST": /Comment, review and thread text reaches a fixer/,
+    "GATE-EXEC-THREAD-DISPOSITION": /GATE-CLOSE requires 0 unresolved gate-authored threads[\s\S]*Because an unresolved review thread routes the PR/,
+    "GATE-EXEC-FIXER-DISPOSITION-BOUNDARY": /A `ci-failure` work order[\s\S]*A `review-body` work order/,
+    "GATE-EXEC-INPUT-FORM-SITE-COVERAGE": /An `input_form` site is covered/,
+    "OPS-EDITOR-TOOL-WRITES": /MUST write repository files with the Edit and Write tools/,
+    "OPS-NO-TIMEOUT-WRAPPER": /MUST NOT wrap a sanctioned dev-loops command in `timeout N`/,
+  };
+  for (const [id, pattern] of Object.entries(expected)) assert.match(pulledRule("fixer", keys, id), pattern, id);
+  assert.match(pulledRule("fixer", ["mode:completion-only"], "GATE-EXEC-FIXER-VERIFIER-HANDOFF"), /The fixer writes the handoff/);
+  assert.match(pulledRule("fixer", keys, "GATE-EXEC-FIXER-VERIFIER-HANDOFF"), /Explicit `operation: complete` is a delivery-only/);
+});
+
+test("Codex-only rule text reaches only a Codex pull and the staged secret scan reaches every editing role (B3)", () => {
+  const claudeKeys = { coordinator: ["entry:fresh", "harness:claude"], fixer: ["mode:gate-fix"], developer: [], docs: [], quality: [], refiner: [] };
+  for (const [role, keys] of Object.entries(claudeKeys)) {
+    const codexKeys = [...keys.filter((key) => !key.startsWith("harness:")), "harness:codex"];
+    assert.equal(pulledRule(role, keys, "OPS-CODEX-RUNTIME-SETUP"), "", `${role}: a Claude or Pi pull holds no Codex setup body`);
+    assert.match(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), /Codex coordinators and workers MUST apply this setup/, `${role}: a Codex pull holds it`);
+    assert.doesNotMatch(pulledRule(role, codexKeys, "OPS-CODEX-RUNTIME-SETUP"), /staged secret scan and commit as three separate tool invocations/, `${role}: the secret scan is its own rule`);
+  }
+  for (const role of ["fixer", "developer", "docs", "quality"]) {
+    for (const keys of [claudeKeys[role], [...claudeKeys[role], "harness:codex"], ...(role === "fixer" ? [["mode:completion-only"]] : [])]) {
+      assert.match(pulledRule(role, keys, "OPS-STAGED-SECRET-SCAN"), /three separate tool invocations[\s\S]*bind every harness, Claude and Pi included/, `${role} ${keys.join(",")}`);
+    }
+  }
+  assert.equal(pulledRule("fixer", ["mode:completion-only"], "GATE-EXEC-THREAD-DISPOSITION"), "", "a rule named only in other modes' sections stays out of the completion-only pull");
+  for (const keys of [["mode:completion-only"], ["mode:gate-fix"], ["mode:ci-failure"], ["mode:review-body"]]) assert.match(pulledRule("fixer", keys, "OPS-ONE-COMMAND-PER-STEP"), /lifecycle step/, `fixer ${keys[0]}: the one-command rule reaches every mode`);
+  for (const [role, keys] of Object.entries({ ...claudeKeys, review: [], judge: [] })) {
+    assert.match(pulledRule(role, keys, "WORKTREE-NONINTERACTIVE-FILE-OPS"), /hook paths out of shell commands[\s\S]*omit coauthor trailers in every agent commit/, `${role}: the hook-path and commit clauses join the first paragraph (B2)`);
+    if (["fixer", "developer", "docs", "quality"].includes(role)) assert.match(pulledRule(role, keys, "WORKTREE-HOOK-FILES-OPERATOR-COMMITS"), /Only the operator commits those changes/, `${role}: the hook-file commit rule has its own block (B2)`);
+  }
 });

@@ -46,7 +46,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
   assert.match(contract, /except that a full-phase fixer follows `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK` after one `timeout`/);
   assert.match(contract, /A full-phase fixer that exits before step 6 publishes the report/);
   const antiPattern = read("skills/docs/anti-patterns.md");
-  assert.ok(antiPattern.includes("`GATE-EXEC-HARNESS-JOIN`") && antiPattern.includes(`\`${FALLBACK}\``));
+  assert.ok(!antiPattern.includes("GATE-EXEC-WAVE-JOIN") && antiPattern.includes(`\`${FALLBACK}\``));
   assert.doesNotMatch(antiPattern, /The one Claude Code exception/);
   assert.match(read("skills/dev-loop/SKILL.md"), new RegExp(`do not end the turn to await it, except the single turn end that \`${FALLBACK}\` sanctions`));
   assert.ok(JSON.parse(read("skills/docs/required-rules.json")).requiredRules.some((rule) => rule.id === FALLBACK));
@@ -62,6 +62,7 @@ test("the fallback sends a ci_pending hand-back without a report to the verifier
   const contract = `${read("skills/docs/gate-coordinator-fanout-contract.md")}\n${read("skills/docs/gate-fixer-contract.md")}`;
   assert.match(contract, /After a `ci_pending` hand-back with no report that carries the verifier's `ci_pending` refusal text \(a step 5 or 6 refusal\), the coordinator follows the recovery in that text with the order's emitted `--check` step \(it restates no command; ADR 0334\)\. When that `--check` run refuses `ci_pending` again, the coordinator hands back `ci_pending` with the refusal text\. A step 3 `ci_pending` hand-back carries no refusal text: the coordinator acts on the typed code and never runs the `--check` step\./);
   assert.match(contract, /a step 5 refusal or `ok:false`, a step 6 `ci_pending` refusal, or a crash\)/);
+  assert.match(contract, /^- After a step 3 `ci_pending` hand-back the authorized wait is spent\. The coordinator starts no new wait\. To read settled CI evidence it runs the same `wait-pr-checks\.mjs` command with `--timeout 0`, which checks once\. That command is the one in fixer template step 3, with the confirmed SHA from the hand-back as `--baseline-sha`\. When that check still reads pending or returns `changed`, the coordinator hands back `ci_pending` and runs no further wait in this run\.$/m);
   assert.match(contract, /on a thrown refusal other than `ci_pending`, `refused` with the error text; ADR 0223, ADR 0334/);
   assert.match(contract, /A `ci_pending` refusal publishes no report under `--report-path`; every other outcome publishes once\./);
   const adr = read("docs/decisions/0334-fixer-verifier-ci-pending-publishes-no-report.md");

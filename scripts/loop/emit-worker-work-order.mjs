@@ -10,9 +10,11 @@ import { CommentTrustConfigError, loadCommentTrustConfig, writeCommentTrustRefus
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { resolveSpecFromBody } from "@dev-loops/core/loop/spec-authority";
+import { classifyValidationCommand, readValidationPaths } from "@dev-loops/core/loop/validation-classify";
+import { OperatorFocusRefusal, instructionDigestEntry, normalizeWorkerInstruction } from "./_operator-focus.mjs";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseIssueNumber, parsePrNumber } from "../_cli-primitives.mjs";
-import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
+import { assertContextReads, harnessKeys, pinRoleTemplate } from "../github/_role-template.mjs";
 import { EMITTED_WORKER_ROLES, assertDispatchAdapter, buildDispatchPayload, buildDispatchPointer, materializationHash, registerWorkOrderRole, renderTemplatePullRead, verifyExecutionReceipts, workOrderDigest, WorkOrderRefusal, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
 import { viewIssue } from "../github/view-issue.mjs";
 import { viewPr } from "../github/view-pr.mjs";
@@ -23,10 +25,13 @@ import { buildImplementationBrief } from "./implementation-brief.mjs";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mjs";
 import { forecastPaths, lintSpec } from "./spec-lint.mjs";
 
+const pickLint = ({ findings, advisories }) => ({ findings, advisories });
+
 const USAGE = `Usage: emit-worker-work-order.mjs --role <${EMITTED_WORKER_ROLES.join("|")}> --harness <claude|pi|codex> --repo <owner/name>
-  (--issue <n> | --pr <n> | --lightweight-context <coordinator execution> | --plan-file <path>) [--paths <p,...>]
+  (--issue <n> | --pr <n> | --lightweight-context <coordinator execution> | --plan-file <path>) [--paths <p,...>] [--instruction-file <path>]
 
 Emit a worker context and its exact dispatch payload from the referenced spec.
+--instruction-file (developer and quality only) names a JSON file { correction?: string, commands?: string[] }. The order stores it as \`instruction\`. A command must equal a non-templated command of validation.paths and must not run full-repository validation.
 Run from the authorized branch checkout. Implementation requires a formal PR-body spec for --pr.
 Before PR creation, --lightweight-context reads the draft body from the pulled issue-less coordinator.
 --paths is implementation-only. The refiner reads planned paths from the spec's Size forecast section.
@@ -92,6 +97,25 @@ for (const role of EMITTED_WORKER_ROLES) {
   });
 }
 
+const INSTRUCTION_RECOVERY = "write a JSON file { correction?: string, commands?: string[] } whose commands are non-templated validation.paths commands of .devloops and none runs full-repository validation, then emit again with --instruction-file <path>";
+
+/** Read and normalize the coordinator-authored worker instruction (developer and quality only); null when absent or empty. */
+async function readInstruction(file, role, checkout) {
+  if (file === undefined) return null;
+  const fail = (error, recovery = INSTRUCTION_RECOVERY) => new WorkOrderRefusal("invalid_worker_instruction", error, false, recovery);
+  if (role !== "developer" && role !== "quality") throw fail("--instruction-file applies only to the developer and quality roles", "omit --instruction-file, or emit a developer or quality order");
+  const bytes = await readFile(path.resolve(checkout, file), "utf8").catch(() => { throw fail(`worker instruction file is missing or unreadable: ${file}`); });
+  let raw;
+  try { raw = JSON.parse(bytes); } catch { throw fail(`worker instruction file is not JSON: ${file}`); }
+  const allowedCommands = readValidationPaths(checkout).flatMap(({ commands }) => commands).filter((command) => !command.includes("{path}"));
+  try {
+    return normalizeWorkerInstruction(raw, { allowedCommands, classify: classifyValidationCommand });
+  } catch (error) {
+    if (error instanceof OperatorFocusRefusal) throw fail(error.message);
+    throw error;
+  }
+}
+
 async function resolveSpec(values, repo, checkout) {
   const refining = values.role === "refiner";
   const snapshot = (found) => {
@@ -142,7 +166,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
   try {
     ({ values } = parseArgs({ args: argv, options: {
       role: { type: "string" }, harness: { type: "string" }, repo: { type: "string" },
-      issue: { type: "string" }, pr: { type: "string" }, "lightweight-context": { type: "string" }, "plan-file": { type: "string" }, paths: { type: "string" },
+      issue: { type: "string" }, pr: { type: "string" }, "lightweight-context": { type: "string" }, "plan-file": { type: "string" }, paths: { type: "string" }, "instruction-file": { type: "string" },
       help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
     } }));
     if (values.help) {
@@ -162,6 +186,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const { owner, name } = parseRepoSlug(values.repo);
     const repo = `${owner}/${name}`;
     const checkout = resolveRepoRoot(cwd);
+    const instruction = await readInstruction(values["instruction-file"], role, checkout);
     const git = (...args) => execFileSync("git", args, { cwd: checkout, env: gitEnvNoDirOverrides(), encoding: "utf8", timeout: 10_000 }).trim();
     const branch = git("branch", "--show-current");
     if (!branch) throw refuse("invalid_worker_checkout", "the authorized checkout needs a named branch");
@@ -176,7 +201,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const paths = values.paths === undefined ? [] : values.paths.split(",");
     const body = spec.toString("utf8");
     const projection = refining
-      ? { specTitle, findings: (await lintSpec({ body, repoRoot: checkout, issue: specSource === "issue" ? specRef : undefined })).findings }
+      ? { specTitle, ...pickLint(await lintSpec({ body, repoRoot: checkout, issue: specSource === "issue" ? specRef : undefined })) }
       : { brief: await buildImplementationBrief({ body, repoRoot: checkout, paths }) };
     const tmpRoot = resolveGateArtifactTmpRoot(checkout);
     // The executing toolchain is the worktree, including when main still has the previous puller.
@@ -203,8 +228,8 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       fullLabel: prState?.labels?.some((label) => (label?.name ?? label) === GATE_FULL_LABEL),
       seamInput: { repo, pr: prState?.number, headSha: target.headSha, tmpRoot: executionTmpRoot },
     }, checkout);
-    const roleTemplate = await pinRoleTemplate({ role, tmpRoot: executionTmpRoot, config, angleSelection });
-    const workOrder = { role, operation: operationFor(role), target, specSource, specRef, specDigest, ...projection, angleSelection, roleTemplate, requiredReads };
+    const roleTemplate = await pinRoleTemplate({ role, tmpRoot: executionTmpRoot, keys: harnessKeys(harness), config, angleSelection });
+    const workOrder = { role, operation: operationFor(role), target, specSource, specRef, specDigest, ...projection, ...(instruction ? { instruction, ...instructionDigestEntry(instruction) } : {}), angleSelection, roleTemplate, requiredReads };
     const identity = { workOrderRef, workOrderDigest: workOrderDigest(workOrder), executionIdentity };
     const model = harness === "codex" ? null : resolveRoleModel(config, { role, harness });
     const nativeOverrides = harness === "codex" ? resolveRoleDispatch(configResult, { role, harness }).nativeOverrides : {};

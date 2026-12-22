@@ -20,7 +20,6 @@ import {
   GATE_COORDINATOR_AGENT_TYPE,
   POLICY_HOOK_COMPLIANT_FORMS,
   decideBashGateDeny,
-  decideUnresolveOwnerDeny,
   isCoordinatorRole,
   normalizeAgentType,
   withHookMarker,
@@ -29,10 +28,10 @@ import {
 // The harness-neutral Bash-gate deny rules and the agent-name helpers live in
 // ../loop/bash-gate-decisions.mjs, where a second adapter can reach the same bodies instead of
 // copying them. The seam keeps every name it previously exported and additionally re-exports the
-// moved decisions — BASH_GATE_RULES, decideBashGateDeny, decideUnresolveOwnerDeny — for callers that
+// moved decisions — BASH_GATE_RULES, decideBashGateDeny — for callers that
 // want them. The coordinator boundary stays a predicate (`isCoordinatorRole`), never the mutable Set
 // behind it.
-export { BASH_GATE_RULES, DEV_LOOP_AGENT_TYPE, GATE_COORDINATOR_AGENT_TYPE, decideBashGateDeny, decideUnresolveOwnerDeny, isUnresolveInvocation, normalizeAgentType } from "./_bash-gate-decisions.mjs";
+export { BASH_GATE_RULES, DEV_LOOP_AGENT_TYPE, GATE_COORDINATOR_AGENT_TYPE, decideBashGateDeny, normalizeAgentType } from "./_bash-gate-decisions.mjs";
 
 /**
  * @typedef {Object} HookDecision
@@ -225,16 +224,6 @@ export function decideBashGate({
   enforceCoordinator = false,
   shellWrites = [],
 }) {
-  // The unresolve owner allowlist (issue 2577) is checked FIRST, ahead of the two Claude-edge role
-  // boundaries below, because that is the order this seam has always evaluated it in: a `judge`
-  // attempt on the script reports the owner-allowlist reason, not the judge boundary's. The rule
-  // body itself moved into the shared deny set with the other harness-neutral rules — it keys on the
-  // role name alone, which any role-resolving adapter supplies — so `decideBashGateDeny` runs the
-  // same body as its own first rule and this call keeps that one ordering difference intact.
-  const unresolve = decideUnresolveOwnerDeny({ command, role: agentType });
-  if (unresolve) {
-    return { decision: "deny", reason: unresolve.reason };
-  }
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
     return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
       decision: "deny",
@@ -248,16 +237,21 @@ export function decideBashGate({
     };
   }
   // The fixer's binding is recorded only for the exact pull line (ADR 0107), so a modified one denies with the fix.
-  // The plain template forms (ADR 2482) pass too; the fixer rule stays plain-only (ADR 3887).
-  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command)) {
+  // The plain template forms (ADR 2482) pass too, and so do the root forms anchored on an execution index entry (a loop in a second repository).
+  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command)) {
     const identity = command.match(FIXER_IDENTITY_TOKEN_RE)[0];
+    // Only the exact root shapes can be denied for their root alone; any other line was denied for how it was modified.
+    const templatePull = TEMPLATE_PULL_RE.exec(command.trim());
+    const rootDenied = SANCTIONED_ROOT_PULL_RE.test(command.trim()) || (Boolean(templatePull?.[1]) && templatePull[2] === FIXER_AGENT_TYPE);
     return {
       decision: "deny",
       reason: withHookMarker("FIXER_PULL_LINE",
         "Fixer pull boundary (agents/fixer.agent.md, ADR 0107): the fixer's grant binding is recorded only for the exact " +
-        `dispatched pull line. Run it again exactly as dispatched: \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, ` +
-        "alone, with no prefix, suffix, redirect, chaining or `cd`. " +
-        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way.`),
+        "dispatched pull line. Run the dispatched pull line again exactly as dispatched, alone, with no prefix, suffix, redirect, chaining or `cd` added to it. " +
+        `It is \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, or the same line with \`--repo-root <root>\` ` +
+        "(an absolute safe root with no `..` that holds the execution index entry). " +
+        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way; it also takes the dispatched \`--repo-root <root>\`.` +
+        (rootDenied ? " The denied command carried a `--repo-root`: its root holds no execution index entry or has a `..` segment, so run the dispatched root form with the root it names." : "")),
     };
   }
   if (typeof command !== "string") {
@@ -904,7 +898,7 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
       decision: "deny",
       reason: withHookMarker("GATE_COORDINATOR_REQUIRED",
         `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the dev-loop coordinator. ` +
-        "Dispatch one `gate-coordinator` agent for the gate round; it dispatches the round's review and judge agents and returns the typed round result." +
+        "Run `dev-loops-run --repo-root <worktree> scripts/loop/emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --harness <claude|pi|codex>` and dispatch its printed `dispatchPayload` to the `gate-coordinator` agent unchanged; it dispatches the round's review and judge agents and returns the typed round result." +
         dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
     };
   }
@@ -922,14 +916,17 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
   const workerRole = caller === GATE_COORDINATOR_AGENT_TYPE ? null : workerContextRole(targetAgentType);
   const pointerRole = workerRole ?? (
     caller !== GATE_COORDINATOR_AGENT_TYPE && ["refiner", "dev-loops:refiner"].includes(targetAgentType) ? "refiner"
+      : caller !== GATE_COORDINATOR_AGENT_TYPE && target === GATE_COORDINATOR_AGENT_TYPE ? "gate-coordinator"
       : !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator"
       : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null);
   if (pointerRole && !isDispatchPointer(prompt, pointerRole)) {
     const emitter = pointerRole === "coordinator"
-      ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
+      ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight | --ux-refine] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
       : pointerRole === FIXER_AGENT_TYPE
         ? "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`"
-        : `\`dev-loops-run scripts/loop/emit-worker-work-order.mjs --role ${pointerRole} --harness claude --repo <owner/name> (--issue <n> | --pr <n> | --plan-file <path>)\``;
+        : pointerRole === GATE_COORDINATOR_AGENT_TYPE
+          ? "`dev-loops-run --repo-root <worktree> scripts/loop/emit-gate-coordinator-work-order.mjs --harness claude --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--operator-focus-file <path>]`"
+          : `\`dev-loops-run scripts/loop/emit-worker-work-order.mjs --role ${pointerRole} --harness claude --repo <owner/name> (--issue <n> | --pr <n> | --plan-file <path>)\``;
     return {
       decision: "deny",
       reason: withHookMarker("GATE_DISPATCH_NOT_VERBATIM",

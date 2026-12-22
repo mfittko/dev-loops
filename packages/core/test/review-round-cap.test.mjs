@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { decideCapRound, describeCapStop, isCapRound, isRoundRefused } from "../src/loop/review-round-cap.mjs";
+import { ASK_APPROVAL_KEY_RECOVERY } from "../src/github/ask-merge-approval.mjs";
+import { FOCUS_FILE_SPENT_TEXT, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isCapRound, isRoundRefused } from "../src/loop/review-round-cap.mjs";
 
 describe("review-round-cap", () => {
   test("cap 0 disables the cap", () => {
@@ -47,5 +48,42 @@ describe("decideCapRound (GATE-EXEC-CAP-BRAKES)", () => {
     expect(text).not.toContain("Size forecast");
     expect(text).toContain("allows one more scoped round once; a round after it is refused again");
     expect(text).toContain("`gates.<draft|preApproval>.maxReviewRounds`");
+  });
+});
+
+describe("the operator grant exit (GATE-EXEC-CAP-BRAKES)", () => {
+  const facts = { gate: "pre_approval_gate", round: 8, repo: "o/r", pr: 12, headSha: "a".repeat(40) };
+  const ROUTE = "On Pi or Codex, on a host that holds the approval key, the operator answers that filled question in a Claude Code session with the dev-loops hooks on the same host and account, and the lane then reruns the refused step";
+
+  test("the one-time rule and the spent lead both name the grant question template and its options", () => {
+    for (const text of [ROUND_CAP_ONCE_RULE, FOCUS_FILE_SPENT_TEXT]) {
+      expect(text).toContain("`Grant <draft_gate|pre_approval_gate> round <r> for <owner/name> PR #<n> at head <40-hex>?`");
+      expect(text).toContain("`Yes` (description `Grant this round`) and `No` (description `Do not grant`)");
+      expect(text).toContain("`gates.<draft|preApproval>.maxReviewRounds`");
+    }
+  });
+
+  test("the exit names the Claude Code session route for Pi and Codex next to the filled question and names no grant command", () => {
+    for (const headSha of [facts.headSha, null]) {
+      const text = describeGrantExit({ ...facts, headSha });
+      expect(text).toContain(`at head ${headSha ?? "<40-hex>"}?\``);
+      expect(text).toContain(ROUTE);
+      expect(text).not.toMatch(/--grant|hook-commit-proposal|decision record/);
+    }
+  });
+
+  test("the exit fills the question, names the keyless exit, adds the focus file only at cap+3 and names the key recovery for an unusable key", () => {
+    const plain = describeGrantExit(facts);
+    expect(plain).toContain(`\`Grant pre_approval_gate round 8 for o/r PR #12 at head ${"a".repeat(40)}?\``);
+    expect(plain).toContain("Keyless exit: without the hook key (a keyless Pi or Codex host, the CI gate-evidence runner) the operator raises `gates.<draft|preApproval>.maxReviewRounds`");
+    expect(plain).not.toContain("operator focus file");
+    expect(plain).not.toContain("unusable");
+    expect(describeGrantExit({ ...facts, focusFile: true })).toContain(", or passes an operator focus file that decides each open act fingerprint");
+    expect(describeGrantExit({ ...facts, headSha: null })).toContain("at head <40-hex>?");
+    const keyed = describeGrantExit({ ...facts, keyProblem: "approval key is 3 bytes, not exactly 32" });
+    expect(keyed).toContain("The hook key is unusable (approval key is 3 bytes, not exactly 32).");
+    expect(keyed).toContain(ASK_APPROVAL_KEY_RECOVERY);
+    expect(keyed).toContain("ask the grant question again (not the merge approval question)");
+    expect(plain).not.toContain("not the merge approval question");
   });
 });

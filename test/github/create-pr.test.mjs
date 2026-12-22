@@ -25,6 +25,14 @@ function writeFeatureRecord(cwd, ref) {
 
 // ADR-TRIPWIRE-EARLY-SURFACE appends one `{adrTripwire,sizeBudget}` JSON line after gh stdout.
 const withoutEarlySurface = (stdout) => stdout.split("\n").filter((line) => !line.startsWith("{\"adrTripwire\"")).join("\n");
+// `pr create` reports changelog, comment-discipline and PR-body findings as stderr warnings (ADR 4129).
+const CHANGELOG_WARNING = /\[create-pr\] warning: LIFECYCLE-CHANGELOG-COMPLETENESS/;
+async function createWithWarnings(argv, runtime) {
+  const write = process.stderr.write;
+  let stderr = "";
+  process.stderr.write = (chunk) => { stderr += chunk; return true; };
+  try { return { code: await createPrMain(argv, runtime), stderr }; } finally { process.stderr.write = write; }
+}
 const scriptPath = path.resolve("scripts/github/create-pr.mjs");
 const runNode = (args = [], options = {}) => runNodeWithPrePrRecord(scriptPath, args, options);
 
@@ -53,13 +61,28 @@ test("create-pr keeps stderr JSON-only when a later check refuses after the chan
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test("create-pr with changelog.required refuses a code diff without a note", async () => {
+test("create-pr keeps stderr JSON-only when a later check refuses with a pending changelog warning", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "create-changelog-on-refuse-"));
+  try {
+    await initSizeBudgetFixtureRepo(cwd, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    const { env } = await writeGhStub(cwd, [{}]);
+    const result = await runNode(["--base", "main", "--head", "feature", "--title", "chore: x", "--body", "Closes #5"], { cwd, env });
+    assert.equal(result.code, 1, result.stderr);
+    assert.doesNotThrow(() => JSON.parse(result.stderr), result.stderr);
+    assert.doesNotMatch(result.stderr, /\[create-pr\] warning:/);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("create-pr with changelog.required creates the PR and warns for a code diff without a note", async () => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), "create-changelog-on-"));
   try {
     await initSizeBudgetFixtureRepo(cwd);
-    const { env } = await writeGhStub(cwd, [{}]);
+    const { env, ghLogPath } = await writeGhStub(cwd, [{}]);
     const result = await runNode(["--base", "main", "--head", "feature", "--title", "chore: x", "--body", "notes"], { cwd, env });
-    assert.equal(JSON.parse(result.stderr).code, "changelog_incomplete_before_pr");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, CHANGELOG_WARNING);
+    assert.match(result.stderr, /CI \(test:docs\) stays the fail-closed check/);
+    assert.equal((await readGhCalls(ghLogPath)).length, 1);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
@@ -83,20 +106,16 @@ test("create-pr checks changelog format and title before any GitHub write", asyn
       const base = runGitFixture(cwd, ["rev-parse", "origin/main"]).slice(0, 12);
       const { env, ghLogPath } = await writeGhStub(cwd, [{}]);
       const result = await runNode(["--base", "main", "--head", "feature", "--title", "fix(local): validate notes", "--body", "notes"], { cwd, env });
-      if (length === 200) assert.equal(result.code, 0, result.stderr);
-      else {
-        const refusal = JSON.parse(result.stderr);
-        assert.equal(refusal.code, "changelog_incomplete_before_pr");
-        assert.match(refusal.error, /^LIFECYCLE-CHANGELOG-COMPLETENESS/);
-        assert.ok(refusal.error.includes(base));
-        assert.deepEqual(await readGhCalls(ghLogPath), []);
-      }
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(CHANGELOG_WARNING.test(result.stderr), length !== 200, result.stderr);
+      if (length !== 200) assert.ok(result.stderr.includes(base));
+      assert.equal((await readGhCalls(ghLogPath)).length, 1);
     } finally { await rm(cwd, { recursive: true, force: true }); }
   }
 });
 
 for (const input of ["changes/note.md", "changes/other.md", "CHANGELOG.md"]) {
-  test(`create-pr refuses an uncommitted correction to committed ${input}`, async () => {
+  test(`create-pr warns for an uncommitted correction to committed ${input}`, async () => {
     const cwd = await mkdtemp(path.join(os.tmpdir(), "create-changelog-dirty-"));
     try {
       const invalid = `- ${"x".repeat(194)} (#1)\n`;
@@ -109,12 +128,14 @@ for (const input of ["changes/note.md", "changes/other.md", "CHANGELOG.md"]) {
       await writeFile(path.join(cwd, input), content(valid));
       const base = runGitFixture(cwd, ["rev-parse", "origin/main"]);
       const { env, ghLogPath } = await writeGhStub(cwd, [{}]);
-      await assert.rejects(createPrMain(["--base", "main", "--title", "fix(local): validate notes", "--body", "notes"], {
+      const { code, stderr } = await createWithWarnings(["--base", "main", "--title", "fix(local): validate notes", "--body", "notes"], {
         cwd, env, validatePrePrReview: async () => ({ ok: true }), evaluateEarlySurface: async () => ({}),
-      }), (error) => error.code === "changelog_incomplete_before_pr"
-        && /^LIFECYCLE-CHANGELOG-COMPLETENESS/.test(error.message)
-        && /differs from HEAD/.test(error.message) && error.message.includes(base));
-      assert.deepEqual(await readGhCalls(ghLogPath), []);
+      });
+      assert.equal(code, 0);
+      assert.match(stderr, CHANGELOG_WARNING);
+      assert.match(stderr, /differs from HEAD/);
+      assert.ok(stderr.includes(base));
+      assert.equal((await readGhCalls(ghLogPath)).length, 1);
     } finally { await rm(cwd, { recursive: true, force: true }); }
   });
 }
@@ -133,9 +154,11 @@ test("create-pr honors chore title over fix commits and compares head OIDs", asy
     });
     assert.equal(code, 0);
     runGitFixture(cwd, ["branch", "same"]);
-    await assert.rejects(createPrMain(["--base", "main", "--head", "same", "-t", "fix(docs): note", "--body", "notes"], {
+    const warned = await createWithWarnings(["--base", "main", "--head", "same", "-t", "fix(docs): note", "--body", "notes"], {
       cwd, env, validatePrePrReview: async () => ({ ok: true }),
-    }), (err) => err.code === "changelog_incomplete_before_pr");
+    });
+    assert.equal(warned.code, 0);
+    assert.match(warned.stderr, CHANGELOG_WARNING);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
@@ -162,8 +185,10 @@ for (const { name, titleArgs, fragment, allowed } of [
         assert.equal(await createPrMain(argv, runtime), 0);
         assert.ok((await readGhCalls(ghLogPath))[0].includes(titleArgs.at(-1)), "title flags reach gh unchanged");
       } else {
-        await assert.rejects(createPrMain(argv, runtime), (error) => error.code === "changelog_incomplete_before_pr");
-        assert.deepEqual(await readGhCalls(ghLogPath), []);
+        const warned = await createWithWarnings(argv, runtime);
+        assert.equal(warned.code, 0);
+        assert.match(warned.stderr, CHANGELOG_WARNING);
+        assert.equal((await readGhCalls(ghLogPath)).length, 1);
       }
     } finally { await rm(cwd, { recursive: true, force: true }); }
   });
@@ -204,7 +229,7 @@ for (const { name, args, fragment = false, fragmentOnBase = false, allowed = fal
           return { ok: true };
         },
         evaluateEarlySurface: async ({ head, baseRefName }) => {
-          assert.equal(head, "refs/heads/feature");
+          assert.equal(head, defaultHead ? "HEAD" : "refs/heads/feature");
           assert.equal(baseRefName, "main");
           checks.push("early");
           return {};
@@ -215,9 +240,11 @@ for (const { name, args, fragment = false, fragmentOnBase = false, allowed = fal
         assert.deepEqual((await readGhCalls(ghLogPath))[0], ["pr", "create", ...argv, "--assignee", "@me", "--draft"]);
         assert.deepEqual(checks, ["review", "early"]);
       } else {
-        await assert.rejects(createPrMain(argv, runtime), (error) => error.code === "changelog_incomplete_before_pr");
-        assert.deepEqual(await readGhCalls(ghLogPath), []);
-        assert.deepEqual(checks, ["review"]);
+        const warned = await createWithWarnings(argv, runtime);
+        assert.equal(warned.code, 0);
+        assert.match(warned.stderr, CHANGELOG_WARNING);
+        assert.equal((await readGhCalls(ghLogPath)).length, 1);
+        assert.deepEqual(checks, ["review", "early"]);
       }
       assert.equal(await readFile(fetchLog, "utf8"), "fetch -- origin +refs/heads/main:refs/remotes/origin/main\n");
     } finally { await rm(cwd, { recursive: true, force: true }); }
@@ -298,14 +325,16 @@ for (const tracking of ["missing", "stale"]) {
       runGitFixture(cwd, ["remote", "add", "origin", remote]);
       if (tracking === "stale") runGitFixture(cwd, ["update-ref", "refs/remotes/origin/+main", main]);
       const { env, fetchLog, ghLogPath } = await writeGhStub(cwd, [{}], { realFetch: true });
-      await assert.rejects(createPrMain(["--base=+main", "--title", "fix(docs): note", "--body", "notes"], {
-        cwd, env, validatePrePrReview: async () => ({ ok: true }),
-      }), (error) => error.code === "changelog_incomplete_before_pr");
+      const warned = await createWithWarnings(["--base=+main", "--title", "fix(docs): note", "--body", "notes"], {
+        cwd, env, validatePrePrReview: async () => ({ ok: true }), evaluateEarlySurface: async () => ({}),
+      });
+      assert.equal(warned.code, 0);
+      assert.match(warned.stderr, CHANGELOG_WARNING);
       assert.equal(runGitFixture(cwd, ["rev-parse", "origin/+main"]), selected);
       assert.equal(runGitFixture(cwd, ["rev-parse", "refs/heads/main"]), main);
       assert.equal(runGitFixture(cwd, ["rev-parse", "origin/main"]), selected);
       assert.equal(await readFile(fetchLog, "utf8"), "fetch -- origin +refs/heads/+main:refs/remotes/origin/+main\n");
-      assert.deepEqual(await readGhCalls(ghLogPath), []);
+      assert.equal((await readGhCalls(ghLogPath)).length, 1);
     } finally { await rm(cwd, { recursive: true, force: true }); }
   });
 }
@@ -324,10 +353,11 @@ test("create-pr isolates fetch, OID and changelog Git calls from decoy overrides
       GIT_COMMON_DIR: path.join(decoy, ".git"), DEVLOOPS_PR_TITLE: "fix(docs): stale inherited title" },
       validatePrePrReview: async () => ({ ok: true }), evaluateEarlySurface: async () => ({}) };
     assert.equal(await createPrMain(["--base", "main", "--title", "chore(docs): note", "--body", "notes"], runtime), 0);
-    await assert.rejects(createPrMain(["--base", "main", "--title", "fix(docs): note", "--body", "notes"], runtime),
-      (error) => error.code === "changelog_incomplete_before_pr");
+    const warned = await createWithWarnings(["--base", "main", "--title", "fix(docs): note", "--body", "notes"], runtime);
+    assert.equal(warned.code, 0);
+    assert.match(warned.stderr, CHANGELOG_WARNING);
     assert.equal(await readFile(fetchLog, "utf8"), "fetch -- origin +refs/heads/main:refs/remotes/origin/main\nfetch -- origin +refs/heads/main:refs/remotes/origin/main\n");
-    assert.equal((await readGhCalls(ghLogPath)).length, 1);
+    assert.equal((await readGhCalls(ghLogPath)).length, 2);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(decoy, { recursive: true, force: true });
@@ -356,13 +386,13 @@ test("create-pr fetches only the base before the changelog check, and fails clos
     assert.equal(await readFile(fetchLog, "utf8"), "fetch -- origin +refs/heads/main:refs/remotes/origin/main\n");
     runGitFixture(cwd, ["rm", "changes/feature.md"]);
     runGitFixture(cwd, ["commit", "-qm", "fix(local): remove note"]);
-    await assert.rejects(createPrMain(["--base", "main", "--title", "fix(local): feature", "--body", "notes"], runtime), (err) => {
-      assert.equal(err.code, "changelog_incomplete_before_pr");
-      assert.ok(err.message.includes(fetched.slice(0, 12)), "changelog uses the fetched merge base, not the stale origin ref");
-      return true;
-    });
+    const warned = await createWithWarnings(["--base", "main", "--title", "fix(local): feature", "--body", "notes"], runtime);
+    assert.equal(warned.code, 0);
+    assert.match(warned.stderr, CHANGELOG_WARNING);
+    assert.ok(warned.stderr.includes(fetched.slice(0, 12)), "changelog uses the fetched merge base, not the stale origin ref");
     runGitFixture(cwd, ["remote", "set-url", "origin", path.join(cwd, "missing.git")]);
     const before = (await readGhCalls(ghLogPath)).length;
+    assert.equal(before, 2);
     await assert.rejects(createPrMain(["--base", "main", "--body", "notes"], runtime), (err) => {
       assert.equal(err.code, "base_fetch_failed_before_pr");
       assert.match(err.message, /main.*(?:fatal|repository)/s);
@@ -859,6 +889,141 @@ test("create-pr --allow-empty-body lets a null body through and is not forwarded
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+});
+
+const WENT_WRONG_ENTRY = { stdout: "", stderr: "GraphQL: Something went wrong while executing your query.\n", exitCode: 1 };
+const WENT_WRONG_ARGS = ["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "Add feature", "--body", "x"];
+
+const listed = (...prs) => ({ stdout: JSON.stringify(prs.map((n) => ({ number: n, url: `https://github.com/owner/repo/pull/${n}`, baseRefName: "main", headRepositoryOwner: { login: "owner" }, isCrossRepository: false }))) });
+
+// Runs create-pr against a stub whose create fails with createEntry, then answers the read-back list with listEntry.
+async function runWentWrong(listEntry, { args = WENT_WRONG_ARGS, createEntry = WENT_WRONG_ENTRY, branch = "feature" } = {}) {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-"));
+  try {
+    await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    execFileSync("git", ["checkout", "-b", branch], { cwd: tempDir });
+    const { env, ghLogPath } = await writeGhStub(tempDir, [createEntry, listEntry]);
+    const result = await runNode(args, { env, cwd: tempDir });
+    return { result, calls: await readGhCalls(ghLogPath) };
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+const isCall = (verb) => (c) => c[0] === "pr" && c[1] === verb;
+const lastJson = (result) => JSON.parse(result.stderr.trim().split("\n").at(-1));
+const headOf = (calls) => {
+  const list = calls.find(isCall("list"));
+  return list[list.indexOf("--head") + 1];
+};
+
+test("create-pr reads back after a 'Something went wrong' error and treats a landed create as success with one create call", async () => {
+  const { result, calls } = await runWentWrong(listed(7));
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /https:\/\/github\.com\/owner\/repo\/pull\/7/);
+  assert.match(result.stderr, /Something went wrong/);
+  assert.match(result.stderr, /\[create-pr\] read-back:/);
+  assert.equal(calls.filter(isCall("create")).length, 1);
+  assert.equal(headOf(calls), "feature");
+});
+
+test("create-pr strips an owner: prefix from --head before the read-back list", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-owner-"));
+  const stdoutWrite = process.stdout.write;
+  try {
+    await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    execFileSync("git", ["branch", "feature"], { cwd: tempDir });
+    const { env } = await writeGhStub(tempDir, [WENT_WRONG_ENTRY]);
+    const listCalls = [];
+    process.stdout.write = () => true;
+    const code = await createPrMain(WENT_WRONG_ARGS.map((a) => (a === "feature" ? "owner:feature" : a)), {
+      cwd: tempDir,
+      env,
+      evaluateEarlySurface: async () => ({}),
+      validatePrePrReview: async () => ({ ok: true }),
+      runChild: async (cmd, args) => {
+        if (args[1] !== "list") return { code: 0, stdout: "", stderr: "" };
+        listCalls.push(args);
+        return { code: 0, stdout: listed(7).stdout, stderr: "" };
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(listCalls.length, 1);
+    assert.equal(listCalls[0][listCalls[0].indexOf("--head") + 1], "feature");
+  } finally {
+    process.stdout.write = stdoutWrite;
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr without --head reads back the current branch", async () => {
+  const args = WENT_WRONG_ARGS.filter((a, i) => a !== "--head" && WENT_WRONG_ARGS[i - 1] !== "--head");
+  const { result, calls } = await runWentWrong(listed(7), { args, branch: "current-br" });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(headOf(calls), "current-br");
+});
+
+test("create-pr exits non-zero with a recovery field after a 'Something went wrong' error and no open PR", async () => {
+  const { result } = await runWentWrong({ stdout: "[]" });
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /no open PR was found/);
+  assert.match(lastJson(result).recovery, /found no open PR.*view-pr\.mjs --pr <number>/);
+});
+
+test("create-pr exits non-zero with a recovery field when the read-back finds two open PRs", async () => {
+  const { result } = await runWentWrong(listed(7, 8));
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /found 2 open PRs/);
+  assert.match(lastJson(result).recovery, /Read PR #7 and PR #8 with view-pr\.mjs --pr <number>/);
+});
+
+test("create-pr exits non-zero with a recovery field when the read-back list fails", async () => {
+  const { result } = await runWentWrong({ stdout: "", stderr: "boom\n", exitCode: 1 });
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /could not be read/);
+  assert.match(lastJson(result).recovery, /view-pr\.mjs/);
+});
+
+test("create-pr does not treat an open PR on another base as a landed create", async () => {
+  const other = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "develop", headRepositoryOwner: { login: "owner" }, isCrossRepository: false }]) };
+  const { result } = await runWentWrong(other);
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /no open PR was found/);
+});
+
+test("create-pr does not treat an open PR from another fork with the same branch and base as a landed create", async () => {
+  const fork = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "main", headRepositoryOwner: { login: "alice" }, isCrossRepository: true }]) };
+  const { result } = await runWentWrong(fork);
+  assert.notEqual(result.code, 0);
+  assert.match(lastJson(result).error, /no open PR was found/);
+  assert.match(lastJson(result).recovery, /view-pr\.mjs/);
+});
+
+test("create-pr rejects a read-back PR whose head owner differs from the --head owner: prefix", async () => {
+  const fork = { stdout: JSON.stringify([{ number: 9, url: "https://github.com/owner/repo/pull/9", baseRefName: "main", headRepositoryOwner: { login: "alice" }, isCrossRepository: true }]) };
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-fork-"));
+  const stdoutWrite = process.stdout.write;
+  try {
+    await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
+    execFileSync("git", ["branch", "feature"], { cwd: tempDir });
+    const { env } = await writeGhStub(tempDir, [WENT_WRONG_ENTRY]);
+    process.stdout.write = () => true;
+    await assert.rejects(createPrMain(WENT_WRONG_ARGS.map((a) => (a === "feature" ? "bob:feature" : a)), {
+      cwd: tempDir,
+      env,
+      evaluateEarlySurface: async () => ({}),
+      validatePrePrReview: async () => ({ ok: true }),
+      runChild: async (cmd, args) => (args[1] === "list" ? { code: 0, stdout: fork.stdout, stderr: "" } : { code: 0, stdout: "", stderr: "" }),
+    }), /no open PR was found/);
+  } finally {
+    process.stdout.write = stdoutWrite;
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr makes no read-back list call for a gh failure without the GraphQL text and keeps its exit code", async () => {
+  const { result, calls } = await runWentWrong(listed(7), { createEntry: { stdout: "", stderr: "a pull request already exists\n", exitCode: 1 } });
+  assert.notEqual(result.code, 0);
+  assert.equal(calls.filter(isCall("list")).length, 0);
 });
 
 // --- arg-building tests ---
@@ -1714,7 +1879,7 @@ test("create-pr --issue refuses a wrong SECOND closing reference even when the f
   }
 });
 
-test("create-pr refuses before gh when the diff adds an issue-citing runtime comment (LOCAL-COMMENT-DISCIPLINE preflight)", async () => {
+test("create-pr warns and still creates the PR when the diff adds an issue-citing runtime comment (LOCAL-COMMENT-DISCIPLINE preflight)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-comment-discipline-block-"));
   try {
     await initSizeBudgetFixtureRepo(tempDir, {
@@ -1722,7 +1887,7 @@ test("create-pr refuses before gh when the diff adds an issue-citing runtime com
         { path: "scripts/sample.mjs", content: "// see #2171 for context\nexport const x = 1;\n" },
       ],
     });
-    const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{}]);
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -1731,12 +1896,11 @@ test("create-pr refuses before gh when the diff adds an issue-citing runtime com
       "--title", "T",
       "--body", "no closing keyword",
     ], { env, cwd: tempDir });
-    assert.equal(result.code, 1);
-    const stderrPayload = JSON.parse(result.stderr);
-    assert.match(stderrPayload.error, /LOCAL-COMMENT-DISCIPLINE/);
-    assert.match(stderrPayload.error, /scripts\/sample\.mjs/);
-    assert.equal((await readFile(counterPath, "utf8")).trim(), "0");
-    assert.deepEqual(await readGhCalls(ghLogPath), []);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /\[create-pr\] warning: comment discipline flagged before PR creation \(LOCAL-COMMENT-DISCIPLINE\)/);
+    assert.match(result.stderr, /scripts\/sample\.mjs/);
+    assert.match(result.stderr, /Recovery: run `dev-loops-run --repo-root <checkout> scripts\/loop\/emit-worker-work-order\.mjs --role developer --harness <claude\|pi\|codex> --repo <owner\/name> --pr <n> --instruction-file <path>` with a correction that names the flagged lines/);
+    assert.equal((await readGhCalls(ghLogPath)).length, 1);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1754,14 +1918,14 @@ test("create-pr preflight diffs the --head branch, not the cwd HEAD (LOCAL-COMME
     runGitFixture(tempDir, ["checkout", "-q", "main"]);
     runGitFixture(tempDir, ["reset", "-q", "--hard", "origin/main"]);
     writeFeatureRecord(tempDir, "feature");
-    const { env, ghLogPath } = await writeGhStub(tempDir, []);
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{}]);
     const result = await runNode([
       "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature",
       "--title", "T", "--body", "no closing keyword", "--lightweight",
     ], { env, cwd: tempDir, noRecord: true });
-    assert.equal(result.code, 1);
-    assert.match(JSON.parse(result.stderr).error, /LOCAL-COMMENT-DISCIPLINE/);
-    assert.deepEqual(await readGhCalls(ghLogPath), []);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /warning: comment discipline flagged before PR creation \(LOCAL-COMMENT-DISCIPLINE\)/);
+    assert.equal((await readGhCalls(ghLogPath)).length, 1);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1779,14 +1943,14 @@ test("create-pr preflight diffs origin/<branch> for --head owner:feature when no
     runGitFixture(tempDir, ["checkout", "-q", "main"]);
     runGitFixture(tempDir, ["reset", "-q", "--hard", "origin/main"]);
     writeFeatureRecord(tempDir, "origin/feature");
-    const { env, ghLogPath } = await writeGhStub(tempDir, []);
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{}]);
     const result = await runNode([
       "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "owner:feature",
       "--title", "T", "--body", "no closing keyword", "--lightweight",
     ], { env, cwd: tempDir, noRecord: true });
-    assert.equal(result.code, 1);
-    assert.match(JSON.parse(result.stderr).error, /LOCAL-COMMENT-DISCIPLINE/);
-    assert.deepEqual(await readGhCalls(ghLogPath), []);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /warning: comment discipline flagged before PR creation \(LOCAL-COMMENT-DISCIPLINE\)/);
+    assert.equal((await readGhCalls(ghLogPath)).length, 1);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1837,14 +2001,14 @@ test("create-pr preflight diffs the branch, not a same-named tag (LOCAL-COMMENT-
     runGitFixture(tempDir, ["checkout", "-q", "main"]);
     runGitFixture(tempDir, ["reset", "-q", "--hard", "origin/main"]);
     writeFeatureRecord(tempDir, "refs/heads/feature");
-    const { env, ghLogPath } = await writeGhStub(tempDir, []);
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{}]);
     const result = await runNode([
       "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature",
       "--title", "T", "--body", "no closing keyword", "--lightweight",
     ], { env, cwd: tempDir, noRecord: true });
-    assert.equal(result.code, 1);
-    assert.match(JSON.parse(result.stderr).error, /LOCAL-COMMENT-DISCIPLINE/);
-    assert.deepEqual(await readGhCalls(ghLogPath), []);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /warning: comment discipline flagged before PR creation \(LOCAL-COMMENT-DISCIPLINE\)/);
+    assert.equal((await readGhCalls(ghLogPath)).length, 1);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1949,10 +2113,15 @@ test("create-pr skips the LOCAL-COMMENT-DISCIPLINE preflight (only) when --base 
 
 // --- tracker-backed PR-body spec contract at CREATE time ---
 
-test("create-pr fails closed at create when a tracker-backed body omits the spec sections, with the same validate-pr-body-spec codes, before invoking gh", async () => {
+// A non-conformant tracker-backed body warns at create; the ready flip is the fail-closed point (ADR 4129).
+// An issue body without an AC/DoD matrix renders no checklists, so the PR body also lacks them.
+const NO_MATRIX_ISSUE_BODY = "No matrix here.\n";
+const bodyWarningStub = (issueBody) => [{ stdout: issueViewPayload(issueBody) },{ stdout: graphqlNoLinkedPrPayload() }, { stdout: "https://github.com/owner/repo/pull/1\n" }];
+
+test("create-pr warns at create when a tracker-backed body omits the spec sections, with the same validate-pr-body-spec codes, and still creates the PR", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-fail-"));
   try {
-    const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
+    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub(NO_MATRIX_ISSUE_BODY));
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -1964,25 +2133,23 @@ test("create-pr fails closed at create when a tracker-backed body omits the spec
       // spec-of-record section the ready boundary requires.
       "--body", "Closes #77",
     ], { env });
-    assert.equal(result.code, 1);
-    const stderrPayload = JSON.parse(result.stderr);
-    assert.match(stderrPayload.error, /validate-pr-body-spec/);
-    assert.match(stderrPayload.error, /missing_in_scope/);
-    assert.match(stderrPayload.error, /missing_definition_of_done/);
-    assert.match(stderrPayload.error, /missing_explicit_non_goals/);
-    assert.match(stderrPayload.error, /missing_acceptance_criteria/);
-    // Fails closed after the one issue read (no matrix, so nothing is rendered) and before the linked-PR probe.
-    assert.equal((await readFile(counterPath, "utf8")).trim(), "1");
-    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /warning: tracker-backed PR body fails the PR-description contract \(validate-pr-body-spec/);
+    assert.match(result.stderr, /missing_in_scope/);
+    assert.match(result.stderr, /missing_acceptance_criteria/);
+    assert.match(result.stderr, /missing_definition_of_done/);
+    assert.match(result.stderr, /missing_explicit_non_goals/);
+    assert.match(result.stderr, /Recovery: run `dev-loops-run --repo-root <checkout> cli\/index\.mjs pr edit --repo <owner\/name> --pr <n> --body-file <file>`/);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 });
 
-test("create-pr fails closed at create for a keyword-only tracker-backed body (no --issue), same codes, before gh", async () => {
+test("create-pr warns at create for a keyword-only tracker-backed body (no --issue), same codes", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-keyword-only-"));
   try {
-    const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
+    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub(NO_MATRIX_ISSUE_BODY));
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -1993,25 +2160,43 @@ test("create-pr fails closed at create for a keyword-only tracker-backed body (n
       "--title", "Add feature",
       "--body", "Closes #77",
     ], { env });
-    assert.equal(result.code, 1);
-    const stderrPayload = JSON.parse(result.stderr);
-    assert.match(stderrPayload.error, /validate-pr-body-spec/);
-    assert.match(stderrPayload.error, /missing_in_scope/);
-    assert.match(stderrPayload.error, /missing_acceptance_criteria/);
-    assert.match(stderrPayload.error, /missing_definition_of_done/);
-    assert.match(stderrPayload.error, /missing_explicit_non_goals/);
-    // Fails closed after the one issue read (no matrix, so nothing is rendered) and before the linked-PR probe.
-    assert.equal((await readFile(counterPath, "utf8")).trim(), "1");
-    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /warning: tracker-backed PR body fails the PR-description contract \(validate-pr-body-spec/);
+    assert.match(result.stderr, /missing_in_scope/);
+    assert.match(result.stderr, /missing_acceptance_criteria/);
+    assert.match(result.stderr, /missing_definition_of_done/);
+    assert.match(result.stderr, /missing_explicit_non_goals/);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 });
 
-test("create-pr fails closed on a non-conformant body passed via the inline --body=<text> form (the = form must not bypass the guard)", async () => {
+test("create-pr prints the changelog, comment-discipline and PR-body warnings in one run and still creates the PR", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-all-warnings-"));
+  try {
+    await initSizeBudgetFixtureRepo(tempDir, {
+      headFiles: [{ path: "scripts/sample.mjs", content: "// see #2171 for context\nexport const x = 1;\n" }],
+    });
+    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub());
+    const result = await runNode([
+      "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature",
+      "--title", "chore: x", "--issue", "77", "--body", "Closes #77",
+    ], { env, cwd: tempDir });
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, CHANGELOG_WARNING);
+    assert.match(result.stderr, /\[create-pr\] warning: comment discipline flagged before PR creation \(LOCAL-COMMENT-DISCIPLINE\)/);
+    assert.match(result.stderr, /\[create-pr\] warning: tracker-backed PR body fails the PR-description contract/);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("create-pr warns on a non-conformant body passed via the inline --body=<text> form (the = form must not bypass the check)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-inline-form-"));
   try {
-    const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
+    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub());
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -2021,24 +2206,21 @@ test("create-pr fails closed on a non-conformant body passed via the inline --bo
       // Inline = form: gh honors it, so the body-derived guards must see it too.
       "--body=Closes #77",
     ], { env });
-    assert.equal(result.code, 1);
-    const stderrPayload = JSON.parse(result.stderr);
-    assert.match(stderrPayload.error, /validate-pr-body-spec/);
-    assert.match(stderrPayload.error, /missing_in_scope/);
-    // Fails closed after the one issue read, before the linked-PR probe.
-    assert.equal((await readFile(counterPath, "utf8")).trim(), "1");
-    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /warning: tracker-backed PR body fails the PR-description contract \(validate-pr-body-spec/);
+    assert.match(result.stderr, /missing_in_scope/);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 });
 
-test("create-pr fails closed on a non-conformant body passed via the inline --body-file=<path> form", async () => {
+test("create-pr warns on a non-conformant body passed via the inline --body-file=<path> form", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-inline-file-fail-"));
   try {
     const bodyPath = path.join(tempDir, "pr-body.md");
     await writeFile(bodyPath, "Closes #77", "utf8");
-    const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
+    const { env, ghLogPath } = await writeGhStub(tempDir, bodyWarningStub());
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -2048,12 +2230,10 @@ test("create-pr fails closed on a non-conformant body passed via the inline --bo
       // Inline = form of --body-file: gh honors it, so the guard must too.
       `--body-file=${bodyPath}`,
     ], { env });
-    assert.equal(result.code, 1);
-    const stderrPayload = JSON.parse(result.stderr);
-    assert.match(stderrPayload.error, /validate-pr-body-spec/);
-    assert.match(stderrPayload.error, /missing_in_scope/);
-    assert.equal((await readFile(counterPath, "utf8")).trim(), "1");
-    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /warning: tracker-backed PR body fails the PR-description contract \(validate-pr-body-spec/);
+    assert.match(result.stderr, /missing_in_scope/);
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue", "api", "pr"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2426,7 +2606,7 @@ test("create-pr reports a sizeBudget escalate for a 450-LOC diff and still creat
   assert.equal(sizeBudget.wholeLogicLoc, 450);
 });
 
-// PRE-PR-SIZE-CHECK: the refusal bound is the resolved default-tier waiverLoc. Each case
+// PRE-PR-SIZE-CHECK: no size value refuses `pr create`. Each case
 // builds a 300-LOC branch and moves only the .devloops waiverLoc.
 async function createPrAtWaiverLoc(waiverLoc, { branchLines = 300, harnessEnv = {} } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-size-split-"));

@@ -226,7 +226,7 @@ export function firstShellSegment(command) {
 }
 
 /** Split a compound shell command into its individual segments. */
-function shellSegments(command) {
+export function shellSegments(command) {
   return command.trim().split(SHELL_SEGMENT_SEPARATOR).map((s) => s.trim()).filter(Boolean);
 }
 
@@ -1747,53 +1747,11 @@ export function tokenizeShellCommand(command) {
 /** A loop keyword as a whole word that no hyphen touches (`git for-each-ref` is not a loop). */
 const LOOP_KEYWORD_RE = /(?<![\w-])(?:while|until|for)(?![\w-])/i;
 
-/**
- * Whether COMMAND is (or contains) a sleep-poll loop over `gh`/`loop-state` — a `while`/`until`/
- * `for` loop whose body contains both a `sleep` and a `gh` or `loop-state` call. Checked on the
- * WHOLE command (not per-segment): the loop body is `;`-delimited, so a per-segment split would
- * separate the loop head from its `sleep`/`gh` body calls and miss the pattern. `gh` must be a
- * standalone token (not `grep gh-notes`), and `loop-state` must sit at a command-head position
- * (not a substring inside `grep loop-state x`). Quoted literals are blanked first (see
- * `stripQuotedLiterals`) so a quoted body/example that merely contains the tokens is not flagged.
- * @param {string} command @returns {boolean}
- */
-export function commandIsSleepPollLoop(command) {
-  const whole = stripQuotedLiterals(command.trim());
-  return (
-    LOOP_KEYWORD_RE.test(whole) &&
-    /\bsleep\b/.test(whole) &&
-    /\bgh(?=\s|$)|(?:^|[;&|(])\s*loop-state(?=\s|$)/.test(whole)
-  );
-}
-
-/**
- * Whether COMMAND is (or contains) a bare FILE-MARKER poll loop: a `while`/`until`/`for` loop that
- * repeatedly tests for a file's existence/type/permission (`[ -f … ]`, `[[ -e … ]]`, `test -f …`,
- * `[ -r … ]`, `[ -L … ]`) and sleeps, with NO gated wait-tool. This is the orphan pattern under
- * Claude Code — a `<tasks>/<id>.done` sentinel Claude Code never writes (completion arrives via
- * async notification), so the loop never exits and, once backgrounded, orphans with no async wake to
- * reap it. Distinct from `commandIsSleepPollLoop`, which keys on a `gh`/`loop-state` CALL: this keys
- * on any bash FILE-test operator (existence, type, or permission — `efsdrwxugkOGLNShb`; string/numeric
- * tests like `-z`/`-n`/`-t` are deliberately excluded, as those never test a marker FILE), catching a
- * marker poll that calls no gh/loop-state at all. Verb-independent (while/until/for). Quoted literals
- * are blanked first (see `stripQuotedLiterals`) so a quoted example or `--body` payload that merely
- * contains the tokens is NOT flagged.
- * @param {string} command @returns {boolean}
- */
-export function commandIsFileMarkerPollLoop(command) {
-  const whole = stripQuotedLiterals(command.trim());
-  return (
-    LOOP_KEYWORD_RE.test(whole) &&
-    /\bsleep\b/.test(whole) &&
-    /(?:\[\[?|\btest\b)\s+(?:!\s+)?-[a-hkprsuwxGLNOS]\b/.test(whole)
-  );
-}
-
 const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 
 /**
  * Whether COMMAND holds a `while`/`until`/`for` loop whose body runs `sleep`, whatever the loop condition.
- * Reads tokenizer segments, so quoted literals and heredoc bodies never count; `eval` and `sh|bash|zsh -c`
+ * Reads tokenizer segments, so quoted literals and data heredoc bodies (`dataHeredocs`) never count; an executed heredoc body, `eval` and `sh|bash|zsh -c`
  * payloads are checked again as shell. An incomplete parse fails closed on raw text.
  * A `sh|bash|zsh|dash|ksh [flags] -c` payload is found after wrappers only, so `env -i`, `nice -n` and `xargs -I{}` do not hide it and `echo bash -c ...` is text.
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
@@ -1874,7 +1832,45 @@ export function commandIsSleepLoop(command) {
     }
   };
   flat(segments, command);
+  // An executed heredoc body (anything `dataHeredocs` does not find to be data: a grouped or piped `cat`, an unquoted `$(...)`, a written script) runs as shell text, so its loop counts. A bash 5.3 `${ cmd; }` funsub is read as `$(`: its `}` leaves the parse incomplete, which fails closed on raw text.
+  const dataBodies = new Set(dataHeredocs(segments));
+  // In a multi-segment command `dataHeredocs` finds no data, so a closed cat/tee heredoc (not piped onward, no process-substitution word, quoted or substitution-free) is data on its own unless a segment heads a shell, `source`, `.` or `eval` that could run what it wrote, or heads the very path a cat/tee heredoc segment wrote (run by path).
+  // A segment head that names the file a cat/tee heredoc segment writes (`/tmp/x.sh`, `./x.sh`) runs that script too.
+  const unDot = (p) => p.replace(/^.*\//, ""); // heads lose their path prefix, so compare basenames (shortcut: two scripts of one name in different dirs)
+  const writtenFiles = segments.filter((seg) => seg.heredocs.length && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg))).flatMap((seg) => writeTargets(seg).map(unDot));
+  const runnerHeads = heads.some((h) => SLEEP_LOOP_SHELLS.has(base(h ?? "")) || /^(?:source|\.|eval)$/.test(h ?? "") || writtenFiles.includes(unDot(h ?? "")));
+  const segmentData = (seg, h) => !runnerHeads && !seg.pipedOut && /^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(seg)) && !seg.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw) || /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))
+    && h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
+  // Only top-level segments get the per-segment data rule: a `cat` heredoc inside a substitution may write a hook that runs later.
+  const executedBodies = (segs, top = true) => segs.flatMap((seg) => [...seg.heredocs.filter((h) => !dataBodies.has(h) && !(top && segmentData(seg, h))).map((h) => h.body.replace(/\$\{[\s|]/g, "$( ")), ...seg.words.flatMap((w) => w.subs.flatMap((s) => executedBodies(s.segments, false)))]);
+  if (executedBodies(segments).some((body) => commandIsSleepLoop(body))) heads.push("while", "sleep");
   return heads.some((h) => LOOP.test(h ?? "")) && heads.includes("sleep");
+}
+
+/**
+ * The probe commands of every `loop wait-until` call in COMMAND (`cli/index.mjs loop wait-until` and `scripts/loop/wait-until.mjs` spellings): the words after the literal `--`, joined as shell text.
+ * `loop wait-until` runs that argv itself, so no segment head names it; the Bash gate classifies each probe as its own command (the way a wrapper head such as `xargs` is unwrapped).
+ * An incomplete parse fails closed on the raw text after the first ` -- `.
+ * @param {string} command @returns {string[]}
+ */
+export function waitUntilProbeCommands(command) {
+  const { segments, incomplete } = tokenizeShellCommand(command);
+  if (incomplete) {
+    const raw = /wait-until(?:\.mjs)?\b[^\n]*?\s--\s+([^\n]+)/.exec(command)?.[1];
+    return raw ? [raw] : [];
+  }
+  const probes = [];
+  const walk = (segs) => {
+    for (const seg of segs) {
+      const words = seg.words;
+      const at = words.findIndex((w, i) => /(?:^|\/)wait-until\.mjs$/.test(w.value) || (w.value === "wait-until" && words[i - 1]?.value === "loop"));
+      const sep = at < 0 ? -1 : words.findIndex((w, i) => i > at && w.value === "--");
+      if (sep >= 0 && sep + 1 < words.length) probes.push(words.slice(sep + 1).map((w) => w.raw).join(" "));
+      for (const w of words) for (const s of w.subs) walk(s.segments);
+    }
+  };
+  walk(segments);
+  return probes;
 }
 
 /**
@@ -1926,9 +1922,8 @@ const WAIT_PROBE_FAMILY_RE = new RegExp(
  *
  *   (1) `nohup`/`disown`/`tmux new-session`/`screen -dm` anywhere in a command segment — denied
  *       UNCONDITIONALLY, with NO wait/probe-family requirement.
- *   (2) A `while`/`until`/`for` sleep-poll loop over `gh`/`loop-state` (`commandIsSleepPollLoop`), a bare
- *       file-marker poll (`commandIsFileMarkerPollLoop`), or any loop that sleeps (`commandIsSleepLoop`) —
- *       denied UNCONDITIONALLY — it IS the backgrounding signal.
+ *   (2) Any loop that sleeps (`commandIsSleepLoop`), whatever its condition — denied UNCONDITIONALLY — it IS
+ *       the backgrounding signal. A data heredoc body never counts.
  *   (3) OPTION-C, prevention-only scope: a bare `&` background (`commandHasBareBackgroundOperator`,
  *       including a `timeout …`/`env …`/`sh -c` wrapper of it) that ALSO references the wait/probe
  *       FAMILY anywhere in the command string (`WAIT_PROBE_FAMILY_RE`) — a coarse substring/family
@@ -1968,8 +1963,8 @@ export function commandContainsDetachedWaitTool(command) {
     return true;
   }
 
-  // (2) Unconditional sleep-poll-loop ban — a gh/loop-state poll, a bare file-marker poll, OR any loop that sleeps (commandIsSleepLoop).
-  if (commandIsSleepPollLoop(whole) || commandIsFileMarkerPollLoop(whole) || commandIsSleepLoop(whole)) {
+  // (2) Unconditional sleep-loop ban — any loop that sleeps (commandIsSleepLoop).
+  if (commandIsSleepLoop(whole)) {
     return true;
   }
 
@@ -2342,9 +2337,11 @@ export function classifyDecisionRecorderCommand(command) {
     const words = segment.replace(/['"\\]/g, "").toLowerCase().split(/\s+/);
     // A file command (`git add`, `rg`) that only names the recorder source is no recorder spelling (ADR 0295: the path under a runner).
     // shortcut: an allow-list of plain file commands, not of runners, so `bash -c 'node ...'` and `xargs` stay denied as before; widen it when another plain file command is blocked.
-    // A nested run keeps the segment a recorder spelling: command or process substitution, or a git exec option (`-x`, `--exec`, `bisect run`, `-c key=value`, `--pre`, `--extcmd`, `--ext-diff`, `submodule foreach`, `-O`, `--open-files-in-pager`, a `--*-filter` or `--*-cmd` option, `--upload-pack`, `--receive-pack`, `-u`, a `GIT_*=` or `*PAGER=` env prefix).
-    const nestedRun = /\$\(|`|[<>]\(|\s-x\b|--exec\b|\bbisect\s+run\b|alias\.[^\s=]*=["']?!|\s-c\s+\S+=|--pre\b|--extcmd\b|--ext-diff\b|\bsubmodule\s+foreach\b|\s-O|--open-files-in-pager\b|--[\w-]*-filter\b|--[\w-]*-cmd\b|--(?:upload|receive)-pack\b|\s-u\b|^\s*(?:\w+=\S*\s+)*(?:GIT_\w*|\w*PAGER)=/i.test(segment);
-    const fileCommand = !nestedRun && stripped.some((s) => /^(?:git|rg|grep|cat|ls|head|tail|wc|diff|stat)$/.test(s.split(/\s+/)[0].replace(/['"\\]/g, "").toLowerCase().replace(/^.*\//, "")));
+    // A nested run keeps the segment a recorder spelling: command or process substitution, or a git exec option (`--exec`, `bisect run`, `-c key=value`, `--pre`, `--extcmd`, `--ext-diff`, `submodule foreach`, `filter-branch`, `--open-files-in-pager`, a `--*-cmd` option, `--upload-pack`, `--receive-pack`, a `GIT_*=` or `*PAGER=` env prefix).
+    // Flags match case-sensitively and each long option is a whole word; git subcommand names match case-insensitively, since a case-insensitive filesystem runs `git SUBMODULE foreach` (ADR 3355). The accepted residuals are listed in ADR 3355.
+    const nestedRun = /\$\(|`|[<>]\(|--exec(?![\w-])|alias\.[^\s=]*=["']?!|\s-c\s+\S+=|--pre(?![\w-])|--extcmd(?![\w-])|--ext-diff(?![\w-])|--open-files-in-pager(?![\w-])|--[\w-]*-cmd(?![\w-])|--(?:upload|receive)-pack(?![\w-])|^\s*(?:\w+=\S*\s+)*(?:GIT_\w*|\w*PAGER)=/.test(segment)
+      || /\bbisect\s+run\b|\bsubmodule\s+foreach\b|\bfilter-branch\b/i.test(segment);
+    const fileCommand = !nestedRun && stripped.some((s) => /^(?:git|rg|grep|cat|ls|head|tail|wc|diff|stat|sed|find)$/.test(s.split(/\s+/)[0].replace(/['"\\]/g, "").toLowerCase().replace(/^.*\//, "")));
     const script = !fileCommand && words.some((w) => w.endsWith("record-operator-decision.mjs"));
     const at = words.findIndex((w, i) => w === "decision" && words[i + 1] === "record");
     const cli = !fileCommand && at >= 0 && words.slice(0, at).some((w) => /(?:^|\/)(?:dev-loops(?:-run)?|index\.mjs)$/.test(w));

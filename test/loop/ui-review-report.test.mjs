@@ -16,6 +16,7 @@ import { buildDraftReviewPayload } from "@dev-loops/core/loop/reviewer-loop-stat
 import { containsBareCopilotSummon } from "@dev-loops/core/github/copilot-helpers";
 import { parseUiReviewReportCliArgs, loadScreenshot, loadStateScreenshots, publishGist, runCli } from "../../scripts/loop/ui-review-report.mjs";
 import { makeGhMock } from "../_helpers.mjs";
+import { driveIncompleteReason } from "../../scripts/loop/ui-review-diagnose.mjs";
 
 const HEAD_SHA = "a".repeat(40);
 
@@ -458,6 +459,58 @@ test("runCli: a 0-finding diagnose with two states writes two <img under Named s
   assert.equal((html.match(/<img /g) ?? []).length, 2);
 });
 
+test("buildReviewInput: an incomplete drive leads with the incomplete line and never approves", () => {
+  const input = buildReviewInput({ findings: [], headSha: HEAD_SHA, driveIncomplete: "the drive ran 0 steps" });
+  assert.equal(input.verdict, "COMMENT");
+  assert.equal(input.summaryFindings[0].message, "UI drive incomplete: the drive ran 0 steps. This review is not a clean result.");
+  const blocking = buildReviewInput({
+    findings: [{ severity: "must-fix", kind: "error-response", anchorable: false, anchor: null, message: "500" }],
+    headSha: HEAD_SHA,
+    driveIncomplete: "x",
+  });
+  assert.equal(blocking.verdict, "REQUEST_CHANGES");
+  assert.equal(buildReviewInput({ findings: [], headSha: HEAD_SHA }).verdict, "APPROVE");
+});
+
+test("runCli --dry-run: a driveIncomplete diagnose writes a COMMENT review input with the incomplete line first", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-runcli-incomplete-"));
+  const diagPath = path.join(dir, "diagnose.json");
+  writeFileSync(diagPath, JSON.stringify({
+    pr: { headSha: HEAD_SHA },
+    counts: { total: 0, anchorable: 0, nonAnchorable: 0 },
+    findings: [],
+    states: [],
+    driveIncomplete: "the drive ran 0 steps",
+  }));
+  const reviewFile = path.join(dir, "review.json");
+  const htmlPath = path.join(dir, "report.html");
+  const out = path.join(dir, "out.json");
+  const sink = { write: () => true };
+  const { runChild, calls } = makeGhMock([{ stdout: "https://gist.github.com/o/abc123\n" }]);
+  await runCli(
+    ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", htmlPath, "--review-file", reviewFile, "--dry-run", "--out", out],
+    { stdout: sink, stderr: sink, env: {}, run: runChild, loadLiveHead: () => HEAD_SHA, postReview: () => { throw new Error("dry run must not post"); } },
+  );
+  process.exitCode = 0;
+  assert.equal(calls.length, 0);
+  const result = JSON.parse(readFileSync(out, "utf8"));
+  assert.equal(result.htmlPath, htmlPath);
+  assert.equal(result.reviewFile, reviewFile);
+  const written = JSON.parse(readFileSync(reviewFile, "utf8"));
+  assert.equal(written.verdict, "COMMENT");
+  assert.match(written.summaryFindings[0].message, /^UI drive incomplete: the drive ran 0 steps/);
+});
+
+test("buildReviewInput: a light-profile missing-cell reason writes UI drive incomplete with verdict COMMENT", () => {
+  const reason = driveIncompleteReason({
+    steps: [{ flow: "f", step: "s" }],
+    coverage: { expected: [{}, {}], captured: [{}], missing: [{ state: "Cart", viewport: { width: 390, height: 844 }, locale: "de-DE" }] },
+  });
+  const input = buildReviewInput({ findings: [], headSha: HEAD_SHA, driveIncomplete: reason });
+  assert.equal(input.verdict, "COMMENT");
+  assert.match(input.summaryFindings[0].message, /^UI drive incomplete: light profile captured 1 of 2 expected cell\(s\); 1 missing \(Cart 390x844 de-DE\)\./);
+});
+
 test("loadScreenshot: raw-file cap agrees with the data-URI budget (no read-then-drop)", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "ui-review-shot-"));
   const prefixLen = "data:image/png;base64,".length;
@@ -586,6 +639,51 @@ test("runCli off-Claude: a failed gist publish fails closed — unhosted body, s
   assert.doesNotMatch(artifactLine, /https?:\/\//);
   // The failure is logged as a cap, never swallowed.
   assert.match(errText, /hosting: GitHub-native gist publish failed/i);
+});
+
+test("runCli: a refused staging keeps the artifacts and returns a recovery result (no live API)", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-runcli-refused-"));
+  const diagPath = writeDiagnose(dir);
+  const htmlPath = path.join(dir, "report.html");
+  const out = path.join(dir, "it's out.json");
+  const args = ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", htmlPath];
+  const run = async (extra, error) => {
+    let text = "";
+    let errText = "";
+    const { runChild } = makeGhMock([{ stdout: "https://gist.github.com/o/abc123\n", assertArgs: ["gist", "create"] }]);
+    await runCli([...args, ...extra], {
+      stdout: { write: (s) => { text += s; return true; } }, stderr: { write: (s) => { errText += s; return true; } }, env: {}, run: runChild,
+      loadLiveHead: () => HEAD_SHA, postReview: () => { throw error; },
+    });
+    const exitCode = process.exitCode;
+    process.exitCode = 0;
+    return { exitCode, errText, result: JSON.parse(text) };
+  };
+
+  const { exitCode, errText, result } = await run(["--out", out], Object.assign(new Error("Command failed"), { stderr: "approval refused\n" }));
+  assert.equal(exitCode, 1);
+  assert.ok(errText.includes(`[ui-review-report] staging failed: approval refused ${result.recovery}\n`));
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), result);
+  assert.equal(result.ok, false);
+  assert.equal(result.review, null);
+  assert.equal(result.error, "approval refused");
+  assert.equal(result.hosting.gist.id, "abc123");
+  assert.ok(result.policy && Array.isArray(result.caps));
+  assert.equal(result.htmlPath, htmlPath);
+  assert.equal(result.reviewFile, `${htmlPath}.review.json`);
+  assert.ok(readFileSync(result.htmlPath, "utf8") && readFileSync(result.reviewFile, "utf8"));
+  assert.ok(result.recovery.includes(htmlPath) && result.recovery.includes(result.reviewFile));
+  assert.match(result.recovery, /loop ui-review-teardown --repo-root <p> --provision-result <p> --report-result /);
+  assert.ok(result.recovery.includes(`--report-result '${dir}/it'\\''s out.json' [--drive-result <p>]`));
+  assert.match(result.recovery, /check the PR for an own pending review before .*rerun/i);
+  assert.ok(result.recovery.includes("Rerun with --hosted-url https://gist.github.com/o/abc123 and a new --out path, and keep this result for teardown"));
+
+  const bare = await run(["--hosted-url", "https://example.test/report.html"], new Error("spawn failed"));
+  assert.equal(bare.exitCode, 1);
+  assert.equal(bare.result.error, "spawn failed");
+  assert.equal(bare.result.hosting.gist, undefined);
+  assert.ok(!bare.result.recovery.includes("Rerun with --hosted-url"));
+  assert.ok(bare.result.recovery.includes("--report-result <a file holding this stdout result>"));
 });
 
 test("buildArtifactHtml: oversized screenshot is omitted and logged, never silently dropped", () => {

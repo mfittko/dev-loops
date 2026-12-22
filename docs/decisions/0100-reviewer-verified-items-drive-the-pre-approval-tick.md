@@ -8,6 +8,8 @@ This record amends no ADR. The bodies of ADR 0059, ADR 0078, ADR 0089 and ADR 00
 
 Amended by [ADR 0230](0230-poster-ticks-after-refusal-checks.md) for the tick order: the poster ticks after every refusal check.
 
+Amended by [ADR 3948](./3948-inline-ledger-verified-items-tick.md): an admissible `inline_single_agent` ledger posted in inline mode is trusted for the tick without provenance.
+
 Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): a gate-outcome or merge-outcome condition goes on the `Merge conditions, outside the checklist:` line, and the generator keeps rendering a legacy row of that kind as prose.
 
 ## Context

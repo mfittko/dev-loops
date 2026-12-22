@@ -8,6 +8,8 @@ import { resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fani
 // recommendation has its own bound. The durable ledger keeps the full text.
 export const PROBLEM_CAP = 400;
 export const RECOMMENDATION_CAP = 500;
+// The poster's bound on posted gate comment text; the writer applies it to --inline-reason.
+export const MAX_GATE_COMMENT_TEXT_LENGTH = 2000;
 
 // Marks each index of `text` that lies inside a code span or code fence.
 function codeMask(text) {

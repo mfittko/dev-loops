@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * wait-for-gate-units.mjs — the Claude Code join for a gate round's dispatched
- * units (GATE-EXEC-HARNESS-JOIN). One foreground process: it re-checks every
+ * units (GATE-EXEC-WAVE-JOIN). One foreground process: it re-checks every
  * pending unit every 2 s until all are done, the round is retired, or the
  * timeout is reached. It makes no network call. Its one write is the PR runner
  * claim heartbeat during a plan wait (as probe-ci-status does), which needs a

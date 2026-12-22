@@ -9,10 +9,11 @@ import path from "node:path";
  * the same ensure-worktree provisioning path, so it rides into every worktree
  * too.
  *
- * The rendered hook is a single self-contained Node script (ESM: this repo's
- * root package.json is `"type": "module"`, and Node resolves an
- * extensionless direct-run script's module type by walking up for the
- * nearest package.json — verified empirically, not merely assumed). Keeping
+ * The rendered hook is a single self-contained Node script. Node resolves an
+ * extensionless direct-run script's module type from the nearest package.json
+ * (the repository root), which may say "commonjs", "module" or nothing, so the
+ * script loads node:fs with a dynamic import(), which works under every type,
+ * while a static import is a SyntaxError under "commonjs". Keeping
  * the ENTIRE check inline in the rendered script (rather than requiring a
  * sibling file back into the checkout) means the installed hook keeps
  * working even if the checkout that installed it is later removed or moved
@@ -50,7 +51,7 @@ export function renderCommitMsgGuardHook() {
 // conventional-commit subject. A per-commit waiver line
 // (${COMMIT_MSG_WAIVER_MARKER}) skips every check below for a deliberate
 // exception.
-import { readFileSync } from "node:fs";
+import("node:fs").then(({ readFileSync }) => {
 
 // git invokes commit-msg with ONLY the message-file path (unlike
 // prepare-commit-msg, which also gets a source/sha) — no signal distinguishes
@@ -104,6 +105,7 @@ if (errors.length > 0) {
   process.exit(1);
 }
 process.exit(0);
+}).catch((err) => { console.error(err); process.exit(1); });
 `;
 }
 

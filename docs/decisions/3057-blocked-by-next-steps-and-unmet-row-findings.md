@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-14 ([issue 3057](https://github.com/mfittko/dev-loops/issues/3057)); operator scope of 2026-12-14.
 
+Amended by [4119](4119-ci-red-fixer-order-admitted-after-ci-only-blocked-verdict.md): decision 1, the `blocked_without_findings` refusal no longer applies to a `--ci-file` order that also carries `--act-list-file` after a verdict blocked by `ci` alone.
+
 Replaces [ADR 0322](./0322-cap-brakes-and-the-scoped-final-round.md) as the record of `GATE-COMMENT-BLOCKED-BY`. [ADR 3793](./3793-one-round-ceiling-replaces-the-cap-clear-machinery.md) superseded ADR 0322 and keeps no decision for the Blocked-by line.
 
 ## Context

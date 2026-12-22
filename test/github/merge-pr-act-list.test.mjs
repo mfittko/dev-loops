@@ -48,6 +48,7 @@ function makeRuntime(detectEvidence) {
       },
       runChild: async (cmd, args, env) => { calls.runChild.push({ cmd, args, env }); return { stdout: "", stderr: "", code: 0 }; },
       detectEvidence,
+      fetchHeadDeclaredKeys: async () => [],
       // Copilot gate disabled (maxCopilotRounds 0): a head without a current-head
       // Copilot review converges via copilot_gate_disabled, isolating gate_evidence.
       fetchPrHead: () => {},

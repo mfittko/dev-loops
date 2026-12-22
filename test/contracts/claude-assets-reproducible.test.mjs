@@ -16,6 +16,23 @@ import { PI_POLICY_HOOK_COMPLIANT_FORMS } from "../../extension/readonly-role-ga
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 
+// This is a doc substring, not an env-var read. Keep it split for the lexical env-var contract test.
+const piSubagentEnvPrefix = "PI_" + "SUBAGENT_";
+const piOnlyTokens = ["extension/index.ts", "pi-subagents", piSubagentEnvPrefix];
+// Maximum literal occurrences per mirror, seeded from origin/main. Do not
+// increase these for new Pi-runtime-only prose; mark it in the source instead.
+const piOnlyTokenLimits = {
+  ".claude/skills/docs/copilot-loop-operations.md": { [piSubagentEnvPrefix]: 1 },
+  ".claude/skills/docs/cross-harness-regression-contract.md": { "pi-subagents": 10, [piSubagentEnvPrefix]: 5 },
+  ".claude/skills/docs/gate-coordinator-contract.md": { "pi-subagents": 1 },
+  ".claude/skills/docs/gate-coordinator-fanout-contract.md": { "extension/index.ts": 1, "pi-subagents": 1 },
+};
+
+// A tripwire, not a prose classifier: count-neutral edits and unlisted tokens are not caught.
+function exceedsPiOnlyTokenLimit({ target, content }, token, limits) {
+  return content.split(token).length - 1 > (limits[target]?.[token] ?? 0);
+}
+
 function assertPiOnlyProjection(source, generated) {
   const markers = source.match(/<!-- \/?pi-only -->/g) ?? [];
   assert.ok(markers.length > 0, "source must retain its Pi-only scope");
@@ -81,6 +98,35 @@ test("shared docs + dev-loop templates are bundled so generated skill links reso
   assert.equal(followup.content, transformSkill({ source, raw }));
 });
 
+test("Pi-only token limits allow the baseline but reject repeats and unlisted mirrors", () => {
+  const target = ".claude/skills/docs/fixture.md";
+  for (const [token, mention] of [
+    ["extension/index.ts", "extension/index.ts"],
+    ["pi-subagents", "pi-subagents/required-child-extensions"],
+    [piSubagentEnvPrefix, `${piSubagentEnvPrefix}MAX_DEPTH`],
+  ]) {
+    const limits = { [target]: { [token]: 1 } };
+    assert.equal(exceedsPiOnlyTokenLimit({ target, content: mention }, token, limits), false, token);
+    assert.equal(exceedsPiOnlyTokenLimit({ target, content: `${mention} and ${mention}` }, token, limits), true, token);
+    assert.equal(exceedsPiOnlyTokenLimit({ target, content: mention }, token, { [target]: {} }), true, token);
+    const otherMirror = { target: ".claude/skills/docs/nested/fixture.md", content: mention };
+    assert.equal(exceedsPiOnlyTokenLimit(otherMirror, token, limits), true, token);
+  }
+});
+
+test("generated Claude shared docs do not exceed the Pi-only token baseline", () => {
+  const docs = collectGeneratedAssets({ repoRoot }).filter(({ target }) => target.startsWith(".claude/skills/docs/"));
+  assert.ok(docs.length > 0, "expected generated shared docs");
+  for (const doc of docs) {
+    for (const token of piOnlyTokens) {
+      assert.ok(
+        !exceedsPiOnlyTokenLimit(doc, token, piOnlyTokenLimits),
+        `${doc.target} exceeds the allowed count for ${token}; wrap new Pi-runtime-only prose in pi-only markers in the source (CROSS-HARNESS-PI-ONLY-MIRROR).`,
+      );
+    }
+  }
+});
+
 test("Pi-runtime-only prose is stripped from generated assets but retained in source (#817)", () => {
   const generated = fs.readFileSync(path.join(repoRoot, ".claude/agents/dev-loop.md"), "utf8");
   const source = fs.readFileSync(path.join(repoRoot, "agents/dev-loop.agent.md"), "utf8");
@@ -88,7 +134,7 @@ test("Pi-runtime-only prose is stripped from generated assets but retained in so
   assert.ok(source.includes("maxSubagentDepth"), "source dev-loop.agent.md must retain the Pi-complete frontmatter");
   // The Pi-only prose lives in the keyed harness:pi sections of the coordinator template (ADR 2482), which no mirror carries.
   const template = fs.readFileSync(path.join(repoRoot, "agents/templates/coordinator.md"), "utf8");
-  for (const term of ["contact_supervisor", "pi-intercom", "<!-- section: harness:pi -->"]) {
+  for (const term of ["contact_supervisor", "subagent_supervisor", "<!-- section: harness:pi -->"]) {
     assert.ok(template.includes(term), `the coordinator template must retain Pi-complete prose: ${term}`);
     assert.equal(generated.includes(term), false, `generated dev-loop.md must not contain Pi-runtime prose: ${term}`);
   }

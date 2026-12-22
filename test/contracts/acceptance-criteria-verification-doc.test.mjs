@@ -17,7 +17,10 @@ test("acceptance owner authorizes only automatic ticks backed by fresh reviewer 
   assert.match(step5, /exact label/);
   assert.match(step5, /verified at this head/);
   assert.match(step5, /inline_single_agent/);
-  assert.match(step5, /no manual fallback/);
+  assert.doesNotMatch(step5, /There is no manual fallback/);
+  assert.match(step5, /operator runs `tick-verified-checkboxes\.mjs`/);
+  assert.match(step5, /no linked issue/);
+  assert.match(step5, /Agents must never check items/);
 });
 
 test("step 5 consumers describe the dry-run then write-before-post tick and name the deferred-write refusal (#2898)", async () => {
@@ -34,6 +37,14 @@ test("step 5 consumers describe the dry-run then write-before-post tick and name
   assert.ok(adr.includes("0100"));
   const adr0100 = await readRepo("docs/decisions/0100-reviewer-verified-items-drive-the-pre-approval-tick.md");
   assert.ok(adr0100.includes("0230-poster-ticks-after-refusal-checks.md"));
+});
+
+test("the inline tick decision record amends ADR 0100 and ADR 4014, and step 5 states the inline trust rule", async () => {
+  const adr = await readRepo("docs/decisions/3948-inline-ledger-verified-items-tick.md");
+  assert.match(adr, /Amends \[ADR 0100\].*\[ADR 4014\]/);
+  const doc = await readRepo(OWNER);
+  assert.match(doc, /An admissible `inline_single_agent` ledger is trusted on its mode alone/);
+  assert.match(doc, /decision record 3948/);
 });
 
 test("acceptance owner names both completeness fields and their verdict writer", async () => {

@@ -9,7 +9,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseIssueNumber } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { PRE_PR_REVIEW_DISPOSITIONS, PRE_PR_REVIEW_VERDICTS, writePrePrReviewRecord } from "./_pre-pr-review-record.mjs";
-import { PRE_PR_STALE_SURFACE_UNADDRESSED, readSkipsFile, requireStaleSurfaceAddressed, scanPrePrStaleSurface } from "./_pre-pr-stale-surface.mjs";
+import { scanPrePrStaleSurface } from "./_pre-pr-stale-surface.mjs";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: record-pre-pr-review.mjs --verdict <${PRE_PR_REVIEW_VERDICTS.join("|")}> --disposition <${PRE_PR_REVIEW_DISPOSITIONS.join("|")}> [--rationale-file <file>] [sweep flags]
@@ -18,8 +18,8 @@ Sanctioned writer of the pre-PR review record (PRE-PR-BEFORE-FIRST-PUSH). Run it
 pre-PR review and its fixes are committed. It reads the head from git (no head argument) and
 writes <main-tmp-root>/pre-pr-review/<head>.json. \`pr create\` refuses with
 pre_pr_review_missing when no valid record covers the branch head.
-Before writing, it rescans base...HEAD (PRE-PR-STALE-SURFACE-SWEEP) and refuses with
-pre_pr_stale_surface_unaddressed while a hit is neither fixed nor skipped with a reason.
+Before writing, it rescans base...HEAD (PRE-PR-STALE-SURFACE-SWEEP). A stale-surface hit is
+advisory and never blocks the record; a git error or an empty range refuses.
 Required:
   --verdict <v>        Reviewer verdict: ${PRE_PR_REVIEW_VERDICTS.join(" | ")}
   --disposition <d>    Act-list disposition: ${PRE_PR_REVIEW_DISPOSITIONS.join(" | ")}
@@ -33,7 +33,6 @@ Sweep flags:
   --no-linked-issue    The PR body is the spec (exclusive with --body-file and --issue). Refused on an
                        issue-<n> branch: the sweep needs --body-file and --issue there.
                        Record mode requires --body-file with --issue, or --no-linked-issue.
-  --skips-file <path>  JSON array of { "site": "<file>|<file>:<line>|<file>:<a>-<b>", "reason": "<non-empty>" }
 Output (stdout, JSON): { "ok": true, "head", "verdict", "disposition", "file" }
 Scan output (stdout, JSON): { "ok", "head", "base", "staleSurfaceHits", "staleSurfaceTruncated", "truncatedNeedles" }
 ${JQ_OUTPUT_USAGE}`.trim();
@@ -58,7 +57,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   try {
     let values;
     try {
-      ({ values } = parseArgs({ args: argv, options: { help: { type: "boolean", short: "h" }, verdict: { type: "string" }, disposition: { type: "string" }, scan: { type: "boolean" }, "no-linked-issue": { type: "boolean" }, base: { type: "string" }, "body-file": { type: "string" }, issue: { type: "string" }, "skips-file": { type: "string" }, "rationale-file": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS }, strict: true }));
+      ({ values } = parseArgs({ args: argv, options: { help: { type: "boolean", short: "h" }, verdict: { type: "string" }, disposition: { type: "string" }, scan: { type: "boolean" }, "no-linked-issue": { type: "boolean" }, base: { type: "string" }, "body-file": { type: "string" }, issue: { type: "string" }, "rationale-file": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS }, strict: true }));
     } catch (error) { rethrowParseArgsError(error, { help: true }); }
     if (values.help) { stdout.write(`${USAGE}\n`); return 0; }
     if (values.scan && (values.verdict || values.disposition)) throw parseError("--scan cannot be combined with --verdict or --disposition");
@@ -83,13 +82,10 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const head = resolveHead(cwd);
     const scan = await scanPrePrStaleSurface({ cwd, base, head, bodyFile: values["body-file"], issue, ...(readIssueBody ? { readIssueBody } : {}) });
     if (values.scan) return emitResult(scan, output);
-    requireStaleSurfaceAddressed(scan, readSkipsFile(values["skips-file"]));
     const { record, file } = writePrePrReviewRecord({ cwd, verdict: values.verdict, disposition: values.disposition, rationale, expectedHead: head });
     return emitResult({ ok: true, head: record.head, verdict: record.verdict, disposition: record.disposition, file }, output);
   } catch (error) {
-    const envelope = JSON.parse(formatCliError(error));
-    if (error?.code === PRE_PR_STALE_SURFACE_UNADDRESSED) envelope.code = error.code;
-    stderr.write(`${JSON.stringify(envelope)}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
     return 1;
   }
 }

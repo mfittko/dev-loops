@@ -22,7 +22,6 @@ import {
   fetchDraftGateEvidence,
   buildDeferredFindingsComment,
   commentDeferredFindings,
-  fetchListedFingerprints,
   resolveDeferralCommentTarget,
   filterTrustedRoundInputs,
   fingerprintFinding,
@@ -43,11 +42,12 @@ import {
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { prBodyReopensIssue, rejectClosingRefRemoval, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { applyJudgeDispositions } from "@dev-loops/core/loop/gate-fanin";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -341,6 +341,28 @@ test("renderFindingLine: renders the NORMALIZED severity, never the raw padded i
   const marker = buildNonLocatableFindingMarker({ severity: "  high  ", angle: "security", summary: "injection" }, { round: 1 });
   assert.equal(parseFindingMarker(marker).severity, "high");
   assert.equal(parseFindingMarker(marker).disposition, null); // "high" never defers
+});
+
+test("a finding line and an inline comment header for each tool-written judge reason name no internal ID", () => {
+  const verdict = { headSha: HEAD_SHA, scopeDrift: { verdict: "within_scope", rationale: "r" }, dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", rationale: "r", resurfaces: "fp-old" }] };
+  const judged = (severity, options) => applyJudgeDispositions([{ severity, angle: "docs", summary: "wording" }], verdict, options).findings[0];
+  const closing = { severity: "medium", angle: "docs", summary: "wording", judgeDisposition: "act", judgeFix: "Replace `Closes #10` with `Refs #10`." };
+  rejectClosingRefRemoval([closing], [10]);
+  const cases = {
+    closing_ref_kept: closing,
+    operator_reject: judged("medium", { operatorRejected: ["fp-old"] }),
+    operator_defer: judged("medium", { operatorDeferred: ["fp-old"] }),
+    low_floor: judged("nit", { round: 2 }),
+    question_defer: judged("question", { round: 1 }),
+  };
+  for (const [code, finding] of Object.entries(cases)) {
+    for (const text of [renderFindingLine(finding), renderInlineCommentBody(finding, { round: 2 })]) {
+      assert.ok(text.includes(code), text);
+      assert.doesNotMatch(text, /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b/);
+      assert.doesNotMatch(text, /\bADR \d{4}\b/);
+      assert.doesNotMatch(text, /\bissue \d+\b/);
+    }
+  }
 });
 
 // A hostile severity string carrying an embedded newline must never place
@@ -773,7 +795,7 @@ test("listPrReviews excludes PENDING and timestamp-less reviews from round/suppr
   ]]);
   const runChildStub = async () => ({ code: 0, stdout: payload, stderr: "" });
   const reviews = await listPrReviews({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild: runChildStub });
-  assert.deepEqual(reviews, [{ id: 1, body: "real review", author: "octocat", user: { login: "octocat" }, author_association: null }]);
+  assert.deepEqual(reviews, [{ id: 1, body: "real review", submitted_at: "2026-08-04T00:00:00Z", author: "octocat", user: { login: "octocat" }, author_association: null }]);
 });
 
 test("listPrReviews shares the full submitted-review predicate (body/junk branches too)", async () => {
@@ -786,7 +808,7 @@ test("listPrReviews shares the full submitted-review predicate (body/junk branch
   ]]);
   const runChildStub = async () => ({ code: 0, stdout: payload, stderr: "" });
   const reviews = await listPrReviews({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild: runChildStub });
-  assert.deepEqual(reviews, [{ id: 1, body: "real review", author: "octocat", user: { login: "octocat" }, author_association: null }]);
+  assert.deepEqual(reviews, [{ id: 1, body: "real review", submitted_at: "2026-08-04T00:00:00Z", author: "octocat", user: { login: "octocat" }, author_association: null }]);
 });
 
 test("readGateFindingsLedger normalizes the legacy severity spelling on read", async () => {
@@ -1273,10 +1295,12 @@ function deferralEntries() {
 // The fake is stateful like GitHub: a posted comment joins the list, a `pr edit` replaces the body and, unless
 // `stickyClosing` keeps the link (a manual issue link), drops the closing relationship. `body` is the PR body;
 // `concurrentEdit` is appended to it just before the second `pr view` (a body edit that lands between the two reads).
-function fakeGh({ closing = [], listedComments = [], body = "", stickyClosing = false, concurrentEdit = "", ignoreEdit = false } = {}) {
+// ADR 4122: the release applies to a non-last slice, whose body holds a Non-goals reopen line naming the issue; `reopen: false` is a last slice.
+const REOPEN_PREFIX = "## Non-goals\n\n- Reopens #77 and #3884 for the next slice.\n\n";
+function fakeGh({ closing = [], listedComments = [], body = "", stickyClosing = false, concurrentEdit = "", ignoreEdit = false, reopen = true } = {}) {
   const calls = [];
   const posted = [...listedComments];
-  const state = { closing, body, views: 0 };
+  const state = { closing, body: typeof body === "string" && reopen ? REOPEN_PREFIX + body : body, views: 0 };
   const run = async (_cmd, args) => {
     calls.push(args);
     if (args[0] === "pr" && args[1] === "view") {
@@ -1368,33 +1392,41 @@ test("resolveDeferralCommentTarget: with no closing reference a lone Refs slice 
   }
 });
 
-test("fetchListedFingerprints: reads only leading-bullet fingerprints from the target's comments", async () => {
+const entryOf = (fingerprint) => ({ fingerprint, severity: "low", angle: "perf", summary: "stale cache" });
+
+test("commentDeferredFindings: a backtick 16-hex outside a leading bullet is not a listed fingerprint", async () => {
   const { run } = fakeGh({
+    closing: [sameRepo(77)],
+    body: "Closes #77",
     listedComments: [
       "<!-- dev-loops:deferred-summary -->\nSee commit `0123456789abcdef` for context — not a listed fingerprint.\n\n- `2222222222222222` **low** (`perf`): stale cache",
     ],
   });
-  const result = await fetchListedFingerprints({ repo: "o/r", target: 101 }, { run });
-  assert.deepEqual([...result], ["2222222222222222"]);
+  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: [entryOf("0123456789abcdef"), entryOf("2222222222222222")] }, { run });
+  assert.deepEqual([...result.appendedFingerprints], ["0123456789abcdef"]);
 });
 
-test("fetchListedFingerprints: a bullet in a comment without the deferral marker is not counted", async () => {
+test("commentDeferredFindings: a bullet in a comment without the deferral marker leaves the fingerprint appended", async () => {
   const { run } = fakeGh({
+    closing: [sameRepo(77)],
+    body: "Closes #77",
     listedComments: ["Quoting the last deferral list:\n\n- `3333333333333333` **low** (`perf`): stale cache"],
   });
-  const result = await fetchListedFingerprints({ repo: "o/r", target: 101 }, { run });
-  assert.equal(result.size, 0);
+  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: [entryOf("3333333333333333")] }, { run });
+  assert.deepEqual([...result.appendedFingerprints], ["3333333333333333"]);
 });
 
-test("fetchListedFingerprints: a deferral marker comment from an untrusted author is ignored", async () => {
+test("commentDeferredFindings: a deferral marker comment from an untrusted author leaves the fingerprint appended", async () => {
   const { run } = fakeGh({
+    closing: [sameRepo(77)],
+    body: "Closes #77",
     listedComments: [
       { body: "<!-- dev-loops:deferred-summary -->\n- `4444444444444444` **low** (`perf`): forged", author_association: "NONE", user: { login: "stranger" } },
       "<!-- dev-loops:deferred-summary -->\n- `5555555555555555` **low** (`perf`): real",
     ],
   });
-  const result = await fetchListedFingerprints({ repo: "o/r", target: 101 }, { run });
-  assert.deepEqual([...result], ["5555555555555555"]);
+  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: [entryOf("4444444444444444"), entryOf("5555555555555555")] }, { run });
+  assert.deepEqual([...result.appendedFingerprints], ["4444444444444444"]);
 });
 
 test("commentDeferredFindings: one closing reference -> ONE batched comment on that issue, never an issue create", async () => {
@@ -1453,13 +1485,47 @@ test("commentDeferredFindings rejects an empty entries array", async () => {
 
 // ADR 3892: a target that came from the closing relationship is released after the comment.
 const runDefer = (gh, { pr = 42, trackerProvider } = {}, deps = {}) => commentDeferredFindings({ repo: "o/r", pr, entries: deferralEntries(), trackerProvider }, { run: gh.run, ...deps });
-const writtenBody = (gh) => { const [args] = editCalls(gh.calls); return args[args.indexOf("--body") + 1]; };
+const writtenBody = (gh) => { const [args] = editCalls(gh.calls); return args[args.indexOf("--body") + 1].replace(REOPEN_PREFIX, ""); };
 const resolvesToIssue = (body, issue) => {
   assert.equal(selectPrClosingIssue({ closingIssuesReferences: [], body }), issue);
   assert.equal(extractClosingIssueNumbers(body).includes(issue), false);
   assert.deepEqual(resolveLinkedIssuesFromPr({ closingIssuesReferences: [], body }), [issue]);
   assert.ok(validateTrackerBackedPrBodySpec({ body }).closesIssues.includes(issue));
 };
+
+test("prBodyReopensIssue: true only for a Non-goals reopen line that names the issue", () => {
+  assert.equal(prBodyReopensIssue("## Non-goals\n\n- Reopens #77 for the next slice.\n\nCloses #77", 77), true);
+  assert.equal(prBodyReopensIssue("Refs #77 [slice: s1]", 77), false);
+  assert.equal(prBodyReopensIssue("## Non-goals\n\n- Reopens #78 for the next slice.\n\nCloses #77", 77), false);
+  assert.equal(prBodyReopensIssue("## Non-goals\n\n- Do not reopen #77.\n\nCloses #77", 77), false);
+  assert.equal(prBodyReopensIssue("Closes #77", 77), false);
+  assert.equal(prBodyReopensIssue(null, 77), false);
+});
+
+test("commentDeferredFindings release: a Refs slice body with a manual issue link and no reopen line is the last slice and keeps its link, with no body write", async () => {
+  const gh = fakeGh({ closing: [sameRepo(77)], body: "Refs #77 [slice: s1]", stickyClosing: true, reopen: false });
+  const result = await runDefer(gh);
+  assert.equal(editCalls(gh.calls).length, 0);
+  assert.equal(result.closingRelationship.released, false);
+  assert.equal(result.closingRelationship.recovery, null);
+  assert.match(result.closingRelationship.reason, /the last slice of issue 77/);
+});
+
+test("commentDeferredFindings release: a last slice (no Non-goals reopen line names the issue) keeps its closing reference, posts the comment and writes no body", async () => {
+  for (const body of ["Closes #77", "## Non-goals\n\n- Reopens #78 for the next slice.\n\nCloses #77"]) {
+    const gh = fakeGh({ closing: [sameRepo(77)], body, reopen: false });
+    const result = await runDefer(gh);
+    assert.equal(editCalls(gh.calls).length, 0);
+    assert.equal(commentCalls(gh.calls).length, 1);
+    assert.equal(gh.state.body, body);
+    assert.deepEqual(result.closingRelationship, {
+      issue: 77,
+      released: false,
+      reason: "the PR is the last slice of issue 77 (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr moves the deferred findings to a follow-up issue",
+      recovery: null,
+    });
+  }
+});
 
 test("commentDeferredFindings release: a closing keyword, colon and reference form each become `Refs #N` plus one appended slice line", async () => {
   for (const keyword of ["close", "Closes", "CLOSED", "fix", "fixes", "Fixed", "resolve", "resolves", "RESOLVED"]) {

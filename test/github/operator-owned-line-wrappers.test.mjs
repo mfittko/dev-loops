@@ -13,6 +13,7 @@ const SHA = "a".repeat(40);
 const operatorMarker = `<!-- dev-loops:copilot-body-disposition review=9 head=${SHA} operator -->`;
 const SAMPLES = {
   "approve-merge": `approve merge ${SHA}`,
+  "approve-light-track": "approve light-track o/n issue 7",
   "approve-release": "approve release v1.2.3",
   "adr-tripwire-allow": "adr-tripwire:allow hand written reason",
   "copilot-body-disposition-operator": operatorMarker,
@@ -23,7 +24,12 @@ const POSTS = [
 ];
 
 async function invoke(post, extra, ok) {
-  const { run, calls } = makeGhStub(ok ? [post.ok] : []);
+  const stub = makeGhStub(ok ? [post.ok] : []);
+  const { calls } = stub;
+  // edit-comment reads the current comment before its PATCH; that read is not a write.
+  const run = (cmd, args, env) => post.name === "edit-comment" && !args.includes("PATCH")
+    ? { code: 0, stdout: JSON.stringify({ body: "" }), stderr: "" }
+    : stub.run(cmd, args, env);
   const stderr = captureStream();
   // env carries no Claude hook context: the refusal is wrapper-level (Pi parity).
   const code = await post.run([...post.args, ...extra], { run, stderr, stdout: captureStream(), env: { PATH: process.env.PATH } });

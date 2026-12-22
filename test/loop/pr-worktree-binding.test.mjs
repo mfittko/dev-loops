@@ -118,8 +118,7 @@ test("single live closing issue binds startup and every harness emission to the 
       const out = JSON.parse(emission.stdout);
       const { workOrder } = JSON.parse(await readFile(out.planPath, "utf8"));
       assert.deepEqual(workOrder.target, { kind: "pr", repo: "o/r", pr: 2848, issue: 3144 });
-      assert.ok(workOrder.allowedFiles.includes("changes/3144-*.md"));
-      assert.ok(!workOrder.allowedFiles.includes("changes/2848-*.md"));
+      assert.equal(workOrder.handoff.target.issue, 3144);
     }
   }, { prChanges: { closingIssuesReferences: [{ number: 3144 }] } });
 }, 30000);
@@ -134,7 +133,7 @@ test("a Refs slice-line PR with an empty closing list binds the slice issue at s
       assert.equal(emission.code, 0, emission.stderr);
       const { workOrder } = JSON.parse(await readFile(JSON.parse(emission.stdout).planPath, "utf8"));
       assert.deepEqual(workOrder.target, { kind: "pr", repo: "o/r", pr: 2848, issue: 3144 });
-      assert.ok(workOrder.allowedFiles.includes("changes/3144-*.md"));
+      assert.equal(workOrder.handoff.target.issue, 3144);
     }
     const successor = await runNode(cli, ["loop", "startup", "--pr", "2848", "--no-reconcile"], { cwd: f.checkout, env: f.env });
     assert.equal(successor.code, 0, successor.stderr);

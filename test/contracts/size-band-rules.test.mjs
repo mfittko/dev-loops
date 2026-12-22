@@ -34,7 +34,7 @@ test("the grill skill, the refiner and the developer cite the size rules, in sou
     const claude = file.startsWith("agents/") ? `.claude/agents/${path.basename(file).replace(".agent", "")}` : `.claude/${file}`;
     for (const id of ids) {
       assert.match(read(file), new RegExp(id), `${id} in ${file}`);
-      if (file.startsWith("agents/templates/")) assert.match(read(claude), /bound role-template pull/);
+      if (file.startsWith("agents/templates/")) assert.match(read(claude), /pull-work-order\.mjs --role (?:refiner|developer) <executionIdentity>/);
       else assert.match(read(claude), new RegExp(id), `${id} in ${claude}`);
     }
   }

@@ -48,6 +48,7 @@ import {
   resolveReviewProportionality,
   isSizeOutcomeT1Clean,
   touchesRiskPath,
+  isVersionOnlyManifestChange,
   RISK_PATH_DENYLIST_DEFAULT,
   SCOPE_COUNT_EXCLUDE_GLOBS,
   GENERATED_MIRROR_GLOBS,
@@ -197,6 +198,12 @@ test("Codex maps merge fields and validate aliases against final layers", async 
 // ============================================================================
 
 describe("schema validation", () => {
+  test("ci.headsNeverCheckless defaults to false when unset and rejects a non-boolean", () => {
+    assert.equal(DevLoopConfigSchema.parse({ version: 1, ci: {} }).ci.headsNeverCheckless, false);
+    assert.equal(DevLoopConfigSchema.parse({ version: 1, ci: { headsNeverCheckless: true } }).ci.headsNeverCheckless, true);
+    assert.equal(DevLoopConfigSchema.safeParse({ version: 1, ci: { headsNeverCheckless: "yes" } }).success, false);
+  });
+
   test("S1: full valid config parses successfully", () => {
     const input = {
       version: 1,
@@ -661,6 +668,43 @@ describe("schema validation", () => {
       version: 1,
       uiReview: { login: { loginUrl: "http://x/login", submitSelector: "b" } },
     }).success);
+  });
+
+  describe("uiReview.light (issue 4191)", () => {
+    const light = (over = {}) => ({
+      states: [{ name: "summary", path: "/{locale}/summary" }],
+      viewports: [{ width: 1280, height: 800 }],
+      ...over,
+    });
+    const parse = (l) => DevLoopConfigSchema.safeParse({ version: 1, uiReview: { light: l } });
+    const failsAt = (l, ...keyPath) => {
+      const r = parse(l);
+      assert.ok(!r.success);
+      assert.ok(r.error.issues.some((i) => keyPath.every((k, n) => i.path[n + 2] === k)), JSON.stringify(r.error.issues));
+    };
+
+    test("a matrix with states, viewports and locales loads", () => {
+      assert.ok(parse(light({ locales: ["en-US", "de-DE"] })).success);
+      assert.ok(parse(light()).success);
+    });
+    test("an empty states list fails at states", () => failsAt(light({ states: [] }), "states"));
+    test("an empty viewports list fails at viewports", () => failsAt(light({ viewports: [] }), "viewports"));
+    test("a duplicate state name fails at the second state", () => failsAt(light({ states: [{ name: "a", path: "/a" }, { name: "a", path: "/b" }] }), "states", 1));
+    test("a duplicate locale fails at the second locale", () => failsAt(light({ locales: ["en-US", "en-US"] }), "locales", 1));
+    test("state names with one slug fail at the second state", () => failsAt(light({ states: [{ name: "Checkout Summary", path: "/a" }, { name: "checkout-summary", path: "/b" }] }), "states", 1));
+    test("locales with one slug fail at the second locale", () => failsAt(light({ locales: ["en-US", "en_US"] }), "locales", 1));
+    test("a state name with an empty slug fails at its name", () => failsAt(light({ states: [{ name: "概要", path: "/a" }] }), "states", 0, "name"));
+    test("two state names with an empty slug fail as empty slugs, not duplicates", () => {
+      const r = parse(light({ states: [{ name: "概要", path: "/a" }, { name: "---", path: "/b" }] }));
+      assert.ok(!r.success);
+      assert.ok(r.error.issues.every((i) => /ASCII letter or digit/.test(i.message)), JSON.stringify(r.error.issues));
+    });
+    test("a locale with an empty slug fails at the locale", () => failsAt(light({ locales: ["---"] }), "locales", 0));
+    test("a name with spaces and an ASCII letter still loads", () => assert.ok(parse(light({ states: [{ name: "checkout summary", path: "/a" }, { name: "a", path: "/b" }], locales: ["en-US"] })).success));
+    test("a state plus locale pair that collides with another pair fails", () => failsAt(light({ states: [{ name: "a b", path: "/a" }, { name: "a", path: "/b" }], locales: ["c", "b c"] }), "states"));
+    test("two distinct state names and locales load", () => assert.ok(parse(light({ states: [{ name: "checkout summary", path: "/a" }, { name: "cart", path: "/b" }], locales: ["en-US", "de-DE"] })).success));
+    test("an unknown key under light fails",() => assert.ok(!parse(light({ flows: [] })).success));
+    test("an unknown key on a state fails", () => assert.ok(!parse(light({ states: [{ name: "a", path: "/a", click: "#x" }] })).success));
   });
 
   test("S35: uiReview.flows steps require a known action", () => {
@@ -4556,11 +4600,11 @@ test("every light-mode caller feeds the same inputs (AC5)", async () => {
   const context = await readFile(new URL("scripts/github/write-gate-context.mjs", root), "utf8");
   const merge = await readFile(new URL("scripts/github/detect-checkpoint-evidence.mjs", root), "utf8");
   // resolve-gate-dispatch and write-gate-context: resolveReviewProportionality with changedFiles + sizeOutcome.
-  assert.match(dispatch, /resolveReviewProportionality\(config, opts\.gate, \{[^}]*changedFiles,\s*sizeOutcome/s);
+  assert.match(dispatch, /const facts = \{[^}]*changedFiles,\s*sizeOutcome[\s\S]*resolveReviewProportionality\(config, opts\.gate, facts\)/);
   // write-gate-context: the CLI call site passes diff, checkFloors and sizeOutcome to resolveGateAnglesDynamic.
   assert.match(context, /await resolveHeadAngles\(config, options\.gate, \{\s*diff,[^}]*sizeOutcome,\s*checkFloors: Boolean\(options\.base\)/s);
   // merge gate: the same resolver with merge-base changedFiles + sizeOutcome.
-  assert.match(merge, /resolveGateDispatchMode\(config, spec\.name === "draft_gate" \? "draft" : "preApproval", \{[^}]*changedFiles:[^}]*sizeOutcome/s);
+  assert.match(merge, /const dispatchFacts = \{[^}]*changedFiles:[^}]*sizeOutcome[\s\S]*resolveGateDispatchMode\(config, dispatchGate, dispatchFacts\)/);
 });
 
 test("resolveGateDispatchMode: under threshold, no findings → inline", () => {
@@ -8224,4 +8268,139 @@ test("lightModeCapState: weighted LOC or non-doc file count decides over; invali
   }
   assert.equal(touchesConfigSource([".devloops", "a.mjs"]), true);
   assert.equal(touchesConfigSource(["a.mjs"]), false);
+});
+
+describe("version-only manifest exemption (GATE-EXEC-PROPORTIONALITY)", () => {
+  const manifest = (over = {}) => JSON.stringify({
+    name: "x",
+    version: "1.0.0",
+    scripts: { test: "t" },
+    dependencies: { "@dev-loops/core": "^1.0.0", yaml: "^2.0.0" },
+    ...over,
+  });
+  const withDeps = (deps, version = "1.0.0") => manifest({ version, dependencies: deps });
+  const base = manifest();
+
+  test("a version-only change is accepted", () => {
+    assert.equal(isVersionOnlyManifestChange(base, manifest({ version: "1.1.0" })), true);
+  });
+
+  test("a version plus first-party pin change is accepted (caret and exact, prerelease)", () => {
+    assert.equal(isVersionOnlyManifestChange(base, withDeps({ "@dev-loops/core": "^1.1.0", yaml: "^2.0.0" }, "1.1.0")), true);
+    const plugin = JSON.stringify({ version: "1.0.0", dependencies: { "dev-loops": "1.0.0" } });
+    assert.equal(isVersionOnlyManifestChange(plugin, JSON.stringify({ version: "1.1.0-rc.1", dependencies: { "dev-loops": "1.1.0-rc.1" } })), true);
+  });
+
+  test("any other changed key is rejected", () => {
+    assert.equal(isVersionOnlyManifestChange(base, withDeps({ "@dev-loops/core": "^1.0.0", yaml: "^3.0.0" })), false);
+    assert.equal(isVersionOnlyManifestChange(base, withDeps({ "@dev-loops/core": "^1.0.0", yaml: "^2.0.0", zod: "^4.0.0" })), false);
+    for (const key of ["scripts", "bin", "files", "engines"]) {
+      assert.equal(isVersionOnlyManifestChange(base, manifest({ version: "1.1.0", [key]: { changed: "1" } })), false, key);
+    }
+  });
+
+  test("a changed head version must be plain semver, an unchanged object version is rejected, and a prerelease semver is accepted",() => {
+    const { version: _omitted, ...noVersion } = JSON.parse(base);
+    assert.equal(isVersionOnlyManifestChange(base, JSON.stringify(noVersion)), false, "deleted");
+    for (const version of [2, { v: "1.1.0" }, "next", "^1.1.0", null]) {
+      assert.equal(isVersionOnlyManifestChange(base, manifest({ version })), false, JSON.stringify(version));
+    }
+    assert.equal(isVersionOnlyManifestChange(manifest({ version: { v: "1" } }), manifest({ version: { v: "1" } })), false, "unchanged object");
+    assert.equal(isVersionOnlyManifestChange(base, manifest({ version: "1.1.0-rc.1+b2" })), true);
+  });
+
+  test("a pin that is not ^?<semver> is rejected", () => {
+    for (const pin of ["file:../x", "github:owner/repo", "https://example.com/x.tgz", "*", "~1.1.0", "1.1"]) {
+      assert.equal(isVersionOnlyManifestChange(base, withDeps({ "@dev-loops/core": pin, yaml: "^2.0.0" }, "1.1.0")), false, pin);
+    }
+  });
+
+  test("a first-party entry added or removed is rejected", () => {
+    assert.equal(isVersionOnlyManifestChange(base, withDeps({ yaml: "^2.0.0" })), false);
+    assert.equal(isVersionOnlyManifestChange(base, withDeps({ "@dev-loops/core": "^1.0.0", "dev-loops": "1.0.0", yaml: "^2.0.0" })), false);
+  });
+
+  test("text that is not a plain object at base or head is rejected", () => {
+    for (const bad of ["{not json", "null", "[]", "\"s\"", ""]) {
+      assert.equal(isVersionOnlyManifestChange(bad, base), false, `base ${bad}`);
+      assert.equal(isVersionOnlyManifestChange(base, bad), false, `head ${bad}`);
+    }
+  });
+
+  test("touchesRiskPath skips only the package.json globs for a listed manifest", () => {
+    assert.equal(touchesRiskPath(["package.json"], [], ["package.json"]), false);
+    assert.equal(touchesRiskPath(["packages/core/package.json", ".claude/package.json"], [], ["packages/core/package.json", ".claude/package.json"]), false);
+    assert.equal(touchesRiskPath(["package.json"], [], []), true);
+    assert.equal(touchesRiskPath(["package.json"]), true);
+    assert.equal(touchesRiskPath(["packages/core/package.json"], [], ["package.json"]), true);
+  });
+
+  test("a listed manifest that matches another shipped glob or an additive glob still touches", () => {
+    assert.equal(touchesRiskPath(["scripts/release/package.json"], [], ["scripts/release/package.json"]), true);
+    assert.equal(touchesRiskPath(["package.json"], ["package.json"], ["package.json"]), true);
+    assert.equal(touchesRiskPath(["pkg/package.json"], ["pkg/**"], ["pkg/package.json"]), true);
+  });
+
+  test("a listed manifest does not exempt other files in the diff", () => {
+    assert.equal(touchesRiskPath(["package.json", "scripts/loop/check-size-budget.mjs"], [], ["package.json"]), true);
+  });
+
+  test("resolveGateDispatchMode and resolveReviewProportionality honor versionOnlyManifests and default to risk_path_touch", () => {
+    const facts = { changedFiles: ["package.json"], sizeOutcome: { outcome: "pass", wholeLogicLoc: 0, tierLogicLoc: { t1: 0 } } };
+    assert.equal(resolveGateDispatchMode(lightConfig(), "draft", facts).reason, "risk_path_touch");
+    assert.equal(resolveGateDispatchMode(lightConfig(), "draft", { ...facts, versionOnlyManifests: ["package.json"] }).mode, "inline");
+    assert.equal(resolveReviewProportionality(lightConfig(), "draft", facts).floors.riskPath, true);
+    assert.equal(resolveReviewProportionality(lightConfig(), "draft", { ...facts, versionOnlyManifests: ["package.json"] }).floors.riskPath, false);
+  });
+});
+
+describe("refinement.personas", () => {
+  const load = async (devloops) => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-personas-"));
+    try {
+      await writeFile(path.join(tmpDir, ".devloops"), devloops);
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      return await loadDevLoopConfig({ repoRoot: tmpDir });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  };
+  const persona = (id, extra = "") => `    - id: ${id}\n      device: desktop\n      brief: Uses it.${extra}\n`;
+
+  test("a config without the key resolves to the three shipped personas", async () => {
+    const result = await load("version: 1\n");
+    assert.deepEqual(result.errors, []);
+    const personas = result.config.refinement.personas;
+    assert.deepEqual(personas.map((p) => p.id), ["desktop-user", "phone-user", "screen-reader-user"]);
+    assert.match(personas[2].brief, /screen reader or keyboard only/);
+  });
+
+  test("a repository layer replaces the whole default list", async () => {
+    const result = await load(`version: 1\nrefinement:\n  personas:\n${persona("a")}${persona("b")}`);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.refinement.personas.map((p) => p.id), ["a", "b"]);
+  });
+
+  test("an empty list loads", async () => {
+    const result = await load("version: 1\nrefinement:\n  personas: []\n");
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.refinement.personas, []);
+  });
+
+  const invalid = {
+    "an unknown field (assistiveTech)": [persona("a", "\n      assistiveTech: nvda"), "refinement.personas.0"],
+    "a missing id": ["    - device: desktop\n      brief: x\n", "refinement.personas.0.id"],
+    "a missing device": ["    - id: a\n      brief: x\n", "refinement.personas.0.device"],
+    "a missing brief": ["    - id: a\n      device: desktop\n", "refinement.personas.0.brief"],
+    "a device other than desktop or phone": ["    - id: a\n      device: tablet\n      brief: x\n", "refinement.personas.0.device"],
+    "a duplicate id": [`${persona("a")}${persona("a")}`, "refinement.personas.1.id"],
+    "more than 10 entries": [Array.from({ length: 11 }, (_, i) => persona(`p${i}`)).join(""), "refinement.personas"],
+  };
+  for (const [name, [body, keyPath]] of Object.entries(invalid)) {
+    test(`${name} fails the load with the key path`, async () => {
+      const result = await load(`version: 1\nrefinement:\n  personas:\n${body}`);
+      assert.ok(result.errors.length > 0, "expected a load error");
+      assert.ok(JSON.stringify(result.errors).includes(keyPath), `errors: ${JSON.stringify(result.errors)}`);
+    });
+  }
 });

@@ -8,7 +8,7 @@ const ROLE_FILES = [
   "agents/templates/developer.md",
   "agents/templates/review.md",
   "agents/templates/judge.md",
-  "agents/gate-coordinator.agent.md",
+  "agents/templates/gate-coordinator.md",
   "agents/templates/coordinator.md",
   "skills/dev-loop/SKILL.md",
 ];

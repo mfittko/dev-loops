@@ -145,7 +145,6 @@ test("operatorBriefing is rendered in startup stdout and via --jq; requiredReads
     assert.equal(parsed.operatorBriefing, OPERATOR_BRIEFING);
     assert.deepEqual(parsed.requiredReads, [
       "skills/docs/public-dev-loop-contract.md",
-      "skills/docs/retrospective-checkpoint-contract.md",
       "skills/copilot-pr-followup/SKILL.md",
       "skills/docs/copilot-loop-operations.md",
       "skills/docs/issue-intake-procedure.md",

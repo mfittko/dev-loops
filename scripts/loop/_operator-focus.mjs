@@ -12,11 +12,11 @@ const MAX_CHARS = 2000;
 const MAX_ITEMS = 200;
 const ITEM_KEYS = ["fingerprint", "decision"];
 
-function clean(value, label) {
-  if (typeof value !== "string") throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus ${label} must be a string`);
-  if (value.length > MAX_CHARS) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus ${label} is over ${MAX_CHARS} characters`);
+function clean(value, label, subject = "GATE-EXEC-OPERATOR-FOCUS: operator focus", { allowEmpty = false } = {}) {
+  if (typeof value !== "string") throw new OperatorFocusRefusal(`${subject} ${label} must be a string`);
+  if (value.length > MAX_CHARS) throw new OperatorFocusRefusal(`${subject} ${label} is over ${MAX_CHARS} characters`);
   const out = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/[<>`]/g, "").replace(/ +/g, " ").trim();
-  if (out === "") throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus ${label} is empty after sanitizing`);
+  if (out === "" && !allowEmpty) throw new OperatorFocusRefusal(`${subject} ${label} is empty after sanitizing`);
   return out;
 }
 
@@ -109,4 +109,40 @@ export function renderOperatorFocusSection(focus) {
  */
 export function operatorFocusDigestEntry(focus) {
   return focus ? { operatorFocusDigest: createHash("sha256").update(JSON.stringify(focus)).digest("hex") } : {};
+}
+
+/** Exact-content digest entry of a normalized worker instruction, for the same reason as `operatorFocusDigestEntry`. */
+export function instructionDigestEntry(instruction) {
+  return instruction ? { instructionDigest: createHash("sha256").update(JSON.stringify(instruction)).digest("hex") } : {};
+}
+
+/**
+ * Worker instruction: a bounded `{ correction?, commands? }` a coordinator may add to a developer or quality order.
+ * A command must equal, byte for byte, an entry of `allowedCommands` (the non-templated commands of the checkout's
+ * `validation.paths`) and must not classify `full-repository`. The result widens no path, role or validation authority.
+ * Returns null for an absent, empty or empty-after-sanitizing instruction.
+ */
+export function normalizeWorkerInstruction(raw, { allowedCommands, classify }) {
+  const what = "worker instruction";
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new OperatorFocusRefusal(`${what} must be a JSON object`);
+  const unknown = Object.keys(raw).filter((key) => key !== "correction" && key !== "commands");
+  if (unknown.length > 0) throw new OperatorFocusRefusal(`${what} has unknown field(s) ${unknown.join(", ")}`);
+  const instruction = {};
+  if (raw.correction !== undefined) {
+    const correction = clean(raw.correction, "correction", what, { allowEmpty: true });
+    if (correction !== "") instruction.correction = correction;
+  }
+  if (raw.commands !== undefined) {
+    if (!Array.isArray(raw.commands) || raw.commands.length > MAX_ITEMS) throw new OperatorFocusRefusal(`${what} commands must be an array of at most ${MAX_ITEMS} entries`);
+    const commands = [...new Set(raw.commands.map((command, index) => {
+      if (typeof command !== "string" || command.length > MAX_CHARS) throw new OperatorFocusRefusal(`${what} commands[${index}] must be a string of at most ${MAX_CHARS} characters`);
+      if (!allowedCommands.includes(command)) throw new OperatorFocusRefusal(`${what} commands[${index}] is not a non-templated command of validation.paths: ${command}`);
+      if (classify(command) === "full-repository") throw new OperatorFocusRefusal(`${what} commands[${index}] runs full-repository validation: ${command}`);
+      return command;
+    }))];
+    if (classify(commands.join("\n")) === "full-repository") throw new OperatorFocusRefusal(`${what} commands together run full-repository validation`);
+    if (commands.length > 0) instruction.commands = commands;
+  }
+  return Object.keys(instruction).length > 0 ? instruction : null;
 }

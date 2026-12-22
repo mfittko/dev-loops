@@ -218,7 +218,7 @@ test("review workflow resolves pre-approval gate angles from config with explici
   // The review agent's gate phrasing, fresh-context and limitation duties are checked structurally: the
   // angle resolver literal, the `defaultContext` frontmatter field, and the parallel-limitation claim.
   assert.equal(parseFrontmatter(reviewAgent).defaultContext, "fresh");
-  const focus = reviewRoleTemplate.slice(reviewRoleTemplate.indexOf("## Review Focus")).split("\n## ")[0];
+  const focus = reviewRoleTemplate.slice(reviewRoleTemplate.indexOf("## Full-PR review mode")).split("\n## ")[0];
   assertClaims(focus, [
     ["pre-approval gate", "`resolveGateAngles(config, \"preApproval\")`"],
     ["configured angle", "fresh context", "parallel"],
@@ -333,7 +333,7 @@ function assertReviewOwnershipExempt(content) {
 }
 
 test("ownership-gate exemption check rejects a gated review or a dropped write strategy", async () => {
-  const publicContract = await readRepo("skills/docs/public-dev-loop-contract.md");
+  const publicContract = await readRepo("skills/docs/public-dev-loop-maintainer-contract.md");
   assertReviewOwnershipExempt(publicContract.replace("unknown/future strategy defaults to gated", "unknown or future strategy is gated by default"));
   assertReviewOwnershipExempt(publicContract
     .replace("it applies ONLY to", "it covers only")
@@ -353,10 +353,11 @@ test("standalone review route stays structurally decoupled from the single-contr
   // differential AC PR 1851 originally claimed — while THIS test pins the
   // decoupling's doc/structure surface so the exemption's mechanism stays
   // documented and structurally unreachable from the review pipeline.
-  const [devLoopSkill, reviewSkill, publicContract, writeGateContextSrc, consolidateFaninSrc, upsertVerdictSrc] = await Promise.all([
+  const [devLoopSkill, reviewSkill, publicContract, maintainerContract, writeGateContextSrc, consolidateFaninSrc, upsertVerdictSrc] = await Promise.all([
     readRepo("skills/dev-loop/SKILL.md"),
     readRepo("skills/review/SKILL.md"),
     readRepo("skills/docs/public-dev-loop-contract.md"),
+    readRepo("skills/docs/public-dev-loop-maintainer-contract.md"),
     readRepo("scripts/github/write-gate-context.mjs"),
     readRepo("scripts/loop/consolidate-fanin.mjs"),
     readRepo("scripts/github/upsert-checkpoint-verdict.mjs"),
@@ -367,11 +368,11 @@ test("standalone review route stays structurally decoupled from the single-contr
   assert.ok(extractRelativeMarkdownLinks(devLoopSkill).some(({ rawTarget }) =>
     rawTarget === "../review/SKILL.md"));
   assert.ok(extractRelativeMarkdownLinks(reviewSkill).some(({ rawTarget }) =>
-    rawTarget === "../docs/public-dev-loop-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup"));
+    rawTarget === "../docs/public-dev-loop-maintainer-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup"));
 
   // The authoritative contract makes review a first-class, ownership-exempt,
   // read-only strategy while preserving the gate on every write-capable route.
-  assertReviewOwnershipExempt(publicContract);
+  assertReviewOwnershipExempt(maintainerContract);
   assert.match(publicContract, /sanctioned, separately invocable read-only entrypoint/i);
   assert.match(publicContract, /Public write-capable workflow entrypoint\s*\|\s*`dev-loop`/i);
   assert.match(publicContract, /Sanctioned read-only review entrypoint\s*\|\s*`review`/i);

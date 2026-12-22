@@ -269,7 +269,7 @@ erDiagram
 
 Type: `classDiagram`
 
-The diagram shows the security modules as classes with their public functions and the call edges between them. Insight: the comment writers reach the operator-owned registry only through `guardCommentBodyNoIssuePrIds`, and the secret scanner is a thin adapter with no detector of its own. The count of 4 registry entries comes from `grep -c 'id: "' packages/core/src/github/operator-owned-lines.mjs`. Derived from `packages/core/src/github/comment-trust.mjs`, `packages/core/src/github/operator-owned-lines.mjs`, `packages/core/src/github/comment-id-guard.mjs`, `packages/core/src/security/secret-scan.mjs` and `scripts/security/scan-staged-diff.mjs`.
+The diagram shows the security modules as classes with their public functions and the call edges between them. Insight: the comment writers reach the operator-owned registry only through `guardCommentBodyNoIssuePrIds`, and the secret scanner is a thin adapter with no detector of its own. The count of 5 registry entries comes from `grep -c 'id: "' packages/core/src/github/operator-owned-lines.mjs`. Derived from `packages/core/src/github/comment-trust.mjs`, `packages/core/src/github/operator-owned-lines.mjs`, `packages/core/src/github/comment-id-guard.mjs`, `packages/core/src/security/secret-scan.mjs` and `scripts/security/scan-staged-diff.mjs`.
 
 ```mermaid
 classDiagram
@@ -317,7 +317,7 @@ classDiagram
 
 Type: `flowchart`
 
-The diagram shows how a sanctioned comment writer handles each of the 4 registry entries. Insight: non-gate writers refuse, gate writers wrap the phrase in a code span so it asserts nothing, and only the Copilot body-disposition `operator` marker is cleared by `--standing-authorization`; `approve merge` and `approve release` have no override. Derived from `packages/core/src/github/operator-owned-lines.mjs`, `packages/core/src/github/comment-id-guard.mjs` and `docs/decisions/0258-operator-owned-line-registry.md`.
+The diagram shows how a sanctioned comment writer handles each of the 5 registry entries. Insight: non-gate writers refuse, gate writers wrap the phrase in a code span so it asserts nothing, and only the Copilot body-disposition `operator` marker is cleared by `--standing-authorization`; `approve merge`, `approve light-track` and `approve release` have no override. Derived from `packages/core/src/github/operator-owned-lines.mjs`, `packages/core/src/github/comment-id-guard.mjs` and `docs/decisions/0258-operator-owned-line-registry.md`.
 
 ```mermaid
 flowchart TD
@@ -327,6 +327,7 @@ flowchart TD
   K -- no --> GD["guardCommentBodyNoIssuePrIds"]
   GD --> F{"findOperatorOwnedLineRefusal"}
   F -- "approve merge line" --> X["Refuse, no override"]
+  F -- "approve light-track line" --> X
   F -- "approve release vN" --> X
   F -- "adr-tripwire:allow line" --> X2["Refuse, only the operator writes it in the GitHub UI"]
   F -- "operator disposition marker" --> SA{"--standing-authorization?"}
@@ -452,7 +453,6 @@ flowchart LR
   D0 --> DEC
   DEC -- yes --> DENY["emitDeny with reason"]
   DEC -- no --> ALLOW["emitAllow"]
-  AG -. "after Bash" .-> POST["PostToolUse merge hook"]
   AG -. "after AskUserQuestion" .-> POSTA["PostToolUse approval-answer hook"]
   AG -. "subagent stop" .-> STOP["Uncommitted-work guard"]
 ```

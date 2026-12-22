@@ -271,6 +271,20 @@ test("usage offers no background option and rejects out-of-range or unknown argu
   }
 });
 
+test("full profile (verify) when a mapped path is deleted", () => withFixture({ files: { "docs/gone.md": "# gone\n" } }, async (repoRoot) => {
+  git(repoRoot, "rm", "-q", "docs/gone.md");
+  await mkdir(path.join(repoRoot, "docs"), { recursive: true });
+  await writeFile(path.join(repoRoot, "docs", "a.md"), "# a\n");
+  git(repoRoot, "add", "-A");
+  git(repoRoot, "commit", "-qm", "delete a mapped path");
+  const headSha = git(repoRoot, "rev-parse", "HEAD");
+  const out = await run(repoRoot, headSha);
+  assert.equal(out.code, 0, out.stdout + out.stderr);
+  const record = JSON.parse(out.stdout);
+  assert.equal(record.profile, "full-repository");
+  assert.deepEqual(record.requestedSuites, ["verify"]);
+}));
+
 test("full profile when one changed path has a rule without gateSuites", () => withFixture({
   files: { ".devloops": `${DEVLOOPS}    - match: "src/**"\n      surface: src\n      commands: ["node --test {path}"]\n` },
 }, async (repoRoot) => {

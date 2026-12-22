@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { mock, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
@@ -76,9 +76,10 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     assert.deepEqual(JSON.parse(await readFile(commentsRead.path, "utf8")), [
       owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true },
     ]);
-    const { findings } = await lintSpec({ body, repoRoot: cwd, issue: 12 });
+    const { findings, advisories } = await lintSpec({ body, repoRoot: cwd, issue: 12 });
     assert.ok(findings.some(({ kind }) => kind === "size_forecast_malformed"));
     assert.deepEqual(order.findings, findings);
+    assert.deepEqual(order.advisories, advisories);
     const { config } = await loadDevLoopConfig({ repoRoot: cwd });
     assert.deepEqual(order.angleSelection, await resolveImplementationAngles(config, { plannedPaths: ["src/network.mjs", "README.md"] }, cwd));
     const verify = () => runNode(verifier, ["--role", "refiner", executionIdentity], options);
@@ -186,6 +187,7 @@ test("worker emission resolves the referenced spec and pins the same projection 
       }
       if (role === "docs") assert.match(bound.stdout, /review mode is read-only/i);
       if (role === "quality") assert.match(bound.stdout, /repository-setting follow-ups/i);
+      if (role === "developer" || role === "quality") assert.match(bound.stdout, /apply `instruction\.correction` inside the spec and the order's paths, run each `instruction\.commands` entry as written and report each pass or fail outcome[^\n]*widens no path, role or validation authority/);
       assert.ok(order.angleSelection.draft_gate.length > 0);
       assert.ok(order.angleSelection.pre_approval_gate.length > 0);
       assert.match(bound.stdout, /### Angle: threat-model\b/);
@@ -345,6 +347,22 @@ test("late context and template pulls cannot replace the next execution's receip
   });
 });
 
+test.each([["codex", true], ["claude", false]])("a %s developer emission pins the harness key and Codex setup only for Codex", async (harness, isCodex) => {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd);
+    await writeFile(path.join(cwd, "plan.md"), spec);
+    const emitted = await runNode(emitter, ["--role", "developer", "--repo", "o/r", "--harness", harness, "--plan-file", "plan.md"], { cwd });
+    assert.equal(emitted.code, 0, emitted.stderr || emitted.stdout);
+    const { executionIdentity } = JSON.parse(emitted.stdout);
+    const context = await runNode(puller, [executionIdentity], { cwd });
+    assert.equal(context.code, 0, context.stderr || context.stdout);
+    assert.equal(context.stdout.includes('"harness:codex"'), isCodex, "the template keys carry harness:codex only for Codex");
+    const template = await runNode(puller, ["--role", "developer", executionIdentity], { cwd });
+    assert.equal(template.code, 0, template.stderr || template.stdout);
+    assert.equal(template.stdout.includes("### OPS-CODEX-RUNTIME-SETUP"), isCodex, "the bound template holds the Codex setup rule only for Codex");
+  });
+});
+
 test("the context pull uses the stored projection even if the brief builder throws", async () => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd);
@@ -428,6 +446,37 @@ test("Claude Edit refuses a prose-only developer, another agent's pull and anoth
   });
 });
 
+test("Claude Edit grants a developer of a second repository whose pulls name --repo-root", async () => {
+  await withTempDir(async (dir) => {
+    const root = await realpath(dir);
+    const repoA = path.join(root, "a");
+    const repoB = path.join(root, "b");
+    await mkdir(repoA);
+    await mkdir(repoB);
+    initGitFixture(repoA, { branch: "main" });
+    initGitFixture(repoB, { branch: "main" });
+    const checkout = path.join(repoB, "implementation");
+    runGitFixture(repoB, ["worktree", "add", "-qb", "implementation", checkout]);
+    await writeFile(path.join(checkout, "plan.md"), spec);
+    const emission = await runNode(emitter, ["--role", "developer", "--repo", "o/r", "--harness", "claude", "--plan-file", "plan.md"], { cwd: checkout });
+    assert.equal(emission.code, 0, emission.stderr || emission.stdout);
+    const { dispatchPrompt, executionIdentity } = JSON.parse(emission.stdout);
+    const contextLine = dispatchPrompt.match(/`([^`]+)`/)[1];
+    const templateLine = `dev-loops-run --repo-root ${checkout} scripts/github/pull-work-order.mjs --role developer ${executionIdentity}`;
+    const edit = (agent) => claudeHook("write", repoA, { file_path: path.join(checkout, "product.mjs") }, agent);
+    assert.equal(edit("agent-a"), "deny", "a developer that did not pull has no grant");
+    assert.equal(claudeHook("bash", repoA, { command: contextLine }, "agent-a"), "allow");
+    assert.equal((await runNode(puller, [executionIdentity], { cwd: checkout })).code, 0);
+    assert.equal(claudeHook("bash", repoA, { command: templateLine }, "agent-a"), "allow");
+    assert.equal((await runNode(puller, ["--role", "developer", executionIdentity], { cwd: checkout })).code, 0);
+    assert.equal(edit("agent-a"), "allow");
+    assert.equal(edit("agent-b"), "deny");
+    const markers = (repo) => readdir(path.join(repo, "tmp", "work-order-receipts", "fixer-agents")).catch(() => []);
+    assert.equal((await markers(repoB)).length, 2, "both markers land under the loop repository");
+    assert.equal((await markers(repoA)).length, 0, "no marker lands under the session repository");
+  });
+});
+
 test("nonzero output results cannot supersede a published worker context", async () => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd);
@@ -464,4 +513,84 @@ test("worker emission refuses caller-supplied brief inputs", async () => {
     assert.equal(result.code, 1, flag);
     assert.match(JSON.parse(result.stdout).error, /Unknown option/, flag);
   }
+});
+
+const devloops = JSON.stringify({ version: 1, validation: { mode: "ci-only", paths: [
+  { match: "docs/**", surface: "docs", commands: ["bun run test:docs", "bun scripts/run-bun-test.mjs {path}"] },
+  { match: "scripts/**", surface: "scripts", commands: ["bun run test:scripts"] },
+  { match: "**", surface: "all", commands: ["bun run test"] },
+  { match: "**", surface: "components", commands: ["bun run test:core", "bun run test:assets", "bun run test:extension", "bun run test:dev-loop", "bun run test:pack", "bun run test:workflows"] },
+] } });
+
+async function withInstructionCheckout(fn) {
+  await withTempDir(async (cwd) => {
+    initGitFixture(cwd);
+    await writeFile(path.join(cwd, "plan.md"), spec);
+    await writeFile(path.join(cwd, ".devloops"), devloops);
+    // `instruction` undefined emits without the flag; a string is written verbatim, anything else as JSON.
+    const emit = async (instruction, { role = "developer", file = "instruction.json" } = {}) => {
+      if (instruction !== undefined) await writeFile(path.join(cwd, "instruction.json"), typeof instruction === "string" ? instruction : JSON.stringify(instruction));
+      const args = ["--role", role, "--repo", "o/r", "--harness", "codex", "--plan-file", "plan.md", ...(instruction === undefined && file === "instruction.json" ? [] : ["--instruction-file", file])];
+      const result = await runNode(emitter, args, { cwd });
+      return { result, out: JSON.parse(result.stdout) };
+    };
+    const orderOf = async ({ executionIdentity }) => {
+      const pull = await runNode(puller, [executionIdentity], { cwd });
+      return JSON.parse(pull.stdout.split("\n```json\n").at(-1).slice(0, -5));
+    };
+    await fn({ cwd, emit, orderOf });
+  });
+}
+
+test("a worker instruction is stored in the order and enters the digest; an absent or empty one keeps the bytes", async () => {
+  await withInstructionCheckout(async ({ emit, orderOf }) => {
+    const plain = (await emit()).out;
+    assert.equal(Object.hasOwn(await orderOf(plain), "instruction"), false);
+    for (const empty of [{}, { correction: " <`> " }, { commands: [] }]) {
+      const { out } = await emit(empty);
+      assert.equal(out.workOrderDigest, plain.workOrderDigest, JSON.stringify(empty));
+      assert.equal(Object.hasOwn(await orderOf(out), "instruction"), false);
+    }
+    const { result, out } = await emit({ correction: "Reword  the <comment>", commands: ["bun run test:docs", "bun run test:docs"] });
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    assert.notEqual(out.workOrderDigest, plain.workOrderDigest);
+    assert.deepEqual((await orderOf(out)).instruction, { correction: "Reword the comment", commands: ["bun run test:docs"] });
+    const quality = await emit({ correction: "Tighten" }, { role: "quality" });
+    assert.equal(quality.result.code, 0, quality.result.stderr);
+    assert.deepEqual((await orderOf(quality.out)).instruction, { correction: "Tighten" });
+  });
+});
+
+test("two corrections that start with a slash give different digests (the canonicalizer drops absolute-path strings)", async () => {
+  await withInstructionCheckout(async ({ emit, orderOf }) => {
+    const a = (await emit({ correction: "/a: fix it" })).out;
+    assert.match((await orderOf(a)).instructionDigest, /^[0-9a-f]{64}$/);
+    const b = (await emit({ correction: "/b: fix it" })).out;
+    assert.notEqual(a.workOrderDigest, b.workOrderDigest);
+  });
+});
+
+test.each([
+  ["an unreadable file", undefined, { file: "missing.json" }, /missing or unreadable/],
+  ["non-JSON", "{nope", {}, /not JSON/],
+  ["an unknown field", { note: "x" }, {}, /unknown field\(s\) note/],
+  ["a string over 2000 characters", { correction: "x".repeat(2001) }, {}, /over 2000 characters/],
+  ["a non-string command", { commands: [1] }, {}, /commands\[0\] must be a string/],
+  ["a command outside validation.paths", { commands: ["bun run assets:check"] }, {}, /not a non-templated command of validation\.paths/],
+  ["a templated command", { commands: ["bun scripts/run-bun-test.mjs {path}"] }, {}, /not a non-templated command/],
+  ["a full-repository command", { commands: ["bun run test"] }, {}, /full-repository/],
+  ["commands that together run full-repository validation", { commands: ["bun run test:docs", "bun run test:scripts", "bun run test:core", "bun run test:assets", "bun run test:extension", "bun run test:dev-loop", "bun run test:pack", "bun run test:workflows"] }, {}, /together run full-repository validation/],
+  ["a role other than developer and quality", { correction: "x" }, { role: "docs" }, /only to the developer and quality roles/, /omit --instruction-file, or emit a developer or quality order/],
+])("the worker emitter refuses %s, keeps the current order and names a recovery", async (_name, instruction, options, pattern, recovery = /emit again with --instruction-file/) => {
+  await withInstructionCheckout(async ({ cwd, emit }) => {
+    const first = (await emit()).out;
+    const before = await readFile(path.join(cwd, "tmp", "worker-work-orders", first.workOrderRef.replace(":", "-"), "current.json"), "utf8");
+    const { result, out } = await emit(instruction, options);
+    assert.equal(result.code, 1, result.stderr);
+    assert.equal(out.refusal, "invalid_worker_instruction");
+    assert.match(out.error, pattern);
+    assert.match(out.recovery, recovery);
+    const after = await readFile(path.join(cwd, "tmp", "worker-work-orders", first.workOrderRef.replace(":", "-"), "current.json"), "utf8");
+    assert.equal(after, before);
+  });
 });

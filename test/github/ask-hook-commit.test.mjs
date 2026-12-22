@@ -2,6 +2,7 @@
 // no real repository, no push. Negative cases first.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, test } from "bun:test";
 import {
   HOOK_COMMIT_SUBJECT, HOOK_COMMIT_STALE_RECOVERY, SCRIPT_ROUTE, buildHookCommitQuestion, classifyHookCommitAnswer, commitApprovedHookDiff, computeProposal,
-  hasHookCommitQuestion, hookCommitOutcome, parseHookCommitQuestion, resolveMainCheckout, isValidBranchName,
+  hasHookCommitQuestion, hookCommitOutcome, parseHookCommitQuestion, resolveMainCheckout, isValidBranchName, writeProposalDiffFile,
 } from "@dev-loops/core/github/ask-hook-commit";
 import { main as proposalCli } from "../../scripts/loop/hook-commit-proposal.mjs";
 
@@ -54,6 +55,7 @@ const payload = (proposal, answer = "Yes", over = {}) => {
   return { tool_name: "AskUserQuestion", tool_input: { questions: [q] }, tool_response: { answers: { [q.question]: answer } } };
 };
 const snapshot = (f) => ({ head: run(f.lane, "rev-parse", "HEAD"), status: run(f.lane, "status", "--porcelain=v1", "-uall"), cached: run(f.lane, "diff", "--cached"), files: fs.readdirSync(path.join(f.lane, ".claude/hooks")).map((n) => fs.readFileSync(path.join(f.lane, ".claude/hooks", n), "utf8")) });
+const propose = (root, lane) => { const p = computeProposal(root, lane); writeProposalDiffFile(p); return p; };
 const outcome = (f, p) => hookCommitOutcome(p, { mainCheckout: f.root, scanScript: f.cleanScan });
 
 test("the commit subject is the fixed constant", () => {
@@ -124,9 +126,15 @@ test("the proposal covers a mirror and a handwritten hook, binds the digest and 
   const q = p.ask.questions[0];
   assert.equal(q.question, buildHookCommitQuestion(p));
   assert.equal(q.multiSelect, false);
-  assert.deepEqual(q.options.map((o) => [o.label, o.description]), [["Yes", "Commit this hook diff"], ["No", "Do not commit"]]);
-  assert.ok(q.options[0].preview.includes(p.diff) && q.options[0].preview.includes(p.parentSha) && q.options[0].preview.includes("example/fixture"));
-  assert.equal(q.options[1].preview, undefined);
+  assert.deepEqual(q.options.map((o) => o.label), ["Yes", "No"]);
+  assert.equal(q.options[1].description, "Do not commit");
+  assert.equal(q.options[0].description, `Commit this hook diff\n\n${p.preview}`);
+  const d = q.options[0].description;
+  assert.ok(!d.includes(p.diff) && !d.includes("@@") && d.includes(p.diffFile) && p.paths.every((x) => d.includes(`- ${x}`)));
+  assert.ok(d.includes(p.parentSha) && d.includes("example/fixture") && d.includes("Lane: issue-1"));
+  assert.equal(p.diffFile, path.join(fs.realpathSync(f.root), "tmp/hook-commit-proposals", `issue-1-${p.digest.slice(7)}.diff`));
+  assert.equal(fs.existsSync(p.diffFile), false, "computeProposal writes nothing");
+  assert.deepEqual(q.options.map((o) => Object.keys(o).sort()), [["description", "label"], ["description", "label"]], "no option carries a preview");
   assert.deepEqual(parseHookCommitQuestion(q.question), { repo: p.repo, lane: "issue-1", branch: "issue-1", parentSha: p.parentSha, digest: p.digest });
   assert.deepEqual(snapshot(f), before, "the proposal is read-only");
 });
@@ -135,7 +143,7 @@ test("the proposal covers a mirror and a handwritten hook, binds the digest and 
 test("a question or options that differ from the template are not a hook commit question", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   const q = p.ask.questions[0];
   assert.equal(parseHookCommitQuestion(`${q.question} `), null);
   assert.equal(parseHookCommitQuestion(q.question.replace("lane issue-1", "lane issue-01")), null);
@@ -145,7 +153,9 @@ test("a question or options that differ from the template are not a hook commit 
   const reworded = (options) => classifyHookCommitAnswer(payload(p, "Yes", { options }));
   const [yes, no] = q.options;
   assert.equal(reworded([{ ...yes, description: "Commit everything" }, no]).outcome, "malformed_options");
-  assert.equal(reworded([{ label: "Yes", description: yes.description }, no]).outcome, "malformed_options", "no preview");
+  assert.equal(reworded([{ ...yes, description: "Commit this hook diff" }, no]).outcome, "malformed_options", "no proposal in the description");
+  assert.equal(reworded([{ ...yes, preview: p.preview }, no]).outcome, "malformed_options", "a preview key");
+  assert.equal(reworded([yes, { ...no, description: "Do commit" }]).outcome, "malformed_options");
   assert.equal(reworded([{ ...yes, extra: 1 }, no]).outcome, "malformed_options");
   assert.equal(reworded([yes]).outcome, "malformed_options");
   assert.equal(classifyHookCommitAnswer(payload(p, "Yes", { multiSelect: true })).outcome, "malformed_options");
@@ -155,18 +165,21 @@ test("a question or options that differ from the template are not a hook commit 
   assert.equal(hasHookCommitQuestion(payload(p)), true);
 });
 
-test("a branch name that git rejects, and a preview that differs from the recomputed text, commit nothing", () => {
+test("a branch name that git rejects, and a Yes description that differs from the recomputed text, commit nothing", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   assert.equal(isValidBranchName("issue-1"), true);
   assert.equal(isValidBranchName("bad..name"), false);
   assert.equal(isValidBranchName("-x"), false);
   const facts = parseHookCommitQuestion(p.ask.questions[0].question);
   const before = snapshot(f);
-  assert.throws(() => commitApprovedHookDiff({ facts: { ...facts, branch: "a..b" }, preview: p.preview, mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "invalid_branch");
-  assert.throws(() => commitApprovedHookDiff({ facts, preview: `${p.preview}\n+extra`, mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "stale_proposal" && e.recovery === HOOK_COMMIT_STALE_RECOVERY);
+  assert.throws(() => commitApprovedHookDiff({ facts: { ...facts, branch: "a..b" }, yesDescription: p.yesDescription, mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "invalid_branch");
+  assert.throws(() => commitApprovedHookDiff({ facts, yesDescription: `${p.yesDescription}\n+extra`, mainCheckout: f.root, scanScript: f.cleanScan }), (e) => e.code === "stale_proposal" && e.recovery === HOOK_COMMIT_STALE_RECOVERY);
   assert.deepEqual(snapshot(f), before);
+  const [yes, no] = p.ask.questions[0].options;
+  assert.match(outcome(f, payload(p, "Yes", { options: [{ ...yes, description: yes.description.replace("Digest:", "Digest ") }, no] })), /nothing committed/u, "a reworded description is not the approved one");
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
 });
 
 // R4, R6: commit exactly the approved content
@@ -177,7 +190,7 @@ test("a Yes commits only the approved hook paths and leaves other staged work an
   write(f.lane, "src/app.mjs", "export const app = 2;\n");
   run(f.lane, "add", "src/app.mjs", ".claude/hooks/hand.mjs");
   write(f.lane, "notes.txt", "untracked\n");
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   const filesBefore = fs.readFileSync(path.join(f.lane, ".claude/hooks/_gen.mjs"), "utf8");
   const message = outcome(f, payload(p));
   assert.match(message, /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1 \(3 paths under \.claude\/hooks\/\)\. Nothing was pushed\./u);
@@ -195,17 +208,18 @@ test("a Yes commits only the approved hook paths and leaves other staged work an
 test("a changed diff, a moved parent or a changed branch commits nothing and names the recovery", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   write(f.lane, ".claude/hooks/hand.mjs", "export const a = 3;\n");
   let before = snapshot(f);
   assert.match(outcome(f, payload(p)), /stale proposal.*Run `dev-loops-run .*hook-commit-proposal/u);
   assert.deepEqual(snapshot(f), before);
-  const p2 = computeProposal(f.root, "issue-1");
+  const p2 = propose(f.root, "issue-1");
+  assert.notEqual(p2.diffFile, p.diffFile, "a changed diff names a new file");
   run(f.lane, "commit", "-q", "--allow-empty", "-m", "other work");
   before = snapshot(f);
   assert.match(outcome(f, payload(p2)), /\(stale_proposal\)/u, "the parent moved");
   assert.deepEqual(snapshot(f), before);
-  const p3 = computeProposal(f.root, "issue-1");
+  const p3 = propose(f.root, "issue-1");
   run(f.lane, "checkout", "-q", "-b", "other-branch");
   assert.match(outcome(f, payload(p3)), /nothing committed/u, "the branch changed");
 });
@@ -213,7 +227,7 @@ test("a changed diff, a moved parent or a changed branch commits nothing and nam
 test("a second Yes to an answered question creates no second commit", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   assert.match(outcome(f, payload(p)), /committed/u);
   const head = run(f.lane, "rev-parse", "HEAD");
   assert.match(outcome(f, payload(p)), /\(stale_proposal\).*no remaining hook diff/u);
@@ -224,7 +238,7 @@ test("a second Yes to an answered question creates no second commit", () => {
 test("a Yes after a later commit refuses as stale", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   run(f.lane, "add", "-A");
   run(f.lane, "commit", "-q", "-m", "chore: manual hook commit");
   const head = run(f.lane, "rev-parse", "HEAD");
@@ -235,7 +249,7 @@ test("a Yes after a later commit refuses as stale", () => {
 test("a crash before the ref update leaves the branch at the parent and the next proposal works", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   const failing = stubScan(f.root, "scan-crash.mjs", "process.exit(3);\n");
   const message = hookCommitOutcome(payload(p), { mainCheckout: f.root, scanScript: failing });
   assert.match(message, /\(secret_scan_error\)/u);
@@ -247,7 +261,7 @@ test("a crash before the ref update leaves the branch at the parent and the next
 test("a secret scan hit commits nothing and reports file, line and rule id", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   const hit = stubScan(f.root, "scan-hit.mjs", `process.stderr.write(JSON.stringify({ ok: false, error: "secret_scan_hit", hits: [{ file: ".claude/hooks/hand.mjs", line: 3, ruleId: "fixture-rule" }] }));\nprocess.exit(1);\n`);
   const message = hookCommitOutcome(payload(p), { mainCheckout: f.root, scanScript: hit });
   assert.match(message, /\(secret_scan_hit\).*\.claude\/hooks\/hand\.mjs:3 fixture-rule.*secret-scan:allow/u);
@@ -257,16 +271,17 @@ test("a secret scan hit commits nothing and reports file, line and rule id", () 
 test("the real staged secret scanner runs over the approved diff and a clean diff commits", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   assert.match(hookCommitOutcome(payload(p), { mainCheckout: f.root, scanScript: REAL_SCAN }), /committed/u);
 });
 
-test("a missing scanner file fails closed with the scoped-script recovery and commits nothing", () => {
+test("a missing scanner file fails closed with the operator git commit recovery and commits nothing", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   const message = hookCommitOutcome(payload(p), { mainCheckout: f.root });
-  assert.match(message, /\(scanner_missing\).*scoped script/u);
+  assert.match(message, /\(scanner_missing\).*operator: review the --lane diff.*plain `git commit`/u);
+  assert.doesNotMatch(message, /--commit <digest>/u);
   assert.doesNotMatch(message, /bun install/u);
   assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
 });
@@ -274,9 +289,9 @@ test("a missing scanner file fails closed with the scoped-script recovery and co
 test("a Yes to reworded options is told to ask the unchanged input once", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   const [yes, no] = p.ask.questions[0].options;
-  const message = outcome(f, payload(p, "Yes", { options: [{ label: yes.label, description: yes.description }, no] }));
+  const message = outcome(f, payload(p, "Yes", { options: [{ label: yes.label, description: "Commit everything" }, no] }));
   assert.match(message, /nothing committed.*answered "Yes".*Ask the unchanged `ask` input.*once/u);
   assert.doesNotMatch(message, /Asking again cannot help/u);
 });
@@ -284,7 +299,7 @@ test("a Yes to reworded options is told to ask the unchanged input once", () => 
 test("an index that cannot sync after the ref moved reports a committed outcome with the reset recovery", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   fs.writeFileSync(path.join(run(f.lane, "rev-parse", "--absolute-git-dir"), "index.lock"), "");
   const message = outcome(f, payload(p));
   assert.match(message, /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1 but the index did not sync.*git reset -q -- \.claude\/hooks/u);
@@ -295,7 +310,7 @@ test("an index that cannot sync after the ref moved reports a committed outcome 
 test("a crash between the ref update and the index reset is detected as a staged revert", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   assert.match(outcome(f, payload(p)), /committed/u);
   run(f.lane, "read-tree", "HEAD~1");
   assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && /git reset -q -- '\.claude\/hooks/.test(e.recovery));
@@ -313,7 +328,7 @@ test("a staged hook edit with a restored worktree file is not refused as a rever
 test("a staged revert is named alone when the worktree holds another hook edit", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   assert.match(outcome(f, payload(p)), /committed/u);
   run(f.lane, "read-tree", "HEAD~1");
   run(f.lane, "add", ".claude/hooks/_gen.mjs");
@@ -325,7 +340,7 @@ test("a staged revert quotes a hook path that holds a space and a single quote",
   const f = fixture();
   editHooks(f);
   write(f.lane, ".claude/hooks/a b'c.mjs", "export const d = 1;\n");
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   assert.match(outcome(f, payload(p)), /committed/u);
   run(f.lane, "read-tree", "HEAD~1");
   assert.throws(() => computeProposal(f.root, "issue-1"), (e) => e.code === "index_revert_staged" && e.recovery.includes("'.claude/hooks/a b'\\''c.mjs'"));
@@ -353,10 +368,10 @@ test("a lane on a non-main default branch is refused through origin/HEAD", () =>
 test("No, any other answer and an unknown payload shape commit nothing and leave the state byte-identical", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   const before = snapshot(f);
   assert.match(outcome(f, payload(p, "No")), /declined.*Do not ask again/u);
-  assert.match(outcome(f, payload(p, "Yes, please")), /nothing committed.*not exactly "Yes".*scoped script/u);
+  assert.match(outcome(f, payload(p, "Yes, please")), /nothing committed.*not exactly "Yes".*operator: review the --lane output, then run --commit <digest> in a terminal/u);
   const odd = { ...payload(p), tool_response: { answers: ["Yes"] } };
   assert.match(outcome(f, odd), /unknown shape/u);
   assert.equal(outcome(f, { tool_input: { questions: [] } }), null);
@@ -367,7 +382,7 @@ test("No, any other answer and an unknown payload shape commit nothing and leave
 test("the answers guard denies a pre-filled answers map next to a hook commit question", () => {
   const f = fixture();
   editHooks(f);
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   const q = p.ask.questions[0];
   const call = (tool_input) => spawnSync("node", [ANSWERS_GUARD], { input: JSON.stringify({ tool_name: "AskUserQuestion", tool_input }), encoding: "utf8" });
   const denied = call({ questions: [q], answers: { [q.question]: "Yes" } });
@@ -382,7 +397,7 @@ test("the PostToolUse hook commits on a Yes, never blocks and pushes nothing", (
   const f = fixture();
   editHooks(f);
   write(f.root, "scripts/security/scan-staged-diff.mjs", "process.exit(0);\n");
-  const p = computeProposal(f.root, "issue-1");
+  const p = propose(f.root, "issue-1");
   const hook = (input) => spawnSync("node", [POST_HOOK], { input: JSON.stringify(input), encoding: "utf8", env: { ...process.env, CLAUDE_PROJECT_DIR: f.root } });
   const no = hook(payload(p, "No"));
   assert.equal(no.status, 0);
@@ -446,5 +461,139 @@ test("the proposal CLI prints the documented shape and refuses with a code and a
   editHooks(f);
   const ok = await run1(["--lane", "issue-1"]);
   assert.equal(ok.code, 0);
-  assert.deepEqual(Object.keys(JSON.parse(ok.out)), ["ok", "repo", "lane", "branch", "parentSha", "paths", "digest", "diff", "ask"]);
+  assert.deepEqual(Object.keys(JSON.parse(ok.out)), ["ok", "repo", "lane", "branch", "parentSha", "paths", "digest", "diff", "diffFile", "ask"]);
+  assert.match((await run1(["--help"])).out, /\[--commit <digest>\]/u);
+  const first = JSON.parse(ok.out);
+  assert.deepEqual(fs.readFileSync(first.diffFile), Buffer.from(first.diff));
+  const again = JSON.parse((await run1(["--lane", "issue-1"])).out);
+  assert.deepEqual(again.ask, first.ask, "a rebuild at the same head prints the same ask");
+  assert.equal(again.diffFile, first.diffFile);
+  assert.deepEqual(fs.readFileSync(again.diffFile), fs.readFileSync(first.diffFile));
+});
+
+test("the diff file holds the raw bytes that the digest covers", () => {
+  const f = fixture();
+  fs.writeFileSync(path.join(f.lane, ".claude/hooks/hand.mjs"), Buffer.from([0x61, 0xe9, 0x0a]));
+  const p = propose(f.root, "issue-1");
+  assert.equal(`sha256:${createHash("sha256").update(fs.readFileSync(p.diffFile)).digest("hex")}`, p.digest);
+});
+
+test("a Yes with a missing or changed diff file commits nothing and names the stale recovery", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = propose(f.root, "issue-1");
+  fs.rmSync(p.diffFile);
+  assert.ok(outcome(f, payload(p)).includes(`(stale_proposal)`) && outcome(f, payload(p)).includes(HOOK_COMMIT_STALE_RECOVERY));
+  fs.writeFileSync(p.diffFile, "other bytes\n");
+  assert.match(outcome(f, payload(p)), /\(stale_proposal\)/u);
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
+  writeProposalDiffFile(p);
+  assert.match(outcome(f, payload(p)), /committed/u);
+});
+
+test("writeProposalDiffFile replaces a symlink at the diff file path", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  const target = path.join(f.root, "victim.txt");
+  fs.writeFileSync(target, "keep\n");
+  fs.mkdirSync(path.dirname(p.diffFile), { recursive: true });
+  fs.symlinkSync(target, p.diffFile);
+  writeProposalDiffFile(p);
+  assert.equal(fs.lstatSync(p.diffFile).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(target, "utf8"), "keep\n");
+  assert.deepEqual(fs.readFileSync(p.diffFile), Buffer.from(p.diffBytes));
+});
+
+test("a Yes with an unreadable diff file refuses with its own code, not stale_proposal", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  fs.mkdirSync(p.diffFile, { recursive: true }); // a directory at the path reads as EISDIR
+  const text = outcome(f, payload(p));
+  assert.match(text, /\(diff_file_unreadable\).*EISDIR/u);
+  assert.ok(text.includes(`remove whatever sits at ${p.diffFile}`));
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), p.parentSha);
+});
+
+test("--commit commits without a diff file", () => {
+  const f = fixture();
+  editHooks(f);
+  const p = computeProposal(f.root, "issue-1");
+  assert.equal(fs.existsSync(p.diffFile), false);
+  const sha = commitApprovedHookDiff({ facts: p, yesDescription: p.yesDescription, mainCheckout: f.root, scanScript: f.cleanScan }).sha;
+  assert.equal(run(f.lane, "rev-parse", "HEAD"), sha);
+});
+
+// R19: the no-dialog operator route
+const cliRunner = (f) => async (argv) => {
+  const chunks = [];
+  process.exitCode = 0;
+  await proposalCli(argv, { stdout: { write: (c) => chunks.push(c) }, stderr: { write: () => {} }, cwd: f.lane });
+  const code = process.exitCode;
+  process.exitCode = 0;
+  return { code, json: JSON.parse(chunks.join("")) };
+};
+
+test("--commit with the reviewed digest commits exactly that proposal and prints the sha", async () => {
+  const f = fixture();
+  editHooks(f);
+  write(f.lane, "src/app.mjs", "export const app = 2;\n");
+  run(f.lane, "add", "src/app.mjs");
+  write(f.root, "scripts/security/scan-staged-diff.mjs", "process.exit(0);\n");
+  const cli = cliRunner(f);
+  const proposal = (await cli(["--lane", "issue-1"])).json;
+  fs.rmSync(proposal.diffFile);
+  const done = await cli(["--lane", "issue-1", "--commit", proposal.digest]);
+  assert.equal(done.code, 0);
+  assert.deepEqual(Object.keys(done.json), ["ok", "sha", "branch", "paths"]);
+  assert.equal(done.json.sha, run(f.lane, "rev-parse", "HEAD"));
+  assert.equal(run(f.lane, "rev-parse", "HEAD~1"), proposal.parentSha);
+  assert.deepEqual(run(f.lane, "diff", "--name-only", "HEAD~1", "HEAD").split("\n"), proposal.paths);
+  assert.equal(run(f.lane, "diff", "--cached", "--name-only"), "src/app.mjs");
+  const again = await cli(["--lane", "issue-1", "--commit", proposal.digest]);
+  assert.equal(again.code, 1);
+  assert.equal(again.json.code, "no_hook_changes", "a repeat finds no remaining diff");
+});
+
+test("--commit with a digest that differs from the recomputed proposal commits nothing and names the stale recovery", async () => {
+  const f = fixture();
+  editHooks(f);
+  write(f.root, "scripts/security/scan-staged-diff.mjs", "process.exit(0);\n");
+  const cli = cliRunner(f);
+  const reviewed = (await cli(["--lane", "issue-1"])).json.digest;
+  write(f.lane, ".claude/hooks/hand.mjs", "export const a = 3;\n");
+  const before = snapshot(f);
+  const stale = await cli(["--lane", "issue-1", "--commit", reviewed]);
+  assert.equal(stale.code, 1);
+  assert.equal(stale.json.code, "stale_proposal");
+  assert.ok(stale.json.recovery.includes("Run `dev-loops-run") && stale.json.recovery.endsWith(SCRIPT_ROUTE));
+  assert.deepEqual(snapshot(f), before);
+  assert.equal((await cli(["--lane", "issue-1", "--commit", "abc"])).json.code, "invalid_arguments");
+});
+
+test("--commit refuses with the operator git commit recovery when the scanner is missing", async () => {
+  const f = fixture();
+  editHooks(f);
+  const cli = cliRunner(f);
+  const { digest } = (await cli(["--lane", "issue-1"])).json;
+  const refused = await cli(["--lane", "issue-1", "--commit", digest]);
+  assert.equal(refused.json.code, "scanner_missing");
+  assert.match(refused.json.recovery, /^operator: review the --lane diff.*plain `git commit`/u);
+  assert.ok(!refused.json.recovery.includes("--commit <digest>"));
+});
+
+test("--commit with an index that cannot sync after the commit names the git reset step and no --commit route", async () => {
+  const f = fixture();
+  editHooks(f);
+  write(f.root, "scripts/security/scan-staged-diff.mjs", "process.exit(0);\n");
+  const cli = cliRunner(f);
+  const { digest, parentSha } = (await cli(["--lane", "issue-1"])).json;
+  fs.writeFileSync(path.join(run(f.lane, "rev-parse", "--absolute-git-dir"), "index.lock"), "");
+  const refused = await cli(["--lane", "issue-1", "--commit", digest]);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.json.code, "index_sync_failed");
+  assert.match(refused.json.recovery, /git reset -q -- \.claude\/hooks/u);
+  assert.ok(!refused.json.recovery.includes("--commit <digest>"));
+  assert.equal(run(f.lane, "rev-parse", "HEAD~1"), parentSha);
 });

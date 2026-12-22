@@ -360,7 +360,7 @@ async function runMain(argv, wait) {
   process.stdout.write = (chunk) => { out += String(chunk); return true; };
   try { await main(argv, { wait }); } finally { process.stdout.write = write; }
   const code = process.exitCode;
-  process.exitCode = undefined;
+  process.exitCode = 0; // an undefined reset leaves a lone run of this file exiting 2
   return { result: JSON.parse(out), code };
 }
 

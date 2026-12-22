@@ -6,6 +6,8 @@ Accepted, 2026-12-11 ([issue 3784](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 0064](./0064-carry-forward-findings-present-eligibility.md) for the eligibility set and the findings-carry plumbing. All other decisions of that record stay in force.
 
+Amends [ADR 0174](./0174-rerun-angle-forces-carry-forward-rerun.md): --rerun-angle forces only a clean carried angle to re-run.
+
 ## Context
 
 ADR 0064 made a `findings_present` angle eligible for carry-forward, with its open findings carried unchanged. That needed carry plumbing in three scripts: the per-angle `prevVerdict` and `findings` of the plan entries in `resolve-angle-carry-forward.mjs`, the `prevVerdict` handling in `consolidate-fanin.mjs`, and the `carriedVerdict` value `findings_present` in `write-gate-findings-log.mjs`.

@@ -18,7 +18,7 @@ import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-hel
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
-import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
+import { closingRefs, prBodyReopensIssue, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 import { editPr as coreEditPr } from "./edit-pr.mjs";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
@@ -324,7 +324,7 @@ function formatDeferredFindingEntry({ fingerprint, severity, angle, summary, ref
   return `- \`${sanitizeCodeSpan(fingerprint)}\` **${sanitizeInline(normalizeSeverity(severity))}** (\`${safeAngle}\`): ${detail}`;
 }
 
-const DEFERRED_SUMMARY_MARKER = "<!-- dev-loops:deferred-summary -->";
+export const DEFERRED_SUMMARY_MARKER = "<!-- dev-loops:deferred-summary -->";
 
 // The one definition of the second line: the builder writes it and isDeferralCommentFromPr matches it.
 const deferralSourceLine = (repo, pr) => `Gate findings deferred from https://github.com/${repo}/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):`;
@@ -381,7 +381,7 @@ const releaseRecovery = (issue, bodyCloses) => (bodyCloses
   : `remove the manual issue link from the PR, then run the same gate command again`);
 
 /**
- * Release the PR's closing reference to the deferral target (ADR 3892): rewrite the body read just now so it no
+ * Release the PR's closing reference to the deferral target (ADR 3892; a last slice keeps it, ADR 4122): rewrite the body read just now so it no
  * longer closes `issue`, then reread GitHub's closing relationship. Returns `closingRelationship`
  * `{ issue, released, reason, recovery }`; it writes nothing when the rewritten body would not resolve to `issue`
  * through the selectPrClosingIssue rule.
@@ -393,6 +393,10 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
     return { issue, released: false, reason: `the PR body could not be read for pull request ${pr}`, recovery: releaseRecovery(issue, true) };
   }
   const body = before.body;
+  // ADR 4122: a PR with no Non-goals reopen line naming the issue is its last slice; it keeps its closing reference and merge-pr files the follow-up.
+  if (!prBodyReopensIssue(body, issue)) {
+    return { issue, released: false, reason: `the PR is the last slice of issue ${issue} (no Non-goals reopen line names it), so it keeps its closing reference; merge-pr moves the deferred findings to a follow-up issue`, recovery: null };
+  }
   const next = releaseClosingRefs(body, { ownRepo: repo, issue, pr });
   if (next !== body) {
     const left = closingRefs(next, repo);
@@ -431,19 +435,8 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
 // otherwise be misread as an already-listed fingerprint and silently drop a
 // deferred finding. Tightening the match can at worst list a duplicate
 // (harmless dup entry), never drop one.
-const LISTED_FINGERPRINT_RE = /^- `([0-9a-f]{16})`/gm;
-
-/**
- * Read the fingerprints already listed in the comment target's existing
- * comments, so a re-run never appends one twice. Works for an issue or a PR
- * number (the REST issue-comments endpoint serves both). Returns a Set<string>.
- */
-export async function fetchListedFingerprints(
-  { repo, target },
-  { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
-) {
-  return (await fetchDeferralRecord({ repo, target }, { env, ghCommand, run })).fingerprints;
-}
+// Group 1 is the fingerprint; the whole match is the bullet line (merge-pr copies it into the follow-up issue, ADR 4122).
+export const LISTED_FINGERPRINT_RE = /^- `([0-9a-f]{16})`.*$/gm;
 
 // The listed fingerprints plus whether a trusted deferral comment on the target names `pr` as its source
 // (merge-pr's closing-ref refusal reads that source line, never another PR's comment).
@@ -476,7 +469,9 @@ async function fetchDeferralRecord(
  * already lists are skipped; nothing is posted when none remain. Returns
  * `{ issueNumber, appendedFingerprints, closingRelationship? }` where `issueNumber` is the target's
  * number (an issue or the PR). A target that came from the closing relationship is released after the
- * comment: the PR body stops closing it and `closingRelationship` reports the reread (ADR 3892). Dependencies are injectable for tests;
+ * comment only when a Non-goals reopen line in the PR body names it: the PR body then stops closing it and `closingRelationship`
+ * reports the reread (ADR 3892). Otherwise the PR keeps its closing reference and `closingRelationship` reports released false
+ * with the last-slice reason (ADR 4122). Dependencies are injectable for tests;
  * `commentIssue` defaults to the sanctioned core wrapper, never a raw `gh`.
  */
 export async function commentDeferredFindings(
@@ -932,6 +927,36 @@ export function isLocatableFinding(finding, commentableSet) {
 // Ledger read + validate
 // ---------------------------------------------------------------------------
 
+export const PRIOR_ITEM_STATUSES = Object.freeze(["addressed", "not_addressed", "not_checked"]);
+// The words a posted review shows for an earlier item (ADR 4162); the ledger and the JSON output keep the raw status.
+export const PRIOR_ITEM_STATUS_LABELS = Object.freeze({ addressed: "addressed", not_addressed: "still open", not_checked: "not checked" });
+
+/**
+ * The `priorItems` of a ledger (the earlier items of a `review` round and their status). Tolerant by design: no content refuses a round,
+ * so a non-array gives [] and an entry without a string id is dropped; an unknown status reads as `not_checked`.
+ * @returns {Array<{ id: string, status: string, evidence?: string, summary?: string }>}
+ */
+export function normalizePriorItems(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const items = [];
+  for (const entry of raw) {
+    const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const text = (value) => (typeof value === "string" ? value.trim() : "");
+    const evidence = text(entry.evidence);
+    const summary = text(entry.summary);
+    items.push({
+      id,
+      status: PRIOR_ITEM_STATUSES.includes(entry.status) ? entry.status : "not_checked",
+      ...(evidence ? { evidence } : {}),
+      ...(summary ? { summary } : {}),
+    });
+  }
+  return items;
+}
+
 /**
  * Read and validate a write-gate-findings-log.mjs ledger.
  * `errorFactory` lets a CLI attach its own `usage` payload to every validation
@@ -1037,6 +1062,10 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
   // re-validates with the same function rather than assuming a hand-edited
   // or shadow ledger is honest.
   const provenance = parsed.provenance !== undefined ? parsed.provenance : null;
+  // The inline reason the poster reads when --inline-reason is absent. Optional; a non-string value fails closed.
+  if (parsed.inlineReason !== undefined && typeof parsed.inlineReason !== "string") {
+    throw fail(`Gate findings ledger "${ledgerPath}" "inlineReason" must be a string`);
+  }
   // The reviewer-verified AC/DoD labels the pre_approval_gate poster ticks.
   // Optional; a malformed value fails closed so a typo can never tick a label.
   const verifiedItems = parsed.verifiedItems;
@@ -1053,8 +1082,12 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
     ...(typeof parsed.loggedAt === "string" ? { loggedAt: parsed.loggedAt } : {}),
     overallVerdict: overallVerdictRaw !== undefined ? overallVerdictRaw : null,
     executionMode: parsed.executionMode,
+    // Unvalidated text: the poster collapses, wraps and length-checks it like the --inline-reason flag.
+    ...(typeof parsed.inlineReason === "string" ? { inlineReason: parsed.inlineReason } : {}),
     ...(requireSeal ? { roundIdentity: parsed.roundIdentity } : {}),
     verifiedItems: verifiedItems === undefined ? [] : verifiedItems.map((item) => item.trim()),
+    priorItems: normalizePriorItems(parsed.priorItems),
+    ...(typeof parsed.followUpFromHead === "string" && parsed.followUpFromHead ? { followUpFromHead: parsed.followUpFromHead } : {}),
     prBodySha256: BODY_DIGEST_RE.test(parsed.prBodySha256) ? parsed.prBodySha256 : null,
     // Unvalidated: the tick poster compares its digest to the PR body's, so a malformed stamp never matches.
     specAuthority: parsed.specAuthority,
@@ -1084,6 +1117,7 @@ export async function listPrReviews({ repo, pr }, { env, ghCommand, runChild }) 
     .map((r) => ({
       id: Number.isInteger(r.id) ? r.id : null,
       body: r.body,
+      submitted_at: r.submitted_at,
       author: typeof r?.user?.login === "string" && r.user.login.length > 0 ? r.user.login : null,
       // Trust inputs for filterTrustedRoundInputs (ADR 0248).
       user: r?.user ?? null,
@@ -1471,12 +1505,14 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
  * Submitting or deleting that would be data loss, so this fails closed to a
  * dev-loops draft — only a pending review whose body carries the
  * `### Gate review: \`review\`` header (REVIEW_GATE_PENDING_HEADER_RE) is
- * treated as resolvable; a foreign/manual draft is reported as absent and
- * left untouched. The returned `sameHead` flag reports whether the pending
+ * treated as resolvable; a foreign/manual draft is left untouched and makes
+ * this throw `own_pending_review_blocks_post` with the review id and a
+ * `recovery`. The returned `sameHead` flag reports whether the pending
  * review's `commit_id` matches this round's head, so the caller can submit a
  * same-head pending as-is but clear a stale one before creating fresh (a
  * stale pending left in place would 422 the create). Returns
- * `{ id, commitId, body, commentUrl, sameHead }` or `null`.
+ * `{ id, commitId, body, commentUrl, sameHead }`, or `null` when no pending
+ * review with an integer id exists.
  */
 // Anchored to the START of the body (no `m` flag): a foreign draft that
 // merely quotes the header line lower down must never match (GATE-REVIEW-SUBMIT-MODES).
@@ -1557,17 +1593,24 @@ export function assertHumanReviewVocabulary(text, { angleNames = [], source = "f
 export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
   const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
   // A draft that carries a pending opener (ADR 3905) starts with the opener, so the header is read inside the wrapper.
-  const match = flattenPaginatedSlurp(payload).find((r) =>
-    r?.state === "PENDING"
-    && Number.isInteger(r?.id)
-    && REVIEW_GATE_PENDING_HEADER_RE.test(unwrapReviewDetails(typeof r?.body === "string" ? r.body : "")),
-  );
-  if (!match) return null;
+  // CRLF becomes LF once, so the wrapper close and the header match and the returned body are LF text.
+  const bodyOf = (r) => (typeof r?.body === "string" ? r.body.replace(/\r\n/g, "\n") : "");
+  const pending = flattenPaginatedSlurp(payload).filter((r) => r?.state === "PENDING" && Number.isInteger(r?.id));
+  const match = pending.find((r) => REVIEW_GATE_PENDING_HEADER_RE.test(unwrapReviewDetails(bodyOf(r))));
+  if (!match) {
+    if (pending.length === 0) return null;
+    // GitHub allows one pending review per user, so a create would 422. The tool never submits, rewrites or deletes a draft it does not recognize (GATE-REVIEW-SUBMIT-MODES).
+    const recovery = `operator: submit or delete pending review ${pending[0].id} on the pull request, then rerun --submit pending`;
+    throw Object.assign(
+      new Error(`Cannot post the review verdict for ${repo}#${pr}: your own pending review ${pending[0].id} blocks it (own_pending_review_blocks_post). Its body does not carry the review gate header. Recovery: ${recovery}.`),
+      { reason: "own_pending_review_blocks_post", reviewId: pending[0].id, recovery },
+    );
+  }
   const commitId = typeof match.commit_id === "string" ? match.commit_id : null;
   return {
     id: match.id,
     commitId,
-    body: typeof match.body === "string" ? match.body : "",
+    body: bodyOf(match),
     commentUrl: typeof match.html_url === "string" && match.html_url.trim().length > 0 ? match.html_url.trim() : null,
     sameHead: commitId !== null && commitId === headSha,
   };

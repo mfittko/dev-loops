@@ -66,7 +66,8 @@ async function withGhStubFlip(fn) {
 }
 
 // No real sleeping: inject a no-op delay + frozen clock.
-const fastDeps = (env) => ({ env, ghCommand: "gh", runChild: env[RUN_CHILD], delayImpl: async () => {}, now: () => 1_000 });
+// headsNeverCheckless is pinned off so the repo's own `.devloops` opt-in does not leak into these tests.
+const fastDeps = (env, extra = {}) => ({ env, ghCommand: "gh", runChild: env[RUN_CHILD], delayImpl: async () => {}, now: () => 1_000, headsNeverCheckless: false, ...extra });
 
 test("watch-ci returns terminal success when all checks pass", async () => {
   await withGhStub(
@@ -208,6 +209,83 @@ test("watch-ci settles no-checks success only after the grace window", async () 
       assert.equal(result.settled, true);
       assert.equal(result.ciStatus, "none");
       assert.equal(result.attempts, 2); // grace: not the first poll
+    },
+  );
+});
+
+test("watch-ci with headsNeverCheckless never settles a check-less head as success", async () => {
+  await withGhStub(
+    {
+      routes: [
+        { match: ["pr", "view"], stdout: prView("sha-a", []) },
+        { match: ["check-runs"], stdout: checkRuns([]) },
+        { match: ["/status"], stdout: statuses([]) },
+      ],
+    },
+    async (env) => {
+      const deps = fastDeps(env, { headsNeverCheckless: true });
+      const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 100 }, deps);
+      assert.equal(result.status, "timeout");
+      assert.equal(result.settled, false);
+      const single = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 0 }, deps);
+      assert.equal(single.settled, false);
+    },
+  );
+});
+
+test("watch-ci loads headsNeverCheckless from the checkout .devloops when the dep is omitted", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "probe-ci-devloops-"));
+  const cwd = process.cwd();
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nci:\n  headsNeverCheckless: true\n");
+    await withGhStub(
+      {
+        routes: [
+          { match: ["pr", "view"], stdout: prView("sha-a", []) },
+          { match: ["check-runs"], stdout: checkRuns([]) },
+          { match: ["/status"], stdout: statuses([]) },
+        ],
+      },
+      async (env) => {
+        process.chdir(repoRoot);
+        const { headsNeverCheckless: _omitted, ...deps } = fastDeps(env);
+        const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 100 }, deps);
+        assert.equal(result.status, "timeout");
+        assert.equal(result.settled, false);
+      },
+    );
+  } finally {
+    process.chdir(cwd);
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("watch-ci with headsNeverCheckless awaits a mandatory workflow that registers after the grace", async () => {
+  let checkRunsCount = 0;
+  await withGhStub(
+    {
+      routes: [
+        { match: ["pr", "view"], stdout: prView("sha-a", []) },
+        {
+          match: ["check-runs"],
+          stdout: () => {
+            const i = checkRunsCount++;
+            if (i < 3) return checkRuns([]);
+            return checkRuns([i === 3
+              ? { status: "in_progress", conclusion: null, name: "ci" }
+              : { status: "completed", conclusion: "failure", name: "ci" }]);
+          },
+        },
+        { match: ["/status"], stdout: statuses([]) },
+      ],
+    },
+    async (env) => {
+      const result = await watchCiStatus(
+        { repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 1000 },
+        fastDeps(env, { headsNeverCheckless: true }),
+      );
+      assert.equal(result.status, "failure");
+      assert.equal(result.settled, true);
     },
   );
 });

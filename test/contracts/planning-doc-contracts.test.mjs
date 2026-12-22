@@ -33,7 +33,7 @@ test("refiner agent defines the approved phase-refinement contract", async () =>
     /## Refinement contract/i,
     /## RFC escalation boundary/i,
     /complete acceptance criteria/i,
-    /complete definition of done/i,
+    /complete definition-of-done/i,
     /coverage matrix/i,
     /Type \(AC\/DoD\/Non-goal\)/i,
     /Status \(Met\/Partial\/Unmet\/Unverified\)/i,
@@ -43,10 +43,6 @@ test("refiner agent defines the approved phase-refinement contract", async () =>
     /explicit non-goals/i,
     /explicit risks and unresolved questions, each resolved before the refinement is ready: an AC row, a non-goal or a named follow-up issue/i,
     /validation steps and tests to write first/i,
-    /parallel fresh-context fan-out\/fan-in/i,
-    /variant-a.+variant-b|variant-b.+variant-a/is,
-    /one persona or refinement angle/i,
-    /different persona or angle/i,
     /to the parent session \/ human operator/i,
     /lead dev/i,
     /specialized dev/i,
@@ -70,6 +66,8 @@ test("refiner agent defines the AC/DoD/Non-goal coverage-matrix contract", async
 
   assertMatchesAll(content, [
     /AC\/DoD\/Non-goal coverage matrix/i,
+    /condition that only the operator's merge-time approval or the gate verdict satisfies, a condition that gate coordination enforces \(such as a designer review record\) and a condition evidenced only by a comment on an issue or a PR go on the line `Merge conditions, outside the checklist: <conditions>\.` after the matrix, never in a row/,
+    /multi-slice matrix has a `Slice` column/,
     /\| Item \| Type \(AC\/DoD\/Non-goal\) \| Status \(Met\/Partial\/Unmet\/Unverified\) \| Evidence \| Notes \|/i,
     /Use exact wording from the source issue\(s\); when the governing input is a phase doc or other spec instead of an issue, use that source wording exactly for every explicit item/i,
     /Include every explicit acceptance criterion, definition-of-done item, and non-goal; do not skip items/i,

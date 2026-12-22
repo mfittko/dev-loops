@@ -1,10 +1,11 @@
 /**
  * The single statement of the review-round cap (GATE-EXEC-ROUND-CAP, ADR 0208) and, in `decideCapRound`, of the cap brakes (GATE-EXEC-CAP-BRAKES).
- * Pure and dependency-free. `draft_gate` and `pre_approval_gate` use it; Copilot rounds use the two predicates.
+ * Pure; its one import is the grant question builder. `draft_gate` and `pre_approval_gate` use it; Copilot rounds use the two predicates.
  *
  * Rounds 1..cap run, including the cap round (count equal to the cap). A clean round stops early.
  * A cap of 0 (or less) disables the cap. The two rounds after the cap round are scoped rounds and a later round is refused, all decided by `decideCapRound`.
  */
+import { ASK_APPROVAL_KEY_RECOVERY, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, buildGrantQuestion } from "../github/ask-merge-approval.mjs";
 
 /** Round `round` is the cap round. */
 export const isCapRound = (round, cap) => cap > 0 && round === cap;
@@ -46,10 +47,28 @@ const CAP_STOP_TEXT = {
 export const OPERATOR_FOCUS_COMMANDS = "loop gate-coordination, write-gate-context.mjs, upsert-checkpoint-verdict.mjs and emit-fixer-work-order.mjs";
 
 const CAP_STOP_EXIT ="the operator clears it with an operator focus item whose decision names the act items by fingerprint";
-/** The exact exit rule of a refusal past the ceiling: one focus file clears once, then the config key is the exit (GATE-EXEC-CAP-BRAKES). */
-export const ROUND_CAP_ONCE_RULE = "a focus file that decides each open act fingerprint of the latest closed round allows one more scoped round once; a round after it is refused again, and the operator raises `gates.<draft|preApproval>.maxReviewRounds` (`0` disables the ceiling) or retires the PR route";
+/** The operator grant, as every refusal past the ceiling names it (GATE-EXEC-CAP-BRAKES). */
+const ROUND_GRANT_TEXT = `an operator grant (the orchestrator asks the operator \`${GRANT_QUESTION_TEMPLATE}\` with ${GRANT_OPTIONS_TEXT}; an exact Yes opens that one round)`;
+const CONFIG_KEY_EXIT = "raises `gates.<draft|preApproval>.maxReviewRounds` (`0` disables the ceiling)";
+/** The exact exit rule of a refusal past the ceiling: one focus file clears once, the config key is the keyless exit, and a grant opens one round per answer (GATE-EXEC-CAP-BRAKES). */
+export const ROUND_CAP_ONCE_RULE = `a focus file that decides each open act fingerprint of the latest closed round allows one more scoped round once; a round after it is refused again, and the operator ${CONFIG_KEY_EXIT} or retires the PR route; on a machine that holds the hook key the operator also grants any one round with ${ROUND_GRANT_TEXT}`;
 /** The lead of a refusal past cap+3, where a focus file clears nothing (GATE-EXEC-NO-DEAD-END). */
-export const FOCUS_FILE_SPENT_TEXT = "an operator focus file no longer clears this round; the exits are raising `gates.<draft|preApproval>.maxReviewRounds` (`0` disables the ceiling) or retiring the PR route";
+export const FOCUS_FILE_SPENT_TEXT = `an operator focus file no longer clears this round; the exits are raising \`gates.<draft|preApproval>.maxReviewRounds\` (\`0\` disables the ceiling) or retiring the PR route, or, on a machine that holds the hook key, ${ROUND_GRANT_TEXT}`;
+
+/** Follows the key recovery in a grant refusal: the recovery text names the merge approval question, which records no grant. */
+export const GRANT_KEY_RECOVERY_TEXT = "After the key fix, ask the grant question again (not the merge approval question), and run the script that printed the refusal where it can read the approval directory.";
+
+// Pi and Codex have no ask hook. Names no command (ADR 4223), and has no trailing period because a caller appends one.
+export const CLAUDE_SESSION_GRANT_ROUTE = "On Pi or Codex, on a host that holds the approval key, the operator answers that filled question in a Claude Code session with the dev-loops hooks on the same host and account, and the lane then reruns the refused step";
+
+/**
+ * The grant and keyless exits of a refusal, with every fact filled in. `headSha` is null when the head is not known yet (the round after a fix push).
+ * `focusFile` adds the focus-file exit of round cap+3. `keyProblem` names the hook key recovery.
+ */
+export function describeGrantExit({ gate, round, repo, pr, headSha = null, focusFile = false, keyProblem = null }) {
+  const question = buildGrantQuestion({ gate, round, repo, pr, headSha: headSha ?? "<40-hex>" });
+  return `Grant exit: ask the operator \`${question}\` with ${GRANT_OPTIONS_TEXT}; the hook records an exact Yes for this one round, the next round needs a new grant, and a missing grant (a hook crash leaves none) is asked again. ${CLAUDE_SESSION_GRANT_ROUTE}. Keyless exit: without the hook key (a keyless Pi or Codex host, the CI gate-evidence runner) the operator ${CONFIG_KEY_EXIT}${focusFile ? ", or passes an operator focus file that decides each open act fingerprint" : ""}.${keyProblem ? ` The hook key is unusable (${keyProblem}). ${ASK_APPROVAL_KEY_RECOVERY} ${GRANT_KEY_RECOVERY_TEXT}` : ""}`;
+}
 const GROWTH_EXIT = "or approves raising the forecast line under `## Size forecast` of the linked issue to the accepted wholeLogicLoc once for the PR; the brake then stops again only above twice that value";
 
 /** One sentence naming the numbers of an `operator` decision and its exits, for the refusal and the `report_blocked` reason. */

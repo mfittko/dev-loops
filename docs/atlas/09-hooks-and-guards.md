@@ -8,7 +8,7 @@ source_commit: f6619004d3edc2caccc98edd96914a5706c5d59b
 
 ## Hooks, guards and permissions
 
-dev-loops enforces its workflow contracts at the tool-call boundary, before a command or write runs. Under Claude Code, eight hook scripts in `.claude/hooks` read the hook payload on stdin, gather facts (git state, repo identity, gate evidence), and call pure deciders. A deny is a `permissionDecision: "deny"` JSON object on stdout with exit 0 (`_hook-io.mjs`); the SubagentStop block uses exit 2 and a JSON reason on stderr. Most Bash rules live in one harness-neutral module, `packages/core/src/loop/bash-gate-decisions.mjs`, vendored into `.claude/hooks/_bash-gate-decisions.mjs` by `scripts/claude/generate-claude-assets.mjs`. Pi has a separate `tool_call` gate in `extension/readonly-role-gate.ts`. That gate restricts only the read-only roles. Per the cross-harness contract, the Claude seam is the only consumer of the shared deny set today. A code search finds no `decideBashGateDeny` caller outside the Claude seam, so Pi use of the shared set is spec-only. Permissions add one more layer. The project `.claude/settings.json` allows two Bash prefixes: `Bash(node scripts/github/edit-issue.mjs:*)` and `Bash(dev-loops-run:*)`. Any other repo script matches a project allow rule only when it runs through the `dev-loops-run` launcher.
+dev-loops enforces its workflow contracts at the tool-call boundary, before a command or write runs. Under Claude Code, seven hook scripts in `.claude/hooks` read the hook payload on stdin, gather facts (git state, repo identity, gate evidence), and call pure deciders. A deny is a `permissionDecision: "deny"` JSON object on stdout with exit 0 (`_hook-io.mjs`); the SubagentStop block uses exit 2 and a JSON reason on stderr. Most Bash rules live in one harness-neutral module, `packages/core/src/loop/bash-gate-decisions.mjs`, vendored into `.claude/hooks/_bash-gate-decisions.mjs` by `scripts/claude/generate-claude-assets.mjs`. Pi has a separate `tool_call` gate in `extension/readonly-role-gate.ts`. That gate restricts only the read-only roles. Per the cross-harness contract, the Claude seam is the only consumer of the shared deny set today. A code search finds no `decideBashGateDeny` caller outside the Claude seam, so Pi use of the shared set is spec-only. Permissions add one more layer. The project `.claude/settings.json` allows two Bash prefixes: `Bash(node scripts/github/edit-issue.mjs:*)` and `Bash(dev-loops-run:*)`. Any other repo script matches a project allow rule only when it runs through the `dev-loops-run` launcher.
 
 <a id="d113"></a>
 
@@ -16,7 +16,7 @@ dev-loops enforces its workflow contracts at the tool-call boundary, before a co
 
 Type: `flowchart`
 
-Shows which harness event and tool matcher fires each hook script, and which pure decider each script calls. The other hook registrations point at the same scripts in both files: the project registration uses `${CLAUDE_PROJECT_DIR}` and the plugin registration uses `${CLAUDE_PLUGIN_ROOT}`. The SubagentStop guard is registered once, in `.claude/hooks/hooks.json`. The insight: each PreToolUse and SubagentStop script only gathers facts at the edge, and every allow or deny comes from a decider in `_hook-decisions.mjs`, `_bash-gate-decisions.mjs` or `_ask-merge-approval.mjs`. The two PostToolUse scripts never block. The Bash one calls the `syncMainCheckout` helper in `_main-checkout-ff.mjs`. The AskUserQuestion one records a yes answer to the merge approval question. Derived from `.claude/settings.json`, `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/post-tool-use-ask-approval.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs`, `.claude/hooks/post-tool-use-merge.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
+Shows which harness event and tool matcher fires each hook script, and which pure decider each script calls. Both files register the same scripts: the project registration uses `${CLAUDE_PROJECT_DIR}` and the plugin registration uses `${CLAUDE_PLUGIN_ROOT}`. The checkout disables the plugin, so one source runs per session. The insight: each PreToolUse and SubagentStop script only gathers facts at the edge, and every allow or deny comes from a decider in `_hook-decisions.mjs`, `_bash-gate-decisions.mjs` or `_ask-merge-approval.mjs`. The one PostToolUse script never blocks. It records a yes answer to the merge approval question. Derived from `.claude/settings.json`, `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/post-tool-use-ask-approval.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,6 @@ flowchart LR
     PW["PreToolUse: Edit or Write"]
     PA["PreToolUse: Agent or Task"]
     PK["PostToolUse: AskUserQuestion"]
-    PO["PostToolUse: Bash"]
     SS["SubagentStop: *"]
   end
   subgraph HK["hook scripts"]
@@ -37,7 +36,6 @@ flowchart LR
     WG["pre-tool-use-write-guard"]
     AG["pre-tool-use-agent-guard"]
     PK2["post-tool-use-ask-approval"]
-    PM["post-tool-use-merge"]
     SG["subagent-stop-uncommitted-guard"]
   end
   subgraph DC["pure deciders"]
@@ -53,7 +51,6 @@ flowchart LR
   end
   subgraph HP["non-blocking helpers"]
     D11["extractYesApproval, signed record and approve line"]
-    D8["syncMainCheckout ff-only"]
   end
   PR --> RG --> D9
   PQ --> QG --> D10
@@ -63,7 +60,6 @@ flowchart LR
   WG --> D4
   WG --> D5
   PA --> AG --> D6
-  PO --> PM --> D8
   SS --> SG --> D7
 ```
 
@@ -73,7 +69,7 @@ flowchart LR
 
 Type: `flowchart`
 
-Shows the control flow of `pre-tool-use-bash-gate.mjs`. The hook has no pre-check list: every command reaches `decideBashGate`. The repo-identity lookup (`git rev-parse` and the origin slug) runs first for every command, because the gh-api predicates need the managed slug. In a managed checkout the whole-command token rule (`segmentWriteKind`) classifies the command once as a comment write, a body write or neither. A `gh pr ready` or `gh pr merge` with a PR number gets the gate evidence probe, then `decideBashGate`. That seam decider runs the unresolve owner check, the judge boundary and the fixer pull boundary before it delegates to `decideBashGateDeny`. A decider deny exits first. For a comment write, a generic raw-write deny gets the OPERATOR-OWNED-LINE comment reason instead. The token rule verdict applies last. It denies a raw comment or body write even behind a wrapper such as `timeout` or `sudo`. The insight: the managed-repo test is a `.devloops` config file at the repo root (bare, `.yaml`, `.yml` or `.json`), so the same guards apply in any consumer repo. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs` and `.claude/hooks/_bash-command-classify.mjs`.
+Shows the control flow of `pre-tool-use-bash-gate.mjs`. The hook has no pre-check list: every command reaches `decideBashGate`. The repo-identity lookup (`git rev-parse` and the origin slug) runs first for every command, because the gh-api predicates need the managed slug. In a managed checkout the whole-command token rule (`segmentWriteKind`) classifies the command once as a comment write, a body write or neither. A `gh pr ready` or `gh pr merge` with a PR number gets the gate evidence probe, then `decideBashGate`. That seam decider runs the judge boundary and the fixer pull boundary before it delegates to `decideBashGateDeny`. A decider deny exits first. For a comment write, a generic raw-write deny gets the OPERATOR-OWNED-LINE comment reason instead. The token rule verdict applies last. It denies a raw comment or body write even behind a wrapper such as `timeout` or `sudo`. The insight: the managed-repo test is a `.devloops` config file at the repo root (bare, `.yaml`, `.yml` or `.json`), so the same guards apply in any consumer repo. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs` and `.claude/hooks/_bash-command-classify.mjs`.
 
 ```mermaid
 flowchart TD
@@ -91,7 +87,7 @@ flowchart TD
   PROBE -- yes --> GATE["run gate script via dev-loops-run"]
   PROBE -- no --> DEC
   GATE --> DEC["decideBashGate(facts)"]
-  DEC --> SEAM{"unresolve, judge or fixer-pull deny?"}
+  DEC --> SEAM{"judge or fixer-pull deny?"}
   SEAM -- yes --> DENY(["emitDeny(reason, or comment reason for a comment write)"])
   SEAM -- no --> SH{"decideBashGateDeny returns a deny?"}
   SH -- yes --> DENY
@@ -108,16 +104,14 @@ flowchart TD
 
 Type: `flowchart`
 
-Shows the fixed order in which `decideBashGate` and then `decideBashGateDeny` check their rules. The first match wins. The three seam checks (unresolve owner, judge boundary, fixer pull boundary) run in `_hook-decisions.mjs` before the shared set, which runs the unresolve check again as its own first rule. `BASH_GATE_RULES` holds 13 registered rule IDs (count from `sed -n '/BASH_GATE_RULES = Object.freeze/,/]);/p' .claude/hooks/_bash-gate-decisions.mjs | grep -c '^  "'`). Five denies carry `ruleId: null` (count from `grep -cE '^ +ruleId: null,$' .claude/hooks/_bash-gate-decisions.mjs`): the missing-facts refusal, the unresolve owner allowlist, the subagent merge-pr deny, the `timeout` wrapper deny and the subagent external-write deny. The insight: an omitted or mistyped fact is refused before any rule runs, so a default cannot switch a deny off. The wait-tool deny also runs before the lifecycle verbs, so `gh pr create ... && probe &` cannot reach an allow path first. Derived from `.claude/hooks/_bash-gate-decisions.mjs` (generated from `packages/core/src/loop/bash-gate-decisions.mjs`).
+Shows the fixed order in which `decideBashGate` and then `decideBashGateDeny` check their rules. The first match wins. The two seam checks (judge boundary, fixer pull boundary) run in `_hook-decisions.mjs` before the shared set. `BASH_GATE_RULES` holds 13 registered rule IDs (count from `sed -n '/BASH_GATE_RULES = Object.freeze/,/]);/p' .claude/hooks/_bash-gate-decisions.mjs | grep -c '^  "'`). Three denies carry `ruleId: null` (count from `grep -cE '^ +ruleId: null,$' .claude/hooks/_bash-gate-decisions.mjs`): the missing-facts refusal, the subagent merge-pr deny and the subagent external-write deny. The insight: an omitted or mistyped fact is refused before any rule runs, so a default cannot switch a deny off. The wait-tool deny also runs before the lifecycle verbs, so `gh pr create ... && probe &` cannot reach an allow path first. Derived from `.claude/hooks/_bash-gate-decisions.mjs` (generated from `packages/core/src/loop/bash-gate-decisions.mjs`).
 
 ```mermaid
 flowchart TD
-  S0["seam: unresolve owner"] --> S1["seam: judge boundary"]
-  S1 --> S2["seam: fixer pull boundary"]
+  S1["seam: judge boundary"] --> S2["seam: fixer pull boundary"]
   S2 --> F
   F["facts valid?"] -- no --> X0["deny: missing facts"]
-  F -- yes --> R0["unresolve owner allowlist"]
-  R0 --> RM["subagent merge-pr deny"]
+  F -- yes --> RM["subagent merge-pr deny"]
   RM --> R1["COORDINATOR-VERIFY-BOUNDARY"]
   R1 --> R2["OPS-NO-INLINE-INTERPRETER"]
   R2 --> R3["COPILOT-FOLLOWUP-WAIT-TOOLS"]
@@ -137,7 +131,7 @@ flowchart TD
   R13 --> R14["GATE-COMMENT-DRAFT-REQUIREMENTS"]
   R14 --> OK
   classDef inline stroke-dasharray: 5 5
-  class X0,R0,RM,R4,R10,S0,S1,S2 inline
+  class X0,RM,R4,R10,S1,S2 inline
 ```
 
 <a id="d116"></a>
@@ -165,9 +159,9 @@ sequenceDiagram
   H->>H: .devloops exists, managed
   H->>H: segmentWriteKind null
   H->>S: facts with agentType and slugs
-  S->>S: unresolve, judge, fixer checks pass
+  S->>S: judge and fixer checks pass
   S->>D: facts with role and readyGate
-  D->>D: facts valid, unresolve, merge-pr and verify pass
+  D->>D: facts valid, merge-pr and verify pass
   D->>C: commandContainsInlineInterpreter
   C-->>D: true
   D-->>S: ruleId OPS-NO-INLINE-INTERPRETER
@@ -362,7 +356,7 @@ flowchart TD
 
 Type: `flowchart`
 
-Shows how `.claude/bin/dev-loops-run` picks the toolchain root and rejects unsafe script paths. The launcher matters for permissions: `Bash(dev-loops-run:*)` is one of only 2 project allow rules (count from `jq '.permissions | map_values(length)' .claude/settings.json`). The bash gate denies a `timeout N` wrapper in front of it because the wrapper hides that head from the allow rule. The insight: a live source checkout wins over the installed package when the main-worktree trust rule of ADR 3920 honors it, and an absolute path or `..` segment exits 2 before any spawn. Derived from `.claude/bin/dev-loops-run`, `.claude/settings.json` and `.claude/hooks/_bash-gate-decisions.mjs`.
+Shows how `.claude/bin/dev-loops-run` picks the toolchain root and rejects unsafe script paths. The launcher matters for permissions: `Bash(dev-loops-run:*)` is one of only 2 project allow rules (count from `jq '.permissions | map_values(length)' .claude/settings.json`). The bash gate denies a `timeout N` wrapper in front of it because the wrapper hides that head from the allow rule. The insight: a live source checkout wins over the installed package when the main-worktree trust rule of ADR 3920 honors it, and a relative path with a `..` segment, or an absolute path outside the installed package and every honored checkout, exits 2 before any spawn (ADR 4257). Derived from `.claude/bin/dev-loops-run`, `.claude/settings.json` and `.claude/hooks/_bash-gate-decisions.mjs`.
 
 ```mermaid
 flowchart TD
@@ -373,14 +367,18 @@ flowchart TD
   CWD --> SA
   CWD2 --> SA{"script argument given?"}
   SA -- no --> E2a(["exit 2: missing script"])
-  SA -- yes --> W1{"checkout found walking up from cwd?"}
+  SA -- yes --> ABS{"absolute script path?"}
+  ABS -- yes --> TR{"real path a file inside installed package<br/>or honored checkout?"}
+  TR -- yes --> RUN
+  TR -- no --> E2b
+  ABS -- no --> W1{"checkout found walking up from cwd?"}
   W1 -- yes --> ROOT["root = source checkout"]
   W1 -- no --> W2{"checkout found from binary realpath?"}
   W2 -- yes --> ROOT
   W2 -- no --> W3{"plugin node_modules/dev-loops exists?"}
   W3 -- yes --> ROOT2["root = installed package"]
   W3 -- no --> E3(["exit 3: cannot resolve"])
-  ROOT --> ESC{"absolute path, .. segment, or outside root?"}
+  ROOT --> ESC{".. segment, or outside root?"}
   ROOT2 --> ESC
   ESC -- yes --> E2b(["exit 2: rejected path"])
   ESC -- no --> RUN(["spawn node script with cwd"])
@@ -392,7 +390,7 @@ flowchart TD
 
 Type: `mindmap`
 
-Groups every guard named in this section by harness and hook event. The insight: Claude Code has eight hook entry points (six can deny or block; the two PostToolUse hooks never block), but Pi has one `tool_call` gate covering two roles plus the agent-set preflight. Cross-harness parity covers the judge and review restrictions, and stops there. Derived from `.claude/settings.json`, `.claude/hooks/*.mjs`, `extension/index.ts` and `extension/readonly-role-gate.ts`.
+Groups every guard named in this section by harness and hook event. The insight: Claude Code has seven hook entry points (six can deny or block; the PostToolUse hook never blocks), but Pi has one `tool_call` gate covering two roles plus the agent-set preflight. Cross-harness parity covers the judge and review restrictions, and stops there. Derived from `.claude/settings.json`, `.claude/hooks/*.mjs`, `extension/index.ts` and `extension/readonly-role-gate.ts`.
 
 ```mermaid
 mindmap
@@ -418,8 +416,6 @@ mindmap
         gate-coordinator dispatch
       PostToolUse AskUserQuestion
         merge approval record
-      PostToolUse Bash
-        main checkout ff-only
       SubagentStop
         uncommitted-work block
     Pi
@@ -442,7 +438,6 @@ classDiagram
   class BashGateDecisions["loop/bash-gate-decisions.mjs"] {
     +BASH_GATE_RULES
     +decideBashGateDeny(facts)
-    +decideUnresolveOwnerDeny()
     +isCoordinatorRole(role)
     +normalizeAgentType(t)
   }
@@ -484,14 +479,14 @@ classDiagram
 
 Type: `xychart-beta`
 
-Shows the line count of each file in `.claude/hooks`, from `wc -l .claude/hooks/*.mjs` (6303 lines in total). The insight: the shell classifier is the largest file at 2013 lines. Hook policy is mostly shell parsing (tokenizing, heredocs, substitutions, brace expansion). The eight entry scripts are thin by comparison. Derived from `.claude/hooks/*.mjs`.
+Shows the line count of each file in `.claude/hooks`, from `wc -l .claude/hooks/*.mjs` (5867 lines in total). The insight: the shell classifier is the largest file at 2013 lines. Hook policy is mostly shell parsing (tokenizing, heredocs, substitutions, brace expansion). The seven entry scripts are thin by comparison. Derived from `.claude/hooks/*.mjs`.
 
 ```mermaid
 xychart-beta
   title "Lines per hook file (wc -l)"
-  x-axis ["answers-guard", "agent-guard", "hook-io", "round-retire", "post-ask", "approval-guard", "wo-digest", "stop-guard", "post-merge", "fixer-grants", "write-guard", "main-ff", "bash-gate", "ask-approval", "worktree", "run-context", "gate-decide", "hook-decide", "classify"]
+  x-axis ["answers-guard", "agent-guard", "hook-io", "round-retire", "post-ask", "approval-guard", "wo-digest", "stop-guard", "fixer-grants", "write-guard", "bash-gate", "ask-approval", "worktree", "run-context", "gate-decide", "hook-decide", "classify"]
   y-axis "lines" 0 --> 2100
-  bar [23, 25, 38, 41, 41, 70, 77, 93, 152, 238, 254, 284, 324, 337, 358, 578, 640, 717, 2013]
+  bar [23, 25, 38, 41, 41, 70, 77, 93, 238, 254, 324, 337, 358, 578, 640, 717, 2013]
 ```
 
 <a id="d127"></a>
@@ -500,14 +495,14 @@ xychart-beta
 
 Type: `pie`
 
-Shows where deny decisions are produced, counted per rule (a rule such as GATE-COMMENT-DRAFT-REQUIREMENTS has several return sites). There are 13 registered Bash rules (`BASH_GATE_RULES`) and 5 `ruleId: null` Bash denies (`grep -cE '^ +ruleId: null,$' .claude/hooks/_bash-gate-decisions.mjs`). `grep -c 'decision: "deny"' .claude/hooks/_hook-decisions.mjs` reports 13 deny returns in the Claude seam deciders. Two of them only relay a shared-set deny (the unresolve relay and the `decideBashGateDeny` wrapper in `decideBashGate`), so the seam owns 11: judge Bash, fixer pull, main-agent write, coordinator write, judge write, worktree checkout, fixer write and four dispatch denies. The SubagentStop `block` and the two ask-approval guard denies are not counted. The insight: the Bash gate owns the largest share of the policy, and most of it is shared and harness-neutral. Derived from `.claude/hooks/_bash-gate-decisions.mjs` and `.claude/hooks/_hook-decisions.mjs`.
+Shows where deny decisions are produced, counted per rule (a rule such as GATE-COMMENT-DRAFT-REQUIREMENTS has several return sites). There are 13 registered Bash rules (`BASH_GATE_RULES`) and 3 `ruleId: null` Bash denies (`grep -cE '^ +ruleId: null,$' .claude/hooks/_bash-gate-decisions.mjs`). `grep -c 'decision: "deny"' .claude/hooks/_hook-decisions.mjs` reports 17 deny returns in the Claude seam deciders. One of them only relays a shared-set deny (the `decideBashGateDeny` wrapper in `decideBashGate`), so the seam owns 16, among them: judge Bash, fixer pull, main-agent write, coordinator write, judge write, worktree checkout, fixer write and four dispatch denies. The SubagentStop `block` and the two ask-approval guard denies are not counted. The insight: the Bash gate owns the largest share of the policy, and most of it is shared and harness-neutral. Derived from `.claude/hooks/_bash-gate-decisions.mjs` and `.claude/hooks/_hook-decisions.mjs`.
 
 ```mermaid
 pie showData
   title Deny rules by source
   "Registered Bash rules" : 13
-  "Inline Bash denies" : 5
-  "Claude seam-owned denies" : 11
+  "Inline Bash denies" : 3
+  "Claude seam-owned denies" : 16
 ```
 
 <a id="d128"></a>
@@ -521,7 +516,7 @@ Shows the date each guard entry file was first added at its current path, from `
 ```mermaid
 timeline
   title Guard entry files first added
-  2026-06-24 : bash gate : write guard : post-merge hook
+  2026-06-24 : bash gate : write guard
   2026-08-11 : subagent stop guard
   2026-09-28 : fixer grants
   2026-09-29 : agent dispatch guard

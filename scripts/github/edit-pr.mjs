@@ -28,6 +28,14 @@ At least one edit:
   --title <t>                   New PR title
   --body <b>                    New PR body as a single argument
   --body-file <path>            Read the new body from a file (- reads stdin)
+                                A body with a closing reference or a \`Refs #N [slice: <id>]\`
+                                line gets its \`## Acceptance criteria\` and \`## Definition of
+                                done\` sections and the \`Merge conditions, outside the
+                                checklist:\` line rendered from the issue matrix before the
+                                guards and the write, as \`pr create\` does. A slice id that no
+                                \`Slice\` cell names is refused. A body with no linked issue, or
+                                an issue with no valid matrix, is written as given. An
+                                unreadable linked issue refuses the edit, as in \`pr create\`.
   --add-assignee <u>            Assignee to add (repeatable)
   --remove-assignee <u>         Assignee to remove (repeatable)
   --milestone <m>               Milestone to set (empty string clears it)
@@ -53,7 +61,10 @@ At least one edit:
                                 \`Slice\` column, or any slice PR whose id no \`Slice\` cell names, is
                                 refused before the write; a \`pr-<N>\` slice id renders every row
                                 (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or
-                                fix the \`[slice: <id>]\` line with \`edit-pr\`).
+                                fix the \`[slice: <id>]\` line with \`edit-pr\`). An issue with no
+                                valid matrix is refused and the PR body stays as written
+                                (recovery: fix the issue matrix with \`issue edit\`, then rerun
+                                the sync).
   --allow-untick                Allow only the loss of an existing tick when you
                                 uncheck, delete or rename a row, or a heading edit
                                 moves the row out of or into its AC/DoD scope.
@@ -78,6 +89,8 @@ Spike no-merge marker (ADR 0293): a body that removes the
 body that adds it to a PR without it. Only \`pr create --spike-file\` binds it.
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "pr": 17, "edited": ["title", "body", ...] }
+  After a \`Something went wrong\` gh error, a body-only edit is read back once; a landed body returns the same result plus "readBack": true.
+  A lost body, or any other edited field, fails with a \`recovery\` field (read the PR with view-pr.mjs; rerun only when the change is missing).
 Error output (stderr, JSON):
   ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
@@ -86,6 +99,7 @@ Exit codes:
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
+const WENT_WRONG = "Something went wrong";
 
 export function parseEditPrCliArgs(argv) {
   const { tokens } = parseArgs({
@@ -268,6 +282,8 @@ export function parseEditPrCliArgs(argv) {
   return options;
 }
 
+const SLICE_RECOVERY = "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr` (a `pr-<N>` slice id renders every row)";
+
 // Fail closed on an empty / whitespace-only file so a blank --body-file cannot
 // silently clear the PR body unless --allow-empty-body (USAGE promises
 // --body/--title reject empties). allowStdin: `--body-file -` reads stdin (fd 0).
@@ -409,7 +425,7 @@ export async function editPr(
       throw new Error(`--sync-checklists cannot resolve the issue PR #${options.pr} is linked to (no slice line, closing reference, issue branch or closing issue); an issue-less PR has no matrix to render.`);
     }
     const body = await renderPrBodyFromIssue(
-      { prBody: ctx.body, repo: options.repo, issue, recovery: "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr`", strictMatrix: true },
+      { prBody: ctx.body, repo: options.repo, issue, recovery: SLICE_RECOVERY, strictMatrix: true },
       { env, ghCommand, runChild: run },
     );
     options = { ...options, body };
@@ -432,7 +448,7 @@ export async function editPr(
     if (allowTick !== true) {
       const ticked = untickedRows(guardBody, baseline, { acDodOnly: true });
       if (ticked.length > 0) {
-        throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to add ${ticked.length} checked row(s) to Acceptance criteria or Definition of done on PR #${options.pr}: ${ticked.map((label) => JSON.stringify(label)).join("; ")}. Leave the boxes unchecked for the pre_approval verdict poster, or run tick-verified-checkboxes.mjs on a manual tick path.`);
+        throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to add ${ticked.length} checked row(s) to Acceptance criteria or Definition of done on PR #${options.pr}: ${ticked.map((label) => JSON.stringify(label)).join("; ")}. Leave the boxes unchecked for the pre_approval verdict poster; on a PR with no linked issue, hand the verified labels to the operator, who runs tick-verified-checkboxes.mjs. Agents never tick.`);
       }
     }
     if (!options.allowCrossIssue && detectClosingKeyword(guardBody)) {
@@ -465,7 +481,20 @@ export async function editPr(
   const result = await run(ghCommand, args, env);
   if (result.code !== 0) {
     const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh pr edit failed: ${detail}`);
+    if (!detail.includes(WENT_WRONG)) throw new Error(`gh pr edit failed: ${detail}`);
+    // GitHub can land the write and still return this error: read a body-only edit back once before reporting a failure.
+    if (edited.length === 1 && edited[0] === "body") {
+      const view = await run(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body"], env).catch(() => null);
+      let live;
+      try { live = view?.code === 0 ? JSON.parse(view.stdout).body : undefined; } catch { live = undefined; }
+      const normalize = (text) => text.replace(/\r\n/gu, "\n").trimEnd();
+      if (typeof live === "string" && normalize(live) === normalize(guardBody)) {
+        return { ok: true, repo: options.repo, pr: options.pr, edited, readBack: true };
+      }
+    }
+    throw Object.assign(new Error(`gh pr edit failed: ${detail}`), {
+      recovery: `Read PR #${options.pr} with view-pr.mjs and rerun edit-pr only when the change is missing.`,
+    });
   }
   return { ok: true, repo: options.repo, pr: options.pr, edited };
 }
@@ -487,9 +516,19 @@ export async function runCli(
   }
   let result;
   try {
+    // A tracker-backed body gets the same checklist render as `pr create`, before every body guard and the write.
+    if (options.body !== undefined || options.bodyFile !== undefined) {
+      const prBody = await resolveBody(options);
+      const issue = extractClosingIssueNumber(prBody) ?? extractSliceRef(prBody)?.issue ?? null;
+      const body = issue === null ? prBody : await renderPrBodyFromIssue(
+        { prBody, repo: options.repo, issue, recovery: SLICE_RECOVERY },
+        { env, ghCommand, runChild: run },
+      );
+      options = { ...options, body, bodyFile: undefined };
+    }
     result = await editPr(options, { env, ghCommand, run });
   } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) })}\n`);
     return 1;
   }
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });

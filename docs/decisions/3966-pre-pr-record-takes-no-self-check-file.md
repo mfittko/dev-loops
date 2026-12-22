@@ -8,6 +8,8 @@ Amends [3783](./3783-logical-decomposition-size-escalation.md): adds slice B2, t
 
 Amends [ADR 0304](./0304-developer-pre-pr-self-check.md) and [ADR 0310](./0310-developer-checklist-gains-refine-state-recovery-rows.md): the record step is removed. Every other decision of these records stays in force.
 
+Amended by [2482](./2482-every-persona-pulls-one-work-order.md): slice S2 removes `loop implementation-brief` and its `selfCheck` object.
+
 ## Context
 
 `loop pre-pr-review` record mode required `--self-check-file`, a JSON receipt with one evidence entry per angle id and checklist id. The receipt repeated what the brief and the reviewer prompts already carry, and the audit on issue 3753 recorded it as repeated bookkeeping.

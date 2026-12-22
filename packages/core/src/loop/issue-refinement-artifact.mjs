@@ -594,7 +594,7 @@ export function detectAcDodMatrix(body = "") {
       let evidence = evidenceCol >= 0 ? cells[evidenceCol] ?? "" : "";
       if (table.typed) {
         // An AC row keeps its prose evidence, a DoD row is a completion item, any other type is dropped.
-        const type = (cells[table.typeCol] ?? "").trim().toLowerCase();
+        const type = (cells[table.typeCol] ?? "").replace(/[*_`]/gu, "").trim().toLowerCase();
         if (cellProseWordCount(criterion) < 1) continue;
         if (type === "ac") evidence = cellProseWordCount(evidence) >= 1 ? evidence : "";
         else if (type === "dod") [criterion, evidence] = ["", criterion];
@@ -632,8 +632,9 @@ export function detectAcDodMatrix(body = "") {
 // clause must be, as a whole, either "<named gate>[ and <named gate>] [both]
 // pass/is clean [on|at [the] [final|current|latest|pushed] head]" or "[the]
 // [PR] merge [happens]|is merged only on|after [a|the] [full|clean] gate
-// pass|<named gate> [pass]" (both anchored), or a clause that merely contains a
-// merge-condition phrase (MERGE_CONDITION_RE, unanchored). A gate named inside a
+// pass|<named gate> [pass]" (both anchored). A merge-condition phrase
+// (MERGE_CONDITION_RE, unanchored) in any one clause makes the whole item an
+// outcome. A gate named inside a
 // longer behavioral sentence, or a head phrase followed by any further clause,
 // never matches the anchored forms (fail closed: the item
 // stays a checkbox). It misses
@@ -655,7 +656,9 @@ const MERGE_CONDITION_RE = /operator['’]s size approval|gate evidence at the f
  */
 export function isGateOutcomeItem(item) {
   const clauses = String(item).split(";").filter((clause) => clause.trim() !== "");
-  return clauses.length > 0 && clauses.every((clause) => GATE_OUTCOME_RE.test(clause) || MERGE_OUTCOME_RE.test(clause) || MERGE_CONDITION_RE.test(clause));
+  // A merge-condition phrase in any clause makes the whole item an outcome; the gate forms must match every clause.
+  return clauses.some((clause) => MERGE_CONDITION_RE.test(clause))
+    || (clauses.length > 0 && clauses.every((clause) => GATE_OUTCOME_RE.test(clause) || MERGE_OUTCOME_RE.test(clause)));
 }
 
 const sliceRefusal = (message) => Object.assign(new Error(`derivePrChecklistsFromIssueMatrix: ${message}`), { code: "SLICE_UNRESOLVED" });
@@ -1527,29 +1530,57 @@ export function readSpecSectionBodies(body) {
  * @returns {{ uncheckedAcItems: string[], uncheckedDodItems: string[] }}
  */
 export function extractPrBodyUncheckedChecklistItems({ body = "" } = {}) {
-  if (typeof body !== "string" || body.length === 0) {
-    return { uncheckedAcItems: [], uncheckedDodItems: [] };
-  }
-  const sections = parseMarkdownSections(body);
-  // Union the unchecked boxes across ALL sections matching each pattern
-  // family (exact-first ordered), flattening each section past its deeper
-  // sub-headings: a body nesting ACs under `###` subsections, or
-  // repeating an AC/DoD heading, must not hide unchecked boxes from the
-  // deterministic completeness block. Deduped by text (same box re-read in a
-  // duplicate section is the same box).
-  const collect = (patterns) => {
-    const matched = findAllSectionsByPatterns(sections, patterns);
-    const items = [];
-    for (let i = 0; i < sections.length; i += 1) {
-      if (!matched.includes(sections[i])) continue;
-      items.push(...extractUncheckedChecklistItems(flattenSectionDeep(sections, i)));
-    }
-    return [...new Set(items)];
-  };
+  const unchecked = (item) => item.checked === false;
   return {
-    uncheckedAcItems: collect(ACCEPTANCE_SECTION_PATTERNS),
-    uncheckedDodItems: collect(DOD_SECTION_PATTERNS),
+    uncheckedAcItems: collectPrBodyChecklistItems(body, ACCEPTANCE_SECTION_PATTERNS, unchecked),
+    uncheckedDodItems: collectPrBodyChecklistItems(body, DOD_SECTION_PATTERNS, unchecked),
   };
+}
+
+// Union the items accepted by `keep` across ALL sections matching each pattern
+// family (exact-first ordered), flattening each section past its deeper
+// sub-headings: a body nesting ACs under `###` subsections, or
+// repeating an AC/DoD heading, must not hide unchecked boxes from the
+// deterministic completeness block. Deduped by text (same box re-read in a
+// duplicate section is the same box).
+function collectPrBodyChecklistItems(body, patterns, keep) {
+  if (typeof body !== "string" || body.length === 0) return [];
+  const items = parseChecklistItemsDeep(parseMarkdownSections(body), patterns).filter(keep).map((item) => item.text);
+  return [...new Set(items)];
+}
+
+/**
+ * The trimmed label of every checkbox row (`- [ ]` and `- [x]`) in a PR body's
+ * Acceptance criteria and Definition of done sections, read with the same
+ * sections and deep flattening as {@link extractPrBodyUncheckedChecklistItems}.
+ * A plain bullet has no checkbox and is not a label. Pure.
+ *
+ * @param {{ body?: string }} input
+ * @returns {string[]}
+ */
+export function extractPrBodyChecklistLabels({ body = "" } = {}) {
+  const hasCheckbox = (item) => item.checked !== null;
+  return [...new Set([
+    ...collectPrBodyChecklistItems(body, ACCEPTANCE_SECTION_PATTERNS, hasCheckbox),
+    ...collectPrBodyChecklistItems(body, DOD_SECTION_PATTERNS, hasCheckbox),
+  ])];
+}
+
+/**
+ * The entries of a reviewer's `verifiedItems` array whose trimmed text is not
+ * one of `labels` (the poster's exact trimmed match). A non-string entry is
+ * returned as its JSON text. Pure.
+ *
+ * @param {unknown} verifiedItems
+ * @param {string[]} labels
+ * @returns {string[]}
+ */
+export function findUnknownVerifiedItems(verifiedItems, labels) {
+  if (!Array.isArray(verifiedItems)) return [];
+  const known = new Set(labels);
+  return verifiedItems
+    .filter((item) => !(typeof item === "string" && known.has(item.trim())))
+    .map((item) => (typeof item === "string" ? item : JSON.stringify(item)));
 }
 
 /**
@@ -1650,7 +1681,7 @@ export function decideEnqueueRefinementGate({ artifact, targetIsPickup, auto = f
   if (artifact.finding === null) {
     if (!specChangedSinceGrill) return { action: "enqueue" };
     const reason =
-      `Issue spec changed after the latest grill (${SPEC_CHANGED_SINCE_GRILL_REASON}): a comment or a body edit is newer than the latest "🔬 Grill / refinement results" comment. ` +
+      `Issue spec changed after the latest grill (${SPEC_CHANGED_SINCE_GRILL_REASON}): a comment or body edit came after what the latest "🔬 Grill / refinement results" comment covers. ` +
       "Re-grill the issue so the new content is folded into the body and its AC / DoD matrix " +
       "(rule GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL; e.g. run `/dev-loops:loop-grill <issue> --auto` (or `/loop-grill <issue> --auto` in the dev-loops repo itself)) — refusing to enqueue a spec the grill has not seen.";
     return { action: auto ? "divert" : "block", reason, missing: ["grill pass after the latest spec change"] };

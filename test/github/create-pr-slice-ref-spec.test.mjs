@@ -28,16 +28,16 @@ const CONFORMANT = [
   "## Acceptance criteria", "- [ ] works", "", "## Definition of done", "- [ ] tests pass", "", "## Non-goals", "- y", "",
 ].join("\n");
 
-test("create-pr refuses a Refs slice body that lacks the spec sections", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-pr-refs-slice-refuse-"));
+test("create-pr warns on a Refs slice body that lacks the spec sections and still creates the PR", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-pr-refs-slice-warn-"));
   try {
-    const { env } = await writeGhStub(tempDir, []);
+    const { env } = await writeGhStub(tempDir, [ISSUE_READ, { stdout: "https://github.com/owner/repo/pull/1\n" }]);
     const result = await runNode([...baseArgs, "--body", "Refs #123 [slice: m1]"], { env });
-    assert.equal(result.code, 1);
-    const { error } = JSON.parse(result.stderr);
-    assert.match(error, /validate-pr-body-spec/);
-    assert.match(error, /missing_explicit_non_goals/);
-    assert.match(error, /missing_acceptance_criteria/);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /\[create-pr\] warning: tracker-backed PR body fails the PR-description contract/);
+    assert.match(result.stderr, /validate-pr-body-spec/);
+    assert.match(result.stderr, /missing_explicit_non_goals/);
+    assert.match(result.stderr, /missing_objective/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

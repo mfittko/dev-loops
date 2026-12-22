@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { classifyValidationCommand, resolveTargetedValidation } from "../src/loop/validation-classify.mjs";
+import { classifyValidationCommand, resolveTargetedValidation, selectAutoValidation } from "../src/loop/validation-classify.mjs";
 
 test("validation commands have one shared classification", () => {
   const cases = [
@@ -107,6 +107,20 @@ test("a mapped path mixed with an empty-command unregistered-ui path still needs
 
 test("a mapped path mixed with an unsafe -rpwn templated path still needs full validation", () => {
   assert.deepEqual(resolveTargetedValidation(["packages/core/src/loop/validation-classify.mjs", "packages/core/test/-rpwn.test.mjs"]), { profile: "full-repository", commands: [], gateSuites: [] });
+});
+
+test("selectAutoValidation: targeted only when nothing is deleted and every changed path has its own gate suite", () => {
+  const validationPaths = [
+    { match: "docs/**", surface: "docs", commands: ["bun run test:docs"] },
+    { match: "src/**", surface: "src", commands: ["node --test {path}"] },
+  ];
+  const select = (changedPaths, deletedPaths = []) => selectAutoValidation({ changedPaths, deletedPaths, validationPaths });
+  const full = { profile: "full-repository", gateSuites: [] };
+  assert.deepEqual(select(["docs/a.md"]), { profile: "targeted", gateSuites: ["test:docs"] });
+  assert.deepEqual(select(["docs/a.md"], ["docs/a.md"]), full);
+  assert.deepEqual(select(["docs/a.md", "src/x.mjs"]), full);
+  assert.deepEqual(select(["docs/a.md", "mystery.bin"]), full);
+  assert.deepEqual(select([]), full);
 });
 
 test("readValidationPaths probes the .devloops family and parses .json as JSON", async () => {

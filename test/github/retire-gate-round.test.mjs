@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
 import { retireGateRound, parseRetireGateRoundArgs } from "../../scripts/github/retire-gate-round.mjs";
+import { buildGateEmitPlanPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
 import { dispatchPromptLayoutRecordPath, recordDispatchPromptLayout } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
 import { bindCompactReference } from "../_helpers.mjs";
@@ -581,5 +583,143 @@ test("a findings-file move failure leaves the sentinel live and records the move
     assert.equal(record.partial, true);
     assert.deepEqual(record.findingsFiles, [findingsFiles[0]]);
     assert.deepEqual(record.scopes, [scope]);
+  });
+});
+
+// --round-id binds a retirement to the round the keyed emit plan records (the live plan or its .prior sidecar).
+const ROUND_KEY = { repo: "o/r", pr: 5, gate: "draft_gate", headSha: HEAD_A };
+const roundArgs = (roundId, extra = {}) => ({ ...ROUND_KEY, reason: "round bound", roundId, ...extra });
+const RECOVERY = "Run `loop gate-coordination --repo o/r --pr 5` to re-read the round";
+
+async function writeEmitPlanFile(tmpRoot, roundId, { sidecar = false } = {}) {
+  const planPath = buildGateEmitPlanPath({ ...ROUND_KEY, tmpRoot }) + (sidecar ? ".prior" : "");
+  await mkdir(path.dirname(planPath), { recursive: true });
+  await writeFile(planPath, JSON.stringify({ roundId, units: [] }), "utf8");
+  return planPath;
+}
+
+async function snapshotTree(dir) {
+  const names = (await readdir(dir, { recursive: true })).sort();
+  return Promise.all(names.map(async (name) => [name, (await lstat(path.join(dir, name))).isFile() ? await readFile(path.join(dir, name), "utf8") : null]));
+}
+
+test("parseRetireGateRoundArgs: --round-id needs --repo and --pr and a non-blank value", () => {
+  const base = ["--gate", "draft_gate", "--head-sha", HEAD_A, "--reason", "x", "--no-findings-artifacts"];
+  assert.throws(() => parseRetireGateRoundArgs([...base, "--round-id", "r1"]), /--round-id requires --repo and --pr/);
+  assert.throws(() => parseRetireGateRoundArgs([...base, "--round-id", "r1", "--repo", "o/r"]), /--round-id requires --repo and --pr/);
+  assert.throws(() => parseRetireGateRoundArgs([...base, "--round-id", "r1", "--pr", "5"]), /--round-id requires --repo and --pr/);
+  assert.throws(() => parseRetireGateRoundArgs([...base, "--round-id", "   ", "--repo", "o/r", "--pr", "5"]), /--round-id must not be empty/);
+  assert.throws(() => parseRetireGateRoundArgs([...base, "--round-id", "", "--repo", "o/r", "--pr", "5"]), /Missing value for --round-id/);
+  assert.equal(parseRetireGateRoundArgs([...base, "--round-id", " r1 ", "--repo", "o/r", "--pr", "5"]).roundId, "r1");
+  assert.equal(parseRetireGateRoundArgs(base).roundId, null);
+});
+
+test("--round-id refuses round_mismatch for another round or no plan, moves nothing and writes no record", async () => {
+  await withTmpRoot(async (tmpRoot) => {
+    await writeFile(path.join(tmpRoot, sentinelName("draft-gate-scope", HEAD_A)), "{}\n", "utf8");
+    await writeEmitPlanFile(tmpRoot, "r-new");
+    const before = await snapshotTree(tmpRoot);
+    const mismatch = await retireGateRound({ ...roundArgs("r-old"), noFindingsArtifacts: true, tmpRoot }).catch((e) => e);
+    assert.equal(mismatch.refusal, "round_mismatch");
+    assert.match(mismatch.message, /round_mismatch/);
+    assert.equal(mismatch.recovery, RECOVERY);
+    assert.deepEqual(await snapshotTree(tmpRoot), before, "no file moved, none written");
+
+    await rm(buildGateEmitPlanPath({ ...ROUND_KEY, tmpRoot }));
+    const beforeMissing = await snapshotTree(tmpRoot);
+    const missing = await retireGateRound({ ...roundArgs("r-old"), noFindingsArtifacts: true, tmpRoot }).catch((e) => e);
+    assert.equal(missing.refusal, "round_mismatch");
+    assert.match(missing.message, /no readable keyed emit plan/);
+    assert.equal(existsSync(path.join(tmpRoot, "retired-gate-rounds")), false);
+    assert.deepEqual(await snapshotTree(tmpRoot), beforeMissing, "the missing-plan refusal moves nothing");
+  });
+});
+
+test("--round-id reads the .prior sidecar when the live plan is gone and records roundId in retirement.json", async () => {
+  await withTmpRoot(async (tmpRoot) => {
+    await writeFile(path.join(tmpRoot, sentinelName("draft-gate-scope", HEAD_A)), "{}\n", "utf8");
+    await writeEmitPlanFile(tmpRoot, "r1", { sidecar: true });
+    const result = await retireGateRound({ ...roundArgs("r1"), noFindingsArtifacts: true, tmpRoot });
+    assert.equal(result.noop, false);
+    assert.equal(result.retired, 1);
+    const record = JSON.parse(await readFile(path.join(result.retirementDir, "retirement.json"), "utf8"));
+    assert.equal(record.roundId, "r1");
+    assert.equal(record.partial, false);
+  });
+});
+
+test("a repeat of a successful --round-id command with --findings-dir is a no-op that returns the first retirementDir", async () => {
+  await withTmpRoot(async (tmpRoot) => {
+    await writeFile(path.join(tmpRoot, sentinelName("draft-gate-scope", HEAD_A)), "{}\n", "utf8");
+    const findingsDir = buildGateReviewsDir({ ...ROUND_KEY, tmpRoot });
+    await mkdir(findingsDir, { recursive: true });
+    await writeFile(path.join(findingsDir, "scope.json"), "{}\n", "utf8");
+    await writeEmitPlanFile(tmpRoot, "r1");
+    const first = await retireGateRound({ ...roundArgs("r1"), findingsDir, tmpRoot });
+    assert.equal(first.noop, false);
+    assert.equal(existsSync(findingsDir), false, "the first run moved the findings directory");
+    const rounds = await readdir(path.join(tmpRoot, "retired-gate-rounds", HEAD_A));
+    const repeat = await retireGateRound({ ...roundArgs("r1"), findingsDir, tmpRoot });
+    assert.equal(repeat.noop, true);
+    assert.equal(repeat.retirementDir, first.retirementDir);
+    assert.deepEqual(await readdir(path.join(tmpRoot, "retired-gate-rounds", HEAD_A)), rounds, "the repeat adds no retirement directory");
+    // Without --round-id the same repeat keeps failing on the moved --findings-dir path.
+    await assert.rejects(retireGateRound({ ...ROUND_KEY, reason: "x", findingsDir, tmpRoot }), /is not an existing directory/);
+  });
+});
+
+test("a partial record, another gate's record, another round's record or a malformed record does not produce the --round-id no-op", async () => {
+  await withTmpRoot(async (tmpRoot) => {
+    const writeRecord = async (n, text) => {
+      const dir = path.join(tmpRoot, "retired-gate-rounds", HEAD_A, `round-${n}`);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "retirement.json"), text, "utf8");
+    };
+    await writeRecord(1, JSON.stringify({ gate: "draft_gate", roundId: "r1", partial: true }));
+    await writeRecord(2, JSON.stringify({ gate: "pre_approval_gate", roundId: "r1", partial: false }));
+    await writeRecord(3, JSON.stringify({ gate: "draft_gate", roundId: "other", partial: false }));
+    await writeRecord(4, "{ malformed");
+    await writeFile(path.join(tmpRoot, sentinelName("draft-gate-scope", HEAD_A)), "{}\n", "utf8");
+    await writeEmitPlanFile(tmpRoot, "r1");
+    const result = await retireGateRound({ ...roundArgs("r1"), noFindingsArtifacts: true, tmpRoot });
+    assert.equal(result.noop, false);
+    assert.equal(result.retired, 1);
+    assert.equal(path.basename(result.retirementDir), "round-5");
+  });
+});
+
+test("a newer emission at the same head makes the older --round-id command refuse, even after its retirement record exists", async () => {
+  await withTmpRoot(async (tmpRoot) => {
+    await writeFile(path.join(tmpRoot, sentinelName("draft-gate-scope", HEAD_A)), "{}\n", "utf8");
+    await writeEmitPlanFile(tmpRoot, "r1");
+    await retireGateRound({ ...roundArgs("r1"), noFindingsArtifacts: true, tmpRoot });
+    await writeEmitPlanFile(tmpRoot, "r2"); // a later emission, --pending included, writes a new roundId
+    const stale = await retireGateRound({ ...roundArgs("r1"), noFindingsArtifacts: true, tmpRoot }).catch((e) => e);
+    assert.equal(stale.refusal, "round_mismatch");
+    assert.equal(stale.recovery, RECOVERY);
+  });
+});
+
+test("CLI: a --round-id mismatch exits 1 with the refusal shape, and the help documents the flag", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const scriptPath = path.resolve("scripts/github/retire-gate-round.mjs");
+  const run = (args) => spawnSync((Bun.which("node") ?? "node"), [scriptPath, ...args], { encoding: "utf8" });
+  await withTmpRoot(async (tmpRoot) => {
+    await writeEmitPlanFile(tmpRoot, "r-new");
+    const args = ["--gate", "draft_gate", "--head-sha", HEAD_A, "--reason", "x", "--no-findings-artifacts", "--tmp-root", tmpRoot, "--repo", "o/r", "--pr", "5"];
+    const refused = run([...args, "--round-id", "r-old"]);
+    assert.equal(refused.status, 1);
+    const body = JSON.parse(refused.stderr);
+    assert.deepEqual(Object.keys(body).sort(), ["error", "ok", "recovery", "refusal"]);
+    assert.equal(body.ok, false);
+    assert.equal(body.refusal, "round_mismatch");
+    assert.equal(body.recovery, RECOVERY);
+    const noRepo = run(["--gate", "draft_gate", "--head-sha", HEAD_A, "--reason", "x", "--no-findings-artifacts", "--round-id", "r1"]);
+    assert.equal(noRepo.status, 1);
+    assert.match(noRepo.stderr, /--round-id requires --repo and --pr/);
+    const help = run(["--help"]).stdout;
+    assert.match(help, /--round-id <id>/);
+    assert.match(help, /round_mismatch/);
+    assert.match(help, /noop: true with that record's/);
   });
 });

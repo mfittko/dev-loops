@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -33,7 +33,7 @@ import {
 import { commentDeferredFindings, fingerprintFinding } from "../github/_gate-finding-surface.mjs";
 import { resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
-import { buildGateEmitPlanPath } from "../github/_gate-artifact-paths.mjs";
+import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mjs";
 import { resolveFindingsInput } from "../github/_findings-input.mjs";
 import { raiseVerdictForActedCopilotBlock, withPinnedCopilotBodyCluster, withoutCopilotBodyDecision } from "../github/_copilot-body-disposition.mjs";
@@ -120,11 +120,16 @@ Inputs:
                                stamped thread by its thread marker plus resolving reply). This tool never
                                creates an issue. A re-run does not append a fingerprint
                                the target already lists. A target that came from the
-                               closing relationship is released after its comment: the PR
-                               body stops closing it (ADR 3892) and the result carries
+                               closing relationship is released after its comment when a
+                               Non-goals reopen line in the PR body names it (a non-last
+                               slice): the PR body stops closing it (ADR 3892). A last
+                               slice keeps its closing reference (ADR 4122; merge-pr files
+                               a follow-up issue after the merge). The result carries
                                closingRelationship { issue, released, reason, recovery }.
   --tmp-root <path>            Ledger root for the round count and prior-round reads; pass the
-                               ledger writer's --tmp-root. Default: the main checkout's tmp/.
+                               ledger writer's --tmp-root. A draft_gate or pre_approval_gate
+                               stop for a human spec decision writes gate-human-decisions/<repo slug>/pr-<n>/<gate>-<head>.json
+                               under this root. Default: the main checkout's tmp/.
   --context-tmp-root <path>    Root of the round's gate-context bundle and keyed emit plan; pass the
                                ledger writer's --context-tmp-root. Default: tmp/.
   --repo-root <path>           Root used to resolve relative --findings-file /
@@ -421,7 +426,7 @@ export function questionsForHandback(enriched) {
  * @param {Array<object>} findings — the flat consolidated findings array (already unwrapped)
  * @param {object} judgeVerdict — the judge agent's verdict artifact (JSON object)
  * @param {string} headSha — the round's current head (the verdict must be current-head)
- * @param {{ pastCap?: boolean, round?: number }} [options] — `pastCap` receives the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate only (the draft gate floors a low at reject from round 2, ADR 0339)
+ * @param {{ pastCap?: boolean, round?: number }} [options] — `pastCap` receives the `lowFixCapped` state from `resolveDraftRoundCap`; it only stops the low-defer floor (reject from round 2, ADR 0339) and rejects an all-nit act
  * @returns {{ enriched: Array<object>, act: Array<object>, scopeDrift: object,
  *             counts: { act: number, defer: number, reject: number } (act excludes evidence-only remedies), headSha: string }}
  */
@@ -520,7 +525,7 @@ function validateFindingsArray(parsed, flagLabel) {
  * already the judge-pass's own fresh copy from `applyJudgeDispositions`). A
  * re-run does not append a fingerprint the target already lists.
  */
-async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider, operatorDeferred = [] }, deps) {
+async function applyDeferralComment(enriched, { repo, pr, trackerProvider, operatorDeferred = [] }, deps) {
   for (const f of enriched) {
     f.fingerprint = fingerprintFinding(f);
   }
@@ -537,15 +542,6 @@ async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider,
   })).filter((entry) => !seen.has(entry.fingerprint) && seen.add(entry.fingerprint));
   const { issueNumber, closingRelationship } = await commentDeferredFindings({ repo, pr, entries, trackerProvider }, deps);
   for (const f of deferred) f.followUpIssueNumber = issueNumber;
-  // GATE-EXEC-LOW-ROUND-FLOOR: a pre_approval_gate low_floor defer needs a target other than the PR itself; with none the whole cluster (nit members included) is a reject.
-  if (gate === "pre_approval_gate" && issueNumber === pr) {
-    for (const f of enriched) {
-      if (f.judgeDisposition !== "defer" || !f.judgeReason?.startsWith("low_floor ")) continue;
-      f.judgeDisposition = "reject";
-      delete f.followUpDraft;
-      delete f.followUpIssueNumber;
-    }
-  }
   return closingRelationship;
 }
 
@@ -628,7 +624,7 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
   }
   if (validated.specDigest !== specDigest) {
     throw new Error(
-      `spec-authority verdict.specDigest ${JSON.stringify(validated.specDigest)} does not match the current spec digest ${JSON.stringify(specDigest)} — re-judge against the current spec (fail closed). Recovery: re-run the round from gate runbook step 3 at this head; after a spec-decision stop, step 3 reports \`rejudge\` and only the judge re-runs when the prefix bytes are unchanged (a linked-issue spec edit changes the evidence hash in the prefix and retires the round)`,
+      `spec-authority verdict.specDigest ${JSON.stringify(validated.specDigest)} does not match the current spec digest ${JSON.stringify(specDigest)} — re-judge against the current spec (fail closed). Recovery: re-run the round from gate-coordinator role template step 3 at this head; after a spec-decision stop, step 3 reports \`rejudge\` and only the judge re-runs when the prefix bytes are unchanged (a linked-issue spec edit changes the evidence hash in the prefix and retires the round)`,
     );
   }
   if (validated.headSha !== headSha) {
@@ -727,6 +723,9 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
     outcomeCounts: validated.outcomeCounts,
     humanDecisionRequired: validated.humanDecisionRequired,
     humanDecisionIndices: validated.humanDecisionIndices,
+    humanDecisionFindings: validated.decisions
+      .filter((d) => d.requiresHumanDecision)
+      .map((d) => ({ fingerprint: fingerprintFinding(findings[d.index]), rationale: d.rationale })),
     findingConflictIndices,
     remediationConflictIndices,
     invalidation,
@@ -920,6 +919,15 @@ export async function judgePassCli(
     throw new Error(`--spec-file/--content-digest (${specAuthority.specDigest}, ${specAuthority.contentDigest}) differ from the judge work order's pinned authority (${pinned.specDigest}, ${pinned.contentDigest}); re-emit the judge work order and re-run the judge`);
   }
   if (specAuthority && specAuthority.humanDecisionRequired) {
+    // Ledger root wins over the worktree: the record outlives a lost linked worktree. A temp file plus rename leaves no half record; a same-head rerun stops again and rewrites it.
+    // The reader skips the review gate, so a review stop writes no record.
+    if (options.gate !== "review") {
+      const recordPath = path.resolve(resolvedRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot) }));
+      await mkdir(path.dirname(recordPath), { recursive: true });
+      const tempPath = `${recordPath}.${process.pid}.tmp`;
+      await writeFile(tempPath, `${JSON.stringify({ repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha, specDigest: specAuthority.specDigest, findings: specAuthority.humanDecisionFindings }, null, 2)}\n`, "utf8");
+      await rename(tempPath, recordPath);
+    }
     return {
       ok: false,
       humanDecisionRequired: true,
@@ -992,7 +1000,7 @@ export async function judgePassCli(
   } else {
     closingRelationship = await applyDeferralComment(
       result.enriched,
-      { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
+      { repo: options.repo, pr: Number(options.pr), trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
       { env, ghCommand, run, commentIssue },
     );
     result.counts = countByDisposition(result.enriched);

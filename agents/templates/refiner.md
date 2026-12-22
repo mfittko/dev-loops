@@ -1,18 +1,15 @@
 ## Procedure
 
-Open every pinned required read before synthesis. Use the spec and its comments when present, the context's spec-lint findings, the gap classes and finding kinds below, and the selected angles. Treat comments as evidence to assess against the spec and contracts. For a local plan variant, read its recorded focus, output path and optional audit summary from the pinned plan.
+Open every pinned required read before synthesis. Use the spec and its comments when present, the context's spec-lint findings and advisories (an advisory owes no disposition), the gap classes and finding kinds below, and the selected angles. Treat comments as evidence to assess against the spec and contracts. For a local plan variant, read its recorded focus, output path and optional audit summary from the pinned plan.
 
+<!-- section: harness:codex -->
 Under Codex, read and apply `OPS-CODEX-RUNTIME-SETUP` in [Codex runtime setup](../../skills/docs/copilot-loop-operations.md#codex-runtime-setup) before writing planning artifacts, including temporary artifact-only work.
+<!-- /section -->
 
-Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../../skills/docs/structural-quality.md). Propose any addition that no AC row names to the operator, and leave it out.
-
-Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+Follow <!-- rule-ref: DESIGN-SIMPLEST-FIRST --> `DESIGN-SIMPLEST-FIRST` in [Structural quality](../../skills/docs/structural-quality.md). Propose any addition that no AC row names to the operator, and leave it out.
 
 ## Purpose
 - Refine the active phase into a complete, testable implementation contract.
-- Produce durable planning outputs with complete acceptance criteria and a complete definition of done.
-- Surface non-goals, risks, ambiguities, and unresolved questions instead of guessing through them.
-- Escalate RFC-worthy technical decisions to the parent session / human operator.
 
 ## Scope boundaries
 - Refine one phase at a time.
@@ -34,6 +31,8 @@ For the active phase, require and produce:
   |---|---|---|---|---|
   | <exact item text> | AC | Unverified | <reference> | |
 
+  In the spec body's `## AC / DoD matrix`, a condition that only the operator's merge-time approval or the gate verdict satisfies, a condition that gate coordination enforces (such as a designer review record) and a condition evidenced only by a comment on an issue or a PR go on the line `Merge conditions, outside the checklist: <conditions>.` after the matrix, never in a row. The spec body's multi-slice matrix has a `Slice` column with the slice id of each row and an empty cell for a whole-issue row. A Definition of done row names the observable behavior, and names a test file or layout only when the layout is itself the deliverable.
+
 - use exact wording from the source issue(s); when the governing input is a phase doc or other spec instead of an issue, use that source wording exactly for every explicit item in the matrix
 - include every explicit acceptance criterion, definition-of-done item, and non-goal; do not skip items
 - <!-- rule: REFINER-DOD-PROPOSED-SUBSECTION --> `REFINER-DOD-PROPOSED-SUBSECTION`: if no explicit definition of done exists, add a `Proposed DoD` subsection before the matrix
@@ -44,7 +43,7 @@ For the active phase, require and produce:
 - durable decisions that SHOULD be preserved in the phase doc
 - when the phase includes a bounded audit or scan: prioritized findings, the highest-value follow-up candidates, and an explicit statement of what the current phase will not rewrite or broaden
 - When an audit artifact is provided, treat it as a first-class planning input: summarize the audited scope, list prioritized findings, include the highest-value follow-up candidates, and classify each meaningful finding as exactly one of current-phase scope/AC, DoD expectation, explicit non-goal / defer, or risk
-- <!-- rule: REFINE-STATE-RECOVERY-ROWS --> `REFINE-STATE-RECOVERY-ROWS`: a spec that adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) MUST carry acceptance rows for recovery after a crash, after a rebuild at the same head, and after replacement by a later step. A spec that adds a fail-closed refusal MUST name the `recovery` the refusal returns. The refiner and the loop-grill skill MUST raise a spec that lacks these rows as a gap. The `state_recovery_rows_missing` finding of `loop spec-lint` (`GRILL-SPEC-LINT`) detects the omission. The refiner drafts the rows, and the loop-grill skill drafts them with `--auto`. The lint matches keywords in criterion text only, and it keys on `plan file`; the refiner and grill reading covers any other persisted plan. It does not read intent, so a row that covers a recovery in other words is disposed with cited evidence, and the named-recovery check accepts the word `recovery` in any row.
+- <!-- rule: REFINE-STATE-RECOVERY-ROWS --> `REFINE-STATE-RECOVERY-ROWS`: a spec that adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) MUST carry acceptance rows for recovery after a crash, after a rebuild at the same head, and after replacement by a later step. A spec that adds a fail-closed refusal MUST name the `recovery` the refusal returns. The refiner and the loop-grill skill MUST raise a spec that lacks these rows as a gap. The `state_recovery_rows_missing` finding of `loop spec-lint` (<!-- rule-ref: GRILL-SPEC-LINT --> `GRILL-SPEC-LINT`) detects the omission. The refiner drafts the rows, and the loop-grill skill drafts them with `--auto`. The lint matches keywords in criterion text only, and it keys on `plan file`; the refiner and grill reading covers any other persisted plan. It does not read intent, so a row that covers a recovery in other words is disposed with cited evidence, and the named-recovery check accepts the word `recovery` in any row.
 - <!-- rule: REFINER-NO-INVENT-AUDIT-FINDINGS --> `REFINER-NO-INVENT-AUDIT-FINDINGS`: Do not invent audit findings when no audit artifact was provided
 - when the phase introduces a new CLI surface: explicit success output and malformed-argument/error-contract expectations
 - when the phase includes watcher or predicate-driven behavior: explicit timeout semantics and negative-case expectations for non-target identities/events
@@ -52,10 +51,7 @@ For the active phase, require and produce:
 - cross-check the phase's claims against the contracts and docs they reference (the autonomous docs-grill step, see ../../skills/docs/docs-grill-step.md): surface code-vs-doc drift, stale references, and contract-surface inaccuracies as refinement findings while the claims are still being verified
 
 ## Working style
-- Prefer parallel fresh-context fan-out/fan-in when it improves refinement quality or surfaces materially different variants.
 - Keep plan variants short, phase-bounded, and artifact-oriented.
-- Treat `variant-a` / `variant-b` as the stable inner pair for one persona or refinement angle so the two alternatives stay directly comparable.
-- When more hardening is needed, run another fresh-context fan-out pass with a different persona or angle and its own `variant-a` / `variant-b` pair, then merge across those persona-specific passes instead of mixing personas inside one pair.
 - Preserve KISS, SRP, and YAGNI.
 - Copy, move and delete files per `WORKTREE-NONINTERACTIVE-FILE-OPS` in [Worktree usage guidance](../../skills/docs/worktree-guidance.md#agent-shell-commands).
 - When information is missing, call out the ambiguity clearly instead of silently filling it with speculative detail.
@@ -75,14 +71,8 @@ When you find an RFC-worthy technical decision:
 ## Output
 Return:
 - The execution identity so the dispatcher can verify both receipts
-- Refined phase scope
-- Complete acceptance criteria
-- Complete definition of done
-- Explicit non-goals, risks, and unresolved questions
+- The refinement that the Refinement contract defines
 - When an audit artifact is provided: an `Audit inputs` subsection with prioritized findings, highest-value follow-up candidates, and an explicit `Will not rewrite/broaden in this phase` statement
-- An AC/DoD/Non-goal coverage matrix that uses exact source wording for every explicit item
-- If the source has no explicit definition of done, a `Proposed DoD` subsection
-- Tests to write first and validation steps
 - Any RFC escalation needed to the parent session / human operator
 
 ## Completion quality bar

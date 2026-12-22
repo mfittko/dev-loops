@@ -27,14 +27,17 @@ import { open } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
 import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/config";
-import { driveUiReview, MUST_FIX, isAbortedRequestFailure, isErrorResponseStatus, PAGE_ERROR_STACK_MAX_CHARS, DRIVE_SESSION_HEADER } from "@dev-loops/core/loop/ui-review-drive";
+import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { readLightTrack as readLightTrackGrant } from "../github/_gate-light-track-grant.mjs";
+import { driveUiReview, driveUiReviewLight, MUST_FIX, isAbortedRequestFailure, isErrorResponseStatus, PAGE_ERROR_STACK_MAX_CHARS, DRIVE_SESSION_HEADER } from "@dev-loops/core/loop/ui-review-drive";
 import { captureNamedUiState, launchWebkit, toStopReason } from "./ui-review-capture.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
   ui-review-drive.mjs --repo-root <p> --app-url <url> --output-dir <p> [--changed-path <p> ...] [--out <p>]
+  ui-review-drive.mjs --repo-root <p> --app-url <url> --output-dir <p> --profile light --pr <n> [--repo <slug>] [--out <p>]
 Authenticate as the target role and drive the changed UI flows headless (WebKit),
 capturing step screenshots + error-response/pageerror/server-log failures (Stage 2 of the ui_review route).
 Required:
@@ -44,6 +47,11 @@ Required:
 Optional:
   --changed-path <p>   A changed file path (repeatable); drives the changed-flow selection heuristic.
   --out <p>            Also write the result JSON to <p> (pass it to the next stage; no shell redirect).
+  --profile light      Drive the uiReview.light matrix (states x viewports x locales) instead of the flows. Requires --pr and a
+                       verified light-track grant for that PR; ignores uiReview.flows and --changed-path. The result adds
+                       "coverage": { expected, captured, missing } (cells { state, viewport, locale }).
+  --pr <n>             PR number whose light-track grant gates --profile light.
+  --repo <slug>        Repository slug for the grant check (auto-detected from the git remote of --repo-root when omitted).
   -h, --help           Show this help.
 Output (stdout, JSON):
   { "ok": bool, "stopped": bool, "stopReason": string|null,
@@ -53,13 +61,16 @@ Output (stdout, JSON):
   each rowManifest record (a mutating step), so Stage-5 teardown can drop exactly those rows.
   On the walk (non-stopped) path the envelope also carries "screensSkipped": number
   (steps dropped past the maxScreenshots cap).
+  With --profile light, the grant stop and the missing uiReview.light stop also carry
+  "recovery": string (the grant reader's recovery on the grant stop, "operator" on the missing
+  recipe stop).
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = buildParseError(USAGE);
 
 export function parseUiReviewDriveCliArgs(argv) {
-  const options = { help: false, repoRoot: undefined, appUrl: undefined, outputDir: undefined, changedPaths: [] };
+  const options = { help: false, repoRoot: undefined, appUrl: undefined, outputDir: undefined, changedPaths: [], profile: undefined, pr: undefined, repo: undefined };
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -69,6 +80,9 @@ export function parseUiReviewDriveCliArgs(argv) {
       "output-dir": { type: "string" },
       "changed-path": { type: "string", multiple: true },
       out: { type: "string" },
+      profile: { type: "string" },
+      pr: { type: "string" },
+      repo: { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -99,12 +113,18 @@ export function parseUiReviewDriveCliArgs(argv) {
       continue;
     }
     if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
+    if (token.name === "profile") { options.profile = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
+    if (token.name === "pr") { options.pr = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr", parseError); continue; }
+    if (token.name === "repo") { options.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (!options.appUrl) throw parseError("Missing required --app-url");
   if (!options.outputDir) throw parseError("Missing required --output-dir");
+  if (options.profile !== undefined && options.profile !== "light") throw parseError(`Unknown --profile "${options.profile}"; the accepted form is --profile light --pr <n> [--repo <slug>]`);
+  if (options.profile === "light" && options.pr === undefined) throw parseError("--profile light requires --pr <n> (accepted form: --profile light --pr <n> [--repo <slug>])");
+  if (options.profile === undefined && (options.pr !== undefined || options.repo !== undefined)) throw parseError("--pr and --repo apply to --profile light only (accepted form: --profile light --pr <n> [--repo <slug>])");
   return options;
 }
 
@@ -364,12 +384,35 @@ export async function runCli(argv = process.argv.slice(2), {
   stdout = process.stdout,
   stderr = process.stderr,
   importPlaywright,
-  launchBrowser = () => launchWebkit(importPlaywright ? { importPlaywright } : {}),
+  launchBrowser = (launchOptions) => launchWebkit({ ...launchOptions, ...(importPlaywright && { importPlaywright }) }),
+  readLightTrack = readLightTrackGrant,
 } = {}) {
   const options = parseUiReviewDriveCliArgs(argv);
   if (options.help) {
     stdout.write(`${USAGE}\n`);
     return;
+  }
+
+  const stopped = (stopReason, extra = {}) => {
+    const result = {
+      ok: false, stopped: true, stopReason, steps: [], captures: [], failures: [], caps: {},
+      appUrl: options.appUrl ?? null, driveSession: null, rowManifest: [], logs: [], recovery: "operator", ...extra,
+    };
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
+  };
+
+  const light = options.profile === "light";
+  if (light) {
+    // Grant check before any browser launch: a light review stands in for the full flow walk only on a PR with a verified grant.
+    const rawRepo = options.repo || detectRepoSlug(options.repoRoot);
+    if (!rawRepo) throw parseError("Repo auto-detection failed. Set origin remote or use --repo.");
+    const repo = normalizeRepoSlug(rawRepo, { errorMessage: "--repo must match <owner/name>" });
+    const grant = await readLightTrack({ repo, pr: options.pr, boundary: "dispatch" });
+    if (!grant.granted) {
+      // No `failures` entry: a missing grant is no defect in the PR (see the unavailable-runner stop below).
+      stopped(`no verified light-track grant for PR #${options.pr} in ${repo}; run the drive without --profile for the full flow walk`, { recovery: grant.recovery ?? "operator" });
+      return;
+    }
   }
 
   const { config } = await loadDevLoopConfig({ repoRoot: options.repoRoot });
@@ -395,6 +438,13 @@ export async function runCli(argv = process.argv.slice(2), {
     return;
   }
 
+  if (light && !recipe.light) {
+    stopped("no light recipe: the branch declares no uiReview.light matrix (states + viewports)", {
+      failures: [{ kind: "drive-recipe-missing", severity: MUST_FIX, message: "declare uiReview.light (states + viewports, optional locales) in .devloops" }],
+    });
+    return;
+  }
+
   const serverLogPath = recipe.serverLogPath ? path.resolve(options.repoRoot, recipe.serverLogPath) : null;
   const logTail = openServerLogTail(serverLogPath, { log: (msg) => stderr.write(`[ui-review-drive] ${msg}\n`) });
 
@@ -405,7 +455,7 @@ export async function runCli(argv = process.argv.slice(2), {
 
   let browser;
   try {
-    browser = await launchBrowser();
+    browser = await launchBrowser({ repoRoot: options.repoRoot });
   } catch (err) {
     // An unavailable runner (Playwright or the WebKit binary absent) is a gap in
     // THIS machine's setup, not a defect in the PR — so it stops the walk with a
@@ -432,29 +482,43 @@ export async function runCli(argv = process.argv.slice(2), {
     return;
   }
   try {
-    const context = await browser.newContext({ extraHTTPHeaders: { [DRIVE_SESSION_HEADER]: driveSession } });
-    const page = await context.newPage();
-    const { getCapturedEvents, sliceCapturedEvents } = attachPageListeners(page);
-    const result = await driveUiReview(
-      {
-        appUrl: options.appUrl,
-        login: recipe.login,
-        flows: recipe.flows,
-        interstitials: recipe.interstitials,
-        changedPaths: options.changedPaths,
-        serverLogExceptionPattern: recipe.serverLogExceptionPattern,
-        caps: recipe.caps,
-        driveSession,
-      },
-      {
-        authenticate: () => authenticate({ page, login: recipe.login, interstitials: recipe.interstitials }),
-        dismissInterstitials: ({ interstitials }) => dismissInterstitials({ page, interstitials }),
-        runStep: makeRunStep({ page, outputDir: options.outputDir, sliceCapturedEvents, repoRoot: options.repoRoot, log: (msg) => stderr.write(`[ui-review-drive] ${msg}\n`) }),
-        getCapturedEvents,
-        readServerLogTail: () => logTail.read(),
-        log: (msg) => stderr.write(`[ui-review-drive] ${msg}\n`),
-      },
-    );
+    const log = (msg) => stderr.write(`[ui-review-drive] ${msg}\n`);
+    // One browser context per session: the full drive opens one; the light drive opens one per locale.
+    const openSession = async (locale, tail) => {
+      const context = await browser.newContext({ extraHTTPHeaders: { [DRIVE_SESSION_HEADER]: driveSession }, ...(locale && { locale }) });
+      const page = await context.newPage();
+      const { getCapturedEvents, sliceCapturedEvents } = attachPageListeners(page);
+      return {
+        seams: {
+          authenticate: () => authenticate({ page, login: recipe.login, interstitials: recipe.interstitials }),
+          dismissInterstitials: ({ interstitials }) => dismissInterstitials({ page, interstitials }),
+          runStep: makeRunStep({ page, outputDir: options.outputDir, sliceCapturedEvents, repoRoot: options.repoRoot, log }),
+          getCapturedEvents,
+          readServerLogTail: () => tail.read(),
+          log,
+        },
+        dispose: () => context.close(),
+      };
+    };
+    const result = light
+      ? await driveUiReviewLight(
+        { light: recipe.light, appUrl: options.appUrl, login: recipe.login, interstitials: recipe.interstitials, serverLogExceptionPattern: recipe.serverLogExceptionPattern, caps: recipe.caps, driveSession },
+        // A tail per locale: each read returns only the bytes appended since its own open, so no log line is classified twice.
+        { openSession: (locale) => openSession(locale, openServerLogTail(serverLogPath, { log })), log },
+      )
+      : await driveUiReview(
+        {
+          appUrl: options.appUrl,
+          login: recipe.login,
+          flows: recipe.flows,
+          interstitials: recipe.interstitials,
+          changedPaths: options.changedPaths,
+          serverLogExceptionPattern: recipe.serverLogExceptionPattern,
+          caps: recipe.caps,
+          driveSession,
+        },
+        (await openSession(null, logTail)).seams,
+      );
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
   } finally {
     await browser.close();

@@ -2138,6 +2138,22 @@ test("a keyed emit plan with no provenance.perAngle fails through parseError and
   }
 });
 
+test("an inline write beside a fan-out emit plan is refused and names --execution-mode fanout_fanin as the recovery", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-findings-inline-beside-fanout-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    const contextDir = path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-52");
+    await mkdir(contextDir, { recursive: true });
+    await writeFile(path.join(contextDir, `draft_gate-${headSha}.emit-plan.json`), JSON.stringify({ ok: true, repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, count: 1, units: [{ angles: ["scope"], group: null }] }), "utf8");
+    await assert.rejects(
+      () => writeGateFindingsLog({ repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, verdict: "clean", findings: "[]", executionMode: "inline_single_agent", inlineReason: "operator_light_track" }, { repoRoot }),
+      /so the round is fanout_fanin\. Recovery: a round that started as fan-out stays fan-out at this head, so finish it with --execution-mode fanout_fanin/,
+    );
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("writeGateFindingsLog rejects a fanout_fanin ledger missing a mandatory angle (AC1, write time)", async () => {
   await withAngleContractRepo(async (repoRoot) => {
     await assert.rejects(
@@ -2363,6 +2379,38 @@ test("#1616: writeGateFindingsLog persists overallVerdict from the {overallVerdi
   }
 });
 
+test("--inline-reason records inlineReason on an inline ledger, is dropped on fanout_fanin and refuses an empty value", async () => {
+  const argv = (...extra) => ["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--head-sha", "a1".repeat(20), "--verdict", "clean", "--findings", "[]", ...extra];
+  assert.equal(parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "  small   diff ")).inlineReason, "small diff");
+  assert.throws(() => parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "   ")), /--inline-reason must be a non-empty string/);
+  assert.throws(() => parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "x".repeat(2001))), /--inline-reason must be at most 2000 characters/);
+  assert.equal(parseWriteGateFindingsLogCliArgs(argv("--inline-reason", "x".repeat(2000))).inlineReason.length, 2000);
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-inline-reason-"));
+  try {
+    const base = { repo: "o/n", pr: 7, headSha: "a1".repeat(20), verdict: "clean", findings: "[]", tmpRoot: tmpDir, inlineReason: "small diff" };
+    const read = async (opts) => JSON.parse(await readFile((await writeGateFindingsLog({ ...base, ...opts })).path, "utf8"));
+    assert.equal((await read({ gate: "draft_gate", executionMode: "inline_single_agent" })).inlineReason, "small diff");
+    assert.equal("inlineReason" in await read({ gate: "review", executionMode: "fanout_fanin" }), false);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("an inline draft_gate and pre_approval_gate ledger records overallVerdict and an inline review ledger does not", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-inline-verdict-"));
+  try {
+    const base = { repo: "o/n", pr: 7, headSha: "a1".repeat(20), verdict: "clean", findings: "[]", tmpRoot: tmpDir, executionMode: "inline_single_agent" };
+    for (const gate of ["draft_gate", "pre_approval_gate"]) {
+      const parsed = JSON.parse(await readFile((await writeGateFindingsLog({ ...base, gate })).path, "utf8"));
+      assert.equal(parsed.overallVerdict, "clean", gate);
+    }
+    const review = JSON.parse(await readFile((await writeGateFindingsLog({ ...base, gate: "review" })).path, "utf8"));
+    assert.equal("overallVerdict" in review, false);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("writeGateFindingsLog persists the wrapper's verifiedItems union in the durable ledger and refuses a malformed one", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-verified-"));
   try {
@@ -2384,6 +2432,66 @@ test("writeGateFindingsLog persists the wrapper's verifiedItems union in the dur
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+// A pre_approval_gate inline round whose context (under the same temp dir) holds `labels`; `labels` undefined writes a context without the field.
+async function withInlineLabelRound(labels, fn) {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-labels-"));
+  try {
+    const round = { repo: "o/n", pr: 7, gate: "pre_approval_gate", headSha: "a1".repeat(20) };
+    const contextPath = buildGateContextPath({ ...round, tmpRoot: tmpDir });
+    await mkdir(path.dirname(contextPath), { recursive: true });
+    await writeFile(contextPath, JSON.stringify(labels === undefined ? { resolvedAngles: [] } : { verifiedItemLabels: labels }), "utf8");
+    const wrapper = (verifiedItems) => JSON.stringify({ overallVerdict: "clean", findings: [], verifiedItems });
+    await fn({ base: { ...round, verdict: "clean", tmpRoot: tmpDir, contextTmpRoot: tmpDir, executionMode: "inline_single_agent" }, wrapper, logPath: buildLogPath({ ...round, tmpRoot: tmpDir }), tmpDir });
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+}
+
+test("writeGateFindingsLog refuses verified_items_mismatch for an inline round with row-id entries, lists entries and labels, and writes no log", async () => {
+  await withInlineLabelRound(["Checked label", "Open label"], async ({ base, wrapper, logPath }) => {
+    const refusal = await writeGateFindingsLog({ ...base, findings: wrapper(["AC9", "DoD4", "Open label"]) }).then(() => null, (error) => error);
+    assert.deepEqual(refusal?.refusalPayload, {
+      ok: false,
+      refusal: "verified_items_mismatch",
+      error: refusal?.message,
+      recovery: "Rewrite verifiedItems in the --findings or --findings-file input with entries copied from `labels`, then re-run this same write-gate-findings-log.mjs command",
+      entries: ["AC9", "DoD4"],
+      labels: ["Checked label", "Open label"],
+    });
+    assert.equal(existsSync(logPath), false);
+  });
+});
+
+test("writeGateFindingsLog writes the inline log when every verifiedItems entry is an exact label", async () => {
+  await withInlineLabelRound(["Checked label", "Open label"], async ({ base, wrapper }) => {
+    const result = await writeGateFindingsLog({ ...base, findings: wrapper([" Checked label ", "Open label"]) });
+    assert.deepEqual(JSON.parse(await readFile(result.path, "utf8")).verifiedItems, ["Checked label", "Open label"]);
+  });
+});
+
+test("writeGateFindingsLog keeps today's behavior for an inline round whose context holds no verifiedItemLabels", async () => {
+  await withInlineLabelRound(undefined, async ({ base, wrapper }) => {
+    const result = await writeGateFindingsLog({ ...base, findings: wrapper(["AC9"]) });
+    assert.deepEqual(JSON.parse(await readFile(result.path, "utf8")).verifiedItems, ["AC9"]);
+  });
+});
+
+test("write-gate-findings-log CLI: the inline verified_items_mismatch refusal prints its typed JSON on stderr, exits 1 and writes no log", async () => {
+  await withInlineLabelRound(["Open label"], async ({ base, wrapper, logPath, tmpDir }) => {
+    const result = await runNodeHelper(writeGateFindingsLogScript, [
+      "--repo", base.repo, "--pr", String(base.pr), "--gate", base.gate, "--head-sha", base.headSha, "--verdict", "clean",
+      "--execution-mode", "inline_single_agent", "--findings", wrapper(["AC9"]), "--tmp-root", tmpDir, "--context-tmp-root", tmpDir,
+    ], { cwd: tmpDir });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.equal(payload.refusal, "verified_items_mismatch");
+    assert.deepEqual(payload.entries, ["AC9"]);
+    assert.deepEqual(payload.labels, ["Open label"]);
+    assert.match(payload.recovery, /copied from `labels`/);
+    assert.equal(existsSync(logPath), false);
+  });
 });
 
 test("#1641: writeGateFindingsLog rejects a --verdict contradicting the wrapper overallVerdict", async () => {
@@ -2660,7 +2768,7 @@ test("writeGateFindingsLog canonicalizes a non-canonical caller --verdict on a b
     const result = await writeGateFindingsLog({
       repo: "o/n",
       pr: 7,
-      gate: "pre_approval_gate",
+      gate: "review",
       headSha: "a1".repeat(20),
       verdict: " Clean ",
       findings: "[]",
@@ -2729,7 +2837,7 @@ test("#1616: writeGateFindingsLog omits overallVerdict for a bare-array input (l
     const result = await writeGateFindingsLog({
       repo: "o/n",
       pr: 7,
-      gate: "pre_approval_gate",
+      gate: "review",
       headSha: "a1".repeat(20),
       verdict: "clean",
       findings: JSON.stringify([]),
@@ -2848,7 +2956,7 @@ test("writeGateFindingsLog counts rounds from the custom --tmp-root it persists 
   }
 });
 
-test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with low_floor (#2724 wiring)", async () => {
+test("writeGateFindingsLog at pre_approval_gate keeps a judge-acted low as act (#2724 wiring, ADR 4083)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-pre-approval-"));
   try {
     const judgeVerdict = path.join(tmpDir, "judge-verdict.json");
@@ -2862,8 +2970,8 @@ test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with lo
       findings: JSON.stringify([{ severity: "low", angle: "docs", summary: "tidy wording" }]), judgeVerdict, tmpRoot: tmpDir,
     }, { repoRoot: tmpDir });
     const [finding] = JSON.parse(await readFile(path.join(tmpDir, "gate-findings", "owner-repo", "pr-42", `pre_approval_gate-${CAP_HEAD}.json`), "utf8")).findings;
-    assert.equal(finding.judgeDisposition, "defer");
-    assert.match(finding.judgeReason, /^low_floor/);
+    assert.equal(finding.judgeDisposition, "act");
+    assert.equal(finding.judgeReason, "r");
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
@@ -3053,7 +3161,8 @@ test("writeGateFindingsLog persists the caller verdict as overallVerdict on a dr
       repo: "owner/repo", pr: 42, gate, headSha: head, verdict: "clean", findings: "[]", executionMode, tmpRoot: tmpDir,
     }, { repoRoot: tmpDir }).then(() => readFile(path.join(tmpDir, "gate-findings", "owner-repo", "pr-42", `${gate}-${head}.json`), "utf8")).then(JSON.parse);
     assert.equal((await write("draft_gate", "inline_single_agent")).overallVerdict, "clean");
-    assert.equal((await write("pre_approval_gate", "inline_single_agent")).overallVerdict, undefined);
+    assert.equal((await write("pre_approval_gate", "inline_single_agent")).overallVerdict, "clean");
+    assert.equal((await write("review", "inline_single_agent")).overallVerdict, undefined);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
@@ -3834,7 +3943,7 @@ test("writeGateFindingsLog records the operator disposition of a resurfaces repe
       return JSON.parse(await readFile(result.path, "utf8")).findings[0];
     };
     const coerced = await write({ operatorRejected: ["a10708f3bf334100"] }, 45);
-    assert.deepEqual([coerced.judgeDisposition, coerced.judgeReason], ["reject", "operator_reject (GATE-EXEC-OPERATOR-FOCUS): a10708f3bf334100"]);
+    assert.deepEqual([coerced.judgeDisposition, coerced.judgeReason], ["reject", "operator_reject (the operator rejected this finding in an earlier round): a10708f3bf334100"]);
     assert.equal(coerced.resurfaces, "a10708f3bf334100", "the coerced repeat keeps its binding");
     assert.equal((await write({}, 46)).judgeDisposition, "act", "a plan without the fields coerces nothing");
   } finally {
@@ -4376,15 +4485,33 @@ test("after an in-place re-judge at the cap round the all-pr_body act list takes
   }
 });
 
-test("3297: a fanout_fanin write without --judge-verdict refuses when a judge plan has no verdict yet, and writes with no judge plan", async () => {
+test("a pre_approval_gate ledger with one open low act item yields a fixer act list, and an all-nit list yields null (ADR 4083)", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-preapproval-low-"));
+  try {
+    const write = (pr, list) => writeGateFindingsLog({
+      repo: "a/b", pr, gate: "pre_approval_gate", headSha: REJUDGE_HEAD, verdict: "findings_present", findings: JSON.stringify(list), tmpRoot: path.join(dir, "tmp"),
+    });
+    await write(1, [rejudgeFinding("one")]);
+    const low = await resolveDraftOpenActList({ repo: "a/b", pr: 1, currentHeadSha: REJUDGE_HEAD }, { repoRoot: dir, cap: 4, gate: "pre_approval_gate" });
+    assert.equal(low?.openActCount, 1);
+    await write(2, [rejudgeFinding("one", { severity: "nit" })]);
+    const nit = await resolveDraftOpenActList({ repo: "a/b", pr: 2, currentHeadSha: REJUDGE_HEAD }, { repoRoot: dir, cap: 4, gate: "pre_approval_gate" });
+    assert.equal(nit, null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+for (const gate of ["draft_gate", "pre_approval_gate"]) test(`3297: a ${gate} fanout_fanin write without --judge-verdict refuses when a judge plan has no verdict yet, and writes with no judge plan`, async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-judge-plan-"));
   try {
     const headSha = "c9".repeat(20);
-    const base = { repo: "o/n", pr: 28, gate: "draft_gate", headSha, verdict: "clean", tmpRoot: tmpDir, findings: JSON.stringify([]) };
+    const base = { repo: "o/n", pr: 28, gate, headSha, verdict: "clean", tmpRoot: tmpDir, findings: JSON.stringify([]) };
     assert.equal((await writeGateFindingsLog(base)).ok, true, "no judge plan");
-    const provenance = JSON.stringify({ distinctReviewers: 4, perAngle: [{ angle: "pr-description", reviewer: "r1" }, { angle: "holistic", reviewer: "r2" }, { angle: "kiss", reviewer: "r2-k" }, { angle: "yagni", reviewer: "r2-y" }] });
+    const angles = gate === "draft_gate" ? ["pr-description", "holistic", "kiss", "yagni"] : ["pr-checklist", "holistic", "contradiction-lens", "acceptance-criteria"];
+    const provenance = JSON.stringify({ distinctReviewers: 4, perAngle: angles.map((angle, i) => ({ angle, reviewer: `r${i}` })) });
     assert.equal((await writeGateFindingsLog({ ...base, pr: 29, executionMode: "fanout_fanin", provenance })).ok, true, "no judge plan, fanout_fanin");
-    const judgeDir = path.resolve(buildGateArtifactPath({ repo: "o/n", pr: 28, gate: "draft_gate", headSha, tmpRoot: tmpDir, dir: "gate-judge" }));
+    const judgeDir = path.resolve(buildGateArtifactPath({ repo: "o/n", pr: 28, gate, headSha, tmpRoot: tmpDir, dir: "gate-judge" }));
     await mkdir(judgeDir, { recursive: true });
     await writeFile(path.join(judgeDir, "judge-emit-plan.json"), JSON.stringify({ roundId: "j5000-ab" }), "utf8");
     await assert.rejects(() => writeGateFindingsLog({ ...base, executionMode: "fanout_fanin" }), (err) => /^judge_verdict_required:/.test(err.message) && /write-findings-log --judge-verdict <verdict-path> --findings-file <judge-pass --ledger-out>/.test(err.message));
@@ -4435,5 +4562,60 @@ test("3297: a --ledger-out act to reject tampering keeps the judge's act, and th
     assert.equal(JSON.parse(await readFile(armed.path, "utf8")).findings[0].judgeDisposition, "reject", "the pinned slice-linkage issues re-derive the reject");
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// ADR 2149: the review ledger lists the carried angles with the followed head, and one priorItems entry per earlier item.
+test("writeGateFindingsLog records a review follow-up's carried angles, priorItems and followed head, and reads them back", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-follow-up-"));
+  const from = "b".repeat(40);
+  const run = (gate, wrapper) => writeGateFindingsLog({
+    repo: "a/b", pr: 1, gate, headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: JSON.stringify(wrapper), tmpRoot: dir,
+    executionMode: "inline_single_agent", inlineReason: "test",
+  });
+  const wrapper = {
+    overallVerdict: "clean", findings: [],
+    provenance: { distinctReviewers: 1, perAngle: [{ angle: "docs", reviewer: "review-d" }, { angle: "coverage", reviewer: "review-d", carriedFromHead: from, carriedVerdict: "clean" }, { angle: "scope", reviewer: "review-d", carriedFromHead: from, carriedVerdict: "clean" }] },
+    priorItems: [{ id: "T1", status: "not_addressed", evidence: "open", summary: "Close the cursor" }, { id: "T2", status: "bogus" }, { evidence: "no id" }, "junk"],
+    followUpFromHead: from,
+  };
+  try {
+    const result = await run("review", wrapper);
+    const log = JSON.parse(await readFile(result.path, "utf8"));
+    assert.deepEqual(log.provenance.perAngle.filter((entry) => entry.carriedFromHead).map((entry) => [entry.angle, entry.carriedFromHead]), [["coverage", from], ["scope", from]]);
+    assert.deepEqual(log.priorItems, [{ id: "T1", status: "not_addressed", evidence: "open", summary: "Close the cursor" }, { id: "T2", status: "not_checked" }]);
+    assert.equal(log.followUpFromHead, from);
+    const ledger = await readGateFindingsLedger(result.path);
+    assert.deepEqual(ledger.priorItems, log.priorItems);
+    assert.equal(ledger.followUpFromHead, from);
+    // Other gates and a round without items record neither.
+    const { provenance: _omitted, ...withoutProvenance } = wrapper;
+    const draft = JSON.parse(await readFile((await run("draft_gate", withoutProvenance)).path, "utf8"));
+    assert.equal("priorItems" in draft, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("--help names the open human-decision refusal and its recovery (issue 4171)", async () => {
+  const result = await runNodeHelper(writeGateFindingsLogScript, ["--help"]);
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /open\s+human-decision records/);
+  assert.match(result.stdout, /operator: answer\s+the decision in an Acceptance criteria, Definition of done,\s+Non-goals or scope row of the spec, then rerun the round/);
+});
+
+test("writeGateFindingsLog records followUpFromHead of a review follow-up round that holds no earlier item", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-follow-up-no-items-"));
+  const from = "b".repeat(40);
+  try {
+    const result = await writeGateFindingsLog({
+      repo: "a/b", pr: 1, gate: "review", headSha: "abc1234500000000000000000000000000000000", verdict: "clean", tmpRoot: dir,
+      findings: JSON.stringify({ overallVerdict: "clean", findings: [], followUpFromHead: from }), executionMode: "inline_single_agent", inlineReason: "test",
+    });
+    const log = JSON.parse(await readFile(result.path, "utf8"));
+    assert.equal("priorItems" in log, false);
+    assert.equal(log.followUpFromHead, from);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

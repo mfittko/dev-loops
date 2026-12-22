@@ -2045,7 +2045,7 @@ test("status reports stale for an owner with a recorded exit signal, and a live 
   try {
     await claimRunnerOwnership({ repo: "owner/repo", pr: 17, runId: "owner", cwd });
     const live = await claimRunnerOwnership({ repo: "owner/repo", pr: 17, runId: "successor", cwd, maxAgeMs: STALE_RUNNER_DEFAULT_MAX_AGE_MS });
-    assert.match(live.message, /Wait for it or ask the operator/);
+    assert.match(live.message, /Wait for it or ask the operator\. When the owner is a worker you dispatched and joined, resume that worker to run pr-runner-coordination\.mjs handoff --repo \S+ --pr \d+, then retry\./);
     assert.doesNotMatch(live.message, /takeover --repo/);
     await recordExitSignalForRunner({ repo: "owner/repo", pr: 17, runId: "owner", cwd });
     const status = await runPrRunnerCoordination(base, { env: {}, cwd });

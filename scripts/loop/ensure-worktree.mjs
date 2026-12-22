@@ -48,6 +48,8 @@ import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mjs"
 import { parseArgs } from "node:util";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { normalizeToBareBranch, resolveBaseBranch } from "@dev-loops/core/config";
+import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { viewPr } from "../github/view-pr.mjs";
 import { provisionWorktree } from "./provision-worktree.mjs";
 import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "./_worktree-deps.mjs";
 import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/default-branch-guard";
@@ -66,13 +68,19 @@ Required:
   --issue <n>       Issue number (resolves the canonical path).
   --pr <n>          PR number (resolves the canonical path).
 Optional:
-  --branch <name>   Branch to create/check out (default: <kind>-<n>). A
-                     prefixed value is stripped to the bare name — same
+  --branch <name>   Branch to create/check out (default: issue-<n> for --issue;
+                     the PR head branch for --pr, read with gh. A lookup
+                     failure exits 1: re-run with --branch <head branch>).
+                     A prefixed value is stripped to the bare name — same
                      remote-vs-bare-branch handling as --base: "origin/",
                      "refs/heads/", and "refs/remotes/origin/" always strip,
                      and any OTHER prefix ("upstream/foo") strips only when
                      that first segment is a remote THIS machine has
                      configured.
+                     A worktree that an earlier run left on pr-<n> conflicts
+                     with the head branch. Run
+                     dev-loops-run --repo-root <checkout> scripts/loop/cleanup-worktree.mjs --repo-root <checkout> --pr <n>
+                     then re-run.
   --base <ref>      Base ref for a new worktree (default: origin/<repo's
                      auto-detected default branch — origin/HEAD, else
                      main/master; .devloops workflow.baseBranch, when
@@ -826,11 +834,35 @@ export async function ensureWorktree(
   };
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
+// Fork PRs are unsupported (startup binding refuses them), so there is no fork check here.
+async function lookupPrHeadBranch(root, pr) {
+  const repo = detectRepoSlug(root);
+  if (!repo) throw new Error("origin names no GitHub repository");
+  const { pr: view } = await viewPr({ repo, pr, fields: "headRefName" });
+  if (typeof view.headRefName !== "string" || view.headRefName.length === 0) throw new Error("PR has no head branch");
+  return view.headRefName;
+}
+
+export async function runCli(
+  argv = process.argv.slice(2),
+  { stdout = process.stdout, stderr = process.stderr, lookupPrHead = lookupPrHeadBranch } = {},
+) {
   const options = parseEnsureWorktreeCliArgs(argv);
   if (options.help) {
     stdout.write(`${USAGE}\n`);
     return;
+  }
+  // The library keeps its pr-<n> default (ui-review-provision); only this CLI resolves the head branch.
+  if (options.pr !== undefined && options.branch === undefined) {
+    try {
+      options.branch = await lookupPrHead(path.resolve(options.repoRoot), options.pr);
+    } catch (err) {
+      throw new Error(`cannot read the head branch of PR ${options.pr}: ${err.message}. Re-run with --branch <head branch>.`);
+    }
+    // ensureWorktree rewrites a --branch value through resolveRemoteAndBranch; a head name it would change lands on another branch.
+    if (resolveRemoteAndBranch("git", path.resolve(options.repoRoot), options.branch.trim()).branch !== options.branch.trim()) {
+      throw new Error(`the head branch "${options.branch}" of PR ${options.pr} starts with a remote or refs prefix, so it cannot be checked out by name.`);
+    }
   }
   const result = await ensureWorktree(options);
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });

@@ -8,7 +8,7 @@ Every value shown is a **generic example**. Replace it with your project's own. 
 
 ## Prerequisites — install the browser runner
 
-Playwright is an **optional peer dependency** of `dev-loops`, so nothing installs it for you.
+Playwright is an **optional peer dependency** of `dev-loops`, so nothing installs it for you. Install it in the reviewed worktree: the stages load `@playwright/test` from `--repo-root`, never from the dev-loops install.
 
 ```
 npm install --save-dev @playwright/test
@@ -20,6 +20,8 @@ launch headless WebKit through it. With either the package or the browser binary
 missing, both stages **stop with the install command as their stated reason** and
 report no failures — a setup gap on your machine is never charged to the PR under
 review.
+
+A drive that ran 0 steps never exercised the UI. It yields an incomplete, non-clean review: the diagnose result carries `driveIncomplete` with `ok: false`, and the posted review states `UI drive incomplete: <reason>` first and uses verdict `COMMENT`, never `APPROVE`.
 
 `@axe-core/playwright` is a separate opt-in, only needed for the
 computed-accessibility artifact:
@@ -255,6 +257,30 @@ uiReview:
     maxStepsPerFlow: 20
 ```
 
+## `uiReview.light` — light profile matrix
+
+Optional. The matrix that `loop ui-review-drive --profile light --pr <n> [--repo <slug>]` captures on a PR with a verified light-track grant (ADR 4190; see the light profile in the [ui-review skill](../ui-review/SKILL.md#light-profile)). The light drive ignores `uiReview.flows` and runs only `goto`.
+
+- `uiReview.light.states[].name` — unique name (1 or more states).
+- `uiReview.light.states[].path` — path to `goto`. A `{locale}` token is replaced with the locale.
+- `uiReview.light.viewports[].width` / `uiReview.light.viewports[].height` — 1 or more viewports.
+- `uiReview.light.locales` — optional unique non-empty locales. Each locale gets its own browser context with that `locale` and one login. Without locales the matrix has one column with no locale set.
+
+Locale support: the drive sets the browser context `locale` and replaces `{locale}` in the state path. An app that picks its locale from a cookie or a stored user setting ignores both, and its locale columns render the same text.
+
+The caps in `uiReview.caps` still apply. The drive runs once per locale, so the caps apply to each locale column: the states must fit `maxFlows`, the viewports must fit `maxStepsPerFlow`, and states times viewports must fit `maxScreenshots`. A matrix over the caps reports every dropped cell as `missing` in the drive `coverage`, and the review is incomplete. Reduce the states, viewports or locales until no cell is missing. A cell dropped inside one locale column clears only when the states or viewports shrink.
+
+```yaml
+uiReview:
+  light:
+    states:
+      - { name: "checkout summary", path: "/{locale}/checkout/summary" }  # example
+    viewports:
+      - { width: 1280, height: 800 }
+      - { width: 390, height: 844 }
+    locales: ["en-US", "de-DE"]  # optional
+```
+
 ## `uiReview.serverLogPath` / `uiReview.serverLogExceptionPattern`
 
 Optional. The drive stage tails your server log so a swallowed 500 the UI hid
@@ -333,6 +359,11 @@ Every `uiReview.*` and `worktree.*` key this doc references.
 - `uiReview.caps.maxScreenshots`
 - `uiReview.caps.maxFlows`
 - `uiReview.caps.maxStepsPerFlow`
+- `uiReview.light.states[].name`
+- `uiReview.light.states[].path`
+- `uiReview.light.viewports[].width`
+- `uiReview.light.viewports[].height`
+- `uiReview.light.locales`
 - `uiReview.serverLogPath`
 - `uiReview.serverLogExceptionPattern`
 <!-- ui-review-config-keys:end -->

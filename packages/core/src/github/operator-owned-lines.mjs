@@ -13,6 +13,7 @@ import { hasOperatorDispositionMarker, operatorMarkerWrapPattern } from "./copil
 import { stripNonAssertionMarkdown } from "./non-assertion-markdown.mjs";
 
 const APPROVE_MERGE_LINE_RE = /^[ \t>*-]*approve\s+merge(?:\s|$)/imu;
+const APPROVE_LIGHT_TRACK_LINE_RE = /^[ \t>*-]*approve\s+light-track(?:\s|$)/imu;
 // No `u` flag: the flags match the reader's, so U+017F and U+212A stay non-word for `\b`.
 const APPROVE_RELEASE_RE = /\bapprove\s+release\s+v?\d/i;
 const WAIVER_LINE_RE = /^\s*adr-tripwire:allow(?:\s|$)/mu;
@@ -26,6 +27,13 @@ export const OPERATOR_OWNED_LINES = Object.freeze([
     matches: (body) => APPROVE_MERGE_LINE_RE.test(body),
     standingAuthorization: false,
     refusal: refusal("a line that opens with `approve merge`", "That line is the operator's per-merge approval. No agent writes it and no flag overrides this."),
+  }),
+  Object.freeze({
+    id: "approve-light-track",
+    label: "a line that opens with `approve light-track`",
+    matches: (body) => APPROVE_LIGHT_TRACK_LINE_RE.test(body),
+    standingAuthorization: false,
+    refusal: refusal("a line that opens with `approve light-track`", "That line is the operator's light-track grant, which the ask-dialog hook posts. No agent writes it and no flag overrides this."),
   }),
   Object.freeze({
     id: "approve-release",
@@ -70,6 +78,7 @@ export function findOperatorOwnedLineRefusal(body, { standingAuthorization = fal
 // pattern also accepts the entity-encoded delimiters the renderers emit.
 const WRAP_RES = Object.freeze([
   /approve\s+merge/gi,
+  /approve\s+light-track/gi,
   /approve\s+release/gi,
   /adr-tripwire:allow/gi,
   operatorMarkerWrapPattern(),

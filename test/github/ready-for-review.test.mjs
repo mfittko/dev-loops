@@ -22,7 +22,8 @@ function passingCommentDiscipline() {
   return { ok: true, outcome: "pass", findings: [], reasons: [] };
 }
 
-import { describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { formatCliError } from "../../scripts/_core-helpers.mjs";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
@@ -46,7 +47,8 @@ const runNode = async (args = [], options = {}) => {
     });
     return { code: 0, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
   } catch (error) {
-    return { code: 1, stdout: "", stderr: `${error instanceof Error ? error.message : String(error)}\n` };
+    const recovery = typeof error?.recovery === "string" ? `recovery: ${error.recovery}\n` : "";
+    return { code: 1, stdout: "", stderr: `${error instanceof Error ? error.message : String(error)}\n${recovery}` };
   }
 };
 
@@ -495,6 +497,24 @@ test("final ready failure preserves stderr or an honest exit fallback", async ()
   } finally { await rm(tempDir, { recursive: true, force: true }); }
 });
 
+test("a flagged comment refuses the ready flip with a named recovery and marks nothing ready (ADR 4129)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-comment-discipline-"));
+  try {
+    const { env } = await preReadyGhStub(tempDir, { closingIssueNodes: [{ number: 55 }] });
+    await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, {
+      env, repoRoot: tempDir, runChild: env[GH_RUNNER],
+      evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire,
+      evaluateCommentDiscipline: async () => ({ outcome: "block", reasons: ["scripts/sample.mjs:1 cites an issue"] }),
+    }), (error) => {
+      // The CLI main() catch prints formatCliError(error) to stderr; assert that envelope.
+      const printed = JSON.parse(formatCliError(error));
+      return /blocked by comment discipline: scripts\/sample\.mjs:1/.test(printed.error) && printed.recovery === COMMENT_DISCIPLINE_RECOVERY;
+    });
+    const calls = await readGhCalls(tempDir);
+    assert.ok(!calls.some((call) => call[0] === "pr" && call[1] === "ready"));
+  } finally { await rm(tempDir, { recursive: true, force: true }); }
+});
+
 test("marking ready with a board configured makes no board call and returns no boardSync field", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-board-none-"));
   try {
@@ -858,6 +878,7 @@ test("an escalated PR whose body fails the PR-description check still refuses (i
   });
   assert.equal(result.code, 1);
   assert.match(result.stderr, /PR-description contract/);
+  assert.ok(result.stderr.includes(`recovery: ${PR_BODY_SPEC_RECOVERY}`), result.stderr);
   assert.ok(!calls.some((call) => call[0] === "pr" && ["ready", "comment"].includes(call[1])));
 });
 
@@ -965,6 +986,29 @@ test("the Codex policy-ready refusal carries a handoff for ready and leaves the 
       },
     );
     assert.ok(!(await readGhCalls(ghLogPath)).some(([area, op]) => area === "pr" && op === "ready"));
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("the ADR tripwire refusal names ADR-OVER-WAIVER and the decision-record contract in its recovery", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-tripwire-"));
+  try {
+    const { env } = await preReadyGhStub(tempDir, { headSha: "a".repeat(40), baseSha: "b".repeat(40) });
+    await assert.rejects(
+      () => readyForReview({ repo: "owner/repo", pr: 17 }, {
+        env, repoRoot: tempDir, runChild: env[GH_RUNNER],
+        evaluatePrSizeBudget: passingSizeBudget,
+        evaluateAdrTripwire: () => ({ ...passingAdrTripwire(), outcome: "block", reasons: ["no record"] }),
+      }),
+      (error) => {
+        assert.match(error.message, /blocked by the ADR tripwire: no record/);
+        assert.match(error.recovery, /ADR-OVER-WAIVER/);
+        assert.match(error.recovery, /skills\/docs\/decision-record-contract\.md/);
+        assert.match(error.recovery, /then run node <dev-loops-package-root>\/cli\/index\.mjs pr ready-for-review --repo owner\/repo --pr 17$/);
+        return true;
+      },
+    );
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

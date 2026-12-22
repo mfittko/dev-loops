@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { test } from "bun:test";
+import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mjs";
+import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mjs";
+import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mjs";
+import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs");
+const HEAD = "a".repeat(40);
+const ARGS = ["--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD, "--harness", "claude"];
+const withRoot = async (fn) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "emit-gate-coordinator-")));
+  try {
+    initGitFixture(root, { branch: "issue-1" });
+    ensureTrustConfigCheckout(root, EMIT);
+    return await fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+};
+// A package copy holding the skills and the template source, so a case can change one of them.
+const withPackage = async (change, fn) => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "emit-gate-coordinator-pkg-")));
+  try {
+    cpSync(path.join(ROOT, "skills"), path.join(base, "skills"), { recursive: true });
+    mkdirSync(path.join(base, "agents/templates"), { recursive: true });
+    cpSync(path.join(ROOT, "agents/templates/gate-coordinator.md"), path.join(base, "agents/templates/gate-coordinator.md"));
+    change(path.join(base, "skills/docs"));
+    return await fn(path.join(base, "skills/docs"));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+};
+const emitIn = async (root, args = ARGS) => {
+  let stdout = "";
+  const code = await runCli(args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} } });
+  return { code, body: JSON.parse(stdout.split("\n")[0]) };
+};
+
+test("the Pi payload carries the gate-coordinator model from .devloops and none without one (#4169)", async () => {
+  await withRoot(async (root) => {
+    const piArgs = ARGS.map((arg) => (arg === "claude" ? "pi" : arg));
+    assert.equal("model" in (await emitIn(root, piArgs)).body.dispatchPayload, false);
+    writeFileSync(path.join(root, ".devloops"), JSON.stringify({ version: 1, models: { roles: { "gate-coordinator": "pi-gate-model" } } }));
+    const { code, body } = await emitIn(root, piArgs);
+    assert.equal(code, 0, JSON.stringify(body));
+    assert.equal(body.dispatchPayload.model, "pi-gate-model");
+  });
+});
+
+test("an --operator-focus-file becomes one pinned operator-focus read of the emitted context", async () => {
+  await withRoot((root) => {
+    const focus = path.join(root, "focus.json");
+    writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));
+    const result = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const { requiredReads } = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `draft_gate-${HEAD}`, "current.json"), "utf8")).workOrder;
+    assert.equal(requiredReads.length, 1);
+    const [read] = requiredReads;
+    assert.deepEqual({ kind: read.kind, path: read.path, bytes: read.bytes, before: read.before }, { kind: "operator-focus", path: focus, bytes: readFileSync(focus).length, before: "round" });
+    assert.equal(read.sha256, createHash("sha256").update(readFileSync(focus)).digest("hex"));
+  });
+});
+
+test("an --operator-focus-file that is missing or a directory makes the emitter refuse operator_focus_unreadable", async () => {
+  await withRoot(async (root) => {
+    mkdirSync(path.join(root, "focus-dir"));
+    for (const focus of [path.join(root, "no-such-focus.json"), path.join(root, "focus-dir")]) {
+      const { code, body } = await emitIn(root, [...ARGS, "--operator-focus-file", focus]);
+      assert.equal(code, 1);
+      assert.equal(body.refusal, "operator_focus_unreadable");
+    }
+  });
+});
+
+test("an invalid gate or head makes the emitter refuse invalid_gate_round", async () => {
+  const swap = (flag, value) => ARGS.map((arg, i) => (ARGS[i - 1] === flag ? value : arg));
+  await withRoot(async (root) => {
+    for (const args of [swap("--gate", "not_a_gate"), swap("--head-sha", "abc123")]) {
+      const { code, body } = await emitIn(root, args);
+      assert.equal(code, 1);
+      assert.equal(body.refusal, "invalid_gate_round");
+    }
+  });
+});
+
+test("the emitted context pins the template keys of its own gate and none of another gate's", async () => {
+  await withRoot(async (root) => {
+    for (const gate of ["draft_gate", "pre_approval_gate", "review"]) {
+      const { code, body } = await emitIn(root, ARGS.map((arg, i) => (ARGS[i - 1] === "--gate" ? gate : arg)));
+      assert.equal(code, 0);
+      const { workOrder } = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `${gate}-${HEAD}`, "current.json"), "utf8"));
+      assert.equal(body.ok, true);
+      assert.deepEqual(workOrder.roleTemplate.keys, [`gate:${gate}`]);
+    }
+  });
+});
+
+test("a missing --pr makes the emitter refuse", async () => {
+  await withRoot(async (root) => {
+    const { code, body } = await emitIn(root, ARGS.filter((arg, i) => arg !== "--pr" && ARGS[i - 1] !== "--pr"));
+    assert.equal(code, 1);
+    assert.equal(body.ok, false);
+    assert.match(body.error, /--pr must be a positive integer/);
+  });
+});
+
+test("a template rule with no rule marker makes the emitter refuse rule_unresolved", async () => {
+  await withPackage((docsDir) => {
+    const file = path.join(docsDir, "gate-coordinator-fanout-contract.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace("<!-- rule: GATE-EXEC-HARNESS-JOIN -->", ""));
+  }, async (docsDir) => {
+    registerRoleTemplate("gate-coordinator", () => buildSourceTemplate("gate-coordinator", { docsDir }));
+    try {
+      await withRoot(async (root) => {
+        const { code, body } = await emitIn(root);
+        assert.equal(code, 1);
+        assert.equal(body.ok, false);
+        assert.equal(body.refusal, "rule_unresolved");
+        assert.match(body.recovery, /GATE-EXEC-HARNESS-JOIN/);
+      });
+    } finally {
+      registerRoleTemplate("gate-coordinator", () => buildSourceTemplate("gate-coordinator"));
+    }
+  });
+});
+
+test("a gate doc that loses a contract pin makes the emitter refuse contract_drift", async () => {
+  await assertPinDrift(CONTRACT_PINS[0][0]);
+});
+
+test("a gate doc that loses a pinned phrase the template also holds makes the emitter refuse contract_drift", async () => {
+  await assertPinDrift("planDispatchRetry");
+});
+
+async function assertPinDrift(pin) {
+  await withPackage((docsDir) => {
+    for (const name of ["gate-coordinator-contract.md", "gate-coordinator-fanout-contract.md", "gate-judge-contract.md", "gate-fixer-contract.md", CONTRACT_FILE]) {
+      const file = path.join(docsDir, name);
+      writeFileSync(file, readFileSync(file, "utf8").replaceAll(pin, "a changed phrase"));
+    }
+  }, async (docsDir) => {
+    registerRoleTemplate("gate-coordinator", () => buildSourceTemplate("gate-coordinator", { docsDir }));
+    try {
+      await withRoot(async (root) => {
+        const { code, body } = await emitIn(root);
+        assert.equal(code, 1);
+        assert.equal(body.refusal, "contract_drift");
+        assert.ok(body.error.includes(pin));
+      });
+    } finally {
+      registerRoleTemplate("gate-coordinator", () => buildSourceTemplate("gate-coordinator"));
+    }
+  });
+}
+
+const planOf = (root, gate = "draft_gate") => JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `${gate}-${HEAD}`, "current.json"), "utf8"));
+const REVIEW_ARGS = ["--repo", "o/r-x", "--pr", "7", "--gate", "review", "--head-sha", HEAD, "--harness", "claude"];
+
+test("--angles with --gate review stores the deduplicated angle names in the context", async () => {
+  await withRoot(async (root) => {
+    const { code } = await emitIn(root, [...REVIEW_ARGS, "--angles", '["security"," correctness","security"]']);
+    assert.equal(code, 0);
+    assert.deepEqual(planOf(root, "review").workOrder.angles, ["security", "correctness"]);
+  });
+});
+
+test("an emission without --angles stores no angles key", async () => {
+  await withRoot(async (root) => {
+    assert.equal((await emitIn(root, REVIEW_ARGS)).code, 0);
+    assert.equal("angles" in planOf(root, "review").workOrder, false);
+  });
+});
+
+test("--angles on a gate other than review makes the emitter refuse angles_invalid", async () => {
+  await withRoot(async (root) => {
+    const { code, body } = await emitIn(root, [...ARGS, "--angles", '["security"]']);
+    assert.equal(code, 1);
+    assert.equal(body.refusal, "angles_invalid");
+  });
+});
+
+test("a malformed --angles value makes the emitter refuse angles_invalid", async () => {
+  await withRoot(async (root) => {
+    for (const angles of ["not json", '{"a":1}', "[]", "[1]", '[" "]']) {
+      const { code, body } = await emitIn(root, [...REVIEW_ARGS, "--angles", angles]);
+      assert.equal(code, 1, angles);
+      assert.equal(body.refusal, "angles_invalid", angles);
+    }
+  });
+});
+
+test("the context pull passes for an unchanged operator focus file and refuses once the file changes", async () => {
+  await withRoot((root) => {
+    const PULL = path.join(ROOT, "scripts/github/pull-work-order.mjs");
+    const pull = (id) => { ensureTrustConfigCheckout(root, PULL); return spawnSync(process.execPath, [PULL, id], { cwd: root, encoding: "utf8" }); };
+    const focus = path.join(root, "focus.json");
+    writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));
+    const emitted = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8" });
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const { executionIdentity } = JSON.parse(emitted.stdout);
+    assert.equal(pull(executionIdentity).status, 0);
+    writeFileSync(focus, JSON.stringify({ round: "a changed focus" }));
+    const changed = pull(executionIdentity);
+    assert.equal(changed.status, 1);
+    assert.equal(JSON.parse(changed.stdout.split("\n")[0]).refusal, "local_materialization_integrity_failure");
+    assert.equal(changed.stdout.includes("Gate-coordinator execution context"), false);
+  });
+});

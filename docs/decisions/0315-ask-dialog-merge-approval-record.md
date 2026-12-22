@@ -6,6 +6,10 @@ Accepted — 2026-11-21 ([issue 3438](https://github.com/mfittko/dev-loops/issue
 
 Amended by [3446](3446-merge-approval-asks-again-on-patch-id-change.md): the orchestrator asks the approval question again after a head change only when the patch-id changed or is missing.
 
+Amended by [4213](4213-operator-round-grant-past-the-cap.md): the approval directory holds a second record kind, the grant of one past-cap gate round, and the merge reader accepts a record only when its signed question parses as the merge approval question.
+
+Amended by [4190](4190-operator-light-track-grant-lifts-the-light-mode-threshold.md): the approval directory holds a third record kind, the light-track grant for one issue or PR, and the merge reader refuses it.
+
 ## Context
 
 A size-budget-escalated or stable-release merge needs a fresh per-merge approval: an APPROVED review or an `approve merge <sha> [patch-id <id>]` comment. Agents never write that line (`OPERATOR-OWNED-LINE`). The operator and the agents share one GitHub credential. A comment an agent posts after an ask answer therefore looks the same as a forged one. The operator had to type a `gh pr comment` command by hand, which breaks the rule that the only human step is answering a question.

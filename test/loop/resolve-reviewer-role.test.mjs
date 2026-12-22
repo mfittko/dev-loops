@@ -44,10 +44,11 @@ function parseJson(stdout) {
   return JSON.parse(stdout.trim().split("\n").pop());
 }
 
-test("ordinary Codex role resolver covers envelopes, argument/config exits and synthetic payload assembly", async () => {
-  const dir = await makeFixtureRepo();
-  try {
-    for (const role of ["developer", "docs", "quality", "refiner", "gate-coordinator", "judge", "fixer", "pre-push-reviewer"]) {
+const CODEX_ROLES = ["developer", "docs", "quality", "refiner", "gate-coordinator", "judge", "fixer", "pre-push-reviewer"];
+for (const role of CODEX_ROLES) {
+  test(`ordinary Codex role resolver envelope and synthetic payload assembly for ${role}`, async () => {
+    const dir = await makeFixtureRepo();
+    try {
       for (const settings of (role === "developer" ? [null, { model: "native" }, { reasoningEffort: "medium" }, { model: null, reasoningEffort: null }] : [{ model: "native", reasoningEffort: "medium" }])) {
         await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, models: { harnesses: { codex: { roles: settings ? { [role]: settings } : {} } } } }));
         const result = runCli(["--role", role, "--harness", "codex"], { cwd: dir });
@@ -62,16 +63,35 @@ test("ordinary Codex role resolver covers envelopes, argument/config exits and s
         await assert.rejects(() => spawn({ ...task, ...selected.nativeOverrides }), /native refusal/);
         assert.deepEqual(calls, [{ ...task, ...nativeOverrides }]);
       }
-    }
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+}
+
+test("ordinary Codex role resolver rejects selector conflicts and malformed selectors with exit 2", async () => {
+  const dir = await makeFixtureRepo();
+  try {
     for (const extra of [["--conductor"], ["--gate", "review"], ["--angle", "docs"]]) {
       assert.equal(runCli(["--role", "docs", "--harness", "codex", ...extra], { cwd: dir }).status, 2);
     }
-    for (const args of [["--role"], ["--role", " " , "--harness", "codex"], ["--role", "docs"], ["--role", "docs", "--harness", "pi"]]) {
+    for (const args of [["--role"], ["--role", " " , "--harness", "codex"], ["--role", "docs"], ["--role", "docs", "--harness", "gemini"]]) {
       assert.equal(runCli(args, { cwd: dir }).status, 2);
     }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("ordinary Codex role resolver accepts a valid --jq filter and exits 2 on a malformed one",async () => {
+  const dir = await makeFixtureRepo();
+  try {
     const selector = ["--role", "docs", "--harness", "codex"];
     assert.equal(runCli([...selector, "--jq", ".nativeOverrides", "--silent"], { cwd: dir }).status, 0);
     assert.equal(runCli([...selector, "--jq", "["], { cwd: dir }).status, 2);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("ordinary Codex role resolver config error exits 1 in every output form", async () => {
+  const dir = await makeFixtureRepo();
+  try {
+    const selector = ["--role", "docs", "--harness", "codex"];
     await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, models: { harnesses: { codex: { roles: { docs: { model: " " } } } } } }));
     for (const extra of [[], ["--silent"], ["--jq", ".kind", "--silent"]]) {
       const refused = runCli([...selector, ...extra], { cwd: dir });
@@ -79,9 +99,9 @@ test("ordinary Codex role resolver covers envelopes, argument/config exits and s
       if (!extra.length) assert.deepEqual(parseJson(refused.stdout).nativeOverrides, {});
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
-}, 20000);
+});
 
-test("conductor selector emits only configured native overrides and retains refusal exits", async () => {
+test("conductor selector emits only configured native overrides", async () => {
   const dir = await makeFixtureRepo();
   try {
     for (const settings of [{}, { model: "native" }, { reasoningEffort: "medium" }, { model: null, reasoningEffort: null }]) {
@@ -90,11 +110,23 @@ test("conductor selector emits only configured native overrides and retains refu
       assert.equal(r.status, 0, r.stderr);
       assert.deepEqual(parseJson(r.stdout), { ok: true, harness: "codex", kind: "conductor", settings: { model: null, reasoningEffort: null, ...settings }, nativeOverrides: { ...(settings.model ? { model: settings.model } : {}), ...(settings.reasoningEffort ? { reasoning_effort: settings.reasoningEffort } : {}) }, configErrors: [] });
     }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("conductor selector retains argument refusal exits", async () => {
+  const dir = await makeFixtureRepo();
+  try {
     for (const args of [["--conductor"], ["--conductor", "--harness", "pi"], ["--conductor", "--harness", "codex", "--gate", "review"], ["--conductor", "--harness", "codex", "--angle", "docs"], ["--conductor=false", "--harness", "codex"], ["--conductor=unexpected", "--harness", "codex"]]) {
       const refused = runCli(args, { cwd: dir, env: { CODEX_THREAD_ID: "", CLAUDECODE: "" } });
       assert.equal(refused.status, 2);
       if (args.join(" ") === "--conductor --harness pi") assert.match(refused.stderr + refused.stdout, /--conductor requires --harness codex/);
     }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("conductor selector retains config error exits and malformed --jq exit", async () => {
+  const dir = await makeFixtureRepo();
+  try {
     await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, models: { harnesses: { codex: { conductor: { model: " " } } } } }));
     for (const extra of [[], ["--jq", ".kind", "--silent"], ["--silent"]]) {
       const r = runCli(["--conductor", "--harness", "codex", ...extra], { cwd: dir });
@@ -513,32 +545,82 @@ test("cross-harness non-member also agrees on ok/exit (nonzero)", async () => {
   }
 });
 
-test("Claude role resolver prints the Agent model per role and the direct CLI and launcher-run CLI agree (#3133)", async () => {
-  const roles = ["developer", "docs", "quality", "dev-loop", "gate-coordinator", "review", "judge"];
-  const resolveAll = (dir) => Object.fromEntries(roles.map((role) => {
-    const r = runCli(["--role", role, "--harness", "claude"], { cwd: dir });
-    assert.equal(r.status, 0, r.stderr);
-    const payload = parseJson(r.stdout);
-    assert.deepEqual({ ok: payload.ok, role: payload.role, harness: payload.harness, configErrors: payload.configErrors }, { ok: true, role, harness: "claude", configErrors: [] });
-    return [role, payload.model];
-  }));
-  const zero = await makeFixtureRepo();
-  const tiered = await makeFixtureRepo({ devloops: "version: 1\nmodels:\n  tiers:\n    low:\n      claude: sonnet\n  roleTiers:\n    dev-loop: low\n    gate-coordinator: low\n" });
+test("Pi role resolver prints the mapped model, null when unmapped, and null with errors on a config error", async () => {
+  const mapped = await makeFixtureRepo({ devloops: "version: 1\nmodels:\n  tiers:\n    pi-role-tier:\n      pi: pi-role-model\n  roleTiers:\n    pre-push-reviewer: pi-role-tier\n" });
+  const unmapped = await makeFixtureRepo({ devloops: "version: 1\nmodels:\n  tiers:\n    pi-role-tier:\n      claude: sonnet\n  roleTiers:\n    pre-push-reviewer: pi-role-tier\n" });
+  const broken = await makeFixtureRepo({ devloops: "version: 1\nmodels: 5\n" });
+  const direct = await makeFixtureRepo({ devloops: "version: 1\nmodels:\n  roles:\n    pre-push-reviewer: direct-role-model\n" });
   try {
-    const zeroModels = resolveAll(zero), tieredModels = resolveAll(tiered);
+    const args = ["--role", "pre-push-reviewer", "--harness", "pi"];
+    const directOut = runCli(args, { cwd: direct });
+    assert.equal(directOut.status, 0, directOut.stderr);
+    assert.deepEqual(parseJson(directOut.stdout), { ok: true, role: "pre-push-reviewer", harness: "pi", model: "direct-role-model", configErrors: [] });
+    const ok = runCli(args, { cwd: mapped });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.deepEqual(parseJson(ok.stdout), { ok: true, role: "pre-push-reviewer", harness: "pi", model: "pi-role-model", configErrors: [] });
+    const none = runCli(args, { cwd: unmapped });
+    assert.equal(none.status, 0, none.stderr);
+    assert.deepEqual(parseJson(none.stdout), { ok: true, role: "pre-push-reviewer", harness: "pi", model: null, configErrors: [] });
+    const bad = runCli(args, { cwd: broken });
+    assert.equal(bad.status, 1);
+    const payload = parseJson(bad.stdout);
+    assert.equal(payload.ok, false);
+    assert.equal(payload.role, "pre-push-reviewer");
+    assert.equal(payload.harness, "pi");
+    assert.equal(payload.model, null);
+    assert.ok(payload.configErrors.length > 0);
+    for (const harness of ["gemini", "PI", "", " "]) assert.equal(runCli(["--role", "docs", "--harness", harness], { cwd: mapped }).status, 2, `harness ${JSON.stringify(harness)}`);
+  } finally {
+    for (const dir of [mapped, unmapped, broken, direct]) await rm(dir, { recursive: true, force: true });
+  }
+});
+
+const CLAUDE_ROLES = ["developer", "docs", "quality", "dev-loop", "gate-coordinator", "review", "judge"];
+const TIERED_DEVLOOPS = "version: 1\nmodels:\n  tiers:\n    low:\n      claude: sonnet\n  roleTiers:\n    dev-loop: low\n    gate-coordinator: low\n";
+function claudeModel(dir, role) {
+  const r = runCli(["--role", role, "--harness", "claude"], { cwd: dir });
+  assert.equal(r.status, 0, r.stderr);
+  const payload = parseJson(r.stdout);
+  assert.deepEqual({ ok: payload.ok, role: payload.role, harness: payload.harness, configErrors: payload.configErrors }, { ok: true, role, harness: "claude", configErrors: [] });
+  return payload.model;
+}
+
+test("Claude role resolver with zero config resolves every role, developer is opus, conductor exits 2 (#3133)", async () => {
+  const zero = await makeFixtureRepo();
+  try {
+    const zeroModels = Object.fromEntries(CLAUDE_ROLES.map((role) => [role, claudeModel(zero, role)]));
     assert.equal(zeroModels.developer, "opus");
-    assert.equal(tieredModels.developer, "sonnet");
-    for (const role of ["docs", "quality"]) assert.equal(tieredModels[role], "sonnet");
-    for (const role of ["review", "judge"]) assert.equal(tieredModels[role], zeroModels[role]);
-    for (const role of ["dev-loop", "gate-coordinator"]) {
-      assert.equal(tieredModels[role], "sonnet");
-      const viaLauncher = spawnSync(process.execPath, [LAUNCHER, "cli/index.mjs", "gate", "resolve-role", "--role", role, "--harness", "claude"], { cwd: tiered, encoding: "utf8", timeout: 10000 });
-      assert.equal(viaLauncher.status, 0, viaLauncher.stderr);
-      assert.equal(parseJson(viaLauncher.stdout).model, tieredModels[role]);
-    }
     assert.equal(runCli(["--conductor", "--harness", "claude"], { cwd: zero }).status, 2);
+  } finally { await rm(zero, { recursive: true, force: true }); }
+});
+
+test("Claude role resolver maps the tiered roles to sonnet (#3133)", async () => {
+  const tiered = await makeFixtureRepo({ devloops: TIERED_DEVLOOPS });
+  try {
+    for (const role of ["developer", "docs", "quality", "dev-loop", "gate-coordinator"]) assert.equal(claudeModel(tiered, role), "sonnet");
+  } finally { await rm(tiered, { recursive: true, force: true }); }
+});
+
+test("Claude role resolver keeps review and judge zero-config models under tiers (#3133)", async () => {
+  const zero = await makeFixtureRepo();
+  const tiered = await makeFixtureRepo({ devloops: TIERED_DEVLOOPS });
+  try {
+    for (const role of ["review", "judge"]) assert.equal(claudeModel(tiered, role), claudeModel(zero, role));
   } finally {
     await rm(zero, { recursive: true, force: true });
     await rm(tiered, { recursive: true, force: true });
   }
 });
+
+for (const role of ["dev-loop", "gate-coordinator"]) {
+  test(`Claude role resolver direct CLI and launcher-run CLI agree for ${role} (#3133)`, async () => {
+    const tiered = await makeFixtureRepo({ devloops: TIERED_DEVLOOPS });
+    try {
+      const model = claudeModel(tiered, role);
+      assert.equal(model, "sonnet");
+      const viaLauncher = spawnSync(process.execPath, [LAUNCHER, "cli/index.mjs", "gate", "resolve-role", "--role", role, "--harness", "claude"], { cwd: tiered, encoding: "utf8", timeout: 10000 });
+      assert.equal(viaLauncher.status, 0, viaLauncher.stderr);
+      assert.equal(parseJson(viaLauncher.stdout).model, model);
+    } finally { await rm(tiered, { recursive: true, force: true }); }
+  });
+}

@@ -235,6 +235,7 @@ test("loop category exposes every running-app stage subcommand (five ui-review s
     "ui-review-drive",
     "ui-review-diagnose",
     "ui-review-report",
+    "ui-review-submit",
     "ui-review-teardown",
     "ui-review-converge",
     // The visual-grill capture is the sixth running-app stage: it ships in the

@@ -8,6 +8,7 @@ import {
   detectClosingKeyword,
   extractClosingIssueNumber,
   extractIssueFromBranchSlug,
+  extractLoneRefsIssue,
   extractSliceRef,
   resolveClosingRefMismatch,
 } from "@dev-loops/core/github/closing-ref-guard";
@@ -21,6 +22,7 @@ import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { detectLinkedIssuePr } from "./detect-linked-issue-pr.mjs";
 import { evaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "./ready-for-review.mjs";
 import { evaluateEarlySurface } from "../loop/early-surface-checks.mjs";
 import { PRE_PR_REVIEW_MISSING, validatePrePrReview } from "../loop/_pre-pr-review-record.mjs";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
@@ -46,7 +48,8 @@ Behavior:
   - rejects \`--ready\` before invoking \`gh\`
   - accepts \`--issue <n>\` (consumed here, never forwarded to \`gh\`): declares the
     tracker link this PR closes and makes a missing or mismatched closing
-    reference in \`--body\`/\`--body-file\` FATAL (refused before \`gh\` is invoked).
+    reference in \`--body\`/\`--body-file\` FATAL (refused before \`gh\` is invoked). A non-final slice PR
+    names its issue with a lone \`Refs #<n> [slice: <id>]\` line instead, which satisfies \`--issue <n>\`.
     The closing reference is recognized across GitHub's full closing-keyword
     vocabulary (\`close\`/\`closes\`/\`closed\`, \`fix\`/\`fixes\`/\`fixed\`,
     \`resolve\`/\`resolves\`/\`resolved\`, any case), not only \`Closes\`/\`Fixes\`, and
@@ -87,17 +90,19 @@ Behavior:
   - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
   - fetches only \`origin <base>\` before the changelog check; refuses with \`base_fetch_failed_before_pr\` on fetch failure
   - validates \`--base\` as a non-empty literal branch name before that fetch: refuses empty values, options, refspecs and revision syntax; valid branch names remain supported
-  - refuses with \`changelog_incomplete_before_pr\` (LIFECYCLE-CHANGELOG-COMPLETENESS) against the fetched base when the selected head equals checkout HEAD; skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
+  - warns on stderr (\`[create-pr] warning: LIFECYCLE-CHANGELOG-COMPLETENESS\`) and still creates the PR when the changelog check fails against the fetched base and the selected head equals checkout HEAD (CI test:docs stays the fail-closed check); skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
+  - warns on stderr, and still creates the PR, when the added lines carry a flagged comment (LOCAL-COMMENT-DISCIPLINE) or a tracker-backed body fails the PR-description contract; \`ready-for-review\` and the raw \`gh pr ready\` hook path refuse on both; \`ready-for-review\` and the \`pre-pr-ready-gate\` JSON result name the \`recovery\`
   - after a successful create, prints one JSON line \`{"adrTripwire":...,"sizeBudget":...}\` (ADR-TRIPWIRE-EARLY-SURFACE);
     a block or unknown outcome is advisory and never refuses the already-created PR
+  - after a \`Something went wrong\` gh error, lists the open PRs for the head and base once: exactly one found prints its URL and exits 0 (a \`[create-pr] read-back:\` note on stderr); otherwise exits 1 with a \`recovery\` field
 Examples:
   node scripts/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
   node <resolved-skill-scripts>/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
 Notes:
   - Run \`scripts/github/ready-for-review.mjs\` later to leave draft state; this wrapper never opens a ready PR.
-  - Wrapper-owned validation: \`--ready\` (rejected), literal \`--base\` branch names (before fetch), \`--issue\` closing-reference enforcement, the tracker-backed PR-body spec contract (same \`validate-pr-body-spec\` the ready boundary runs — a non-conformant body fails closed at create), and the linked-PR duplicate guard; all other argument validation is left to \`gh pr create\`.
-  - A tracker-backed PR (a closing issue via \`--issue\`/\`Closes #N\`) must carry the spec-of-record sections (Objective, In scope, Acceptance criteria + Definition of done checklists, explicit Non-goals) or create fails closed; issue-less \`--lightweight\` PRs carry no closing reference and are exempt. Canonical skeleton: \`skills/dev-loop/templates/pr-body.md\`.
-  - \`--issue <n>\` makes the closing reference a MUST (refused if missing or mismatched); without \`--issue\` the closing keyword is not enforced.
+  - Wrapper-owned validation: \`--ready\` (rejected), literal \`--base\` branch names (before fetch), \`--issue\` closing-reference enforcement, the tracker-backed PR-body spec contract (same \`validate-pr-body-spec\` the ready boundary runs — a non-conformant body warns at create and fails closed at the ready flip), and the linked-PR duplicate guard; all other argument validation is left to \`gh pr create\`.
+  - A tracker-backed PR (a closing issue via \`--issue\`/\`Closes #N\`) must carry the spec-of-record sections (Objective, In scope, Acceptance criteria + Definition of done checklists, explicit Non-goals) or create warns and the ready flip refuses; issue-less \`--lightweight\` PRs carry no closing reference and are exempt. Canonical skeleton: \`skills/dev-loop/templates/pr-body.md\`.
+  - \`--issue <n>\` makes the closing reference (or a lone \`Refs #<n> [slice: <id>]\` line) a MUST (refused if missing or mismatched); without \`--issue\` the closing keyword is not enforced.
   - The linked-PR duplicate guard runs for any closing keyword/\`--issue\` and fails closed on ambiguity when the probe cannot run.
 Exit codes:
   0  \`gh pr create\` succeeded
@@ -105,7 +110,6 @@ Exit codes:
   N  same non-zero exit code returned by \`gh pr create\``.trim();
 const parseError = buildParseError(USAGE);
 const BASE_FETCH_FAILED_BEFORE_PR = "base_fetch_failed_before_pr";
-const CHANGELOG_INCOMPLETE_BEFORE_PR = "changelog_incomplete_before_pr";
 const READY_FLAG_PATTERN = /^--ready(?:$|=)/u;
 // Bare and inline-boolean forms, mirroring DRAFT_FLAG_PATTERN below: every
 // matching token is consumed (never forwarded to gh, which rejects unknown
@@ -313,7 +317,7 @@ export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, run
   try {
     const result = await addQueueItemMain(args, { env, runChild, cwd });
     const { itemId, issueNumber, prNumber, status, alreadyPresent } = result.item;
-    return { enqueued: true, itemId, issueNumber, prNumber, status, alreadyPresent };
+    return { enqueued: true, itemId, issueNumber, prNumber, status, alreadyPresent, ...(result.placement ? { placement: result.placement } : {}) };
   } catch (err) {
     return { enqueued: false, reason: `enqueue-error: ${err instanceof Error ? err.message : String(err)}` };
   }
@@ -347,7 +351,7 @@ export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, bo
   // A slice PR names its issue on a slice line, so sibling slice PRs are expected.
   // A requested replacement is never swallowed by the skip.
   const slice = extractSliceRef(body);
-  if (allowReplacementPr === null && slice?.keyword === "Closes" && slice.issue === issue) return { refusal: null };
+  if (allowReplacementPr === null && slice?.issue === issue) return { refusal: null };
   // Treat an absent OR empty/whitespace repo slug as missing — an empty
   // `--repo=`/`--repo ""` would otherwise reach the network probe and be
   // misreported as "API unavailable" instead of the honest fail-closed
@@ -441,18 +445,24 @@ export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = 
     // that waits for stdin to end.
     const child = spawnRecorded(ghCommand, ghArgs, {
       env,
-      stdio: captureStdout ? ["ignore", "pipe", "inherit"] : "inherit",
+      stdio: captureStdout ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "pipe"],
     });
     let stdout = "";
+    let stderr = "";
     if (captureStdout) {
       child.stdout.on("data", (chunk) => {
         stdout += chunk;
         process.stdout.write(chunk);
       });
     }
+    // Tee stderr: the caller still sees it unchanged, and main keeps a copy to spot the GraphQL error.
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      process.stderr.write(chunk);
+    });
     child.on("error", reject);
     child.on("close", (code) => {
-      resolve({ code: typeof code === "number" ? code : 1, stdout });
+      resolve({ code: typeof code === "number" ? code : 1, stdout, stderr });
     });
   }));
 }
@@ -594,19 +604,20 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   if (waiverRefusal) {
     throw parseError(waiverRefusal);
   }
-  // With --issue <n> the closing reference is a MUST. A warning is
+  // With --issue <n> the issue link is a MUST (a closing keyword or a lone
+  // `Refs #<n> [slice: <id>]` slice line). A warning is
   // invisible under --jq (which the repo's token-discipline contract
   // mandates), so a missing or mismatched reference is refused before gh is
   // invoked. Without --issue the caller has not declared a tracker link, so
   // there is nothing to enforce (issue-less lightweight PRs intentionally
   // carry no closing keyword).
   if (issue !== null) {
-    const closingNumber = extractClosingIssueNumber(body);
+    const closingNumber = extractClosingIssueNumber(body) ?? extractLoneRefsIssue(body);
     if (closingNumber === null) {
-      throw parseError(`--issue ${issue} requires a closing reference (Closes #${issue} or Fixes #${issue}) in --body/--body-file, but none was found — GitHub will not auto-close the linked issue on merge`);
+      throw parseError(`--issue ${issue} requires a closing reference (Closes #${issue}, Fixes #${issue} or Refs #${issue} [slice: <id>]) in --body/--body-file, but none was found — a closing keyword is what makes GitHub auto-close the linked issue on merge`);
     }
     if (closingNumber !== issue) {
-      throw parseError(`--issue ${issue} requires the closing reference to match, but the body closes #${closingNumber} — refusing a mismatched closing reference`);
+      throw parseError(`--issue ${issue} requires the closing reference to match, but the body closes or refs #${closingNumber} — refusing a mismatched closing reference`);
     }
     // The first reference matches, but GitHub closes EVERY reference — refuse a
     // later disagreeing one too so a swapped body can't smuggle a second wrong
@@ -652,17 +663,19 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       throw Object.assign(parseError(`${review.code}: ${review.detail}`), { code: review.code });
     }
   }
-  // LOCAL-COMMENT-DISCIPLINE preflight: refuse before gh is invoked when the
+  // LOCAL-COMMENT-DISCIPLINE preflight: warn before gh is invoked when the
   // diff about to become the PR adds a runtime comment the shared evaluator
   // (also used by the ready boundary) would block. Base is normalized to
   // `origin/<bare>` to match the ready boundary's diff base exactly. The ONLY
-  // case that skips this preflight and defers to that boundary as the
-  // fail-closed backstop is an unresolvable base (non-git dir, no such remote
+  // case that skips this preflight and defers to that boundary, where the ready
+  // flip refuses, is an unresolvable base (non-git dir, no such remote
   // ref) — checked narrowly via isResolvableRef() BEFORE the evaluator runs.
   // Once the base resolves, evaluateCommentDiscipline runs uncaught: a git I/O
   // error, a malformed-ref rejection, or an evaluator bug propagates and
   // refuses PR creation, matching how the ready boundary lets it throw.
   let resolvedHead = "HEAD";
+  // Create-time findings the ready flip re-checks (or CI owns) report as warnings, not refusals (ADR 4129).
+  const warnings = [];
   const skipNotices = [];
   const baseForDiff = hasBase ? sources.base : baseDefault;
   if (typeof baseForDiff === "string" && baseForDiff.trim().length > 0) {
@@ -705,7 +718,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
         env: diffEnv,
       });
       if (commentDiscipline.outcome === "block") {
-        throw parseError(`comment discipline blocked before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}`);
+        warnings.push(`comment discipline flagged before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}. The ready flip refuses until fixed. Recovery: ${COMMENT_DISCIPLINE_RECOVERY}`);
       }
       const oid = (ref) => execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -727,7 +740,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
           code = 1;
         }
         if (code !== 0) {
-          throw Object.assign(parseError(`LIFECYCLE-CHANGELOG-COMPLETENESS: ${diagnostics.join("; ")}`), { code: CHANGELOG_INCOMPLETE_BEFORE_PR });
+          warnings.push(`LIFECYCLE-CHANGELOG-COMPLETENESS: ${diagnostics.join("; ")}. CI (test:docs) stays the fail-closed check; fix the changelog note named above (see changes/README.md) before the ready flip`);
         }
         for (const line of diagnostics) if (line.startsWith("changelog completeness check skipped")) skipNotices.push(line);
       }
@@ -789,13 +802,13 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     // closing issue is present via --issue or a `Closes #N` keyword) must
     // independently carry the spec-of-record sections the ready boundary
     // requires. Run the SAME shared validateTrackerBackedPrBodySpec the ready
-    // boundary uses so a non-conformant body fails closed here with identical
-    // error codes, instead of being discovered only at ready-for-review. One
-    // validator, run at both ends, never drifting. A PR with no linked issue
-    // (neither a closing reference nor a Refs slice line) is exempt.
+    // boundary uses so a non-conformant body warns here with identical
+    // error codes; the ready flip refuses. One validator, run at both ends,
+    // never drifting. A PR with no linked issue (neither a closing reference
+    // nor a Refs slice line) is exempt.
     const prBodySpec = validateTrackerBackedPrBodySpec({ body: body ?? "", closingIssues: [linkedIssue] });
     if (!prBodySpec.ok) {
-      throw parseError(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the body must independently carry Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference (or a Refs #${linkedIssue} [slice: <id>] line). See the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
+      warnings.push(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the ready flip refuses until the body independently carries Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference (or a Refs #${linkedIssue} [slice: <id>] line). Recovery: ${PR_BODY_SPEC_RECOVERY}`);
     }
   }
   if (closingIssue !== null) {
@@ -815,7 +828,45 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   }
   // Emit the skip notice only after every later wrapper check passed, so a refusal keeps stderr JSON-only.
   for (const line of skipNotices) process.stderr.write(`[create-pr] ${line}\n`);
-  const { code, stdout } = await spawnCreatePr(ghArgs, runtime, { captureStdout: issueLess });
+  for (const line of warnings) process.stderr.write(`[create-pr] warning: ${line}\n`);
+  let { code, stdout, stderr } = await spawnCreatePr(ghArgs, runtime, { captureStdout: issueLess });
+  // GitHub can land the create and still return "Something went wrong": read the open PRs for the head once
+  // before reporting a failure, so the caller never blind-retries into a duplicate PR.
+  if (code !== 0 && stderr.includes("Something went wrong")) {
+    const branch = sources.head?.trim().replace(/^[^:]*:/u, "") || resolveCurrentBranch({ cwd: runtime.cwd ?? process.cwd(), env: runtime.env ?? process.env });
+    const repo = getFlagValue(forwardedArgv, REPO_FLAG_PATTERN);
+    // `gh pr list --head` ignores the owner: keep only PRs from the expected head owner (same-repo when no prefix).
+    const headOwner = sources.head?.includes(":") ? sources.head.trim().split(":")[0] : "";
+    const wantBase = typeof baseForDiff === "string" ? baseForDiff.trim().replace(/^origin\//u, "") : "";
+    let found = [];
+    let cause = branch ? "" : "the head branch could not be derived";
+    if (branch) {
+      try {
+        const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch, "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"], runtime.env ?? process.env);
+        if (list.code !== 0) cause = "the open PR list could not be read";
+        else {
+          found = JSON.parse(list.stdout).filter((pr) => (!wantBase || pr.baseRefName === wantBase)
+            && (headOwner ? pr.headRepositoryOwner?.login === headOwner : pr.isCrossRepository === false));
+          if (found.length !== 1) cause = found.length === 0 ? "no open PR was found" : `found ${found.length} open PRs`;
+        }
+      } catch { cause = "the open PR list could not be read"; }
+    }
+    if (!cause && typeof found[0].url === "string") {
+      process.stderr.write(`[create-pr] read-back: gh reported an error, but PR #${found[0].number} exists for ${branch}; treating the create as landed.\n`);
+      stdout = `${found[0].url}\n`;
+      process.stdout.write(stdout);
+      code = 0;
+    } else {
+      // view-pr.mjs reads by number only, so name the found PRs; with none found, the read-back saw no open PR for the branch.
+      const nums = found.filter((pr) => Number.isInteger(pr.number)).map((pr) => pr.number);
+      const read = nums.length > 0
+        ? `Read ${nums.map((n) => `PR #${n}`).join(" and ")} with view-pr.mjs --pr <number>`
+        : `The read-back found no open PR for ${branch ?? "the current branch"}; read a PR you already know with view-pr.mjs --pr <number>`;
+      throw Object.assign(new Error(`gh pr create failed with "Something went wrong"; ${cause || "the found PR has no url"} for ${branch ?? "the current branch"}`), {
+        recovery: `${read} and rerun pr create only when no PR exists.`,
+      });
+    }
+  }
   // ADR-TRIPWIRE-EARLY-SURFACE: report the tripwire and size budget once the PR
   // exists. Advisory only: a block never refuses creation.
   if (code === 0 && typeof baseForDiff === "string" && baseForDiff.trim().length > 0) {
@@ -851,7 +902,7 @@ if (isDirectCliRun(import.meta.url)) {
   } catch (error) {
     // Preserve typed preflight refusals; formatCliError forwards config_load_failed alone.
     const envelope = JSON.parse(formatCliError(error));
-    if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR, CHANGELOG_INCOMPLETE_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
+    if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
     process.stderr.write(`${JSON.stringify(envelope)}\n`);
     process.exitCode = 1;
   }

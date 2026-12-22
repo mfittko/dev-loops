@@ -136,6 +136,48 @@ test("the ui-review intent routes a PR target to the ui_review strategy", () => 
   assert.equal(bundle.activeArtifact.pr, 1234);
 });
 
+test("refine_issue_ux routes an issue state to ux_refine and fails closed on a PR target or state", () => {
+  const issueState = {
+    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
+    ownership: DEV_LOOP_ACTOR.LOCAL,
+    nextActor: DEV_LOOP_ACTOR.LOCAL,
+    status: DEV_LOOP_STATUS.ACTIVE,
+    authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
+  };
+  const routed = evaluatePublicDevLoopRouting({
+    intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
+    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
+    currentState: issueState,
+  });
+  assert.equal(routed.selectedGate, DEV_LOOP_GATE.UX_REFINE);
+  assert.equal(routed.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE);
+
+  const prTarget = evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX, target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 }, currentState: issueState });
+  assert.equal(prTarget.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
+  assert.match(prTarget.reason, /requires an issue target/);
+
+  const otherIssue = evaluatePublicDevLoopRouting({ intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 87 }, currentState: issueState });
+  assert.equal(otherIssue.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
+  assert.match(otherIssue.reason, /requires a valid canonical state for the same issue/);
+
+  const linkedPr = evaluatePublicDevLoopRouting({
+    intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
+    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
+    currentState: { ...issueState, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86, linkedPr: 88 }, ownership: DEV_LOOP_ACTOR.COPILOT },
+  });
+  assert.equal(linkedPr.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
+  assert.equal(linkedPr.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
+
+  // A bundle that asks for UX refinement on a PR canonical state selects no write-capable strategy.
+  const bundle = resolveAuthoritativeStartupResumeBundle({
+    intent: DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
+    currentState: { ...issueState, target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 } },
+    artifactState: "open",
+    loopState: "pr_followup_start",
+  });
+  assert.equal(bundle.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
+});
+
 test("review_pr_ui without a PR target fails closed", () => {
   const result = evaluatePublicDevLoopRouting({
     intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI,

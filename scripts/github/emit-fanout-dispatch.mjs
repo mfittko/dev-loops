@@ -8,13 +8,14 @@ import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName } from "@dev-loops/core/loop/gate-fanin";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseCliTokens } from "../_cli-primitives.mjs";
+import { parseCliTokens, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mjs";
+import { fileURLToPath } from "node:url";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mjs";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
 import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mjs";
-import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
+import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readClosedPriorRoundLogs, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
@@ -62,8 +63,9 @@ membership so the guard honors the dispatched reviewer allocation.
 
 Each emitted prompt is a bounded reviewer work order (reference seeding): the
 invariant prefix with its \`## Required reads\` manifest, the volatile tail, and
-a per-unit angle-suffix that carries each angle's persona and prompt, resolved
-here via resolveReviewerRole against the merged .devloops and shipped defaults.
+a per-unit angle-naming suffix that names each angle; each angle's persona and
+prompt is its keyed \`angle:<name>\` section of the pinned review template,
+resolved via resolveReviewerRole against the merged .devloops and shipped defaults.
 Bulk evidence (linked-issue bodies, diff, validation) stays in the referenced files, and the PR body is a separate pr-body read;
 the reviewer reads them in full itself.
 
@@ -104,7 +106,9 @@ Optional:
                                check (verifyPullReceipt and verifyPulledResult: a matching pull
                                receipt and a post-pull result per angle). A unit with no prior
                                plan entry, no matching receipt or no post-pull result stays
-                               pending. When every pending unit is dropped the
+                               pending. An acceptance-criteria or pr-checklist artifact whose
+                               verifiedItems entry is outside the context's verifiedItemLabels
+                               does not count as finished, so its unit stays pending. When every pending unit is dropped the
                                run refuses and its recovery names consolidate-fanin.mjs.
   --retry-crashed <unit>       Repeatable, only with --pending. <unit> is the "name" field of an emitted
                                stdout unit. The unit's
@@ -127,8 +131,10 @@ Optional:
                                "Operator focus" section in every unit's prompt and pinned by the
                                unit work-order digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated and not used.
   --ci-file <path>             The CI wait result JSON the coordinator read immediately before this fan-out (GATE-EXEC-GATE-COORDINATOR).
-                               Required for --gate draft_gate unless gates.draft.requireCi is false: without it the run refuses
-                               with { ok: false, refusal: "ci_file_required", error, recovery } and emits no units.
+                               Optional for --gate draft_gate: without it the emitter reads current-head CI itself
+                               (wait-pr-checks.mjs --timeout 0, parsed at any exit code) unless gates.draft.requireCi is false.
+                               A read that times out or prints no JSON counts as CI "unknown" and refuses; its "recovery" names the
+                               wait-pr-checks.mjs command and this flag. --gate pre_approval_gate reads no CI without --ci-file.
                                CI that is not settled green (ciStatus "success") at --head-sha refuses with { ok: false,
                                refusal: "ci_not_green", observation: "ci_not_green", nextAction: "wait_for_ci"|"fix_ci_failure",
                                ciStatus, error, recovery } and emits no units. A missing, unreadable or non-JSON file is a
@@ -180,8 +186,8 @@ Exit codes:
      derive a colliding scope, a unit's invariant-prefix record is missing /
      suffix could not be composed, an angle has no resolvable prompt, or a
      composed work order exceeds REVIEWER_WORK_ORDER_MAX_BYTES (30 KB) or
-     carries an inline "diff --git" line, a draft_gate run has no --ci-file
-     (ci_file_required), the --ci-file result is not settled green at
+     carries an inline "diff --git" line, the CI result (the --ci-file, or on
+     draft_gate the emitter's own read) is not settled green at
      --head-sha (ci_not_green), a full emission finds a posted verdict
      (a findings log) at the head and refuses to retire that round
      (the "recovery" field names the operator step), or a reviewer sentinel at the
@@ -194,6 +200,9 @@ Exit codes:
      --jq filter)`.trim();
 
 const parseError = buildParseError(USAGE);
+const waitPrChecksPath = fileURLToPath(new URL("./wait-pr-checks.mjs", import.meta.url));
+// One immediate check (--timeout 0) makes a few GitHub reads; a slower child is an unreadable result.
+const CI_READ_TIMEOUT_MS = 60_000;
 
 /**
  * Hard ceiling (bytes) for one emitted reviewer work order: prefix + volatile
@@ -261,8 +270,9 @@ export function unitTemplateKeys({ angles = [], unitReads = [], resolutionPaths 
  * is not the gate's first round — independent of whether the driver passed
  * `--prev-head`, so a driver cannot evade the carry-forward step by omitting the
  * flag (the exact defect GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED prevents). Only draft_gate / pre_approval_gate
- * carry forward (the review gate has no resolver), so the caller guards this to
- * those gates. A non-empty result makes the current head a re-gate.
+ * need the resolver plan: a standalone review carries through the plan of the context builder (ADR 2149), so the caller guards this to
+ * those gates. The result also holds blocked and unfinished rounds; the current
+ * head is a re-gate only when one of these heads has a closed prior round.
  *
  * FAIL-CLOSED on the scan: ENOENT (the findings-log directory does not exist)
  * genuinely means "no prior round" and returns the empty set. Any OTHER readdir
@@ -384,7 +394,7 @@ const FLAG_OPTIONS = {
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };
 
-export async function main(argv = process.argv.slice(2), { tmpRootDefault = path.join(process.cwd(), "tmp"), ledgerTmpRootDefault = resolveGateArtifactTmpRoot(process.cwd()), persistPlan = writeFile, roundId: injectedRoundId } = {}) {
+export async function main(argv = process.argv.slice(2), { tmpRootDefault = path.join(process.cwd(), "tmp"), ledgerTmpRootDefault = resolveGateArtifactTmpRoot(process.cwd()), persistPlan = writeFile, roundId: injectedRoundId, runChild = defaultRunChild } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(`${USAGE}\n`);
     return 0;
@@ -548,19 +558,32 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // The gate's own requireCi false (gates.draft or gates.preApproval) opts it out of the CI stop, as in gate coordination.
   const ciRequired = resolveGateConfig(config, gate === "draft_gate" ? "draft" : "preApproval").requireCi !== false;
   const waitCommand = `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`;
-  if (ciRequired && gate === "draft_gate" && ciFileArg === null) {
-    return finish({ ok: false, refusal: "ci_file_required", error: "GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing: a draft_gate fan-out needs --ci-file, the wait-pr-checks result read immediately before it", recovery: `Run ${waitCommand}, save its JSON to a file, then re-run this fan-out with --ci-file <that file>` }, false);
-  }
-  if (ciRequired && ciFileArg !== null) {
-    let ci;
-    try {
-      ci = JSON.parse(await readFile(ciFileArg, "utf8"));
-    } catch (err) {
-      process.stderr.write(`${formatCliError(parseError(`--ci-file ${JSON.stringify(ciFileArg)} is not readable JSON (${err?.message ?? err}); save the wait-pr-checks.mjs result to that path`))}\n`);
-      return 2;
+  // A draft_gate without --ci-file reads current-head CI itself; wait-pr-checks prints its JSON on stdout at every exit code (0 green, 1 red, 2 pending), so the exit code is not read.
+  const readsCiItself = ciRequired && gate === "draft_gate" && ciFileArg === null;
+  if (ciRequired && (ciFileArg !== null || readsCiItself)) {
+    let ci = null;
+    if (readsCiItself) {
+      try {
+        const read = await runChild(process.execPath, [waitPrChecksPath, "--repo", repo, "--pr", String(pr), "--timeout", "0"], process.env, undefined, { timeoutMs: CI_READ_TIMEOUT_MS });
+        ci = read.timedOut ? null : JSON.parse(read.stdout);
+      } catch {
+        ci = null; // an unreadable CI result is not green: preFanoutCiObservation(null) refuses with ciStatus unknown
+      }
+    } else {
+      try {
+        ci = JSON.parse(await readFile(ciFileArg, "utf8"));
+      } catch (err) {
+        process.stderr.write(`${formatCliError(parseError(`--ci-file ${JSON.stringify(ciFileArg)} is not readable JSON (${err?.message ?? err}); save the wait-pr-checks.mjs result to that path`))}\n`);
+        return 2;
+      }
     }
     const stop = preFanoutCiObservation(ci, headSha);
-    if (stop) return finish({ ok: false, refusal: stop.observation, ...stop, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing: current-head CI is ${stop.ciStatus}, not settled green; stop and route ${stop.nextAction}`, recovery: `route ${stop.nextAction}, then re-run this fan-out with a fresh --ci-file once CI is settled green at --head-sha` }, false);
+    if (stop) {
+      const rerun = !readsCiItself ? "re-run this fan-out with a fresh --ci-file once CI is settled green at --head-sha"
+        : ci === null ? `run ${waitCommand}, save its JSON to a file and re-run this fan-out with --ci-file <that file>`
+          : "re-run this fan-out once CI is settled green at --head-sha";
+      return finish({ ok: false, refusal: stop.observation, ...stop, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing: current-head CI is ${stop.ciStatus}, not settled green; stop and route ${stop.nextAction}`, recovery: `route ${stop.nextAction}, then ${rerun}` }, false);
+    }
   }
 
   let artifact;
@@ -594,7 +617,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   }
 
   // GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: on a re-gate head — a
-  // durable findings-log for this gate exists at an EARLIER head — carry-forward
+  // closed prior round of this gate exists at an EARLIER head — carry-forward
   // MUST have been consulted before any reviewer is dispatched.
   // resolve-angle-carry-forward.mjs records its plan (or a fail-closed
   // full-fallback marker) as the keyed <gate>-<headSha>.carry-forward-plan.json
@@ -603,8 +626,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // issue exists to prevent. Refuse to emit (no reviewer spawned) until the
   // resolver has run at this head. This is the earliest chokepoint (before the
   // wasted fan-out), chosen over the post-hoc ledger seam. Only the lifecycle
-  // gates carry forward; the review gate has no resolver, so it never guards
-  // here. Bind to the exported LIFECYCLE_GATES set (not a parallel inline
+  // gates use the resolver plan; a standalone review carries through the plan of
+  // the context builder (ADR 2149), so the resolver-plan guard does not apply here. Bind to the exported LIFECYCLE_GATES set (not a parallel inline
   // literal) so a future lifecycle gate is guarded automatically rather than
   // silently falling open — the same load-bearing derivation _gate-names.mjs
   // uses for GATE_NAMES.
@@ -644,7 +667,15 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (planOk && Array.isArray(plan.resolutionDeltaFullPaths)) resolutionDeltaFullPaths = plan.resolutionDeltaFullPaths.filter((p) => typeof p === "string" && p.length > 0);
       if (planOk && Array.isArray(plan.resolutionDeltaMerges)) resolutionDeltaMerges = plan.resolutionDeltaMerges.filter((s) => typeof s === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(s));
       if (!planOk) {
-        return finish({ ok: false, error: `GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: refusing — a prior gate findings-log for ${gate} exists at an earlier head (this is a re-gate), but no valid carry-forward plan artifact (keyed to this repo/pr/gate/head with a prevHead naming a real prior round) is recorded at the current head ${headSha}. Run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head <A> --head-sha ${headSha} from the current-head worktree before dispatch — the resolver records the plan this step requires.` }, false);
+        // The latest closed prior round, in the order `gate prior-heads` prints (not the file-name order of priorHeads, which also holds blocked heads).
+        // The `gate prior-heads` options: a retained log that fails its seal throws OUT_OF_BAND_WRITE. Only a head in priorHeads passes planOk, so a head before the latest quarantine is not named.
+        const closedPrior = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot }, { repoRoot: process.cwd() });
+        const prevHead = closedPrior.findLast((log) => priorHeads.has(log.headSha.trim().toLowerCase()))?.headSha.trim().toLowerCase();
+        // No closed prior round (blocked, unfinished, or not a complete keyed ledger): no re-gate, dispatch like a first round.
+        if (prevHead) {
+          const tmpRootFlag = tmpRootArg == null ? "" : ` --tmp-root ${shellQuote(tmpRootArg)}`;
+          return finish({ ok: false, error: `GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: refusing — a prior gate findings-log for ${gate} exists at an earlier head (this is a re-gate), but no valid carry-forward plan artifact (keyed to this repo/pr/gate/head with a prevHead naming a real prior round) is recorded at the current head ${headSha}. Run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${prevHead} --head-sha ${headSha}${tmpRootFlag} from the current-head worktree before dispatch — the resolver records the plan this step requires.` }, false);
+        }
       }
     }
   }
@@ -655,6 +686,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // re-emit the full set the caller explicitly did not ask for.
   let units;
   let liveCompleted = new Set();
+  // scope -> prior entry reduced to its delivered angles (--pending re-add loop), kept in the persisted plan as resumed.
+  const deliveredPrior = new Map();
+  const carried = new Set(Array.isArray(fanout.preflight?.carriedAngles)
+    ? fanout.preflight.carriedAngles.filter((angle) => typeof angle === "string").map((angle) => angle.trim().toLowerCase()) : []);
   if (pendingOnly && fanout.pendingGroups !== undefined) {
     if (!Array.isArray(fanout.pendingGroups)) {
       return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — fanout.pendingGroups is present but not an array (malformed plan); re-run write-gate-context.mjs` }, false);
@@ -663,16 +698,20 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     // Drop a unit whose angles all have a terminal artifact written after the gate-context file was built.
     // Artifacts older than the context (a body-only rerun rebuilt it) are not trusted as finished.
     // The unit must also pass the join and fan-in check on its prior keyed plan entry: a matching pull receipt and a post-pull result for each angle.
-    liveCompleted = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, newerThanMs: (await stat(contextPath)).mtimeMs }, { repoRoot: process.cwd(), config }));
+    liveCompleted = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, newerThanMs: (await stat(contextPath)).mtimeMs, verifiedItemLabels: artifact.verifiedItemLabels }, { repoRoot: process.cwd(), config }));
     const receiptTmpRoot = resolveGateArtifactTmpRoot(path.dirname(path.resolve(tmpRoot)));
     const priorEntries = priorPlan?.gate === gate && priorPlan.headSha === headSha && Array.isArray(priorPlan.units) ? priorPlan.units.filter((entry) => entry !== null && typeof entry === "object") : [];
-    const entryDelivered = async (entry) => {
+    // The angles of a prior entry with a matching pull receipt and a passing pulled result; a malformed entry delivers none.
+    const deliveredAngles = async (entry) => {
       const query = { receiptTmpRoot, role: "review", workOrderRef: entry.workOrderRef, workOrderDigest: entry.workOrderDigest, executionIdentity: entry.executionIdentity };
       const refs = entry.workOrder?.outputRefs ?? entry.outputRefs;
-      const entryAngles = Array.isArray(entry.angles) ? entry.angles : [];
-      if (!Array.isArray(refs) || refs.length !== entryAngles.length || !(await verifyPullReceipt(query)).ok) return false;
-      return (await Promise.all(refs.map((resultPath) => verifyPulledResult({ resultPath, ...query })))).every((result) => result.ok);
+      const entryAngles = normalizeUnitAngles(entry);
+      if (![query.workOrderRef, query.workOrderDigest, query.executionIdentity].every((value) => typeof value === "string")
+        || !Array.isArray(refs) || refs.length !== entryAngles.length || !(await verifyPullReceipt(query)).ok) return [];
+      const results = await Promise.all(refs.map((resultPath) => verifyPulledResult({ resultPath, ...query })));
+      return entryAngles.filter((_, index) => results[index].ok);
     };
+    const entryDelivered = async (entry) => (await deliveredAngles(entry)).length === normalizeUnitAngles(entry).length;
     const kept = [];
     for (const unit of units) {
       const unitAngles = normalizeUnitAngles(unit);
@@ -683,14 +722,48 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (!finished) kept.push(unit);
     }
     units = kept;
+    // A prior entry whose delivery check fails stays pending even when the context no longer lists it (a same-head rebuild or a full emission
+    // leaves a receipt-less or blocked terminal unit out of pendingGroups). An angle of it is delivered only with a clean or findings artifact at the head now
+    // (a blocked artifact is no delivery) and a passing deliveredAngles check. It bypasses the drop rule above, since its check already failed; carried angles are not its to rerun.
+    const pendingScopes = new Set(fanout.pendingGroups.map((unit) => dispatchUnitScope(gate, unit)));
+    const terminalNow = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, verifiedItemLabels: artifact.verifiedItemLabels }, { repoRoot: process.cwd(), config }));
+    // An angle a kept pendingGroups unit holds, or one delivered at the head (terminal artifact now, pull receipt and a passing pulled result), is not re-added: each undelivered angle is emitted once.
+    const heldAngles = new Set(units.flatMap((unit) => normalizeUnitAngles(unit)));
+    for (const entry of priorEntries) {
+      if (typeof entry.name !== "string" || typeof entry.scope !== "string" || pendingScopes.has(entry.scope)) continue;
+      const refs = entry.workOrder?.outputRefs ?? entry.outputRefs;
+      const entryAngles = normalizeUnitAngles(entry);
+      const delivered = new Set(await deliveredAngles(entry));
+      const angles = [];
+      const doneIndexes = [];
+      for (const [index, angle] of entryAngles.entries()) {
+        if (carried.has(angle.toLowerCase()) || heldAngles.has(angle)) continue;
+        if (delivered.has(angle) && terminalNow.has(angle)) doneIndexes.push(index);
+        else angles.push(angle);
+      }
+      // The delivered angles stay in the persisted plan as a resumed unit, so fan-in still checks their receipt (see isResumed below).
+      if (doneIndexes.length > 0) {
+        const pick = (list) => doneIndexes.map((index) => list[index]);
+        const assigned = entry.workOrder?.assignedAngles;
+        // The group of a one-angle unit is normalized once over the persisted plan (persistedUnits below).
+        const trimmedWorkOrder = entry.workOrder?.outputRefs
+          ? { workOrder: { ...entry.workOrder, outputRefs: pick(refs), ...(Array.isArray(assigned) && assigned.length === entryAngles.length ? { assignedAngles: pick(assigned) } : {}) } }
+          : { outputRefs: pick(refs) };
+        deliveredPrior.set(entry.scope, { ...entry, angles: pick(entryAngles), ...trimmedWorkOrder, resumed: true });
+      }
+      if (angles.length === 0) continue;
+      pendingScopes.add(entry.scope);
+      // The resumed unit above keeps entry.scope, so a re-added remainder gets its own name and scope.
+      // expandDispatchUnits renames a one-angle non-packed unit to its angle, so `<name>-rest` is printed only for a multi-angle remainder; a packed unit keeps its packed name and group scope.
+      units.push({ name: doneIndexes.length > 0 ? `${entry.name}-rest` : entry.name, angles, group: entry.group ?? null });
+      for (const angle of angles) heldAngles.add(angle);
+    }
   } else {
     units = fanout.groups;
   }
   // A zero-unit pending plan is valid only when every original angle was
   // carried. Completed-only resumes and malformed empty plans still refuse;
   // fan-in independently verifies the carry proof before accepting findings.
-  const carried = new Set(Array.isArray(fanout.preflight?.carriedAngles)
-    ? fanout.preflight.carriedAngles.filter((angle) => typeof angle === "string").map((angle) => angle.trim().toLowerCase()) : []);
   // A context built at or before the latest quarantine may carry angles from a log that no longer counts
   // (GATE-EXEC-FINDINGS-LOG-QUARANTINE): refuse so it is rebuilt with every angle fresh.
   if (LIFECYCLE_GATES.includes(gate) && carried.size > 0) {
@@ -702,7 +775,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const allCarried = pendingOnly && Array.isArray(fanout.groups) && fanout.groups.length > 0
     && fanout.groups.every((unit) => normalizeUnitAngles(unit).length > 0
       && normalizeUnitAngles(unit).every((angle) => carried.has(angle.trim().toLowerCase())));
-  if (liveCompleted.size > 0 && Array.isArray(units) && units.length === 0 && !allCarried && priorText !== null) {
+  if (Array.isArray(units) && pendingOnly && units.length === 0 && !allCarried && priorPlan?.units?.length > 0) {
+    // Every unit is delivered, also on a context rebuilt after the artifacts (liveCompleted is then empty).
     // The start-of-flow rm deleted the keyed plan: restore it so fan-in still finds the round's units.
     try {
       await persistPlan(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }), priorText, "utf8");
@@ -731,7 +805,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   if (units.length === 0) {
     try {
       const angles = fanout.groups.flatMap(normalizeUnitAngles);
-      if (angles.some((angle) => angleReviewSurface(angle).kind !== "kinds")) {
+      // A fully carried standalone review (ADR 2149) carries by the dynamic selection: only an always-run angle refuses there.
+      if (angles.some((angle) => (gate === "review" ? angleReviewSurface(angle).kind === "always" : angleReviewSurface(angle).kind !== "kinds"))) {
         throw new Error("zero-unit plan cannot carry mandatory, always-run, or unknown angles");
       }
       carryProof = validateZeroUnitCarryProof(planFileProof, angles);
@@ -763,7 +838,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   let configuredGroupNames;
   let maxConcurrent;
   try {
-    if (carryProof !== undefined) {
+    // `review` has no config key (mapGateToConfigKey throws) and selectFollowUpAngles already dispatches every mandatory angle.
+    if (carryProof !== undefined && gate !== "review") {
       const alwaysRerun = resolveGateAngleContract(config, mapGateToConfigKey(gate)).mandatoryAngles;
       if (carryProof.some(({ angle }) => angleReviewSurface(angle, { alwaysRerun }).kind !== "kinds")) {
         throw new Error("zero-unit plan cannot carry configured mandatory angles");
@@ -1065,9 +1141,16 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     && unit.angles.every((angle) => (completedAngles.has(angle) || (bodyOnlyRetired !== null && !bodyOnlyRetired.includes(unit.scope))) && !emittedAngles.has(angle));
   // The prior unit order stays: the findings-log sibling check needs split-group parts adjacent and in order.
   const emittedByScope = new Map(emitted.map((unit) => [unit.scope, unit]));
-  const mergedUnits = priorUnits.flatMap((unit) => (isResumed(unit) ? [{ ...unit, resumed: true }] : emittedByScope.has(unit.scope) ? [emittedByScope.get(unit.scope)] : []));
+  const mergedUnits = priorUnits.flatMap((unit) => (isResumed(unit) ? [{ ...unit, resumed: true }] : emittedByScope.has(unit.scope) ? [emittedByScope.get(unit.scope)] : deliveredPrior.has(unit.scope) ? [deliveredPrior.get(unit.scope)] : []));
   const placed = new Set(mergedUnits.map((unit) => unit.scope));
-  const persistedUnits = [...mergedUnits, ...emitted.filter((unit) => !placed.has(unit.scope))];
+  // A one-angle unit keeps its group only as the tail of a full-cap same-group unit (the validTail rule of gate-fanin.mjs and the ledger writer); a trimmed or re-added unit can lose that predecessor.
+  const persistedUnits = [...mergedUnits, ...emitted.filter((unit) => !placed.has(unit.scope))].map((unit, index, all) => {
+    const prev = all[index - 1];
+    const validTail = prev?.angles.length === unitBound && prev.group === unit.group;
+    return unit.angles.length === 1 && typeof unit.group === "string" && !validTail ? {...unit, group: null } : unit;
+  });
+  const groupByScope = new Map(persistedUnits.map((unit) => [unit.scope, unit.group]));
+  for (const unit of emitted) if (groupByScope.has(unit.scope)) unit.group = groupByScope.get(unit.scope);
   const persistedPayload = persistedUnits.length > emitted.length ? { ...payload, units: persistedUnits, count: persistedUnits.length } : payload;
   try {
     await mkdir(path.dirname(planPath), { recursive: true });

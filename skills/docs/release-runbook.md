@@ -2,7 +2,7 @@
 
 Releasing is fully automated from a tag. **Pushing a `v<version>` tag is the
 only manual step** for prereleases; a **stable** cut additionally requires the
-operator `approve release v<version>` comment **before** the tag push — see
+operator `approve release v<version>` comment after the release PR merges and **before** the tag push — see
 [Operator release approval gate](#operator-release-approval-gate-stable-releases).
 Everything after the tag is hands-off.
 
@@ -37,6 +37,9 @@ Everything after the tag is hands-off.
 
    A stable bump folds every `## <version>-*` prerelease section into one
    `## <version>` section. No consolidation PR is needed.
+   For a late fix on a stable release PR, merge `main` into the release
+   branch and run the bump again: the pending fragments fold into the
+   existing `## <version>` section after its earlier entries.
 
    The generated forms carry no version pin: they run `dev-loops-run
    cli/index.mjs <ns> <sub>`, which resolves a live dev-loops checkout and
@@ -76,9 +79,11 @@ Everything after the tag is hands-off.
 
    `<sha>` is the squash commit of the release PR on `main`: the full 40-hex merge commit SHA from the merge report (`MERGE-POSTMERGE-FULL-SHA-REPORT`), or `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <release-pr> --json mergeCommit`. Never read the `origin/main` tip: a parallel merge moves it.
 
-   For a **stable** version, post the operator `approve release v<version>`
-   comment **before** pushing the tag — the gate refuses a stable tag with no
-   approval record (see
+   For a **stable** version, the operator posts the `approve release v<version>`
+   comment after the release PR merges and **before** pushing the tag. The
+   orchestrator asks for it only after the merge. An approval posted before the
+   merge is stale, because the gate compares it with the committer date of the
+   tagged squash commit. The gate refuses a stable tag with no approval record (see
    [Operator release approval gate](#operator-release-approval-gate-stable-releases)).
 
 That is the whole manual flow. Do **not** create the GitHub Release by hand —
@@ -124,7 +129,7 @@ selection, and `npm publish --provenance`.
 `approve release v<version>` comment satisfies the gate only when it is a fresh,
 un-quoted, top-level assertion authored by the operator. The gate fails closed on
 each of the following, so post the approval as a plain top-level comment written
-by the operator **after** cutting the release commit:
+by the operator after the release PR merges:
 
 - **Must post-date the release commit.** The approval comment's timestamp must
   be strictly **after** the release commit being tagged (the commit's committer
@@ -222,7 +227,7 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
 ## Post-release recurring steps
 
 <!-- rule: RELEASE-COMBINED-RETRO -->
-`RELEASE-COMBINED-RETRO`: A combined release retro runs once after a stable release, before the steps below. Its inputs are the per-merge retros, the round data and the findings logs of the release. It MUST report these metrics: active minutes, gate rounds, parks by cause and size-class approvals. Each per-merge retro checkpoint recorded as `skipped` for that release MUST name the combined retro (issue or PR link) in its `--reason`, so the skip links back to the retro that folded it. The retro also reads the deferral and follow-up comments on the target issues of every PR merged in the release and records one decision for each: file a follow-up issue, fold it into an existing open issue, or drop it with a reason. Each file decision is taken through the operator ask approval required by `AGENTS.md`. Before the retro names a fold mechanism, it runs `loop spec-lint` on a draft whose `## Size forecast` line lists the files the mechanism touches, in the form `- forecast: slice=1 wloc=<n> files=<path>,<path>`. A draft with no forecast line, or a `size_forecast_malformed` finding, must be fixed first. It reads only the `adr_required_read` findings. It cites each listed record in its decision or states why the record does not apply.
+`RELEASE-COMBINED-RETRO`: A combined release retro runs once after a stable release, before the steps below. Its inputs are the per-merge retros, the round data and the findings logs of the release. It MUST report these metrics: active minutes, gate rounds, parks by cause and size-class approvals. Each per-merge retro checkpoint recorded as `skipped` for that release MUST name the combined retro (issue or PR link) in its `--reason`, so the skip links back to the retro that folded it. The retro also reads the deferral and follow-up comments on the target issues of every PR merged in the release and records one decision for each: file a follow-up issue, fold it into an existing open issue, or drop it with a reason. Each file decision is taken through the operator ask approval required by `AGENTS.md`.
 
 <!-- rule: RELEASE-POST-RELEASE-RECURRING-STEPS -->
 `RELEASE-POST-RELEASE-RECURRING-STEPS`: After the combined retro of every stable release, the orchestrator MUST file and drive these steps in this order before any other work in the next milestone, without waiting for the operator:

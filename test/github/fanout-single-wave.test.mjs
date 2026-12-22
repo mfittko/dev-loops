@@ -130,8 +130,9 @@ describe("single-wave fan-out under the shipped group table and maxConcurrent 5"
   for (const [label, config, expectedPool] of [["shipped 24-angle draft catalog", SHIPPED_CONFIG, 24], ["this repo's 23-angle draft pool plus the seam-only threat-model", REPO_CONFIG, 24]]) {
     for (const [harness, env] of HARNESS_ENVS) {
       test(`full round, ${label} (${harness}): packed into one grouped wave of at most 5 units`, () => {
-        const { pool } = resolveGateAngleContract(config, "draft");
-        assert.equal(pool.length, expectedPool);
+        const { pool: fullPool } = resolveGateAngleContract(config, "draft");
+        assert.equal(fullPool.length, expectedPool);
+        const pool = fullPool;
         const baseUnits = expandDispatchUnits(resolveFanoutGroups(config, "draft", pool), configuredNames(config));
         assert.ok(baseUnits.length > 5, "the unpacked full round exceeds one wave");
         const { units } = plannedUnits(config, "draft", pool, env());
@@ -151,7 +152,7 @@ describe("single-wave fan-out under the shipped group table and maxConcurrent 5"
   // legitimate round (the documented resume contract became unreachable).
   for (const [harness, env] of HARNESS_ENVS) {
     test(`same-head resume after a partial packed wave (${harness}): stable membership, one pending wave`, () => {
-      const { pool } = resolveGateAngleContract(REPO_CONFIG, "draft");
+      const pool = resolveGateAngleContract(REPO_CONFIG, "draft").pool;
       const resolvedGroups = resolveFanoutGroups(REPO_CONFIG, "draft", pool);
       const first = resolveFanoutDispatch(REPO_CONFIG, "draft", pool, { env: env() });
       const wave1 = expandDispatchUnits(first.pendingGroups, configuredNames(REPO_CONFIG));
@@ -219,13 +220,14 @@ describe("single-wave fan-out under the shipped group table and maxConcurrent 5"
   // fresh unit and re-reviewed. A partially-carried group keeps its recorded
   // membership (`groups`) but its pending unit drops the carried angle (issue 2511).
   test("packed re-gate drops a fully-carried group and strips the carried angle from a partially-carried group", () => {
-    const { pool } = resolveGateAngleContract(REPO_CONFIG, "draft");
+    const pool = resolveGateAngleContract(REPO_CONFIG, "draft").pool;
     const fullUnits = expandDispatchUnits(resolveFanoutGroups(REPO_CONFIG, "draft", pool), configuredNames(REPO_CONFIG));
     assert.ok(fullUnits.length > 5, "the full resolved round exceeds one wave (6 base units)");
 
-    // correctness-input is a configured 2-angle group, so carrying both angles
-    // makes it a FULLY-carried base unit the plan must not dispatch at all.
-    const fullyCarried = ["correctness", "input-validation"];
+    // Carrying every pool angle of the configured correctness-input group makes
+    // it a FULLY-carried base unit the plan must not dispatch at all.
+    const fullyCarried = REPO_CONFIG.gates.fanout.groups.find((g) => g.name === "correctness-input").angles.filter((a) => pool.includes(a));
+    assert.ok(fullyCarried.length >= 2, "correctness-input resolves several pool angles");
     const dropped = resolveFanoutDispatch(REPO_CONFIG, "draft", pool, { env: {}, carriedAngles: fullyCarried });
     const dispatched = dropped.pendingGroups.flatMap((u) => u.angles);
     for (const angle of fullyCarried) assert.ok(!dispatched.includes(angle), `fully-carried ${angle} is not re-dispatched`);
@@ -348,7 +350,7 @@ describe("single-wave fan-out under the shipped group table and maxConcurrent 5"
   });
 
   test("packing is deterministic: the same input gives the same units", () => {
-    const { pool } = resolveGateAngleContract(REPO_CONFIG, "draft");
+    const pool = resolveGateAngleContract(REPO_CONFIG, "draft").pool;
     const first = resolveFanoutDispatch(REPO_CONFIG, "draft", pool, { env: {} });
     const second = resolveFanoutDispatch(structuredClone(REPO_CONFIG), "draft", [...pool], { env: {} });
     assert.deepEqual(second.groups, first.groups);

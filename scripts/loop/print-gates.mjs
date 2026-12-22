@@ -34,7 +34,10 @@ async function run({ stdout = process.stdout, repoRoot = process.cwd() } = {}) {
   }
 }
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isDirectRun) {
+const USAGE = "Usage: print-gates.mjs (no flags; prints the configured gates and their angles for the current directory)";
+if (isDirectRun && process.argv.includes("--help")) {
+  process.stdout.write(`${USAGE}\n`);
+} else if (isDirectRun) {
   run().catch(err => {
     process.stderr.write(`${err.message}\n`);
     process.exitCode = 1;

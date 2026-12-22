@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { afterAll as after, test } from "bun:test";
-import { mkdtempSync, rmSync, readFileSync, existsSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, existsSync, readdirSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -148,6 +148,15 @@ test("captureDescriptorScreen: a throwing browser.close() teardown does not reje
   );
   assert.equal(result.ok, true);
   assert.equal(result.stopReason, null);
+});
+
+test("captureDescriptorScreen: passes its repoRoot to the browser launcher", async () => {
+  let received;
+  await captureDescriptorScreen(
+    { repoRoot: "/wt", appUrl: "http://app.test", outputDir: tempDir(), descriptor: { name: "s", steps: [{ action: "goto", path: "/" }] } },
+    { loadConfig: async () => ({ config: {} }), launchBrowser: (opts) => { received = opts; return fakeBrowser(fakePage()); } },
+  );
+  assert.deepEqual(received, { repoRoot: "/wt" });
 });
 
 test("captureDescriptorScreen: self-validates steps (bypassed parseDescriptor) and rejects upload/non-array before any launch", async () => {
@@ -378,6 +387,8 @@ test("captureDescriptorScreen: a step that throws fails closed rather than fabri
 
 test("captureDescriptorScreen: the default launcher fails closed when the WebKit binary is missing", () => {
   const dir = tempDir();
+  // The production loader resolves @playwright/test from repoRoot, so give the temp root the checkout's install.
+  symlinkSync(path.resolve(import.meta.dir, "../../node_modules"), path.join(dir, "node_modules"));
   // Isolate Playwright's import-time browser-path lookup from other test files.
   // The child deliberately omits launchBrowser and uses the production loader.
   const child = spawnSync(process.execPath, ["--eval", `

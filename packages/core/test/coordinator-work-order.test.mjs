@@ -6,9 +6,9 @@ import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder, CoordinatorW
 import { INTERNAL_DEV_LOOP_STRATEGY } from "../src/loop/public-dev-loop-routing-contract.mjs";
 
 const artifact = (kind, fields) => ({ kind, branch: null, phase: null, ...fields });
-function envelopeFor(activeArtifact, { repoRoot = "/checkout-a", requiredReads, now } = {}) {
+function envelopeFor(activeArtifact, { repoRoot = "/checkout-a", requiredReads, now, strategy = INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP } = {}) {
   const resolved = { bundle: {
-    selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP,
+    selectedStrategy: strategy,
     executionMode: "bounded_handoff",
     nextAction: "Follow up on the PR.",
     requiredReads: requiredReads ?? ["skills/docs/b.md", "skills/docs/a.md"],
@@ -67,6 +67,14 @@ test("C1 a needs_reconcile envelope keeps its stop-rule order and still validate
   assert.equal(validateHandoffEnvelope(workOrder.handoff).ok, true);
 });
 
+test("C1 an issue-less needs_reconcile PR envelope stays refused", () => {
+  const envelope = buildDevLoopHandoffEnvelope(
+    { bundleKind: "needs_reconcile", selectedStrategy: "none", bundle: { bundleKind: "needs_reconcile", selectedStrategy: null, routeKind: "needs_reconcile", selectedGate: "fail_closed_reconcile", executionMode: "bounded_handoff", nextAction: "Reconcile the canonical state before routing.", requiredReads: [], activeArtifact: artifact("pr", { pr: 2900, issue: null }) } },
+    { workflow: { humanMergeOnly: true } }, { currentHeadSha: "a".repeat(40) }, { repoSlug: "o/r", repoRoot: "/checkout-a" },
+  );
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope }), CoordinatorWorkOrderRefusal);
+});
+
 test("C1 a free-form brief, appended instructions, payload JSON or summary file is refused", () => {
   const envelope = issueEnvelope();
   for (const extra of [{ brief: "do X" }, { instructions: "also Y" }, { payload: {} }, { summaryFile: "s.md" }, { overrides: { mergeAuthorized: true } }]) {
@@ -89,11 +97,9 @@ test("C2 permuted set ordering, two checkout roots and different collection time
   const withGate = (envelope, gateConfig) => ({ ...envelope, gateConfig });
   const a = buildCoordinatorWorkOrder({
     envelope: withGate(issueEnvelope({ repoRoot: "/checkout-a", now: new Date(1) }), { angles: ["x", "y"], excludeAngles: ["p", "q"], blockCleanOnFindingSeverities: ["high", "medium"], requireCi: true }),
-    allowedFiles: ["src/a.mjs", "src/b.mjs"],
   });
   const b = buildCoordinatorWorkOrder({
     envelope: withGate(issueEnvelope({ repoRoot: "/elsewhere/checkout-b", now: new Date(2) }), { angles: ["y", "x"], excludeAngles: ["q", "p"], blockCleanOnFindingSeverities: ["medium", "high"], requireCi: true }),
-    allowedFiles: ["src/b.mjs", "src/a.mjs"],
   });
   assert.notEqual(a.workOrder.handoff.cwd, b.workOrder.handoff.cwd);
   assert.equal(a.workOrderDigest, b.workOrderDigest);
@@ -107,50 +113,27 @@ test("C2 changing a semantic input changes the digest", () => {
   for (const bad of [["/checkout/skills/docs/a.md"], ["skills/docs/a.md", "/checkout/skills/docs/b.md"]]) {
     assert.throws(() => buildCoordinatorWorkOrder({ envelope: issueEnvelope({ requiredReads: bad }) }), CoordinatorWorkOrderRefusal, bad.join());
   }
-  assert.notEqual(buildCoordinatorWorkOrder({ envelope: issueEnvelope(), allowedFiles: ["src/x.mjs"] }).workOrderDigest, base);
 });
 
 // C19
-test("C19 the allowed files include changes/<issue>-*.md when the scope names no changes path", () => {
-  const { workOrder } = buildCoordinatorWorkOrder({ envelope: issueEnvelope(), allowedFiles: ["src/a.mjs"] });
-  assert.deepEqual(workOrder.allowedFiles, ["changes/2483-*.md", "src/a.mjs"]);
+test("C19 a lightweight unit without an issue still builds", () => {
+  assert.doesNotThrow(() => buildCoordinatorWorkOrder({ envelope: { ...prEnvelope(), specSource: "pr_body" } }));
 });
 
-test("C19 a lightweight unit without an issue uses its PR number", () => {
-  const { workOrder } = buildCoordinatorWorkOrder({ envelope: { ...prEnvelope(), specSource: "pr_body" } });
-  assert.deepEqual(workOrder.allowedFiles, ["changes/2900-*.md"]);
+test("C19 a stateless review route for an issue-less PR builds", () => {
+  const envelope = prEnvelope({ strategy: INTERNAL_DEV_LOOP_STRATEGY.REVIEW });
+  assert.equal(envelope.unitBoundaries, undefined);
+  assert.equal(buildCoordinatorWorkOrder({ envelope }).workOrder.role, "coordinator");
 });
 
-test("C19 a non-lightweight PR target without an issue is refused", () => {
-  assert.throws(() => buildCoordinatorWorkOrder({ envelope: prEnvelope() }), CoordinatorWorkOrderRefusal);
+test("C19 a non-lightweight PR target without an issue is refused with a recovery", () => {
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope: prEnvelope() }), (e) => e instanceof CoordinatorWorkOrderRefusal && /link a closing issue or a lone `Refs #N \[slice: <id>\]` line.*`loop startup` again/.test(e.recovery));
 });
 
-test("C19 an absolute or escaping allowed file is refused", () => {
-  for (const bad of ["/etc/passwd", "../x", "a/../../x"]) {
-    assert.throws(() => buildCoordinatorWorkOrder({ envelope: issueEnvelope(), allowedFiles: [bad] }), CoordinatorWorkOrderRefusal, bad);
-  }
-});
-
-test("C19 allowed files are normalized and control characters are refused", () => {
-  const { workOrder } = buildCoordinatorWorkOrder({ envelope: issueEnvelope(), allowedFiles: ["./src//a.mjs", "src/./a.mjs", "changes/2483-*.md"] });
-  assert.deepEqual(workOrder.allowedFiles, ["changes/2483-*.md", "src/a.mjs"]);
-  for (const bad of ["src/a\n.mjs", "src/a\u0000.mjs", "", ".", "changes\\README.md", "changes\\9999-x.md", "a\\..\\..\\x", "\\etc\\passwd", "src\\a.mjs"]) {
-    assert.throws(() => buildCoordinatorWorkOrder({ envelope: issueEnvelope(), allowedFiles: [bad] }), CoordinatorWorkOrderRefusal, JSON.stringify(bad));
-  }
-});
-
-test("C19 a changes entry other than the unit's own fragment is refused", () => {
-  for (const bad of ["changes/9999-*.md", "changes/README.md", "./changes/2484-x.md", "changes/2483-a.md", "changes", "changes/", "**", "*/9999-x.md", "change?/x.md", "{changes,src}/x.md", "[c]hanges/x.md", "Changes/9999-x.md", "CHANGES/README.md", "@(changes)/x.md", "+(changes)/x.md", "!(src)/x.md", " changes/9999-x.md"]) {
-    assert.throws(() => buildCoordinatorWorkOrder({ envelope: issueEnvelope(), allowedFiles: [bad] }), CoordinatorWorkOrderRefusal, bad);
-  }
-});
-
-test("C19 glob entries below a non-changes directory are accepted", () => {
-  const { workOrder } = buildCoordinatorWorkOrder({ envelope: issueEnvelope(), allowedFiles: ["src/**"] });
-  assert.deepEqual(workOrder.allowedFiles, ["changes/2483-*.md", "src/**"]);
-  for (const ok of ["src/a.mjs", "docs/x/y.md", "./src/a.mjs", ".github/workflows/ci.yml", "src/**/*.mjs"]) {
-    assert.doesNotThrow(() => buildCoordinatorWorkOrder({ envelope: issueEnvelope(), allowedFiles: [ok] }), ok);
-  }
+test("C19 the order names no file allowlist and refuses an allowedFiles input", () => {
+  const { workOrder } = buildCoordinatorWorkOrder({ envelope: issueEnvelope() });
+  assert.equal("allowedFiles" in workOrder, false);
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope: issueEnvelope(), allowedFiles: ["src/a.mjs"] }), /accepts only envelope \(plus/);
 });
 
 test("C19 a target with neither issue nor pr is refused", () => {

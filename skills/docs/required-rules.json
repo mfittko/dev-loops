@@ -203,7 +203,43 @@
       "id": "COPILOT-STATE-WATCH-PERSISTENCE"
     },
     {
+      "id": "CROSS-HARNESS-PI-ONLY-MIRROR",
+      "enforcement": "doc"
+    },
+    {
       "id": "DESIGN-SIMPLEST-FIRST",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-AUTHORITY-BOUNDARY",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-BOUNDED-EXHAUSTIVE",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-BOUNDED-WATCH",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-FALLBACK-GATE-POSTER",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-FIXER-JOIN",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-FOREGROUND-PROBE",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-NO-GATE-EXEMPTIONS",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-PREFLIGHT-PR-GATE",
       "enforcement": "doc"
     },
     {
@@ -211,7 +247,23 @@
       "enforcement": "doc"
     },
     {
+      "id": "DEV-LOOP-RESUME-CHECKPOINT",
+      "enforcement": "doc"
+    },
+    {
       "id": "DEV-LOOP-RUNNER-STOP-CONDITIONS",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-STARTUP-CLAIM",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-WORKTREE-CWD",
+      "enforcement": "doc"
+    },
+    {
+      "id": "DEV-LOOP-WRAPPER-READS",
       "enforcement": "doc"
     },
     {
@@ -366,6 +418,18 @@
       "id": "GATE-EXEC-BLOCKING-ONLY-FIX"
     },
     {
+      "id": "GATE-EXEC-FIXER-PHASE-FIX",
+      "enforcement": "doc"
+    },
+    {
+      "id": "GATE-EXEC-FIXER-VERIFIER-HANDOFF",
+      "enforcement": "doc"
+    },
+    {
+      "id": "GATE-EXEC-INPUT-FORM-SITE-COVERAGE",
+      "enforcement": "doc"
+    },
+    {
       "id": "GATE-EXEC-BODY-ONLY-RERUN",
       "enforcement": "runtime",
       "enforcementNote": "Enforced by writeGateContext and readCompletedAnglesForHead in write-gate-context.mjs (pr-body read, body-unit retirement, in-flight refusal) and emitJudgeWorkOrder in emit-judge-work-order.mjs (stale pinned pr-body refusal); the rule body in gate-coordinator-fanout-contract.md owns the clauses"
@@ -468,6 +532,14 @@
       "enforcement": "runtime"
     },
     {
+      "id": "GATE-EXEC-GATE-COORDINATOR-ROUND",
+      "enforcement": "doc"
+    },
+    {
+      "id": "GATE-EXEC-WAVE-JOIN",
+      "enforcement": "doc"
+    },
+    {
       "id": "GATE-EXEC-JUDGE-AUTHORITY-SPLIT"
     },
     {
@@ -491,7 +563,7 @@
     {
       "id": "GATE-EXEC-LOW-ROUND-FLOOR",
       "enforcement": "runtime",
-      "enforcementNote": "applyJudgeDispositions floors a low cluster at reject from draft round 2 unless lowException is set (lowFixCapped and round from resolveDraftRoundCap) and _fixer-round-authority.mjs (called by emit-fixer-work-order.mjs) refuses a low/nit-only act list at pre_approval_gate, or a nit-only list outside draft round 1, with code low_floor"
+      "enforcementNote": "applyJudgeDispositions floors a low defer at reject from draft round 2 unless lowException or failOpen is set, and an all-nit act outside draft round 1; _fixer-round-authority.mjs refuses a nit-only act list outside draft round 1 with code low_floor"
     },
     {
       "id": "GATE-EXEC-OPERATOR-FOCUS",
@@ -581,6 +653,11 @@
       "enforcement": "runtime"
     },
     {
+      "id": "GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION",
+      "enforcement": "agent",
+      "enforcementNote": "The coordinator owns the decision and the retirement refusal carries the command; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+    },
+    {
       "id": "GATE-EXEC-SOFT-CAP",
       "enforcement": "runtime",
       "enforcementNote": "Enforced by pastCapBlockers in packages/core/src/loop/gate-fanin.mjs, which upsert-checkpoint-verdict.mjs and _fixer-round-authority.mjs call; the rule body in gate-review-sub-loop-contract.md owns the clauses"
@@ -651,6 +728,16 @@
     },
     {
       "id": "GRILL-SUBLOOP-STATE-MACHINE"
+    },
+    {
+      "id": "GRILL-UX-PERSONA-STUDY",
+      "enforcement": "agent",
+      "enforcementNote": "The grill agent runs the persona study and applies the disposition; no script checks it. The config load validates the persona entries."
+    },
+    {
+      "id": "GRILL-UX-DESIGN-STAGE",
+      "enforcement": "agent",
+      "enforcementNote": "The coordinator lane runs the design stage and the grill caller records the pick; no script checks it. The renderer refuses unsafe artboard paths and malformed options.json."
     },
     {
       "id": "INTAKE-LINKED-PR-HELPER-DELEGATION"
@@ -797,10 +884,6 @@
       "enforcement": "doc"
     },
     {
-      "id": "MAIN-AGENT-OPERATOR-ROUND-SCRIPT",
-      "enforcement": "doc"
-    },
-    {
       "id": "MAIN-CLAUDE-DISPATCH-MODEL",
       "enforcement": "agent",
       "enforcementNote": "Resolving the Claude dispatch model with gate resolve-role and passing it only when non-null is a dispatching-agent step; no script observes it."
@@ -860,6 +943,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "OPS-STAGED-SECRET-SCAN",
+      "enforcement": "doc"
+    },
+    {
       "id": "OPS-WRITABLE-TOOL-CACHE"
     },
     {
@@ -896,7 +983,8 @@
     },
     {
       "id": "PRE-PR-SIZE-CHECK",
-      "enforcement": "runtime"
+      "enforcement": "agent",
+      "enforcementNote": "No runtime check runs before the PR exists; ADR 3783 removed the pr create size refusal and the size line printed after create is advisory; the spike no-merge refusal in pr ready-for-review and merge-pr is runtime behavior and cites no rule ID"
     },
     {
       "id": "SIZE-RUNTIME-PIN-ACCOUNTING"
@@ -907,7 +995,8 @@
     },
     {
       "id": "PRE-PR-DEVELOPER-SELF-CHECK",
-      "enforcement": "runtime"
+      "enforcement": "agent",
+      "enforcementNote": "Agent-applied self-check; nothing records it and no runtime check enforces it (ADR 3966)."
     },
     {
       "id": "PURPOSE-DETERMINISTIC-FIT",
@@ -957,6 +1046,14 @@
     },
     {
       "id": "QUEUE-LIVE-PICKUP-SOURCE"
+    },
+    {
+      "id": "QUEUE-NEXT-UP-OWNERSHIP",
+      "enforcement": "runtime"
+    },
+    {
+      "id": "QUEUE-NEXT-UP-PRIORITY-ORDER",
+      "enforcement": "runtime"
     },
     {
       "id": "QUEUE-NEXTUP-EMPTY-FAIL-CLOSED"
@@ -1302,6 +1399,10 @@
     },
     {
       "id": "WORKTREE-NONINTERACTIVE-FILE-OPS",
+      "enforcement": "doc"
+    },
+    {
+      "id": "WORKTREE-HOOK-FILES-OPERATOR-COMMITS",
       "enforcement": "doc"
     },
     {

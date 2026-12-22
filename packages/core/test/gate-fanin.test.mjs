@@ -1570,12 +1570,12 @@ describe("applyJudgeDispositions (#1525)", () => {
 
     test("a reworded rejected medium becomes reject with the operator reason and no draft", () => {
       const [f] = run(["medium"], { operatorRejected: ["fp-old"] });
-      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["reject", "operator_reject (GATE-EXEC-OPERATOR-FOCUS): fp-old", undefined]);
+      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["reject", "operator_reject (the operator rejected this finding in an earlier round): fp-old", undefined]);
     });
 
     test("a reworded deferred medium becomes defer with a draft built from the judge title and detail", () => {
       const [f] = run(["medium"], { operatorDeferred: ["fp-old"] });
-      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["defer", "operator_defer (GATE-EXEC-OPERATOR-FOCUS): fp-old", { title: "t", body: "d" }]);
+      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["defer", "operator_defer (the operator deferred this finding in an earlier round): fp-old", { title: "t", body: "d" }]);
     });
 
     test("an unmatched cluster stays act, and a call without the options coerces nothing", () => {
@@ -1597,7 +1597,7 @@ describe("applyJudgeDispositions (#1525)", () => {
     });
   });
 
-  // ADR 0188 and ADR 0339: a low or nit is fixed in draft round 1 and rejected from round 2 on, unless the judge names a lowException; pre_approval_gate defers a low.
+  // ADR 0188, ADR 0339 and ADR 4083: an all-nit act is fixed in draft round 1 and rejected after; an act on a low stays act in every round; a defer on a low floors at reject from round 2 unless the judge names a lowException.
   describe("low and nit act coercion (ADR 0188)", () => {
     const act = { disposition: "act", title: "t", detail: "d", fix: "f", rationale: "r" };
     const cluster = (...severities) => severities.map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: 0 }));
@@ -1607,7 +1607,7 @@ describe("applyJudgeDispositions (#1525)", () => {
       for (const options of [{ pastCap: false, round: 2 }, { pastCap: true, round: 1 }, { pastCap: true, round: 3 }, { pastCap: false, round: 0 }, undefined]) {
         const { findings } = applyJudgeDispositions(cluster("nit", "nit"), judgeVerdict([{ index: 0, ...act }]), options);
         assert.deepEqual(findings.map((f) => f.judgeDisposition), ["reject", "reject"], JSON.stringify(options));
-        assert.match(findings[0].judgeReason, /^low_floor \(GATE-EXEC-LOW-ROUND-FLOOR\)$/);
+        assert.match(findings[0].judgeReason, /^low_floor \(a low or nit finding closes without a fix after round 1\)$/);
       }
     });
 
@@ -1617,11 +1617,18 @@ describe("applyJudgeDispositions (#1525)", () => {
       assert.equal(findings[0].judgeReason, undefined);
     });
 
-    test("a cluster holding a low and a nit is one disposition: act in round 1, reject from round 2 (ADR 0339), defer at pre_approval_gate", () => {
+    test("a cluster holding a low and a nit is one disposition: the judge's act stays act in every round and at pre_approval_gate (ADR 4083)", () => {
       const verdict = judgeVerdict([{ index: 0, ...act }]);
-      assert.deepEqual(applyJudgeDispositions(cluster("low", "nit"), verdict, { pastCap: false, round: 1 }).findings.map((f) => f.judgeDisposition), ["act", "act"]);
+      for (const options of [{ pastCap: false, round: 1 }, { pastCap: false, round: 2 }, { pastCap: false, round: 5 }, { pastCap: true, round: 0 }, { pastCap: true, round: 3 }]) {
+        assert.deepEqual(applyJudgeDispositions(cluster("low", "nit"), verdict, options).findings.map((f) => f.judgeDisposition), ["act", "act"], JSON.stringify(options));
+      }
+    });
+
+    test("a judge defer on a cluster holding a low floors at reject from draft round 2 and stays defer at pre_approval_gate (ADR 0339)", () => {
+      const verdict = judgeVerdict([{ index: 0, ...act, disposition: "defer", reason: "r", followUpDraft: { title: "t", body: "b" } }]);
+      assert.deepEqual(applyJudgeDispositions(cluster("low", "nit"), verdict, { pastCap: false, round: 1 }).findings.map((f) => f.judgeDisposition), ["defer", "defer"]);
       assert.deepEqual(applyJudgeDispositions(cluster("low", "nit"), verdict, { pastCap: false, round: 2 }).findings.map((f) => f.judgeDisposition), ["reject", "reject"]);
-      assert.deepEqual(applyJudgeDispositions(cluster("low", "nit"), verdict, { pastCap: true, round: 3 }).findings.map((f) => f.judgeDisposition), ["defer", "defer"]);
+      assert.deepEqual(applyJudgeDispositions(cluster("low", "nit"), verdict, { pastCap: true, round: 0 }).findings.map((f) => f.judgeDisposition), ["defer", "defer"]);
     });
 
     test("below the cap an act on a cluster holding a low stays act", () => {
@@ -1631,11 +1638,11 @@ describe("applyJudgeDispositions (#1525)", () => {
       }
     });
 
-    test("at or past the cap an act on a cluster holding a low becomes defer with a synthesized follow-up draft", () => {
+    test("at or past the cap an act on a cluster holding a low stays act with its judge reason and no follow-up draft", () => {
       const { findings } = applyJudgeDispositions(cluster("low", "nit"), judgeVerdict([{ index: 0, ...act, reason: "kept reason" }]), { pastCap: true });
-      assert.equal(findings[0].judgeDisposition, "defer");
-      assert.equal(findings[0].judgeReason, "low_floor (GATE-EXEC-LOW-ROUND-FLOOR): kept reason");
-      assert.deepEqual(findings[1].followUpDraft, { title: "t", body: "d" });
+      assert.deepEqual(findings.map((f) => f.judgeDisposition), ["act", "act"]);
+      assert.equal(findings[0].judgeReason, "kept reason");
+      assert.equal(findings[1].followUpDraft, undefined);
     });
 
     test("failOpen promotes the low members to medium and keeps act in every round", () => {
@@ -1664,7 +1671,7 @@ describe("applyJudgeDispositions (#1525)", () => {
     test("on a stamped ledger another cluster's failOpen does not promote this cluster's lows", () => {
       const findings = [1, 0].map((clusterId, i) => ({ severity: "low", angle: `a${i}`, summary: `l${i}`, clusterId }));
       const { findings: out } = applyJudgeDispositions(findings, judgeVerdict([{ index: 0, ...act }, { index: 1, ...act, failOpen: true }]), { pastCap: true, round: 4 });
-      assert.deepEqual(out.map((f) => [f.severity, f.judgeDisposition]), [["medium", "act"], ["low", "defer"]]);
+      assert.deepEqual(out.map((f) => [f.severity, f.judgeDisposition]), [["medium", "act"], ["low", "act"]]);
     });
 
     test("an unstamped ledger coerces the same whatever the order of the dispositions", () => {
@@ -1672,7 +1679,7 @@ describe("applyJudgeDispositions (#1525)", () => {
       const dispositions = [{ index: 0, ...act, failOpen: true }, { index: 1, ...act }];
       const run = (list) => applyJudgeDispositions(findings, judgeVerdict(list), { pastCap: true, round: 4 }).findings.map((f) => [f.severity, f.judgeDisposition]);
       assert.deepEqual(run(dispositions), run([...dispositions].reverse()));
-      assert.deepEqual(run(dispositions), [["medium", "act"], ["low", "defer"]]);
+      assert.deepEqual(run(dispositions), [["medium", "act"], ["low", "act"]]);
     });
 
     test("an unstamped low duplicate pair promotes both members when either disposition carries failOpen", () => {
@@ -1690,11 +1697,12 @@ describe("applyJudgeDispositions (#1525)", () => {
       assert.deepEqual(out.map((f) => f.judgeDisposition), ["defer", "defer"]);
     });
 
-    test("an unstamped [nit, low] duplicate keeps both members act in round 1 and rejects both from round 2", () => {
+    test("an unstamped [nit, low] duplicate keeps both members act in every round, and a defer on both rejects them from round 2", () => {
       const findings = [0, 1].map((i) => ({ severity: ["nit", "low"][i], angle: `a${i}`, summary: "dup", file: "src/x.mjs", line: 10, recommendation: "same fix" }));
-      const run = (round) => applyJudgeDispositions(findings, judgeVerdict([{ index: 0, ...act }, { index: 1, ...act }]), { pastCap: false, round }).findings.map((f) => f.judgeDisposition);
+      const run = (round, extra = {}) => applyJudgeDispositions(findings, judgeVerdict([{ index: 0, ...act, ...extra }, { index: 1, ...act, ...extra }]), { pastCap: false, round }).findings.map((f) => f.judgeDisposition);
       assert.deepEqual(run(1), ["act", "act"]);
-      assert.deepEqual(run(2), ["reject", "reject"]);
+      assert.deepEqual(run(2), ["act", "act"]);
+      assert.deepEqual(run(2, { disposition: "defer", reason: "r", followUpDraft: { title: "t", body: "b" } }), ["reject", "reject"]);
     });
 
     test("failOpen never downgrades a high or question in a mixed cluster, stamped or unstamped", () => {
@@ -1726,10 +1734,11 @@ describe("applyJudgeDispositions (#1525)", () => {
       assert.deepEqual(findings.map((f) => [f.judgeDisposition, f.failOpen]), [["defer", true]]);
     });
 
-    test("an unstamped sibling reject's lowException does not exempt the act member from the round-2 floor", () => {
+    test("an unstamped sibling reject's lowException does not exempt the defer member from the round-2 floor", () => {
       const findings = [0, 1].map((i) => ({ severity: "low", angle: `a${i}`, summary: "dup", file: "src/x.mjs", line: 10, recommendation: "same fix" }));
       const reject = { disposition: "reject", title: "t", detail: "d", fix: "f", reason: "r", rationale: "r", lowException: "security" };
-      const { findings: out } = applyJudgeDispositions(findings, judgeVerdict([{ index: 0, ...reject }, { index: 1, ...act }]), { pastCap: false, round: 2 });
+      const defer = { ...act, disposition: "defer", reason: "r", followUpDraft: { title: "t", body: "b" } };
+      const { findings: out } = applyJudgeDispositions(findings, judgeVerdict([{ index: 0, ...reject }, { index: 1, ...defer }]), { pastCap: false, round: 2 });
       assert.deepEqual(out.map((f) => f.judgeDisposition), ["reject", "reject"]);
     });
 
@@ -1737,19 +1746,19 @@ describe("applyJudgeDispositions (#1525)", () => {
       assert.throws(() => applyJudgeDispositions(cluster("low"), judgeVerdict([{ index: 0, ...act, failOpen: "yes" }])), /failOpen must be a boolean/);
     });
 
-    test("at the cap a ledger of 3 low and 1 nit judged act composes clean with no open act items", () => {
+    test("at the cap a ledger of 3 low and 1 nit judged act keeps the 3 lows and the rejected nit, so the round composes findings_present (ADR 4083)", () => {
       const findings = ["low", "low", "low", "nit"].map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: i }));
       const { findings: out } = applyJudgeDispositions(findings, judgeVerdict(findings.map((_f, i) => ({ index: i, ...act }))), { pastCap: true });
-      assert.equal(listOpenActItems(out).length, 0);
-      assert.equal(composeReviewVerdict("findings_present", out), "clean");
+      assert.equal(listOpenActItems(out).length, 3);
+      assert.equal(composeReviewVerdict("findings_present", out), "findings_present");
     });
 
-    test("in draft round 2 the same ledger rejects the 3 lows and the nit (ADR 0339), and in round 1 it keeps the 3 lows and the nit as act items", () => {
+    test("in draft round 2 the same ledger keeps the 3 lows as act items and rejects the all-nit cluster (ADR 4083)", () => {
       const findings = ["low", "low", "low", "nit"].map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: i }));
       const run = (round) => applyJudgeDispositions(findings, judgeVerdict(findings.map((_f, i) => ({ index: i, ...act }))), { pastCap: false, round }).findings;
       assert.equal(listOpenActItems(run(1)).length, 4);
-      assert.equal(listOpenActItems(run(2)).length, 0);
-      assert.equal(composeReviewVerdict("findings_present", run(2)), "clean");
+      assert.equal(listOpenActItems(run(2)).length, 3);
+      assert.deepEqual(run(2).map((f) => f.judgeDisposition), ["act", "act", "act", "reject"]);
     });
   });
 

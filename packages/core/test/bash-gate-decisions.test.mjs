@@ -12,7 +12,6 @@ import {
   withHookMarker,
   decideBashGateDeny,
   decideMergePrOwnerDeny,
-  decideUnresolveOwnerDeny,
 } from "../src/loop/bash-gate-decisions.mjs";
 
 const TARGET = "mfittko/dev-loops";
@@ -72,7 +71,7 @@ const RULE_FIXTURES = [
   {
     id: "COPILOT-FOLLOWUP-WAIT-TOOLS",
     facts: { ...BASE, command: "nohup node scripts/github/probe-copilot-review.mjs --pr 5 > /tmp/x.log 2>&1 &" },
-    reason: "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit --timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; gh run watch) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` backgrounding of a probe/wait script are barred for the coordinator and every subagent (a backgrounded wait orphans under Claude Code, which has no async wake to join it).",
+    reason: "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit --timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; gh run watch; for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` backgrounding of a probe/wait script are barred for the coordinator and every subagent (a backgrounded wait orphans under Claude Code, which has no async wake to join it).",
   },
   {
     id: "OPS-NO-TIMEOUT-WRAPPER",
@@ -92,7 +91,7 @@ const RULE_FIXTURES = [
   {
     id: "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER",
     facts: { ...BASE, command: "gh api graphql -f query='mutation { resolveReviewThread }'" },
-    reason: "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER: ad-hoc thread-reply mutations are blocked. Resolve review threads via scripts/github/reply-resolve-review-thread.mjs (one thread) or reply-resolve-review-threads.mjs (multiple threads, --message-map), not raw gh api/graphql. To reopen a wrongly resolved thread, the orchestrator or dev-loop coordinator runs scripts/github/unresolve-review-thread.mjs (never raw unresolveReviewThread).",
+    reason: "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER: ad-hoc thread-reply mutations are blocked. Resolve review threads via scripts/github/reply-resolve-review-thread.mjs (one thread) or reply-resolve-review-threads.mjs (multiple threads, --message-map), not raw gh api/graphql. To reopen a wrongly resolved thread, any actor except a read-only role runs scripts/github/unresolve-review-thread.mjs (never raw unresolveReviewThread).",
   },
   {
     id: "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY",
@@ -121,9 +120,9 @@ const RULE_FIXTURES = [
   },
   {
     id: "RAW-GH-WRAPPER-ONLY",
-    facts: { ...BASE, command: "gh issue view 5" },
-    reason: "RAW-GH-WRAPPER-ONLY: raw `gh issue view` is blocked because `scripts/github/view-issue.mjs` is the sanctioned wrapper. Run it through `dev-loops-run`; it takes `--repo`.",
-    form: "dev-loops-run scripts/github/view-issue.mjs",
+    facts: { ...BASE, command: "gh issue close 5" },
+    reason: "RAW-GH-WRAPPER-ONLY: raw `gh issue close` is blocked because `scripts/github/edit-issue.mjs` is the sanctioned wrapper. Run it through `dev-loops-run`; it takes `--repo`.",
+    form: "dev-loops-run scripts/github/edit-issue.mjs --state closed --reason completed",
   },
   {
     id: "STOP-HUMAN-MERGE-001",
@@ -219,12 +218,6 @@ const RULE_FIXTURES = [
 
 /** The inline denies: real denials that carry no registered rule ID, so they stay out of the list. */
 const INLINE_FIXTURES = [
-  {
-    name: "unresolve owner allowlist",
-    denyId: "UNRESOLVE_OWNER",
-    facts: { ...BASE, role: "fixer", command: "dev-loops-run scripts/github/unresolve-review-thread.mjs --repo mfittko/dev-loops --pr 5 --thread-id T1" },
-    reason: "The fixer agent may not unresolve review threads: scripts/github/unresolve-review-thread.mjs is owned by the orchestrator (main agent) and the dev-loop coordinator. Report the wrongly resolved thread in your hand-back and let the owner run it.",
-  },
   {
     name: "coordinator shell write",
     denyId: "COORDINATOR_DELEGATION_BOUNDARY",
@@ -413,14 +406,14 @@ const ORDER_PAIRS = [
     earlier: "MAIN-AGENT-ORCHESTRATOR-PUSH",
     later: "RAW-GH-WRAPPER-ONLY",
     facts: { ...BASE, role: null },
-    command: "DEVLOOPS_ALLOW_MAIN=1 git push origin b && gh issue view 5",
-    laterOnly: "gh issue view 5",
+    command: "DEVLOOPS_ALLOW_MAIN=1 git push origin b && gh issue close 5",
+    laterOnly: "gh issue close 5",
   },
   {
     earlier: "RAW-GH-WRAPPER-ONLY",
     later: "STOP-HUMAN-MERGE-001",
     facts: { ...BASE, humanMergeOnly: true },
-    command: "gh issue view 5 && gh pr merge 5",
+    command: "gh issue close 5 && gh pr merge 5",
     laterOnly: "gh pr merge 5",
   },
   {
@@ -532,37 +525,12 @@ test("the inline denies keep their place inside the ordered body", () => {
   }
 });
 
-test("the unresolve owner allowlist is the shared set's FIRST rule", () => {
-  // Exported on its own because the Claude seam evaluates it ahead of its two Claude-only role
-  // boundaries, so the shared decision must reach the SAME body — and reach it first, which is why
-  // a `judge` attempt on the script reports this reason rather than the judge boundary's.
+test("every actor may run unresolve-review-thread, and a registered rule still applies to a chained command", () => {
   const command = "dev-loops-run scripts/github/unresolve-review-thread.mjs --repo mfittko/dev-loops --pr 5 --thread-id T1";
-  assert.equal(decideUnresolveOwnerDeny({ command, role: null }), null, "the main agent owns unresolve");
-  assert.equal(decideUnresolveOwnerDeny({ command, role: "dev-loop" }), null, "the dev-loop coordinator owns unresolve");
-  assert.equal(
-    decideBashGateDeny({ ...BASE, role: "judge", command }).reason,
-    decideUnresolveOwnerDeny({ command, role: "judge" }).reason,
-    "the shared decision must not reach the allowlist through another rule",
-  );
-  // A command that ALSO trips a registered rule must still report the allowlist: this pins the
-  // allowlist above the first registered rule this command also trips (`WORKTREE-NO-STASH`).
-  const combined = `${command} && git stash`;
-  const allowlist = decideUnresolveOwnerDeny({ command: combined, role: "fixer" });
-  assert.ok(allowlist, "the allowlist must deny this combined command");
-  const shared = decideBashGateDeny({ ...BASE, role: "fixer", command: combined });
-  assert.equal(shared.ruleId, null, "the allowlist carries no registered rule id");
-  assert.equal(shared.reason, allowlist.reason, "a registered rule must not outrank the allowlist block");
-  // The FIRST registered rule (COORDINATOR-VERIFY-BOUNDARY) needs `enforceCoordinator` plus a
-  // coordinator role, and `gate-coordinator` — unlike `dev-loop` — does NOT own unresolve, so an
-  // unresolve chained with a code-verification entrypoint trips BOTH bodies and must still report the
-  // allowlist. Swapping the allowlist with that first registered check would surface the coordinator
-  // reason here and fail.
-  const coordinatorCombined = `${command} && bun run verify`;
-  const coordinatorAllowlist = decideUnresolveOwnerDeny({ command: coordinatorCombined, role: "gate-coordinator" });
-  assert.ok(coordinatorAllowlist, "the allowlist must deny an unresolve run by the gate coordinator");
-  const coordinatorShared = decideBashGateDeny({ ...BASE, enforceCoordinator: true, role: "gate-coordinator", command: coordinatorCombined });
-  assert.equal(coordinatorShared.ruleId, null, "the allowlist carries no registered rule id");
-  assert.equal(coordinatorShared.reason, coordinatorAllowlist.reason, "COORDINATOR-VERIFY-BOUNDARY must not outrank the allowlist block");
+  for (const role of [null, "dev-loop", "developer", "fixer", "review", "gate-coordinator"]) {
+    assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${role ?? "main agent"} unresolves a thread`);
+  }
+  assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command: `${command} && git stash` }).ruleId, "WORKTREE-NO-STASH");
 });
 
 test("an unparsable lifecycle verb is attributed to the verb's own rule", () => {
@@ -578,9 +546,6 @@ const RAW_GH_CASES = [
   ["gh issue edit 5 --body-file b.md", "scripts/github/edit-issue.mjs --body-file"],
   ["gh issue close 5", "scripts/github/edit-issue.mjs --state closed --reason completed"],
   ["gh issue reopen 5", "scripts/github/edit-issue.mjs --state open"],
-  ["gh issue view 5", "scripts/github/view-issue.mjs"],
-  ["gh issue list --state open", "scripts/github/list-issues.mjs"],
-  ["gh pr view 5 --json state", "scripts/github/view-pr.mjs"],
   ["gh label create rogue --color ff0000", "scripts/github/create-label.mjs --name"],
   ["gh run rerun 123 --failed", "scripts/github/rerun-failed-ci.mjs --pr <n> --head-sha <sha> --job <failed job> --reason <text>"],
 ];
@@ -631,10 +596,58 @@ test("RAW-GH-WRAPPER-ONLY denies every gh run rerun form for a subagent and lets
   }
 });
 
+test("RAW-GH-WRAPPER-ONLY lets every raw issue or PR read through, with or without comments or reviews", () => {
+  const reads = [
+    "gh pr view 3603 --json headRefOid",
+    "gh pr view 3603",
+    "gh pr view 3603 --json body,state",
+    "gh issue view 3104 --json title,body,labels",
+    "gh issue view 3104",
+    "gh issue list --state open",
+    "gh issue ls --state open",
+    "gh pr view 3603 --json reviewDecision,reviewRequests",
+    "gh pr view 3603 --json state && echo --comments",
+    "gh issue list --json number,title",
+    "dev-loops-run scripts/github/view-pr.mjs --pr 5 --json comments",
+    "dev-loops-run scripts/github/view-issue.mjs --issue 5 --json comments",
+    "gh pr list --json comments",
+    "gh pr ls --json reviews",
+    "gh pr status --json latestReviews",
+    "gh pr status -c",
+    "gh issue status --json comments",
+    "gh issue list -c",
+    "gh pr view 5 --json headRefOid & gh issue list",
+    "gh issue list & gh pr view 5 --json headRefOid",
+    "gh issue view 3906 --comments",
+    "gh issue view 3906 -c",
+    "gh issue view 3906 --json comments",
+    "gh issue view 3906 --json=title,Comments",
+    "gh issue view 3906 --json 'body,comments'",
+    "gh pr view 3603 --comments",
+    "gh pr view 3603 --json body,reviews",
+    "gh pr view 3603 --json latestReviews",
+    "echo ok && gh pr view 3603 --json reviews",
+    "GH_REPO=o/r gh pr view 3603 --comments",
+    "gh issue list --json number,comments",
+    "gh issue ls --json comments",
+    "gh issue view 3906 --comments=true",
+    "gh issue view 3906 -c=true",
+    "gh pr view 3603 --json=comments",
+    "gh pr view 5 -c",
+    "gh pr view 5 --repo other/repo --comments",
+    "gh pr view 5 --comments & gh issue list",
+    "gh issue list & gh issue view 3906 -c",
+  ];
+  for (const role of [null, "developer", "fixer", "dev-loop"]) {
+    for (const command of reads) {
+      assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${role} ${command}`);
+    }
+  }
+});
+
 test("RAW-GH-WRAPPER-ONLY denies gh's built-in alias verbs and names the row's wrapper", () => {
   for (const [command, form] of [
     ["gh issue new --title x", "scripts/github/create-issue.mjs"],
-    ["gh issue ls --state open", "scripts/github/list-issues.mjs"],
   ]) {
     const decision = decideBashGateDeny({ ...BASE, role: null, command });
     assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", command);
@@ -817,7 +830,6 @@ const RECORDER_SPELLINGS = [
   `cat $(node scripts/github/record-operator-decision.mjs --repo o/n)`,
   "cat `node scripts/github/record-operator-decision.mjs --repo o/n`",
   `diff <(node scripts/github/record-operator-decision.mjs --repo o/n) x`,
-  `git rebase -x 'node scripts/github/record-operator-decision.mjs --repo o/n' HEAD~1`,
   `git rebase --exec 'node scripts/github/record-operator-decision.mjs --repo o/n' HEAD~1`,
   `git bisect run node scripts/github/record-operator-decision.mjs --repo o/n`,
   `git -c alias.r='!node scripts/github/record-operator-decision.mjs --repo o/n' r`,
@@ -1256,17 +1268,52 @@ test("plain file commands that quote the recorder cli are not denied; runner, la
     "rg --pre 'dev-loops-run cli/index.mjs decision record' x .",
     "grep -n x f; node cli/index.mjs decision record --repo o/n",
     "git submodule foreach 'dev-loops-run --repo-root /x cli/index.mjs decision record --repo o/n'",
-    "git grep -O'node cli/index.mjs decision record' x",
     "git grep --open-files-in-pager='node cli/index.mjs decision record' x",
     "git filter-branch --tree-filter 'node cli/index.mjs decision record --repo o/n' HEAD",
+    "git SUBMODULE foreach 'node scripts/github/record-operator-decision.mjs --repo o/n'",
+    "git FILTER-BRANCH --tree-filter 'node scripts/github/record-operator-decision.mjs --repo o/n' HEAD",
+    "git Filter-Branch --tree-filter 'node scripts/github/record-operator-decision.mjs --repo o/n' HEAD",
+    "git Bisect run node scripts/github/record-operator-decision.mjs --repo o/n",
     "git send-email --to-cmd='node cli/index.mjs decision record --repo o/n' x",
     "git ls-remote --upload-pack='node cli/index.mjs decision record --repo o/n' .",
     "git fetch --upload-pack='node cli/index.mjs decision record --repo o/n' .",
-    "git clone -u 'node cli/index.mjs decision record --repo o/n' . x",
     "git push --receive-pack='node cli/index.mjs decision record --repo o/n' .",
+    "rg --pre scripts/github/record-operator-decision.mjs x .",
+    "git rebase --exec 'node scripts/github/record-operator-decision.mjs' HEAD~1",
   ]) {
     for (const role of [null, "developer"]) assert.match(decideBashGateDeny({ ...BASE, role, command })?.reason ?? "", /^OPERATOR-DECISION-RECORDER/, command);
   }
+});
+
+// ADR 3355: read-only file commands that name or quote the recorder pass for every actor; the short exec flags are accepted residuals.
+test("read-only commands that name or quote the recorder are allowed for every actor (ADR 3355)", () => {
+  const R = "scripts/github/record-operator-decision.mjs";
+  for (const command of [
+    `grep -o foo ${R}`,
+    `rg -o foo ${R}`,
+    `rg -u foo ${R}`,
+    `grep -x foo ${R}`,
+    `rg -x foo ${R}`,
+    `grep -n "dev-loops decision record" docs/x.md | sort -u`,
+    `git log -u -- ${R}`,
+    `git log --diff-filter=A -- ${R}`,
+    `sed -n 1,20p ${R}`,
+    `find scripts -name record-operator-decision.mjs`,
+    `rg --pre-glob '*.md' foo ${R}`,
+    `git --exec-path ${R}`,
+    `f=scripts/loop/validate-coordinator-handback.mjs; node $f --help`,
+    `node --test --test-name-pattern="carries the unobservable-request record" test/loop/detect-pr-gate-coordination-state.test.mjs 2>&1 | tail -40`,
+    `git rebase -x 'node ${R}' HEAD~1`,
+    `git clone -u 'node cli/index.mjs decision record --repo o/n' . x`,
+    `git grep -O'node cli/index.mjs decision record' x`,
+    `git difftool -x 'node ${R}' HEAD~1`,
+  ]) {
+    for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${command} (role ${role})`);
+  }
+});
+
+test("the nested-run matcher is case-sensitive", () => {
+  assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command: "git log --EXEC scripts/github/record-operator-decision.mjs" }), null);
 });
 
 test("a read-only grep that quotes launcher words passes for every actor", () => {
@@ -1446,5 +1493,42 @@ test("merge-pr stays open to the top-level session and an unrelated command stay
     assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null, command);
   }
   assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command: "dev-loops-run scripts/github/wait-pr-checks.mjs --repo mfittko/dev-loops --pr 5" }), null);
+});
+
+const WAIT_UNTIL_COMMAND = "dev-loops-run --repo-root /repo cli/index.mjs loop wait-until --timeout 60 -- dev-loops-run --repo-root /repo scripts/loop/path-exists.mjs --path x";
+
+test("the probe argv of loop wait-until is classified as its own command", () => {
+  const probeOf = (probe, spelling = "cli/index.mjs loop wait-until") => `dev-loops-run --repo-root /repo ${spelling} --timeout 0 -- ${probe}`;
+  for (const command of [probeOf("test -f x"), probeOf("gh pr checks 5"), probeOf("gh pr checks 5", "scripts/loop/wait-until.mjs")]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  const denied = [
+    [probeOf("gh pr merge 5 --squash"), "STOP-HUMAN-MERGE-001"],
+    [probeOf("node -e 1"), "OPS-NO-INLINE-INTERPRETER"],
+    [probeOf("git push --no-verify"), "MAIN-AGENT-ORCHESTRATOR-PUSH"],
+    [probeOf("gh pr merge 5 --squash", "scripts/loop/wait-until.mjs"), "STOP-HUMAN-MERGE-001"],
+  ];
+  for (const [command, ruleId] of denied) assert.equal(decideBashGateDeny({ ...BASE, humanMergeOnly: true, command })?.ruleId, ruleId, command);
+});
+
+test("loop wait-until is the sanctioned bounded wait for a local condition, and the denial names it", () => {
+  assert.equal(decideBashGateDeny({ ...BASE, command: WAIT_UNTIL_COMMAND }), null);
+  assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command: WAIT_UNTIL_COMMAND }), null);
+  const denied = decideBashGateDeny({ ...BASE, command: "until [ -f x ]; do sleep 2; done" });
+  assert.equal(denied.ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS");
+  assert.match(denied.reason, /for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli\/index\.mjs loop wait-until --timeout <seconds> -- <probe command>/);
+  assert.equal(
+    POLICY_HOOK_COMPLIANT_FORMS["COPILOT-FOLLOWUP-WAIT-TOOLS"],
+    "run a bounded foreground probe with an explicit --timeout <seconds>, or for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`",
+  );
+});
+
+test("a data heredoc that names a polling loop gets no COPILOT-FOLLOWUP-WAIT-TOOLS deny, and a loop fed to a shell does", () => {
+  for (const body of ["while ! gh pr view 5; do sleep 5; done", "it's: while [ -f tmp/done ]; do sleep 2; done"]) {
+    assert.equal(decideBashGateDeny({ ...BASE, command: `cat > f.md <<'EOF'\n${body}\nEOF` }), null, body);
+  }
+  const fed = decideBashGateDeny({ ...BASE, command: "bash <<'EOF'\nwhile ! gh pr view 5; do sleep 5; done\nEOF" });
+  assert.equal(fed.ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS");
+  assert.equal(decideBashGateDeny({ ...BASE, command: 'while [ "$(gh pr view 5)" != MERGED ]; do sleep 5; done' }).ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS");
 });
 

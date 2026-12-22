@@ -16,8 +16,6 @@ const ok = { sourceHead: A, newHead: B, prBlobsBefore: [blob], prBlobsAfter: [bl
 test("pure: carry, full, fallback", () => {
   assert.equal(classifyBaseMergeCarry(ok).decision, "carry_verdict");
   assert.equal(classifyBaseMergeCarry({ ...ok, baseDeltaPaths: ["src/x.mjs"] }).decision, "full_regate");
-  assert.equal(classifyBaseMergeCarry({ ...ok, baseDeltaPaths: [".devloops"] }).decision, "full_regate");
-  assert.equal(classifyBaseMergeCarry({ ...ok, baseDeltaPaths: ["skills/docs/gate-review-sub-loop-contract.md"] }).decision, "full_regate");
   assert.equal(classifyBaseMergeCarry({ ...ok, prBlobsAfter: [`src/x.mjs\t100644\t${"2".repeat(40)}`] }).decision, "full_regate");
   assert.equal(classifyBaseMergeCarry({ ...ok, prBlobsAfter: [`src/x.mjs\t100755\t${"1".repeat(40)}`] }).decision, "full_regate");
   assert.equal(classifyBaseMergeCarry({ ...ok, conflictResolutionHunks: true }).decision, "full_regate");
@@ -71,38 +69,6 @@ function advance(s, file, extra = {}) {
   s.git("merge", "-q", "--no-edit", "main");
   return computeBaseMergeCarry({ prevHead: prev, headSha: s.head(), baseRef: "main", repoRoot: s.dir, ...extra });
 }
-
-// Issue 2752 slice 4: the fixer-emit seam option skips only the gate-tooling decision and its evidence never validates under the default rule.
-test("ignoreGateTooling: skips only the tooling decision; conflicts, changed blobs and overlaps still refuse", () => {
-  const opt = { ignoreGateTooling: true };
-  const tooling = { ...ok, baseDeltaPaths: ["scripts/github/write-gate-context.mjs"] };
-  assert.equal(classifyBaseMergeCarry(tooling).decision, "full_regate");
-  assert.equal(classifyBaseMergeCarry(tooling, opt).decision, "carry_verdict");
-  assert.equal(classifyBaseMergeCarry({ ...tooling, conflictResolutionHunks: true }, opt).decision, "full_regate");
-  assert.equal(classifyBaseMergeCarry({ ...tooling, prBlobsAfter: [`src/x.mjs\t100644\t${"2".repeat(40)}`] }, opt).decision, "full_regate");
-  assert.equal(classifyBaseMergeCarry({ ...tooling, baseDeltaPaths: ["scripts/github/write-gate-context.mjs", "src/x.mjs"] }, opt).decision, "full_regate");
-});
-
-test("ignoreGateTooling: seam evidence validates only with the option, even when no tooling path is in the delta", () => {
-  const opt = { ignoreGateTooling: true };
-  for (const input of [{ ...ok, baseDeltaPaths: ["scripts/github/write-gate-context.mjs"] }, ok]) {
-    const seam = classifyBaseMergeCarry(input, opt);
-    assert.equal(seam.decision, "carry_verdict");
-    assert.equal(validateBaseMergeCarryEvidence(seam, opt).ok, true);
-    assert.equal(validateBaseMergeCarryEvidence(seam).ok, false);
-  }
-  const genuine = classifyBaseMergeCarry(ok);
-  assert.equal(validateBaseMergeCarryEvidence(genuine).ok, true);
-});
-
-test("git: ignoreGateTooling carries a .devloops base move that the default rule re-gates", async () => {
-  const ev = await advance(setup(), ".devloops", { ignoreGateTooling: true });
-  assert.equal(ev.decision, "carry_verdict", ev.reason);
-  assert.deepEqual(ev.gateToolingPaths, [".devloops"]);
-  const gated = await advance(setup(), ".devloops");
-  assert.equal(gated.decision, "full_regate");
-  assert.deepEqual(gated.gateToolingPaths, [".devloops"]);
-});
 
 test("git: unrelated base move carries", async () => {
   const ev = await advance(setup(), "docs/other.md");
@@ -255,7 +221,7 @@ test("git: a binary PR file under a same-file base edit, including a conflict me
   assert.equal(ev.decision, "full_regate", ev.reason);
 });
 
-test("pure: partial carry needs equal digests, a base touch and no tooling; a null digest re-gates", () => {
+test("pure: partial carry needs equal digests and a base touch; a null digest re-gates", () => {
   const prBlobsAfter = [`src/x.mjs\t100644\t${"2".repeat(40)}`];
   const base = { ...ok, prBlobsAfter, baseDeltaPaths: ["src/x.mjs"] };
   const d = (before, after) => ({ "src/x.mjs": { before, after } });
@@ -264,12 +230,11 @@ test("pure: partial carry needs equal digests, a base touch and no tooling; a nu
   assert.equal(classifyBaseMergeCarry({ ...base, prHunkDigests: d(null, null) }).decision, "full_regate");
   assert.equal(classifyBaseMergeCarry({ ...base }).decision, "full_regate");
   assert.equal(classifyBaseMergeCarry({ ...base, baseDeltaPaths: ["docs/y.md"], prHunkDigests: d("h", "h") }).decision, "full_regate");
-  assert.equal(classifyBaseMergeCarry({ ...base, baseDeltaPaths: ["src/x.mjs", ".devloops"], prHunkDigests: d("h", "h") }).decision, "full_regate");
 });
 
 test("pure: carry_verdict evidence keeps the pre-3284 key set, and resolution reruns include shifted files", () => {
   const ev = classifyBaseMergeCarry(ok);
-  assert.deepEqual(Object.keys(ev), ["sourceHead", "newHead", "prBlobsBefore", "prBlobsAfter", "prDiffPaths", "baseDeltaPaths", "conflictResolutionHunks", "pathIntersection", "gateToolingPaths", "decision", "reason"]);
+  assert.deepEqual(Object.keys(ev), ["sourceHead", "newHead", "prBlobsBefore", "prBlobsAfter", "prDiffPaths", "baseDeltaPaths", "conflictResolutionHunks", "pathIntersection", "decision", "reason"]);
   const prBlobsAfter = [`src/x.mjs\t100644\t${"2".repeat(40)}`, `src/z.mjs\t100644\t${"3".repeat(40)}`];
   const prBlobsBefore = [blob, `src/z.mjs\t100644\t${"4".repeat(40)}`];
   const res = classifyBaseMergeCarry({
@@ -452,46 +417,12 @@ test("git: base-side conflict-resolved merge still carries", async () => {
   assert.equal(ev.decision, "carry_verdict");
 });
 
-// ADR 0296: only paths that can change a gate outcome re-gate.
-const OUTCOME_PATHS = [
-  "agents/review.agent.md", "agents/judge.agent.md", "agents/gate-coordinator.agent.md", ".claude/agents/judge.md",
-  "skills/docs/gate-review-sub-loop-contract.md", ".claude/skills/docs/judge-contract.md", "skills/docs/pre-pr-review-contract.md",
-  "scripts/github/write-gate-context.mjs", "scripts/loop/consolidate-fanin.mjs", "scripts/loop/check-judge-decision.mjs",
-  "scripts/github/_carried-verdict.mjs", "packages/core/src/loop/base-merge-verdict-carry.mjs",
-  ".devloops", "package.json", "packages/core/package.json",
-  "scripts/gate-x.mjs", "scripts/loop/x/gate-check.mjs", "scripts/github/build-adjacent-bundle.mjs", "scripts/github/_round-cause.mjs",
-  "skills/docs/validation-policy.md", "skills/docs/spec-authority-contract.md", "skills/local-implementation/SKILL.md",
-  ".claude/skills/docs/validation-policy.md", ".claude/skills/docs/spec-authority-contract.md", "agents/docs.agent.md", ".claude/agents/docs.md",
-  "packages/core/src/config/config.mjs", "packages/core/src/loop/spec-authority.mjs", "packages/core/src/analysis/diff-analyzer.mjs", "packages/core/src/analysis/change-classifier.mjs", "skills/docs/copilot-loop-operations.md", ".claude/skills/docs/copilot-loop-operations.md", "skills/docs/contract-style-guide.md", ".claude/skills/docs/contract-style-guide.md", "scripts/github/_findings-x.mjs", "skills/docs/acceptance-criteria-verification.md", ".claude/skills/docs/structural-quality.md",
-];
-const NON_OUTCOME_PATHS = [
-  "package-lock.json", "bun.lock", "pnpm-lock.yaml", "scripts/github/edit-pr.mjs", "test/helpers/x.mjs", "agents/developer.agent.md",
-  "scripts/_core-helpers.mjs", "scripts/github/navigate.mjs", "scripts/loop/x/preview.mjs", "scripts/github/comment-issue.mjs", "skills/docs/release-runbook.md",
-  "skills/docs/worktree-guidance.md", ".claude/skills/docs/worktree-guidance.md", "skills/docs/main-agent-contract.md", "skills/docs/anti-patterns.md", "skills/docs/contract-style-guide-notes.md", "skills/docs/copilot-loop-operations-notes.md", "packages/core/src/loop/normalize.mjs", "packages/core/src/loop/spec-authority-notes.mjs", "packages/core/src/foo/bar.mjs", "packages/core/src/analysis/diff-analyzer-notes.mjs", "packages/core/src/analysis/other-helper.mjs", "schemas/a.json",
-  "extension/readonly-role-gate.ts", "commands/loop-review.command.md", "AGENTS.md", "bunfig.toml", ".github/workflows/ci.yml",
-];
-
-test("gate tooling: outcome-relevant paths re-gate, other tooling paths carry, validator agrees", () => {
-  for (const p of OUTCOME_PATHS) {
-    const ev = classifyBaseMergeCarry({ ...ok, baseDeltaPaths: [p] });
-    assert.equal(ev.decision, "full_regate", p);
-    assert.equal(validateBaseMergeCarryEvidence(ev).ok, true, p);
-    assert.equal(validateBaseMergeCarryEvidence({ ...ev, decision: "carry_verdict" }).ok, false, p);
-  }
-  for (const p of NON_OUTCOME_PATHS) {
-    const ev = classifyBaseMergeCarry({ ...ok, baseDeltaPaths: [p] });
+test("git: every listed base move carries, a lockfile, test helper, gate script, judge agent or config included", async () => {
+  for (const p of ["package-lock.json", "test/helpers/x.mjs", "scripts/github/edit-pr.mjs", "agents/judge.agent.md", "skills/docs/gate-review-sub-loop-contract.md", "scripts/github/write-gate-context.mjs", "package.json", "packages/core/src/config/config.mjs", ".devloops"]) {
+    const ev = await advance(setup(), p);
     assert.equal(ev.decision, "carry_verdict", p);
-    assert.deepEqual(ev.gateToolingPaths, [], p);
+    assert.equal(ev.reason, "PR blobs identical, no overlap", p);
     assert.equal(validateBaseMergeCarryEvidence(ev).ok, true, p);
-  }
-});
-
-test("git: a lockfile, test helper or unrelated script base move carries; a gate script or judge agent move re-gates", async () => {
-  for (const p of ["package-lock.json", "test/helpers/x.mjs", "scripts/github/edit-pr.mjs"]) {
-    assert.equal((await advance(setup(), p)).decision, "carry_verdict", p);
-  }
-  for (const p of ["agents/judge.agent.md", "skills/docs/gate-review-sub-loop-contract.md", "scripts/github/write-gate-context.mjs", "package.json", "packages/core/src/config/config.mjs"]) {
-    assert.equal((await advance(setup(), p)).decision, "full_regate", p);
   }
 });
 
@@ -506,12 +437,6 @@ test("validator: rejects forged records and head mismatch", () => {
   assert.equal(validateBaseMergeCarryEvidence(ev, { expectedNewHead: A }).ok, false);
   assert.equal(validateBaseMergeCarryEvidence(ev, { expectedSourceHead: B }).ok, false);
   assert.equal(validateBaseMergeCarryEvidence({ ...ev, prBlobsAfter: [`src/x.mjs\t100644\t${"2".repeat(40)}`] }).ok, false);
-});
-
-test("gate tooling matcher rejects look-alike non-tooling paths", () => {
-  for (const p of ["src/app.js", "docs/guide.md", "test/foo.test.mjs", "extension.md"]) {
-    assert.equal(classifyBaseMergeCarry({ ...ok, baseDeltaPaths: [p] }).decision, "carry_verdict", p);
-  }
 });
 
 test("git: hand-resolved conflict merge runs a resolution delta", async () => {

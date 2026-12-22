@@ -592,12 +592,11 @@ test("carry: a converged post with a malformed fixerCommit is refused before the
   }, { prefix: "dev-loops-converged-carry-badsha-" });
 });
 
-test("carry: a changed PR blob, a gate-tooling base delta, a non-ancestor F, a criss-cross base and a detection failure keep the refusal", async () => {
+test("carry: a changed PR blob, a hand-resolved merge, a non-ancestor F, a criss-cross base and a detection failure keep the refusal", async () => {
   await withTempDir(async (tempDir) => {
     const findings = [bodyFinding("medium", 1)];
     const cases = {
       "changed PR blob": { changeAfterMerge: true },
-      "gate-tooling base delta": { baseFile: "scripts/github/write-gate-context.mjs" },
       // Every PR blob is kept identical to F. main edits src/pr.mjs, so the base-delta intersection refuses here; the hand-resolved hunk rule is isolated in classify-base-merge-carry.test.mjs "hand-resolved conflict merge".
       "hand-resolved conflict merge": { baseFile: "src/pr.mjs", baseContent: "conflicting main\n" },
       "non-ancestor F": { side: true },

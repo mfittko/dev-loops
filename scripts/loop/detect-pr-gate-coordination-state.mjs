@@ -35,8 +35,8 @@ import {
   normalizeFixerDispositionHandoff,
 } from "@dev-loops/core/loop/fixer-disposition";
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
-import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
-import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound } from "../github/write-gate-context.mjs";
+import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
+import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, readOperatorRoundGrant, refusesPastScopedRound } from "../github/write-gate-context.mjs";
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
@@ -170,6 +170,10 @@ Output (stdout, JSON):
   result carries neither). Results listed in KNOWN_GAPS in
   packages/core/src/loop/gate-no-dead-end.mjs carry neither until the
   issue 3105 slices that remove them land)
+  (the draft-branch and ciHold pending wait_for_ci results carry the wait
+  agentRemedy when the repo and PR form an agent command; the waiting_for_ci
+  lifecycle result, the round_cap_reached pending-CI hold and the
+  mergeable=UNKNOWN wait_for_ci hold carry none)
   (fixerDispositionWarning is present only when the fixer disposition is
   incomplete; it is advisory and blocks nothing, ADR 0155)
   (refinementArtifact.planDocPath is present only when specSource is
@@ -1500,7 +1504,7 @@ export function declineClosedActFps(context, logs, items) {
 }
 
 /**
- * The current head's open act list for the active gate. Pre-approval excludes low/nit-only and body-only fixer work.
+ * The current head's open act list for the active gate. Pre-approval excludes nit-only and body-only fixer work; a low act list reaches the fixer.
  * Draft rules (ADR 0288):
  * Null when the head has no live ledger with an open act item, past the ceiling (cap > 0 and round > cap + 2) unless `operatorCleared` (then `{ operatorCleared: true }`, which routes the fixer with `--operator-focus-file`), and when every open item is a nit outside draft round 1.
  * At every round up to the ceiling an all-PR-body list is `{ bodyOnly: true }`: its exit is the body-only converged post (GATE-EXEC-NO-DEAD-END, ADR 0332).
@@ -1509,7 +1513,7 @@ export function declineClosedActFps(context, logs, items) {
  * `blockers` are the GATE-EXEC-SOFT-CAP blockers: those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer.
  * A hand-edited sealed ledger throws OUT_OF_BAND_WRITE.
  */
-export async function resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge =({ fromHead, head, mainRef, repoRoot: root }) => convergedCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }) {
+export async function resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge =({ fromHead, head, mainRef, repoRoot: root }) => fixerEmitCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const options = { repo: context.repo, pr: context.pr, gate, headSha: head };
@@ -1537,7 +1541,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
     const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
     const blockers = isPastRoundCap(round, cap) ? routingBlockers(round) : [];
     const severities = open.flatMap((f) => Array.isArray(f.clusterSeverities) && f.clusterSeverities.length ? f.clusterSeverities : [f.severity]);
-    if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s) => ["low", "nit"].includes(normalizeSeverity(s))))) return null;
+    if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s) => normalizeSeverity(s) === "nit"))) return null;
     return { headSha: head, openActCount: open.length, blockers, ...(operatorCleared ? { operatorCleared: true } : {}) };
   }
   let ledgerHead = head;
@@ -1659,6 +1663,7 @@ export function buildGateCoordinationEvaluatorInput({
   preApprovalRefusal = null,
   draftFocusSpent = false,
   draftRefusedItems = [],
+  roundGrant = null,
   draftOpenActList = null,
   bodyOnlyRetire = false,
   capBrakes = null,
@@ -1731,6 +1736,7 @@ export function buildGateCoordinationEvaluatorInput({
     preApprovalRefusal,
     draftFocusSpent,
     draftRefusedItems,
+    roundGrant,
     draftOpenActList,
     ...(bodyOnlyRetire ? { bodyOnlyRetire } : {}),
     ...(capBrakes ? { capBrakes } : {}),
@@ -1824,8 +1830,11 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
         return null;
       })
     : null;
-  const refused = round !== null && await refusesPastScopedRound(review, { repoRoot, cap, round, includeLiveCurrentHead: true });
+  const grantEnv = runtime.env ?? process.env;
+  const refused = round !== null && await refusesPastScopedRound(review, { repoRoot, cap, round, includeLiveCurrentHead: true, env: grantEnv });
   const spent = refused && isFocusFileSpent(round, cap);
+  // The refusal names the grant question of the refused round, and the key recovery when the hook key is unusable.
+  const roundGrant = refused ? { round, keyProblem: readOperatorRoundGrant(review, { round, env: grantEnv }).keyProblem } : null;
   const items = refused ? await latestActFingerprints(review, { repoRoot, includeLiveCurrentHead: true }).catch((error) => {
     if (error?.code === OUT_OF_BAND_WRITE) throw error;
     capBrakesError = new Error(`could not read open act fingerprints: ${error.message}`);
@@ -1856,6 +1865,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
     draftRoundRefused: isDraft && refused,
     draftFocusSpent: spent,
     draftRefusedItems: items,
+    roundGrant,
     preApprovalRefusal: !isDraft && refused ? { spent, items } : null,
     draftOpenActList,
     bodyOnlyRetire,

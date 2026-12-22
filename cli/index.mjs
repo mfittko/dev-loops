@@ -295,7 +295,6 @@ export const SUBCOMMAND_ROUTES = {
     "resolve-role":       "scripts/loop/resolve-reviewer-role.mjs",
     "resolve-validation": "scripts/loop/resolve-validation.mjs",
     "wait-for-units":     "scripts/loop/wait-for-gate-units.mjs",
-    "runbook":            "scripts/loop/gate-runbook.mjs",
     "prior-heads":        "scripts/loop/gate-prior-heads.mjs",
     "check-operator-focus": "scripts/loop/check-operator-focus.mjs",
   },
@@ -326,6 +325,7 @@ export const SUBCOMMAND_ROUTES = {
     "ui-review-drive":      "scripts/loop/ui-review-drive.mjs",
     "ui-review-diagnose":   "scripts/loop/ui-review-diagnose.mjs",
     "ui-review-report":     "scripts/loop/ui-review-report.mjs",
+    "ui-review-submit":     "scripts/loop/ui-review-submit.mjs",
     "ui-review-teardown":   "scripts/loop/ui-review-teardown.mjs",
     "ui-review-converge":   "scripts/loop/ui-review-lenses.mjs",
     "visual-grill-capture": "scripts/loop/visual-grill-capture.mjs",
@@ -334,6 +334,8 @@ export const SUBCOMMAND_ROUTES = {
     "spec-lint":            "scripts/loop/spec-lint.mjs",
     "hook-commit-proposal": "scripts/loop/hook-commit-proposal.mjs",
     "validation-record":    "scripts/loop/validation-record.mjs",
+    "wait-until":           "scripts/loop/wait-until.mjs",
+    "path-exists":          "scripts/loop/path-exists.mjs",
   },
   pr: {
     create:             "scripts/github/create-pr.mjs",
@@ -356,6 +358,7 @@ export const SUBCOMMAND_ROUTES = {
   },
   refine: {
     verify: "scripts/refine/verify.mjs",
+    "decision-page": "scripts/refine/ux-decision-page.mjs",
   },
 };
 
@@ -407,7 +410,7 @@ const EXTRA_SUBCOMMAND_HELP = {
 
 const TOP_LEVEL_HELP_CATEGORY_ORDER = ["gate", "loop", "pr", "decision", "issue", "queue", "project", "inspect", "refine"];
 
-const SUBCOMMAND_DESCRIPTIONS = {
+export const SUBCOMMAND_DESCRIPTIONS = {
   gate: {
     "upsert-verdict": "Post/update gate review comment",
     "detect-evidence": "Check merge preconditions",
@@ -423,9 +426,8 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "verify-pre-approval-acts": "Plan or close prior pre-approval code-act threads using fresh draft-head review evidence",
     "offer-human-handoff": "Offer to assign PR to a human reviewer/assignee",
     "size-budget": "Compute PR size/tier budget outcome (pass/escalate/block; pure computation, no enforcement)",
-    "resolve-role": "Resolve a review angle's role, Codex conductor/role native settings or a Claude role's Agent model",
+    "resolve-role": "Resolve a review angle's role, Codex conductor/role native settings or a Claude or Pi role's Agent model",
     "resolve-validation": "Resolve gate validation at an exact head (ci-only CI evidence, declared full command, or the pinned-Bun verify script)",
-    "runbook": "Print the gate coordinator round runbook (a pinned projection of the gate contract; read it instead of the contract)",
     "prior-heads": "List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)",
     "wait-for-units": "Block until a gate round's dispatched reviewer or judge units are done, or (--artifact, requires --after <reference file>) a single child's hand-back file is final: it parses with its terminal field (outcome, or headSha on a fixer handoff) or stays unchanged for 10 seconds (read-only)",
     "check-operator-focus": "Check an operator focus file against the reader's bounds and shape before the coordinator is dispatched (read-only)",
@@ -457,18 +459,21 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "ui-review-drive": "Drive a headless browser through the PR's changed UI surfaces",
     "ui-review-diagnose": "Classify UI-review drive errors and anchor findings to the diff",
     "ui-review-report": "Post the UI-review findings as a pending PR review",
+    "ui-review-submit": "Submit the own pending UI review as a Comment review with an adjudicated summary (preview, then --confirmed-preview)",
     "ui-review-teardown": "Tear down the UI-review worktree/app and emit the side-effect ledger",
     "ui-review-converge": "Converge the vision template's flat findings into the deduped findings, outcome and coverage",
     "visual-grill-capture": "Drive a headless browser to a described screen and capture it for loop-grill",
     "audit-session": "Audit Pi or Claude Code session transcripts to measure token efficiency and context snowballing",
     "pre-pr-review": "Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only",
     "spec-lint": "Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions",
-    "hook-commit-proposal": "Print the read-only hook diff proposal and the exact ask question for a lane (HOOK-COMMIT-ASK-APPROVAL)",
+    "hook-commit-proposal": "Print the hook diff proposal and the exact ask question for a lane and write its diff file; --commit <digest> is the operator-only commit route (HOOK-COMMIT-ASK-APPROVAL)",
     "validation-record": "Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)",
+    "wait-until": "Wait in the foreground, bounded by --timeout, until a local probe command exits 0 (no GitHub state; PR, CI and Copilot waits keep their capped probes)",
+    "path-exists": "Exit 0 when a local path exists, 1 when it does not (the probe for loop wait-until)",
   },
   pr: {
     create: "Create PR (always draft, self-assigned by default)",
-    edit: "Edit PR title/body/assignees/milestone/base (refuses adr-tripwire:allow line changes)",
+    edit: "Edit PR title/body/assignees/milestone/base (--body and --body-file render the Acceptance criteria and Definition of done sections from the linked issue matrix; refuses adr-tripwire:allow line changes)",
     "ready-for-review": "Mark PR ready for review",
     "reconcile-draft": "Reconcile non-draft PR",
     "convert-to-draft": "Convert a ready PR to draft (idempotent)",
@@ -489,6 +494,7 @@ const SUBCOMMAND_DESCRIPTIONS = {
   },
   refine: {
     verify: "Verify epic tree refinement integrity",
+    "decision-page": "Render the static UX decision page from a run directory",
   },
 };
 

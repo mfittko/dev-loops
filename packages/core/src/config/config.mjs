@@ -3,6 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { normalizeSeverity } from "../loop/gate-fanin.mjs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -183,12 +184,25 @@ const LowSignalConfig = z.strictObject({
   maxComments: z.number().int().nonnegative().default(2).describe("A round with at most this many comments counts as low-signal."),
 });
 
+const RefinementPersonaConfig = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "persona id must be lowercase letters, digits and hyphens, starting with a letter or digit").describe("Unique persona id."),
+  device: z.enum(["desktop", "phone"]).describe("Device the persona uses."),
+  brief: z.string().trim().min(1).describe("Instructions that describe how the persona uses the product."),
+});
+
 const RefinementConfig = z.strictObject({
   fanOut: z.number().int().min(1).max(10).describe("Parallel reviewers per refinement round."),
   mode: z.enum(["parallel", "sequential"]).describe("Whether refinement reviewers run in parallel or one after another."),
   maxCopilotRounds: z.number().int().nonnegative().default(5).describe("Automated Copilot review rounds before converging; 0 disables Copilot review."),
   lowSignal: LowSignalConfig.optional().describe("Early-stop policy for low-signal Copilot rounds."),
   roles: z.array(z.string().trim().min(1)).describe("Angle names whose prompts the grill gives to its one fresh review agent (the simplicity review).").optional(),
+  personas: z.array(RefinementPersonaConfig).max(10).superRefine((list, ctx) => {
+    const seen = new Set();
+    list.forEach((p, i) => {
+      if (seen.has(p.id)) ctx.addIssue({ code: "custom", path: [i, "id"], message: `duplicate persona id "${p.id}"; fix or remove the entry` });
+      seen.add(p.id);
+    });
+  }).describe("Personas the grill UX study runs, one fresh review agent each; an empty list skips the study.").optional(),
 });
 
 // Per-angle surface scope: how much of the gate-context bundle an angle needs
@@ -287,6 +301,10 @@ const ValidationCommand = z.string().trim().min(1).max(500)
 const ChangelogConfig = z.strictObject({
   required: z.boolean().describe("`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation and in `test:docs`. Default `false`: the rule is skipped.").optional(),
 }).describe("Changelog completeness opt-in. Only `required: true` enables the check; file presence never does. Only the `.devloops` family file is read; the key has no effect in `.pi/dev-loop/defaults.*` or the extension defaults.");
+
+export const CiConfig = z.strictObject({
+  headsNeverCheckless: z.boolean().default(false).describe("`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. `verify-fixer-disposition.mjs` then refuses a check-less head as `ci_pending`. Default `false`: a check-less head settles success after the two-poll grace."),
+}).describe("CI watcher facts about this repository.");
 
 export const ValidationConfig = z
   .strictObject({
@@ -912,6 +930,40 @@ const UiReviewCapsConfig = z.strictObject({
   maxStepsPerFlow: z.number().int().min(1).optional(),
 });
 
+/** Light profile matrix (ADR 4190 grant): named states x viewports x optional locales, each state one `goto`. */
+const UiReviewLightConfig = z.strictObject({
+  states: z.array(z.strictObject({ name: z.string().trim().min(1), path: z.string().trim().min(1) })).min(1),
+  viewports: z.array(z.strictObject({ width: z.number().int().positive(), height: z.number().int().positive() })).min(1),
+  locales: z.array(z.string().trim().min(1)).min(1).optional(),
+}).superRefine((light, ctx) => {
+  // The capture directory keys on this slug (normalizeUiStateSegment in scripts/loop/ui-review-capture.mjs), so compare slugs, not raw names.
+  const slug = (v) => v.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "");
+  let emptySlug = false;
+  const dup = (items, key, field) => {
+    const seen = new Set();
+    items.forEach((item, i) => {
+      const k = key(item);
+      if (slug(k) === "") {
+        emptySlug = true;
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: field === "states" ? [field, i, "name"] : [field, i], message: `${field} entry "${k}" needs at least one ASCII letter or digit` });
+        return;
+      }
+      if (seen.has(slug(k)))ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field, i], message: `duplicate ${field} entry "${k}"` });
+      seen.add(slug(k));
+    });
+  };
+  dup(light.states, (s) => s.name, "states");
+  dup(light.locales ?? [], (l) => l, "locales");
+  if (emptySlug) return;
+  // A state plus locale step name ("<state> <locale>") must not collide with another pair's.
+  const steps = new Set();
+  light.states.forEach((s, i) => (light.locales ?? [""]).forEach((l) => {
+    const k = slug(`${s.name} ${l}`);
+    if (steps.has(k)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["states", i], message: `state "${s.name}" and locale "${l}" write the same capture directory as another pair` });
+    steps.add(k);
+  }));
+});
+
 /**
  * UI-review route config: the generic, per-project provision+boot recipe (Stage
  * 1) plus the drive recipe (Stage 2: login, interstitials, changed-flow
@@ -925,6 +977,7 @@ const UiReviewConfig = z.strictObject({
   interstitials: z.array(UiReviewInterstitialConfig).optional(),
   flows: z.array(UiReviewFlowConfig).optional(),
   caps: UiReviewCapsConfig.optional(),
+  light: UiReviewLightConfig.optional(),
   // Filesystem path (worktree-relative or absolute) to the project's server log.
   // The drive stage tails it so a swallowed 500 the UI hid is still recorded.
   serverLogPath: z.string().trim().min(1).optional(),
@@ -1046,6 +1099,7 @@ export const DevLoopConfigSchema = z.strictObject({
   classify: ClassifyConfig.optional(),
   validation: ValidationConfig.optional(),
   changelog: ChangelogConfig.optional(),
+  ci: CiConfig.optional(),
 }).superRefine(refineExtraToolsGuidanceKeys);
 
 // ============================================================================
@@ -1174,6 +1228,7 @@ export const FileConfigSchema = z.strictObject({
   classify: ClassifyConfig.optional(),
   validation: ValidationConfig.optional(),
   changelog: ChangelogConfig.optional(),
+  ci: CiConfig.optional(),
   // Unknown keys fail closed like any typo (strictObject).
 });
 
@@ -2519,6 +2574,10 @@ export const GATE_FULL_LABEL = "gate:full";
  *  - hook: repo/CI hook wiring that runs on every commit or tool call.
  *  - release: publish/tag machinery, release CI workflows, and package
  *    publication metadata.
+ * One narrowing: a `package.json` whose change is limited to `version` and the
+ * first-party pins counts as no touch when the caller proves it through
+ * {@link isVersionOnlyManifestChange} (see {@link touchesRiskPath}). Every other
+ * glob above still applies to that file.
  * Glob subset (see {@link matchesGlob}): `**\/` matches
  * zero-or-more whole path segments, a lone `**` matches any suffix, a single
  * `*` matches within one path segment only.
@@ -2590,22 +2649,69 @@ export function isScopeCountExcluded(path) {
   return !p.includes("\\") && SCOPE_COUNT_EXCLUDE_GLOBS.some((pattern) => matchesGlob(p, pattern));
 }
 
+const MANIFEST_DENYLIST_GLOBS = Object.freeze(["package.json", "**/package.json"]);
+const FIRST_PARTY_PINS = Object.freeze(["dev-loops", "@dev-loops/core"]);
+const PIN_VERSION_RE = /^\^?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Pure predicate: do two `package.json` texts differ only in `version` and in
+ * the `dependencies` ranges of the first-party packages (`dev-loops`,
+ * `@dev-loops/core`)? Fails CLOSED (false) on unparseable or non-object text, on
+ * any other differing key, on a first-party entry added or removed, on a
+ * changed pin that is not `^?<semver>`, on a changed `version` that is not a
+ * plain (caret-free) semver string, and on an unchanged non-primitive `version`.
+ * @param {string} baseText
+ * @param {string} headText
+ * @returns {boolean}
+ */
+export function isVersionOnlyManifestChange(baseText, headText) {
+  let base;
+  let head;
+  try {
+    base = JSON.parse(baseText);
+    head = JSON.parse(headText);
+  } catch {
+    return false;
+  }
+  if (!isPlainObject(base) || !isPlainObject(head)) return false;
+  // A changed version must be a plain semver string; parsed objects never compare `===`, so an unchanged object version is also refused.
+  if (base.version !== head.version && !(typeof head.version === "string" && !head.version.startsWith("^") && PIN_VERSION_RE.test(head.version))) return false;
+  const strip = (manifest) => {
+    const clone = structuredClone(manifest);
+    delete clone.version;
+    if (isPlainObject(clone.dependencies)) for (const name of FIRST_PARTY_PINS) delete clone.dependencies[name];
+    return clone;
+  };
+  if (!isDeepStrictEqual(strip(base), strip(head))) return false;
+  return FIRST_PARTY_PINS.every((name) => {
+    const before = isPlainObject(base.dependencies) ? base.dependencies[name] : undefined;
+    const after = isPlainObject(head.dependencies) ? head.dependencies[name] : undefined;
+    return before === after || (typeof before === "string" && typeof after === "string" && PIN_VERSION_RE.test(after));
+  });
+}
+
 /**
  * Pure risk-path predicate: does ANY changed file match the shipped
  * {@link RISK_PATH_DENYLIST_DEFAULT} floor or a repo's additive
  * `localImplementation.lightMode.riskPaths` globs? Fails CLOSED (returns
  * `true`) when `changedFiles` is not a readable array — absence of evidence is
  * never triviality.
+ * A file listed in `versionOnlyManifests` skips the two shipped `package.json`
+ * globs only; every other shipped glob and every additive glob still applies.
  * @param {unknown} changedFiles — repo-relative paths, or anything non-array (ambiguous)
  * @param {string[]} [extraDenylist] — additive globs from config; never replaces the floor
+ * @param {string[]} [versionOnlyManifests] — changed manifests proven version-only; absent means no exemption
  * @returns {boolean}
  */
-export function touchesRiskPath(changedFiles, extraDenylist = []) {
+export function touchesRiskPath(changedFiles, extraDenylist = [], versionOnlyManifests = []) {
   if (!Array.isArray(changedFiles)) return true;
-  const denylist = [...RISK_PATH_DENYLIST_DEFAULT, ...(Array.isArray(extraDenylist) ? extraDenylist : [])];
+  const extra = Array.isArray(extraDenylist) ? extraDenylist : [];
+  const full = [...RISK_PATH_DENYLIST_DEFAULT, ...extra];
+  const withoutManifest = [...RISK_PATH_DENYLIST_DEFAULT.filter((g) => !MANIFEST_DENYLIST_GLOBS.includes(g)), ...extra];
+  const exempt = new Set(Array.isArray(versionOnlyManifests) ? versionOnlyManifests : []);
   return changedFiles.some((f) => {
     const posix = String(f).replace(/\\/g, "/");
-    return denylist.some((pattern) => matchesGlob(posix, pattern));
+    return (exempt.has(posix) ? withoutManifest : full).some((pattern) => matchesGlob(posix, pattern));
   });
 }
 
@@ -2687,6 +2793,7 @@ export function countLightModeFiles(config, changedFiles) {
  *   2. light mode disabled / no threshold      → full_fanout
  *   3. over threshold: weighted `sizeOutcome.wholeLogicLoc` > maxLines OR
  *      non-doc file count (countLightModeFiles) > maxFiles → full_fanout
+ *      (skipped under `hasLightTrack`, which adds the unclassified-path floor after step 8)
  *   4. `changedFiles` unavailable (ambiguous)  → full_fanout
  *   5. a changed file touches a risk path      → full_fanout
  *      or is a dev-loop config source (`config_source_touch`: a PR can
@@ -2718,9 +2825,12 @@ export function countLightModeFiles(config, changedFiles) {
  * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [facts.sizeOutcome] check-size-budget.mjs's computeSizeBudget outcome; absent/null fails safe to full_fanout
  * @param {boolean} [facts.hasFullLabel]           `gate:full` label present on the PR
  * @param {string[]} [facts.inlineFindingSeverities] severities from the inline pass (escalation phase)
- * @returns {{ mode: "inline"|"full_fanout", reason: string, threshold: ({maxFiles:number,maxLines:number,riskPaths:string[]})|null }}
+ * @param {string[]} [facts.versionOnlyManifests] changed `package.json` paths proven version-only (see touchesRiskPath); absent means no exemption
+ * @param {boolean} [facts.hasLightTrack] a verified operator light-track grant binds this PR (GATE-EXEC-PROPORTIONALITY): step 3 is skipped, and the size outcome must list zero `unclassifiedPaths` (a missing list is ambiguity); every other floor applies unchanged. An inline result then carries the reason `operator_light_track`
+ * @param {string|null} [facts.lightTrackSource] the grant's target (`issue #<n>` or `PR #<n>`), returned as `source` on an `operator_light_track` result
+ * @returns {{ mode: "inline"|"full_fanout", reason: string, threshold: ({maxFiles:number,maxLines:number,riskPaths:string[]})|null, source?: string|null }}
  */
-export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities } = {}) {
+export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities, versionOnlyManifests, hasLightTrack = false, lightTrackSource = null } = {}) {
   if (hasFullLabel) {
     return { mode: "full_fanout", reason: "gate_full_label", threshold: null };
   }
@@ -2729,13 +2839,14 @@ export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcom
     return { mode: "full_fanout", reason: "light_mode_disabled", threshold: null };
   }
   const { over, locValid } = lightModeCapState(config, threshold, { changedFiles, sizeOutcome });
-  if (over) {
+  // A verified light-track grant lifts only this check; every floor below still applies.
+  if (over && !hasLightTrack) {
     return { mode: "full_fanout", reason: "over_threshold", threshold };
   }
   if (!Array.isArray(changedFiles)) {
     return { mode: "full_fanout", reason: "changed_files_unavailable", threshold };
   }
-  if (touchesRiskPath(changedFiles, threshold.riskPaths)) {
+  if (touchesRiskPath(changedFiles, threshold.riskPaths, versionOnlyManifests)) {
     return { mode: "full_fanout", reason: "risk_path_touch", threshold };
   }
   // Both cap inputs read the head config's `classify` rules, so a diff that edits
@@ -2762,6 +2873,11 @@ export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcom
     const reason = typeof t1 === "number" && Number.isFinite(t1) && t1 > 0 ? "size_outcome_t1" : "size_outcome_unavailable";
     return { mode: "full_fanout", reason, threshold };
   }
+  // The grant replaces the size cap, so the lifted case also needs a size outcome that names its unclassified paths: a missing list is ambiguity.
+  if (hasLightTrack) {
+    if (!Array.isArray(sizeOutcome.unclassifiedPaths)) return { mode: "full_fanout", reason: "size_outcome_unavailable", threshold };
+    if (sizeOutcome.unclassifiedPaths.length > 0) return { mode: "full_fanout", reason: "size_outcome_unclassified_path", threshold };
+  }
   if (Array.isArray(inlineFindingSeverities) && inlineFindingSeverities.length > 0) {
     // Both sides normalize legacy spellings so a "defer" finding still
     // compares against a "low" blocking entry and vice versa.
@@ -2770,7 +2886,9 @@ export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcom
       return { mode: "full_fanout", reason: "escalated", threshold };
     }
   }
-  return { mode: "inline", reason: "under_threshold", threshold };
+  return hasLightTrack
+    ? { mode: "inline", reason: "operator_light_track", threshold, source: lightTrackSource }
+    : { mode: "inline", reason: "under_threshold", threshold };
 }
 
 /**
@@ -3234,7 +3352,10 @@ function selectFloorPlusJustifiedAngles(config, gate, changedFiles) {
  * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [facts.sizeOutcome]
  * @param {boolean} [facts.hasFullLabel]
  * @param {string[]} [facts.inlineFindingSeverities]
- * @returns {{ mode: "inline"|"full_fanout", angles: string[]|null, groups: { name: string, angles: string[] }[], reason: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
+ * @param {string[]} [facts.versionOnlyManifests] reaches the dispatch floor only; tier matching still sees every changed `package.json`
+ * @param {boolean} [facts.hasLightTrack] a verified light-track grant; see {@link resolveGateDispatchMode}
+ * @param {string|null} [facts.lightTrackSource] the grant's target, echoed as `source` on an `operator_light_track` plan
+ * @returns {{ mode: "inline"|"full_fanout", angles: string[]|null, groups: { name: string, angles: string[] }[], reason: string, source?: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
  */
 export function resolveReviewProportionality(config, gate, {
   scope,
@@ -3242,8 +3363,11 @@ export function resolveReviewProportionality(config, gate, {
   sizeOutcome,
   hasFullLabel = false,
   inlineFindingSeverities,
+  versionOnlyManifests,
+  hasLightTrack = false,
+  lightTrackSource = null,
 } = {}) {
-  const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities });
+  const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities, versionOnlyManifests, hasLightTrack, lightTrackSource });
   const tier = resolveGateTier(config, gate, {
     changedFiles,
     filesChanged: scope?.rawFilesChanged ?? scope?.filesChanged,
@@ -3286,6 +3410,7 @@ export function resolveReviewProportionality(config, gate, {
     groups,
     reason,
     floors,
+    ...(dispatch.source ? { source: dispatch.source } : {}),
   });
 }
 
@@ -3835,6 +3960,7 @@ export function resolveUiReviewDriveRecipe(config) {
       : [],
     flows: Array.isArray(ui.flows) ? ui.flows : [],
     caps: ui.caps ?? {},
+    light: ui.light ?? null,
     serverLogPath,
     serverLogExceptionPattern:
       typeof ui.serverLogExceptionPattern === "string" && ui.serverLogExceptionPattern.trim().length > 0

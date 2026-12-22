@@ -13,7 +13,49 @@ import { captureStream, makeGhStub } from "../_helpers.mjs";
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
 
-const stubGh = (responses) => makeGhStub(responses);
+// The read of the current comment is answered here and kept out of `calls`; `responses` answer the PATCH.
+const stubGh = (responses, currentBody = "plain comment") => {
+  const patch = makeGhStub(responses);
+  const run = async (cmd, args, env) => (args.includes("PATCH")
+    ? patch.run(cmd, args, env)
+    : { code: 0, stdout: JSON.stringify({ body: currentBody }), stderr: "" });
+  return { run, calls: patch.calls };
+};
+
+test("editComment: a comment that opens with the loop marker keeps it when the new body has no dev-loops marker", async () => {
+  const { run, calls } = stubGh([{ stdout: JSON.stringify({ html_url: COMMENT_URL }) }], "\n<!-- dev-loops:comment -->\nold text");
+  await editComment({ repo: "o/n", commentId: 5, body: "new text" }, { run });
+  assert.deepEqual(calls[0], ["api", "-X", "PATCH", "repos/o/n/issues/comments/5", "-f", "body=<!-- dev-loops:comment -->\nnew text"]);
+});
+
+test("editComment: an unmarked comment is written as given", async () => {
+  const { run, calls } = stubGh([{ stdout: JSON.stringify({ html_url: COMMENT_URL }) }], "old text <!-- dev-loops:comment -->");
+  await editComment({ repo: "o/n", commentId: 5, body: "new text" }, { run });
+  assert.deepEqual(calls[0], ["api", "-X", "PATCH", "repos/o/n/issues/comments/5", "-f", "body=new text"]);
+});
+
+test("editComment: a new body that already opens with a dev-loops marker is written as given", async () => {
+  const { run, calls } = stubGh([{ stdout: JSON.stringify({ html_url: COMMENT_URL }) }], "<!-- dev-loops:comment -->\nold text");
+  await editComment({ repo: "o/n", commentId: 5, body: "<!-- dev-loops:other -->\nnew text" }, { run });
+  assert.deepEqual(calls[0], ["api", "-X", "PATCH", "repos/o/n/issues/comments/5", "-f", "body=<!-- dev-loops:other -->\nnew text"]);
+});
+
+test("editComment: a new body that opens with the grill results heading is written as given", async () => {
+  const { run, calls } = stubGh([{ stdout: JSON.stringify({ html_url: COMMENT_URL }) }], "<!-- dev-loops:comment -->\nnote");
+  const body = "## 🔬 Grill / refinement results\nbody";
+  await editComment({ repo: "o/n", commentId: 5, body }, { run });
+  assert.deepEqual(calls[0], ["api", "-X", "PATCH", "repos/o/n/issues/comments/5", "-f", `body=${body}`]);
+});
+
+test("editComment: throws when the read of the current comment fails", async () => {
+  const run = async () => ({ code: 1, stdout: "", stderr: "gone" });
+  await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /gh api GET issues\/comments failed: gone/);
+});
+
+test("editComment: throws when the current comment read holds no string body", async () => {
+  const run = async () => ({ code: 0, stdout: "{}", stderr: "" });
+  await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /did not return a comment body/);
+});
 
 test("parseEditCommentCliArgs: parses repo/comment-id/body", () => {
   const out = parseEditCommentCliArgs(["--repo", "o/n", "--comment-id", "123", "--body", "hi"]);

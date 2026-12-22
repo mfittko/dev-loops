@@ -20,7 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { booleanFlagValue, requireTokenValue, parsePositiveInteger, runChild } from "../_cli-primitives.mjs";
+import { booleanFlagValue, requireTokenValue, parsePositiveInteger, runChild, shellQuote } from "../_cli-primitives.mjs";
 import { loadLoopInfo, readResultJson } from "./ui-review-diagnose.mjs";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
@@ -48,14 +48,16 @@ Required:
 Optional:
   --repo <slug>         Repository slug (auto-detected from the git remote when omitted).
   --review-file <p>     Path to write the poster's review-file input (default: alongside --html-output).
-  --submit-authorized   Record the severity->event decision as authorized (never auto-submits).
+  --submit-authorized   Record the severity->event decision as authorized (never auto-submits; submit with loop ui-review-submit).
   --hosted-url <url>    A real hosted artifact URL to link in the review body (when known).
   --dry-run             Build + write the artifact and emit the directive, but do NOT post.
   --out <p>             Also write the result JSON to <p> (pass it to the next stage; no shell redirect).
   -h, --help            Show this help.
 Output (stdout, JSON):
   { ok, pr, htmlPath, reviewFile, hosting:{hosting,publishable,...}, policy:{event,blocking,severity},
-    review:{reviewId,reviewUrl,commitSha}|null, caps:[...] }
+    review:{reviewId,reviewUrl,commitSha}|null, caps:[...], error?, recovery? }
+  error and recovery are set only when ok is false: the pending-review staging failed
+  (review is null, exit 1). The artifacts stay on disk. Follow recovery.
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
@@ -270,6 +272,7 @@ export async function runCli(
     headSha: diagnosedHeadSha,
     hosting,
     hostedUrl,
+    driveIncomplete: diagnose.driveIncomplete ?? null,
   });
   const reviewFile = options.reviewFile
     ? path.resolve(options.reviewFile)
@@ -279,18 +282,41 @@ export async function runCli(
 
   for (const cap of caps) stderr.write(`[ui-review-report] cap: ${cap}\n`);
 
-  const review = options.dryRun ? null : postReview({ repo, pr: options.pr, reviewFile, cwd });
+  // A refused staging still hands back the artifacts and the gist id, so teardown can use this result.
+  let review = null;
+  let error = null;
+  if (!options.dryRun) {
+    try {
+      review = postReview({ repo, pr: options.pr, reviewFile, cwd });
+    } catch (err) {
+      error = err?.stderr?.trim() || err?.message || String(err);
+    }
+  }
 
+  const htmlPath = path.resolve(options.htmlOutput);
+  const reportResult = options.out ? shellQuote(path.resolve(options.out)) : "<a file holding this stdout result>";
   const result = {
-    ok: true,
+    ok: error === null,
     pr: { number: options.pr, headSha: diagnosedHeadSha },
-    htmlPath: path.resolve(options.htmlOutput),
+    htmlPath,
     reviewFile,
     hosting,
     policy,
     review,
     caps,
+    ...(error !== null && {
+      error,
+      recovery: `Staging failed. Hand the operator ${htmlPath} and ${reviewFile}. ` +
+        `GitHub may have accepted the POST, so check the PR for an own pending review before you rerun the report. ` +
+        (hosting.gist ? `Rerun with --hosted-url ${hosting.gist.url} and a new --out path, and keep this result for teardown, because only it names the gist. ` : "") +
+        `To clean up, run loop ui-review-teardown --repo-root <p> --provision-result <p> --report-result ${reportResult} [--drive-result <p>]. ` +
+        `--confirm also drops the drive's rows, removes the worktree and prunes a published gist, so first copy any artifact out of the worktree.`,
+    }),
   };
+  // stderr keeps the handoff when --silent, --jq, --fields or a failed --out write drop it from the result.
+  if (error !== null) {
+    stderr.write(`[ui-review-report] staging failed: ${error.replace(/\s*[\r\n]+\s*/gu, " ")} ${result.recovery}\n`);
+  }
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
 }
 

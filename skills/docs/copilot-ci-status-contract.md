@@ -27,7 +27,7 @@ With independent checks green, exclusion yields ordinary `"success"`, never `"cr
 
 The PR-scoped `watchCiStatus` result, including `probe-ci-status.mjs --pr` and
 `wait-pr-checks.mjs`, optionally includes `checkStateMismatches`. Each entry is
-`{ name, status, conclusion, completed_at, reason }`, preserving the provider's
+`{ runId?, name, status, conclusion, completed_at, reason }`, preserving the provider's
 fields for a visible, non-loop-derived current-head check run whose status is
 `in_progress`, conclusion is `success`, and `completed_at` is a parseable ISO
 UTC timestamp (`YYYY-MM-DDTHH:mm:ss[.fraction]Z`). A missing or invalid name is
@@ -42,6 +42,23 @@ failures still yields `settled: false`, `ciStatus: "pending"`, no failed checks,
 and exit 2 from `wait-pr-checks.mjs --timeout 0`. It does not authenticate an
 Actions workflow run or attempt, change normalization, or affect commit-scoped
 probing, polling budgets, exit codes, or gate evidence.
+
+`runId` is the integer parsed from the check run's `details_url`
+(`/actions/runs/<runId>/job/<jobId>`), and it is omitted for a check that GitHub
+Actions does not own. An unsettled result (`pending` or `timeout`) with a mismatch
+entry that has a `runId` also carries one `recovery`:
+`dev-loops-run scripts/github/rerun-failed-ci.mjs --repo <r> --pr <n> --head-sha <sha> --run-id <runId> --check-state-mismatch`
+(`RECOVERY-COMMAND-REQUIRED`). The mode re-reads the head's check runs and re-runs
+the whole completed green run (ADR 4090); the check stays pending until GitHub
+reports it settled. A coordinator runs the mismatch `recovery` at most once per
+head, waits again, and hands back when the mismatch recurs after that rerun. The
+script's attempt cap (attempt 3) stays as the backstop. This bound applies to every
+wait result the coordinator reads, including the `--ci-file` of the pre-fan-out CI
+stop on `pre_approval_gate`. A result with no `runId`, no mismatch, a settled status or the `changed` status
+carries no `recovery`. Gate coordination names the wait command, with this
+`recovery`, in the `agentRemedy` of its draft-branch and `ciHold` pending
+`wait_for_ci` results (not the `waiting_for_ci` lifecycle result, the
+`round_cap_reached` pending-CI hold or the `mergeable=UNKNOWN` hold).
 
 ### Zero-suite local-validation exception
 

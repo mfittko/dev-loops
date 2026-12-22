@@ -343,6 +343,92 @@ test("AC1: a counted comment before the latest results comment does not trigger 
   assert.equal(out.reason, "provenance_recorded");
 });
 
+// ADR 4227: the `comments-through` window
+const MIDDLE = "2026-11-06T09:30:00Z";
+const through = (value, at = GRILL_AT) => resultsComment(at, `\ncomments-through: ${value}`);
+const MARKED = { body: "<!-- dev-loops:comment -->\nOperator addition: also cover the PR surface.", createdAt: MIDDLE };
+const PLAIN = { body: "Operator addition: also cover the PR surface.", createdAt: MIDDLE };
+
+test("4227 row 1: a marked comment in the comments-through window returns detect_gaps / spec_changed_since_grill", () => {
+  const out = grillStateFor({ comments: [MARKED, through(BEFORE)] });
+  assert.equal(out.state, GRILL_STATE.DETECT_GAPS);
+  assert.equal(out.reason, SPEC_CHANGED_SINCE_GRILL_REASON);
+  assert.match(out.nextAction, /comments-through/);
+});
+
+test("4227 row 2: an unmarked comment in the comments-through window gives the same result", () => {
+  assert.equal(detectSpecChangedSinceGrill({ comments: [PLAIN, through(BEFORE)] }), true);
+});
+
+test("4227 row 3: a comments-through at or after the newest comment returns grill_clean", () => {
+  for (const value of [MIDDLE, BEFORE.replace("09:00", "09:45")]) {
+    const out = grillStateFor({ comments: [MARKED, through(value)] });
+    assert.equal(out.state, GRILL_STATE.GRILL_CLEAN, value);
+    assert.equal(out.reason, "provenance_recorded", value);
+  }
+});
+
+test("4227 row 4: comments-through none counts any older comment but a results comment", () => {
+  assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, through("none")] }), true);
+  assert.equal(detectSpecChangedSinceGrill({ comments: [resultsComment(BEFORE), through("none")] }), false);
+});
+
+test("4227 row 5: a malformed comments-through value is read as none", () => {
+  for (const value of ["", "yesterday", "2026-13-45T99:00:00Z"]) {
+    assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, through(value)] }), true, value);
+  }
+});
+
+test("a comments-through value without an ISO date, time and zone is read as none", () => {
+  for (const value of ["2026-11-06", "2026-11-06 09:45:00Z", "Nov 6 2026 09:45 UTC", "2026-11-06T09:45:00"]) {
+    assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, through(value)] }), true, value);
+  }
+  for (const value of ["2026-11-06T10:00Z", "2026-11-06T09:45:00.5+00:00"]) {
+    assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, through(value)] }), false, value);
+  }
+});
+
+test("a line-shaped comments-through variant (bullet, upper-case, bold, indented) is read as none", () => {
+  for (const line of [`- comments-through: ${MIDDLE}`, `COMMENTS-THROUGH: ${MIDDLE}`, `**comments-through:** ${MIDDLE}`, `  comments-through: ${MIDDLE}`]) {
+    assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, resultsComment(GRILL_AT, `\n${line}`)] }), true, line);
+  }
+});
+
+test("a prose mention of comments-through in a results comment keeps today's result", () => {
+  for (const line of ["The `comments-through` line records the newest re-fetched comment.", "A re-grill reads the comments after comments-through."]) {
+    assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, resultsComment(GRILL_AT, `\n${line}`)] }), false, line);
+  }
+});
+
+test("two results comments with the same createdAt: the later one decides the comments-through line", () => {
+  const first = through("none");
+  const second = through(MIDDLE);
+  assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, first, second] }), false);
+  assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, second, first] }), true);
+});
+
+test("with several comments-through lines the earliest value wins, and a malformed one reads as none", () => {
+  const several = (...values) => resultsComment(GRILL_AT, values.map((value) => `\ncomments-through: ${value}`).join(""));
+  assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, several(BEFORE, MIDDLE)] }), true);
+  assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, several(MIDDLE, MIDDLE)] }), false);
+  assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, several(MIDDLE, "soon")] }), true);
+});
+
+test("the pr surface reads the comments-through window", () => {
+  const out = grillStateFor({ comments: [MARKED, through(BEFORE)], surface: "pr" });
+  assert.equal(out.reason, SPEC_CHANGED_SINCE_GRILL_REASON);
+});
+
+test("4227 row 6: a comments-through later than its results comment hides no later counted comment", () => {
+  const comments = [through(AFTER.replace("11:00", "12:00")), { body: "late note", createdAt: AFTER }];
+  assert.equal(detectSpecChangedSinceGrill({ comments }), true);
+  assert.equal(detectSpecChangedSinceGrill({ comments: [MARKED, through(AFTER.replace("11:00", "12:00"))] }), false);
+});
+
+test("4227 row 7: a latest results comment without the line keeps today's result, even when an older one has it", () => {
+  assert.equal(detectSpecChangedSinceGrill({ comments: [through(BEFORE.replace("09:00", "08:00"), "2026-11-06T08:30:00Z"), MARKED, resultsComment(GRILL_AT)] }), false);
+});
+
 test("AC1: only the latest results comment counts as the grill time", () => {
   const comments = [resultsComment(BEFORE), { body: "new note", createdAt: GRILL_AT }, resultsComment(AFTER)];
   assert.equal(detectSpecChangedSinceGrill({ comments }), false);
@@ -378,6 +464,16 @@ for (const [kind, body] of [
     assert.equal(detectSpecChangedSinceGrill({ comments }), false);
   });
 }
+
+test("the light-track audit comment after the latest results comment is loop-owned and does not trigger the reason", () => {
+  for (const target of ["issue #7", "PR #7"]) {
+    const audit = { body: `approve light-track o/r ${target}\n<!-- dev-loops:ask-approval kind=light-track -->`, createdAt: AFTER };
+    assert.equal(detectSpecChangedSinceGrill({ comments: [resultsComment(GRILL_AT), audit] }), false, target);
+    assert.equal(grillStateFor({ comments: [resultsComment(GRILL_AT), audit] }).state, GRILL_STATE.GRILL_CLEAN, target);
+  }
+  const prose = { body: "Decision: drop AC3, then approve light-track o/r issue #7", createdAt: AFTER };
+  assert.equal(detectSpecChangedSinceGrill({ comments: [resultsComment(GRILL_AT), prose] }), true, "a mid-line mention counts");
+});
 
 // Issue 3783 slice B1: the marker `comment-issue.mjs` prepends exempts a loop comment; an unmarked comment and a body edit still count.
 const LOOP_MARKER = "<!-- dev-loops:comment -->";

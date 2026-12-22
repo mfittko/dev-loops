@@ -6,6 +6,10 @@ Accepted — 2026-09-14 ([issue 1984](https://github.com/mfittko/dev-loops/issue
 
 Amended by [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md): a diff-class tier may match by path, and a path tier also misses on a risk path.
 
+Amended by [ADR 3943](./3943-version-only-manifest-is-no-risk-path-touch.md): a `package.json` change limited to `version` and the first-party pins is no risk-path touch.
+
+Amended by [ADR 4190](./4190-operator-light-track-grant-lifts-the-light-mode-threshold.md): a verified operator light-track grant lifts the hard size cap floor for one target and adds the unclassified-path floor for that lifted case.
+
 ## Context
 
 Gate fan-out did not scale to change size/risk: every PR paid the full multi-angle

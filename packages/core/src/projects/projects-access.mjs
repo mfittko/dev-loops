@@ -227,13 +227,14 @@ export async function resolveStatusColumn({ project, column = null, env, runChil
 
 /**
  * Exit code for a queue script error: `INVALID_*` exits 1, `*_NOT_FOUND` exits
- * 3, MISSING_REFINEMENT_ARTIFACT exits 4, anything else exits 2.
+ * 3, MISSING_REFINEMENT_ARTIFACT and ASSIGNED_TO_OTHER exit 4, anything else
+ * exits 2.
  */
 export function classifyQueueExitCode(err) {
   const code = err?.code ?? "";
   if (code.startsWith("INVALID_")) return 1;
   if (code.endsWith("_NOT_FOUND")) return 3;
-  if (code === "MISSING_REFINEMENT_ARTIFACT") return 4;
+  if (code === "MISSING_REFINEMENT_ARTIFACT" || code === "ASSIGNED_TO_OTHER") return 4;
   return 2;
 }
 
@@ -258,8 +259,8 @@ const ITEM_FIELDS = [
   "id isArchived project { id }",
   'fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }',
   "content {",
-  "  ... on Issue { __typename number repository { nameWithOwner } }",
-  "  ... on PullRequest { __typename number repository { nameWithOwner } }",
+  "  ... on Issue { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
+  "  ... on PullRequest { __typename number repository { nameWithOwner } labels(first:50) { nodes { name } } }",
   "}",
 ].join("\n");
 

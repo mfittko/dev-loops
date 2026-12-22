@@ -6,6 +6,8 @@ Accepted, 2026-11-19 ([issue 2752](https://github.com/mfittko/dev-loops/issues/2
 
 Amends [0156](./0156-carry-gate-verdict-across-base-only-merge.md) and [0271](./0271-body-only-cap-round-exit.md). Records 0156 and 0271 stay unedited.
 
+Amended by [4195](./4195-drop-the-gate-tooling-rule-from-the-base-merge-carry.md): the gate-tooling rule this record keeps is gone.
+
 ## Context
 
 A converged `draft_gate` record (`GATE-EXEC-LOW-NIT-CONVERGENCE`) is a clean verdict at the reviewed head A. Its marker names the fixer commit F, and the evidence readers treat it as the marker for head F. On 2026-11-19 a cap-round fix commit F was followed by a clean base merge M outside the PR paths. `upsert-checkpoint-verdict.mjs --converged-json` refused F because F was no longer the PR head. The carry of ADR 0156 started from head A, so it could not reach M either. The lane re-gated a patch that had already converged.

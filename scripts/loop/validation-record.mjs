@@ -9,7 +9,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
+import { selectAutoValidation } from "@dev-loops/core/loop/validation-classify";
 import { parseValidationRecord, validationRecordPath } from "@dev-loops/core/loop/validation-record";
 
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
@@ -106,12 +106,12 @@ export async function produceValidationRecord(options, { repoRoot = resolveRepoR
     const installed = execFileSync("bun", ["--version"], { cwd: repoRoot, encoding: "utf8", env, timeout: GIT_TIMEOUT_MS }).trim();
     if (`bun@${installed}` !== pinned) return incomplete(`installed bun@${installed} differs from ${pinned}`);
 
-    const paths = git(["diff", "--name-only", "--no-renames", "-z", `origin/HEAD...${options.headSha}`]).split("\0").filter(Boolean).sort();
-    const selected = resolveTargetedValidation(paths, base.validation.paths ?? []);
+    const diffPaths = (...extra) => git(["diff", "--name-only", "--no-renames", "-z", ...extra, `origin/HEAD...${options.headSha}`]).split("\0").filter(Boolean).sort();
+    const selected = selectAutoValidation({ changedPaths: diffPaths(), deletedPaths: diffPaths("--diff-filter=D"), validationPaths: base.validation.paths ?? [] });
     const scripts = await readPackageScripts(repoRoot);
     let profile = "full-repository";
     let suites = ["verify"];
-    if (selected.profile === "targeted" && selected.gateSuites.length > 0 && paths.every((p) => resolveTargetedValidation([p], base.validation.paths ?? []).gateSuites.length > 0) && classifyPackageSuites(selected.gateSuites, scripts) === "targeted") {
+    if (selected.profile === "targeted" && classifyPackageSuites(selected.gateSuites, scripts) === "targeted") {
       profile = "targeted";
       suites = selected.gateSuites;
     } else if (classifyPackageSuites(suites, scripts) !== "full-repository") {

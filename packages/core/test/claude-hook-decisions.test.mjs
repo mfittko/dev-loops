@@ -1166,16 +1166,15 @@ test("decideBashGate denies thread-reply bypasses naming COPILOT-FOLLOWUP-REPLY-
   assert.equal(decideBashGate({ command: "node scripts/github/reply-resolve-review-thread.mjs --thread 5", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET }).decision, "allow");
 });
 
-test("decideBashGate scopes unresolve-review-thread to the orchestrator and coordinator (issue 2577)", () => {
+test("decideBashGate lets every actor but the judge run unresolve-review-thread (ADR 4121)", () => {
   const command = "dev-loops-run scripts/github/unresolve-review-thread.mjs --repo mfittko/dev-loops --pr 5 --thread-id T1";
   const gate = (agentType) => decideBashGate({ command, repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType });
-  assert.equal(gate(null).decision, "allow");
-  assert.equal(gate("dev-loop").decision, "allow");
-  for (const agentType of ["fixer", "review", "judge", "dev-loops:fixer", "developer", "gate-coordinator"]) {
-    const d = gate(agentType);
-    assert.equal(d.decision, "deny", agentType);
-    assert.match(d.reason, /orchestrator.*dev-loop coordinator/);
+  for (const agentType of [null, "dev-loop", "fixer", "review", "dev-loops:fixer", "developer", "gate-coordinator"]) {
+    assert.equal(gate(agentType).decision, "allow", String(agentType));
   }
+  const judge = gate("judge");
+  assert.equal(judge.decision, "deny");
+  assert.match(judge.reason, /JUDGE_READ_BOUNDARY/);
   const raw = "gh api graphql -f query='mutation { unresolveReviewThread(input:{threadId:\"T1\"}) { thread { id } } }'";
   for (const agentType of [null, "dev-loop", "fixer"]) {
     const d = decideBashGate({ command: raw, repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType });
@@ -1184,7 +1183,7 @@ test("decideBashGate scopes unresolve-review-thread to the orchestrator and coor
   }
 });
 
-test("decideBashGate denies every accepted unresolve invocation form for the fixer (issue 2577)", () => {
+test("decideBashGate allows every unresolve invocation form for the fixer (ADR 4121)", () => {
   const args = "--repo o/r --pr 5 --thread-id T1";
   for (const command of [
     `node scripts/github/unresolve-review-thread.mjs ${args}`,
@@ -1202,21 +1201,6 @@ test("decideBashGate denies every accepted unresolve invocation form for the fix
     `node "scripts/github/unresolve-review-thread.mjs" ${args}`,
     `node 'scripts/github/unresolve-review-thread.mjs' ${args}`,
     `bun -c bunfig.toml scripts/github/unresolve-review-thread.mjs ${args}`,
-  ]) {
-    assert.equal(decideBashGate({ command, repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: "fixer" }).decision, "deny", command);
-  }
-});
-
-test("decideBashGate allows non-executing mentions of unresolve-review-thread for the fixer (issue 2577)", () => {
-  for (const command of [
-    "git diff -- scripts/github/unresolve-review-thread.mjs",
-    "grep -rn unresolve-review-thread scripts",
-    "bun test test/github/unresolve-review-thread.test.mjs",
-    "bun test packages/core/test/claude-hook-decisions.test.mjs && git add scripts/github/unresolve-review-thread.mjs",
-    "node a.mjs; cat scripts/github/unresolve-review-thread.mjs",
-    "cat scripts/github/unresolve-review-thread.mjs",
-    "node --check scripts/github/unresolve-review-thread.mjs",
-    "node -c scripts/github/unresolve-review-thread.mjs",
   ]) {
     assert.equal(decideBashGate({ command, repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: "fixer" }).decision, "allow", command);
   }
@@ -1941,6 +1925,7 @@ test("decideAgentDispatch denies gate-pointer review and judge dispatches from t
       assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
       assert.match(d.reason, /GATE-EXEC-GATE-COORDINATOR/);
       assert.match(d.reason, /`gate-coordinator` agent/);
+      assert.match(d.reason, /dev-loops-run --repo-root <worktree> scripts\/loop\/emit-gate-coordinator-work-order\.mjs.*`dispatchPayload`.*unchanged/);
     }
   }
 });
@@ -2060,9 +2045,7 @@ test("decideAgentDispatch allows main-session prose review and judge dispatches 
       }
     }
   }
-  for (const target of ["gate-coordinator", "Explore"]) {
-    assert.equal(dispatch(null, target, REVIEW_POINTER).decision, "allow", target);
-  }
+  assert.equal(dispatch(null, "Explore", REVIEW_POINTER).decision, "allow");
 });
 
 test("decideAgentDispatch keeps the dev-loop coordinator deny reason and marker", () => {
@@ -2129,7 +2112,7 @@ test("decideAgentDispatch denies every other target from the gate coordinator", 
 });
 
 test("decideAgentDispatch does not block other dispatches", () => {
-  for (const target of ["general-purpose", "gate-coordinator"]) {
+  for (const target of ["general-purpose"]) {
     assert.equal(dispatch("dev-loop", target).decision, "allow", target);
   }
   for (const target of ["review", "judge"]) {
@@ -2140,9 +2123,9 @@ test("decideAgentDispatch does not block other dispatches", () => {
 });
 
 // One pointer-dispatch rule for every role (ADR 2482, A9): the dispatcher of each role allows its own pointer, plain or `--repo-root`, and denies the rest.
-const POINTER_ID = { review: "r1790000000000-abcdef12-u3", judge: IDENTITIES.judge, fixer: IDENTITIES.fixer, refiner: "s1790000000000-abcdef12", "dev-loop": "c1790000000000-abcdef12" };
-const POINTER_DISPATCHERS = { review: "gate-coordinator", judge: "gate-coordinator", fixer: "dev-loop", refiner: null, "dev-loop": null };
-const PREFIX_OF = { review: "r", judge: "j", fixer: "f", refiner: "s", "dev-loop": "c" };
+const POINTER_ID = { review: "r1790000000000-abcdef12-u3", judge: IDENTITIES.judge, fixer: IDENTITIES.fixer, refiner: "s1790000000000-abcdef12", "dev-loop": "c1790000000000-abcdef12", "gate-coordinator": "g1790000000000-abcdef12" };
+const POINTER_DISPATCHERS = { review: "gate-coordinator", judge: "gate-coordinator", fixer: "dev-loop", refiner: null, "dev-loop": null, "gate-coordinator": "dev-loop" };
+const PREFIX_OF = { review: "r", judge: "j", fixer: "f", refiner: "s", "dev-loop": "c", "gate-coordinator": "g" };
 const pointerOf = (target, root = "") => `Run \`dev-loops-run ${root}scripts/github/pull-work-order.mjs ${POINTER_ID[target]}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
 
 for (const target of Object.keys(POINTER_ID)) {
@@ -2173,6 +2156,15 @@ test("refiner dispatch requires the emitted pointer from both the main session a
   assert.equal(dispatch(null, "another-plugin:refiner").decision, "allow");
 });
 
+test("a prose gate-coordinator dispatch is denied and names its emitter, from the dev-loop coordinator and the plugin namespace alike", () => {
+  for (const target of ["gate-coordinator", "dev-loops:gate-coordinator"]) {
+    const { decision, reason } = dispatch("dev-loop", target, "Run the draft_gate round for PR 7.");
+    assert.equal(decision, "deny", target);
+    assert.match(reason, /dev-loops-run --repo-root <worktree> scripts\/loop\/emit-gate-coordinator-work-order\.mjs --harness claude --repo <owner\/name> --pr <n> --gate/);
+    assert.equal(dispatch("dev-loop", target, pointerOf("gate-coordinator")).decision, "allow", target);
+  }
+});
+
 test("decideAgentDispatch denies a main-session fresh dev-loop dispatch that is not the pointer and names the emitter command", () => {
   for (const caller of [null, undefined, ""]) {
     for (const target of ["dev-loop", "dev-loops:dev-loop"]) {
@@ -2196,7 +2188,7 @@ test("the review-route recovery chain ends in an allow: the denied prose dispatc
   // The prose dispatch it replaces is denied with the same emitter in the coordinator denial, and the emitted pointer passes.
   const prose = dispatch(null, "dev-loop", "Run `loop startup --pr 7 --review`, and --auto.");
   assert.equal(prose.decision, "deny");
-  assert.ok(prose.reason.includes("(--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]"), prose.reason);
+  assert.ok(prose.reason.includes("(--issue <n> [--lightweight | --ux-refine] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]"), prose.reason);
   for (const target of ["dev-loop", "dev-loops:dev-loop"]) assert.equal(dispatch(null, target, pointerOf("dev-loop")).decision, "allow", target);
 });
 

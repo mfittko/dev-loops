@@ -30,7 +30,7 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
-import { detectMergeBaseChangedFiles } from "../loop/detect-change-scope.mjs";
+import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { buildGateContextPath } from "./_gate-artifact-paths.mjs";
@@ -48,6 +48,7 @@ import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalReq
 import { computePatchIdWhenIntegrated } from "./_patch-id.mjs";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
+import { readLightTrack } from "./_gate-light-track-grant.mjs";
 const USAGE = `Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <number>
 Fetch the live PR head SHA and visible PR issue comments, then summarize the
 latest valid draft-gate and pre-approval checkpoint verdict comments. Always fail
@@ -428,7 +429,9 @@ export function evaluateInlineFanoutMode(gate, fanoutEnforcement) {
     && typeof gate.inlineReason === "string"
     && gate.inlineReason.trim().length > 0;
   if (gate.executionMode !== "fanout_fanin" && !lightAccepted) {
-    return `${gate.name}: requireFanoutEvidence is enabled but executionMode is "${gate.executionMode ?? "unset"}" (expected "fanout_fanin"); inline gate verdicts are not accepted`;
+    // An over-threshold inline verdict without a verified light-track grant names how to get one (GATE-EXEC-PROPORTIONALITY).
+    const recovery = gate.lightTrack?.granted === false && gate.lightTrack.recovery ? `. Recovery: ${gate.lightTrack.recovery}.` : "";
+    return `${gate.name}: requireFanoutEvidence is enabled but executionMode is "${gate.executionMode ?? "unset"}" (expected "fanout_fanin"); inline gate verdicts are not accepted${recovery}`;
   }
   return null;
 }
@@ -877,25 +880,30 @@ export function bindHeadDeclaredKeys(keys, keysSha, currentHeadSha) {
 // here only guards against a runaway/corrupt blob, never a real config.
 const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 
+// An inherited GIT_DIR or GIT_WORK_TREE would point the reads at another repository.
+const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined });
+
 /**
- * Read the PR head commit's committed `.devloops` (bare, then `.yaml`/`.yml`/
+ * Read a commit-ish's committed `.devloops` (bare, then `.yaml`/`.yml`/
  * `.json`, matching loadDevLoopConfig's own disk precedence) via `git show`.
+ * The ref is any commit-ish: a PR head SHA or `origin/<base>`.
  * Git worktrees of the same repo share one object store, so this succeeds
  * from ANY checkout as long as the head commit was fetched into ANY of
  * them — no need to loop over `resolveLedgerCheckouts` the way ledger BYTE
  * reads do (those are gitignored tmp/ files, not git objects).
  * @returns {{ ok: true, raw: string|null, path: string } | { ok: false }}
- *   `ok: false` means either the head COMMIT itself isn't resolvable locally
+ *   `ok: false` means either the COMMIT itself isn't resolvable locally
  *   (never fetched anywhere sharing this .git) OR a `.devloops` that DOES
  *   exist at this ref failed to read for some other reason (oversized blob,
- *   object-store error) — either way the caller must fall back to the
- *   invoking checkout's config, never silently take head DEFAULTS in place of
+ *   object-store error) — either way the caller decides: the checkpoint
+ *   detector falls back to the invoking checkout's config, and merge-pr
+ *   refuses with `configError`. Never silently take DEFAULTS in place of
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
  *   this ref — a legitimate "PR head has no primary override" state, not a
  *   failure.
  */
-function readHeadDevloopsSource(repoRoot, headSha) {
+export function readHeadDevloopsSource(repoRoot, headSha) {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
     const relPath = `.devloops${ext}`;
     const ref = `${headSha}:${relPath}`;
@@ -903,14 +911,14 @@ function readHeadDevloopsSource(repoRoot, headSha) {
       // Existence probe FIRST, separate from the content read below, so a
       // read failure on a path that genuinely exists is never confused with
       // the path simply not existing at this extension/ref.
-      execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, stdio: ["ignore", "ignore", "ignore"] });
+      execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
       // Genuinely absent at this extension for this ref — try the next.
       continue;
     }
     try {
       const raw = execFileSync("git", ["show", ref], {
-        cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+        cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
         maxBuffer: HEAD_DEVLOOPS_MAX_BUFFER_BYTES,
       });
       return { ok: true, raw, path: relPath };
@@ -926,7 +934,7 @@ function readHeadDevloopsSource(repoRoot, headSha) {
   }
   try {
     execFileSync("git", ["cat-file", "-e", `${headSha}^{commit}`], {
-      cwd: repoRoot, stdio: ["ignore", "ignore", "ignore"],
+      cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"],
     });
     return { ok: true, raw: null, path: ".devloops" };
   } catch {
@@ -1007,6 +1015,13 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
  * and the reviewed head's merge-base diff is genuinely under threshold — which
  * lets the pre-merge check accept an inline single-agent verdict for a
  * small-scope PR instead of always rejecting inline evidence.
+ *
+ * Light track (GATE-EXEC-PROPORTIONALITY): `readLightTrack`, when given, returns
+ * `{ granted, source, recovery }` for the PR. It is called at most once, and only
+ * for an inline verdict whose merge-base diff is `over_threshold` and whose lifted
+ * predicate (the grant assumed) returns inline. A grant lifts
+ * that one check and every floor is recomputed; each gate then records
+ * `lightTrack` so a refusal can name the recovery.
  */
 // isSizeOutcomeT1Clean: the ONE shared T1-clean predicate for the
 // GATE-EXEC-PROPORTIONALITY size-outcome floor now lives in
@@ -1015,7 +1030,7 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };
 
-export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [] }) {
+export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null }) {
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
@@ -1085,6 +1100,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     { name: "pre_approval_gate", marker: preApprovalGateMarker, required: preApprovalGateConfig.required },
   ].filter((spec) => spec.required && spec.marker.visible);
   const gates = [];
+  let lightTrackRead = null;
   for (const spec of gateSpecs) {
     // A converged draft_gate marker maps to the fixed head; its ledger is the reviewed head's (body-only converged post).
     const headSha = spec.marker.convergedFromHeadSha ?? spec.marker.headSha ?? currentHeadSha;
@@ -1111,6 +1127,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     // pattern: a recorded light-mode decision whose diff was not eligible
     // fails closed regardless of what it claims.
     let scopeUnderThreshold = false;
+    let lightTrack = null;
     if (lightMode && !hasFullLabel && baseRef && spec.marker.executionMode === "inline_single_agent") {
       // The ONE shared resolver (resolveGateDispatchMode) decides the weighted
       // LOC + non-doc file cap, risk-path and T1 floors from the merge-base
@@ -1124,11 +1141,23 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
           sizeOutcome = null; // fails CLOSED on a size-budget computation error
         }
       }
-      scopeUnderThreshold = resolveGateDispatchMode(config, spec.name === "draft_gate" ? "draft" : "preApproval", {
+      const dispatchFacts = {
         changedFiles: changedFilesResult.ok === true ? changedFilesResult.files : undefined,
         sizeOutcome,
         hasFullLabel,
-      }).mode === "inline";
+        versionOnlyManifests: detectVersionOnlyManifests({ base: baseRef, head: scopeHeadSha, cwd: repoRoot }),
+      };
+      const dispatchGate = spec.name === "draft_gate" ? "draft" : "preApproval";
+      let dispatch = resolveGateDispatchMode(config, dispatchGate, dispatchFacts);
+      // Lazy grant read (GATE-EXEC-PROPORTIONALITY): only an over-threshold verdict whose lifted predicate (the grant assumed) returns inline reads it,
+      // once per call; otherwise the over_threshold decision stands and nothing is read. Every floor is measured again with the grant.
+      if (dispatch.reason === "over_threshold" && typeof readLightTrack === "function"
+        && resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true }).mode === "inline") {
+        lightTrackRead ??= readLightTrack();
+        lightTrack = await lightTrackRead;
+        if (lightTrack.granted) dispatch = resolveGateDispatchMode(config, dispatchGate, { ...dispatchFacts, hasLightTrack: true, lightTrackSource: lightTrack.source });
+      }
+      scopeUnderThreshold = dispatch.mode === "inline";
     }
     // Read ledger provenance for ANY fanout_fanin gate (not just when
     // requireProvenance is on): angle-coverage enforcement re-validates
@@ -1151,6 +1180,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       executionMode: spec.marker.executionMode ?? null,
       inlineReason: spec.marker.inlineReason ?? null,
       scopeUnderThreshold,
+      ...(lightTrack ? { lightTrack } : {}),
       ledgerPath,
       ledgerExists: await ledgerExistsInAny(checkouts, ledgerPath),
       provenance,
@@ -1331,6 +1361,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     hasFullLabel,
     baseRef,
     headDeclaredKeys: bindHeadDeclaredKeys(options.headDeclaredKeys, options.headDeclaredKeysSha, currentHeadSha),
+    readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload }),
   });
   return {
     ok: true,

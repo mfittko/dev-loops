@@ -123,7 +123,7 @@ test("repo docs define dev-loop as the public façade and keep internal routed l
   assert.match(publicContract, /copilot_pr_followup/i);
   assert.match(publicContract, /external_pr_followup/i);
   assert.match(publicContract, /Single-entrypoint convergence posture/i);
-  assert.match(publicContract, /Surfaced-UX deprecation readiness bar/i);
+  assert.match(await readRepo("skills/docs/public-dev-loop-maintainer-contract.md"), /Surfaced-UX deprecation readiness bar/i);
 
   assert.match(agents, /`dev-loop`/i, "AGENTS.md should mention the public dev-loop entrypoint");
   assert.match(agents, /public/i, "AGENTS.md should preserve public-entrypoint framing");
@@ -252,7 +252,7 @@ test("copilot-pr-followup mandates upsert helper command for gate comments", asy
   assert.match(copilotFollowupSkill, /COPILOT-FOLLOWUP-GATE-COMMENT-CANONICAL/);
   assert.match(copilotFollowupSkill, /node\s+<resolved-skill-scripts>\/github\/upsert-checkpoint-verdict\.mjs/i);
   assert.match(copilotFollowupSkill, /--head-sha\s+<current_head_sha>/);
-  assert.match(copilotFollowupSkill, /--verdict\s+<clean\|findings_present\|blocked>/);
+  assert.match(copilotFollowupSkill, /--findings-ledger\s+<findings-log-path>/);
   assert.match(copilotFollowupSkill, /--gate\s+<draft_gate\|pre_approval_gate>/);
   // The owner above defines helper-only posting. Command/flag wiring is
   // structural evidence; word order cannot prove the agent obeys the ban.
@@ -379,7 +379,7 @@ test("skill docs enforce self-assignment and draft-first rules for create comman
   assert.match(finalApprovalSkill, /redirect/i);
   assert.match(finalApprovalSkill, /Human approval checkpoint/i);
   assert.match(finalApprovalSkill, /Do not restate merge-ready preconditions/i);
-  assert.match(agents, /When creating GitHub issues via `dev-loops-run --repo-root <checkout> scripts\/github\/create-issue\.mjs`, always include `--assignee @me`/i);
+  assert.match(await readRepo("skills/docs/main-agent-contract.md"), /When creating GitHub issues via `dev-loops-run --repo-root <checkout> scripts\/github\/create-issue\.mjs`, always include `--assignee @me`/i);
   assert.match(agents, /dev-loops-run --repo-root <checkout> cli\/index\.mjs pr create \.\.\./i);
   assert.doesNotMatch(agents, /gh issue create` or `gh pr create`/i);
   // Workflow handoff template is now a derivation contract, not a prose dispatch template.

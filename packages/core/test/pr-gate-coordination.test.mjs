@@ -1575,6 +1575,32 @@ test("missing ciStatus fails closed to wait_for_ci instead of reopening gate pro
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
 });
 
+test("issue 4090: the draft and ready wait_for_ci results carry the wait remedy that names the mismatch recovery, the mergeability hold none", () => {
+  const draft = { pr: 266, repo: "o/r", currentHeadSha: "fedcba987654", prDraft: true, lifecycleState: STATE.PR_DRAFT, ciStatus: "pending", draftGate: gate({ visible: false }), draftGateMarker: gate({ visible: false }) };
+  const ready = {
+    pr: 266, repo: "o/r", currentHeadSha: "fedcba987654", prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.CLEAN_CONVERGED, sameHeadCleanConverged: true, ciStatus: "pending",
+    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }), draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
+    preApprovalGate: gate({ visible: false }), preApprovalGateMarker: gate({ visible: false }),
+  };
+  const roundCap = { ...ready, lifecycleState: STATE.ROUND_CAP_CLEAN_FALLBACK };
+  for (const input of [draft, ready, roundCap]) {
+    const result = evaluatePrGateCoordination(input);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+    assert.match(result.agentRemedy.command, /wait-pr-checks\.mjs --repo o\/r --pr 266 --timeout 600$/);
+    assert.match(result.agentRemedy.summary, /`checkStateMismatches`.*`recovery`.*rerun-failed-ci\.mjs --check-state-mismatch/);
+    assert.equal(result.blockedOn, undefined);
+    // Without a repo slug the result keeps no remedy rather than the operator-decision fallback.
+    const bare = evaluatePrGateCoordination({ ...input, repo: undefined });
+    assert.equal(bare.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+    assert.equal(bare.agentRemedy, undefined);
+    assert.equal(bare.blockedOn, undefined);
+  }
+  const unknown = evaluatePrGateCoordination({ ...ready, mergeable: "UNKNOWN" });
+  assert.equal(unknown.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert.match(unknown.reason, /mergeable=UNKNOWN/i);
+  assert.equal(unknown.agentRemedy, undefined);
+});
+
 test("current-head clean pre-approval evidence advances to final approval boundary", () => {
   const result = evaluatePrGateCoordination({
     pr: 266,
@@ -4755,6 +4781,28 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   assert.equal(blocked.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, blocked.reason);
 });
 
+test("a refused round names the grant question of the refused round with the current head, a posted round past the ceiling names the grant of the round after the fix push, and an unusable key adds the key recovery", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
+  const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftRefusedItems: ["abcdef0123456789"], roundGrant: { round: 5, keyProblem: null } });
+  assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.equal(refused.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
+  assert.ok(refused.reason.includes(`\`Grant draft_gate round 5 for o/r PR #9 at head ${head}?\``), refused.reason);
+  assert.match(refused.reason, /Keyless exit: without the hook key \(a keyless Pi or Codex host, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\), or passes an operator focus file/);
+  const spent = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftFocusSpent: true, draftRefusedItems: ["abcdef0123456789"], roundGrant: { round: 6, keyProblem: "approval key is 3 bytes, not exactly 32" } });
+  assert.ok(spent.reason.includes(`\`Grant draft_gate round 6 for o/r PR #9 at head ${head}?\``));
+  assert.doesNotMatch(spent.reason, /or passes an operator focus file/);
+  assert.match(spent.reason, /The hook key is unusable \(approval key is 3 bytes, not exactly 32\)\. Recovery: the approval key or directory is unusable/);
+  const bare = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftRefusedItems: ["abcdef0123456789"] });
+  assert.doesNotMatch(bare.reason, /Grant exit:/, "no refused round, no filled question");
+  const blockedVerdict = { ...verdict, verdict: "blocked" };
+  const floor = { kind: "round_cap_reached", reason: "new_act", item: "[high] forged approval (new_act)" };
+  const posted = evaluatePrGateCoordination({ ...base, draftGate: blockedVerdict, draftGateMarker: blockedVerdict, capBrakes: { gate: "draft_gate", round: 5, cap: 2, items: ["abcdef0123456789 [high] forged approval"] }, draftOpenActList: { headSha: head, openActCount: 1, blockers: [floor] } });
+  assert.equal(posted.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.match(posted.recovery, /`Grant draft_gate round 6 for o\/r PR #9 at head <40-hex>\?`/);
+});
+
 test("security floor: a security high past the cap round reports blocked on the operator, and an operator focus decision routes it to the fixer", () => {
   const head = "ab".repeat(20);
   const blockedVerdict = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
@@ -5215,6 +5263,15 @@ test("body-only retirement (issue 3604): the gate round runs on a ready PR and o
     const readyResult = evaluatePrGateCoordination({ ...ready, bodyOnlyRetire: true, capBrakes: { gate: "pre_approval_gate", round, cap, items: [] } });
     assert.equal(readyResult.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, readyResult.reason);
   }
+  // A closed act list (the PR-body act close resolved its threads) still reruns: the clean post would read the stale ledger.
+  const closed = { ...ready, draftOpenActList: { headSha: head, openActCount: 0, deferredAll: true, blockers: [] }, capBrakes: { gate: "pre_approval_gate", round: 2, cap: 4, items: [] } };
+  const rerun = evaluatePrGateCoordination({ ...closed, bodyOnlyRetire: true });
+  assert.equal(rerun.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, rerun.reason);
+  const noBrakes = evaluatePrGateCoordination({ ...closed, bodyOnlyRetire: true, capBrakes: null });
+  assert.equal(noBrakes.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, noBrakes.reason);
+  const unedited = evaluatePrGateCoordination({ ...closed });
+  assert.equal(unedited.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, unedited.reason);
+  assert.match(unedited.agentRemedy.command, /gate upsert-verdict .*--verdict clean/);
 });
 
 // Issue 3464 AC2, AC5, AC7: the draft cap and the growth brake, both gates, through the one policy.
@@ -5309,6 +5366,33 @@ test("ready PR whose only open threads are judge-act threads from an older ances
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
   assert(result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
+});
+
+test("operatorClosedGateThreadsOnly admits the pre_approval_gate on a ready PR whose open threads all belong to operator-closed findings, and an absent or false flag refuses", () => {
+  const admitted = evaluatePrGateCoordination(staleRoundInput({ operatorClosedGateThreadsOnly: true }));
+  assert.equal(admitted.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert.match(admitted.reason, /operator focus file defers or rejects/);
+  assert(!admitted.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
+  for (const extra of [{}, { operatorClosedGateThreadsOnly: false }]) {
+    const refused = evaluatePrGateCoordination(staleRoundInput(extra));
+    assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+    assert(!refused.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+  }
+});
+
+test("operatorClosedGateThreadsOnly admits the pre_approval_gate in already_fixed_needs_reply_resolve, and an absent flag still routes to reply/resolve", () => {
+  const state = { lifecycleState: STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE };
+  const admitted = evaluatePrGateCoordination(staleRoundInput({ ...state, operatorClosedGateThreadsOnly: true, ciStatus: "success", sameHeadCleanConverged: true }));
+  assert.equal(admitted.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, admitted.reason);
+  assert.match(admitted.reason, /operator focus file defers or rejects/);
+  assert.equal(evaluatePrGateCoordination(staleRoundInput(state)).nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+});
+
+test("operatorClosedGateThreadsOnly in already_fixed_needs_reply_resolve keeps the CI hold and the Copilot re-request check", () => {
+  const input = { lifecycleState: STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE, operatorClosedGateThreadsOnly: true, ciStatus: "success", sameHeadCleanConverged: true };
+  assert.equal(evaluatePrGateCoordination(staleRoundInput({ ...input, ciStatus: "failure" })).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.equal(evaluatePrGateCoordination(staleRoundInput({ ...input, ciStatus: "pending" })).nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert.equal(evaluatePrGateCoordination(staleRoundInput({ ...input, sameHeadCleanConverged: false, copilotReviewOnCurrentHead: false })).nextAction, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW);
 });
 
 test("3651: a ready PR whose every open pre_approval_gate act item is declined names the clean-verdict poster; open threads or no list do not", () => {

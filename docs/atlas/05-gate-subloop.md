@@ -162,7 +162,7 @@ flowchart TD
 
 Type: `flowchart`
 
-What `applyJudgeDispositions` does with one cluster disposition before the fixer sees it. A `defer` on a cluster with a `high` or only `nit` members fails the judge pass closed. An `act` on an all-`question` cluster becomes `defer` (ADR 0345). An `act` on a low/nit-only cluster is coerced by gate and round (`GATE-EXEC-LOW-ROUND-FLOOR`), a `defer` on a low cluster from draft round 2 rejects the same way unless the judge sets `lowException` or `failOpen`, and `failOpen` promotes a low to medium. Any undisposed cluster also fails closed. Derived from `applyJudgeDispositions`, `neverDeferredSeverity` and `validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mjs`, `scripts/github/write-gate-context.mjs` (`resolveDraftRoundCap`) and `scripts/loop/judge-pass.mjs`.
+What `applyJudgeDispositions` does with one cluster disposition before the fixer sees it. A `defer` on a cluster with a `high` or only `nit` members fails the judge pass closed. An `act` on an all-`question` cluster becomes `defer` (ADR 0345). An `act` on a low cluster is no longer coerced (ADR 4083), and an all-nit `act` outside draft round 1 rejects (`GATE-EXEC-LOW-ROUND-FLOOR`). A `defer` on a low cluster from draft round 2 rejects the same way unless the judge sets `lowException` or `failOpen`, and `failOpen` promotes a low to medium. Any undisposed cluster also fails closed. Derived from `applyJudgeDispositions`, `neverDeferredSeverity` and `validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mjs`, `scripts/github/write-gate-context.mjs` (`resolveDraftRoundCap`) and `scripts/loop/judge-pass.mjs`.
 
 ```mermaid
 flowchart TD
@@ -182,11 +182,7 @@ flowchart TD
   AN -->|yes| R1{"draft_gate round 1?"}
   R1 -->|yes| ACT
   R1 -->|no| REJ2["reject (low_floor)"]
-  AN -->|no| PA{"pre_approval_gate?"}
-  PA -->|yes| DEF2["defer (low_floor)"]
-  PA -->|no| LF{"draft round 2 or later<br/>and no lowException?"}
-  LF -->|yes| REJ2
-  LF -->|no| ACT
+  AN -->|no| ACT
   ACT --> AL["Fixer act list"]
   PRO --> AL
 ```
@@ -232,7 +228,7 @@ stateDiagram-v2
 
 Type: `flowchart`
 
-How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Rounds cap+1 and cap+2 are the scoped rounds of `GATE-EXEC-CAP-BRAKES`: their act list goes to the fixer with no operator question, and a clean scoped verdict is the draft exit. A round past cap+2 goes to the operator, and a direct operator focus file that decides each open act fingerprint allows exactly one more scoped round once; the round after it is refused again and the operator raises `maxReviewRounds` or retires the PR route. Below the cap, act items go to the fixer and the next full round runs. From the cap round on, only a named human decision blocks (`pastCapBlockers`), and past the cap round a `high` from `threat-model` or a security angle is one of them (the security floor); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. The operator accepts growth once per PR: with the operator's approval the forecast line of the linked issue is raised to the accepted `wholeLogicLoc`, and the brake stops again only above twice that value. Derived from `packages/core/src/loop/review-round-cap.mjs`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mjs`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/fixer-disposition.mjs`, and `countCompletedRounds` in `scripts/github/write-gate-context.mjs`.
+How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Rounds cap+1 and cap+2 are the scoped rounds of `GATE-EXEC-CAP-BRAKES`: their act list goes to the fixer with no operator question, and a clean scoped verdict is the draft exit. A round past cap+2 goes to the operator, and a direct operator focus file that decides each open act fingerprint allows exactly one more scoped round once; the round after it is refused again and the operator raises `maxReviewRounds` or retires the PR route. On a machine with the hook key the operator also grants any one round past cap+2 by answering the filled grant question the refusal prints; the signed ask record binds the repo, PR, gate, round and head and opens that one round in full (ADR 4213). Below the cap, act items go to the fixer and the next full round runs. From the cap round on, only a named human decision blocks (`pastCapBlockers`), and past the cap round a `high` from `threat-model` or a security angle is one of them (the security floor); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. The operator accepts growth once per PR: with the operator's approval the forecast line of the linked issue is raised to the accepted `wholeLogicLoc`, and the brake stops again only above twice that value. Derived from `packages/core/src/loop/review-round-cap.mjs`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mjs`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/fixer-disposition.mjs`, and `countCompletedRounds` in `scripts/github/write-gate-context.mjs`.
 
 ```mermaid
 flowchart TD

@@ -6,6 +6,7 @@ import { test } from "bun:test";
 import { runNode as runNodeHelper } from "../_helpers.mjs";
 
 import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli } from "../../scripts/github/wait-pr-checks.mjs";
+import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
 const scriptPath = path.resolve("scripts/github/wait-pr-checks.mjs");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
@@ -69,7 +70,8 @@ async function withPollingGh(routes, fn) {
   });
 }
 
-const fastDeps = (env) => ({ env, ghCommand: "gh", delayImpl: async () => {}, now: () => 1_000 });
+// headsNeverCheckless is pinned off so the repo's own `.devloops` opt-in does not leak into these tests.
+const fastDeps = (env) => ({ env, ghCommand: "gh", delayImpl: async () => {}, now: () => 1_000, headsNeverCheckless: false });
 
 test("wait-pr-checks reports mixed check state on the current head without settling a green aggregate", async () => {
   const completed_at = "2026-11-20T12:00:00Z";
@@ -97,6 +99,64 @@ test("wait-pr-checks reports mixed check state on the current head without settl
       assert.match(help.stdout, /checkStateMismatches/);
     },
   );
+});
+
+test("wait-pr-checks names the rerun recovery for a mismatch owned by an Actions run, and only then", async () => {
+  const mixed = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z" };
+  const owned = { ...mixed, details_url: "https://github.com/o/r/actions/runs/123/job/456" };
+  for (const [runs, recovery] of [
+    [[owned], "dev-loops-run scripts/github/rerun-failed-ci.mjs --repo owner/repo --pr 7 --head-sha sha-a --run-id 123 --check-state-mismatch"],
+    [[mixed], undefined],
+    [[{ ...mixed, details_url: "https://ci.example.com/builds/9" }], undefined],
+    [[{ name: "build", status: "in_progress", conclusion: null }], undefined],
+  ]) {
+    await withPollingGh([
+      { stdout: prView("sha-a", ["image", "build"]) },
+      { stdout: checkRuns(runs) },
+      { stdout: statuses([]) },
+    ], async (runChild) => {
+      const stdout = makeStream();
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
+      const result = JSON.parse(stdout.text());
+      assert.equal(code, 2);
+      assert.equal(result.settled, false);
+      assert.equal(result.ciStatus, "pending");
+      assert.equal(result.recovery, recovery);
+      assert.equal(Object.hasOwn(result, "recovery"), recovery !== undefined);
+    });
+  }
+  const help = await runNode(["--help"]);
+  assert.match(help.stdout, /carries both "reissue" and "recovery", run the\s+"recovery" first/);
+});
+
+test("wait-pr-checks carries no recovery when a mismatch sits next to a failed check", async () => {
+  const owned = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: "https://github.com/o/r/actions/runs/123/job/456" };
+  await withPollingGh([
+    { stdout: prView("sha-a", ["image", "lint"]) },
+    { stdout: checkRuns([owned, { name: "lint", status: "completed", conclusion: "failure" }]) },
+    { stdout: statuses([]) },
+  ], async (runChild) => {
+    const stdout = makeStream();
+    const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
+    const result = JSON.parse(stdout.text());
+    assert.equal(code, 1);
+    assert.equal(result.status, "failure");
+    assert.ok(!Object.hasOwn(result, "recovery"));
+  });
+});
+
+test("wait-pr-checks carries no recovery on a changed result", async () => {
+  const owned = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: "https://github.com/o/r/actions/runs/123/job/456" };
+  let views = 0;
+  const stdout = makeStream();
+  const runChild = async (_command, args) => {
+    const argv = args.join(" ");
+    if (argv.startsWith("pr view")) { views += 1; return { code: 0, stdout: prView(views === 1 ? "sha-a" : "sha-b", ["image"]), stderr: "" }; }
+    return { code: 0, stderr: "", stdout: argv.includes("check-runs") ? checkRuns([owned]) : statuses([]) };
+  };
+  await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
+  assert.equal(JSON.parse(stdout.text()).status, "changed");
+  assert.ok(!Object.hasOwn(JSON.parse(stdout.text()), "recovery"));
 });
 
 test("wait-pr-checks omits mixed-state diagnostics for active, completed, invalid-time and excluded checks", async () => {
@@ -278,7 +338,7 @@ test("wait-pr-checks caps one call at 170 s, returns pending (exit 2) with the r
     { match: ["check-runs"], stdout: checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]) },
     { match: ["/status"], stdout: statuses([]) },
   ];
-  const argv = ["--repo", "owner/repo", "--pr", "7", "--poll", "10", "--timeout", "600"];
+  const argv = ["--repo", "owner/repo", "--pr", "7", "--poll", "10", "--no-claim", "--timeout", "600"];
   let reissue;
   await withPollingGh(pendingRoutes, async (runChild) => {
     await assert.rejects(() => runChild("node", []), /unexpected executable/);
@@ -292,7 +352,7 @@ test("wait-pr-checks caps one call at 170 s, returns pending (exit 2) with the r
     assert.equal(result.status, "timeout");
     assert.equal(result.outcome, "pending");
     assert.equal(result.remainingTimeoutSeconds, 430);
-    assert.match(result.reissue, /^dev-loops-run --repo-root \S+ scripts\/github\/wait-pr-checks\.mjs --repo owner\/repo --pr 7 --poll 10 --baseline-sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --timeout 430$/);
+    assert.match(result.reissue, /^dev-loops-run --repo-root \S+ scripts\/github\/wait-pr-checks\.mjs --repo owner\/repo --pr 7 --poll 10 --no-claim --baseline-sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --timeout 430$/);
     reissue = result.reissue;
   });
   const resumed = reissue.split(" ").slice(4);
@@ -600,7 +660,7 @@ test("wait-pr-checks keeps the no-checks grace floor when the reset consumes the
   let code;
   try {
     code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "170"], {
-      stdout, stderr: makeStream(), env: {}, runChild,
+      stdout, stderr: makeStream(), env: {}, runChild, headsNeverCheckless: false,
       delayImpl: async (ms) => { clock += ms; },
       now: () => clock,
       ensureOwnershipImpl: async () => ({ ok: true }),
@@ -623,7 +683,7 @@ test("wait-pr-checks returns pending when a 300 s reset is past the 170 s cap of
   let code;
   try {
     code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "300"], {
-      stdout, stderr: makeStream(), env: {}, runChild,
+      stdout, stderr: makeStream(), env: {}, runChild, headsNeverCheckless: false,
       delayImpl: async (ms) => { clock += ms; },
       now: () => clock,
       ensureOwnershipImpl: async () => ({ ok: true }),
@@ -738,7 +798,7 @@ test("wait-pr-checks clamps a poll interval above the cap so a check-less head s
       let t = 1_000_000;
       const stdout = makeStream();
       const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "200", "--timeout", "600"], {
-        stdout, stderr: makeStream(), env, ghCommand: "gh", ensureOwnershipImpl: async () => ({ ok: true }), now: () => t, delayImpl: async (ms) => { t += ms; },
+        stdout, stderr: makeStream(), env, ghCommand: "gh", ensureOwnershipImpl: async () => ({ ok: true }), now: () => t, delayImpl: async (ms) => { t += ms; }, headsNeverCheckless: false,
       });
       const result = JSON.parse(stdout.text());
       assert.equal(code, 0);
@@ -901,4 +961,72 @@ test("wait-pr-checks --help documents the secondary backoff and the budget field
   const stdout = makeStream();
   assert.equal(await runCli(["--help"], { stdout }), 0);
   for (const text of ["budget", "primary_core", "secondary", "retry-after", "jitter", "over REST", "fresh backoff"]) assert(stdout.text().includes(text), text);
+});
+
+// A pending watch whose poll delay spans one heartbeat; each heartbeat runs the real ownership check as `runId`.
+async function pendingWaitAs(runId, cwd, extraArgs) {
+  const routes = [
+    { stdout: prView("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ["build"]) },
+    { stdout: checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]) },
+    { stdout: statuses([]) },
+  ];
+  const heartbeats = [];
+  await withPollingGh(routes, async (runChild) => {
+    let t = 0;
+    await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "60", "--timeout", "100", ...extraArgs], {
+      stdout: makeStream(), stderr: makeStream(), runChild, ghCommand: "gh", now: () => t, delayImpl: async (ms) => { t += ms; }, headsNeverCheckless: false,
+      ensureOwnershipImpl: async (args) => { const r = await ensureAsyncRunnerOwnership({ ...args, cwd, env: { DEVLOOPS_RUN_ID: runId } }); heartbeats.push(r); return r; },
+    });
+  });
+  return heartbeats;
+}
+const assertAs = (runId, cwd, claimIfMissing = false) => ensureAsyncRunnerOwnership({ repo: "owner/repo", pr: 7, cwd, env: { DEVLOOPS_RUN_ID: runId }, claimIfMissing });
+
+test("Pi and Codex shape: a fixer wait claims the PR and blocks its conductor, --no-claim leaves it unclaimed, and the worker handoff recovers", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "dev-loops-wait-claim-"));
+  try {
+    await pendingWaitAs("fixer-1", cwd, []);
+    const blocked = await assertAs("conductor-1", cwd);
+    assert.equal(blocked.error, "ownership_lost");
+    assert.match(blocked.message, /resume that worker to run pr-runner-coordination\.mjs handoff --repo owner\/repo --pr 7/);
+    const handoff = await handoffRunnerOwnership({ repo: "owner/repo", pr: 7, runId: "fixer-1", env: { DEVLOOPS_RUN_ID: "fixer-1" }, cwd });
+    assert.equal(handoff.status, "handoff_recorded");
+    assert.equal((await assertAs("conductor-1", cwd, true)).status, "claimed_new");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+  const clean = await mkdtemp(path.join(os.tmpdir(), "dev-loops-wait-claim-"));
+  try {
+    const heartbeats = await pendingWaitAs("fixer-1", clean, ["--no-claim"]);
+    assert.ok(heartbeats.length > 0 && heartbeats.every((r) => r.status === "no_owner_record"));
+    assert.equal((await assertAs("conductor-1", clean)).status, "no_owner_record");
+  } finally {
+    await rm(clean, { recursive: true, force: true });
+  }
+});
+
+test("Claude Code shape: --no-claim refreshes the claim of the shared lane run id and leaves a foreign claim alone", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "dev-loops-wait-claim-"));
+  try {
+    const claim = await assertAs("lane", cwd, true);
+    const heartbeats = await pendingWaitAs("lane", cwd, ["--no-claim"]);
+    assert.ok(heartbeats.length > 0);
+    for (const r of heartbeats) assert.equal(r.status, "owner_confirmed");
+    // owner_confirmed also comes back from a read-only check, so the written heartbeat entry in the state file proves the refresh.
+    assert.ok(Date.parse(heartbeats.at(-1).activeRun.updatedAt) >= Date.parse(claim.activeRun.updatedAt));
+    const { state } = await loadRunnerCoordinationState({ repo: "owner/repo", pr: 7, cwd, filePath: claim.filePath });
+    assert.ok(state.history.some((e) => e.type === "heartbeat" && e.runId === "lane"));
+    const foreign = await pendingWaitAs("fixer-1", cwd, ["--no-claim"]);
+    assert.ok(foreign.length > 0);
+    assert.ok(foreign.every((r) => r.error === "ownership_lost"));
+    assert.equal((await assertAs("lane", cwd)).status, "owner_confirmed");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("wait-pr-checks --help names --no-claim and the worker handoff recovery", async () => {
+  const stdout = makeStream();
+  assert.equal(await runCli(["--help"], { stdout }), 0);
+  for (const text of ["--no-claim", "pr-runner-coordination.mjs handoff"]) assert(stdout.text().includes(text), text);
 });

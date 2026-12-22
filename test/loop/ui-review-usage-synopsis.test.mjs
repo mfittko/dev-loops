@@ -10,6 +10,7 @@ const SCRIPTS = [
   "ui-review-drive.mjs",
   "ui-review-diagnose.mjs",
   "ui-review-report.mjs",
+  "ui-review-submit.mjs",
   "ui-review-teardown.mjs",
 ];
 

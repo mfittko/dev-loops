@@ -1,5 +1,5 @@
 /**
- * The one role-template builder (ADR 2482), extracted from `buildGateRunbook` (scripts/loop/gate-runbook.mjs).
+ * The one role-template builder (ADR 2482), which replaced the gate runbook builder.
  *
  * A template is the generic, run-value-free text of one role. The builder keeps the runbook's three
  * fail-closed checks: every doc in `docs` exists under `docsDir` (`contract_missing`), every rule ID the
@@ -16,6 +16,7 @@ import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
 import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mjs";
 import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mjs";
+import { CONTRACT_PINS, GATE_DOCS } from "../loop/gate-runbook.mjs";
 import { SPEC_LINT_FINDING_KINDS } from "../loop/spec-lint.mjs";
 import { EMITTED_WORKER_ROLES, REVIEWER_WORK_ORDER_MAX_BYTES, SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, filterTemplateSections, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
 
@@ -42,7 +43,7 @@ function markedRuleIds(docsDir) {
  * render may name. Returns `{ ok: true, text }` or a refusal
  * `{ ok: false, refused: true, reason, error, recovery }`.
  */
-export function buildRoleTemplate({ docsDir, docs, pins, render, subject, artifact, source, rerun, markedIds }) {
+export function buildRoleTemplate({ docsDir, docs, pinDocs, pins, render, subject, artifact, source, rerun, markedIds }) {
   const files = docs.map((file) => path.join(docsDir, file));
   const missing = files.find((file) => !existsSync(file));
   if (missing) {
@@ -54,7 +55,8 @@ export function buildRoleTemplate({ docsDir, docs, pins, render, subject, artifa
   if (unresolved.length > 0) {
     return refuse("rule_unresolved", `The ${artifact} names rule IDs with no rule marker in ${docsDir}: ${unresolved.join(", ")}`, `operator: reinstall the dev-loops package, or fix the source: add the rule marker for ${unresolved[0]} under ${docsDir} or update ${source} to the current rule ID, ${rerun}`);
   }
-  const text = files.map((file) => readFileSync(file, "utf8")).join("\n");
+  // The pins check the contract docs only: `pinDocs` leaves out the role's own source, which may repeat a pinned phrase.
+  const text = (pinDocs ?? docs).map((file) => readFileSync(path.join(docsDir, file), "utf8")).join("\n");
   const drifted = pins.map(([pin]) => pin).filter((pin) => !text.includes(pin));
   if (drifted.length > 0) {
     return refuse("contract_drift", `The ${subject} docs no longer hold pinned phrases the ${artifact} projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update ${source} to the current contract text for ${drifted[0]}, ${rerun}`);
@@ -76,9 +78,11 @@ export const unregisterRoleTemplate = (role) => ROLE_TEMPLATES.delete(role);
 /**
  * The own block of the rule marked at 1-based `line`. A marker with text after it on its line (a list item or table row)
  * owns that text only. A marker alone on its line owns the lines below it, a heading directly below it included, up to the
- * next rule marker, a later heading or a non-blank line indented less than the marker, outside a fence.
+ * next rule marker, a later heading or a non-blank line indented less than the marker, outside a fence. The block
+ * also ends at the first prose paragraph that follows the first paragraph and its directly following list or code fence
+ * (a later paragraph needs its own marker), so a role inlines only the text its template names.
  */
-function ruleBlock(content, line) {
+export function ruleBlock(content, line) {
   const lines = content.split(/\r?\n/);
   const marker = lines[line - 1];
   const inline = marker.replace(/^.*?<!--\s*rule:[^>]*-->/, "").replace(/<!--[\s\S]*?-->/g, "").trim();
@@ -87,13 +91,29 @@ function ruleBlock(content, line) {
   const out = [];
   let fence = "";
   let started = false;
+  let headed = false;
+  let listy = false; // the block holds a list or code fence, so only an indented line continues it after a blank
+  let gap = false;
   for (const text of lines.slice(line)) {
-    const mark = text.trim().match(/^(```|~~~)/)?.[1];
-    if (mark) fence = fence === "" ? mark : fence === mark ? "" : fence;
-    else if (fence === "" && text.trim() !== "") {
-      const heading = /^#{1,6}\s/.test(text.trim());
-      if ((heading && started) || /<!--\s*rule:/.test(text) || text.length - text.trimStart().length < indent) break;
-      started = true;
+    const trimmed = text.trim();
+    const mark = trimmed.match(/^(```|~~~)/)?.[1];
+    if (fence !== "") {
+      if (mark === fence) fence = "";
+    } else if (mark) {
+      fence = mark;
+      started = listy = true;
+      gap = false;
+    } else if (trimmed === "") gap = true;
+    else {
+      const heading = /^#{1,6}\s/.test(trimmed);
+      const leading = text.length - text.trimStart().length;
+      const item = /^(?:[-*+]|\d+[.)])\s/.test(trimmed);
+      if ((heading && (started || headed)) || /<!--\s*rule:/.test(text) || leading < indent) break;
+      if (started && gap && !heading && !item && !(listy && leading > indent)) break;
+      if (heading) headed = true;
+      else started = true;
+      if (item) listy = true;
+      gap = false;
     }
     out.push(text);
   }
@@ -121,9 +141,10 @@ const IMPLEMENTATION_PROCEDURE = `## Required reads
 Use the execution context's \`target.checkout\` and \`target.branch\` for the work. Open the pinned spec, then read the following before the first edit.
 
 - \`<toolchainRoot>/skills/docs/structural-quality.md\`
-- \`<toolchainRoot>/changes/README.md\`
 
-Run targeted tests with \`dev-loops-run --repo-root <checkout> scripts/run-bun-test.mjs <file>\`.
+When the target repository holds \`changes/README.md\`, read it before writing a fragment.
+
+Run targeted tests with \`dev-loops-run --repo-root <checkout> scripts/run-bun-test.mjs <file>\` (<!-- rule-ref: VALIDATE-TARGETED-FIRST --> \`VALIDATE-TARGETED-FIRST\`).
 
 ## Commit form
 
@@ -144,7 +165,9 @@ Include your execution identity in the hand-back so the coordinator can verify b
 
 /**
  * The template of a role whose procedure lives in `agents/templates/<role>.md` (ADR 2482): the generic worker rules, the
- * source text, then the full text of every rule the source names, so the brief is complete before work starts. The text
+ * source text, then the full text of every rule the source names, so the brief is complete before work starts. A rule ID that
+ * the source marks with `<!-- rule-ref: ID -->` is cite-only: the ID is delivered without its rule body. Only that comment
+ * form is cite-only; a `[ID](link)` still inlines. The text
  * holds no run value and no checkout path, so every execution of the role at one revision gets the same bytes.
  */
 export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
@@ -153,21 +176,31 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
   const grill = "../loop-grill/SKILL.md";
   const grillHeading = "Step 2 — Detect gaps";
   const refiner = role === "refiner";
+  // The gate coordinator's round procedure names about 35 rules; it reads one on demand with `grep`, so the template inlines none. The pins check the gate docs.
+  const gate = role === "gate-coordinator";
   const defs = ruleDefinitionsUnder(path.resolve(docsDir, "../.."));
   const render = (dir) => {
     const procedure = readFileSync(path.join(docsDir, source), "utf8").trimEnd();
     const body = WORKER_CONTEXT_ROLES.includes(role) ? `${procedure}\n\n${IMPLEMENTATION_PROCEDURE}` : procedure;
     // The rules the procedure names, with their full text. The unresolved-ID scan (`dir` is "docs") covers the source only: a rule text may mention an ID that no marker defines.
-    const rules = dir === "docs" ? [] : ruleIdsIn(body).filter((id) => defs.has(id))
+    const cited = new Set([...body.matchAll(/<!--\s*rule-ref:\s*([A-Z][A-Z0-9-]*)\s*-->/g)].map((match) => match[1]));
+    // A rule that the source names only inside keyed sections is inlined inside those sections, so a pull prints it only for those keys.
+    const sectionRe = new RegExp(`${SECTION_OPEN}([\\s\\S]*?)${SECTION_CLOSE}\\n?`, "g");
+    const unkeyed = new Set(ruleIdsIn(body.replace(sectionRe, "")));
+    const keysOf = (id) => [...new Set([...body.matchAll(sectionRe)].filter((match) => ruleIdsIn(match[2]).includes(id)).flatMap((match) => match[1].split("|")))].sort().join("|");
+    const rules = dir === "docs" || gate ? [] : ruleIdsIn(body).filter((id) => defs.has(id) && !cited.has(id))
       .map((id) => defs.get(id)).filter((def) => !refiner || def.file !== "templates/refiner.md");
-    const inlined = rules.length === 0 ? "" : `\n\n## Rules\n\n${rules.map((def) => `### ${def.id}\n\n${def.body.trim()}`).join("\n\n")}`;
+    const entry = (def) => `### ${def.id}\n\n${def.body.trim()}`;
+    const inlined = rules.length === 0 ? "" : `\n\n## Rules${rules.map((def) => `\n\n${unkeyed.has(def.id) ? entry(def) : `<!-- section: ${keysOf(def.id)} -->\n${entry(def)}\n<!-- /section -->`}`).join("")}`;
     const gapClasses = refiner && dir !== "docs"
       ? extractSection(readFileSync(path.join(docsDir, grill), "utf8"), grillHeading).split(/\r?\n/).filter((line) => line.startsWith("|")).join("\n")
       : "";
     const refinement = refiner && dir !== "docs" ? `\n\n## Grill gap classes\n\n${gapClasses}\n\n## Spec-lint findings\n\n${SPEC_LINT_FINDING_KINDS}` : "";
     return `# ${role} role template\n\n${TEMPLATE_WORKER_RULES}\n\n${body}${refinement}${inlined}\n`;
   };
-  return buildRoleTemplate({ docsDir, docs: refiner ? [source, grill] : [source], pins: refiner ? [[`## ${grillHeading}`], ["| Gap kind | Detection signal |"]] : [], render, markedIds: new Set(defs.keys()), subject: `${role} template`, artifact: "template", source: `agents/templates/${role}.md`, rerun: "then pull the role template again." });
+  const docs = refiner ? [source, grill] : gate ? [source, ...GATE_DOCS] : [source];
+  const pins = refiner ? [[`## ${grillHeading}`], ["| Gap kind | Detection signal |"]] : gate ? CONTRACT_PINS : [];
+  return buildRoleTemplate({ docsDir, docs, pinDocs: refiner || gate ? docs.slice(1) : docs, pins, render, markedIds: new Set(defs.keys()), subject: `${role} template`, artifact: "template", source: `agents/templates/${role}.md`, rerun: "then pull the role template again." });
 }
 
 /**
@@ -230,7 +263,7 @@ function implementationAngleKeys(role, text, keys, selection) {
   return selected;
 }
 
-for (const role of ["judge", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
+for (const role of ["judge", "coordinator", "gate-coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
 for (const role of ["fixer", ...EMITTED_WORKER_ROLES]) registerRoleTemplate(role, ({ config } = {}) => {
   const built = buildSourceTemplate(role);
   if (!built.ok) return built;
@@ -242,9 +275,12 @@ registerRoleTemplate("review", ({ config } = {}) => {
   return built.ok ? { ...built, text: built.text + reviewAngleSections(config).join("") } : built;
 });
 
+/** The keyed section a harness adds to a pull: only Codex has harness-specific rule text, so Claude and Pi select none. */
+export const harnessKeys = (harness) => (harness === "codex" ? ["harness:codex"] : []);
+
 /** The named steps of each role: the values a required read's `before` takes (ADR 2482, item 6). */
 export const ROLE_STEPS = Object.freeze({
-  review: ["review"], judge: ["judgment"], fixer: ["edit", "push"], coordinator: ["coordinate"], refiner: ["synthesis"],
+  review: ["review"], judge: ["judgment"], fixer: ["edit", "push"], coordinator: ["coordinate"], refiner: ["synthesis"], "gate-coordinator": ["round"],
   ...Object.fromEntries(WORKER_CONTEXT_ROLES.map((role) => [role, ["edit"]])),
 });
 
@@ -285,11 +321,11 @@ export const assertPinnedKeys = (pin) => assertSectionMarkers(pin.role, readFile
  * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
  * pin for the context: `{ role, path, digest, toolchainRoot, keys?, root? }` (ADR 2482). `keys` name the keyed sections the
  * context selects; `toolchainRoot` is the emitting toolchain, which the template's worker rules resolve contracts against;
- * `rooted: false` makes the first-read line use the plain launcher. The resolved `config` supplies the angle catalog.
+ * The resolved `config` supplies the angle catalog.
  * `angleSelection` pins the selected full-prompt or criteria keys for an implementation role.
  * A refusal of the builder throws as a WorkOrderRefusal.
  */
-export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, config, angleSelection }) {
+export async function pinRoleTemplate({ role, tmpRoot, keys, config, angleSelection }) {
   const build = roleTemplateBuilder(role);
   if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`, false, `operator: dispatch one of the roles with a template (${[...ROLE_TEMPLATES.keys()].join(", ")}), or register a template source for ${role}`);
   const built = build({ config });
@@ -310,6 +346,6 @@ export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, conf
       throw new WorkOrderRefusal("role_template_store_failed", `the ${role} template cannot be stored at ${file}: ${err?.code ?? err}`, false, `operator: make ${path.dirname(file)} writable (free space, no file in its place), then re-run the emitter`);
     }
   }
-  const root = rooted ? pointerRoot(tmpRoot) : null;
+  const root = pointerRoot(tmpRoot);
   return { role, path: file, digest, toolchainRoot: TOOLCHAIN_ROOT, ...(keys ? { keys } : {}), ...(root ? { root } : {}) };
 }

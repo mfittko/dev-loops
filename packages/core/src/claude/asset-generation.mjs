@@ -9,8 +9,8 @@
  *   agent→Agent, subagent→Agent, todo→TodoWrite, review_loop→Agent (the review subagent).
  * Frontmatter *tool lists* are rewritten, and bodies are copied through `stripPiOnlyBlocks`:
  * `<!-- pi-only -->`…`<!-- /pi-only -->` sections are removed for the Claude output so
- * Pi-runtime-specific prose (e.g. `tools: [subagent]`/`maxSubagentDepth` assertions, the
- * `contact_supervisor`/`pi-intercom` bug guidance) doesn't contradict the Claude assets. The
+ * Pi-runtime-specific prose (e.g. `tools: [subagent]`/`maxSubagentDepth` assertions)
+ * doesn't contradict the Claude assets. The
  * source stays Pi-complete; general `subagent` prose is preserved (Claude has subagents too).
  *
  * Frontmatter handling:
@@ -53,7 +53,7 @@ const GENERATED_NOTE = (source) =>
  *
  * The canonical sources stay Pi-complete; sections that are Pi-runtime-specific and misleading
  * under Claude (e.g. `tools: [subagent]`/`maxSubagentDepth` assertions that contradict the
- * mapped Claude frontmatter, or the `contact_supervisor`/`pi-intercom` Pi-bug guidance) are
+ * mapped Claude frontmatter) are
  * wrapped in the source with `<!-- pi-only -->` … `<!-- /pi-only -->` and removed here. Resulting
  * blank-line runs are collapsed so the stripped body stays clean. `subagent` prose in general is
  * NOT stripped — Claude has subagents too.
@@ -288,7 +288,6 @@ export function transformAgent({ source, raw, config = {} }) {
     }
   }
   lines.push("---");
-  lines.push(GENERATED_NOTE(source));
   lines.push("");
   return `${lines.join("\n")}\n${body}`;
 }

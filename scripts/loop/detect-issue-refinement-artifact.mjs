@@ -114,7 +114,7 @@ export async function fetchIssueBody(
 }
 /**
  * The PR body with its Acceptance criteria, Definition of done and Merge conditions line rendered from the issue matrix
- * (`pr create` and `edit-pr --sync-checklists`). An unreadable issue or a slice the matrix does not name throws, the latter
+ * (`pr create`, `edit-pr --body`, `edit-pr --body-file` and `edit-pr --sync-checklists`). An unreadable issue or a slice the matrix does not name throws, the latter
  * with `recovery`. An issue with no valid matrix leaves the body unchanged: the pre-PR scan reports that matrix hit.
  */
 export async function renderPrBodyFromIssue({ prBody, repo, issue, recovery, strictMatrix = false }, fetchOptions) {

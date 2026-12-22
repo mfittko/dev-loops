@@ -451,7 +451,7 @@ function toRoutableCanonicalState(canonicalState) {
   };
 }
 
-function selectGateForState(canonicalState, { uiReviewRequested = false, reviewRequested = false } = {}) {
+function selectGateForState(canonicalState, { uiReviewRequested = false, reviewRequested = false, uxRefineRequested = false } = {}) {
   if (canonicalState.status === DEV_LOOP_STATUS.BLOCKED || canonicalState.authorization === DEV_LOOP_AUTHORIZATION.NOT_AUTHORIZED) {
     return DEV_LOOP_GATE.STOP_BLOCKED_OR_NOT_AUTHORIZED;
   }
@@ -483,6 +483,11 @@ function selectGateForState(canonicalState, { uiReviewRequested = false, reviewR
     canonicalState.target.kind === DEV_LOOP_TARGET_KIND.LOCAL_PHASE
   ) {
     return DEV_LOOP_GATE.LOCAL_IMPLEMENTATION;
+  }
+
+  // An explicit UX-refinement request is read-only and part of the grill, so it intercepts an issue target ahead of intake.
+  if (uxRefineRequested && canonicalState.target.kind === DEV_LOOP_TARGET_KIND.ISSUE) {
+    return DEV_LOOP_GATE.UX_REFINE;
   }
 
   if (canonicalState.target.kind === DEV_LOOP_TARGET_KIND.ISSUE) {
@@ -591,9 +596,17 @@ function routeForState(
     targetPreference = null,
     uiReviewRequested = false,
     reviewRequested = false,
+    uxRefineRequested = false,
   } = {},
 ) {
   const routableCanonicalState = toRoutableCanonicalState(canonicalState);
+  if (uxRefineRequested && (canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.ISSUE || canonicalState.target.linkedPr != null)) {
+    return buildReconcile(
+      "`refine_issue_ux` requires a valid canonical issue state without a linked PR; a non-issue canonical target or an issue with a linked PR must reconcile rather than route to a write-capable strategy.",
+      routableCanonicalState,
+      executionMode,
+    );
+  }
   // `review_pr` is PR-only at every entrypoint: a plain-review request paired
   // with a non-PR authoritative canonical target must fail closed rather than
   // silently selecting a write-capable strategy (issue_intake /
@@ -607,7 +620,7 @@ function routeForState(
       executionMode,
     );
   }
-  const selectedGate = selectGateForState(routableCanonicalState, { uiReviewRequested, reviewRequested });
+  const selectedGate = selectGateForState(routableCanonicalState, { uiReviewRequested, reviewRequested, uxRefineRequested });
   if (
     selectedGate === DEV_LOOP_GATE.FINAL_APPROVAL
     && routableCanonicalState.target.kind === DEV_LOOP_TARGET_KIND.PR
@@ -798,6 +811,18 @@ function routeForState(
       canonicalState: routableCanonicalState,
       nextAction: "Run the UI-review route for the current PR: prove the change in the running app from an isolated worktree. Do not write product code; keep any outward review pending/draft; acknowledge destructive migrations before running them.",
       reason: "An explicit UI-review request on a PR target routes to the ui_review strategy — the running-app review sibling of the reviewer/fixer route.",
+    });
+  }
+
+  if (selectedGate === DEV_LOOP_GATE.UX_REFINE) {
+    return buildResult({
+      selectedGate,
+      routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
+      selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE,
+      executionMode,
+      canonicalState: routableCanonicalState,
+      nextAction: "Run the UX-refinement route for the issue: dispatch the persona agents, collect findings and return each owner question as an openQuestions entry. Never claim the issue, write the issue body, create a branch, worktree or PR, or move a board item.",
+      reason: "An explicit UX-refinement request on an issue target routes to the read-only ux_refine strategy, part of the grill.",
     });
   }
 
@@ -1243,6 +1268,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     targetPreference,
     uiReviewRequested: intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI,
     reviewRequested: intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
+    uxRefineRequested: intent === DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
   });
   if (routed.routeKind === DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE) {
     return buildStartupResumeBundleReconcile({
@@ -1467,6 +1493,7 @@ export function evaluatePublicDevLoopRouting(input = {}) {
     targetPreference,
     uiReviewRequested: intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI,
     reviewRequested: intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR,
+    uxRefineRequested: intent === DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX,
   };
 
   const finalizeRoutingResult = (result) => {
@@ -1691,6 +1718,20 @@ export function evaluatePublicDevLoopRouting(input = {}) {
 
     return finalizeRoutingResult(applyWatchValidation(
       routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode, uiReviewRequested: true }),
+      watchRequested,
+    ));
+  }
+
+  if (intent === DEV_LOOP_PUBLIC_INTENT.REFINE_ISSUE_UX) {
+    if (!explicitTarget || explicitTarget.kind !== DEV_LOOP_TARGET_KIND.ISSUE) {
+      return buildInputReconcile("`refine_issue_ux` requires an issue target.", null, effectiveMode);
+    }
+    if (!explicitState || explicitState.target.kind !== DEV_LOOP_TARGET_KIND.ISSUE || explicitState.target.issue !== explicitTarget.issue) {
+      return buildInputReconcile("`refine_issue_ux` requires a valid canonical state for the same issue.", explicitState, effectiveMode);
+    }
+
+    return finalizeRoutingResult(applyWatchValidation(
+      routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode }),
       watchRequested,
     ));
   }

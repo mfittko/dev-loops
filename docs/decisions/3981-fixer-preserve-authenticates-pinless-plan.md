@@ -6,6 +6,8 @@ Accepted, 2026-12-12 ([PR 3984](https://github.com/mfittko/dev-loops/pull/3984),
 
 Amends [ADR 2482](./2482-every-persona-pulls-one-work-order.md) for one exception. The S1 rule "acceptance requires a template pin" does not apply when `preserve` archives a superseded fixer plan that pins no role template. The context receipt alone authenticates that plan. A plan that pins a template keeps every template check. The receipt refusal returns `original_receipt_invalid` with an operator recovery. ADR 2482 changes only inside its `Status` section, and every other decision of that record stays in force.
 
+Amended by [ADR 3983](./3983-fixer-completion-only-authenticates-pinless-plan.md): `--completion-only` re-entry of a pin-less plan authenticates it by its context receipt.
+
 [ADR 0152](./0152-preserve-original-fixer-emissions.md) and [ADR 3417](./3417-fixer-emission-lock-reclaim.md) stay unchanged.
 
 ## Context

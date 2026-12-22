@@ -296,6 +296,40 @@
             "minLength": 1
           },
           "description": "Angle names whose prompts the grill gives to its one fresh review agent (the simplicity review)."
+        },
+        "personas": {
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$",
+                "description": "Unique persona id."
+              },
+              "device": {
+                "type": "string",
+                "enum": [
+                  "desktop",
+                  "phone"
+                ],
+                "description": "Device the persona uses."
+              },
+              "brief": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Instructions that describe how the persona uses the product."
+              }
+            },
+            "required": [
+              "id",
+              "device",
+              "brief"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Personas the grill UX study runs, one fresh review agent each; an empty list skips the study."
         }
       },
       "additionalProperties": false,
@@ -1948,6 +1982,68 @@
           },
           "additionalProperties": false
         },
+        "light": {
+          "type": "object",
+          "properties": {
+            "states": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "name",
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "viewports": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "width": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  },
+                  "height": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "locales": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "states",
+            "viewports"
+          ],
+          "additionalProperties": false
+        },
         "serverLogPath": {
           "type": "string",
           "minLength": 1
@@ -2224,6 +2320,18 @@
       },
       "additionalProperties": false,
       "description": "Changelog completeness opt-in. Only `required: true` enables the check; file presence never does. Only the `.devloops` family file is read; the key has no effect in `.pi/dev-loop/defaults.*` or the extension defaults."
+    },
+    "ci": {
+      "type": "object",
+      "properties": {
+        "headsNeverCheckless": {
+          "default": false,
+          "description": "`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. `verify-fixer-disposition.mjs` then refuses a check-less head as `ci_pending`. Default `false`: a check-less head settles success after the two-poll grace.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "description": "CI watcher facts about this repository."
     }
   },
   "required": [

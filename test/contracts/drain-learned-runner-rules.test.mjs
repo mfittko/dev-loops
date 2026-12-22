@@ -137,29 +137,22 @@ test("GATE-EXEC-NO-CWD-DEPENDENCE cites WORKTREE-SCRIPT-LAUNCHER-CWD by ID", asy
   assert.match(section, /`WORKTREE-SCRIPT-LAUNCHER-CWD`/);
 });
 
-// The dispatch guidance is the rule section's paragraphs from the one that carries the verbatim spec pointer
-// through the role bullet list and its trailer, located by that payload and the bullet list, not by opening words.
+// The rule-citation guidance is the paragraph of GATE-EXEC-GATE-COORDINATOR-ROUND that names the role bullet list, plus that list.
+// The worker, fixer, reviewer and judge dispatch text lives once, in the coordinator template's Subagent delegation section.
 function dispatchGuidance(content) {
-  const paragraphs = sectionFrom(content, "<!-- rule: GATE-EXEC-GATE-COORDINATOR -->").split("\n\n");
-  const start = paragraphs.findIndex((p) => p.includes("scripts/loop/emit-worker-work-order.mjs"));
-  assert.notEqual(start, -1, "expected the dispatch guidance paragraph");
+  const paragraphs = sectionFrom(content, "<!-- rule: GATE-EXEC-GATE-COORDINATOR-ROUND -->").split("\n\n");
+  const start = paragraphs.findIndex((p) => p.includes("cites each rule only to the roles that"));
+  assert.notEqual(start, -1, "expected the rule-citation paragraph");
   const bullets = paragraphs.findIndex((p, i) => i > start && p.startsWith("- "));
   assert.notEqual(bullets, -1, "expected the role bullet list");
-  return paragraphs.slice(start, bullets + 2).join("\n\n");
+  return paragraphs.slice(start, bullets + 1).join("\n\n");
 }
 
-test("GATE-EXEC-GATE-COORDINATOR dispatch guidance pins worker scope and cites rules by role", async () => {
-  const guidance = dispatchGuidance(await readRepo(GATE_DOC));
-  assertClaims(guidance, [
-    ["reviewer or judge dispatch", "exactly", "`dispatchPrompt`"],
-    ["developer, docs and quality", "emit-worker-work-order.mjs", "resolve the issue", "plan file"],
-    ["verify-worker-handback.mjs", "both of its pull receipts"],
-    ["fixer's `dispatchPayload` unchanged", "emit-fixer-work-order.mjs"],
-    ["`pr_body`", "PR body"],
-    ["never restates", "issue-specific spec"],
-    ["cites rules by rule ID", "never by copied text"],
-    ["dispatches no children", "no join rule"],
-  ], "dispatch guidance");
+test("GATE-EXEC-GATE-COORDINATOR-ROUND cites rules by role and holds no worker dispatch text", async () => {
+  const content = await readRepo(GATE_DOC);
+  const guidance = dispatchGuidance(content);
+  assertClaims(guidance, [["cites rules by rule ID", "never by copied text"]], "dispatch guidance");
+  assert.doesNotMatch(sectionFrom(content, "<!-- rule: GATE-EXEC-GATE-COORDINATOR -->"), /emit-worker-work-order|verify-worker-handback|emit-fixer-work-order/);
   const bulletWith = (id) => {
     const found = guidance.split("\n- ").filter((b) => b.includes(`\`${id}\``));
     assert.equal(found.length, 1, `expected exactly one role bullet citing ${id}`);
@@ -169,7 +162,6 @@ test("GATE-EXEC-GATE-COORDINATOR dispatch guidance pins worker scope and cites r
   const editing = bulletWith("WORKTREE-NONINTERACTIVE-FILE-OPS");
   assert.match(editing, /`OPS-NO-INLINE-INTERPRETER`/);
   assert.doesNotMatch(guidance.replace(/\s+/g, " "), /editing workers \(developer, fixer, docs\)/);
-  assert.match(guidance.replace(/\s+/g, " "), /a reviewer, judge or fixer gets it through its agent definition/);
   assert.doesNotMatch(editing, /HARNESS-JOIN/);
   assert.doesNotMatch(bulletWith("WORKTREE-SCRIPT-LAUNCHER-CWD"), /HARNESS-JOIN/);
 });
@@ -237,7 +229,8 @@ test("DEV-LOOP-PROBE-TIMEOUT-CEILING pins the explicit timeout and the 170 s cap
 test("DEV-LOOP-RUNNER-STOP-CONDITIONS names all three conditions and the quote-and-do-not-retry rule", async () => {
   const rule = sectionFrom(await readRepo(DEV_LOOP_SKILL), "<!-- rule: DEV-LOOP-RUNNER-STOP-CONDITIONS -->", "\n## ");
   assert.match(rule, /MUST stop and report, and never self-waives/);
-  assert.match(rule, /- a size-budget `escalate` or `block` outcome;/);
+  assert.match(rule, /- a size-budget `block` outcome;/);
+  assert.doesNotMatch(rule, /- a size-budget `escalate`/);
   assert.match(rule, /- an ADR tripwire trip \(`check-adr-tripwire\.mjs`\)(, except [^;]*)?;/);
   assert.match(rule, /- a harness permission or classifier denial, or an interruption\./);
   assert.match(rule, /quotes the denial text verbatim/);
@@ -266,7 +259,7 @@ test("every agent definition that grants Bash points to WORKTREE-NONINTERACTIVE-
     let content = await readRepo(`agents/${name}`);
     // A pull-line agent holds no procedure: its role template carries the pointer (ADR 2482).
     const worker = name.replace(".agent.md", "");
-    const role = WORKER_CONTEXT_ROLES.includes(worker) ? worker : content.match(/pull-work-order\.mjs --role (\w+) <executionIdentity>/)?.[1];
+    const role = WORKER_CONTEXT_ROLES.includes(worker) ? worker : content.match(/pull-work-order\.mjs --role ([\w-]+) <executionIdentity>/)?.[1];
     if (role) content = await readRepo(`agents/templates/${role}.md`);
     const namesCommands = ["command cp -f", "command mv -f", "command rm -f"].every((cmd) => content.includes(cmd));
     assert.ok(namesCommands || content.includes("`WORKTREE-NONINTERACTIVE-FILE-OPS`"), `expected ${name} to carry the file-ops pointer`);
@@ -357,7 +350,13 @@ for (const surface of DEV_LOOP_AGENT_SURFACES) {
     assert.match(section, /scripts\/loop\/verify-worker-handback\.mjs --role <role> <executionIdentity>/);
     const bullet = (label) => section.split("\n").find((line) => line.startsWith(`- ${label}`)) ?? assert.fail(`expected a ${label} bullet`);
     assert.match(section, /A worker, reviewer, judge or fixer dispatches no children and receives no join rule\./);
-    assert.match(bullet("Awaiting any wait the run depends on"), /Join rule: `GATE-EXEC-HARNESS-JOIN`\./);
+    const lines = section.split("\n");
+    const edges = lines.slice(lines.indexOf(bullet("Awaiting any wait the run depends on")) + 1).filter((line) => line.startsWith("  - ")).slice(0, 4);
+    // Each join edge is one line that names its own rule ID, and the dev-loop coordinator never names the gate coordinator's wave-join rule.
+    for (const [index, id] of ["GATE-EXEC-HARNESS-JOIN", "GATE-EXEC-HARNESS-JOIN", "GATE-EXEC-HARNESS-JOIN", "COORDINATOR-SINGLE-CHILD-JOIN"].entries()) {
+      assert.ok(edges[index]?.includes(`\`${id}\``), `join edge ${index + 1} names ${id}`);
+    }
+    assert.doesNotMatch(section, /GATE-EXEC-WAVE-JOIN/);
   });
 
   test(`${surface} Subagent delegation embeds no rule body defined in another doc`, async () => {

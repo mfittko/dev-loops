@@ -4,6 +4,10 @@
 
 Accepted, 2026-11-16 ([issue 3127](https://github.com/mfittko/dev-loops/issues/3127)).
 
+Amended by [ADR 4135](./4135-startup-warns-on-spec-change-since-grill.md): loop startup warns on spec_changed_since_grill and no longer stops.
+
+Amended by [ADR 4227](./4227-comments-through-window.md): the comparison clause counts the comments in the `comments-through` window, and the deferred open item of #3227 is closed.
+
 ## Context
 
 A grill pass posts a `🔬 Grill / refinement results` comment and folds its findings into the issue body and its AC / DoD matrix. Comments are not part of the requirements. An operator or a reviewer can still add a comment or edit the body after the grill. Before this decision, a recorded results comment marked the issue as refined, and `loop startup` and the pickup gate accepted it. The newer content then reached implementation without a grill pass, and the body no longer matched what the operator asked for.

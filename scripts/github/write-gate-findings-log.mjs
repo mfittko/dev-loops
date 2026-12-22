@@ -20,16 +20,19 @@ const JUDGE_DISPOSITIONS = new Set(_JUDGE_DISPOSITIONS_ARRAY);
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { loadDevLoopConfigStrict, resolveFanoutGroups, resolveGateConfig, resolveGateAngleContract, resolveRejectForeignAngles } from "@dev-loops/core/config";
 import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
-import { isInRoundRewrite, listPriorActItems, readReviewedBodySha256, resolveDraftRoundCap } from "./write-gate-context.mjs";
+import { isInRoundRewrite, listPriorActItems, readGateContext, readReviewedBodySha256, resolveDraftRoundCap } from "./write-gate-context.mjs";
+import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { verifiedItemsMismatchError } from "./_verified-items-refusal.mjs";
 import { raiseVerdictForActedCopilotBlock, withPinnedCopilotBodyCluster, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
 import { SPEC_AUTHORITY_OUTCOMES, rejectFindingConflicts, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildHumanDecisionPath, buildLogPath } from "./_gate-artifact-paths.mjs";
 import { GATE_NAMES, normalizeGate, normalizeVerdict } from "./_gate-names.mjs";
-import { fingerprintFinding } from "./_gate-finding-surface.mjs";
+import { fingerprintFinding, normalizePriorItems } from "./_gate-finding-surface.mjs";
+import { MAX_GATE_COMMENT_TEXT_LENGTH } from "./_gate-finding-text.mjs";
 import { resolveRoundCause } from "./_round-cause.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 const USAGE = `Usage: write-gate-findings-log.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--verdict <clean|findings_present|blocked>] (--findings <json> | --findings-file <path>) [--tmp-root <path>] [--context-tmp-root <path>]
@@ -56,7 +59,7 @@ Optional:
                                  no two fresh (non-carried) angles may share one reviewer identity, and every fresh angle must record one (reviewer or dispatchId) — one scoped reviewer per angle (use inline_single_agent + --inline-reason for a sanctioned single-reviewer run)
                                  EXCEPTION: fresh angles sharing a reviewer may all declare the same "group" name (grouped fan-out dispatch); differing or missing group names still fail closed
                                  Omitted, a "provenance" object embedded in the --findings/--findings-file wrapper
-                                 (any caller-supplied { overallVerdict, findings, provenance?, verifiedItems? } object, e.g. from
+                                 (any caller-supplied { overallVerdict, findings, provenance?, verifiedItems?, priorItems?, followUpFromHead? } object, e.g. from
                                  consolidate-fanin.mjs's --ledger-out) is used instead, validated through this SAME
                                  check — a malformed wrapper provenance fails closed identically. Absent both, the log
                                  is written with no provenance, as before, UNLESS --execution-mode fanout_fanin is also
@@ -70,7 +73,14 @@ Optional:
                                  writes stay exempt from the provenance requirement (they carry no provenance);
                                  the ledger still records the executionMode field either way, so it is no longer
                                  byte-identical to the pre-executionMode shape.
+                                 An inline_single_agent write whose wrapper verifiedItems hold an entry outside the
+                                 gate context's verifiedItemLabels (pre_approval_gate only; --context-tmp-root) refuses
+                                 (exit 1, no log) with refusal "verified_items_mismatch", the bad entries, the
+                                 labels, and a recovery that rewrites verifiedItems from the labels and re-runs.
   (no carry-forward flag)        Carried angles come from the keyed fan-in ledger (and the --provenance carried rows and zero-unit emit plan this writer checks); this writer takes no carry-forward flag.
+  --inline-reason <text>         Why the round ran inline. Recorded as inlineReason on an inline_single_agent
+                                 ledger and dropped on fanout_fanin; the poster reads it from --findings-ledger.
+                                 An empty value is refused.
   --emit-plan <path>             Legacy guard only. The keyed emit-fanout-dispatch plan under --context-tmp-root is verified automatically, so the sanctioned path omits this flag. When supplied, it fails closed unless the provenance matches the plan's round key and emitted fresh units exactly. An explicit --provenance must equal the keyed fan-in ledger provenance when that ledger exists. The plan is a guard only; it never supplies findings.
   --full-label                   The PR carries the gate:full label: dispatch groups resolve to one angle per unit, so any reviewer identity shared across fresh angles is rejected regardless of a declared "group" (mirrors write-gate-context.mjs's --full-label). Only meaningful when --provenance is supplied. Omitted (default false) keeps current behavior.
   --judge-verdict <path>         Path to the judge agent's verdict artifact (JSON). When supplied, the findings are
@@ -127,6 +137,13 @@ Optional:
                                   (issue 2008 / ADR 0061 AC1). When supplied, stamps the log
                                   with the pinned revision identity via the ONE shared stamp
                                   helper. Pure no-op (byte-identical log) when absent.
+                                  On draft_gate and pre_approval_gate it also reads the open
+                                  human-decision records of the PR (gate-human-decisions/ under
+                                  the ledger root, written by judge-pass at a human spec
+                                  decision stop). A record that pins the same specDigest
+                                  refuses the write (exit 1, no log, recovery "operator: answer
+                                  the decision in an Acceptance criteria, Definition of done,
+                                  Non-goals or scope row of the spec, then rerun the round").
 
 ${JQ_OUTPUT_USAGE}
 `.trim();
@@ -589,6 +606,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       "findings-file": { type: "string" },
       provenance: { type: "string" },
       "execution-mode": { type: "string" },
+      "inline-reason": { type: "string" },
       "emit-plan": { type: "string" },
       "full-label": { type: "boolean" },
       "judge-verdict": { type: "string" },
@@ -675,6 +693,13 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       const mode = normalizeExecutionMode(requireTokenValue(token, parseError));
       if (!mode) throw parseError("--execution-mode must be one of: fanout_fanin, inline_single_agent");
       options.executionMode = mode;
+      continue;
+    }
+    if (token.name === "inline-reason") {
+      const reason = requireTokenValue(token, parseError).replace(/\s+/g, " ").trim();
+      if (reason.length === 0) throw parseError("--inline-reason must be a non-empty string");
+      if (reason.length > MAX_GATE_COMMENT_TEXT_LENGTH) throw parseError(`--inline-reason must be at most ${MAX_GATE_COMMENT_TEXT_LENGTH} characters`);
+      options.inlineReason = reason;
       continue;
     }
     if (token.name === "emit-plan") {
@@ -834,10 +859,26 @@ function dispatchUnitsFromFanout(fanout, config) {
   return expandDispatchUnits(fanout.groups, configuredGroupNames, fanout.unitBound).map(({ name, angles }) => ({ name, angles }));
 }
 
+// SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: a record that pins the round's spec digest is an open human decision, whatever its gate or head. Another digest means the spec changed, so the record is inert. Unreadable records are skipped.
+async function refuseOpenHumanDecision(options, repoRoot, specDigest) {
+  const dir = path.dirname(path.resolve(repoRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) })));
+  const names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith(".json")).sort();
+  const open = [];
+  for (const name of names) {
+    try {
+      const record = JSON.parse(await readFile(path.join(dir, name), "utf8"));
+      if (record.specDigest === specDigest) open.push(...record.findings.map((f) => `${record.gate} at ${record.headSha}: ${f.fingerprint} ${f.rationale}`));
+    } catch { /* unreadable record: skipped */ }
+  }
+  if (open.length === 0) return;
+  const message = `an open human spec decision blocks this round (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT); no findings log is written. ${open.join("; ")}`;
+  throw Object.assign(new Error(message), { recovery: "operator: answer the decision in an Acceptance criteria, Definition of done, Non-goals or scope row of the spec, then rerun the round" });
+}
+
 export async function writeGateFindingsLog(options, { repoRoot = process.cwd() } = {}) {
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
-  let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems } = await resolveFindings(options);
+  let { findings: rawFindings, overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, priorItems: rawPriorItems, followUpFromHead } = await resolveFindings(options);
   // Default the ledger tmp root to the MAIN worktree: a coordinator
   // runs the gate inside an ephemeral linked worktree, but the orchestrator's
   // merge reads this ledger from the main checkout. Anchoring at the primary
@@ -862,7 +903,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   const [hasEmitPlan, hasReviewsDir] = await Promise.all([exists(emitPlanPath), exists(reviewsDir)]);
   const fanoutEvidence = hasEmitPlan ? `emit plan ${emitPlanPath}` : hasReviewsDir ? `per-angle findings dir ${reviewsDir}` : null;
   if (fanoutEvidence && options.executionMode === "inline_single_agent") {
-    throw parseError(`--execution-mode inline_single_agent is refused: ${fanoutEvidence} exists at this head, so the round is fanout_fanin`);
+    throw parseError(`--execution-mode inline_single_agent is refused: ${fanoutEvidence} exists at this head, so the round is fanout_fanin. Recovery: a round that started as fan-out stays fan-out at this head, so finish it with --execution-mode fanout_fanin`);
   }
   if (hasReviewsDir && !hasEmitPlan && options.executionMode === undefined) {
     throw parseError(`--execution-mode is required: per-angle findings dir ${reviewsDir} exists at this head but no emit plan does, so pass --execution-mode fanout_fanin`);
@@ -889,7 +930,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
         throw parseError(`--provenance differs from the fan-in ledger's provenance (${faninLedgerPath}); omit --provenance, the ledger supplies it`);
       }
     }
-    ({ overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems } = faninLedger);
+    ({ overallVerdict, provenance: wrapperProvenance, verifiedItems: rawVerifiedItems, priorItems: rawPriorItems, followUpFromHead } = faninLedger);
   } else if (executionMode === "fanout_fanin" && hasEmitPlan) {
     throw parseError(`Cannot write a fanout_fanin findings log: emit plan ${emitPlanPath} exists but the keyed fan-in ledger ${faninLedgerPath} does not. Run consolidate-fanin with --emit-plan and --ledger-out first.`);
   }
@@ -901,6 +942,19 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
       throw parseError('findings wrapper "verifiedItems" must be an array of non-empty strings');
     }
     verifiedItems = [...new Set(rawVerifiedItems.map((item) => item.trim()))];
+  }
+  // The inline reviewer's entries enter the ledger here; a fan-out round's were checked at fan-in.
+  // The round's context (`verifiedItemLabels`, pre_approval_gate only) is the copy that wins; a context without it keeps the check off.
+  if (executionMode === "inline_single_agent" && verifiedItems?.length > 0) {
+    const labels = (await readGateContext(roundKey, { repoRoot }))?.verifiedItemLabels;
+    const entries = Array.isArray(labels) ? findUnknownVerifiedItems(verifiedItems, labels) : [];
+    if (entries.length > 0) {
+      throw verifiedItemsMismatchError(
+        `verified_items_mismatch: verifiedItems entries are not AC/DoD checklist labels of the pr-body read (${entries.map((entry) => JSON.stringify(entry)).join(", ")}); the verdict post would tick nothing for them. Copy each entry from \`labels\`, never write a row id such as AC1 or ac:1`,
+        "Rewrite verifiedItems in the --findings or --findings-file input with entries copied from `labels`, then re-run this same write-gate-findings-log.mjs command",
+        { entries, labels },
+      );
+    }
   }
   // When a judge verdict artifact is supplied, enrich the findings with the
   // judge's relevance-based dispositions (GATE-EXEC-JUDGE-PHASE) before writing the ledger:
@@ -914,6 +968,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     options.specAuthority !== undefined ? path.resolve(repoRoot, options.specAuthority) : undefined,
     parseError,
   );
+  if (specAuthorityIdentity !== undefined && options.gate !== "review") await refuseOpenHumanDecision(options, repoRoot, specAuthorityIdentity.specDigest);
   // `priorOptions` and the round-cap state are shared by the judge coercion and the cap-closed record below.
   const priorOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot };
   // The round and execution identity stamped on this ledger: the emit-plan round id and the judge execution directory (`.../<j-id>/judge-verdict.json`), `null` when absent.
@@ -1060,14 +1115,13 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
       // judge-pass validates the spec-authority verdict over the findings read only, so validate the same prefix and re-attach the appended Copilot cluster.
       findings = [...(await applySiblingSpecAuthorityVerdict(findings.slice(0, prefixLength), judgePath, specAuthorityIdentity, judgePlan?.workOrder)), ...findings.slice(prefixLength)];
     }
-    // A judge-pass --ledger-out input carries the bridge's coercions, but the file has no digest binding: take from it only a rejection the writer can re-derive (an act the pinned slice-linkage rule rejects, or a low_floor defer), and a validated follow-up target. Every other field keeps the re-derived value, and a tail-length mismatch keeps the re-derived findings.
+    // A judge-pass --ledger-out input carries the bridge's coercions, but the file has no digest binding: take from it only a rejection the writer can re-derive (an act the pinned slice-linkage rule rejects), and a validated follow-up target. Every other field keeps the re-derived value, and a tail-length mismatch keeps the re-derived findings.
     if (rawFindings.length === findings.length && rawFindings.every((f) => typeof f?.judgeDisposition === "string")) {
       const linkageRejected = findings.map((f) => ({ ...f }));
       rejectClosingRefRemoval(linkageRejected, judgePlan?.workOrder?.sliceLinkageIssues);
       findings = findings.map((f, i) => {
         const raw = rawFindings[i];
-        const derivable = (f.judgeDisposition === "act" && linkageRejected[i].judgeDisposition === "reject")
-          || (f.judgeDisposition === "defer" && options.gate === "pre_approval_gate" && f.judgeReason?.startsWith("low_floor ") && raw.judgeReason?.startsWith("low_floor "));
+        const derivable = f.judgeDisposition === "act" && linkageRejected[i].judgeDisposition === "reject";
         if (raw.judgeDisposition === "reject" && derivable) {
           const { followUpDraft: _draft, followUpIssueNumber: _target, ...rest } = f;
           return { ...rest, judgeDisposition: "reject", ...(raw.judgeReason !== undefined ? { judgeReason: raw.judgeReason } : {}) };
@@ -1273,11 +1327,13 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   // `verdict` above is always the canonical normalized caller value (GATE-COMMENT-VERDICT-VALUES).
   if (normalizedOverallVerdict !== undefined) {
     log.overallVerdict = normalizedOverallVerdict;
-  } else if (options.gate === "draft_gate" && executionMode === "inline_single_agent") {
-    // A light-mode inline round has no consolidator: the caller's verdict is its round verdict, and the
-    // GATE-EXEC-ROUND-CAP choke point requires the ledger it posts with to carry overallVerdict.
+  } else if (options.gate !== "review" && executionMode === "inline_single_agent") {
+    // An inline round has no consolidator: the caller's verdict is its round verdict. The GATE-EXEC-ROUND-CAP
+    // choke point and the poster's derived severity counts need the ledger to carry overallVerdict.
     log.overallVerdict = persistedVerdict;
   }
+  // The poster reads the inline reason from the ledger; a fan-out ledger carries none.
+  if (executionMode === "inline_single_agent" && options.inlineReason) log.inlineReason = options.inlineReason;
   // Provenance is optional and additive: absent keeps the ledger byte-
   // identical to before; present records fan-out provenance for
   // gates.requireFanoutProvenance enforcement.
@@ -1289,6 +1345,10 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   if (verifiedItems !== undefined && verifiedItems.length > 0) {
     log.verifiedItems = verifiedItems;
   }
+  // The earlier items of a `review` round and their status (tolerant: no priorItems content refuses a write).
+  const priorItems = normalizePriorItems(rawPriorItems);
+  if (options.gate === "review" && priorItems.length > 0) log.priorItems = priorItems;
+  if (options.gate === "review" && typeof followUpFromHead === "string" && /^[0-9a-f]{7,64}$/i.test(followUpFromHead.trim())) log.followUpFromHead = followUpFromHead.trim().toLowerCase();
   // The judge's scope-drift verdict on the PR as a whole (GATE-EXEC-JUDGE-PHASE); optional
   // and additive.
   if (scopeDrift !== undefined) {
@@ -1391,7 +1451,7 @@ async function main() {
     }
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
+    process.stderr.write(`${error?.refusalPayload ? JSON.stringify(error.refusalPayload) : formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }

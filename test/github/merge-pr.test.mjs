@@ -2,7 +2,8 @@ import { test, mock, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
-import { mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
+import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-keys.mjs";
+import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild } from "../../scripts/_cli-primitives.mjs";
@@ -122,6 +123,7 @@ function makeRuntime({
         return { stdout: "", stderr: "", code: 0 };
       },
       detectEvidence: async () => ({ ...evidence, currentHeadSha: evidenceHead }),
+      fetchHeadDeclaredKeys: async () => [],
       fetchPrHead: () => {},
       postMergeComment: async (c) => { calls.comments.push(c); },
       isAncestor: () => true,
@@ -130,6 +132,7 @@ function makeRuntime({
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
       detectInternalOnlyPr: async () => (prFilesCode ? { ok: false, error: "files read failed" } : { ok: true, internalOnly: detectorInternalOnly, files: prFiles }),
+      readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
       loadConfig: async () => ({ config: { autonomy: { humanMergeOnly }, refinement: { maxCopilotRounds }, ...configExtra }, errors: [] }),
       cwd: process.cwd(),
       // Recording no-op post-merge steps: the real ones would fast-forward and
@@ -157,6 +160,40 @@ test("parse: --human-approved-by is mandatory and login-validated", () => {
   assert.equal(parseMergePrCliArgs(["--repo", "o/r", "--pr", "5", "--human-approved-by", "mfittko", "--stable-release=0"]).stableRelease, false);
 });
 
+test("parse: --operator-focus-file takes a value and refuses an empty one", () => {
+  const base = ["--repo", "o/r", "--pr", "5", "--human-approved-by", "mfittko"];
+  assert.equal(parseMergePrCliArgs(base).operatorFocusFile, undefined);
+  assert.equal(parseMergePrCliArgs([...base, "--operator-focus-file", "tmp/focus.json"]).operatorFocusFile, "tmp/focus.json");
+  assert.throws(() => parseMergePrCliArgs([...base, "--operator-focus-file", ""]), /Missing value for --operator-focus-file/);
+  assert.throws(() => parseMergePrCliArgs([...base, "--operator-focus-file", "   "]), /Missing value for --operator-focus-file/);
+  assert.throws(() => parseMergePrCliArgs([...base, "--operator-focus-file"]), /Missing value for --operator-focus-file/);
+});
+
+test("a missing or malformed operator focus file refuses before any merge write, also under --check, with the recovery", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-focus-"));
+  try {
+    const malformed = path.join(dir, "bad.json");
+    await writeFile(malformed, "{not json");
+    for (const file of [path.join(dir, "missing.json"), malformed]) {
+      for (const check of [false, true]) {
+        const { runtime, calls } = makeRuntime();
+        let threw = null;
+        try { await mergePr(baseOptions({ operatorFocusFile: file, check }), runtime); } catch (e) { threw = e; }
+        assert.match(threw?.message, /operator focus file/);
+        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(file)}, fix the file, then run merge-pr again`);
+        assert.equal(mergeCalls(calls).length, 0);
+        assert.equal(calls.ghJson.length, 0);
+      }
+    }
+    const { runtime } = makeRuntime();
+    const stderr = captureStream();
+    assert.equal(await main(["--repo", "mfittko/dev-loops", "--pr", "5", "--human-approved-by", "mfittko", "--operator-focus-file", malformed], { ...runtime, stderr }), 1);
+    assert.match(JSON.parse(stderr.get().trim().split("\n").pop()).recovery, /gate check-operator-focus --operator-focus-file/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 const mergeCalls = (calls) => calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge");
 
 test("adr_tripwire refuses a block, never merging", async () => {
@@ -176,6 +213,8 @@ test("adr_tripwire fails closed when the evaluator throws", async () => {
 // ADR 3892, merge-preconditions.md item 17 (deferral_target_closing): a closing issue that holds a trusted deferral comment from this PR refuses the merge.
 const DEFERRAL_COMMENT = (pr = 5) => `<!-- dev-loops:deferred-summary -->\nGate findings deferred from https://github.com/mfittko/dev-loops/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):\n\n- \`1111111111111111\` **low** (\`naming\`): casing nit`;
 const TRUSTED = (body) => ({ body, author_association: "OWNER", user: { login: "mfittko", type: "User" } });
+// ADR 4122: only a PR body with a Non-goals reopen line naming the issue (a non-last slice) refuses.
+const REOPEN_2425 = "## Non-goals\n\n- Reopens #2425 for the next slice.\n\n";
 const CLOSES_2425 = [{ number: 2425, repository: { name: "dev-loops", owner: { login: "mfittko" } } }];
 function deferralTarget({ body, closing = CLOSES_2425, issueComments = [TRUSTED(DEFERRAL_COMMENT())], prView = {} }) {
   const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body, closingIssuesReferences: closing, ...prView } });
@@ -185,7 +224,7 @@ function deferralTarget({ body, closing = CLOSES_2425, issueComments = [TRUSTED(
 }
 
 test("deferral_target_closing refuses a body that closes the issue holding this PR's deferral comment, naming the source and the recovery", async () => {
-  const { runtime, calls } = deferralTarget({ body: "Closes #2425" });
+  const { runtime, calls } = deferralTarget({ body: `${REOPEN_2425}Closes #2425` });
   const error = await mergePr(baseOptions(), runtime).catch((e) => e);
   assert.match(error.message, /deferral_target_closing \(issue 2425 still closes with this PR and holds a deferral comment from it \(source: the PR body\); recovery: replace the closing reference with "Refs #2425 \[slice: <id>\]" through edit-pr\.mjs, then run merge-pr again\)/);
   assert.equal(error.mergePrFailure.failures[0].precondition, "deferral_target_closing");
@@ -193,23 +232,46 @@ test("deferral_target_closing refuses a body that closes the issue holding this 
 });
 
 test("deferral_target_closing refuses a manual issue link and names its recovery", async () => {
-  const { runtime, calls } = deferralTarget({ body: "Refs #2425 [slice: s1]" });
+  const { runtime, calls } = deferralTarget({ body: `${REOPEN_2425}Refs #2425 [slice: s1]` });
   const error = await mergePr(baseOptions(), runtime).catch((e) => e);
   assert.match(error.message, /deferral_target_closing \(issue 2425 .*\(source: a manual issue link\); recovery: remove the manual issue link, then run merge-pr again\)/);
   assert.equal(mergeCalls(calls).length, 0);
 });
 
+test("deferral_target_closing passes a plain Refs slice body with a manual issue link (no reopen line, so the last slice)", async () => {
+  const { runtime } = deferralTarget({ body: "Refs #2425 [slice: s1]" });
+  assert.equal((await mergePr(baseOptions(), runtime)).merged, true);
+});
+
 test("deferral_target_closing passes a Refs slice body, a deferral comment from another PR and one from an untrusted author", async () => {
-  const slice = deferralTarget({ body: "Refs #2425 [slice: s1]", closing: [] });
+  const slice = deferralTarget({ body: `${REOPEN_2425}Refs #2425 [slice: s1]`, closing: [] });
   assert.equal((await mergePr(baseOptions(), slice.runtime)).merged, true);
-  const otherPr = deferralTarget({ body: "Closes #2425", issueComments: [TRUSTED(DEFERRAL_COMMENT(6))] });
+  const otherPr = deferralTarget({ body: `${REOPEN_2425}Closes #2425`, issueComments: [TRUSTED(DEFERRAL_COMMENT(6))] });
   assert.equal((await mergePr(baseOptions(), otherPr.runtime)).merged, true);
-  const stranger = deferralTarget({ body: "Closes #2425", issueComments: [{ body: DEFERRAL_COMMENT(), author_association: "NONE", user: { login: "stranger", type: "User" } }] });
+  const stranger = deferralTarget({ body: `${REOPEN_2425}Closes #2425`, issueComments: [{ body: DEFERRAL_COMMENT(), author_association: "NONE", user: { login: "stranger", type: "User" } }] });
   assert.equal((await mergePr(baseOptions(), stranger.runtime)).merged, true);
 });
 
+test("deferral_target_closing passes a last slice (no reopen line names the issue) that closes the issue holding this PR's deferral comment, and --check lists no failure for it", async () => {
+  for (const body of ["Closes #2425", "## Non-goals\n\n- Reopens #2426 for the next slice.\n\nCloses #2425"]) {
+    const last = deferralTarget({ body });
+    assert.equal((await mergePr(baseOptions(), last.runtime)).merged, true, body);
+    const checked = await mergePr(baseOptions({ check: true }), deferralTarget({ body }).runtime);
+    assert.equal((checked.failures ?? []).some((f) => f.precondition === "deferral_target_closing"), false, body);
+  }
+});
+
+test("a same-head rerun on an already merged PR refuses before any post-merge step, so no second follow-up issue is filed", async () => {
+  const { runtime, calls } = deferralTarget({ body: "Closes #2425", prView: { state: "MERGED", mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" } });
+  runtime.postMergeSteps.deferralFollowUp = async () => { calls.postMerge.push("deferralFollowUp"); return { ok: true }; };
+  await assert.rejects(() => mergePr(baseOptions(), runtime), /mergeable/);
+  assert.equal(mergeCalls(calls).length, 0);
+  assert.deepEqual(calls.postMerge, []);
+  assert.equal(calls.runChild.some((c) => c.args[0] === "issue" && c.args[1] === "create"), false);
+});
+
 test("deferral_target_closing: --check lists it with the other failures", async () => {
-  const { runtime, calls } = deferralTarget({ body: "Closes #2425", prView: { mergeable: "CONFLICTING" } });
+  const { runtime, calls } = deferralTarget({ body: `${REOPEN_2425}Closes #2425`, prView: { mergeable: "CONFLICTING" } });
   const result = await mergePr(baseOptions({ check: true }), runtime);
   assert.equal(result.ok, false);
   const names = result.failures.map((f) => f.precondition);
@@ -325,10 +387,18 @@ test("the merge fetches the base and PR head once and the tripwire evaluates ori
   assert.deepEqual(evaluated, [{ base: "origin/main", head: HEAD }]);
 });
 
-test("base_not_integrated refuses as unevaluable when the PR base branch is unreadable", async () => {
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "" } });
-  await assert.rejects(() => mergePr(baseOptions(), runtime), /base_not_integrated \(.*base branch is unreadable/);
-  assert.equal(mergeCalls(calls).length, 0);
+test("an empty or blank PR base branch refuses with configError before any base .devloops read", async () => {
+  for (const baseRefName of ["", "  "]) {
+    const { runtime, calls } = makeRuntime({ prView: { baseRefName } });
+    let read = false;
+    runtime.readDevloopsSource = () => { read = true; return { ok: true, raw: null, path: ".devloops" }; };
+    let threw = null;
+    try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+    assert.equal(threw?.mergePrFailure.configError, true);
+    assert.match(threw.message, /the PR base branch is unreadable/);
+    assert.equal(read, false);
+    assert.equal(mergeCalls(calls).length, 0);
+  }
 });
 
 test("base_not_integrated refuses when the checkout origin is not --repo or unreadable", async () => {
@@ -351,6 +421,54 @@ test("a config load/validation error fails closed (cannot verify humanMergeOnly 
   assert.ok(threw);
   assert.equal(threw.mergePrFailure.configError, true);
   assert.equal(calls.runChild.length, 0, "no merge when config is unverifiable");
+});
+
+// The head checkout's own config (the stubbed disk read) relaxes the policy; the base source holds the real one.
+function baseConfigRuntime(baseConfig, overrides) {
+  const made = makeRuntime(overrides);
+  const refs = [];
+  made.runtime.readDevloopsSource = (_root, ref) => { refs.push(ref); return { ok: true, raw: JSON.stringify(baseConfig), path: ".devloops.json" }; };
+  const headConfig = { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 } };
+  made.runtime.loadConfig = async ({ devloopsOverride }) => ({ config: devloopsOverride ? JSON.parse(devloopsOverride.raw) : headConfig, errors: [] });
+  return { ...made, refs };
+}
+
+test("merge reads the base .devloops, so a head that sets maxCopilotRounds 0 still needs the Copilot review", async () => {
+  const { runtime, refs } = baseConfigRuntime({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 3 } });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.deepEqual(threw?.mergePrFailure.failures?.map((f) => f.precondition), ["copilot_convergence"]);
+  assert.notEqual(threw.mergePrFailure.copilotDisposition, "copilot_gate_disabled");
+  assert.deepEqual([...new Set(refs)], ["origin/main"]);
+});
+
+test("the last base .devloops read follows the base fetch", async () => {
+  const { runtime } = baseConfigRuntime({ autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 3 } });
+  const order = [];
+  const baseRead = runtime.readDevloopsSource;
+  runtime.readDevloopsSource = (...args) => { order.push("read"); return baseRead(...args); };
+  runtime.fetchPrHead = () => { order.push("fetch"); };
+  try { await mergePr(baseOptions(), runtime); } catch { /* the Copilot refusal is expected; only the call order matters */ }
+  assert.ok(order.includes("fetch"));
+  assert.ok(order.lastIndexOf("read") > order.indexOf("fetch"));
+});
+
+test("a head that clears autonomy.humanMergeOnly over a base value of true still refuses the merge", async () => {
+  const { runtime, calls } = baseConfigRuntime({ autonomy: { humanMergeOnly: true } });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.equal(threw?.mergePrFailure.humanMergeOnly, true);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("an unreadable base .devloops refuses with configError and names the fetch recovery", async () => {
+  const { runtime, calls } = makeRuntime();
+  runtime.readDevloopsSource = () => ({ ok: false });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.equal(threw?.mergePrFailure.configError, true);
+  assert.match(threw.message, /git fetch origin main/);
+  assert.equal(mergeCalls(calls).length, 0);
 });
 
 test("fully-satisfied standing-authorized drain merge succeeds, stamps the approver, head-pins the merge", async () => {
@@ -1592,6 +1710,45 @@ test("buildDetectEvidenceArgv adds --base-ref-name only for a non-empty base ref
   assert.deepEqual(withBase.slice(-2), ["--base-ref-name", "main"]);
   const without = buildDetectEvidenceArgv({ repo: "o/r", pr: 5, baseRefName: "" });
   assert.equal(without.includes("--base-ref-name"), false);
+});
+
+test("buildDetectEvidenceArgv adds the head-declared keys and their sha only for a non-empty key list", () => {
+  const sha = "d".repeat(40);
+  const argv = buildDetectEvidenceArgv({ repo: "o/r", pr: 5, headDeclaredKeys: ["ci.headsNeverCheckless"], headDeclaredKeysSha: sha });
+  assert.deepEqual(argv.slice(-2), ['--head-declared-keys={"declaredKeys":["ci.headsNeverCheckless"]}', `--head-declared-keys-sha=${sha}`]);
+  const empty = buildDetectEvidenceArgv({ repo: "o/r", pr: 5, headDeclaredKeys: [], headDeclaredKeysSha: sha });
+  assert.equal(empty.some((a) => a.startsWith("--head-declared-keys")), false);
+});
+
+test("mergePr passes the head-declared keys fetched for the current head to the evidence detector", async () => {
+  const { runtime } = makeRuntime({ evidence: ESCALATED_EVIDENCE, comments: [] });
+  const fetched = [];
+  const seen = [];
+  runtime.fetchHeadDeclaredKeys = async (opts) => { fetched.push(opts.headSha); return ["ci.headsNeverCheckless"]; };
+  const detect = runtime.detectEvidence;
+  runtime.detectEvidence = async (opts) => { seen.push([opts.headDeclaredKeys, opts.headDeclaredKeysSha]); return detect(opts); };
+  await mergePr(baseOptions({ standingAuthorization: false }), runtime).catch(() => {});
+  assert.deepEqual(fetched, [HEAD]);
+  assert.deepEqual(seen, [[["ci.headsNeverCheckless"], HEAD]]);
+});
+
+test("a hanging head-declared-keys child is killed at the timeout and the fetch yields no keys", async () => {
+  await assert.rejects(() => boundedHeadKeysExec("sleep", ["5"], 50));
+  const keys = await fetchHeadDeclaredKeys({ repo: "o/r", pr: 1, headSha: HEAD, exec: (file, args) => boundedHeadKeysExec("sleep", ["5"], 50) });
+  assert.deepEqual(keys, []);
+});
+
+test("an empty fetched key set keeps the config_load_failed gate_evidence failure and names its recovery", async () => {
+  const evidence = { ok: false, sizeOutcome: null, touchesT1: null, failures: ["config_load_failed: unknown key ci.headsNeverCheckless"] };
+  const { runtime } = makeRuntime({ evidence, comments: [] });
+  const seen = [];
+  const detect = runtime.detectEvidence;
+  runtime.detectEvidence = async (opts) => { seen.push(opts.headDeclaredKeys); return detect(opts); };
+  await assert.rejects(
+    () => mergePr(baseOptions({ standingAuthorization: false }), runtime),
+    /gate_evidence.*config_load_failed: unknown key ci\.headsNeverCheckless; recovery: when the head schema declares the key, rerun the head's pull_request Gate evidence run \(gh run rerun <run-id>\) or push a new commit, then call merge-pr again; otherwise remove the key from \.devloops/s,
+  );
+  assert.deepEqual(seen, [[]]);
 });
 
 const ESCALATED_EVIDENCE = { ok: true, sizeOutcome: "escalate", touchesT1: false, failures: [] };

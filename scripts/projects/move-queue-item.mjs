@@ -23,7 +23,11 @@ Options:
   --help, -h                          Show this help.
 
 Output (stdout):
-  JSON: { ok: true, item: { itemId, issueNumber, prNumber, previousColumn, newColumn } }
+  JSON: { ok: true, item: { itemId, issueNumber, prNumber, previousColumn, newColumn }, placement? }
+  placement (present only when the item moved into the pickup column): { ok: true, afterId } once
+  placed by priority label (prio:0 first, then prio:1 to prio:3, then none; arrival order inside a
+  priority), or { ok: false, reason, recovery } when the board read or position write failed. The Status write
+  stands on failure; run "queue reorder".
 
 ${JQ_OUTPUT_USAGE}
 
@@ -33,7 +37,8 @@ Exit codes:
   2 — GitHub API error / invalid --jq filter
   3 — project, field, column, or item not found
   4 — issue targets the pickup column without a refinement artifact, or whose
-      spec changed after its latest grill (spec_changed_since_grill)
+      spec changed after its latest grill (spec_changed_since_grill), or is
+      assigned to another human (ASSIGNED_TO_OTHER)
 `.trim();
 
 function parseCliArgs(argv) {

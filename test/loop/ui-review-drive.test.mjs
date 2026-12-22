@@ -3,6 +3,8 @@ import { afterAll as after, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, appendFileSync, chmodSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 import {
   DEFAULT_DRIVE_CAPS,
@@ -10,6 +12,7 @@ import {
   selectFlows,
   classifyFailures,
   driveUiReview,
+  driveUiReviewLight,
   isAbortedRequestFailure,
   isErrorResponseStatus,
   PAGE_ERROR_STACK_MAX_CHARS,
@@ -565,7 +568,8 @@ test("runCli: an unavailable browser runner fails closed inside the documented e
   // Reject with the REAL exported constant, not a hand-written stand-in: the
   // documented promise is that a consumer sees the install commands in
   // stopReason, and a stubbed message would assert nothing about that.
-  const launchBrowser = () => Promise.reject(new Error(PLAYWRIGHT_MISSING_MESSAGE));
+  let launchOptions;
+  const launchBrowser = (opts) => { launchOptions = opts; return Promise.reject(new Error(PLAYWRIGHT_MISSING_MESSAGE)); };
 
   await runCli(
     ["--repo-root", dir, "--app-url", "http://127.0.0.1:4000", "--output-dir", path.join(dir, "out")],
@@ -574,6 +578,7 @@ test("runCli: an unavailable browser runner fails closed inside the documented e
   const exitCode = process.exitCode;
   process.exitCode = 0;
 
+  assert.deepEqual(launchOptions, { repoRoot: dir }, "the drive hands its --repo-root to the launcher");
   const r = JSON.parse(out);
   assert.equal(r.ok, false);
   assert.equal(r.stopped, true);
@@ -824,4 +829,196 @@ test("resolveUiReviewDriveRecipe: honours an explicit log-exception pattern over
     },
   });
   assert.equal(r.serverLogExceptionPattern, "MY_MARKER");
+});
+
+// ── light profile (issue 4191) ───────────────────────────────────────────────
+
+const DRIVE_CLI_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-drive.mjs");
+const LIGHT = {
+  states: [{ name: "Summary", path: "/{locale}/summary" }, { name: "Cart", path: "/{locale}/cart" }],
+  viewports: [{ width: 1280, height: 800 }, { width: 390, height: 844 }],
+  locales: ["en-US", "de-DE"],
+};
+const LOGIN = { loginUrl: "http://app/login", submitSelector: "#s", successSelector: "#ok" };
+const lightBase = ["--repo-root", "/r", "--app-url", "http://x", "--output-dir", "/o"];
+
+test("parseUiReviewDriveCliArgs: --profile light --pr <n> [--repo <slug>] parses", () => {
+  const o = parseUiReviewDriveCliArgs([...lightBase, "--profile", "light", "--pr", "7", "--repo", "o/n"]);
+  assert.deepEqual([o.profile, o.pr, o.repo], ["light", 7, "o/n"]);
+});
+
+test("parseUiReviewDriveCliArgs: an unknown --profile, light without --pr, and --pr without a profile are parse errors naming the accepted form", () => {
+  assert.throws(() => parseUiReviewDriveCliArgs([...lightBase, "--profile", "heavy", "--pr", "7"]), /--profile light --pr <n> \[--repo <slug>\]/);
+  assert.throws(() => parseUiReviewDriveCliArgs([...lightBase, "--profile", "light"]), /requires --pr <n>/);
+  assert.throws(() => parseUiReviewDriveCliArgs([...lightBase, "--pr", "7"]), /--profile light only/);
+  assert.throws(() => parseUiReviewDriveCliArgs([...lightBase, "--profile", "light", "--pr", "zero"]), /--pr/);
+});
+
+test("ui-review-drive CLI: a bad --profile exits 1 with the accepted form on stderr", () => {
+  const r = spawnSync("node", [DRIVE_CLI_PATH, ...lightBase, "--profile", "heavy"], { encoding: "utf8", timeout: 60000 });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--profile light --pr <n> \[--repo <slug>\]/);
+});
+
+// A fake browser: records each context's options, each page's navigations, and writes real capture dirs through makeRunStep.
+function fakeBrowser() {
+  const contexts = [];
+  const gotos = [];
+  const logins = [];
+  return {
+    contexts, gotos, logins,
+    browser: {
+      close: async () => {},
+      newContext: async (opts) => {
+        contexts.push(opts);
+        return {
+          close: async () => {},
+          newPage: async () => ({
+            on: () => {},
+            goto: async (url) => { (url.includes("/login") ? logins : gotos).push(url); },
+            fill: async () => {},
+            click: async () => {},
+            waitForSelector: async () => {},
+            locator: () => ({ first: () => ({ waitFor: async () => { throw new Error("none"); }, click: async () => {} }) }),
+            setViewportSize: async () => {},
+            screenshot: async () => {},
+          }),
+        };
+      },
+    },
+  };
+}
+
+function lightRepo(light = LIGHT, caps) {
+  const dir = mkdtempSync(path.join(tmpdir(), "drive-light-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, ".devloops.json"), JSON.stringify({ version: 1, uiReview: { login: LOGIN, light, ...(caps && { caps }) } }));
+  return dir;
+}
+
+async function runLight(dir, { reader, fake = fakeBrowser(), extra = [] } = {}) {
+  let out = "";
+  let reads = 0;
+  const launched = [];
+  const readLightTrack = async (a) => { reads += 1; reader.calls?.push(a); return reader.result; };
+  await runCli(
+    ["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out"), "--profile", "light", "--pr", "7", "--repo", "o/n", ...extra],
+    { stdout: { write: (s) => { out += s; return true; } }, stderr: { write: () => true }, launchBrowser: async () => { launched.push(true); return fake.browser; }, readLightTrack },
+  );
+  const exitCode = process.exitCode;
+  process.exitCode = 0;
+  return { result: JSON.parse(out), exitCode, reads, launched, fake };
+}
+
+test("runCli --profile light: no verified grant stops with the reader's recovery and launches no browser", async () => {
+  const dir = lightRepo();
+  const calls = [];
+  const { result, exitCode, launched } = await runLight(dir, { reader: { calls, result: { granted: false, source: null, recovery: "ask the light-track question for PR #7" } } });
+  assert.deepEqual(calls, [{ repo: "o/n", pr: 7, boundary: "dispatch" }]);
+  assert.equal(result.ok, false);
+  assert.equal(result.stopped, true);
+  assert.match(result.stopReason, /no verified light-track grant for PR #7 in o\/n/);
+  assert.equal(result.recovery, "ask the light-track question for PR #7");
+  assert.deepEqual(launched, []);
+  assert.notEqual(exitCode, 0);
+});
+
+test("runCli --profile light: without --repo the slug comes from the --repo-root git remote, and a failed detection is the parse error", async () => {
+  const dir = lightRepo(); // not a git checkout: detection fails
+  await assert.rejects(
+    runCli(["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out"), "--profile", "light", "--pr", "7"], {
+      stdout: { write: () => true }, stderr: { write: () => true }, readLightTrack: async () => { throw new Error("must not read"); },
+    }),
+    /Repo auto-detection failed\. Set origin remote or use --repo\./,
+  );
+});
+
+test("runCli --profile light: a granted PR drives one locale context each, logs in once per locale, and runs goto only", async () => {
+  const dir = lightRepo();
+  const { result, fake, reads } = await runLight(dir, {
+    reader: { result: { granted: true, source: "PR #7", recovery: null } },
+    // --changed-path is ignored by the light drive
+    extra: ["--changed-path", "app/unrelated.rb"],
+  });
+  assert.equal(reads, 1);
+  assert.deepEqual(fake.contexts.map((c) => c.locale), ["en-US", "de-DE"]);
+  assert.equal(fake.logins.length, 2, "one login per locale context");
+  assert.deepEqual(fake.gotos, [
+    ...["en-US"].flatMap((l) => ["summary", "cart"].flatMap((s) => [`http://app/${l}/${s}`, `http://app/${l}/${s}`])),
+    ...["de-DE"].flatMap((l) => ["summary", "cart"].flatMap((s) => [`http://app/${l}/${s}`, `http://app/${l}/${s}`])),
+  ]);
+  assert.deepEqual([...new Set(result.steps.map((s) => s.step))], ["Summary en-US", "Cart en-US", "Summary de-DE", "Cart de-DE"]);
+  assert.equal(result.steps.length, 8);
+  assert.equal(result.ok, true);
+  assert.equal(result.coverage.expected.length, 8);
+  assert.equal(result.coverage.captured.length, 8);
+  assert.deepEqual(result.coverage.missing, []);
+  // Two locales of one state and viewport write two capture directories.
+  const dirs = result.captures.map((c) => path.dirname(c.statePath));
+  assert.equal(new Set(dirs).size, 8);
+  assert.ok(dirs.some((d) => /summary-en-us-w1280h800-none$/.test(d)));
+  assert.ok(dirs.some((d) => /summary-de-de-w1280h800-none$/.test(d)));
+});
+
+test("runCli without --profile: no grant read and the result carries no coverage field", async () => {
+  const dir = lightRepo();
+  let out = "";
+  const fake = fakeBrowser();
+  await runCli(["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out")], {
+    stdout: { write: (s) => { out += s; return true; } }, stderr: { write: () => true },
+    launchBrowser: async () => fake.browser, readLightTrack: async () => { throw new Error("must not read"); },
+  });
+  process.exitCode = 0;
+  assert.equal("coverage" in JSON.parse(out), false);
+});
+
+test("runCli --profile light: a repo without uiReview.light stops with a stated reason", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drive-nolight-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, ".devloops.json"), JSON.stringify({ version: 1, uiReview: { login: LOGIN } }));
+  const { result, launched } = await runLight(dir, { reader: { result: { granted: true, source: "PR #7", recovery: null } } });
+  assert.equal(result.stopped, true);
+  assert.match(result.stopReason, /no light recipe/);
+  assert.deepEqual(launched, []);
+});
+
+// Pure matrix tests with a stub session: no browser.
+const stubSession = (over = {}) => async (locale) => ({
+  seams: baseSeams({ runStep: async ({ step }) => ({ ok: true, screenshotPath: `/o/${step.name}-${step.viewport.width}.png`, statePath: "/s" }), ...over }),
+  locale,
+});
+const MATRIX = { states: [{ name: "A", path: "/a" }, { name: "B", path: "/b" }], viewports: [{ width: 1, height: 1 }, { width: 2, height: 2 }] };
+
+test("driveUiReviewLight: a cap that drops a cell reports it missing", async () => {
+  const r = await driveUiReviewLight({ light: MATRIX, appUrl: "http://app", login: {}, caps: { maxScreenshots: 3 } }, { openSession: stubSession() });
+  assert.equal(r.coverage.captured.length, 3);
+  assert.deepEqual(r.coverage.missing, [{ state: "B", viewport: { width: 2, height: 2 }, locale: null }]);
+});
+
+test("driveUiReviewLight: a failed goto reports its cell missing", async () => {
+  const runStep = async ({ step }) => (step.name === "B" && step.viewport.width === 1 ? { ok: false, detail: "nav timeout" } : { ok: true, screenshotPath: "/p.png" });
+  const r = await driveUiReviewLight({ light: MATRIX, appUrl: "http://app", login: {} }, { openSession: stubSession({ runStep }) });
+  assert.deepEqual(r.coverage.missing, [{ state: "B", viewport: { width: 1, height: 1 }, locale: null }]);
+  assert.equal(r.ok, false);
+});
+
+test("driveUiReviewLight: a thrown step reports its cell missing", async () => {
+  const runStep = async ({ step }) => { if (step.name === "A" && step.viewport.width === 2) throw new Error("boom"); return { ok: true, screenshotPath: "/p.png" }; };
+  const r = await driveUiReviewLight({ light: MATRIX, appUrl: "http://app", login: {} }, { openSession: stubSession({ runStep }) });
+  assert.deepEqual(r.coverage.missing.map((c) => [c.state, c.viewport.width]), [["A", 2]]);
+});
+
+test("driveUiReviewLight: a capture without a screenshot reports its cell missing", async () => {
+  const runStep = async ({ step }) => (step.name === "A" ? { ok: true } : { ok: true, screenshotPath: "/p.png" });
+  const r = await driveUiReviewLight({ light: MATRIX, appUrl: "http://app", login: {} }, { openSession: stubSession({ runStep }) });
+  assert.deepEqual(r.coverage.missing.map((c) => c.state), ["A", "A"]);
+});
+
+test("driveUiReviewLight: a failed login stops the walk and marks every unvisited cell missing", async () => {
+  const opened = [];
+  const openSession = async (locale) => { opened.push(locale); return { seams: baseSeams({ authenticate: async () => ({ ok: false, detail: "bad" }) }) }; };
+  const r = await driveUiReviewLight({ light: { ...MATRIX, locales: ["en", "de"] }, appUrl: "http://app", login: {} }, { openSession });
+  assert.deepEqual(opened, ["en"]);
+  assert.equal(r.stopped, true);
+  assert.equal(r.coverage.missing.length, 8);
 });

@@ -47,6 +47,7 @@ import {
   commandContainsRawPrBodyApiWrite,
   commandContainsDetachedWaitTool,
   commandContainsTimeoutWrappedSanctionedTool,
+  waitUntilProbeCommands,
   classifyDecisionRecorderCommand,
   commandContainsInlineInterpreter,
   inlineInterpreterDenyDetail,
@@ -97,14 +98,6 @@ export function normalizeAgentType(agentType) {
   return idx === -1 ? agentType : agentType.slice(idx + 1);
 }
 
-// Intermediate tokens exclude shell separators so a compound command that only names the file is not an invocation.
-// The interpreter may carry a path prefix and follow a backtick; the script path itself also matches as a command head.
-// `optionalExt` also matches the extensionless run form (`bun scripts/github/<stem>`); a `.test.mjs` path or a name with a suffix after the stem still fails the end lookahead.
-const scriptInvocationRe = (stem, optionalExt = false) => new RegExp(String.raw`(?:(?:^|[\s;&|(\`])(?:[^\s;&|()\`]*\/)?(?:node\s+(?:(?!(?:--check|-c)\s)[^\s;&|()\`]+\s+)*?|(?:dev-loops-run|bun)\s+(?:[^\s;&|()\`]+\s+)*?)|(?:^|[\n;&|(\`])\s*)[^\s;&|()\`]*${stem}${optionalExt ? String.raw`(?:\.mjs)?` : String.raw`\.mjs`}(?=$|[\s;&|)\`<>"'}])`);
-const UNRESOLVE_INVOCATION = scriptInvocationRe("unresolve-review-thread");
-/** True when the command runs scripts/github/unresolve-review-thread.mjs (issue 2577). */
-export const isUnresolveInvocation = (command) => typeof command === "string" && UNRESOLVE_INVOCATION.test(command);
-
 /**
  * Whether the command string also invokes an evidence-writing script (findings-log ledger or
  * checkpoint-verdict upsert). Used only to enrich the merge-block message — a compound
@@ -122,8 +115,8 @@ function commandContainsEvidenceWrite(command) {
  * fixture — and `packages/core/test/bash-gate-decisions.test.mjs` asserts this exact list and each
  * rule's exact reason literal, so a reordered or reworded rule fails.
  *
- * Three denies below are inline denials with no registered rule ID — the unresolve owner allowlist,
- * the subagent ad-hoc external-write deny and the subagent merge-pr deny — so they
+ * Two denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
+ * deny and the subagent merge-pr deny — so they
  * return `ruleId: null` and stay out of this list: listing them would mint rule IDs the rule registry
  * does not own.
  */
@@ -159,9 +152,6 @@ export const RAW_GH_WRAPPERS = Object.freeze([
   { subcmd: "issue", verb: "edit", wrapper: "scripts/github/edit-issue.mjs", flags: "--body-file" },
   { subcmd: "issue", verb: "close", wrapper: "scripts/github/edit-issue.mjs", flags: "--state closed --reason completed" },
   { subcmd: "issue", verb: "reopen", wrapper: "scripts/github/edit-issue.mjs", flags: "--state open" },
-  { subcmd: "issue", verb: "view", wrapper: "scripts/github/view-issue.mjs", flags: "" },
-  { subcmd: "issue", verb: "list", aliases: ["ls"], wrapper: "scripts/github/list-issues.mjs", flags: "" },
-  { subcmd: "pr", verb: "view", wrapper: "scripts/github/view-pr.mjs", flags: "" },
   { subcmd: "label", verb: "create", wrapper: "scripts/github/create-label.mjs", flags: "--name" },
   { subcmd: "run", verb: "rerun", subagentOnly: true, wrapper: "scripts/github/rerun-failed-ci.mjs", flags: "--pr <n> --head-sha <sha> --job <failed job> --reason <text>" },
 ].map((row) => Object.freeze(row)));
@@ -173,7 +163,7 @@ export const RAW_GH_WRAPPERS = Object.freeze([
  */
 export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "OPS-NO-INLINE-INTERPRETER": "rerun the command without the inline interpreter; parse with --jq/--silent and write files with the editor tools",
-  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>",
+  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, or for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`",
   "OPS-NO-TIMEOUT-WRAPPER": "run the command bare, without the `timeout N` prefix",
   "OPERATOR-DECISION-RECORDER": "the main agent runs `dev-loops-run cli/index.mjs decision record ...`; a subagent returns the decision in its hand-back",
   "SUBISSUE-NO-ADHOC-BYPASS": "use the sanctioned manage-sub-issues wrapper",
@@ -187,7 +177,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "COORDINATOR-VERIFY-BOUNDARY": "delegate the check to a quality worker; a gate coordinator runs `gate resolve-validation` or returns a typed observation",
   "OPS-EDITOR-TOOL-WRITES": "write the file with the Edit or Write tool",
   "COORDINATOR_DELEGATION_BOUNDARY": "delegate the edit to a developer worker; a gate coordinator writes only round artifacts under `tmp/` and returns a typed observation",
-  "GATE_COORDINATOR_REQUIRED": "dispatch one `gate-coordinator` agent for the round",
+  "GATE_COORDINATOR_REQUIRED": "run `dev-loops-run --repo-root <worktree> scripts/loop/emit-gate-coordinator-work-order.mjs` for the round and dispatch its printed `dispatchPayload` to the `gate-coordinator` agent unchanged",
   "JUDGE_READ_BOUNDARY": "read with `Read` or a listed read-only search form",
   "FIXER_PULL_LINE": "run the dispatched pull line again, alone",
   "JUDGE_WRITE_BOUNDARY": "write only a verdict file at the pulled outputRef",
@@ -211,7 +201,6 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
  * The key set is disjoint from `POLICY_HOOK_COMPLIANT_FORMS`.
  */
 export const TERMINAL_STOP_REASONS = Object.freeze({
-  UNRESOLVE_OWNER: { class: "escalate", reason: "authority: only the orchestrator or the dev-loop coordinator unresolves a review thread." },
   "STOP-HUMAN-MERGE-001": { class: "escalate", reason: "authority: a human merges this repo's pull requests." },
   "RAW-GH-PR-MERGE-BYPASS": { class: "escalate", reason: "authority: a merge runs only through the orchestrator's merge-pr wrapper." },
   "WORKTREE-SUBAGENT-PUSH-GUARD": { class: "escalate", reason: "authority: a history rewrite, a remote ref deletion, a hook bypass or a default-branch override on push is the orchestrator's." },
@@ -272,39 +261,10 @@ const ADAPTER_FACTS = Object.freeze([
 ]);
 
 /**
- * The unresolve owner allowlist (issue 2577) as its own rule: reopening a resolved review thread is
- * owned by the main agent (no role) and the dev-loop coordinator, so any other subagent context is
- * denied the script. The discriminator is the ROLE name alone, which every role-resolving adapter
- * supplies, so this is a harness-neutral rule and not a Claude-only one.
- *
- * Exported because `decideBashGateDeny` runs it FIRST among its rules while a caller that keeps its
- * own role branches ahead of the shared set — the Claude seam, whose judge boundary precedes the
- * shared deny — must reach the SAME body at that earlier point instead of keeping a second copy.
- * @param {Object} params
- * @param {string} params.command - The Bash command string.
- * @param {string|null|undefined} params.role - Calling agent; null is the main agent / operator.
- * @returns {{ruleId: string|null, reason: string}|null} The deny decision, or null when allowed.
- */
-export function decideUnresolveOwnerDeny({ command, role }) {
-  const actor = normalizeAgentType(role);
-  if (actor != null && actor !== DEV_LOOP_AGENT_TYPE && isUnresolveInvocation(command)) {
-    // Inline deny with no registered rule ID (see BASH_GATE_RULES).
-    // ponytail: token match only. Quote splitting, globs or variable expansion bypass it; this is a guardrail for cooperative agents.
-    return {
-      ruleId: null,
-      reason: withHookMarker("UNRESOLVE_OWNER",
-        `The ${String(actor).replace(/\s+/g, " ")} agent may not unresolve review threads: scripts/github/unresolve-review-thread.mjs ` +
-        "is owned by the orchestrator (main agent) and the dev-loop coordinator. Report the wrongly resolved thread in your hand-back and let the owner run it."),
-    };
-  }
-  return null;
-}
-
-/**
  * Merge ownership (issue 2500, `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): `merge-pr.mjs` is orchestrator-owned, so any subagent role is denied a Bash command whose text names it, `--check`, shell reads and heredocs included.
  * The match is the plain name check `commandNamesMergeScript`, with or without the `.mjs` extension, after each backslash-newline is deleted and quotes, backslashes and a `$` before a quote are removed (`merge-""pr`, `merge\-pr`). It denies when either view matches: the plain text, or the text with each `$'...'` span decoded first (`merge$'\x2d'pr`). It parses no shell grammar and has no exemption.
  * A `merge-pr` test-file path (`test/github/merge-pr.test.mjs`) is allowed (ADR 0297). The compliant form is the Read tool.
- * The top-level session (role null) keeps every form. Keys on the role name alone, like the unresolve allowlist.
+ * The top-level session (role null) keeps every form. Keys on the role name alone.
  * ponytail: ceiling: a name assembled at run time by a variable, a command substitution, a glob or a brace expansion (`m=merge; ...$m-pr`, `merge-pr.m*`, `merge-pr.{mjs,}`) is not caught; the orchestrator is the only actor allowed to run the script.
  * @param {{command: string, role: string|null|undefined}} params
  * @returns {{ruleId: null, reason: string}|null}
@@ -336,10 +296,10 @@ export function decideMergePrOwnerDeny({ command, role }) {
  *   - RAW-GH-WRAPPER-ONLY — the raw `gh` forms of the RAW_GH_WRAPPERS rows (including
  *     `gh issue edit`) are blocked for EVERY actor in a managed context. A subagent's raw `gh issue create`
  *     is checked first by the subagent external-write deny and keeps its terminal stop for every `--repo`; role null gets the marker.
- *     A `subagentOnly` row (`gh run rerun`) is denied only for a subagent.
+ *     A `subagentOnly` row (`gh run rerun`) is denied only for a subagent. A raw `gh issue view`, `gh issue list` or `gh pr view` passes.
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
- *     writes, `git stash`), the coordinator verify boundary, and the unresolve owner allowlist.
+ *     writes, `git stash`) and the coordinator verify boundary.
  *
  * @param {Object} params
  * @param {string} params.command - The Bash command string.
@@ -420,13 +380,12 @@ function decideBashGateDenyUnmarked(facts) {
   // Collapse newlines so probe stderr cannot inject a marker-looking last line into a deny reason.
   const gateError = readyGate?.error?.replace(/\s+/g, " ") ?? null;
 
-  // Unresolve ownership (issue 2577) is the FIRST rule, so this shared set reproduces the Claude
-  // seam's evaluation order exactly (there the owner allowlist is checked before the judge and fixer
-  // boundaries, which is why a `judge` attempt on the script reports the owner-allowlist reason).
-  const unresolve = decideUnresolveOwnerDeny({ command, role });
-  if (unresolve) {
-    return unresolve;
+  // `loop wait-until` runs the argv after `--` itself, so no segment head names it: every deny applies to that probe as its own command.
+  for (const probe of waitUntilProbeCommands(command)) {
+    const denied = decideBashGateDenyUnmarked({ ...injected, command: probe });
+    if (denied) return denied;
   }
+
   const mergeOwner = decideMergePrOwnerDeny({ command, role });
   if (mergeOwner) {
     return mergeOwner;
@@ -496,7 +455,8 @@ function decideBashGateDenyUnmarked(facts) {
         "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/" +
         "probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit " +
         "--timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; " +
-        "gh run watch) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` " +
+        "gh run watch; for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until " +
+        "--timeout <seconds> -- <probe command>) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` " +
         "backgrounding of a probe/wait script are barred for the coordinator and every subagent (a " +
         "backgrounded wait orphans under Claude Code, which has no async wake to join it).",
     };
@@ -555,7 +515,7 @@ function decideBashGateDenyUnmarked(facts) {
         "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER: ad-hoc thread-reply mutations are blocked. Resolve review " +
         "threads via scripts/github/reply-resolve-review-thread.mjs (one thread) or " +
         "reply-resolve-review-threads.mjs (multiple threads, --message-map), not raw gh api/graphql. " +
-        "To reopen a wrongly resolved thread, the orchestrator or dev-loop coordinator runs " +
+        "To reopen a wrongly resolved thread, any actor except a read-only role runs " +
         "scripts/github/unresolve-review-thread.mjs (never raw unresolveReviewThread).",
     };
   }
@@ -667,9 +627,7 @@ function decideBashGateDenyUnmarked(facts) {
   if (rawGh) {
     return {
       ruleId: "RAW-GH-WRAPPER-ONLY",
-      reason:
-        `RAW-GH-WRAPPER-ONLY: raw \`gh ${rawGh.subcmd} ${rawGh.verb}\` is blocked because \`${rawGh.wrapper}\` is the sanctioned wrapper. ` +
-        "Run it through `dev-loops-run`; it takes `--repo`.",
+      reason: `RAW-GH-WRAPPER-ONLY: raw \`gh ${rawGh.subcmd} ${rawGh.verb}\` is blocked because \`${rawGh.wrapper}\` is the sanctioned wrapper. Run it through \`dev-loops-run\`; it takes \`--repo\`.`,
       // The marker line names this row's wrapper, not the rule's generic form.
       form: `dev-loops-run ${rawGh.wrapper}${rawGh.flags ? ` ${rawGh.flags}` : ""}`,
     };

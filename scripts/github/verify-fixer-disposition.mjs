@@ -14,7 +14,7 @@ import { fingerprintFinding, listRestPrReviews } from "./_gate-finding-surface.m
 import { isTrustedDispositionAuthor, readReviewBodyMarkers, readReviewMarkerCommits } from "./_copilot-body-disposition.mjs";
 import { selectActThreadBinding } from "./_fixer-act-thread-bindings.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
-import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
+import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { captureParsedReviewThreads, replyAndMaybeResolve, resolveThread } from "./_review-thread-mutations.mjs";
 import { planBatchReplyTargets } from "./reply-resolve-review-threads.mjs";
 import { buildContainmentMap, isCommitContainedByHead } from "./_commit-containment.mjs";
@@ -37,8 +37,10 @@ import { authenticateOriginalPlan } from "./_fixer-emission-evidence.mjs";
 import { repoSlugFor } from "./_gate-artifact-paths.mjs";
 import { operatorFocusDigestEntry } from "../loop/_operator-focus.mjs";
 import { scriptCommand } from "../lib/timeout-flag.mjs";
+import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { observeHeadCiSignals } from "./observe-head-ci.mjs";
 import { normalizeHeadScopedCiContract } from "@dev-loops/core/loop/copilot-ci-status";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
 // A work-order read binds its bytes by a bare or `sha256:`-prefixed hex digest; compare the bare hex.
@@ -101,7 +103,8 @@ CI guard: a plan that has a source refuses when the head's checks are not settle
   ci_failed (red), ci_pending (pending), ci_unknown (unreadable or unsupported).
   The guard judges only check runs listed in the PR statusCheckRollup, the set
   wait-pr-checks uses. A pushed head with no checks is judged against the order
-  head: ci_pending when the order head ran CI, otherwise it passes; when the
+  head: ci_pending when the order head ran CI, otherwise it passes, unless
+  .devloops sets ci.headsNeverCheckless: true, which refuses ci_pending; when the
   order head's checks are unreadable the guard refuses ci_unknown. A ci_pending
   refusal publishes no report. Resolve no thread and hand back the code; on a
   first ci_pending refusal follow its recovery once.
@@ -413,7 +416,9 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     const coverage = [...(handoff.siteCoverage ?? []), ...dispositionCoverage];
     // A PR-body item is not an act item here (ADR 0271), so its coverage is not required either; the next gate round verifies the body.
     const gaps = siteCoverageGaps(actList.map((item, i) => ({ ...item, ref: item.ref ?? `act-${i + 1}` })).filter((_, i) => !isDeltaBodyItem(actList[i])), coverage);
-    if (gaps.length > 0) throw new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}`);
+    // The fix commit stands and this act-list check is advisory (ADR 0155); the next gate round judges the stated surfaces.
+    const recovery = `; recovery: the pushed fix commit stands and this act-list check is advisory (ADR 0155); do not re-dispatch this fixer order, run ${renderCliText(`node <dev-loops-package-root>/cli/index.mjs loop gate-coordination --repo ${options.repo} --pr ${options.pr}`)} to route the next ${order.gate ?? "gate"} round at the pushed head`;
+    if (gaps.length > 0) throw new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}${recovery}`);
   }
   return {
     handoff,
@@ -634,14 +639,17 @@ async function verifyFixerDispositionCore(
       orderCiUnreadable = !orderCi.checkRuns.ok || !orderCi.statuses.ok;
       orderHeadRunsCi = !orderCiUnreadable && (orderCi.checkRuns.nonLoopDerivedCount > 0 || orderCi.statuses.nonLoopDerivedCount > 0);
     }
-    // A head with no check runs and no statuses besides the loop-derived gate-evidence is settled (wait-pr-checks settles it); anything else must be green.
+    // A head with no check runs and no statuses besides the loop-derived gate-evidence is settled unless the repository declares ci.headsNeverCheckless; anything else must be green.
     const checkless = emptyHead && !orderHeadRunsCi && !orderCiUnreadable
       && prVisibleCheckNames.every((name) => LOOP_DERIVED_CI_CHECK_NAMES.includes(name));
-    if (state !== "success" && !checkless) {
-      const code = orderHeadRunsCi || state === "pending" ? "ci_pending" : "ci_unknown";
+    // Strict load, as probe-ci-status does: a broken `.devloops` refuses instead of settling a false green.
+    const neverCheckless = state !== "success" && checkless
+      && (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config.ci?.headsNeverCheckless === true;
+    if (state !== "success" && (!checkless || neverCheckless)) {
+      const code = orderHeadRunsCi || state === "pending" || neverCheckless ? "ci_pending" : "ci_unknown";
       const shown = code === "ci_pending" ? "pending" : state;
       const recovery = code === "ci_pending"
-        ? `; recovery: run ${scriptCommand(new URL("./wait-pr-checks.mjs", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
+        ? `; recovery: run ${scriptCommand(new URL("./wait-pr-checks.mjs", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} --no-claim (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
         : "";
       const orderRead = orderCiUnreadable ? ` (the CI of order head ${orderHeadSha} could not be read)` : "";
       throw Object.assign(new Error(`${code}: checks at ${options.headSha} are ${shown}${orderRead}, not settled green; resolve no thread, hand back ${code}${recovery}`), code === "ci_pending" ? { ciPending: true } : {});

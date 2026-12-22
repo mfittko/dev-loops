@@ -4,6 +4,7 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { parsePositiveInteger, parseAllowedRefsCsv, requireTokenValue, resolveBodyOrFile, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
+import { LOOP_COMMENT_MARKER, firstLine, isAlreadyMarked } from "./comment-issue.mjs";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: edit-comment.mjs --repo <owner/name> --comment-id <number> (--body <text> | --body-file <path>)
@@ -12,6 +13,8 @@ Update an existing issue or PR comment's body by comment id. Thin wrapper over
 share this one REST endpoint, so this single wrapper covers both. Use this instead
 of an agent-level raw \`gh api\` PATCH so the loop's internal-tooling record stays
 clean (sibling: comment-issue.mjs creates a comment; this edits one in place).
+The tool reads the comment first. A comment that opens with the loop comment marker keeps
+it on the first line when the new body opens with no dev-loops marker.
 Required:
   --repo <owner/name>           Repository slug (e.g. owner/repo)
   --comment-id <number>         Id of the comment to update (from a prior
@@ -28,7 +31,7 @@ Optional:
   --standing-authorization      Assert a recorded standing operator authorization. Clears
                                 only the Copilot body-disposition \`operator\` marker.
                                 Accepted forms: bare, =true, =1. Any other value keeps the refusal.
-Refusal: a body with an operator-owned line (\`approve merge\`, \`approve release v<version>\`,
+Refusal: a body with an operator-owned line (\`approve merge\`, \`approve light-track\`, \`approve release v<version>\`,
 \`adr-tripwire:allow\`, or a Copilot \`operator\` marker without the flag) is refused with
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
 Output (stdout, JSON):
@@ -154,9 +157,21 @@ export async function editComment(options, { env = process.env, ghCommand = "gh"
   // for a deliberate cross-reference, threaded from the --allowed-refs option.
   // The same guard refuses operator-owned lines (OPERATOR-OWNED-LINE).
   guardCommentBodyNoIssuePrIds(body, { ref: "edited comment body", allowedRefs: options.allowedRefs, standingAuthorization: options.standingAuthorization === true });
+  const endpoint = `repos/${options.repo}/issues/comments/${options.commentId}`;
+  // A loop-owned comment keeps its marker: without it the grill detector reads the edit as a spec change.
+  const current = await run(ghCommand, ["api", endpoint], env);
+  if (current.code !== 0) {
+    throw new Error(`gh api GET issues/comments failed: ${current.stderr.trim() || `exit code ${current.code}`}`);
+  }
+  const currentBody = parseJsonText(current.stdout)?.body;
+  if (typeof currentBody !== "string") {
+    throw new Error(`gh api GET issues/comments did not return a comment body (got: ${current.stdout.trim() || "<empty>"})`);
+  }
+  const keepMarker = firstLine(currentBody) === LOOP_COMMENT_MARKER
+    && !isAlreadyMarked(body);
   const result = await run(
     ghCommand,
-    ["api", "-X", "PATCH", `repos/${options.repo}/issues/comments/${options.commentId}`, "-f", `body=${body}`],
+    ["api", "-X", "PATCH", endpoint, "-f", `body=${keepMarker ? `${LOOP_COMMENT_MARKER}\n${body}` : body}`],
     env,
   );
   if (result.code !== 0) {

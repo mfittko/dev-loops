@@ -15,8 +15,8 @@
  * The guard uses one allowlist of editing roles (`developer`, `fixer`, `docs`, `quality`,
  * `general-purpose`, `dev-loop`; a plugin prefix such as `dev-loops:` normalizes away) and fails
  * closed on a missing or empty agent type. Every other role (judge, review, refiner, Explore, ...)
- * gets an advisory allow, so a role that cannot commit never loops with no exit. The hook is registered once,
- * in `.claude/hooks/hooks.json`, not in `.claude/settings.json`.
+ * gets an advisory allow, so a role that cannot commit never loops with no exit. The hook is registered in
+ * `.claude/hooks/hooks.json` (plugin) and `.claude/settings.json` (this checkout, which disables the plugin).
  *
  * Interactive sessions awaiting commit authorization set `DEVLOOPS_COMMIT_AUTH_PENDING=1` (an
  * opt-in operator/coordination-path signal, like `DEVLOOPS_MAIN_AGENT_READONLY`) and are

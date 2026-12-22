@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderPrBodyRead } from "../../scripts/github/write-gate-context.mjs";
+import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mjs";
 import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { ensureTrustConfigCheckout, initGitFixture, withTempDir, writeGhStub } from "../_helpers.mjs";
@@ -151,13 +152,15 @@ test("cited rule IDs reach the judge with their text and owning doc (issue 3092)
     assert.deepEqual(plan.workOrder.citedRules.map((rule) => rule.id).sort(), ["GATE-EXEC-LOW-ROUND-FLOOR", "STYLE-SINGLE-OWNER"]);
     const rule = plan.workOrder.citedRules.find((r) => r.id === "GATE-EXEC-LOW-ROUND-FLOOR");
     assert.equal(rule.doc, "skills/docs/gate-judge-contract.md");
-    assert.match(rule.text, /A `low` cluster is fixed in `draft_gate` round 1/);
+    assert.match(rule.text, /A judge `act` on a cluster holding a `low` stays `act` in every round/);
     const text = await readFile(plan.promptPath, "utf8");
     assert.match(text, /## Cited rules/);
-    assert.match(text, /\| `GATE-EXEC-LOW-ROUND-FLOOR` \| skills\/docs\/gate-judge-contract\.md \| .*A `low` cluster is fixed in `draft_gate` round 1/);
+    assert.match(text, /\| `GATE-EXEC-LOW-ROUND-FLOOR` \| skills\/docs\/gate-judge-contract\.md \| .*A judge `act` on a cluster holding a `low` stays `act` in every round/);
     const row = text.split("\n").find((line) => line.startsWith("| `STYLE-SINGLE-OWNER`"));
     assert.equal(row.split(/(?<!\\)\|/).length - 2, 3);
     assert.doesNotMatch(row, /\\\|\s*\|$/);
+    const json = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(text)[1]);
+    assert.deepEqual(json.citedRules, plan.workOrder.citedRules.map(({ id, doc }) => ({ id, doc })));
     const none = await emitJudgeWorkOrder(await seed(root));
     assert.deepEqual(none.workOrder.citedRules, []);
     assert.doesNotMatch(await readFile(none.promptPath, "utf8"), /## Cited rules/);
@@ -496,8 +499,8 @@ test("the work order carries the round and the medium fix window as judge inputs
     assert.equal(plan.workOrder.round, 4);
     assert.equal(plan.workOrder.mediumFixWindow, 3);
     const text = await templateText(plan.workOrder);
-    assert.match(text, /Dispose each cluster once/);
-    assert.match(text, /No rule defers a finding from severity or round alone/);
+    assert.match(text, /You dispose each cluster once/);
+    assert.match(text, /No code path defers or rejects a finding from severity or round alone/);
     assert.match(text, /GATE-EXEC-LOW-ROUND-FLOOR/);
     assert.match(text, /a cluster that contains a `high`, and an all-`nit` cluster, is never deferred/);
     assert.match(text, /the question coercion \(ADR 0345: an `act` on an all-`question` cluster stands as `defer`/);
@@ -1046,4 +1049,278 @@ test("issue 3093: the CLI refuses an explicit empty --harness value as invalid_h
     }
     assert.equal(JSON.parse(out.join("")).refusal, "invalid_harness");
   });
+});
+
+// Grill results read: the linked issue's latest trusted results comment.
+const grillComment = (text, createdAt, over = {}) => ({ body: `## 🔬 Grill / refinement results\n\n${text}\n`, createdAt, authorAssociation: "OWNER", ...over });
+const withScope = async (root, sources, acceptanceCriteria) => {
+  const contextPath = path.join(root, buildGateContextPath(sources));
+  const context = JSON.parse(await readFile(contextPath, "utf8"));
+  await writeFile(contextPath, JSON.stringify({ ...context, scope: { acceptanceCriteria } }));
+};
+const grillRead = (plan) => plan.workOrder.requiredReads.find((read) => read.kind === "grill-results");
+
+test("grill-results: the newest trusted results comment is pinned, hash-bound, never an untrusted or reviewer-login one", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await withScope(root, sources, "#4051");
+    const comments = [
+      grillComment("old trusted", "2026-12-01T00:00:00Z"),
+      grillComment("newest trusted", "2026-12-02T00:00:00Z", { authorAssociation: "MEMBER" }),
+      grillComment("newer untrusted", "2026-12-03T00:00:00Z", { authorAssociation: "NONE" }),
+      grillComment("newer reviewer login", "2026-12-04T00:00:00Z", { authorAssociation: "CONTRIBUTOR", author: { login: "trusted-reviewer" } }),
+    ];
+    const seen = [];
+    // ADR 0290: the configured reviewer login is trusted by the predicate, so only the association filter keeps it out.
+    setCommentTrustConfig({ reviewers: ["trusted-reviewer"] });
+    let plan;
+    try {
+      plan = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async (args) => (seen.push(args), comments) });
+    } finally {
+      setCommentTrustConfig();
+    }
+    assert.deepEqual(seen, [{ repo: "o/r", issue: 4051 }]);
+    const read = grillRead(plan);
+    const bytes = await readFile(read.path);
+    assert.match(bytes.toString("utf8"), /newest trusted/);
+    assert.equal(read.sha256, createHash("sha256").update(bytes).digest("hex"));
+    assert.equal(read.path, path.join(path.dirname(plan.planPath), plan.roundId, "grill-results.md"));
+  });
+});
+
+test("grill-results: a viewer-authored comment with association NONE is pinned", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await withScope(root, sources, "#4051");
+    const comments = [grillComment("viewer note", "2026-12-01T00:00:00Z", { authorAssociation: "NONE", viewerDidAuthor: true })];
+    const plan = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => comments });
+    assert.match(await readFile(grillRead(plan).path, "utf8"), /viewer note/);
+  });
+});
+
+test("grill-results: no read and no comment fetch for a scope that is not exactly #<n>, nor on the zero-finding skip", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const never = async () => { throw new Error("comments must not be read"); };
+    for (const scope of [null, "#1, #2", "o/other#5", "#12 extra", ["#5"]]) {
+      await withScope(root, sources, scope);
+      assert.equal(grillRead(await emitJudgeWorkOrder({ ...sources, fetchIssueComments: never })), undefined, String(scope));
+    }
+    await withScope(root, sources, "#9");
+    await writeFile(path.join(root, sources.findingsFile), JSON.stringify({ overallVerdict: "clean", findings: [] }));
+    assert.ok((await emitJudgeWorkOrder({ ...sources, fetchIssueComments: never })).judgeSkipped);
+  });
+});
+
+test("grill-results: no trusted results comment emits without the read; unreadable comments refuse and write no plan", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await withScope(root, sources, "#9");
+    const plain = [{ body: "just a note", createdAt: "2026-12-01T00:00:00Z", authorAssociation: "OWNER" }, grillComment("untrusted only", "2026-12-02T00:00:00Z", { authorAssociation: "NONE" })];
+    const plan = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => plain });
+    assert.equal(grillRead(plan), undefined);
+    await rm(plan.planPath);
+    await assert.rejects(emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => { throw new Error("offline"); } }), (err) => {
+      assert.equal(err.refusal, "grill_results_unreadable");
+      assert.match(err.message, /rerun the emitter at the same head once GitHub is reachable/);
+      assert.match(err.message, /write-gate-context\.mjs/);
+      return true;
+    });
+    assert.equal(existsSync(plan.planPath), false);
+  });
+});
+
+test("grill-results: a same-head rebuild pins a new file, leaves the first intact, and an edited pin makes the pull stale", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await withScope(root, sources, "#9");
+    const first = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => [grillComment("first", "2026-12-01T00:00:00Z")] });
+    const firstRead = grillRead(first);
+    const firstBytes = await readFile(firstRead.path);
+    const second = await emitJudgeWorkOrder({ ...sources, fetchIssueComments: async () => [grillComment("first", "2026-12-01T00:00:00Z"), grillComment("later", "2026-12-02T00:00:00Z")] });
+    const secondRead = grillRead(second);
+    assert.notEqual(secondRead.path, firstRead.path);
+    assert.match(await readFile(secondRead.path, "utf8"), /later/);
+    assert.deepEqual(await readFile(firstRead.path), firstBytes);
+    await writeFile(secondRead.path, "edited");
+    const result = pull(second, root);
+    assert.equal(refusal(result), "stale_dispatch");
+    assert.match(JSON.parse(result.stdout).error, /grill-results/);
+  });
+});
+
+// r34: without --prior-verdict the emitter derives the prior verdicts from the closed prior-round ledgers.
+const PRIOR_A = "a".repeat(40);
+const PRIOR_B = "b".repeat(40);
+const priorLedger = async (root, { headSha, judgeExecution = null, loggedAt, verdict = "findings_present", seal = false }) => {
+  const file = path.join(root, buildLogPath({ repo: "o/r", pr: 7, gate: "pre_approval_gate", headSha, tmpRoot: "tmp" }));
+  await mkdir(path.dirname(file), { recursive: true });
+  const text = JSON.stringify({ repo: "o/r", pr: 7, gate: "pre_approval_gate", headSha, verdict, loggedAt, roundIdentity: { roundId: "r", judgeExecution, completed: true }, findings: [] });
+  if (seal) await writeSealed(file, text); else await writeFile(file, text);
+  return file;
+};
+const priorVerdict = async (checkout, headSha, judgeExecution, { spec = false } = {}) => {
+  const dir = path.join(checkout, "tmp", "gate-judge", "o-r", "pr-7", `pre_approval_gate-${headSha}`, judgeExecution);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, "judge-verdict.json"), JSON.stringify({ dispositions: [], for: headSha }));
+  if (spec) await writeFile(path.join(dir, "spec-authority-verdict.json"), JSON.stringify({ decisions: [] }));
+  return path.join(dir, "judge-verdict.json");
+};
+const priorReads = (plan, kind = "prior-judge-verdict") => plan.workOrder.requiredReads.filter((read) => read.kind === kind).map((read) => read.path);
+
+test("r34: two closed prior heads pin both verdicts in ledger order and their sibling spec-authority verdicts", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    // The ledger order (loggedAt) is the opposite of the head sort order.
+    await priorLedger(root, { headSha: PRIOR_B, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j2000-bb", loggedAt: "2026-10-02T00:00:00.000Z" });
+    const first = await priorVerdict(root, PRIOR_B, "j1000-aa", { spec: true });
+    const second = await priorVerdict(root, PRIOR_A, "j2000-bb");
+    const plan = await emitJudgeWorkOrder(sources);
+    assert.deepEqual(priorReads(plan), [first, second]);
+    assert.deepEqual(priorReads(plan, "prior-spec-authority-verdict"), [path.join(path.dirname(first), "spec-authority-verdict.json")]);
+    assert.equal(plan.workOrder.authority.priorVerdictDigests.length, 2);
+  });
+});
+
+test("r34: a verdict held only by the second listed checkout is pinned from that checkout", async () => {
+  await withDir(async (root) => withDir(async (linked) => {
+    initGitFixture(root);
+    const worktree = path.join(linked, "wt");
+    spawnSync("git", ["worktree", "add", "-q", "-b", "r34-second", worktree], { cwd: root });
+    const sources = await seed(root);
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    const verdict = await priorVerdict(await realpath(worktree), PRIOR_A, "j1000-aa");
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder(sources)), [verdict]);
+  }));
+});
+
+test("r34: the first round and an unjudged prior ledger pin no prior read and do not refuse", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder(sources)), []);
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: null, loggedAt: "2026-10-01T00:00:00.000Z" });
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder(sources)), []);
+  });
+});
+
+test("r34: a stamped judge execution with no verdict file in any checkout refuses with prior_verdict_unresolvable and names --prior-verdict", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const ledger = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    const err = await emitJudgeWorkOrder(sources).then(() => null, (e) => e);
+    assert.equal(err?.refusal, "prior_verdict_unresolvable");
+    assert.ok(err.message.includes(ledger), err.message);
+    assert.match(err.recovery, /^operator:/);
+    assert.match(err.recovery, /replaces the whole derivation/);
+    assert.match(err.recovery, /gate-judge\/<repo-slug>\/pr-<N>\/<gate>-<head>\/<judgeExecution>\/judge-verdict\.json/);
+    assert.match(err.recovery, /ledger file itself/);
+    assert.match(err.recovery, /no judgeExecution needs none/);
+    assert.match(err.recovery, /round text of the operator focus file/);
+    assert.ok(err.recovery.includes(`--gate pre_approval_gate and --head-sha ${HEAD}`), err.recovery);
+    assert.doesNotMatch(err.recovery, /outputRefs|every prior head/);
+    assert.equal(existsSync(path.join(root, "tmp", "gate-judge", "o-r", "pr-7", `pre_approval_gate-${HEAD}`, "judge-emit-plan.json")), false);
+    // The CLI prints the recovery beside the refusal code.
+    const result = node("scripts/loop/emit-judge-work-order.mjs", ["--repo", "o/r", "--pr", "7", "--gate", "pre_approval_gate", "--head-sha", HEAD, "--findings-file", sources.findingsFile, "--spec-file", sources.specFile, "--identity-file", sources.identityFile], root, await ghEnv(root));
+    const body = JSON.parse(result.stdout || "{}");
+    assert.equal(body.refusal, "prior_verdict_unresolvable");
+    assert.match(body.recovery, /--prior-verdict/);
+    // An unstamped prior ledger adds no refusal; the lost verdict is passed as its ledger and that file is pinned.
+    await priorLedger(root, { headSha: PRIOR_B, judgeExecution: null, loggedAt: "2026-10-02T00:00:00.000Z" });
+    assert.equal((await emitJudgeWorkOrder(sources).then(() => null, (e) => e))?.refusal, "prior_verdict_unresolvable");
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder({ ...sources, priorVerdicts: [ledger] })), [ledger]);
+  });
+});
+
+test("r34: an explicit --prior-verdict replaces the derivation completely", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    await priorLedger(root, { headSha: PRIOR_B, judgeExecution: "j2000-bb", loggedAt: "2026-10-02T00:00:00.000Z" });
+    const explicit = await priorVerdict(root, PRIOR_B, "j2000-bb");
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder({ ...sources, priorVerdicts: [explicit] })), [explicit]);
+  });
+});
+
+test("r34: an unreadable prior ledger refuses naming the file and writes no plan, and a seal failure still throws", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const bad = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z", verdict: "truncated" });
+    const err = await emitJudgeWorkOrder(sources).then(() => null, (e) => e);
+    assert.ok(err?.message.includes(path.basename(bad)), err?.message);
+    assert.equal(err.refusal, undefined);
+    assert.match(err.recovery, /^operator:/);
+    assert.ok(err.recovery.includes(path.dirname(bad)), err.recovery);
+    assert.match(err.recovery, /quarantine-gate-findings-log\.mjs/);
+    assert.match(err.recovery, /--prior-verdict/);
+    assert.doesNotMatch(err.recovery, /repair or remove/);
+    assert.match(err.recovery, /the ledger file itself when it is valid JSON/);
+    assert.match(err.recovery, /gate-judge\/<repo-slug>\/pr-<N>\/<gate>-<head>\/<judgeExecution>\//);
+    assert.match(err.recovery, /gate-fanin\/<repo-slug>\/pr-<N>\/<gate>-<head>\/ledger\.json/);
+    assert.match(err.recovery, /round text of the operator focus file/);
+    assert.ok(err.recovery.includes(`--gate pre_approval_gate and --head-sha ${HEAD}`), err.recovery);
+    assert.equal(existsSync(path.join(root, "tmp", "gate-judge")), false);
+    // A valid-JSON ledger with an unknown verdict is pinned when passed as --prior-verdict.
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder({ ...sources, priorVerdicts: [bad] })), [bad]);
+    await rm(bad);
+    const sealed = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z", seal: true });
+    await writeFile(sealed, "{edited");
+    await assert.rejects(emitJudgeWorkOrder(sources), /gate_artifact_out_of_band_write/);
+  });
+});
+
+test("r34: a zero-finding round still skips the judge when the prior ledger is unresolvable or unreadable", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await writeFile(path.join(root, sources.findingsFile), JSON.stringify({ overallVerdict: "clean", findings: [] }));
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    assert.ok((await emitJudgeWorkOrder(sources)).judgeSkipped);
+    await priorLedger(root, { headSha: PRIOR_B, judgeExecution: "j2000-bb", loggedAt: "2026-10-02T00:00:00.000Z", verdict: "truncated" });
+    assert.ok((await emitJudgeWorkOrder(sources)).judgeSkipped);
+  });
+});
+
+test("r34: an explicit --prior-verdict that is missing still refuses on a zero-finding round", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    await writeFile(path.join(root, sources.findingsFile), JSON.stringify({ overallVerdict: "clean", findings: [] }));
+    await assert.rejects(emitJudgeWorkOrder({ ...sources, priorVerdicts: [path.join(root, "absent.json")] }), /prior-judge-verdict is missing or unreadable/);
+  });
+});
+
+test("r34: a retained .round-n.json ledger is included and a ledger at the current --head-sha is excluded", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const retained = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    await rename(retained, retained.replace(/\.json$/, ".round-1.json"));
+    await priorLedger(root, { headSha: HEAD, judgeExecution: "j3000-cc", loggedAt: "2026-10-03T00:00:00.000Z" });
+    const verdict = await priorVerdict(root, PRIOR_A, "j1000-aa");
+    await priorVerdict(root, HEAD, "j3000-cc");
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder(sources)), [verdict]);
+  });
+});
+
+test("r34: malformed JSON and an empty prior ledger each refuse naming the file", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const bad = await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    for (const text of ["{not json", ""]) {
+      await writeFile(bad, text);
+      const err = await emitJudgeWorkOrder(sources).then(() => null, (e) => e);
+      assert.ok(err?.message.includes(path.basename(bad)), err?.message);
+    }
+  });
+});
+
+test("r34: two checkouts that both hold the verdict pin the first listed checkout's copy", async () => {
+  await withDir(async (root) => withDir(async (linked) => {
+    initGitFixture(root);
+    const worktree = path.join(linked, "wt");
+    spawnSync("git", ["worktree", "add", "-q", "-b", "r34-precedence", worktree], { cwd: root });
+    const sources = await seed(root);
+    await priorLedger(root, { headSha: PRIOR_A, judgeExecution: "j1000-aa", loggedAt: "2026-10-01T00:00:00.000Z" });
+    const first = await priorVerdict(root, PRIOR_A, "j1000-aa");
+    await priorVerdict(await realpath(worktree), PRIOR_A, "j1000-aa");
+    assert.deepEqual(priorReads(await emitJudgeWorkOrder(sources)), [first]);
+  }));
 });

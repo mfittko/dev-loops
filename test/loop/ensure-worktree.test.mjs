@@ -9,6 +9,7 @@ import {
   branchesDiverged,
   ensureWorktree,
   parseEnsureWorktreeCliArgs,
+  runCli,
 } from "../../scripts/loop/ensure-worktree.mjs";
 
 // Scrubbed at the PROCESS level, not just the test's own git() helper: the
@@ -630,6 +631,92 @@ test("ensure: --pr (no --branch) derives pr-<n> and tracks an existing origin/pr
     assert.equal(viaOverride.base, viaPr.base);
     assert.equal(gitOverride("-C", viaOverride.path, "rev-parse", "HEAD").trim(), prSha);
     assert.equal(gitOverride("-C", viaOverride.path, "rev-parse", "--abbrev-ref", "pr-3005@{upstream}").trim(), "origin/pr-3005");
+  } finally {
+    origin.cleanup();
+  }
+});
+
+// runCli --pr resolves the PR head branch; the library default above stays pr-<n>.
+async function runCliJson(argv, lookupPrHead) {
+  let out = "";
+  const io = { write: (chunk) => { out += chunk; return true; } };
+  await runCli(argv, { stdout: io, stderr: io, lookupPrHead });
+  process.exitCode = undefined;
+  return JSON.parse(out.slice(out.indexOf("{")));
+}
+
+test("runCli: --pr without --branch checks out the PR head branch, and a re-run reuses it", async () => {
+  const origin = makeOriginRepo();
+  try {
+    const sha = publishBranch(origin.originGit, "feature-x", "pr work");
+    const { root, git } = cloneRepo(origin.tmp, origin.originDir);
+    const lookup = async () => "feature-x";
+    const first = await runCliJson(["--repo-root", root, "--pr", "4024"], lookup);
+    assert.equal(first.branchOrigin, "tracked-remote");
+    assert.equal(git("-C", first.path, "rev-parse", "HEAD").trim(), sha);
+    assert.equal(git("-C", first.path, "rev-parse", "--abbrev-ref", "feature-x@{upstream}").trim(), "origin/feature-x");
+    const second = await runCliJson(["--repo-root", root, "--pr", "4024"], lookup);
+    assert.equal(second.reused, true);
+    assert.equal(second.branchOrigin, "reused-local");
+  } finally {
+    origin.cleanup();
+  }
+});
+
+test("runCli: an explicit --branch with --pr skips the PR lookup", async () => {
+  const origin = makeOriginRepo();
+  try {
+    publishBranch(origin.originGit, "other", "work");
+    const { root } = cloneRepo(origin.tmp, origin.originDir);
+    const result = await runCliJson(["--repo-root", root, "--pr", "4024", "--branch", "other"], () => assert.fail("lookup must not run"));
+    assert.equal(result.branchOrigin, "tracked-remote");
+  } finally {
+    origin.cleanup();
+  }
+});
+
+test("runCli: a PR lookup failure refuses with the recovery and creates no worktree", async () => {
+  const origin = makeOriginRepo();
+  try {
+    const { root } = cloneRepo(origin.tmp, origin.originDir);
+    const wt = path.join(root, "tmp", "worktrees", "dev-loops", "pr-4024");
+    await assert.rejects(
+      runCliJson(["--repo-root", root, "--pr", "4024"], async () => { throw new Error("gh pr view failed: not found"); }),
+      /PR 4024.*gh pr view failed: not found.*--branch <head branch>/,
+    );
+    // The default lookup, against an origin that names no GitHub repository.
+    await assert.rejects(runCliJson(["--repo-root", root, "--pr", "4024"], undefined), /PR 4024.*no GitHub repository.*--branch <head branch>/);
+    assert.equal(existsSync(wt), false);
+  } finally {
+    origin.cleanup();
+  }
+});
+
+test("runCli: a PR head name that branch normalization rewrites refuses; plain and slashed heads pass", async () => {
+  const origin = makeOriginRepo();
+  try {
+    publishBranch(origin.originGit, "fix/x", "slashed work");
+    const { root, git } = cloneRepo(origin.tmp, origin.originDir);
+    git("remote", "add", "upstream", origin.originDir);
+    const wt = path.join(root, "tmp", "worktrees", "dev-loops", "pr-4024");
+    for (const head of ["origin/feature-x", "refs/heads/feature-x", "refs/remotes/origin/feature-x", "upstream/fix-x"]) {
+      await assert.rejects(runCliJson(["--repo-root", root, "--pr", "4024"], async () => head), /PR 4024.*cannot be checked out by name/);
+      assert.equal(existsSync(wt), false);
+    }
+    const ok = await runCliJson(["--repo-root", root, "--pr", "4024"], async () => "fix/x");
+    assert.equal(ok.branchOrigin, "tracked-remote");
+  } finally {
+    origin.cleanup();
+  }
+});
+
+test("runCli: a worktree left on pr-<n> conflicts with the PR head branch", async () => {
+  const origin = makeOriginRepo();
+  try {
+    publishBranch(origin.originGit, "feature-x", "pr work");
+    const { root } = cloneRepo(origin.tmp, origin.originDir);
+    await ensureWorktree({ repoRoot: root, pr: 4024 });
+    await assert.rejects(runCliJson(["--repo-root", root, "--pr", "4024"], async () => "feature-x"), /worktree conflict/);
   } finally {
     origin.cleanup();
   }

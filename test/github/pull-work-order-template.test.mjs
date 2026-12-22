@@ -207,7 +207,8 @@ test("the lookup form builds the registered template with its digest and writes 
     assert.deepEqual({ status: lookup.status, stdout: lookup.stdout }, { status: 0, stdout: `digest: ${materializationHash(built)}\ntoolchainRoot: ${TOOLCHAIN_ROOT}\n\n${built}` });
     assert.ok(path.isAbsolute(TOOLCHAIN_ROOT), "the lookup names the absolute root its contract paths resolve against");
     assert.equal(existsSync(path.join(root, "tmp")), false, "the lookup writes nothing");
-    const missing = await runMain(["--role", "gate-coordinator"], { cwd: root });
+    unregisterRoleTemplate("docs"); // every role has a template source now, so the fixture drops one
+    const missing = await runMain(["--role", "docs"], { cwd: root });
     assert.equal(missing.status, 1);
     const body = JSON.parse(missing.stdout);
     assert.equal(body.refusal, "role_template_missing");
@@ -230,7 +231,7 @@ test("an unknown role exits 1 with a usage error that lists the registered roles
   for (const argv of [["--role", "nobody"], ["--role", "nobody", IDENTITY]]) {
     const result = await runMain(argv, { cwd: process.cwd() });
     assert.equal(result.status, 1, argv.join(" "));
-    assert.match(result.stderr, /unknown --role "nobody"; the registered roles are coordinator, developer, docs, fixer, judge, quality, refiner, review\n/);
+    assert.match(result.stderr, /unknown --role "nobody"; the registered roles are coordinator, developer, docs, fixer, gate-coordinator, judge, quality, refiner, review\n/);
     assert.match(result.stderr, /Usage: pull-work-order\.mjs/);
   }
 });

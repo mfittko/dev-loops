@@ -74,7 +74,7 @@ test("each pre-PR rule states its invariant with RFC-2119 modality and the right
     ["PRE-PR-ONE-FRESH-REVIEWER", /MUST/, ["exactly ONE", "fresh-context", "general-purpose", "brief", "artifact paths", "read-only evidence rule","file:line or test path:line read", "MUST NOT prescribe `sed`, a pipe to `head`, or test execution"]],
     ["PRE-PR-BOUNDED-TWO-ROUNDS", /MUST NOT/, ["one general-purpose reviewer per round", "two", "reviewer"]],
     ["PRE-PR-EPHEMERAL-NO-ARTIFACTS", /MUST NOT/, ["pull request", "comment", "review thread", "copilot"]],
-    ["PRE-PR-MODEL-CONFIG-RESOLVED", /MUST/, ["resolveRoleModel", "pre-push-reviewer", "non-null"]],
+    ["PRE-PR-MODEL-CONFIG-RESOLVED", /MUST/, ["gate resolve-role --role pre-push-reviewer --harness <claude|pi>", "Only exit 0 permits the dispatch", "non-null"]],
     ["PRE-PR-GATE-STILL-AUTHORITY", /MUST/, ["pre-filter", "draft_gate", "pre_approval_gate", "authority"]],
     ["PRE-PR-NOT-GATE-EVIDENCE", /MUST NOT/, ["gate evidence", "ledger"]],
   ];
@@ -279,6 +279,7 @@ test("PRE-PR-BEFORE-FIRST-PUSH names the pr create guard, its error code and the
   assert.ok(flat.includes("`--head`"), "rule must name the head the record binds to");
   const skill = readRepo(SKILL).replace(/\s+/g, " ");
   assert.ok(skill.includes("`pr create` (lightweight included) refuses without it"), "SKILL step 11b must cover --lightweight");
+  assert.ok(skill.includes("gate resolve-role --role pre-push-reviewer --harness <claude|pi>"), "SKILL step 11b must name the role-model resolver for Claude and Pi");
   assert.ok(!skill.includes("loop pre-pr-review --verdict"), "SKILL must not repeat the full writer command line");
   assert.ok(!readRepo("skills/docs/copilot-loop-operations.md").includes("loop pre-pr-review"), "operations doc must point to the rule, not the writer");
 });

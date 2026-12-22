@@ -133,6 +133,59 @@ test("commentIssue: a posted grill results comment is recognised and a posted pl
   assert.equal(detectSpecChangedSinceGrill({ comments }), false);
 });
 
+test("commentIssue: an --operator-input comment is posted unmarked and counts after the latest results comment", async () => {
+  const post = async (options) => {
+    const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
+    await commentIssue({ repo: "o/n", issue: 7, ...options }, { run });
+    return calls[0][6];
+  };
+  const results = await post({ body: `${GRILL_HEADING}\n\nNo gaps.` });
+  const relayed = await post({ body: "operator adds: also cover X", operatorInput: true });
+  assert.equal(relayed, "operator adds: also cover X");
+  const comments = [
+    { body: results, createdAt: "2026-12-01T00:00:00Z" },
+    { body: relayed, createdAt: "2026-12-02T00:00:00Z" },
+  ];
+  assert.equal(detectSpecChangedSinceGrill({ comments }), true);
+});
+
+for (const [name, body, pattern] of [
+  ["a dev-loops marker first line", `\n${MARKER}\nnote`, /--operator-input refused/],
+  ["a grill results heading first line", `${GRILL_HEADING}\n\nNo gaps.`, /--operator-input refused/],
+  ["an operator-owned line", "note\napprove merge", /^OPERATOR-OWNED-LINE: /],
+]) {
+  test(`runCli: --operator-input refuses ${name} with no gh call`, async () => {
+    const { run, calls } = stubGh([]);
+    const stderr = captureStream();
+    const code = await runCli(["--repo", "o/n", "--issue", "7", "--operator-input", "--body", body], { run, stderr, stdout: captureStream() });
+    assert.equal(code, 1);
+    assert.equal(calls.length, 0);
+    assert.match(JSON.parse(stderr.get()).error, pattern);
+  });
+}
+
+test("parseCommentIssueCliArgs: --operator-input is a bare flag, any =value is a parse error", () => {
+  const base = ["--repo", "o/n", "--issue", "7", "--body", "hi"];
+  assert.equal(parseCommentIssueCliArgs(base).operatorInput, false);
+  assert.equal(parseCommentIssueCliArgs([...base, "--operator-input"]).operatorInput, true);
+  for (const flag of ["--operator-input=true", "--operator-input=false", "--operator-input="]) {
+    assert.throws(() => parseCommentIssueCliArgs([...base, flag]), /--operator-input takes no value/);
+  }
+});
+
+test("runCli: --operator-input=<value> exits 1 with no gh call", async () => {
+  const { run, calls } = stubGh([]);
+  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "hi", "--operator-input=1"], { run, stderr: captureStream(), stdout: captureStream() });
+  assert.equal(code, 1);
+  assert.equal(calls.length, 0);
+});
+
+test("runCli: --help names the --operator-input marker exception", async () => {
+  const stdout = captureStream();
+  assert.equal(await runCli(["--help"], { stdout }), 0);
+  assert.match(stdout.get(), /Marker: [^]*unless `--operator-input` is set, which posts the body unmarked so that it counts/);
+});
+
 test("commentIssue: reads the body from --body-file", async () => {
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-"));
   try {
@@ -199,18 +252,21 @@ test("runCli: --jq extracts the comment URL", async () => {
 const GRILL_CLEAN_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n";
 const GRILL_CLEAN_RESULTS = `${GRILL_HEADING}\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected`;
 
-async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove }) {
+async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove, assignees = [], listing = null }) {
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-board-"));
   try {
     if (withBoard) await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
     const calls = [];
     const reordered = [];
-    const inner = boardRunChild({ board, failOn, repo: "o/n" });
+    const inner = boardRunChild({ board, failOn, repo: "o/n", labels });
     let lookups = 0;
     const run = async (cmd, args, env) => {
       calls.push(args);
       const query = args.find((arg) => arg.startsWith("query=")) ?? "";
       if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees }), stderr: "" };
+      if (args[0] === "api" && args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "viewerlogin" }), stderr: "" };
+      if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
       if (args[0] === "api" && args[1] === "repos/o/n/issues/7" && failLabels) return { code: 1, stdout: "", stderr: "gh: simulated labels failure" };
       if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr, labels }), stderr: "" };
       if (query.includes("lastEditedAt")) {
@@ -221,6 +277,9 @@ async function postGrillResults({ labels = ["prio:1"], pr = false, board = new M
         reordered.push(args);
         if (failReorder) return { code: 1, stdout: "", stderr: "gh: simulated reorder failure" };
         return { code: 0, stdout: JSON.stringify({ data: { updateProjectV2ItemPosition: { clientMutationId: null } } }), stderr: "" };
+      }
+      if (listing && query.includes("orderBy:{field:POSITION")) {
+        return { code: 0, stdout: JSON.stringify({ data: { node: { items: { nodes: listing, pageInfo: { hasNextPage: false, endCursor: null } } } } }), stderr: "" };
       }
       if (query.includes("projectItems(") && ++lookups === 2) beforeMove?.(board);
       return inner(cmd, args, env);
@@ -234,18 +293,49 @@ async function postGrillResults({ labels = ["prio:1"], pr = false, board = new M
   }
 }
 
-test("runCli: a grill-clean prio:1 issue with no card is added to Next Up and not reordered", async () => {
-  const r = await postGrillResults({ labels: ["prio:1"] });
+const nextUpCard = (number, ...labels) => ({
+  id: `PVTI_${number}`,
+  fieldValues: { nodes: [{ field: { id: "PVTSSF_status", name: "Status" }, name: "Next Up" }] },
+  content: { __typename: "Issue", number, repository: { nameWithOwner: "o/n" }, labels: { nodes: labels.map((name) => ({ name })) } },
+});
+const hasField = (args, field) => args.includes(field);
+
+test("runCli: a grill-clean prio:1 issue with no card is added to Next Up and placed after the last prio:1 card", async () => {
+  const listing = [nextUpCard(1, "prio:0"), nextUpCard(2, "prio:1"), nextUpCard(3, "prio:2")];
+  const r = await postGrillResults({ labels: ["prio:1"], listing });
   assert.equal(r.code, 0);
   assert.equal(r.board.get(7), "Next Up");
-  assert.equal(r.reordered.length, 0);
+  assert.equal(r.reordered.length, 1);
+  assert.ok(hasField(r.reordered[0], "afterId=PVTI_2"));
   assert.equal(r.stderr, "");
 });
 
-test("runCli: a grill-clean prio:0 issue moves from Backlog to Next Up and to the top", async () => {
-  const r = await postGrillResults({ labels: ["prio:0", "bug"], board: new Map([[7, "Backlog"]]) });
+test("runCli: a grill-clean prio:0 issue moves from Backlog to Next Up and lands above every prio:1 card with one position call", async () => {
+  const listing = [nextUpCard(1, "prio:0"), nextUpCard(2, "prio:1")];
+  const r = await postGrillResults({ labels: ["prio:0", "bug"], board: new Map([[7, "Backlog"]]), listing });
   assert.equal(r.board.get(7), "Next Up");
   assert.equal(r.reordered.length, 1);
+  assert.ok(hasField(r.reordered[0], "afterId=PVTI_1"));
+  // r.reordered.length === 1 above is the check: the single position call is the placement.
+});
+
+test("runCli: a grill-clean prio:0 unassigned issue gets @me before the card moves", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Backlog"]]) });
+  const edit = r.calls.findIndex((args) => args[0] === "issue" && args[1] === "edit");
+  assert.ok(edit >= 0, "expected an issue edit");
+  assert.deepEqual(r.calls[edit].slice(-2), ["--add-assignee", "@me"]);
+  assert.ok(edit < r.calls.findIndex((args) => args.join(" ").includes("updateProjectV2ItemFieldValue")), "the assignee write must precede the board write");
+  assert.equal(r.board.get(7), "Next Up");
+});
+
+test("runCli: a grill-clean issue assigned to another human is refused with no write and the post still succeeds", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Backlog"]]), assignees: [{ login: "alice" }] });
+  assert.equal(r.code, 0);
+  assert.equal(JSON.parse(r.stdout).commentUrl, COMMENT_URL);
+  assert.equal(r.stderr.trim().split("\n").length, 1);
+  assert.match(r.stderr, /board: grill-clean promotion failed: .*QUEUE-NEXT-UP-OWNERSHIP.*alice.*dev-loops loop startup --pr <pr> --review/);
+  assert.equal(r.board.get(7), "Backlog");
+  assert.equal(r.calls.some((args) => (args[0] === "issue" && args[1] === "edit") || args.join(" ").includes("updateProjectV2ItemFieldValue")), false);
 });
 
 for (const column of ["In Progress", "Done", "On hold", "Next Up"]) {
@@ -258,10 +348,10 @@ for (const column of ["In Progress", "Done", "On hold", "Next Up"]) {
   });
 }
 
-test("runCli: a prio:0 card already in Next Up goes to the top", async () => {
+test("runCli: a prio:0 card already in Next Up keeps its position", async () => {
   const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Next Up"]]) });
   assert.equal(r.board.get(7), "Next Up");
-  assert.equal(r.reordered.length, 1);
+  assert.equal(r.reordered.length, 0);
 });
 
 for (const column of ["In Progress", "Done", "On hold"]) {
@@ -300,6 +390,7 @@ test("runCli: a board failure writes one stderr line and the post still exits 0 
 for (const [name, opts, pattern] of [
   ["a move failure on a present card", { labels: ["prio:1"], board: new Map([[7, "Backlog"]]), failOn: "updateProjectV2ItemFieldValue" }, /simulated board failure/],
   ["a reorder failure after a successful move", { labels: ["prio:0"], board: new Map([[7, "Backlog"]]), failReorder: true }, /simulated reorder failure/],
+  ["a placement failure on a missing card (queue reorder)", { labels: ["prio:0"], failReorder: true }, /queue reorder/],
   ["a failed labels read", { labels: ["prio:0"], failLabels: true }, /simulated labels failure/],
 ]) {
   test(`runCli: ${name} writes one stderr line and exits 0`, async () => {
@@ -322,6 +413,8 @@ test("runCli: run from a checkout subdirectory, the grill-clean card still moves
     const run = async (cmd, args, env) => {
       const query = args.find((arg) => arg.startsWith("query=")) ?? "";
       if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees: [] }), stderr: "" };
+      if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
       if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr: false, labels: ["prio:1"] }), stderr: "" };
       if (query.includes("lastEditedAt")) {
         return { code: 0, stdout: JSON.stringify({ body: GRILL_CLEAN_BODY, lastEditedAt: null, comments: { nodes: [{ body: GRILL_CLEAN_RESULTS, createdAt: "2026-12-01T00:00:00Z" }] } }), stderr: "" };
