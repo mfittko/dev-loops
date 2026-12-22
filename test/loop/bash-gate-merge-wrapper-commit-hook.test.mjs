@@ -197,3 +197,45 @@ test("a lane nested inside an outer repository is found from the outer cwd", asy
     assertDenied(bash(outer, `git -C ${wt} commit -am x`), "outer repository cwd");
   });
 });
+
+test("an absolute path in another root does not stop the check of a dirty lane cwd", async () => {
+  await withLanes((root, wt) => {
+    edit(wt);
+    assertDenied(bash(wt, `git commit -a -F ${root}/tmp/msg.txt`), "message file in the main checkout");
+    assertDenied(bash(wt, `git add . && git commit -m x --template=${root}/.gitignore`), "template in the main checkout");
+  });
+});
+
+test("a relative lane path from the main checkout cwd is checked", async () => {
+  await withLanes((root, wt) => {
+    edit(wt);
+    assertDenied(bash(root, "cd tmp/worktrees/one && git add . && git commit -m x"), "cd");
+    assertDenied(bash(root, "git -C tmp/worktrees/one commit -am x"), "git -C");
+    assert.equal(bash(root, "git -C tmp/worktrees/two commit -am x").decision, "allow", "clean lane");
+  });
+});
+
+test("a relative file path does not add a dirty main checkout to a nested lane commit", async () => {
+  await withLanes((root, wt) => {
+    edit(root);
+    assert.equal(bash(root, `git -C ${wt} add scripts/github && git -C ${wt} commit -m x`).decision, "allow");
+  });
+});
+
+test("a timed out git worktree list from a named path fails closed", async () => {
+  await withLanes((root, wt) => {
+    const stub = stubGit(root, "never");
+    const bin = path.join(root, "tmp", "bin", "git");
+    fs.writeFileSync(bin, fs.readFileSync(bin, "utf8").replace("#!/bin/sh\n", `#!/bin/sh\ncase "$*" in *"-C ${wt} worktree list"*) exec sleep 10;; esac\n`));
+    const result = bash(path.dirname(root), `git -C ${wt} commit -m x`, "developer", stub.extraEnv);
+    assertDenied(result, "timeout");
+    assert.ok(result.reason.includes("git worktree list failed"), result.reason);
+  });
+}, 30000);
+
+test("a named path in no repository adds no root", async () => {
+  await withLanes((root) => {
+    const outside = path.dirname(root);
+    assert.equal(bash(outside, `git -C ${outside}/not-a-repo commit -m x`).decision, "allow");
+  });
+});
