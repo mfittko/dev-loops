@@ -951,6 +951,7 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "case y in a) repeat 3\nsleep 1;; esac",
     "echo a) sh -c y b) repeat 3\nsleep 1", // the first body's payload scan keeps the segment's `repeat` read
     `while true; do ${"a) eval ".repeat(40)}sleep 1; done`,
+    `while true; do ${"a) eval ".repeat(100)}sleep 1; done`, // past the body `eval` budget: fail closed
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
     "for x ($l) echo sleep",
@@ -1762,6 +1763,12 @@ test("commandContainsTimeoutWrappedSanctionedTool flags timeout in front of sanc
   ]) {
     assert.equal(commandContainsTimeoutWrappedSanctionedTool(cmd), false, cmd);
   }
+});
+
+test("the sleep-loop body read stays fast on a long run of substitution words", () => {
+  const started = performance.now();
+  assert.equal(commandContainsDetachedWaitTool(`echo ${"$(x) ".repeat(2000)}`), false);
+  assert.ok(performance.now() - started < 500, "one body read per `)` word must not rescan the segment");
 });
 
 test("commandContainsTimeoutWrappedSanctionedTool stays linear on long path-like heads (no regex blowup)", () => {

@@ -1801,6 +1801,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * A `sh|bash|zsh|dash|ksh [flags] -c` payload is found after wrappers only, so `env -i`, `nice -n` and `xargs -I{}` do not hide it and `echo bash -c ...` is text.
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
  * A command after an unquoted `)` (a case label, a zsh word list such as `for x (...)`, an arithmetic header such as `for ((...))`) is read as a body segment.
+ * More than 8 distinct `eval` payloads from body segments deny the command (fail closed).
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
@@ -1829,8 +1830,15 @@ export function commandIsSleepLoop(command) {
     if (k >= words.length) return { j: k, head: undefined };
     const w = [words[k].replace(/^(?:do|then|else)(?=\()/, "").replace(/^\(+/, ""), ...words.slice(k + 1)]; // `do(sleep`: the keyword glued to a subshell
     const rest = stripLeadingWrappers(w.join(" "));
+    // The last suffix that strips to `rest`. Stripping never lengthens, so shorter suffixes are not tried.
     let j = 0;
-    for (let i = 0; i < w.length; i++) if (stripLeadingWrappers(w.slice(i).join(" ")) === rest) j = i;
+    for (let i = w.length - 1, len = -1; i >= 0; i--) {
+      len += w[i].length + 1;
+      if (len >= rest.length && stripLeadingWrappers(w.slice(i).join(" ")) === rest) {
+        j = i;
+        break;
+      }
+    }
     const head = rest.split(/\s+/, 1)[0];
     // zsh `repeat <n> cmd` may keep the body in the same segment: mark the loop and read the word after the count as the head.
     // A line continuation leaves an empty word, so both reads skip empty words.
@@ -1857,20 +1865,42 @@ export function commandIsSleepLoop(command) {
   const LOOP = /^(?:while|until|for)(?:$|\()/;
   // `)` words make suffix payloads of each other, so scan each payload once.
   const scanned = new Set();
-  // A nested read re-reads words of one segment: it keeps that segment's `moreSegments` and skips the scans the segment already runs.
-  const flat = (segs, text, nested = false) => {
+  const bodyEvals = new Set();
+  const flat = (segs, text) => {
     for (const seg of segs) {
-      if (!nested) moreSegments = seg !== segs.at(-1);
+      moreSegments = seg !== segs.at(-1);
       const words = seg.words.map((w) => w.value);
-      const { j, head } = headAt(words, 0);
-      heads.push(LOOP.test(head ?? "") ? "while" : head);
-      const read = (list) => {
-        const more = moreSegments; // a payload scan inside the read overwrites it
-        flat([{ ...seg, words: list }], text, true);
-        moreSegments = more;
+      const payloads = [];
+      const conditions = new Set();
+      let shellFrom = Infinity; // every word from here on is already a payload
+      // Read the command that starts at word k.
+      const readAt = (k) => {
+        const { j, head } = headAt(words, k);
+        heads.push(LOOP.test(head ?? "") ? "while" : head);
+        // The condition runs as a command: scan it like a body command (wrappers, `sh -c` and `eval` payloads).
+        if (/^(?:while|until)$/.test(head ?? "") && j + 1 < words.length && !conditions.has(j + 1)) {
+          conditions.add(j + 1);
+          readAt(j + 1);
+        }
+        if (head === "eval") {
+          // Each body `eval` payload is a suffix of the segment: past 8 of them, fail closed to keep the cost linear.
+          if (bodyEvals.size > 8) heads.push("while", "sleep");
+          else {
+            const p = words.slice(j + 1 + +(words[j + 1] === "--")).join(" ");
+            payloads.push(p);
+            if (k > 0) bodyEvals.add(p);
+          }
+        }
+        // A shell in command position (found by headAt through stripLeadingWrappers, so `echo bash -c '...'` stays text):
+        // every argument and heredoc body is payload.
+        if (SLEEP_LOOP_SHELLS.has(base(head ?? ""))) {
+          for (let x = j + 1; x < Math.min(shellFrom, words.length); x++) payloads.push(words[x]);
+          if (shellFrom === Infinity) for (const h of seg.heredocs) payloads.push(h.body);
+          shellFrom = Math.min(shellFrom, j + 1);
+        }
+        return head;
       };
-      // The condition runs as a command: scan it like a body command (wrappers, `sh -c` and `eval` payloads).
-      if (/^(?:while|until)$/.test(head ?? "") && j + 1 < words.length) read(seg.words.slice(j + 1));
+      const head = readAt(0);
       // A loop opened mid-segment: after a `{` (function body) or inside `<(` / `>(` (process substitution).
       words.forEach((w, i) => {
         const open = i > 0 && (words[i - 1] === "{" || /^[\w.-]+\(\)\{$/.test(words[i - 1])) && !seg.words[i - 1].single && !seg.words[i - 1].double && !seg.words[i - 1].ansi; // a quoted `{` is text
@@ -1879,18 +1909,23 @@ export function commandIsSleepLoop(command) {
         if (/^[<>]\(/.test(w) && !seg.words[i].single && !seg.words[i].double) heads.push(headAt([w.replace(/^[<>]\(+/, ""), ...words.slice(i + 1)], 0).head); // `<(sleep 5)`: the executable head
       });
       // The text after an unquoted `)` is a body: a `case` arm label, a zsh word list `for x (...)` or an arithmetic header `for ((...))`.
-      if (!nested) words.forEach((w, i) => {
+      words.forEach((w, i) => {
         if (!seg.words[i].raw.replace(/\$'(?:[^'\\]|\\.)*'|'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs, "").includes(")")) return;
         const tail = w.slice(w.lastIndexOf(")") + 1);
-        read([...(tail ? [{ ...seg.words[i], value: tail }] : []), ...seg.words.slice(i + 1)]);
+        if (!tail) {
+          if (i + 1 < words.length) readAt(i + 1);
+          return;
+        }
+        words[i] = tail; // read the body in place: a copy per `)` word is quadratic
+        if (/^[<>]\(/.test(tail) && !seg.words[i].single && !seg.words[i].double) {
+          if (LOOP.test(tail.replace(/^[<>]?\(+/, ""))) heads.push("while");
+          heads.push(headAt([tail.replace(/^[<>]\(+/, ""), ...words.slice(i + 1)], 0).head);
+        }
+        readAt(i);
+        words[i] = w;
       });
-      const payloads = [];
-      if (head === "eval") payloads.push(words.slice(j + 1 + +(words[j + 1] === "--")).join(" "));
-      // A shell in command position (found by headAt through stripLeadingWrappers, so `echo bash -c '...'` stays text):
-      // every argument, heredoc body, here-string and pipe producer feeding it is payload.
+      // Pipe producers that feed a shell are payload too.
       if (SLEEP_LOOP_SHELLS.has(base(head ?? ""))) {
-        for (const w of words.slice(j + 1)) payloads.push(w);
-        for (const h of seg.heredocs) payloads.push(h.body);
         for (let cur = seg; cur; ) {
           const prev = segs[segs.indexOf(cur) - 1];
           if (!prev || !/(?:^|[^|])\|(?!\|)|\|&/.test(text?.slice(cur.start, cur.words[0].start) ?? "")) break;
@@ -1909,7 +1944,7 @@ export function commandIsSleepLoop(command) {
           flatTicks(t.ticks);
         } else if (commandIsSleepLoop(p)) heads.push("while", "sleep");
       }
-      if (!nested) for (const w of seg.words) for (const s of w.subs) flat(s.segments, text);
+      for (const w of seg.words) for (const s of w.subs) flat(s.segments, text);
     }
   };
   // The tokenizer keeps a backtick substitution as text: read its body, with one level of `\` escapes removed, as shell.
