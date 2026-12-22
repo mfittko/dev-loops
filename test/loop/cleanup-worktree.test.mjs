@@ -464,6 +464,112 @@ test("cleanup --branch: gitignored content under tmp/ does not block the removal
   }
 });
 
+// ---------------------------------------------------------------------------
+// deleteMergedBranch
+// ---------------------------------------------------------------------------
+
+const hasBranch = (main, branch) => git(main, ["branch", "--list", branch]).trim() !== "";
+
+// A repo with worktree issue-7; `merged` is the branch tip that the merge saw.
+function mergedRepo(run) {
+  const { base, main, paths } = makeRepo([{ dir: "issue-7", branch: "issue-7" }]);
+  try {
+    const merged = git(main, ["rev-parse", "issue-7"]).trim();
+    run({ base, main, wt: paths["issue-7"], merged });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+}
+
+const cleanMerged = (main, headSha, opts) =>
+  cleanupWorktree({ repoRoot: main, branch: "issue-7", headSha, deleteMergedBranch: true }, opts);
+
+test("deleteMergedBranch: deletes the branch after removing its worktree", () => mergedRepo(({ main, wt, merged }) => {
+  const res = cleanMerged(main, merged);
+  assert.equal(res.removed, wt);
+  assert.deepEqual(res.branch, { deleted: true, reason: "deleted" });
+  assert.equal(hasBranch(main, "issue-7"), false);
+}));
+
+test("deleteMergedBranch: deletes the branch when no linked worktree has it", () => mergedRepo(({ main, wt, merged }) => {
+  git(main, ["worktree", "remove", wt]);
+  const res = cleanMerged(main, merged);
+  assert.equal(res.removed, null);
+  assert.equal(res.branch.deleted, true);
+  assert.equal(hasBranch(main, "issue-7"), false);
+}));
+
+test("deleteMergedBranch: keeps a branch that the main checkout or an outside worktree holds", () => {
+  for (const where of ["main", "outside"]) {
+    mergedRepo(({ base, main, wt, merged }) => {
+      git(main, ["worktree", "remove", wt]);
+      const holder = where === "main" ? main : path.join(base, "outside");
+      git(main, where === "main" ? ["checkout", "-q", "issue-7"] : ["worktree", "add", "-q", holder, "issue-7"]);
+      const res = cleanMerged(main, merged);
+      assert.equal(res.ok, true);
+      assert.equal(res.branch.deleted, false, where);
+      assert.equal(res.branch.reason, `kept: ${holder} has issue-7 checked out`);
+      assert.equal(hasBranch(main, "issue-7"), true);
+    });
+  }
+});
+
+test("deleteMergedBranch: keeps a branch whose tip is past the merged head", () => mergedRepo(({ main, wt, merged }) => {
+  git(wt, ["commit", "-q", "--allow-empty", "-m", "unpushed"]);
+  git(main, ["worktree", "remove", wt]);
+  const res = cleanMerged(main, merged);
+  assert.equal(res.ok, true);
+  assert.equal(res.branch.deleted, false);
+  assert.match(res.branch.reason, /not the merged head/);
+  assert.equal(hasBranch(main, "issue-7"), true);
+}));
+
+test("deleteMergedBranch: a HEAD-mismatch skip keeps the worktree and the branch", () => mergedRepo(({ main, wt, merged }) => {
+  git(wt, ["commit", "-q", "--allow-empty", "-m", "unpushed"]);
+  const res = cleanMerged(main, merged);
+  assert.equal(res.removed, null);
+  assert.equal(res.branch.deleted, false);
+  assert.match(res.branch.reason, /checked out/);
+  assert.equal(hasBranch(main, "issue-7"), true);
+}));
+
+test("deleteMergedBranch: a failed worktree list keeps the branch", () => mergedRepo(({ base, main, wt, merged }) => {
+  git(main, ["worktree", "remove", wt]);
+  const gitPath = writeGitStub(base, { logFile: path.join(base, "git.log"), failSubcommand: "worktree" });
+  const res = cleanMerged(main, merged, { gitCommand: gitPath });
+  assert.equal(res.branch.deleted, false);
+  assert.match(res.branch.reason, /cannot list worktrees.*stub worktree failure/);
+  assert.equal(hasBranch(main, "issue-7"), true);
+}));
+
+test("deleteMergedBranch: a failed update-ref keeps ok true and names the recovery", () => {
+  for (const failSubcommand of ["update-ref", "rev-parse"]) {
+    mergedRepo(({ base, main, merged }) => {
+      const gitPath = writeGitStub(base, { logFile: path.join(base, "git.log"), failSubcommand });
+      const res = cleanMerged(main, merged, { gitCommand: gitPath });
+      assert.equal(res.ok, true);
+      assert.equal(res.branch.deleted, false);
+      assert.ok(res.branch.reason.includes(`run \`git update-ref -d refs/heads/issue-7 ${merged}\` from the main checkout`), res.branch.reason);
+      assert.equal(hasBranch(main, "issue-7"), true);
+    });
+  }
+});
+
+test("deleteMergedBranch: a missing branch or merged head SHA deletes nothing", () => mergedRepo(({ main, merged }) => {
+  assert.match(cleanMerged(main, undefined).branch.reason, /no branch and merged head SHA/);
+  assert.equal(hasBranch(main, "issue-7"), true);
+  git(main, ["branch", "-q", "-D", "issue-7"]);
+  assert.deepEqual(cleanMerged(main, merged).branch, { deleted: false, reason: "skipped: no local branch issue-7" });
+}));
+
+test("cleanup CLI: --branch with --head-sha removes the worktree and keeps the branch", () => mergedRepo(({ main, wt, merged }) => {
+  const script = path.resolve(import.meta.dirname, "../../scripts/loop/cleanup-worktree.mjs");
+  const out = JSON.parse(execFileSync("node", [script, "--repo-root", main, "--branch", "issue-7", "--head-sha", merged], { encoding: "utf8" }));
+  assert.equal(out.removed, wt);
+  assert.equal("branch" in out, false);
+  assert.equal(hasBranch(main, "issue-7"), true);
+}));
+
 test("cleanup: skips a target that contains a protected path", () => {
   const { base, main, paths } = makeRepo([{ dir: "issue-7", branch: "issue-7" }]);
   try {
