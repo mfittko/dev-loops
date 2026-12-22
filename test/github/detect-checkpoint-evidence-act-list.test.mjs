@@ -40,7 +40,7 @@ function actListEnforcement(actList) {
 test("buildPreMergeGateCheck refuses a non-empty act list and names the ledger and items", () => {
   const check = buildPreMergeGateCheck(cleanEvidenceFor(HEAD), 0, null, actListEnforcement({ open: { path: "/w/tmp/ledger.json", items: [ACT_ITEM] } }));
   assert.equal(check.ok, false);
-  assert.deepEqual(check.failures, [`pre_approval_gate: judge act list is not empty in /w/tmp/ledger.json (1 open act item(s): [medium] retry loop never backs off); fix each item and re-gate, or, for an item closed without a commit, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict; for an item the operator rejected, rerun with --operator-focus-file <path>; for an item the fixer declined, ask the operator for a \`reject:\` decision, record it in that file for the item's fingerprint (${fingerprintFinding(ACT_ITEM)}, in item order) and rerun with the flag (GATE-COMMENT-VERDICT-VALUES)`]);
+  assert.deepEqual(check.failures, [`pre_approval_gate: judge act list is not empty in /w/tmp/ledger.json (1 open act item(s): [medium] retry loop never backs off); fix each item and re-gate, or, for an item closed without a commit that the fixer did not decline, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict; for an item the operator rejected, rerun with --operator-focus-file <path>; an operator \`defer\` does not close an item at this check, and the operator may change it to \`reject:\`; for an item the fixer declined, ask the operator for a \`reject:\` decision, record it in that file for the item's fingerprint (${fingerprintFinding(ACT_ITEM)}, in item order) and rerun with the flag (GATE-COMMENT-VERDICT-VALUES)`]);
 });
 
 test("the act-list check drops the act items the focus file rejects and keeps a deferred one with the reject: recovery", async () => {
@@ -50,6 +50,7 @@ test("the act-list check drops the act items the focus file rejects and keeps a 
     const { enforcement, check } = await probe(repo, CONFIG_NO_FANOUT, PA_MARKER, rejected);
     assert.deepEqual(enforcement.actList.open.items.map((f) => f.summary), ["deferred item"]);
     assert.ok(check.failures.some((f) => f.includes("1 open act item(s)") && f.includes("`reject:` decision")), JSON.stringify(check.failures));
+    assert.ok(check.failures.some((f) => f.includes("an operator `defer` does not close an item at this check, and the operator may change it to `reject:`")), JSON.stringify(check.failures));
   });
   await withLedgerRepos([{ findings: [ACT_ITEM] }], async (repo) => {
     const { check } = await probe(repo, CONFIG_NO_FANOUT, PA_MARKER, new Set([fingerprintFinding(ACT_ITEM)]));
