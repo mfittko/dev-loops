@@ -1790,12 +1790,12 @@ export function tokenizeShellCommand(command) {
 }
 
 /** A loop keyword as a whole word that no hyphen touches (`git for-each-ref` is not a loop). */
-const LOOP_KEYWORD_RE = /(?<![\w-])(?:while|until|for)(?![\w-])/i;
+const LOOP_KEYWORD_RE = /(?<![\w-])(?:while|until|for|repeat|select|foreach)(?![\w-])/i;
 
 const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 
 /**
- * Whether COMMAND holds a `while`/`until`/`for` loop whose body runs `sleep`, whatever the loop condition.
+ * Whether COMMAND holds a `while`/`until`/`for`/`repeat`/`select`/`foreach` loop whose body runs `sleep`, whatever the loop condition.
  * Reads tokenizer segments, so quoted literals and data heredoc bodies (`dataHeredocs`) never count; an executed heredoc body, `eval` and `sh|bash|zsh -c`
  * payloads are checked again as shell. An incomplete parse fails closed on raw text.
  * A `sh|bash|zsh|dash|ksh [flags] -c` payload is found after wrappers only, so `env -i`, `nice -n` and `xargs -I{}` do not hide it and `echo bash -c ...` is text.
@@ -1830,10 +1830,16 @@ export function commandIsSleepLoop(command) {
     const rest = stripLeadingWrappers(w.join(" "));
     let j = 0;
     for (let i = 0; i < w.length; i++) if (stripLeadingWrappers(w.slice(i).join(" ")) === rest) j = i;
-    return { j: k + j, head: rest.split(/\s+/, 1)[0] };
+    const head = rest.split(/\s+/, 1)[0];
+    // zsh `repeat <n> cmd` keeps the body in the same segment: mark the loop and read the word after the count as the head.
+    if (head === "repeat") {
+      heads.push("while");
+      return headAt(words, k + j + 2);
+    }
+    return { j: k + j, head };
   };
   const base = (w) => w.replace(/^[<>]?\(+/, "").replace(/^.*\//, "");
-  const LOOP = /^(?:while|until|for)(?:$|\()/;
+  const LOOP = /^(?:while|until|for|select|foreach)(?:$|\()/;
   const flat = (segs, text) => {
     for (const seg of segs) {
       const words = seg.words.map((w) => w.value);
