@@ -29,7 +29,7 @@ import {
   projectSubmittedReviewFacts,
 } from "@dev-loops/core/loop/merge-approval";
 import { consumeMergeOwnerGrant, filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
-import { isClaudeHarness, resolveNativeCodexContext } from "@dev-loops/core/loop/run-context";
+import { isClaudeHarness, NATIVE_PI_SESSION_MARKER, resolveNativeCodexContext } from "@dev-loops/core/loop/run-context";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";
 import { summarizeCopilotReviews, resolveDraftGateRoundResetMs } from "@dev-loops/core/github/copilot-helpers";
 import { isCopilotReviewObservableViaGraphql } from "./request-copilot-review.mjs";
@@ -149,7 +149,7 @@ Optional:
                                recovery. Without the flag every bullet is filed.
 
 Preconditions (each refuses with a machine-readable reason naming the failing one):
-  merge_owner_required (under CLAUDECODE=1 or PI_SESSION_ID, a merge run needs a
+  merge_owner_required (under CLAUDECODE=1 or ${NATIVE_PI_SESSION_MARKER}, a merge run needs a
   one-use grant that the Bash gate hook writes for a main-session command that
   names this script; checked before the first GitHub read; a verified native Codex
   child without either marker always refuses; --check needs no grant),
@@ -956,7 +956,7 @@ const MERGE_OWNER_DIR_RECOVERY = "remove <approval directory>/merge-owner or set
 // Returns the merge_owner_required refusal ({ reason, recovery }) or null. A spelling check in a hook cannot see every way a shell names
 // this file, so the run itself requires the main session's grant. --check never refuses; it only spends the grant its command produced.
 function resolveMergeOwnerRefusal(options, { env, now, consumeGrant, resolveCodexContext }) {
-  if (!isClaudeHarness(env) && !env.PI_SESSION_ID) {
+  if (!isClaudeHarness(env) && !env[NATIVE_PI_SESSION_MARKER]) {
     if (options.check || resolveCodexContext({ env }).status !== "valid") return null;
     return { reason: "a native Codex child thread may not merge", recovery: HAND_BACK };
   }

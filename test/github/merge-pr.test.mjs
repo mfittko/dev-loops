@@ -7,6 +7,7 @@ import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMer
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild } from "../../scripts/_cli-primitives.mjs";
+import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { captureStream } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
@@ -1805,7 +1806,7 @@ test("a patch-id marker for a different patch-id is refused with the stale-appro
 async function askApprovalRuntime({ mode }) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "pr-ask-merge-"));
   // Without the harness markers: an inherited one would make the merge consume from the real approval directory.
-  const env = { ...process.env, CLAUDECODE: undefined, PI_SESSION_ID: undefined, CODEX_THREAD_ID: undefined, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
+  const env = { ...process.env, CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
   const text = buildApprovalQuestion({ repo: "mfittko/dev-loops", pr: 5, headSha: OLD_HEAD, patchId: PATCH_ID });
   const q = { question: text, options: [{ label: "Yes", description: "Approve this merge" }, { label: "No", description: "Do not merge" }], multiSelect: false };
   const approval = extractYesApproval({ tool_input: { questions: [q] }, tool_response: { answers: { [text]: "Yes" } } });
@@ -2605,7 +2606,7 @@ function ownerRuntime(marker, extra = {}, facts = {}) {
 
 const OWNER_ARGV = ["--repo", "mfittko/dev-loops", "--pr", "5", "--human-approved-by", "mfittko", "--standing-authorization"];
 
-for (const marker of [{ CLAUDECODE: "1" }, { PI_SESSION_ID: "s1" }]) {
+for (const marker of [{ CLAUDECODE: "1" }, { [NATIVE_PI_SESSION_MARKER]: "s1" }]) {
   test(`merge_owner_required refuses a run without a grant before the first gh read (${Object.keys(marker)[0]})`, async () => {
     const { runtime, calls } = ownerRuntime(marker);
     const stderr = captureStream();

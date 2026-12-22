@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-pr.mjs";
 import { captureStream, initGitFixture } from "../_helpers.mjs";
+import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
 // Each case builds real git repos, which can outlast the shared per-test ceiling under CI load.
@@ -79,7 +80,7 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
   };
   const runtime = {
     // Without the harness markers: an inherited one would make the merge consume from the real approval directory.
-    env: { ...process.env, CLAUDECODE: undefined, PI_SESSION_ID: undefined, CODEX_THREAD_ID: undefined },
+    env: { ...process.env, CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined },
     cwd,
     ghJson: async (args) => {
       if (args[0] === "run" && args[1] === "list") return [];
