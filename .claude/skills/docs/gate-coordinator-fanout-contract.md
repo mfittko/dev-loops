@@ -543,11 +543,12 @@ angle, a `fanout_fanin` ledger MUST record internally-consistent provenance —
 absent or invalid provenance fails closed, so a hand-edited or shadow ledger
 cannot bypass mandatory-angle coverage by simply omitting provenance; gates with
 no mandatory angles keep the previous behavior (absent provenance adds no
-failure unless `requireFanoutProvenance` is on). Enforced identically by
-`write-gate-findings-log.mjs` and `upsert-checkpoint-verdict.mjs` (write time)
-and `detect-checkpoint-evidence.mjs` (merge-evidence time), sharing the same
-pure coverage check (`checkFanoutAngleCoverage` in
-`@dev-loops/core/loop/gate-fanin`).
+failure unless `requireFanoutProvenance` is on). At write time,
+`write-gate-findings-log.mjs` and `upsert-checkpoint-verdict.mjs` check the
+mandatory angles of the PR worktree config. At merge-evidence time,
+`detect-checkpoint-evidence.mjs` checks the PR head's mandatory angles plus the
+base floor. All three share the same pure coverage check
+(`checkFanoutAngleCoverage` in `@dev-loops/core/loop/gate-fanin`).
 
 ### Fail-closed: fan-out unavailable → route to conductor {#fail-closed-fan-out-unavailable--route-to-conductor}
 
