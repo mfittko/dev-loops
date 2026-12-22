@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, test } from "bun:test";
+import { decideBashGateDeny } from "@dev-loops/core/loop/bash-gate-decisions";
+import extension from "../../extension/index.ts";
+import { createPiExtensionAdapter } from "../../extension/pi-extension-adapter.ts";
+import { decidePiToolCall } from "../../extension/readonly-role-gate.ts";
+
+const HOOK = fileURLToPath(new URL("../../.claude/hooks/pre-tool-use-bash-gate.mjs", import.meta.url));
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bash-gate-parity-")));
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+const cwd = path.join(root, "subdir");
+const config = path.join(root, ".devloops.yaml");
+const slug = "example/parity";
+const env = { ...process.env };
+for (const name of Object.keys(env)) {
+  if (name.startsWith("GIT_") || name === "DEVLOOPS_COORDINATOR_READONLY") delete env[name];
+}
+const git = (args, dir = root) => spawnSync("git", args, { cwd: dir, env, encoding: "utf8", timeout: 5000 });
+for (const args of [["init", "-q"], ["remote", "add", "origin", `https://github.com/${slug}.git`]]) {
+  const result = git(args);
+  assert.equal(result.status, 0, result.stderr);
+}
+const mergeAllowedConfig = "version: 1\nautonomy:\n  humanMergeOnly: false\n";
+fs.mkdirSync(cwd);
+fs.writeFileSync(config, mergeAllowedConfig);
+
+const rootProbe = "git rev-parse --show-toplevel";
+const remoteProbe = "git config --get remote.origin.url";
+const assertProbe = (bin, argv, options, command, dir) => {
+  assert.equal(bin, "bash");
+  assert.deepEqual(argv, ["-lc", command]);
+  assert.deepEqual(options, { cwd: dir, timeout: 5000 });
+};
+function exec(bin, argv, options) {
+  const command = argv[1];
+  const isRoot = command === rootProbe;
+  assertProbe(bin, argv, options, isRoot ? rootProbe : remoteProbe, isRoot ? cwd : root);
+  // Run real Git without sourcing the test runner's login files.
+  const result = git(isRoot ? ["rev-parse", "--show-toplevel"] : ["config", "--get", "remote.origin.url"], options.cwd);
+  if (result.error) throw result.error;
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr, killed: false };
+}
+
+const handlers = new Map();
+extension({ exec, on: (event, handler) => handlers.set(event, handler), registerCommand() {} });
+const pi = (command, role) => handlers.get("tool_call")({ toolName: "bash", input: { command } }, {
+  cwd,
+  getSystemPrompt: () => role ? `<active_agent name="${role}"/>` : "main session",
+});
+function claude(command, role, vars) {
+  const result = spawnSync("node", [HOOK], {
+    cwd, env: { ...env, ...vars }, encoding: "utf8", timeout: 5000,
+    input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd, agent_type: role ?? undefined }),
+  });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  return result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput.permissionDecisionReason : null;
+}
+
+const waitRule = "COPILOT-FOLLOWUP-WAIT-TOOLS";
+const bodyRule = "ADR-TRIPWIRE-STANDING-WAIVER";
+const bodyWrite = `gh api repos/${slug}/pulls/5 -f body=example`;
+for (const [command, rule, role] of [
+  ["gh api graphql -f query='mutation { resolveReviewThread }'", "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER", "developer"],
+  ["gh pr comment 5 --body '/copilot'", "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY"],
+  [bodyWrite, bodyRule],
+  ["gh run rerun 5", "RAW-GH-WRAPPER-ONLY", "dev-loop"],
+  ["gh run rerun 5", null],
+  ["while grep -q pending result; do sleep 1; done", waitRule],
+  ["until grep -q ready result; do sleep 1; done", waitRule],
+  ["for i in $items; do sleep 1; done", waitRule],
+  ["for i in {1..4}; do test -s result && break; sleep 1; done", null],
+]) {
+  test(`Pi and Claude ${rule ? "deny" : "allow"}: ${command} (${role ?? "main"})`, async () => {
+    const reason = claude(command, role);
+    if (rule) assert.ok(reason?.includes(rule), reason);
+    else assert.equal(reason, null);
+    assert.deepEqual(await pi(command, role), reason ? { block: true, reason } : { block: false });
+  });
+}
+
+test("the opt-in coordinator verify deny still applies only on Claude", async () => {
+  const command = "bun run test";
+  const role = "dev-loop";
+  const key = "DEVLOOPS_COORDINATOR_READONLY";
+  assert.equal(claude(command, role), null);
+  assert.match(claude(command, role, { [key]: "1" }), /COORDINATOR-VERIFY-BOUNDARY/);
+  const previous = process.env[key];
+  process.env[key] = "1";
+  try {
+    assert.deepEqual(await pi(command, role), { block: false });
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+});
+
+test("Pi evaluates a shared deny before the reviewer read/search shortcut", async () => {
+  const command = "rg merge-pr scripts";
+  assert.deepEqual(decidePiToolCall({ toolName: "bash", input: { command }, agentType: "review" }), { block: false });
+  const result = await pi(command, "review");
+  assert.equal(result.block, true);
+  assert.match(result.reason, /MERGE_PR_OWNER/);
+});
+
+for (const [label, probe] of [
+  ["killed at the timeout", () => ({ code: 143, killed: true, stdout: `${root}\n` })],
+  ["success exit marked killed", () => ({ code: 0, killed: true, stdout: `${root}\n` })],
+  ["login-shell banner", () => ({ code: 0, stdout: `Welcome to bash\n${root}\n` })],
+  ["failed exit", () => ({ code: 128, stdout: "" })],
+  ["missing root", () => ({ code: 0, stdout: "" })],
+  ["exec rejection", () => { throw new Error("probe failed"); }],
+]) {
+  test(`Pi repo probe fails closed: ${label}`, async () => {
+    const { resolvePiBashGateFacts } = await import("../../extension/bash-gate-facts.ts");
+    const calls = [];
+    const adapter = createPiExtensionAdapter({ exec: async (...args) => { calls.push(args); return probe(); } });
+    const facts = await resolvePiBashGateFacts(adapter.exec, cwd, bodyWrite, null);
+    assert.equal(calls.length, 1);
+    assertProbe(...calls[0], rootProbe, cwd);
+    assert.deepEqual(facts, {
+      command: bodyWrite, role: null, repoSlug: null, managedRepoSlug: null,
+      inManagedContext: true, humanMergeOnly: true, enforceCoordinator: false, readyGate: null,
+    });
+    assert.equal(decideBashGateDeny(facts)?.ruleId, bodyRule);
+  });
+}
+
+test("an interrupted origin lookup cannot establish a foreign target", async () => {
+  const { resolvePiBashGateFacts } = await import("../../extension/bash-gate-facts.ts");
+  const calls = [];
+  const adapter = createPiExtensionAdapter({ exec: async (...args) => {
+    calls.push(args);
+    if (args[1][1] === rootProbe) return exec(...args);
+    return { code: 0, killed: true, stdout: "https://github.com/elsewhere/repo.git\n" };
+  } });
+  const facts = await resolvePiBashGateFacts(adapter.exec, cwd, bodyWrite, null);
+  assert.equal(calls.length, 2);
+  assertProbe(...calls[1], remoteProbe, root);
+  assert.equal(facts.inManagedContext, true);
+  assert.equal(facts.managedRepoSlug, null);
+  assert.equal(decideBashGateDeny(facts)?.ruleId, bodyRule);
+});
+
+test("Pi refuses a malformed Bash tool call", async () => {
+  const result = await pi(undefined);
+  assert.equal(result.block, true);
+  assert.match(result.reason, /HOOK_GUARD_FAILED/);
+});
+
+test("Pi uses the resolved origin to scope raw body writes", async () => {
+  assert.deepEqual(await pi(bodyWrite.replace(slug, "elsewhere/repo")), { block: false });
+});
+
+test("Pi leaves ready unprobed and raw merge denied, including the human-only invariant", async () => {
+  const merge = "gh pr merge 5";
+  assert.match((await pi("gh pr ready 5")).reason, /GATE-COMMENT-DRAFT-REQUIREMENTS/);
+  assert.match((await pi(merge)).reason, /RAW-GH-PR-MERGE-BYPASS/);
+  try {
+    fs.writeFileSync(config, "version: 1\nautonomy:\n  humanMergeOnly: true\n");
+    assert.match((await pi(merge)).reason, /STOP-HUMAN-MERGE-001/);
+    fs.writeFileSync(config, "autonomy: [\n");
+    assert.match((await pi(merge)).reason, /STOP-HUMAN-MERGE-001/);
+    fs.unlinkSync(config);
+    assert.deepEqual(await pi(bodyWrite), { block: false });
+  } finally {
+    fs.writeFileSync(config, mergeAllowedConfig);
+  }
+});

@@ -4,12 +4,13 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createExtensionCoreRuntime } from './checks.ts';
+import { resolvePiBashGateFacts } from './bash-gate-facts.ts';
 import { createPostMergeUpdateHook } from './post-merge-update.ts';
 import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adapter.ts';
 import { loadDevLoopConfig, resolveRoleModel } from '@dev-loops/core/config';
 import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
 import { commandNamesMergeScript } from '@dev-loops/core/loop/bash-command-classify';
-import { decideSubagentHarnessCliDeny, withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
+import { decideBashGateDeny, decideSubagentHarnessCliDeny, withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
 import { ASK_APPROVAL_RECOVERY, commandNamesApprovalDir, isApprovalPath, writeMergeOwnerGrant } from '@dev-loops/core/github/ask-merge-approval';
 import {
   createChildRoleGateRegistrar,
@@ -253,13 +254,21 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
     if (role !== null) {
       const denied = decideApprovalDirDeny(toolName, input, ctx.cwd, approvalEnv);
       if (denied) return denied;
-      const harnessCli = (toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' && decideSubagentHarnessCliDeny({ command: input.command, role });
+      const harnessCli = toolName === 'powershell' && typeof input?.command === 'string' && decideSubagentHarnessCliDeny({ command: input.command, role });
       if (harnessCli) return { block: true, reason: harnessCli.reason };
     }
-    // merge_owner_required: only an untagged main session gets the one-use grant the merge wrapper consumes.
-    if (toolName === 'bash' && role === null && typeof input?.command === 'string' && commandNamesMergeScript(input.command)) {
-      // A write error leaves the decision unchanged; the wrapper then refuses with its recovery.
-      try { writeMergeOwnerGrant(input.command, approvalEnv); } catch {}
+    if (toolName === 'bash') {
+      const command = input?.command;
+      const denied = typeof command === 'string'
+        ? decideBashGateDeny(await resolvePiBashGateFacts(adapter.exec, ctx.cwd, command, role))
+        : decideBashGateDeny();
+      if (denied) return { block: true, reason: denied.reason };
+
+      // merge_owner_required: only an allowed, untagged main session gets the one-use grant.
+      if (role === null && typeof command === 'string' && commandNamesMergeScript(command)) {
+        // A write error leaves the decision unchanged; the wrapper then refuses with its recovery.
+        try { writeMergeOwnerGrant(command, approvalEnv); } catch {}
+      }
     }
     return decidePiToolCall({ toolName, input, agentType: role });
   });

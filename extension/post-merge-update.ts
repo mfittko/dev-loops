@@ -126,17 +126,14 @@ function notify(ctx: Pick<HarnessContext, 'hasUI' | 'ui'>, message: string, leve
   }
 }
 
-async function defaultResolveRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string): Promise<RepoContext> {
+export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string): Promise<RepoContext> {
   const rootResult = await exec('git rev-parse --show-toplevel', {
     cwd,
     timeout: REPO_RESOLUTION_TIMEOUT_MS,
   });
-  if (rootResult.code !== 0) {
-    return { repoRoot: null, repoSlug: null, inManagedContext: false };
-  }
-
-  const repoRoot = trimToNull(rootResult.stdout);
-  if (!repoRoot) {
+  // bash -lc can print startup text. Accept only one absolute path plus its line terminator.
+  const repoRoot = (rootResult.stdout ?? '').replace(/\r?\n$/, '');
+  if (rootResult.code !== 0 || rootResult.killed || !path.isAbsolute(repoRoot) || /[\r\n\0]/.test(repoRoot)) {
     return { repoRoot: null, repoSlug: null, inManagedContext: false };
   }
 
@@ -156,7 +153,7 @@ async function defaultResolveRepoContext(exec: ExtensionHarnessAdapter['exec'], 
   } catch {
     return { repoRoot, repoSlug: null, inManagedContext };
   }
-  if (remoteResult.code !== 0) {
+  if (remoteResult.code !== 0 || remoteResult.killed) {
     return { repoRoot, repoSlug: null, inManagedContext };
   }
 
@@ -439,7 +436,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
   const exec = options.exec ?? null;
 
   const resolveRepoContext = options.resolveRepoContext
-    ?? (exec ? ((cwd: string) => defaultResolveRepoContext(exec, cwd)) : null);
+    ?? (exec ? ((cwd: string) => probeRepoContext(exec, cwd)) : null);
   const runCommand = options.runCommand
     ?? (exec ? ((args: RunCommandArgs) => defaultRunCommand(exec, args)) : null);
 

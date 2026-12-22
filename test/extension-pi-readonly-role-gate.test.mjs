@@ -153,13 +153,17 @@ function assertReviewMarker(decision, expected, command) {
 }
 
 // The guard returns `block: true` and never runs a command, so a denied command never executes.
-test("every Pi reviewer denial ends with exactly one REVIEW_READ_BOUNDARY marker, whatever the command shape", async () => {
+test("Pi reviewer denials preserve exactly one marker from the rule that denied the call", async () => {
   for (const cmd of ["jq . a; git diff", "jq . a && git diff", "grep x a | sh", "cat a || cat b", "cat a & cat b",
     "cat a; cat b # note", "cd /w && jq . a; git diff", "bun test", "bun run build", "npm test",
     "dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json; jq . a", "rm -rf /",
-    "", "grep 'foo src", "'bun' test", "node scripts/github/merge-pr.mjs --check",
-    "rg merge-pr scripts; node scripts/github/merge-pr.mjs --check"]) {
+    "", "'bun' test"]) {
     assertReviewMarker(await callAs("review", cmd), REVIEW_MARKER, cmd);
+  }
+  for (const [cmd, id] of [["grep 'foo src", "OPS-NO-INLINE-INTERPRETER"],
+    ["node scripts/github/merge-pr.mjs --check", "MERGE_PR_OWNER"],
+    ["rg merge-pr scripts; node scripts/github/merge-pr.mjs --check", "MERGE_PR_OWNER"]]) {
+    assertReviewMarker(await callAs("review", cmd), withHookMarker(id, "").split("\n").at(-1), cmd);
   }
 });
 
