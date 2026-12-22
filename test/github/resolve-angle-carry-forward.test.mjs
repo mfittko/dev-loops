@@ -123,7 +123,7 @@ async function makeCarryForwardRepo({ mandatoryAngles = [], optionalAngles = [],
   const angleEntries = [
     ...mandatoryAngles.map((name) => `      - name: ${name}\n        mandatory: true`),
     // ADR 3977: every prior angle the fixture records sits in the draft pool, or the plan drops it.
-    ...[...new Set([...optionalAngles, ...perAngle.map((a) => a.angle)])].filter((name) => !mandatoryAngles.includes(name)).map((name) => `      - name: ${name}`),
+    ...[...new Set([...optionalAngles, ...(perAngle ?? []).map((a) => a.angle)])].filter((name) => !mandatoryAngles.includes(name)).map((name) => `      - name: ${name}`),
   ];
   const angleLines = angleEntries.length > 0 ? angleEntries.join("\n") : "      []";
   await writeFile(
@@ -159,7 +159,8 @@ async function makeCarryForwardRepo({ mandatoryAngles = [], optionalAngles = [],
     headSha: prevHead,
     verdict,
     executionMode,
-    provenance: { distinctReviewers: perAngle.length, perAngle },
+    // No perAngle means no provenance, the shape of a real inline ledger.
+    provenance: perAngle && { distinctReviewers: perAngle.length, perAngle },
     findings,
   }), "utf8");
 
@@ -578,7 +579,6 @@ test("buildCarryForwardPlan refuses an inline prior round as an eligibility refu
 
 test("CLI records the full-fallback plan marker on an inline prior round", async () => {
   const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
-    perAngle: [{ angle: "correctness", reviewer: "review-a" }],
     executionMode: "inline_single_agent",
     mutate: async (root) => { await writeFile(path.join(root, "docs/guide.md"), "# Guide\n\nmore.\n", "utf8"); },
   });
