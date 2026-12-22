@@ -4,6 +4,8 @@
 
 Accepted — 2026-12-07 ([issue 3744](https://github.com/mfittko/dev-loops/issues/3744)). Decision 1 revised by the operator on 2026-12-08. Amends [ADR 3727](3727-merge-owner-deny-matches-shell-words.md), [ADR 3786](3786-merge-owner-deny-reads-sed-and-data-heredocs.md), [ADR 3812](3812-merge-owner-deny-names-read-tool.md) and [ADR 0328](0328-shell-file-writes-denied-for-coordinators-and-workers.md). Restores the raw-text test of [ADR 0297](0297-subagent-may-run-merge-test-files.md), which [ADR 0331](0331-merge-owner-deny-matches-run-position.md) replaced with a run-position match.
 
+Amended by [3897](3897-merge-owner-grant-in-the-merge-wrapper.md): a runtime guard in the merge script is the merge-owner boundary.
+
 The filename keeps the original slug so that existing links stay valid. The literal-grammar exemption it names is superseded (decision 1).
 
 ## Context

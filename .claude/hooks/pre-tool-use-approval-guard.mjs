@@ -8,8 +8,8 @@
  * script, shell globbing or other shell indirection; in this repository the project settings
  * permission denies (and the sandbox read deny when the sandbox is enabled) are the second layer.
  * A plugin consumer gets this hook alone. It also denies arguments naming the record signing
- * functions (writeApprovalRecord, createApprovalHmacKey, loadApprovalHmacKey) as whole identifiers, so a
- * consumer's own `loadKey` or `createKey` passes. It denies a Bash command naming the PostToolUse hook script
+ * functions (writeApprovalRecord, createApprovalHmacKey, loadApprovalHmacKey) and the merge-owner grant
+ * writer (writeMergeOwnerGrant) as whole identifiers, so a consumer's own `loadKey` or `createKey` passes. It denies a Bash command naming the PostToolUse hook script
  * `post-tool-use-ask-approval` (project and plugin paths alike), because a direct run with a forged payload signs a record; Read and Edit of it stay allowed. A bare mention in a commit message or body flag is denied too. An
  * error in this hook denies (exit 2), and so does a tool_input with more than 10000 nodes (the whole
  * tree is scanned, object keys included, except the string values under content, new_string, old_string,
