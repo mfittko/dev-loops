@@ -23,12 +23,16 @@
 // Only `node:` builtins — this file cannot import the dev-loops core runtime package (unresolvable
 // from the plugin cache before auto-install; this launcher is what FINDS that package).
 //
-// Usage: dev-loops-run [--repo-root <checkout>] <pkg-relative-path> [args…]
+// Usage: dev-loops-run [--repo-root <checkout>] <script-path> [args…]
+// A relative <script-path> is package-relative and uses the order above. An absolute one selects its
+// own root (the installed package, or the honored checkout above its real path); `--repo-root` then
+// sets only the cwd.
 //   dev-loops-run scripts/loop/watch-cycle.mjs --pr 5
 //   dev-loops-run cli/index.mjs gate judge-pass --pr 5
 //   dev-loops-run --repo-root <worktree> scripts/loop/consolidate-fanin.mjs …
 // `--repo-root <checkout>` (ADR 0117) names the review-target root. It acts as `cd <checkout> &&`:
-// the walk-up in step 1 starts at <checkout>, and the script runs with cwd <checkout>.
+// for a relative script path the walk-up in step 1 starts at <checkout>; the script runs with cwd
+// <checkout>.
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,29 +96,46 @@ if (argv[0] === "--repo-root") {
 }
 const rel = argv[0];
 if (!rel) { console.error("dev-loops-run: missing script argument"); process.exit(2); }
-const checkout = findCheckout(cwd) ?? findCheckoutFromBinary();
 const installed = path.join(pluginRoot, "node_modules", "dev-loops");
-const resolvedRoot = checkout ?? (existsSync(installed) ? installed : null);
-if (!resolvedRoot) {
-  console.error(
-    `dev-loops-run: cannot resolve dev-loops toolchain for '${rel}': no source checkout ` +
-    `(CWD walk-up from ${cwd}), no source checkout (binary-location walk-up from ` +
-    `${process.argv[1]}), and no installed package at ${installed}`,
-  );
-  process.exit(3);
+
+// The real path of an absolute script when it is a file inside the installed package or an honored
+// checkout, else null. The installed package is tested first: the trust rule would skip it.
+// For a directory, Node picks an entry file that this containment check never sees.
+function absoluteTarget(script) {
+  try {
+    const real = realpathSync(script);
+    if (!statSync(real).isFile()) return null;
+    if (existsSync(installed) && real.startsWith(realpathSync(installed) + path.sep)) return real;
+    return findCheckout(path.dirname(real)) ? real : null;
+  } catch { return null; }
 }
-// `rel` names a package-relative script path; every generated wrapper only ever passes one of its
-// own literal call-sites. Reject an absolute path or a `../` traversal segment before it reaches
-// `path.join` — either would let a resolved script path escape `resolvedRoot` and run a script
-// this launcher never meant to trust. Fail closed: same exit code as the missing-arg case above.
-const resolved = path.resolve(resolvedRoot, rel);
-const escapes = path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..")
-  || !(resolved === resolvedRoot || resolved.startsWith(resolvedRoot + path.sep));
-if (escapes) {
-  console.error(`dev-loops-run: rejecting script path outside the resolved root: '${rel}'`);
+
+function relativeTarget() {
+  const checkout = findCheckout(cwd) ?? findCheckoutFromBinary();
+  const resolvedRoot = checkout ?? (existsSync(installed) ? installed : null);
+  if (!resolvedRoot) {
+    console.error(
+      `dev-loops-run: cannot resolve dev-loops toolchain for '${rel}': no source checkout ` +
+      `(CWD walk-up from ${cwd}), no source checkout (binary-location walk-up from ` +
+      `${process.argv[1]}), and no installed package at ${installed}`,
+    );
+    process.exit(3);
+  }
+  const resolved = path.resolve(resolvedRoot, rel);
+  const escapes = rel.split(/[\\/]/).includes("..")
+    || !(resolved === resolvedRoot || resolved.startsWith(resolvedRoot + path.sep));
+  return escapes ? null : resolved;
+}
+
+// Path-escape guard. A relative `rel` names a package-relative script path: a `../` segment is
+// rejected before it can leave the resolved root. An absolute `rel` selects its own root and is
+// accepted only when its real path lies inside the installed package or an honored checkout; that
+// real path is what runs. Fail closed: same exit code as the missing-arg case above.
+const target = path.isAbsolute(rel) ? absoluteTarget(rel) : relativeTarget();
+if (!target) {
+  console.error(`dev-loops-run: rejecting script path outside the resolved root: '${rel}'; pass a script path relative to the toolchain root, or an absolute path inside an honored dev-loops checkout or the installed package`);
   process.exit(2);
 }
-const target = resolved;
 const r = spawnSync(process.execPath, [target, ...argv.slice(1)], { stdio: "inherit", cwd });
 if (r.error) console.error(`dev-loops-run: cannot start ${target}: ${r.error.message}`);
 process.exit(r.status ?? 1);
