@@ -110,18 +110,21 @@ test("parseRoleTemplatePullLine reads only the exact forms and keeps the plain c
   assert.equal(isRootPullLineWithIndexEntry(`dev-loops-run ${PULL} --role fixer`), false);
 });
 
-test("the fixer boundary allows the plain template forms only and denies a mismatched role or any root form of the bound or context pull with the exact lines", () => {
+test("the fixer boundary allows the plain forms and the root forms with an index entry, and denies a mismatched role, a root without an entry or with `..`, and any modified line with the exact lines", () => {
   const root = indexedRoot();
   const id = identityOf("f");
-  for (const command of [`dev-loops-run ${PULL} ${id}`, `dev-loops-run ${PULL} --role fixer ${id}`, `dev-loops-run ${PULL} --role fixer`]) {
+  for (const command of [`dev-loops-run ${PULL} ${id}`, `dev-loops-run ${PULL} --role fixer ${id}`, `dev-loops-run ${PULL} --role fixer`, `dev-loops-run --repo-root ${root} ${PULL} ${id}`, `dev-loops-run --repo-root ${root} ${PULL} --role fixer ${id}`]) {
     assert.equal(decideBashGate({ command, agentType: "fixer" }).decision, "allow", command);
   }
-  for (const command of [`dev-loops-run ${PULL} --role review ${id}`, `dev-loops-run ${PULL} --role fixer ${id}; id`, `cd ${root} && dev-loops-run ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root ${root} ${PULL} ${id}`, `dev-loops-run --repo-root ${root} ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root /nowhere/root ${PULL} --role fixer ${id}`]) {
+  for (const command of [`dev-loops-run ${PULL} --role review ${id}`, `dev-loops-run ${PULL} --role fixer ${id}; id`, `cd ${root} && dev-loops-run ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root /nowhere/root ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root /nowhere/root ${PULL} ${id}`, `dev-loops-run --repo-root ${root}/../root ${PULL} ${id}`, `dev-loops-run --repo-root ${root}/../root ${PULL} --role fixer ${id}`, `dev-loops-run --repo-root ${root} ${PULL} --role review ${id}`, `dev-loops-run --repo-root ${root} ${PULL} ${id}; :`]) {
     const decision = decideBashGate({ command, agentType: "fixer" });
     assert.equal(decision.decision, "deny", command);
     assert.match(decision.reason, /FIXER_PULL_LINE/);
     assert.ok(decision.reason.includes(`\`dev-loops-run ${PULL} ${id}\``), decision.reason);
     assert.ok(decision.reason.includes(`\`dev-loops-run ${PULL} --role fixer ${id}\``), decision.reason);
+    assert.match(decision.reason, /Run the dispatched pull line again exactly as dispatched, alone/);
+    assert.match(decision.reason, /it also takes the dispatched `--repo-root <root>`/);
+    assert.equal(decision.reason.includes("The denied command carried a `--repo-root`"), /\/nowhere\/root|\/\.\.\//.test(command), command);
   }
 });
 

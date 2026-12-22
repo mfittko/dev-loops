@@ -86,10 +86,10 @@ export const filterTemplateSections = (text, keys = []) => text.replace(SECTION_
 
 /**
  * Publish one emitted unit (the last step of an emission, after its context is on disk): write its execution index entry
- * and return the compact dispatch pointer. `rooted: false` names the plain launcher (the fixer boundary takes no root form).
+ * and return the compact dispatch pointer.
  */
-export async function publishExecution({ tmpRoot, identity, rooted = true }) {
-  const dispatchPrompt = buildDispatchPointer({ ...identity, ...(rooted ? { tmpRoot } : {}) });
+export async function publishExecution({ tmpRoot, identity }) {
+  const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot });
   await writeExecutionIndex(tmpRoot, identity);
   return dispatchPrompt;
 }
@@ -134,8 +134,8 @@ export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(
 }
 
 /** Refuse a dispatch payload that is not exactly the adapter payload for the unit's pointer (same keys, same values). */
-export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, rooted = true, tmpRoot }) {
-  const expected = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer({ ...identity, ...(rooted ? { tmpRoot } : {}) }), cwd, executionIdentity: identity.executionIdentity, model });
+export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, tmpRoot }) {
+  const expected = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer({ ...identity, tmpRoot }), cwd, executionIdentity: identity.executionIdentity, model });
   const keys = Object.keys(expected);
   if (Object.keys(payload ?? {}).length !== keys.length || keys.some((key) => !Object.hasOwn(payload, key) || payload[key] !== expected[key])) {
     throw new WorkOrderRefusal("dispatch_payload_mismatch", `the ${harness} ${role} dispatch must be ${JSON.stringify(expected)} unchanged`);

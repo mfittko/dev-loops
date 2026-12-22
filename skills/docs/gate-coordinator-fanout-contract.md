@@ -290,7 +290,24 @@ concurrency (halve the active batch via `backoffMaxConcurrent`, recompute the wa
 — the round MUST NOT be aborted on a transient failure. A hard 4xx (e.g.
 `402 Insufficient Balance`) is never transient (`planDispatchRetry` returns
 `{ retry: false, escalate: true }`): the conductor MUST escalate to the supervisor/operator
-immediately. Provider choice for the retry (or any later
+immediately. A capacity error is a hard 4xx: the harness or provider reports exhausted credits,
+balance, quota or usage limit, with or without a status code. The status code may be 429; such
+an error is not passed to `planDispatchRetry` as a 429. This holds for the judge dispatch
+as well as for reviewer units. On a hard 4xx or a capacity error the gate coordinator MUST
+dispatch nothing more, join the units already running, then stop with the typed observation
+`dispatch_escalated`, which names the role (`review` or `judge`), the gate, the head and the
+error text verbatim.
+Recovery: the stopped round posts no verdict and writes no findings log, so it consumes no gate
+round and `loop gate-coordination` keeps the same gate as the next action at that head. After
+capacity returns, a new gate coordinator runs the same gate at the same head. It resumes through
+the `--pending` rule of `GATE-EXEC-ROUND-RETIREMENT` (a keyed emit plan and no findings log
+resume through `--pending` and fan-in), so the finished reviewer units are not re-run. A
+reviewer unit that failed after it started resumes with `--pending --retry-pending`, which
+retries every unfinished unit and needs no unit name (see the "Resumed units under `--pending`" bullet of `GATE-EXEC-FANOUT-DISPATCH-EMIT` above). The
+reviewer findings artifacts and the fan-in ledger stay valid for that head only. A judge plan
+with no verdict keeps the findings log refused with `judge_verdict_required` until the next judge
+emission replaces `judge-emit-plan.json` and `judge-pass` runs.
+Provider choice for the retry (or any later
 dispatch) is a PER-DISPATCH decision — `STICKY-PROVIDER-PIN` in
 [Anti-patterns](./anti-patterns.md) forbids pinning later dispatches to a fallback provider once
 the cap window has passed.
