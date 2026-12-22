@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "bun:test";
 import { decideBashGateDeny } from "@dev-loops/core/loop/bash-gate-decisions";
+import { resolvePiBashGateFacts } from "../../extension/bash-gate-facts.ts";
 import extension from "../../extension/index.ts";
 import { createPiExtensionAdapter } from "../../extension/pi-extension-adapter.ts";
 import { decidePiToolCall } from "../../extension/readonly-role-gate.ts";
@@ -70,6 +71,7 @@ for (const [command, rule, role] of [
   [bodyWrite, bodyRule],
   ["gh run rerun 5", "RAW-GH-WRAPPER-ONLY", "dev-loop"],
   ["gh run rerun 5", null],
+  ["grep '; git merge main ;' README.md", null, "review"],
   ["while grep -q pending result; do sleep 1; done", waitRule],
   ["until grep -q ready result; do sleep 1; done", waitRule],
   ["for i in $items; do sleep 1; done", waitRule],
@@ -107,31 +109,62 @@ test("Pi evaluates a shared deny before the reviewer read/search shortcut", asyn
   assert.match(result.reason, /MERGE_PR_OWNER/);
 });
 
+async function assertPiProbeFailsClosed(probe) {
+  const calls = [];
+  const adapter = createPiExtensionAdapter({ exec: async (...args) => {
+    calls.push(args);
+    return args[1][1] === rootProbe ? probe() : { code: 1 };
+  } });
+  const facts = await resolvePiBashGateFacts(adapter.exec, cwd, bodyWrite, null);
+  assert.deepEqual(facts, {
+    command: bodyWrite, role: null, repoSlug: null, managedRepoSlug: null,
+    inManagedContext: true, humanMergeOnly: true, enforceCoordinator: false, readyGate: null,
+  });
+  assert.equal(decideBashGateDeny(facts)?.ruleId, bodyRule);
+  assert.equal(calls.length, 1);
+  assertProbe(...calls[0], rootProbe, cwd);
+}
+
 for (const [label, probe] of [
   ["killed at the timeout", () => ({ code: 143, killed: true, stdout: `${root}\n` })],
   ["success exit marked killed", () => ({ code: 0, killed: true, stdout: `${root}\n` })],
   ["login-shell banner", () => ({ code: 0, stdout: `Welcome to bash\n${root}\n` })],
+  ["single-line absolute banner prefix", () => ({ code: 0, stdout: `${root}${root}\n` })],
+  ["existing directory outside the cwd ancestry", () => ({ code: 0, stdout: `${path.join(root, ".git")}\n` })],
   ["failed exit", () => ({ code: 128, stdout: "" })],
   ["missing root", () => ({ code: 0, stdout: "" })],
   ["exec rejection", () => { throw new Error("probe failed"); }],
 ]) {
-  test(`Pi repo probe fails closed: ${label}`, async () => {
-    const { resolvePiBashGateFacts } = await import("../../extension/bash-gate-facts.ts");
-    const calls = [];
-    const adapter = createPiExtensionAdapter({ exec: async (...args) => { calls.push(args); return probe(); } });
-    const facts = await resolvePiBashGateFacts(adapter.exec, cwd, bodyWrite, null);
-    assert.equal(calls.length, 1);
-    assertProbe(...calls[0], rootProbe, cwd);
-    assert.deepEqual(facts, {
-      command: bodyWrite, role: null, repoSlug: null, managedRepoSlug: null,
-      inManagedContext: true, humanMergeOnly: true, enforceCoordinator: false, readyGate: null,
-    });
-    assert.equal(decideBashGateDeny(facts)?.ruleId, bodyRule);
+  test(`Pi repo probe fails closed: ${label}`, async () => assertPiProbeFailsClosed(probe));
+}
+
+test("Pi repo probe fails closed if the checkout moves after Git resolves it", async () => {
+  const moved = `${root}-moved`;
+  const result = exec("bash", ["-lc", rootProbe], { cwd, timeout: 5000 });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout, `${root}\n`);
+  fs.renameSync(root, moved);
+  try {
+    await assertPiProbeFailsClosed(() => result);
+  } finally {
+    fs.renameSync(moved, root);
+  }
+});
+
+for (const [label, target] of [["looping", config], ["dangling", `${config}.missing`]]) {
+  test(`Pi repo probe fails closed on a ${label} config symlink`, async () => {
+    fs.unlinkSync(config);
+    try {
+      fs.symlinkSync(target, config);
+      await assertPiProbeFailsClosed(() => exec("bash", ["-lc", rootProbe], { cwd, timeout: 5000 }));
+    } finally {
+      fs.rmSync(config, { force: true });
+      fs.writeFileSync(config, mergeAllowedConfig);
+    }
   });
 }
 
 test("an interrupted origin lookup cannot establish a foreign target", async () => {
-  const { resolvePiBashGateFacts } = await import("../../extension/bash-gate-facts.ts");
   const calls = [];
   const adapter = createPiExtensionAdapter({ exec: async (...args) => {
     calls.push(args);

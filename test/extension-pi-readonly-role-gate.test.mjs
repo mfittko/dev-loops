@@ -457,7 +457,7 @@ test("a read-only Pi session never runs the mutation-capable post-merge hooks", 
     getSystemPrompt: prompt === undefined ? undefined : () => prompt,
     ...(sessionId === undefined ? {} : { sessionManager: { getSessionId: () => sessionId } }),
   });
-  const quotedMergeSearch = "grep '; gh pr merge 42 ;' README.md";
+  const quotedMergeSearch = "grep '; git merge main ;' README.md";
   // The native async markers are process-global; snapshot and clear them so the untagged main-agent
   // case below resolves unrestricted even when the test runner is itself a native child.
   const priors = NATIVE_ENV_MARKERS.map((name) => [name, process.env[name]]);

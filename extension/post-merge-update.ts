@@ -13,6 +13,7 @@ import {
   extractRepoFlagFromGhPrReady,
   extractPrNumberFromGhPrMergeAnywhere,
   extractRepoFlagFromGhPrMergeAnywhere,
+  commandContainsGhPrMerge,
   deriveInManagedRepo,
   explicitRepoProvenForeign,
   isCleanRepoSlug,
@@ -132,18 +133,33 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
     timeout: REPO_RESOLUTION_TIMEOUT_MS,
   });
   // bash -lc can print startup text. Accept only one absolute path plus its line terminator.
-  const repoRoot = (rootResult.stdout ?? '').replace(/\r?\n$/, '');
-  if (rootResult.code !== 0 || rootResult.killed || !path.isAbsolute(repoRoot) || /[\r\n\0]/.test(repoRoot)) {
-    return { repoRoot: null, repoSlug: null, inManagedContext: false };
+  const rootOutput = (rootResult.stdout ?? '').replace(/\r?\n$/, '');
+  const unresolved: RepoContext = { repoRoot: null, repoSlug: null, inManagedContext: false };
+  if (rootResult.code !== 0 || rootResult.killed || !path.isAbsolute(rootOutput) || /[\r\n\0]/.test(rootOutput)) {
+    return unresolved;
   }
 
-  const inManagedContext = DEVLOOPS_CONFIG_VARIANTS.some((ext) => fs.existsSync(path.join(repoRoot, `.devloops${ext}`)));
+  let repoRoot: string;
+  let inManagedContext: boolean;
+  try {
+    repoRoot = fs.realpathSync.native(rootOutput);
+    // Even a single absolute-looking line can include a login-shell banner prefix.
+    const relative = path.relative(repoRoot, fs.realpathSync.native(cwd));
+    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return unresolved;
 
-  // A thrown/rejected `exec` here (timeout, spawn failure) must not bubble past this
-  // function: `repoRoot`/`inManagedContext` are already known-good, and losing them
-  // to a caught-upstream `null` would fail OPEN (resolveRepoContextSafe returns null,
-  // callers pass the command through). Fail closed instead: repoSlug null, same as
-  // the handled non-zero-exit branch below.
+    inManagedContext = DEVLOOPS_CONFIG_VARIANTS.some((ext) => {
+      const configPath = path.join(repoRoot, `.devloops${ext}`);
+      const entry = fs.lstatSync(configPath, { throwIfNoEntry: false });
+      // A broken or inaccessible symlink is a lookup error, not absent config.
+      if (entry?.isSymbolicLink()) fs.statSync(configPath);
+      return entry !== undefined;
+    });
+    if (!fs.statSync(repoRoot).isDirectory()) return unresolved;
+  } catch {
+    return unresolved;
+  }
+
+  // Keep the verified root and config presence even if the origin lookup fails.
   let remoteResult: RunCommandResult;
   try {
     remoteResult = await exec('git config --get remote.origin.url', {
@@ -493,26 +509,38 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
       if (!event || typeof event.command !== 'string') {
         return undefined;
       }
-      // Intercept gh pr ready before any other checks
-      if (isGhPrReadyCommand(event.command)) {
-        const repoContext = await resolveRepoContextSafe(resolveRepoContext, event.cwd);
-        if (!repoContext?.repoRoot) {
-          return undefined;
-        }
-        const managedRepoSlug = repoContext.inManagedContext ? repoContext.repoSlug : null;
-        const explicitRepo = extractRepoFlagFromGhPrReady(event.command);
-        if (explicitRepo && explicitRepoProvenForeign(explicitRepo, managedRepoSlug)) {
-          return undefined; // provably foreign target — pass through
-        }
-        const inManagedRepo = deriveInManagedRepo({
-          inManagedContext: repoContext.inManagedContext,
-          managedRepoSlug,
-          repoSlug: repoContext.repoSlug,
-        });
-        if (!inManagedRepo) {
-          return undefined; // not a managed repo — pass through
-        }
+      const ready = isGhPrReadyCommand(event.command);
+      if (!ready && !isMergeCapableCommand(event.command)) return undefined;
 
+      const repoContext = await resolveRepoContextSafe(resolveRepoContext, event.cwd);
+      if (!repoContext?.repoRoot) {
+        if (!ready && !commandContainsGhPrMerge(event.command)) return undefined;
+        return {
+          result: {
+            output: `gh pr ${ready ? 'ready' : 'merge'} blocked: could not verify the checkout. Verify the Git root and any .devloops config before retrying.`,
+            exitCode: 1,
+            cancelled: false,
+            truncated: false,
+          },
+        };
+      }
+      const managedRepoSlug = repoContext.inManagedContext ? repoContext.repoSlug : null;
+      const explicitRepo = ready
+        ? extractRepoFlagFromGhPrReady(event.command)
+        : extractRepoFlagFromGhPrMergeAnywhere(event.command);
+      if (explicitRepo && explicitRepoProvenForeign(explicitRepo, managedRepoSlug)) {
+        return undefined; // provably foreign target — pass through
+      }
+      const inManagedRepo = deriveInManagedRepo({
+        inManagedContext: repoContext.inManagedContext,
+        managedRepoSlug,
+        repoSlug: repoContext.repoSlug,
+      });
+      if (!inManagedRepo) {
+        return undefined; // not a managed repo — pass through
+      }
+
+      if (ready) {
         const prNumber = extractPrNumberFromGhPrReady(event.command);
         if (prNumber === null) {
           return {
@@ -599,28 +627,6 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
             },
           };
         }
-      }
-
-      if (!isMergeCapableCommand(event.command)) {
-        return undefined;
-      }
-
-      const repoContext = await resolveRepoContextSafe(resolveRepoContext, event.cwd);
-      if (!repoContext?.repoRoot) {
-        return undefined;
-      }
-      const managedRepoSlug = repoContext.inManagedContext ? repoContext.repoSlug : null;
-      const explicitRepo = extractRepoFlagFromGhPrMergeAnywhere(event.command);
-      if (explicitRepo && explicitRepoProvenForeign(explicitRepo, managedRepoSlug)) {
-        return undefined; // provably foreign target — pass through
-      }
-      const inManagedRepo = deriveInManagedRepo({
-        inManagedContext: repoContext.inManagedContext,
-        managedRepoSlug,
-        repoSlug: repoContext.repoSlug,
-      });
-      if (!inManagedRepo) {
-        return undefined;
       }
 
       try {

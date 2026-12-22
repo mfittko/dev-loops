@@ -274,8 +274,8 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   });
 
   // A read-only child must never run the mutation-capable post-merge hooks: `isMergeCapableCommand`
-  // splits shell segments without quote awareness, so a reviewer's allowed read form such as
-  // `grep '; gh pr merge 42 ;' README.md` is misread as a merge and would queue post-merge updates,
+  // splits shell segments without quote awareness, so an allowed read such as
+  // `grep '; git merge main ;' README.md` is misread as a merge and would queue post-merge updates,
   // main-checkout sync and cleanup even though no merge ran. The `tool_call` gate already denies a
   // read-only session any real merge, so these hooks have nothing legitimate to do there.
   const readOnlySession = (ctx: { getSystemPrompt?: () => string; getSessionId?: () => string }) =>

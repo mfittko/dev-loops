@@ -1259,11 +1259,7 @@ test("AC3a: an explicit --repo proven foreign to the managed slug passes through
   assert.equal(mergeCalls.length, 0);
 });
 
-// --- real .devloops-presence bridge (defaultResolveRepoContext), no resolveRepoContext stub ---
-// The AC1-AC4 tests above all inject a fake `resolveRepoContext`, so the real bridge that
-// computes `inManagedContext` via `fs.existsSync(path.join(repoRoot, '.devloops'))` is never
-// exercised. These two tests drive `createPostMergeUpdateHook({ exec })` with only `exec`
-// stubbed (git plumbing), so `defaultResolveRepoContext` runs for real against a temp dir.
+// Exercise the real .devloops-presence bridge (probeRepoContext) with only Git exec stubbed.
 
 function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.git" } = {}) {
   const calls = [];
@@ -1330,13 +1326,26 @@ test("real .devloops-presence bridge stays off (gh pr ready passes through) when
   }
 });
 
-test("defaultResolveRepoContext fails closed when the remote-url lookup rejects in a managed context", async () => {
-  // Regression (#2194 Copilot round-2): a rejected/thrown `exec` (timeout, spawn failure) on
-  // `git config --get remote.origin.url` must not bubble past `defaultResolveRepoContext` — that
-  // would make `resolveRepoContextSafe` return `null` for the WHOLE context (repoRoot included),
-  // which fails OPEN (onUserBash passes the command through) even though repoRoot and
-  // inManagedContext were already resolved. It must instead return
-  // `{ repoRoot, repoSlug: null, inManagedContext }` so the guard still applies.
+test("user_bash refuses gh pr ready and gh pr merge when the repo probe has a leading blank line", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ambiguous-root-"));
+  try {
+    await writeFile(path.join(tempDir, ".devloops.yaml"), "{}\n");
+    const { exec, calls } = createFakeGitExec(`\n${tempDir}`);
+    const hook = createPostMergeUpdateHook({ exec });
+    for (const verb of ["ready", "merge"]) {
+      const { result } = await hook.onUserBash({ command: `gh pr ${verb} 42`, cwd: tempDir }) ?? {};
+      assert.equal(result?.exitCode, 1, verb);
+      assert.match(result.output, new RegExp(`gh pr ${verb} blocked:.*checkout`));
+    }
+    assert.equal(await hook.onUserBash({ command: "git merge origin/main", cwd: tempDir }), undefined);
+    assert.deepEqual(calls.map(({ command }) => command), Array(3).fill("git rev-parse --show-toplevel"));
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("probeRepoContext preserves the known checkout when the managed repo's remote-url lookup rejects", async () => {
+  // A rejected remote lookup must not discard the known repo root and config presence.
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-remote-lookup-reject-"));
   try {
     await writeFile(path.join(tempDir, ".devloops"), "{}\n");
