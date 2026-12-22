@@ -448,13 +448,105 @@ test("resolveRunId reads the worktree run-context file last, from any directory 
   const { root, nested } = laneWorktree();
   assert.equal(resolveRunId({}, { cwd: root }), "devloops-lane");
   assert.equal(resolveRunId({}, { cwd: nested }), "devloops-lane");
-  // Every env carrier and the native Pi synthesis keep precedence over the file.
+  // Env carriers win; native Pi does not adopt a non-Pi lane id.
   assert.equal(resolveRunId({ DEVLOOPS_RUN_ID: "env-run" }, { cwd: nested }), "env-run");
   assert.equal(resolveRunId({ PI_SUBAGENT_RUN_ID: "pi-run" }, { cwd: nested }), "pi-run");
   assert.equal(resolveRunId(nativePiEnv(), { cwd: nested }), "pi-session-session-abc");
   // A caller without cwd (hook guards, ensureRunId) stays env-only.
   assert.equal(resolveRunId({}), null);
   assert.equal(resolveRunId({}, { cwd: null }), null);
+});
+
+function piSessionFile(root, id, parentSession) {
+  const file = path.join(root, `${id}.jsonl`);
+  fs.writeFileSync(file, `${JSON.stringify({ type: "session", version: 3, id, parentSession })}\nnot header JSON`);
+  return file;
+}
+
+const piSessionEnv = (id, file, parent = "session-abc") => nativePiEnv({
+  PI_SESSION_ID: id, PI_SESSION_FILE: file, PI_SUBAGENT_PARENT_SESSION: parent,
+});
+
+test("ensureLaneRunContext persists a native Pi coordinator's synthesized id without minting", () => {
+  const { root, nested } = laneWorktree(null);
+  const env = piSessionEnv("coordinator", piSessionFile(root, "coordinator"));
+  const mintedAt = "2026-11-16T00:00:00Z";
+  const statePath = path.join(root, ".pi", "dev-loop-run-context.json");
+  assert.deepEqual(ensureLaneRunContext({ env, cwd: nested, mintedAt }), { runId: "pi-session-coordinator", minted: false, statePath });
+  assert.deepEqual(readRunContext({ root }), { runId: "pi-session-coordinator", mintedAt });
+});
+
+test("resolveRunId adopts the Pi lane id for a direct child and a grandchild, after env carriers", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const child = piSessionFile(root, "child", coordinator);
+  const grandchild = piSessionFile(root, "grandchild", child);
+  const grandchildEnv = piSessionEnv("grandchild", grandchild, "child");
+  assert.equal(resolveRunId(piSessionEnv("child", child, "coordinator"), { cwd }), "pi-session-coordinator");
+  assert.equal(resolveRunId(grandchildEnv, { cwd }), "pi-session-coordinator");
+  assert.equal(resolveRunId({ ...grandchildEnv, DEVLOOPS_RUN_ID: "carrier" }, { cwd }), "carrier");
+  assert.equal(resolveRunId(grandchildEnv), "pi-session-grandchild");
+});
+
+test("a foreground Pi child without async markers still uses the lane file", () => {
+  const { nested: cwd } = laneWorktree("pi-session-coordinator");
+  assert.equal(resolveRunId({ PI_SESSION_ID: "foreground" }, { cwd }), "pi-session-coordinator");
+});
+
+test("resolveRunId falls back to the Pi session's own id if its header chain cannot prove descent", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const malformed = path.join(root, "malformed.jsonl");
+  fs.writeFileSync(malformed, "not JSON\n");
+  const wrongType = path.join(root, "wrong-type.jsonl");
+  fs.writeFileSync(wrongType, `${JSON.stringify({ type: "message", id: "other", parentSession: coordinator })}\n`);
+  const missingId = path.join(root, "missing-id.jsonl");
+  fs.writeFileSync(missingId, `${JSON.stringify({ type: "session", parentSession: coordinator })}\n`);
+  for (const [label, file] of Object.entries({
+    unrelated: piSessionFile(root, "other", piSessionFile(root, "unrelated")),
+    missing: undefined,
+    unreadable: path.join(root, "absent.jsonl"),
+    directory: cwd,
+    malformed,
+    wrongType,
+    missingId,
+    mismatchedSession: piSessionFile(root, "not-other", coordinator),
+  })) {
+    assert.equal(resolveRunId(piSessionEnv("other", file), { cwd }), "pi-session-other", label);
+  }
+  const child = piSessionFile(root, "child", coordinator);
+  for (const runId of ["devloops-lane", "pi-session-", "pi-session-bad id"]) {
+    writeRunContext({ root, runId });
+    assert.equal(resolveRunId(piSessionEnv("child", child), { cwd }), "pi-session-child", runId);
+  }
+});
+
+test("native Pi ancestry reaches the eighth header but not the ninth, and stops on a cycle", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  let parent = piSessionFile(root, "coordinator");
+  for (let i = 1; i <= 6; i++) parent = piSessionFile(root, `ancestor-${i}`, parent);
+  const eighth = piSessionFile(root, "eighth", parent);
+  const ninth = piSessionFile(root, "ninth", eighth);
+  assert.equal(resolveRunId(piSessionEnv("eighth", eighth), { cwd }), "pi-session-coordinator");
+  assert.equal(resolveRunId(piSessionEnv("ninth", ninth), { cwd }), "pi-session-ninth");
+  const cycle = piSessionFile(root, "cycle", path.join(root, "cycle.jsonl"));
+  let opened = 0;
+  const trackedFs = { ...fs, openSync(...args) { opened++; return fs.openSync(...args); } };
+  assert.equal(resolveRunId(piSessionEnv("cycle", cycle), { cwd, fs: trackedFs }), "pi-session-cycle");
+  assert.equal(opened, 8);
+});
+
+test("ensureLaneRunContext replaces a foreign Pi lane id and reuses the replacement on repeat claim", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-incumbent");
+  const env = piSessionEnv("successor", piSessionFile(root, "successor"));
+  const statePath = runContextPath(root);
+  const mintedAt = "2026-12-20T00:00:00Z";
+  const expected = { runId: "pi-session-successor", minted: false, statePath };
+  assert.deepEqual(ensureLaneRunContext({ env, cwd, mintedAt }), expected);
+  assert.deepEqual(readRunContext({ root }), { runId: expected.runId, mintedAt });
+  const before = fs.readFileSync(statePath, "utf8");
+  assert.deepEqual(ensureLaneRunContext({ env, cwd, mintedAt: "2026-12-21T00:00:00Z" }), expected);
+  assert.equal(fs.readFileSync(statePath, "utf8"), before);
 });
 
 test("resolveRunId accepts only a well-formed run id from the run-context file", () => {

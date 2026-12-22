@@ -115,7 +115,7 @@ const PI_ROLE_GATE_TEST = path.join("test", "extension-pi-readonly-role-gate.tes
  * since the Pi runtime sets the `PI_*` names. Most are confined to the
  * harness-adapter boundary; the async-context / run-id markers are the exception
  * — `PI_SUBAGENT_RUN_ID`, `PI_SUBAGENT_CHILD`, `PI_SUBAGENT_PARENT_SESSION`,
- * `PI_ASYNC_NATIVE_RUNNER`, and Pi's per-child session id `PI_SESSION_ID` are all
+ * `PI_ASYNC_NATIVE_RUNNER`, and Pi's `PI_SESSION_ID` and `PI_SESSION_FILE` are
  * read inside the core run-context / async-start contract modules rather than the
  * adapter boundary (see the per-entry notes below). A read outside a var's listed
  * files couples core to a specific harness and is rejected.
@@ -141,6 +141,8 @@ const HARNESS_RUNTIME_ENV = new Map([
   // included), so it is not async-start evidence — the run-context module reads it only as the
   // per-child identity that keeps sibling native children from sharing one synthesized run id.
   ["PI_SESSION_ID", [RUN_CONTEXT, RUN_CONTEXT_TEST, RUN_CONTEXT_GENERATED, COMMIT_MSG_GUARD_TEST]],
+  // Pi's session journal is used only for the run-context adapter's bounded ancestry check.
+  ["PI_SESSION_FILE", [RUN_CONTEXT, RUN_CONTEXT_TEST, RUN_CONTEXT_GENERATED]],
   ["PI_SESSION", [PI_ADAPTER, PI_ADAPTER_TEST]], // inside-Pi detection
   ["PI_INTERACTIVE", [PI_ADAPTER, PI_ADAPTER_TEST]], // interactivity override
   ["PI_CODING_AGENT", [PI_ADAPTER, PI_ADAPTER_TEST, COMMENT_ISSUE_TEST]], // inside-Pi detection
