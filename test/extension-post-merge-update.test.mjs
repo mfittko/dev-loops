@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm, realpath, symlink, utimes } from "node:fs/promises";
 
 import registerExtension from "../extension/index.ts";
 import {
@@ -1260,9 +1260,9 @@ test("AC3a: an explicit --repo proven foreign to the managed slug passes through
 });
 
 // Exercise the real .devloops-presence bridge (probeRepoContext) with only Git exec stubbed.
-const localOriginProbe = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE git config --local --get remote.origin.url";
+const localOriginProbe = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --show-scope --show-origin --null --get-all remote.origin.url";
 
-function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.git" } = {}) {
+function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.git", duringOrigin } = {}) {
   const calls = [];
   const exec = async (command, options = {}) => {
     calls.push({ command, cwd: options.cwd });
@@ -1270,7 +1270,8 @@ function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.
       return { code: 0, stdout: `${repoRoot}\n`, stderr: "", killed: false };
     }
     if (command === localOriginProbe) {
-      return { code: 0, stdout: `${remoteUrl}\n`, stderr: "", killed: false };
+      await duringOrigin?.();
+      return { code: 0, stdout: `local\0file:.git/config\0${remoteUrl}\0`, stderr: "", killed: false };
     }
     if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
       return { code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: "no clean draft_gate evidence" }), killed: false };
@@ -1278,6 +1279,44 @@ function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.
     return { code: 0, stdout: "ok", stderr: "", killed: false };
   };
   return { exec, calls };
+}
+
+for (const metadata of ["dangling secondary config", "routine Git directory activity"]) {
+  test(`operator ready keeps the draft guard during ${metadata}`, async () => {
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "dev-loops-managed-bridge-"));
+    const gitDir = path.join(cwd, ".git");
+    try {
+      await mkdir(gitDir);
+      await writeFile(path.join(cwd, ".devloops.yaml"), "version: 1\n");
+      if (metadata === "dangling secondary config") {
+        await symlink("missing.json", path.join(cwd, ".devloops.json"));
+      }
+      const { exec, calls } = createFakeGitExec(cwd, { duringOrigin: metadata === "routine Git directory activity"
+        ? async () => {
+            const lock = path.join(gitDir, "index.lock");
+            await writeFile(lock, "");
+            await rm(lock);
+            // Make the timestamp change independent of filesystem clock resolution.
+            await utimes(gitDir, 1, 1);
+          }
+        : undefined });
+      const hook = createPostMergeUpdateHook({ exec });
+      const { ctx } = createUiCalls();
+      const result = await hook.onUserBash({ command: "gh pr ready 42", cwd }, ctx);
+      assert.deepEqual(result, {
+        result: { output: "gh pr ready blocked: no clean draft_gate evidence", exitCode: 1, cancelled: false, truncated: false },
+      });
+      assert.equal(calls.filter(({ command }) => command.includes("scripts/loop/pre-pr-ready-gate.mjs")).length, 1);
+      assert.equal(calls.some(({ command }) => command === "gh pr ready 42"), false);
+      calls.length = 0;
+      assert.equal(await hook.onUserBash({ command: "gh pr ready 42 -R example/project", cwd }, ctx), undefined);
+      assert.equal(calls.some(({ command }) => command.includes("scripts/loop/pre-pr-ready-gate.mjs")), false);
+      await hook.onToolResult({ toolName: "bash", input: { command: "git merge feature" }, isError: false }, { cwd });
+      assert.equal(hook.getState().pendingPostMergeActionsRoot, await realpath(cwd));
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
 }
 
 test("real .devloops-presence bridge activates the gh pr ready guard when .devloops exists (no resolveRepoContext stub)", async () => {

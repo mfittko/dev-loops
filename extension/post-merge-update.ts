@@ -131,7 +131,7 @@ function statCheckoutEntry(filePath: string): fs.Stats | undefined {
   return entry?.isSymbolicLink() ? fs.statSync(filePath) : entry;
 }
 
-function inspectCheckout(repoRoot: string, cwd: string, checkMergePolicyInputs: boolean): {
+function inspectCheckout(repoRoot: string, cwd: string, strict: boolean): {
   realCwd: string; dev: number; ino: number; gitBoundary: fs.Stats; inManagedContext: boolean;
 } | null {
   const realCwd = fs.realpathSync.native(cwd);
@@ -140,7 +140,7 @@ function inspectCheckout(repoRoot: string, cwd: string, checkMergePolicyInputs: 
   for (let dir = realCwd; ; dir = path.dirname(dir)) {
     const entry = statCheckoutEntry(path.join(dir, '.git'));
     if (entry) {
-      if (dir !== repoRoot) return null;
+      if (dir !== repoRoot || !(entry.isDirectory() || entry.isFile())) return null;
       gitBoundary = entry;
       break;
     }
@@ -149,28 +149,38 @@ function inspectCheckout(repoRoot: string, cwd: string, checkMergePolicyInputs: 
   const { dev, ino } = fs.statSync(repoRoot);
   let inManagedContext = false;
   for (const ext of DEVLOOPS_CONFIG_VARIANTS) {
-    const configPath = path.join(repoRoot, `.devloops${ext}`);
-    const entry = statCheckoutEntry(configPath);
-    if (!entry) continue;
-    // Strict config loading can fall back to another variant; check every candidate.
-    if (!entry.isFile()) return null;
-    if (checkMergePolicyInputs) fs.accessSync(configPath, fs.constants.R_OK);
-    inManagedContext = true;
-  }
-  if (checkMergePolicyInputs && inManagedContext) {
-    // The strict loader also reads the checkout manifest and project defaults.
-    for (const relativePath of ['package.json', ...DEVLOOPS_CONFIG_VARIANTS.map(ext => `.pi/dev-loop/defaults${ext}`)]) {
-      const filePath = path.join(repoRoot, relativePath);
-      const entry = statCheckoutEntry(filePath);
+    try {
+      const entry = statCheckoutEntry(path.join(repoRoot, `.devloops${ext}`));
       if (!entry) continue;
-      if (!entry.isFile()) return null;
-      fs.accessSync(filePath, fs.constants.R_OK);
+      if (!entry.isFile() && strict) return null;
+      inManagedContext = true;
+    } catch (error) {
+      // A broken secondary entry must not erase a verified checkout for operator hooks.
+      if (strict) throw error;
     }
   }
   return { realCwd, dev, ino, gitBoundary, inManagedContext };
 }
 
-export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string, checkMergePolicyInputs = false): Promise<RepoContext> {
+// Read Git's local and worktree layers; do not let an inherited file, command
+// config, or global/system layer supply an origin that exempts a write.
+const ORIGIN_PROBE = 'env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --show-scope --show-origin --null --get-all remote.origin.url';
+
+function originSlug(output: string): string | null {
+  const fields = output.split('\0');
+  if (fields.pop() !== '' || fields.length % 3 !== 0) return null;
+  const local: string[] = [];
+  const worktree: string[] = [];
+  for (let i = 0; i < fields.length; i += 3) {
+    const [scope, source, value] = fields.slice(i, i + 3);
+    if (!source.startsWith('file:') || (scope !== 'local' && scope !== 'worktree')) return null;
+    (scope === 'worktree' ? worktree : local).push(value);
+  }
+  const effective = worktree.length > 0 ? worktree : local;
+  return effective.length === 1 ? normalizeGitHubRepoSlug(effective[0]) : null;
+}
+
+export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string, strict = false): Promise<RepoContext> {
   const rootResult = await exec('git rev-parse --show-toplevel', {
     cwd,
     timeout: REPO_RESOLUTION_TIMEOUT_MS,
@@ -184,27 +194,31 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
 
   try {
     const repoRoot = fs.realpathSync.native(rootOutput);
-    const before = inspectCheckout(repoRoot, cwd, checkMergePolicyInputs);
+    const before = inspectCheckout(repoRoot, cwd, strict);
     if (!before) return unresolved;
 
     let repoSlug: string | null = null;
     try {
-      // Git config otherwise accepts inherited config-file and repository overrides.
-      const remote = await exec('env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE git config --local --get remote.origin.url', {
-        cwd: repoRoot,
-        timeout: REPO_RESOLUTION_TIMEOUT_MS,
-      });
-      if (remote.code === 0 && !remote.killed) repoSlug = normalizeGitHubRepoSlug(remote.stdout ?? '');
+      const options = { cwd: repoRoot, timeout: REPO_RESOLUTION_TIMEOUT_MS };
+      const remote = await exec(ORIGIN_PROBE, options);
+      const candidate = remote.code === 0 && !remote.killed ? originSlug(remote.stdout ?? '') : null;
+      if (candidate) {
+        // Re-read the scoped values and source paths, not just the .git pointer:
+        // a separate/common config can change without touching the pointer.
+        const confirm = await exec(ORIGIN_PROBE, options);
+        if (confirm.code === 0 && !confirm.killed && confirm.stdout === remote.stdout) repoSlug = candidate;
+      }
     } catch {
       // Keep the checkout when only the origin lookup fails.
     }
 
-    // Do not combine an origin result with stale checkout or config facts.
-    const after = inspectCheckout(repoRoot, cwd, checkMergePolicyInputs);
+    const after = inspectCheckout(repoRoot, cwd, strict);
     if (!after || after.realCwd !== before.realCwd || after.dev !== before.dev || after.ino !== before.ino
       || after.inManagedContext !== before.inManagedContext
       || after.gitBoundary.dev !== before.gitBoundary.dev || after.gitBoundary.ino !== before.gitBoundary.ino
-      || after.gitBoundary.ctimeMs !== before.gitBoundary.ctimeMs || after.gitBoundary.mtimeMs !== before.gitBoundary.mtimeMs) return unresolved;
+      // A directory's timestamps change during routine index writes; a pointer file's do not.
+      || (before.gitBoundary.isFile() && (after.gitBoundary.ctimeMs !== before.gitBoundary.ctimeMs
+        || after.gitBoundary.mtimeMs !== before.gitBoundary.mtimeMs))) return unresolved;
     return { repoRoot, repoSlug, inManagedContext: after.inManagedContext };
   } catch {
     return unresolved;

@@ -1555,10 +1555,13 @@ function readPackageVersion(url) {
 const RUNNING_VERSION = readPackageVersion(OWN_PACKAGE_JSON);
 
 /** Version of the dev-loops source checkout at `repoRoot`, or null when it is not one. */
-function readCheckoutVersion(repoRoot) {
+function readCheckoutVersion(repoRoot, readCheckoutFile) {
+  const file = path.join(repoRoot, "package.json");
+  // A caller-supplied read policy can refuse unsafe manifests even though their version is optional.
+  const raw = readCheckoutFile?.(file);
   try {
-    const pkg = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-    return pkg.name === "dev-loops" && typeof pkg.version === "string" ? pkg.version : null;
+    const pkg = JSON.parse(raw === undefined ? readFileSync(file, "utf8") : raw);
+    return pkg?.name === "dev-loops" && typeof pkg.version === "string" ? pkg.version : null;
   } catch {
     return null;
   }
@@ -1588,8 +1591,7 @@ const REMOVED_KEYS = Object.freeze({
   "refinement.requireCopilotConvergenceAtLatestHead": "converged-once is the only rule",
 });
 
-function unknownKeyGuidance(unknownKeys, repoRoot) {
-  const checkoutVersion = readCheckoutVersion(repoRoot);
+function unknownKeyGuidance(unknownKeys, repoRoot, checkoutVersion) {
   const running = RUNNING_VERSION ?? "(unknown version)";
   const parts = [`Unknown key(s) ${unknownKeys.join(", ")} are not recognized by the running dev-loops ${running}.`];
   // A renamed key is an older key, so a newer dev-loops would not help.
@@ -1845,13 +1847,14 @@ export function stripConfigKeyPaths(raw, filePath, keyPaths) {
  * Find a config file by trying one or more base names in order.
  * Each base name prefers YAML (.yaml, then .yml) before JSON.
  * @param {string|string[]} basePaths - Path(s) without extension (e.g. .../defaults)
+ * @param {(filePath: string) => string|null} [readCheckoutFile]
  * @returns {Promise<{ path: string, data: object|null }>}
  */
-async function findConfigFile(basePaths) {
+async function findConfigFile(basePaths, readCheckoutFile) {
   const candidates = Array.isArray(basePaths) ? basePaths : [basePaths];
   const read = async (filePath) => {
     try {
-      return await readFile(filePath, "utf8");
+      return readCheckoutFile ? readCheckoutFile(filePath) : await readFile(filePath, "utf8");
     } catch (err) {
       if (err.code === "ENOENT") return null;
       throw configError(`Cannot read config file: ${err.message}`, err.code, filePath);
@@ -1919,13 +1922,13 @@ function configError(message, code, filePath) {
  * @param {"extensionDefaults"|"defaults"|"devloops"} layer - Layer name
  * @param {string[]} warnings
  * @param {ConfigLoadError[]} errors
- * @param {{ warnOnMissing?: boolean, repoRoot?: string }} [options]
+ * @param {{ warnOnMissing?: boolean, repoRoot?: string, checkoutVersion?: string|null, readCheckoutFile?: (filePath: string) => string|null }} [options]
  * @returns {Promise<Record<string, unknown>>}
  */
 async function applyLayer(merged, basePaths, layer, warnings, errors, options = {}) {
   let filePath, data = null;
   try {
-    const found = await findConfigFile(basePaths);
+    const found = await findConfigFile(basePaths, options.readCheckoutFile);
     filePath = found.path;
     data = found.data;
   } catch (err) {
@@ -1946,7 +1949,7 @@ async function applyLayer(merged, basePaths, layer, warnings, errors, options = 
     return merged;
   }
 
-  return applyParsedLayer(merged, filePath, data, layer, warnings, errors, options.repoRoot);
+  return applyParsedLayer(merged, filePath, data, layer, warnings, errors, options.repoRoot, options.checkoutVersion);
 }
 
 /**
@@ -1962,9 +1965,10 @@ async function applyLayer(merged, basePaths, layer, warnings, errors, options = 
  * @param {string[]} warnings
  * @param {ConfigLoadError[]} errors
  * @param {string} [repoRoot] - names a source-checkout version in unknown-key errors
+ * @param {string|null} [checkoutVersion]
  * @returns {Record<string, unknown>}
  */
-function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoRoot) {
+function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoRoot, checkoutVersion) {
   // Deprecated `strategy: "github-first"` alias: normalized to
   // "tracker-first" BEFORE this layer's FileConfigSchema validation (the enum
   // only accepts the canonical value, else the whole layer drops as invalid).
@@ -2038,7 +2042,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
       `Offending key(s): ${offendingKeys.length ? offendingKeys.join(", ") : "(unknown)"}.` +
       migrationHint
     );
-    const guidance = unknownKeys.length ? ` ${unknownKeyGuidance(unknownKeys, repoRoot)}` : "";
+    const guidance = unknownKeys.length ? ` ${unknownKeyGuidance(unknownKeys, repoRoot, checkoutVersion)}` : "";
     errors.push({
       path: filePath,
       message: `${path.basename(filePath)}: Schema validation failed: ${validation.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}.${guidance}`,
@@ -2077,6 +2081,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
  * @typedef {object} LoadOptions
  * @property {string} [repoRoot] - Path to repository root (default: process.cwd())
  * @property {string} [extensionDefaultsBasePath] - Base path (no extension) to extension defaults; overrides the package-relative default
+ * @property {(filePath: string) => string|null} [readCheckoutFile] - Read the checkout's manifest and repo layers, returning null when absent. May refuse inputs; does not read shipped defaults.
  * @property {{ raw: string|null, path?: string }} [devloopsOverride] - When present, sources the devloops (primary override) layer from `raw` instead of reading `<repoRoot>/.devloops*` off disk; `raw: null` means "no .devloops at this source" (a legitimate state, distinct from omitting the option entirely, which reads disk as usual)
  * @property {{ raw: string|null, path?: string }} [defaultsOverride] - Same contract as `devloopsOverride`, for the `<repoRoot>/.pi/dev-loop/defaults*` layer
  */
@@ -2085,7 +2090,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
  * Load the dev-loop configuration with full precedence:
  *   repo .devloops > repo .pi/dev-loop/defaults.(yaml|yml|json) > extension defaults > built-in defaults
  *
- * Never throws for config-related problems.
+ * The default disk reader reports config errors without throwing.
  * Returns extension defaults (with built-in defaults as the final fallback) even when all repo-local config files are missing or broken.
  *
  * @param {LoadOptions} [options]
@@ -2101,10 +2106,11 @@ export async function loadDevLoopConfig(options = {}) {
   const warnings = [];
   /** @type {ConfigLoadError[]} */
   const errors = [];
-  const checkoutVersion = readCheckoutVersion(repoRoot);
+  const { readCheckoutFile } = options;
+  const checkoutVersion = readCheckoutVersion(repoRoot, readCheckoutFile);
 
   let merged = { ...BUILT_IN_DEFAULTS };
-  merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot });
+  merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot, checkoutVersion });
 
 
   // An override sources a repo layer's content from somewhere else (e.g. a git
@@ -2115,14 +2121,14 @@ export async function loadDevLoopConfig(options = {}) {
     if (override === undefined) {
       // A missing file leaves `merged` unchanged; an unreadable one is
       // recorded as a structured error by applyLayer.
-      merged = await applyLayer(merged, fallbackPath, layer, warnings, errors, { repoRoot });
+      merged = await applyLayer(merged, fallbackPath, layer, warnings, errors, { repoRoot, checkoutVersion, readCheckoutFile });
       return;
     }
     const { raw, path: overridePath = fallbackPath } = override ?? {};
     if (typeof raw !== "string") return;
     try {
       const data = parseConfigContent(raw, overridePath);
-      merged = applyParsedLayer(merged, overridePath, data, layer, warnings, errors, repoRoot);
+      merged = applyParsedLayer(merged, overridePath, data, layer, warnings, errors, repoRoot, checkoutVersion);
     } catch (err) {
       errors.push({
         path: overridePath,
