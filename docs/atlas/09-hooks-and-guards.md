@@ -356,7 +356,7 @@ flowchart TD
 
 Type: `flowchart`
 
-Shows how `.claude/bin/dev-loops-run` picks the toolchain root and rejects unsafe script paths. The launcher matters for permissions: `Bash(dev-loops-run:*)` is one of only 2 project allow rules (count from `jq '.permissions | map_values(length)' .claude/settings.json`). The bash gate denies a `timeout N` wrapper in front of it because the wrapper hides that head from the allow rule. The insight: a live source checkout wins over the installed package when the main-worktree trust rule of ADR 3920 honors it, and an absolute path or `..` segment exits 2 before any spawn. Derived from `.claude/bin/dev-loops-run`, `.claude/settings.json` and `.claude/hooks/_bash-gate-decisions.mjs`.
+Shows how `.claude/bin/dev-loops-run` picks the toolchain root and rejects unsafe script paths. The launcher matters for permissions: `Bash(dev-loops-run:*)` is one of only 2 project allow rules (count from `jq '.permissions | map_values(length)' .claude/settings.json`). The bash gate denies a `timeout N` wrapper in front of it because the wrapper hides that head from the allow rule. The insight: a live source checkout wins over the installed package when the main-worktree trust rule of ADR 3920 honors it, and a relative path with a `..` segment, or an absolute path outside the installed package and every honored checkout, exits 2 before any spawn (ADR 4257). Derived from `.claude/bin/dev-loops-run`, `.claude/settings.json` and `.claude/hooks/_bash-gate-decisions.mjs`.
 
 ```mermaid
 flowchart TD
@@ -367,14 +367,18 @@ flowchart TD
   CWD --> SA
   CWD2 --> SA{"script argument given?"}
   SA -- no --> E2a(["exit 2: missing script"])
-  SA -- yes --> W1{"checkout found walking up from cwd?"}
+  SA -- yes --> ABS{"absolute script path?"}
+  ABS -- yes --> TR{"real path a file inside installed package<br/>or honored checkout?"}
+  TR -- yes --> RUN
+  TR -- no --> E2b
+  ABS -- no --> W1{"checkout found walking up from cwd?"}
   W1 -- yes --> ROOT["root = source checkout"]
   W1 -- no --> W2{"checkout found from binary realpath?"}
   W2 -- yes --> ROOT
   W2 -- no --> W3{"plugin node_modules/dev-loops exists?"}
   W3 -- yes --> ROOT2["root = installed package"]
   W3 -- no --> E3(["exit 3: cannot resolve"])
-  ROOT --> ESC{"absolute path, .. segment, or outside root?"}
+  ROOT --> ESC{".. segment, or outside root?"}
   ROOT2 --> ESC
   ESC -- yes --> E2b(["exit 2: rejected path"])
   ESC -- no --> RUN(["spawn node script with cwd"])

@@ -125,13 +125,17 @@ flowchart TD
 
 Type: `flowchart`
 
-How the Claude Code plugin launcher picks the toolchain root. The plugin ships without `scripts/`, `packages/core` or `node_modules`, so every generated command, skill and agent calls through this launcher. A checkout is a directory whose `package.json` names `dev-loops` and that has a `scripts/` folder. The launcher never compares versions: a live source checkout wins when the main-worktree trust rule of ADR 3920 honors it, so the operator's local edits run without a reinstall. `--repo-root` acts like `cd <checkout> &&` (ADR 0117). The launcher also refuses a script path that is absolute or contains `..`. Derived from `.claude/bin/dev-loops-run`.
+How the Claude Code plugin launcher picks the toolchain root. The plugin ships without `scripts/`, `packages/core` or `node_modules`, so every generated command, skill and agent calls through this launcher. A checkout is a directory whose `package.json` names `dev-loops` and that has a `scripts/` folder. The launcher never compares versions: a live source checkout wins when the main-worktree trust rule of ADR 3920 honors it, so the operator's local edits run without a reinstall. `--repo-root` acts like `cd <checkout> &&` for a relative script path (ADR 0117). A relative path that contains `..` is refused. An absolute path selects its own root and is refused unless its real path is inside the installed package or an honored checkout (ADR 4257). Derived from `.claude/bin/dev-loops-run`.
 
 ```mermaid
 flowchart TD
   A["dev-loops-run [--repo-root dir] path args"] --> V{"--repo-root given<br/>and not a directory?"}
   V -- yes --> E2["exit 2"]
-  V -- no --> B{"checkout found walking<br/>up from cwd or --repo-root?"}
+  V -- no --> ABS{"absolute script path?"}
+  ABS -- yes --> TR{"real path a file inside installed package<br/>or honored checkout?"}
+  TR -- yes --> RUN
+  TR -- no --> E2
+  ABS -- no --> B{"checkout found walking<br/>up from cwd or --repo-root?"}
   B -- yes --> P
   B -- no --> C{"checkout found walking up<br/>from the launcher's real path?"}
   C -- yes --> P

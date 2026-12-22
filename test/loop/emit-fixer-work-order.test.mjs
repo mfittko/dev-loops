@@ -724,7 +724,7 @@ test("the fixer template names the targeted test form for every harness and the 
       assert.equal(unit.workOrder.executionRules.mutation, undefined);
       const template = await templateOf(unit.workOrder);
       assert.match(template, /When the repository holds `scripts\/run-bun-test\.mjs`, test files run only through `node scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
-      assert.match(template, /Run each repo-relative `node scripts\/\.\.\.` form of this template from the root of the mutation worktree\. Under Claude Code, run each such form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`/);
+      assert.match(template, /Run each repo-relative `node scripts\/\.\.\.` form of this template from the root of the mutation worktree\. Under Claude Code, run each such form and each `node <emitting-root>\/<path>` form as `dev-loops-run --repo-root <mutation worktree> <path> <args>`, with `<emitting-root>\/<path>` kept absolute\./);
       assert.doesNotMatch(template.split("\n## Rules\n")[0], /<dev-loops-package-root>/);
       assert.match(template, /Before your first edit, read `PRE-PR-DEVELOPER-SELF-CHECK`/);
     }

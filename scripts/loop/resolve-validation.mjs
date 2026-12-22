@@ -10,7 +10,7 @@ import { ValidationConfig, resolveValidationConfig } from "@dev-loops/core/confi
 import { resolveTargetedValidation, selectAutoValidation } from "@dev-loops/core/loop/validation-classify";
 import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 
-import { parsePrNumber } from "../_cli-primitives.mjs";
+import { parsePrNumber, shellQuote } from "../_cli-primitives.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gate-names.mjs";
 import { viewPr } from "../github/view-pr.mjs";
@@ -91,7 +91,7 @@ export async function defaultReadCi({ repo, pr }, { read = viewPr, timeoutMs = 1
 // resolved block or a refusal reason.
 export function readBaseValidation(repoRoot) {
   const base = readDefaultBranchConfig({ repoRoot });
-  if (!base.ok && !base.noConfigFile) return { reason: `cannot read the base branch validation config: ${base.detail}` };
+  if (!base.ok && !base.noConfigFile) return { reason: `cannot read the base branch validation config: ${base.detail}`, state: base.state };
   const doc = base.ok ? base.parsed : undefined;
   if (doc != null && (typeof doc !== "object" || Array.isArray(doc))) return { reason: "base branch validation config is malformed" };
   const parsed = ValidationConfig.optional().safeParse(doc?.validation);
@@ -162,10 +162,10 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
   // first: a failed write leaves the artifact absent, never a stale pass.
   // A tree whose HEAD is not the requested head gets no artifact at all: the
   // run is in the wrong checkout, so the verdict writer must see it as absent.
-  const incomplete = async (reason, { writeArtifact = true } = {}) => {
+  const incomplete = async (reason, { writeArtifact = true, recovery } = {}) => {
     await rm(artifactPath, { force: true });
     if (!writeArtifact) {
-      return { ok: false, status: "incomplete", allPassed: false, profile: options.profile, headSha: options.headSha, toolchain: null, reason };
+      return { ok: false, status: "incomplete", allPassed: false, profile: options.profile, headSha: options.headSha, toolchain: null, reason, recovery };
     }
     const artifact = {
       ok: false, status: "incomplete", allPassed: false,
@@ -174,7 +174,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     };
     await mkdir(path.dirname(artifactPath), { recursive: true });
     await writeFile(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
-    return { ok: false, status: "incomplete", allPassed: false, profile: options.profile, headSha: options.headSha, toolchain: null, reason, artifactPath: buildValidationResultsPath(options) };
+    return { ok: false, status: "incomplete", allPassed: false, profile: options.profile, headSha: options.headSha, toolchain: null, reason, recovery, artifactPath: buildValidationResultsPath(options) };
   };
   // An exception writes a typed artifact only when the head check confirmed
   // the requested head and a re-check at the throw still confirms it: a suite
@@ -202,6 +202,12 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     const checkout = readCheckoutValidation(repoRoot);
     if (checkout.reason) return incomplete(checkout.reason);
     const base = readBaseValidation(repoRoot);
+    if (base.state === "fetch_failed") {
+      const suites = options.profile === "targeted" ? options.suites.flatMap((s) => ["--suite", s]) : [];
+      const argv = ["--profile", options.profile, "--repo", options.repo, "--pr", options.pr, "--gate", options.gate, "--head-sha", options.headSha, ...suites, ...(options.tmpRoot !== "tmp" ? ["--tmp-root", options.tmpRoot] : [])];
+      const recovery = ["dev-loops-run", "--repo-root", repoRoot, "cli/index.mjs", "gate", "resolve-validation", ...argv].map(shellQuote).join(" ");
+      return incomplete(`trusted_base_fetch_failed: ${base.reason}`, { recovery });
+    }
     if (base.reason) return incomplete(base.reason);
     // A PR that edits its own validation block never runs what it declared.
     const refusal = validationDifferenceRefusal(checkout.validation, base.validation);
