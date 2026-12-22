@@ -1077,13 +1077,16 @@ test("resolveDraftGateRoundResetMs returns null when the draft_gate is not clean
   assert.equal(resolveDraftGateRoundResetMs({}), null);
 });
 
-test("resolveDraftGateRoundResetMs + summarizeCopilotReviews agree on the reset-adjusted round count (#896 consistency)", () => {
-  // Five Copilot rounds; a clean draft_gate re-passed on an earlier head at 20:00Z.
-  // Both scripts apply the same reset, so only the two post-reset rounds count.
+test("resolveDraftGateRoundResetMs + summarizeCopilotReviews agree on the reset-adjusted round count and keep a later review on the gate head (#896 consistency)", () => {
+  // Six Copilot rounds; a clean draft_gate re-passed on an earlier head at 20:00Z.
+  // Both scripts apply the same reset, so only the three post-reset rounds count,
+  // including the one submitted on the gate head itself.
+  const gateHeadReview = { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "aaa1111" }, submittedAt: "2026-05-31T20:30:00Z" };
   const reviews = [
     { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "h1" }, submittedAt: "2026-05-31T18:00:00Z" },
     { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "h2" }, submittedAt: "2026-05-31T19:00:00Z" },
     { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "h3" }, submittedAt: "2026-05-31T19:30:00Z" },
+    gateHeadReview,
     { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "h4" }, submittedAt: "2026-05-31T21:00:00Z" },
     { author: { login: "copilot-pull-request-reviewer" }, state: "COMMENTED", commit: { oid: "def56789abcdef" }, submittedAt: "2026-05-31T22:00:00Z" },
   ];
@@ -1094,8 +1097,10 @@ test("resolveDraftGateRoundResetMs + summarizeCopilotReviews agree on the reset-
   const reset = summarizeCopilotReviews(reviews, { headSha: currentHeadSha, draftGateResetAtMs: resetMs });
   const raw = summarizeCopilotReviews(reviews, { headSha: currentHeadSha });
 
-  assert.equal(raw.completedCopilotReviewRounds, 5);
-  assert.equal(reset.completedCopilotReviewRounds, 2);
+  assert.equal(resetMs, Date.parse("2026-05-31T20:00:00Z"));
+  assert.ok(reset.effectiveCopilotReviews.includes(gateHeadReview));
+  assert.equal(raw.completedCopilotReviewRounds, 6);
+  assert.equal(reset.completedCopilotReviewRounds, 3);
 });
 
 test("sanitizeCopilotSummonTokens wraps bare @copilot and /copilot* tokens in backticks", () => {

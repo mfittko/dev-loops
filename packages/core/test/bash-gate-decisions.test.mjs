@@ -71,7 +71,7 @@ const RULE_FIXTURES = [
   {
     id: "COPILOT-FOLLOWUP-WAIT-TOOLS",
     facts: { ...BASE, command: "nohup node scripts/github/probe-copilot-review.mjs --pr 5 > /tmp/x.log 2>&1 &" },
-    reason: "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit --timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; gh run watch; for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` backgrounding of a probe/wait script are barred for the coordinator and every subagent (a backgrounded wait orphans under Claude Code, which has no async wake to join it).",
+    reason: "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit --timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; gh run watch; for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>, or a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s>, <n> times <s> at most 170, and only for/break/sleep/test/[/grep/pgrep/jq/echo commands) — nohup/disown/tmux/screen detach, other while-sleep-poll loops, and bare-`&` backgrounding of a probe/wait script are barred for the coordinator and every subagent (a backgrounded wait orphans under Claude Code, which has no async wake to join it).",
   },
   {
     id: "OPS-NO-TIMEOUT-WRAPPER",
@@ -1519,8 +1519,12 @@ test("loop wait-until is the sanctioned bounded wait for a local condition, and 
   assert.match(denied.reason, /for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli\/index\.mjs loop wait-until --timeout <seconds> -- <probe command>/);
   assert.equal(
     POLICY_HOOK_COMPLIANT_FORMS["COPILOT-FOLLOWUP-WAIT-TOOLS"],
-    "run a bounded foreground probe with an explicit --timeout <seconds>, or for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`",
+    "run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170",
   );
+});
+
+test("a bounded local sleep loop passes the Bash gate in the managed repo", () => {
+  assert.equal(decideBashGateDeny({ ...BASE, command: "for i in {1..40}; do test -s result.json && break; sleep 4; done" }), null);
 });
 
 test("a data heredoc that names a polling loop gets no COPILOT-FOLLOWUP-WAIT-TOOLS deny, and a loop fed to a shell does", () => {

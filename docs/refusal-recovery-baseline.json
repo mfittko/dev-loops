@@ -4,7 +4,6 @@
   "scripts/github/_work-order-protocol.mjs": 6,
   "scripts/github/build-adjacent-bundle.mjs": 4,
   "scripts/github/close-gate-findings.mjs": 1,
-  "scripts/github/comment-issue.mjs": 1,
   "scripts/github/compose-reviewer-prompt.mjs": 1,
   "scripts/github/detect-checkpoint-evidence.mjs": 6,
   "scripts/github/edit-comment.mjs": 1,
