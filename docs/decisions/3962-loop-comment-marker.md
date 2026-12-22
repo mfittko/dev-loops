@@ -8,6 +8,8 @@ Amends [3783](./3783-logical-decomposition-size-escalation.md): adds slice B1, t
 
 Amended by [ADR 4227](./4227-comments-through-window.md): a marked comment in the `comments-through` window counts.
 
+Amended by [ADR 4230](./4230-operator-input-flag.md): with `--operator-input`, the body is posted without the loop marker.
+
 ## Context
 
 The spec-change detector counts every comment on an issue after the grill, so a milestone-move note, a gate deferral or a follow-up note sent the issue back to the grill. [ADR 0281](./0281-regrill-on-spec-change.md) already says that loop-owned comments do not count. A comment that opens with a dev-loops marker is loop-owned. A note posted through `comment-issue.mjs` carried no marker.

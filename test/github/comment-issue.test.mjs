@@ -133,6 +133,59 @@ test("commentIssue: a posted grill results comment is recognised and a posted pl
   assert.equal(detectSpecChangedSinceGrill({ comments }), false);
 });
 
+test("commentIssue: an --operator-input comment is posted unmarked and counts after the latest results comment", async () => {
+  const post = async (options) => {
+    const { run, calls } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
+    await commentIssue({ repo: "o/n", issue: 7, ...options }, { run });
+    return calls[0][6];
+  };
+  const results = await post({ body: `${GRILL_HEADING}\n\nNo gaps.` });
+  const relayed = await post({ body: "operator adds: also cover X", operatorInput: true });
+  assert.equal(relayed, "operator adds: also cover X");
+  const comments = [
+    { body: results, createdAt: "2026-12-01T00:00:00Z" },
+    { body: relayed, createdAt: "2026-12-02T00:00:00Z" },
+  ];
+  assert.equal(detectSpecChangedSinceGrill({ comments }), true);
+});
+
+for (const [name, body, pattern] of [
+  ["a dev-loops marker first line", `\n${MARKER}\nnote`, /--operator-input refused/],
+  ["a grill results heading first line", `${GRILL_HEADING}\n\nNo gaps.`, /--operator-input refused/],
+  ["an operator-owned line", "note\napprove merge", /^OPERATOR-OWNED-LINE: /],
+]) {
+  test(`runCli: --operator-input refuses ${name} with no gh call`, async () => {
+    const { run, calls } = stubGh([]);
+    const stderr = captureStream();
+    const code = await runCli(["--repo", "o/n", "--issue", "7", "--operator-input", "--body", body], { run, stderr, stdout: captureStream() });
+    assert.equal(code, 1);
+    assert.equal(calls.length, 0);
+    assert.match(JSON.parse(stderr.get()).error, pattern);
+  });
+}
+
+test("parseCommentIssueCliArgs: --operator-input is a bare flag, any =value is a parse error", () => {
+  const base = ["--repo", "o/n", "--issue", "7", "--body", "hi"];
+  assert.equal(parseCommentIssueCliArgs(base).operatorInput, false);
+  assert.equal(parseCommentIssueCliArgs([...base, "--operator-input"]).operatorInput, true);
+  for (const flag of ["--operator-input=true", "--operator-input=false", "--operator-input="]) {
+    assert.throws(() => parseCommentIssueCliArgs([...base, flag]), /--operator-input takes no value/);
+  }
+});
+
+test("runCli: --operator-input=<value> exits 1 with no gh call", async () => {
+  const { run, calls } = stubGh([]);
+  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "hi", "--operator-input=1"], { run, stderr: captureStream(), stdout: captureStream() });
+  assert.equal(code, 1);
+  assert.equal(calls.length, 0);
+});
+
+test("runCli: --help names the --operator-input marker exception", async () => {
+  const stdout = captureStream();
+  assert.equal(await runCli(["--help"], { stdout }), 0);
+  assert.match(stdout.get(), /Marker: [^]*unless `--operator-input` is set, which posts the body unmarked so that it counts/);
+});
+
 test("commentIssue: reads the body from --body-file", async () => {
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-"));
   try {

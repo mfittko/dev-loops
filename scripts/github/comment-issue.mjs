@@ -37,8 +37,12 @@ Optional:
   --standing-authorization      Assert a recorded standing operator authorization. Clears
                                 only the Copilot body-disposition \`operator\` marker.
                                 Accepted forms: bare, =true, =1. Any other value keeps the refusal.
+  --operator-input              Relayed operator input that adds to or changes a spec. Posts the body
+                                unmarked. Bare form only; any =<value> is an error. Refused when the
+                                first non-empty line is already marked (see Marker).
 Marker: the posted body starts with \`<!-- dev-loops:comment -->\` unless its first non-empty line already
-starts with \`<!-- dev-loops:\` or is the grill results heading, so the grill's spec-changed check skips it.
+starts with \`<!-- dev-loops:\` or is the grill results heading, so the grill's spec-changed check skips it,
+unless \`--operator-input\` is set, which posts the body unmarked so that it counts.
 Refusal: a body with an operator-owned line (\`approve merge\`, \`approve light-track\`, \`approve release v<version>\`,
 \`adr-tripwire:allow\`, or a Copilot \`operator\` marker without the flag) is refused with
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
@@ -68,6 +72,7 @@ export function parseCommentIssueCliArgs(argv) {
       "body-file": { type: "string" },
       "allowed-refs": { type: "string" },
       "standing-authorization": { type: "boolean" },
+      "operator-input": { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -82,6 +87,7 @@ export function parseCommentIssueCliArgs(argv) {
     bodyFile: undefined,
     allowedRefs: [],
     standingAuthorization: false,
+    operatorInput: false,
     jq: undefined,
     silent: false,
   };
@@ -120,6 +126,11 @@ export function parseCommentIssueCliArgs(argv) {
       options.standingAuthorization = token.value === undefined || /^(?:true|1)$/iu.test(String(token.value).trim());
       continue;
     }
+    if (token.name === "operator-input") {
+      if (token.value !== undefined) throw parseError("--operator-input takes no value");
+      options.operatorInput = true;
+      continue;
+    }
     if (token.name === "allowed-refs") {
       options.allowedRefs = parseAllowedRefsCsv(requireTokenValue(token, parseError), "--allowed-refs", parseError);
       continue;
@@ -150,6 +161,7 @@ const GRILL_RESULTS_HEADING = "## 🔬 Grill / refinement results";
 
 // A comment posted here is loop-owned, so the grill detector must not read it as a spec change.
 // The marker goes first unless the first non-empty line already marks the comment.
+// Relayed operator input is the exception: it stays unmarked so that the detector counts it.
 export const firstLine = (body) => body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
 
 export const isAlreadyMarked = (body) => {
@@ -166,7 +178,11 @@ function withLoopCommentMarker(body) {
 // success — capture it so callers don't need a follow-up read.
 export async function commentIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
   // Resolve once here so the check sees the same text that is posted (stdin reads once).
-  const body = withLoopCommentMarker(await resolveCommentBody(options));
+  const resolved = await resolveCommentBody(options);
+  if (options.operatorInput && isAlreadyMarked(resolved)) {
+    throw new Error("--operator-input refused: the first non-empty line is a dev-loops marker or the grill results heading, so the comment would stay uncounted. Remove that line and rerun.");
+  }
+  const body = options.operatorInput ? resolved : withLoopCommentMarker(resolved);
   return coreCommentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
 }
 
