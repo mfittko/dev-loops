@@ -35,15 +35,30 @@ type ExtensionRuntimeOverrides = NonNullable<Parameters<typeof createExtensionCo
 };
 
 // Pi has no PreToolUse approval guard, so a tagged session is kept out of the approval directory here.
+// Every string under one of `keys`, at any depth (`tasks[].output`, `chain[].cwd`).
+function stringsUnder(value: unknown, keys: string[], out: string[] = []): string[] {
+  if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      if (keys.includes(key) && typeof child === 'string') out.push(child);
+      else stringsUnder(child, keys, out);
+    }
+  }
+  return out;
+}
+
 function decideApprovalDirDeny(toolName: string | undefined, input: { command?: unknown; path?: unknown } | undefined, cwd: string | undefined, env: NodeJS.ProcessEnv) {
   let id: string | undefined;
-  if (toolName === 'bash' && typeof input?.command === 'string' && commandNamesApprovalDir(input.command, env)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
-  if ((toolName === 'write' || toolName === 'edit') && typeof input?.path === 'string') {
+  if ((toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' && commandNamesApprovalDir(input.command, env)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
+  // The path arguments of the tools that write a file: Pi's `write`/`edit` and pi-subagents' output and session paths (ADR 3897).
+  const paths = toolName === 'write' || toolName === 'edit' ? stringsUnder({ path: input?.path }, ['path'])
+    : toolName === 'subagent' || toolName === 'subagent_launch' ? stringsUnder(input, ['output', 'sessionDir']) : [];
+  const bases = [cwd ?? process.cwd(), ...stringsUnder(input, ['cwd'])];
+  for (const raw of paths) {
     // Pi's file tools map Unicode spaces, drop a leading `@`, expand `~` and decode `file://` before they resolve a path.
-    let target = input.path.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/^@/, '').replace(/^~(?=$|[/\\])/, () => homedir());
+    let target = raw.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/^@/, '').replace(/^~(?=$|[/\\])/, () => homedir());
     try {
       if (target.startsWith('file://')) target = fileURLToPath(target);
-      if (isApprovalPath(path.resolve(cwd ?? process.cwd(), target), env)) id = 'MERGE-ASK-APPROVAL';
+      if (bases.some((base) => isApprovalPath(path.resolve(cwd ?? process.cwd(), base, target), env))) id = 'MERGE-ASK-APPROVAL';
     } catch {
       id = 'MERGE-ASK-APPROVAL'; // an undecodable file URL fails closed
     }

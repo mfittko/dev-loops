@@ -1379,6 +1379,23 @@ test("a grant serves only the argv that equals the words after its script word",
     [`${SCRIPT} --pr 5 # --check`, ["--pr", "5", "--check"]],
     ["echo --pr 5", ["--pr", "5"]],
     [`${SCRIPT} --pr '5`, ["--pr", "5"]],
+    // An expanding word after the script word: the run's argv is not the text the hook saw.
+    [`${SCRIPT} --pr "$PR"`, ["--pr", "$PR"]],
+    [`${SCRIPT} --pr $PR`, ["--pr", "$PR"]],
+    [`${SCRIPT} --pr $(cat n)`, ["--pr", "$(cat n)"]],
+    [`${SCRIPT} --pr "\`cat n\`"`, ["--pr", "`cat n`"]],
+    [`${SCRIPT} --pr \`cat n\``, ["--pr", "`cat n`"]],
+    [`${SCRIPT} --pr *`, ["--pr", "*"]],
+    [`${SCRIPT} --pr 5?`, ["--pr", "5?"]],
+    [`${SCRIPT} --pr [5]`, ["--pr", "[5]"]],
+    [`${SCRIPT} --pr {5,6}`, ["--pr", "{5,6}"]],
+    [`${SCRIPT} --pr ~/n`, ["--pr", "~/n"]],
+    // The script word is neither the command word nor the first operand of node, bun or dev-loops-run.
+    [`echo ${CMD}`, ["--pr", "7"]],
+    ["printf '%s' scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
+    ["rg scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
+    ["node other.mjs scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
+    ["node -e code scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
   ]) {
     const f = fixture();
     writeMergeOwnerGrant(command, f.env);
@@ -1390,6 +1407,11 @@ test("a grant serves only the argv that equals the words after its script word",
     [`${SCRIPT} --pr 5 --check && ${SCRIPT} --pr 5`, ["--pr", "5"]],
     [`${SCRIPT} \\\n  --repo o/r \\\n  --pr 5`, ["--repo", "o/r", "--pr", "5"]],
     [`${SCRIPT} --human-approved-by "" --pr 5`, ["--human-approved-by", "", "--pr", "5"]],
+    // Literal single-quoted and escaped words stay matchable, and so does a quoted glob character.
+    [`${SCRIPT} --pr '$PR' \\* "a*b" \\~x`, ["--pr", "$PR", "*", "a*b", "~x"]],
+    ["./scripts/github/merge-pr.mjs --pr 5", ["--pr", "5"]],
+    ["GH_TOKEN=x timeout 60 bun run scripts/github/merge-pr.mjs --pr 5", ["--pr", "5"]],
+    ["node --import ./x.mjs scripts/github/merge-pr.mjs --pr 5", ["--pr", "5"]],
   ]) {
     const f = fixture();
     writeMergeOwnerGrant(command, f.env);

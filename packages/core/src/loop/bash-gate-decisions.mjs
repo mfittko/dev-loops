@@ -293,7 +293,7 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
     ruleId: null,
     reason: withHookMarker("SUBAGENT_HARNESS_CLI",
       `The ${normalizeAgentType(role).replace(/\s+/g, " ")} agent may not run \`claude\` or \`pi\`: a nested harness session counts as the main session. ` +
-      "Hand back the step instead; the orchestrator runs it."),
+      "Hand back the step instead; the orchestrator runs it. An operator whose main thread started with `--agent` runs it in a terminal."),
   };
 }
 

@@ -15,9 +15,10 @@ The merge wrapper itself refuses a caller that is not the main orchestrator sess
 - The marker is a one-use grant file in `<approval directory>/merge-owner/`. The pre-execution hooks write it for main-session calls only (Claude Code PreToolUse Bash hook, Pi `tool_call` handler).
 - A merge run under `CLAUDECODE=1` or `PI_SESSION_ID` consumes one grant before its first GitHub read. A verified native Codex child without either marker is refused.
 - The hooks reuse the name check of ADR 3744 unchanged. No flag or permission rule is added.
-- A grant serves a run only when one command of its text runs the script with exactly the run's arguments. The wrapper tokenizes the grant text. A substring match would let `--pr 52` serve `--pr 5` and a `--check` command serve a merge.
+- A grant serves a run only when one command of its text runs the script with exactly the run's arguments. The wrapper tokenizes the grant text. The script word must be the command word or the first operand of `node`, `bun` or `dev-loops-run`, and no later word may be one the shell can expand. A substring match would let `--pr 52` serve `--pr 5` and a `--check` command serve a merge.
 - A subagent command whose command word is `claude` or `pi` is denied (Bash gate and Pi `tool_call`), because a nested session counts as the main session.
 - Pi has no approval guard hook, so the `tool_call` handler keeps a session with a role from writing, editing or naming the approval directory.
+- Pi file-writing tools, checked on Pi 1.10.0 with pi-subagents 0.90.0. The handler covers `write` and `edit` (`path`), `bash` and `powershell` (`command`), and `subagent` and `subagent_launch` (`output`, `sessionDir`). `visual_explainer` and `telegram_bind` write into their own directories and are not checked. Other installed or later extensions, and calls nested in `codemode`, are unverified.
 - The writer `writeMergeOwnerGrant` joins the names that the approval guard denies.
 - The writers pass `process.env` in production, so the directory override never applies there. Tests inject an env object (Pi) or redirect the account home with a preload (Claude Code hook).
 

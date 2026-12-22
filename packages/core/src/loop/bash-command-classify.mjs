@@ -1099,7 +1099,7 @@ const LAUNCHER_VALUE_FLAG_RE = {
   nice: /^-n$/,
   ionice: /^-[cnp]$/,
 };
-const SCRIPT_VALUE_FLAG_RE = /^(?:--import|--require|-r|--loader|--experimental-loader|--cwd|--repo-root|--env-file|--conditions|-C)$/;
+export const SCRIPT_VALUE_FLAG_RE = /^(?:--import|--require|-r|--loader|--experimental-loader|--cwd|--repo-root|--env-file|--conditions|-C)$/;
 const EXEC_FLAG_WORD_RE = /^-(?:exec|execdir|ok|okdir)$/;
 
 const SED_IN_PLACE_RE = /^(?:-[a-zA-Z]*i|--in-place)/;
@@ -1400,10 +1400,10 @@ const HOOKS_PATH_CONFIG_RE = /^(?:-c)?core\.hookspath=/i;
 /**
  * The words of a segment with the command head resolved: env assignments, LAUNCHER_NAMES words, shell keywords, the duration after `timeout`/`gtimeout` and a leading `(` are skipped.
  * Returns `{ ws, i }`: the non-operator words (a leading unquoted `(` stripped) and the index of the command word.
- * @returns {{ ws: {raw:string,value:string,env:boolean}[], i: number }}
+ * @returns {{ ws: {raw:string,value:string,env:boolean,word:object}[], i: number }} `word` is the tokenizer word.
  */
-function resolveCommandHead(words) {
-  const ws = words.filter((w) => !w.op).map((w) => ({ raw: w.raw, value: w.single || w.double || w.ansi ? w.value : w.value.replace(/^\(+/, ""), env: ENV_ASSIGNMENT_WORD_RE.test(w.raw), quoted: w.single || w.double || w.ansi })).filter((w) => w.quoted || w.value);
+export function resolveCommandHead(words) {
+  const ws = words.filter((w) => !w.op).map((w) => ({ word: w, raw: w.raw,value: w.single || w.double || w.ansi ? w.value : w.value.replace(/^\(+/, ""), env: ENV_ASSIGNMENT_WORD_RE.test(w.raw), quoted: w.single || w.double || w.ansi })).filter((w) => w.quoted || w.value);
   let i = 0;
   while (i < ws.length && (ws[i].env || SHELL_KEYWORD_RE.test(ws[i].value) || LAUNCHER_NAMES.has(ws[i].value))) {
     i += /^g?timeout$/.test(ws[i].value) && /^\d/.test(ws[i + 1]?.value) ? 2 : 1;

@@ -21,7 +21,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { tokenizeShellCommand } from "../loop/bash-command-classify.mjs";
+import { resolveCommandHead, SCRIPT_VALUE_FLAG_RE, tokenizeShellCommand, UNRESOLVABLE_WORD_RE } from "../loop/bash-command-classify.mjs";
 
 export const APPROVAL_DIR_ENV = "DEVLOOPS_APPROVAL_DIR";
 // The directory override applies only when this flag is "1": an agent-set variable cannot redirect the verifier.
@@ -509,14 +509,27 @@ export function writeMergeOwnerGrant(command, env = process.env) {
   fs.writeFileSync(path.join(dir, randomBytes(16).toString("hex")), command, { flag: "wx", mode: 0o600 });
 }
 
-/** True when one command of the grant text runs the merge wrapper with exactly ARGV: the words after the script word, no more and no less. */
+/** True when the shell can rewrite the word before the script sees it: a substitution, `$` or a backtick outside single quotes, an unquoted glob or brace character, a leading `~`. */
+function shellExpands({ raw, subs }) {
+  // Drop single-quoted spans and escapes; a double-quoted body keeps only what still expands there.
+  const bare = raw.replace(/\$'(?:\\[\s\S]|[^'\\])*'|'[^']*'|\\[\s\S]|"((?:\\[\s\S]|[^"\\])*)"/g, (_, body) => (body ?? "").replace(/\\[\s\S]|[*?[{~]/g, ""));
+  return subs.length > 0 || UNRESOLVABLE_WORD_RE.test(bare);
+}
+
+/** True when one command of the grant text runs the merge wrapper with exactly ARGV: the literal words after the script word, no more and no less. */
 function grantServes(text, argv) {
   const { segments, incomplete } = tokenizeShellCommand(text);
   return !incomplete && segments.some((seg) => {
-    // An unquoted empty word is the rest of an indented backslash-continuation; a quoted `""` is a real argument.
-    const words = seg.words.filter((w) => !w.op && (w.value !== "" || w.single || w.double || w.ansi)).map((w) => w.value);
-    const at = words.findIndex((v) => /(?:^|\/)merge-pr\.mjs$/u.test(v));
-    return at >= 0 && words.length - at - 1 === argv.length && argv.every((token, i) => words[at + 1 + i] === token);
+    // `resolveCommandHead` drops an unquoted empty word (the rest of an indented backslash-continuation) and keeps a quoted `""`.
+    const { ws, i } = resolveCommandHead(seg.words);
+    let at = i;
+    // The script word is the command word, or the first operand of `node`, `bun` or `dev-loops-run`.
+    if (/^(?:node|bun|dev-loops-run)$/.test(ws[i]?.value.split("/").pop() ?? "")) {
+      at = ws.findIndex((w, j) => j > i && !w.value.startsWith("-") && w.value !== "run" && !SCRIPT_VALUE_FLAG_RE.test(ws[j - 1].value));
+    }
+    if (!/(?:^|\/)merge-pr\.mjs$/u.test(ws[at]?.value ?? "")) return false;
+    const rest = ws.slice(at + 1).map((w) => w.word);
+    return rest.length === argv.length && rest.every((w, k) => !shellExpands(w) && w.value === argv[k]);
   });
 }
 

@@ -323,8 +323,16 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
       ["write", { path: "file://not-local-host/x", content: "x" }],
       ["bash", { command: `echo x > ${file}` }],
       ["bash", { command: "pi -p hi" }],
+      ["powershell", { command: `Set-Content ${file} x` }],
+      ["subagent", { agent: "scout", task: "t", output: file }],
+      ["subagent", { tasks: [{ agent: "scout", output: file }] }],
+      ["subagent", { agent: "scout", cwd: APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR, output: "merge-owner/x" }],
+      ["subagent", { agent: "scout", sessionDir: owner }],
+      ["subagent_launch", { agent: "scout", output: file }],
     ]) assert.equal((await call(tag(role), toolName, input)).block, true, `${role} ${toolName} ${JSON.stringify(input)}`);
     assert.deepEqual(await call(tag(role), "write", { path: "notes.md", content: "x" }), { block: false }, role);
+    assert.deepEqual(await call(tag(role), "subagent", { agent: "scout", task: "t", output: false }), { block: false }, role);
+    assert.deepEqual(await call(tag(role), "subagent", { agent: "scout", task: "t", output: "notes.md" }), { block: false }, role);
   }
   assert.deepEqual(await call("base prompt", "write", { path: file, content: "x" }), { block: false });
   assert.deepEqual(await call("base prompt", "bash", { command: "pi -p hi" }), { block: false });
