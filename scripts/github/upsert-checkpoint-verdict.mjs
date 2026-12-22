@@ -23,6 +23,7 @@ import { CHECKBOX_ROW_RE, checklistLineScopes, checklistSectionLineIndices, dete
 import { applyTick } from "./tick-verified-checkboxes.mjs";
 import { editPr } from "./edit-pr.mjs";
 import { editIssue } from "./edit-issue.mjs";
+import { assertIssuePromotable } from "@dev-loops/core/github/issue-ops";
 import { buildFanoutEnforcement, detectCheckpointEvidence, evaluateInlineFanoutMode } from "./detect-checkpoint-evidence.mjs";
 import { readLightTrack } from "./_gate-light-track-grant.mjs";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -2787,6 +2788,8 @@ async function tickReviewerVerifiedItems({ repo, pr, verifiedItems: allVerified,
       pendingWrites.push(async (preview = false) => {
         const live = await fetchIssueBody({ repo, issue: liveIssue }, { env, ghCommand, runChild });
         if (preview) {
+          // editIssue() refuses a foreign linked issue; check here too, so the refusal precedes the PR body write (ADR 0230 item 4).
+          if (liveIssue !== pr) await assertIssuePromotable({ issueNumber: liveIssue, repo, env, runChild: (_gh, args) => runChild(ghCommand, args, env) });
           const liveRows = checkboxRows((await applyTick(live, labels, true, write, inSections(live, options))).body);
           if (liveRows.length !== dryRows.length || liveRows.some((row, i) => row !== dryRows[i])) {
             throw new Error(`The checklist of ${liveIssue === pr ? `PR ${pr}` : `issue ${liveIssue}`} changed after the gate read it; no verdict is posted and nothing was ticked. Re-run the gate against the current body.`);
@@ -4478,7 +4481,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   for (const finding of inlineFindings) {
     guardCommentBodyNoIssuePrIds(renderInline(finding), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
   }
-  // The last refusal has passed: apply the queued reviewer-verified ticks now, before the first review or comment write, so a refused post leaves no ticked box; an ownership refusal of a foreign linked issue in the write pass is the exception (no verdict is posted).
+  // The last refusal has passed: apply the queued reviewer-verified ticks now, before the first review or comment write, so a refused post leaves no ticked box.
   // A failed write throws before any post. A failed post (HTTP error) after the write keeps the ticks; a rerun is idempotent and re-ticks only the rows still unticked.
   // Validate every live checklist against its dry-run first, so a concurrent row change refuses before any body write.
   for (const write of pendingTickWrites) await write(true);
