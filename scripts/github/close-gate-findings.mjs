@@ -910,15 +910,16 @@ async function readRecordedBodyDigest(options, verdictHead, repoRoot) {
   }
 }
 
-// prBodySha256 with every checkbox row unticked, so a tick or untick alone never reads as a PR-body edit.
-const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").split("\n").map((line) => line.replace(CHECKBOX_ROW_RE, (row) => row.replace(/\[[xX]\]/, "[ ]"))).join("\n"));
+// prBodySha256 with every checkbox row rebuilt unticked, so a tick or untick alone never reads as a PR-body edit. The rebuild
+// also normalizes the spacing around the box, which the tick tool collapses.
+const checkboxNeutralSha256 = (body) => prBodySha256((body ?? "").split("\n").map((line) => line.replace(CHECKBOX_ROW_RE, "$1$2$3 [ ] $5$6")).join("\n"));
 
 // The checkbox-neutral digests of the recorded pr-body read and, when it has a single same-repository closing reference, of
 // that body after the deferral release (ADR 3892) rewrote the reference. The body comes from the digest-keyed file
-// write-gate-context retains (`<gate>-<head>.pr-body-<digest12>.md`), which a same-head context rebuild never rewrites. A missing
-// or unreadable file throws body_read_unrecorded, so the thread stays open. write-gate-context writes the file under the tmp of
-// the checkout it ran in (the reviewed worktree), so each ledger checkout's tmp is probed first, then the configured tmpRoot;
-// the error is thrown only when no root holds the file. A live body equal to the result carries only the
+// write-gate-context retains (`<gate>-<head>.pr-body-<digest12>.md`), which a same-head context rebuild never rewrites. A missing,
+// unreadable or non-matching file (its digest differs from the recorded one) throws body_read_unrecorded, so the thread stays
+// open. write-gate-context writes the file under the tmp of the checkout it ran in (the reviewed worktree), so each ledger
+// checkout's tmp is probed first, then the configured tmpRoot; the error is thrown only when no root holds a matching file. A live body equal to the result carries only the
 // tool's own edit, never the judge's PR-body remedy.
 async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot) {
   const suffix = `.pr-body-${digest.slice(0, 12)}.md`;
@@ -927,14 +928,16 @@ async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, 
   let lastError;
   for (const bodyPath of new Set(bodyPaths)) {
     try {
-      text = await readFile(bodyPath, "utf8");
+      const candidate = await readFile(bodyPath, "utf8");
+      if (prBodySha256(candidate) !== digest) throw new Error(`${bodyPath} does not match the recorded digest`);
+      text = candidate;
       break;
     } catch (err) {
       lastError = err;
     }
   }
   if (text === undefined) {
-    throw new Error(`body_read_unrecorded: the pr-body file for digest ${digest.slice(0, 12)} at ${verdictHead} is not readable in any checkout (${lastError instanceof Error ? lastError.message : String(lastError)}); left open`);
+    throw new Error(`body_read_unrecorded: the pr-body file for digest ${digest.slice(0, 12)} at ${verdictHead} is not readable or does not match in any checkout (${lastError instanceof Error ? lastError.message : String(lastError)}); left open`);
   }
   const local = closingRefs(text, repo).filter((ref) => ref.repo === "");
   const bodies = local.length === 1 ? [text, releaseClosingRefs(text, { ownRepo: repo, issue: local[0].number, pr })] : [text];

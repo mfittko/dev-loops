@@ -3152,7 +3152,12 @@ const releaseOf = (body) => releaseClosingRefs(body, { ownRepo: REPO, issue: 77,
 const UNTICKED = "- [ ] item";
 const TICKED = "- [x] item";
 
-for (const [name, recordedBody, liveBody] of [["tick", UNTICKED, TICKED], ["untick", TICKED, UNTICKED]]) {
+for (const [name, recordedBody, liveBody] of [
+  ["tick", UNTICKED, TICKED],
+  ["untick", TICKED, UNTICKED],
+  ["tick on a label that contains [x]", "- [ ] mark [x] item", "- [x] mark [x] item"],
+  ["tick that collapses double spaces around the box", "-  [ ]  item", TICKED],
+]) {
   test(`a pr_body act thread stays open when the live body differs from the recorded one only by a checkbox ${name}`, async () => {
     const findings = [prBodyFinding("first body edit")];
     await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
@@ -3239,6 +3244,21 @@ test("a pr_body act thread stays open with a body_read_unrecorded failure when t
     async ({ env, ghCommand, runChild, repoRoot }) => {
       await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_CLOSING });
       await rm(path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_CLOSING).slice(0, 12)}.md` })));
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 0);
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.match(result.dispositionFailures[0].error, /^body_read_unrecorded/);
+    },
+  ));
+});
+
+test("a pr_body act thread stays open with a body_read_unrecorded failure when the digest-keyed pr-body file does not match its digest", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) })],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_OLD });
+      await writeFile(path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_OLD).slice(0, 12)}.md` })), "corrupted\n", "utf8");
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
       assert.equal(result.prBodyActClosed, 0);
       assert.equal(result.unresolvedGateThreadCount, 1);
