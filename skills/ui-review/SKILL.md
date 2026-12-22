@@ -60,6 +60,8 @@ holds the earlier boot pid, then re-run provision with a new `--out` path. When 
 `--out` path, it overwrote that file with this stop result, which has no boot pid; that case, like no earlier result
 file, falls to stopping the process that serves `<readyUrl>`.
 
+Do not start the app in the shell, because provision starts it. A shell start meets the `COPILOT-FOLLOWUP-WAIT-TOOLS` deny or the `ready-url-in-use` stop.
+
 Every stage (provision, drive, diagnose, report, teardown) accepts `--out <p>`. It writes the full result JSON
 to `<p>` (creating the parent directory, overwriting an existing file) whatever `--jq` or `--silent` do. Run a stage with
 `--out <file> --silent` and pass `<file>` to the next stage's result flag (`--provision-result`,
