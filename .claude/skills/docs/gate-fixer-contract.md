@@ -192,7 +192,7 @@ Incomplete warns, never blocks detector/Copilot progression, and grants no compl
 
 - Explicit `operation: complete` is a delivery-only consumer mode: require `phase: full`, an authenticated `completesExecution` root `{ executionIdentity, heads[] }` (a complete order without it is refused at pull), an
 actual empty `mutationAuthority.allowedPaths`, a single output and exactly one required
-ACT or THREAD source with raw-byte and semantic authentication. THREAD rejects every extra
+ACT, THREAD or `ci-failure` source with raw-byte and semantic authentication (a `ci-failure` order with `gate` also carries one required `act-list` read; the verifier takes no `ci-failure` order). THREAD rejects every extra
 delivered ID before checkpoint or reply/resolution mutation, while retaining required pinned IDs
 and ignoring unrelated live threads. The emitted task precedes generic guidance and immutable JSON
 identity evidence: preserve the branch/worktree/source-hash bootstrap, authorize only the exact own
