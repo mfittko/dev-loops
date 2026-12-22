@@ -48,8 +48,9 @@ Orchestrator decision under maximum autonomy mode, 2026-12-22. The hook steers a
 - The check reads the state before the command runs, so one command that edits the merge wrapper and commits it passes.
 - Pi and Codex do not run the check.
 - The plumbing match does not read a command in a heredoc or pipe that feeds a shell.
-
-A submodule lists its main entry as its git directory, with no `.git` entry and no `bare` mark. A subagent commit from a submodule cwd is therefore denied.
+- `HOME=<dir> git commit` and `XDG_CONFIG_HOME=<dir> git commit` with a filter in the config under that directory. The check does not read that config.
+- `GIT_ATTR_SOURCE=<tree>` and `git -c attr.tree=<tree>`. The check does not read attributes from that tree.
+- Over-deny: a submodule lists its main entry as its git directory, with no `.git` entry and no `bare` mark, so a subagent commit from a submodule cwd is denied. This repository has no submodules.
 
 While the merge wrapper is dirty in any checked worktree, the check over-blocks: it denies every subagent command that holds the word `commit`, in every lane, reads included. This covers a commit of any other path and the resolution commit of a conflict on the merge wrapper. The content comparison applies no checkout filter, so a checkout that converts line endings, or a sparse checkout that omits the wrapper, counts as dirty.
 
