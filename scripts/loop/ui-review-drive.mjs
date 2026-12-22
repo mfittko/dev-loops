@@ -138,11 +138,11 @@ export function parseUiReviewDriveCliArgs(argv) {
  * `sliceCapturedEvents()` returns the events appended since the previous slice
  * and advances an internal cursor — it does NOT clear the buffer. The per-step
  * capture slices its window into that state's console.json (per-state
- * attribution), while `getCapturedEvents()` still hands the walk-level classifier
- * the WHOLE buffer at walk end. So attribution and the mechanical fail-closed
- * gate are two views of the same classified events, not a hand-off: a
- * step-scoped error lands in its state's console.json AND still drives the drive's
- * `ok`/`failures` gate (keeping its source-line anchoring).
+ * attribution), while `getCapturedEvents()` returns the whole buffer to
+ * `driveUiReview` at walk end. A step-scoped error lands in its state's
+ * console.json AND still drives the drive's `ok`/`failures` gate (keeping its
+ * source-line anchoring). Exception: login-window events reach no console.json,
+ * and `driveUiReview` logs a login-window 401 instead of classifying it.
  *
  * @returns {{ getCapturedEvents: () => {responses:object[],requestFailures:object[],pageErrors:object[]}, sliceCapturedEvents: () => {responses:object[],requestFailures:object[],pageErrors:object[]} }}
  */
@@ -173,8 +173,8 @@ export function attachPageListeners(page) {
     pageErrors.push({ message: err?.message ?? String(err), stack: err?.stack ?? null });
   });
   // Per-state attribution cursor: return the window appended since the previous
-  // slice and advance, WITHOUT clearing — so the walk-level classifier still sees
-  // every event and the mechanical fail-closed gate stays authoritative.
+  // slice and advance. Slicing does not clear the buffer, so getCapturedEvents()
+  // still returns every event.
   const cursor = { responses: 0, requestFailures: 0, pageErrors: 0 };
   const sliceCapturedEvents = () => {
     const slice = {
@@ -490,7 +490,11 @@ export async function runCli(argv = process.argv.slice(2), {
       const { getCapturedEvents, sliceCapturedEvents } = attachPageListeners(page);
       return {
         seams: {
-          authenticate: () => authenticate({ page, login: recipe.login, interstitials: recipe.interstitials }),
+          authenticate: async () => {
+            const auth = await authenticate({ page, login: recipe.login, interstitials: recipe.interstitials });
+            sliceCapturedEvents(); // login-window events stay out of the first state's console.json
+            return auth;
+          },
           dismissInterstitials: ({ interstitials }) => dismissInterstitials({ page, interstitials }),
           runStep: makeRunStep({ page, outputDir: options.outputDir, sliceCapturedEvents, repoRoot: options.repoRoot, log }),
           getCapturedEvents,
