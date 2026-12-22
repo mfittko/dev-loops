@@ -13,6 +13,7 @@ const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), 
 import { formatCliError } from "../../scripts/_core-helpers.mjs";
 import { isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
 import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
+import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
 import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mjs";
 import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../../packages/core/src/loop/timeout-policy.mjs";
@@ -2340,6 +2341,43 @@ test("detectRecentHumanComments detects multiple human comments after last bot",
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+});
+
+async function detectOnRecordBody(body, authorAssociation = "OWNER") {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-human-carried-"));
+  try {
+    const { detectRecentHumanComments } = await import("../../scripts/loop/copilot-pr-handoff.mjs");
+    const comment = { id: 101, body, user: { login: "operator", type: "User" }, author_association: authorAssociation, created_at: "2026-06-07T10:00:00Z" };
+    const { env } = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: JSON.stringify(comment) + "\n" },
+    ]);
+    return await detectRecentHumanComments({ repo: "owner/repo", pr: 17, claimedAtMs: Date.parse("2026-06-07T09:00:00Z") }, { env });
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+const CARRIED_RECORD = renderCarriedHeadsBody([{ gate: "draft_gate", originHead: "a".repeat(40), headSha: "b".repeat(40), decision: "carry_verdict", evidenceDigest: "c".repeat(64) }]);
+
+test("detectRecentHumanComments skips a trusted carried-heads record comment", async () => {
+  const result = await detectOnRecordBody(CARRIED_RECORD);
+  assert.equal(result.paused, false);
+  assert.equal(result.humanComments, undefined);
+});
+
+test("detectRecentHumanComments pauses on a carried-heads marker with visible free text", async () => {
+  const marker = CARRIED_RECORD.split("\n")[0];
+  for (const body of [`${CARRIED_RECORD}\nPlease stop.`, `${marker}\nPlease stop.`]) {
+    const result = await detectOnRecordBody(body);
+    assert.equal(result.paused, true);
+    assert.deepEqual(result.humanComments.map((c) => c.id), [101]);
+  }
+});
+
+test("detectRecentHumanComments lists an untrusted carried-heads record author as skipped", async () => {
+  const result = await detectOnRecordBody(CARRIED_RECORD, "NONE");
+  assert.equal(result.paused, false);
+  assert.deepEqual(result.skippedUntrusted, ["operator"]);
 });
 
 test("copilot-pr-handoff skips human comment check when DEVLOOPS_RUN_ID not set", async () => {
