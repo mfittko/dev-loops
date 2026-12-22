@@ -172,7 +172,7 @@ test("the carry-plan refusal prints the dev-loops-run launcher and appends --tmp
   });
 });
 
-test("the carry-plan refusal names no previous head from before the latest quarantine, which planOk would reject", async () => {
+test("a closed round written before the latest quarantine and a blocked round make no re-gate", async () => {
   await withTmpDir(async (repoRoot) => {
     await seedBundle(repoRoot);
     const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
@@ -185,9 +185,48 @@ test("the carry-plan refusal names no previous head from before the latest quara
     const quarantineDir = path.join(repoRoot, "tmp", "quarantined-gate-findings", "o-r", "pr-7", `${GATE}-q1`);
     await mkdir(quarantineDir, { recursive: true });
     await writeFile(path.join(quarantineDir, "quarantine.json"), JSON.stringify({ status: "complete", quarantinedAt: "2026-01-02T00:00:00Z", prevHead: "b".repeat(40) }), "utf8");
-    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
-    assert.equal(refused.status, 1, refused.stderr || refused.stdout);
-    assert.match(JSON.parse(refused.stdout).error, /--prev-head <A> --head-sha/);
+    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    assert.doesNotMatch(emitted.stdout + emitted.stderr, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
+  });
+});
+
+for (const [kind, unclosed] of [
+  ["blocked", { verdict: "blocked" }],
+  ["unfinished", { verdict: "findings_present", roundIdentity: { completed: false } }],
+]) {
+  test(`a ${kind} ledger alone makes no re-gate, and gate prior-heads prints no head for it`, async () => {
+    await withTmpDir(async (repoRoot) => {
+      await seedBundle(repoRoot);
+      const tmpRoot = path.join(repoRoot, "tmp");
+      const findingsDir = path.join(tmpRoot, "gate-findings", "o-r", "pr-7");
+      await mkdir(findingsDir, { recursive: true });
+      const prior = "a".repeat(40);
+      await writeFile(path.join(findingsDir, `${GATE}-${prior}.json`), JSON.stringify({ headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, loggedAt: "2026-01-01T00:00:00Z", findings: [], ...unclosed }), "utf8");
+
+      const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+      assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+      assert.doesNotMatch(emitted.stdout + emitted.stderr, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
+
+      const listed = spawnSync("node", [path.resolve("scripts/loop/gate-prior-heads.mjs"), "--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", tmpRoot], { encoding: "utf8", cwd: repoRoot });
+      assert.equal(listed.status, 0, listed.stderr);
+      assert.deepEqual(JSON.parse(listed.stdout).priorHeads, []);
+    });
+  });
+}
+
+test("a clean inline prior round with the resolver's fallback plan emits the full dispatch", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const contextDir = await seedBundle(repoRoot);
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const prior = "a".repeat(40);
+    await writeFile(path.join(findingsDir, `${GATE}-${prior}.json`), JSON.stringify({ headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean", executionMode: "inline_single_agent", loggedAt: "2026-01-01T00:00:00Z", findings: [] }), "utf8");
+    await writeFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.carry-forward-plan.json`), JSON.stringify({ ok: false, fallback: true, repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, prevHead: prior, carried: [], mustRerun: [] }), "utf8");
+    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const payload = JSON.parse(await readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
+    assert.ok(payload.count > 0);
   });
 });
 
@@ -219,7 +258,7 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
     await mkdir(findingsDir, { recursive: true });
     await writeFile(path.join(findingsDir, `${GATE}-${priorHead}.json`), JSON.stringify({
-      headSha: priorHead, gate: GATE, verdict: "findings_present",
+      headSha: priorHead, repo: REPO, pr: Number(PR), gate: GATE, verdict: "findings_present",
       findings: [{ angle: "contradiction-lens", severity: "low", summary: "x" }],
       provenance: { perAngle: [{ angle: "contradiction-lens", reviewer: "r" }] },
     }), "utf8");
@@ -228,8 +267,7 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(refused.status, 1, refused.stderr || refused.stdout);
     assert.match(refused.stdout, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
-    // No closed prior round (the seeded ledger carries no repo and pr identity), so the placeholder stays.
-    assert.match(refused.stdout, /--prev-head <A> --head-sha/);
+    assert.ok(refused.stdout.includes(`--prev-head ${priorHead} --head-sha`), refused.stdout);
     // A refusal leaves no emit-plan (no reviewer prompt emitted).
     await assert.rejects(() => readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
 
@@ -343,7 +381,7 @@ test("re-gate emit refuses a plan artifact that is not a genuine resolver outcom
     const priorHead = "d".repeat(40);
     const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
     await mkdir(findingsDir, { recursive: true });
-    await writeFile(path.join(findingsDir, `${GATE}-${priorHead}.json`), JSON.stringify({ headSha: priorHead, gate: GATE, verdict: "clean" }), "utf8");
+    await writeFile(path.join(findingsDir, `${GATE}-${priorHead}.json`), JSON.stringify({ headSha: priorHead, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean" }), "utf8");
     // A hand-written object carrying the five identity fields + a real prevHead,
     // but NO genuine resolver outcome flag, must not satisfy the guard.
     await writeFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.carry-forward-plan.json`),
