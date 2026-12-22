@@ -12042,23 +12042,23 @@ test("review full round: when the newest ledger of A was not posted, the round d
 });
 
 test("review posted check: a round 1 review submitted after round 2 closed at the same head posts nothing, a CRLF review naming round 2 posts it", async () => {
-  const { repoRoot, baseSha, oldHead, newHead, reviewAngles } = await reviewFollowUpFixture(41671, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: "none" });
+  const { repoRoot, baseSha, oldHead, newHead, reviewAngles } = await reviewFollowUpFixture(41680, (root) => commitFiles(root, { "README.md": "docs\n" }), { angles: "none" });
   try {
     const finding = (summary) => ({ severity: "medium", angle: "scope", summary, files: ["README.md"], judgeDisposition: "unjudged" });
-    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-41671");
-    await seedReviewLedger(repoRoot, 41671, oldHead, reviewAngles, { loggedAt: "2026-12-01T00:00:00.000Z", findings: [finding("Held by round 1")], posted: false });
+    const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-41680");
+    await seedReviewLedger(repoRoot, 41680, oldHead, reviewAngles, { loggedAt: "2026-12-01T00:00:00.000Z", findings: [finding("Held by round 1")], posted: false });
     await rename(path.join(dir, `review-${oldHead}.json`), path.join(dir, `review-${oldHead}.round-1.json`));
-    await seedReviewLedger(repoRoot, 41671, oldHead, reviewAngles, { loggedAt: "2026-12-02T00:00:00.000Z", findings: [finding("Held by round 2")], posted: false });
+    await seedReviewLedger(repoRoot, 41680, oldHead, reviewAngles, { loggedAt: "2026-12-02T00:00:00.000Z", findings: [finding("Held by round 2")], posted: false });
     const review = (id, body) => ({ id, state: "COMMENTED", submitted_at: "2026-12-03T00:00:00Z", body, user: { login: "me" } });
     const roundOne = review(1, reviewMarkerBody(oldHead, "2026-12-01T00:00:00.000Z"));
     const context = async (reviews) => {
-      const { out, exitCode } = await runReviewContext(repoRoot, 41671, newHead, baseSha, [], makeReviewGhRun({ reviews }));
+      const { out, exitCode } = await runReviewContext(repoRoot, 41680, newHead, baseSha, [], makeReviewGhRun({ reviews }));
       assert.notEqual(exitCode, 1, out);
     };
     await context([roundOne]);
-    await assertFullRoundWithoutEarlierItems(repoRoot, 41671, newHead);
+    await assertFullRoundWithoutEarlierItems(repoRoot, 41680, newHead);
     await context([roundOne, review(2, reviewMarkerBody(oldHead, "2026-12-02T00:00:00.000Z").replaceAll("\n", "\r\n"))]);
-    assert.equal((await reviewContextOf(repoRoot, 41671, newHead)).scope.followUpRound.fromHead, oldHead);
+    assert.equal((await reviewContextOf(repoRoot, 41680, newHead)).scope.followUpRound.fromHead, oldHead);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

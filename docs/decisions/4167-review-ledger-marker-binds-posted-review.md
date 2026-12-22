@@ -16,7 +16,7 @@ Item 5 counted UTF-16 units, so a cut could split a character. A carried summary
 
 1. On the `review` gate, a body rendered from a ledger whose `loggedAt` is a string that matches `^[0-9T:.+\-Z]+$` carries `<!-- dev-loops:review-ledger <loggedAt> -->` on the line directly after the `dev-loops:gate-findings-review` header marker. A review counts for a ledger only when it also carries that line, at that position, with the exact `loggedAt` of the ledger. The head match and the `submitted_at` condition of ADR 4162 item 1 stay.
 2. The limits of ADR 4162 item 5 count Unicode code points. The word-boundary cut and the "…" ending stay.
-3. A carried earlier item holds at most 320 code points: 160 for the text and 160 for the location prefix. A longer stored summary is cut like other earlier item texts, and its HTML comments are removed.
+3. A carried earlier item holds at most 320 code points: 160 for the text and 160 for the location prefix. Every carried summary is flattened to one line without HTML comments. A flat summary of at most 320 code points stays unchanged, and a longer one is cut like other earlier item texts.
 
 The 320 limit assumes a repository path of up to about 155 code points, since the prefix adds a colon, a line number and ": ". The cut is idempotent at 320: its result for a flat text holds at most 320 code points, so a second carry returns it unchanged.
 
