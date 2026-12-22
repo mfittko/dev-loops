@@ -1387,14 +1387,15 @@ function pushExcludedFilesLines(lines, excludedFiles) {
  * @param {object[]|null} residue
  * @returns {string[]}
  */
-/** The scoped final round (GATE-EXEC-CAP-BRAKES): the prior act items and the round's facts. The review role template holds the verification procedure and the question. */
+/** The scoped final round (GATE-EXEC-CAP-BRAKES): the prior act items (none in a base-merge round) and the round's facts. The review role template holds the verification procedure and the question. */
 function renderScopedFinalRoundLines(closureRound) {
   if (!closureRound || typeof closureRound !== "object") return [];
   const oneLine = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
   const lines = ["## Scoped final round", "", closureRound.baseMerge
     ? `The previous round at ${closureRound.fromHead} was clean and only the base merged since. The diff below is the whole PR-own diff against the base, not a fix delta.`
     : `The diff below is the PR-own change since ${closureRound.fromHead}.`];
-  for (const item of closureRound.priorActItems ?? []) lines.push(`- ${oneLine(item.fingerprint)} | ${oneLine(item.file ?? "(no file)")}${Number.isInteger(item.line) ? `:${item.line}` : ""} | ${oneLine(item.title)}`);
+  // The clean round already closed these items; the context artifact keeps them for the judge.
+  for (const item of closureRound.baseMerge ? [] : closureRound.priorActItems ?? []) lines.push(`- ${oneLine(item.fingerprint)} | ${oneLine(item.file ?? "(no file)")}${Number.isInteger(item.line) ? `:${item.line}` : ""} | ${oneLine(item.title)}`);
   lines.push("");
   return lines;
 }
