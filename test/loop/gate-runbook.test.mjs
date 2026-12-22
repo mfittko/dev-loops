@@ -304,7 +304,7 @@ test("AC3: a pin that only a non-gate doc holds still fails closed as contract_d
 test("the runbook keeps the carry set on a stopped round and resumes a round with a keyed plan through --pending", () => {
   assert.match(runbook, /set `CARRIED` from it and add `--carried-angles "\$CARRIED"` here/);
   const step = runbook.slice(runbook.indexOf("\n7. Emit."), runbook.indexOf("\n8. "));
-  assert.match(step, /With `\$G\/\$GATE-\$H\.emit-plan\.json` or its `\.prior` sidecar and no findings log \(`\$T\/gate-findings\/\$SLUG\/pr-\$N\/\$GATE-\$H\.json`\), add `--pending`, never a full emission; its all-finished refusal runs fan-in \(step 10\) without `--expected-dispatch-units`\. After a carry-forward/);
+  assert.match(step, /With `\$G\/\$GATE-\$H\.emit-plan\.json` or its `\.prior` sidecar and no findings log \(`\$T\/gate-findings\/\$SLUG\/pr-\$N\/\$GATE-\$H\.json`\), add `--pending`, never a full emission; its all-finished refusal, outside a replacement pass, runs fan-in \(step 10\) without `--expected-dispatch-units`\. After a carry-forward/);
   assert.match(step, /Else emit in full: a head with a findings log keeps its posted-verdict refusal\. `GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION` \(Stop conditions\) owns the `operator:` retirement\./);
   assert.doesNotMatch(step, /approved question|GATE-COMMENT-BLOCKED-BY/);
   assert.doesNotMatch(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
@@ -418,6 +418,7 @@ test("issue 3884: a refused fan-in runs one --pending --retry-pending replacemen
   assert.match(step, /A second refusal stops with `units_stalled`; `missing` names each stdout unit of the replacement emission/);
   assert.match(step, /at most once per round: step 7 with `--pending --retry-pending`, steps 8 and 9 for its stdout `units`, then fan-in again with its `count`/);
   assert.match(step, /The siblings stay `resumed: true`; post no verdict between\./);
+  assert.match(step, /Except: a first-refusal `recovery` emission without `--pending` runs once; step 8\./);
   assert.doesNotMatch(step, /v1\.2\.0|hand[- ]?back|\bask\b|retire|retirement|--retry-crashed/i);
 });
 
