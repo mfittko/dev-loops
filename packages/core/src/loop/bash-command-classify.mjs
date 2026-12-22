@@ -1917,10 +1917,9 @@ export function commandIsSleepLoop(command) {
           return;
         }
         words[i] = tail; // read the body in place: a copy per `)` word is quadratic
-        if (/^[<>]\(/.test(tail) && !seg.words[i].single && !seg.words[i].double) {
-          if (LOOP.test(tail.replace(/^[<>]?\(+/, ""))) heads.push("while");
-          heads.push(headAt([tail.replace(/^[<>]\(+/, ""), ...words.slice(i + 1)], 0).head);
-        }
+        // No quote check for the loop head: quotes elsewhere in the word do not quote this `<(`.
+        if (LOOP.test(tail.replace(/^[<>]?\(+/, ""))) heads.push("while");
+        if (/^[<>]\(/.test(tail) && !seg.words[i].single && !seg.words[i].double) heads.push(headAt([tail.replace(/^[<>]\(+/, ""), ...words.slice(i + 1)], 0).head);
         readAt(i);
         words[i] = w;
       });

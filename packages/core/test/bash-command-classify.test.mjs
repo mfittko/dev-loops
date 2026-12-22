@@ -942,6 +942,7 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "f() { for x ($l) sleep 1; }; f",
     "cat <(for ((;;)) sleep 1)",
     "case y in a) for ((;;)) sleep 1;; esac",
+    'case y in a)"$(true)"<(while :; do sleep 1; done);; esac', // a quoted substitution in the word keeps the loop head
     "zsh -c 'for x ($l) sleep 1'",
     "while true; do case x in a) sh -c 'sleep 1';; esac; done",
     "while :; do case x in $'\\'') sleep 1;; esac; done",
