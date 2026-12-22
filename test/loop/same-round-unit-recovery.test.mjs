@@ -92,7 +92,7 @@ async function replaceAndFanIn(round, third, thirdWrites) {
   const siblingBytes = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
   const refused = fanin("--expected-dispatch-units", "3");
   assert.notEqual(refused.status, 0);
-  assert.match(`${refused.stderr}${refused.stdout}`, new RegExp(`${third.scope}|receipt_missing|blocked`));
+  assert.match(`${refused.stderr}${refused.stdout}`, new RegExp(`${third.scope}|receipt_missing|blocked|must not declare`));
   const replacement = emit("--pending", "--retry-pending");
   assert.deepEqual(replacement.units.map((unit) => unit.angles), [[third.angles[0]]]);
   pull(replacement.units[0]);
@@ -169,6 +169,15 @@ test("a pulled unit with a schema-invalid result is replaced in the same round, 
     const third = await finishSiblings(round);
     round.pull(third);
     await round.write("pr-description", "clean", undefined, { verifiedItems: ["AC1"] });
+    await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
+test("a pulled unit whose result declares carriedFromHead is replaced in the same round, alone, and fan-in passes", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pull(third);
+    await round.write("pr-description", "clean", undefined, { carriedFromHead: "abc1234" });
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });
 });
