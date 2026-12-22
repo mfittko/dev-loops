@@ -1831,18 +1831,31 @@ export function commandIsSleepLoop(command) {
     let j = 0;
     for (let i = 0; i < w.length; i++) if (stripLeadingWrappers(w.slice(i).join(" ")) === rest) j = i;
     const head = rest.split(/\s+/, 1)[0];
-    // zsh `repeat <n> cmd` keeps the body in the same segment: mark the loop and read the word after the count as the head.
+    // zsh `repeat <n> cmd` may keep the body in the same segment: mark the loop and read the word after the count as the head.
+    // A line continuation leaves an empty word, so both reads skip empty words.
     if (head === "repeat") {
-      heads.push("while");
-      return headAt(words, k + j + 2);
+      const next = (i) => { while (words[i] === "") i++; return i; };
+      const count = next(k + j + 1);
+      const body = next(count + 1);
+      if (count < words.length && (body < words.length || moreSegments)) {
+        heads.push("while");
+        return headAt(words, body);
+      }
     }
+    // `select`/`foreach` open a loop only with their header: a name, then `in`, `(`, the body or the segment end.
+    if (LIST_LOOP_HEADERS.get(head)?.test(words.slice(k + j + 1).filter(Boolean).join(" "))) heads.push("while");
     return { j: k + j, head };
   };
+  let moreSegments = false;
+  const LIST_LOOP_HEADERS = new Map([
+    ["select", /^\w+(?: ?\(| (?:in|do|\{)(?!\w)|$)/],
+    ["foreach", /^\w+(?: \w+)*?(?: ?\(| (?:in|do|\{)(?!\w)|$)/], // zsh takes several names
+  ]);
   const base = (w) => w.replace(/^[<>]?\(+/, "").replace(/^.*\//, "");
-  // `select` and `foreach` match as whole words only: `select(.ok)` in a jq filter is no loop.
-  const LOOP = /^(?:(?:while|until|for)(?:$|\()|(?:select|foreach)$)/;
+  const LOOP = /^(?:while|until|for)(?:$|\()/;
   const flat = (segs, text) => {
     for (const seg of segs) {
+      moreSegments = seg !== segs.at(-1);
       const words = seg.words.map((w) => w.value);
       const { j, head } = headAt(words, 0);
       heads.push(LOOP.test(head ?? "") ? "while" : head);
