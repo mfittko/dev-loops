@@ -10,6 +10,7 @@ import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-
 import { fetchDraftGateEvidence } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
+import { auditGateEvidence } from "../../scripts/github/audit-gate-evidence.mjs";
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_DIR: undefined, GIT_WORK_TREE: undefined };
 const REPO = "owner/repo";
@@ -282,6 +283,44 @@ test("fetchDraftGateEvidence ignores a carried-heads record forged by a NONE-ass
   };
   const evidence = await fetchDraftGateEvidence({ repo: REPO, pr: 7, headSha: cur }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild, repoRoot: s.dir });
   assert.equal(evidence.currentHeadClean, false);
+});
+
+test("auditGateEvidence reports a recorded base-only pre_approval carry as present and an unrecorded or forged one as missing", async () => {
+  const s = setup();
+  const origin = s.head();
+  const cur = s.mergeBase("docs/a.md");
+  s.git("update-ref", "refs/remotes/origin/main", "main");
+  const written = [];
+  await carryGateMarker(marker(origin), { gate: "pre_approval_gate", currentHeadSha: cur, baseRef: "origin/main", repoRoot: s.dir, record: async (e) => { written.push(e); } });
+  const verdict = (id, gate, nextAction) => ({ id, body: renderGateReviewCommentBody({ gate, headSha: origin, repo: REPO, verdict: "clean", findingsSummary: "none", nextAction }), user: MAINTAINER, author_association: "MEMBER", created_at: "2026-01-01T00:00:00Z" });
+  const record = (user, author_association) => ({ id: 2, body: renderCarriedHeadsBody(written), user, author_association, created_at: "2026-01-01T00:00:01Z" });
+  const audit = (...extra) => auditGateEvidence({ repo: REPO, pr: 7, headSha: cur }, {
+    env: { GH_TOKEN: "t" }, repoRoot: s.dir,
+    runChild: async (_cmd, args) => {
+      if (args.some((a) => String(a).includes("issues/7/comments"))) {
+        return { code: 0, stdout: JSON.stringify([[verdict(1, "draft_gate", "mark ready for review"), verdict(3, "pre_approval_gate", "merge"), ...extra]]), stderr: "" };
+      }
+      if (args.includes("baseRefName")) return { code: 0, stdout: JSON.stringify({ baseRefName: "main" }), stderr: "" };
+      return { code: 1, stdout: "", stderr: "unavailable" };
+    },
+  });
+
+  const carried = await audit(record(MAINTAINER, "MEMBER"));
+  assert.deepEqual(carried.missing, []);
+  assert.equal(carried.allVerdictsPosted, true);
+  assert.equal(carried.preApprovalGate.carriedFrom, origin);
+  assert.equal(carried.preApprovalGate.headSha, origin);
+
+  for (const read of [await audit(), await audit(record({ login: "stranger", type: "User" }, "NONE"))]) {
+    assert.deepEqual(read.missing, ["pre_approval_gate"]);
+    assert.equal(read.preApprovalGate.carriedFrom, null);
+  }
+
+  // The current head's own marker wins over a newer clean verdict at the origin head.
+  const blocked = { id: 4, body: renderGateReviewCommentBody({ gate: "pre_approval_gate", headSha: cur, repo: REPO, verdict: "blocked", findingsSummary: "one", nextAction: "fix" }), user: MAINTAINER, author_association: "MEMBER", created_at: "2025-12-31T00:00:00Z" };
+  const own = await audit(record(MAINTAINER, "MEMBER"), blocked);
+  assert.deepEqual(own.missing, ["pre_approval_gate"]);
+  assert.equal(own.preApprovalGate.carriedFrom, null);
 });
 
 // A converged draft_gate record at A names the fixer commit F; it carries from F, while any other marker carries from its own head.
