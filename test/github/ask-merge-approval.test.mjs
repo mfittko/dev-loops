@@ -1397,7 +1397,7 @@ test("a grant serves only the argv that equals the words after its script word",
     ["node other.mjs scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
     ["node -e code scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
     // An interpreter flag that checks, tests or evaluates does not run the script.
-    ...["-c", "--check", "--test", "-e", "-p", "--eval", "--print", "--check=x", "--test=x", "--eval=1", "--print=1"]
+    ...["-c", "--check", "--test", "-e", "-p", "--eval", "--print", "--check=x", "--test=x", "--eval=1", "--print=1", "-pe", "-v", "--version", "-h", "--help"]
       .map((flag) => [`node ${flag} scripts/github/merge-pr.mjs --pr 7`, ["--pr", "7"]]),
   ]) {
     const f = fixture();

@@ -206,7 +206,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
     if (role !== null) {
       const denied = decideApprovalDirDeny(toolName, input, ctx.cwd, approvalEnv);
       if (denied) return denied;
-      const harnessCli = (toolName === 'bash' || toolName === 'powershell') &&typeof input?.command === 'string' && decideSubagentHarnessCliDeny({ command: input.command, role });
+      const harnessCli = (toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' && decideSubagentHarnessCliDeny({ command: input.command, role });
       if (harnessCli) return { block: true, reason: harnessCli.reason };
     }
     // merge_owner_required: only an untagged main session gets the one-use grant the merge wrapper consumes.
