@@ -10,6 +10,7 @@
 import path from "node:path";
 import { workOrderDigest } from "./work-order-digest.mjs";
 import { validateHandoffEnvelope } from "./handoff-envelope.mjs";
+import { sha256Hex } from "./review-dispatch-plan.mjs";
 
 const INPUT_KEYS = new Set(["envelope", "pinnedReads"]);
 
@@ -65,7 +66,9 @@ export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }
   if (issueless && !startup.lightweight) throw refuse("a fresh coordinator target needs a start identity");
   if (issueless && startup.lightweightText === undefined) throw refuse("an issue-less --lightweight start needs --lightweight-text <text>: loop startup takes no text, so the context carries the task");
   if (!issueless && startup.lightweightText !== undefined) throw refuse("--lightweight-text applies only to an issue-less --lightweight start");
-  const workOrder = { role: "coordinator", operation: "coordinate", entry: "fresh", target: { repo, ...(issue !== undefined ? { issue } : pr !== undefined ? { pr } : {}) }, ...(Object.keys(startup).length > 0 ? { startup } : {}), ruleReferences: RULE_REFERENCES };
+  // The key names the unit of an issue-less start, and `loop startup --lightweight-key` names its lane with it.
+  const typed = issueless ? { ...startup, lightweightKey: `light-${sha256Hex(startup.lightweightText.trim()).slice("sha256:".length, "sha256:".length + 16)}` } : startup;
+  const workOrder = { role: "coordinator", operation: "coordinate", entry: "fresh", target: { repo, ...(issue !== undefined ? { issue } : pr !== undefined ? { pr } : {}) }, ...(Object.keys(typed).length > 0 ? { startup: typed } : {}), ruleReferences: RULE_REFERENCES };
   return { workOrder, workOrderDigest: workOrderDigest(workOrder) };
 }
 
