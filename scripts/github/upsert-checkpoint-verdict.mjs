@@ -3916,7 +3916,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         `--verdict "${options.verdict}" for ${options.gate} @ ${canonicalHeadSha} contradicts the consolidated ledger's overallVerdict "${ledgerVerdict}" (from --findings-ledger "${options.findingsLedger}" for ${preloadedFindingsLedger.repo}#${preloadedFindingsLedger.pr} ${preloadedFindingsLedger.gate} @ ${preloadedFindingsLedger.headSha}).${actNote}${compositionNote} The verdict must match the fan-in consolidator's computed value composed with any deterministic gate blocker — GATE-COMMENT-VERDICT-VALUES (skills/docs/gate-review-comment-contract.md): "clean" = a fully judged round has an empty judge act list (a round with an unjudged finding also needs no blocking-severity finding); "findings_present" = a fully judged round has a non-empty judge act list, or a round with an unjudged finding has an issue at a blocking severity or a non-empty judge act list; "blocked" = the fan-in could not complete or a proven deterministic gate blocker (unchecked AC/DoD) prevents crossing. Re-run the gate fan-in (dev-loops gate consolidate-fanin) and let its overallVerdict flow through, or omit --verdict to post the composed verdict. A contradicting posted verdict is a contract breach this script refuses to record.`,
         { env },
       );
-      throw Object.assign(refusal, { recovery: `rerun the post without --verdict to post the composed verdict, or run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}\` and follow its \`nextAction\`` });
+      // gate-coordination reads operator closures only from this flag.
+      const focusFlag = options.operatorFocusFile === undefined ? "" : ` --operator-focus-file ${shellQuote(options.operatorFocusFile)}`;
+      throw Object.assign(refusal, { recovery: `rerun the post without --verdict to post the composed verdict, or run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}${focusFlag}\` and follow its \`nextAction\`` });
     }
     // else: a matching explicit --verdict is accepted unchanged.
     if (composedVerdict !== ledgerVerdict) {

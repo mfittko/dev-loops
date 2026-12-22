@@ -793,6 +793,17 @@ test("the contradiction refusal counts the guarded act items by distinct fingerp
       (error) => {
         assert.match(error.message, /composed with 1 open judge act item\(s\)/);
         assert.match(error.recovery, /without --verdict.*loop gate-coordination --repo owner\/repo --pr 17.*nextAction/s);
+        assert.doesNotMatch(error.recovery, /--operator-focus-file/);
+        return true;
+      },
+    );
+    // A post with a focus file names it, shell-quoted, so the recovery reads the same operator closures.
+    const focusPath = path.join(tempDir, "focus $(x).json");
+    await writeFile(focusPath, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(declinedAct), decision: "defer" }] }), "utf8");
+    await assert.rejects(
+      () => upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs([...args, "--operator-focus-file", focusPath]), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild }),
+      (error) => {
+        assert.ok(error.recovery.includes(`--pr 17 --operator-focus-file '${focusPath}'\``), error.recovery);
         return true;
       },
     );
