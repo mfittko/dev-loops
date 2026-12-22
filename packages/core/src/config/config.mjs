@@ -660,6 +660,33 @@ const ApprovalConfig = z.strictObject({
   assignees: z.array(z.string().trim().min(1)).optional(),
 });
 
+const PriorityLabel = z.string().trim().min(1).optional();
+const PrioritiesConfig = z.strictObject({ P0: PriorityLabel, P1: PriorityLabel, P2: PriorityLabel, P3: PriorityLabel });
+
+/** Priority levels, highest first; a level's rank is its index (ARTIFACT-PRIORITY-LEVELS). */
+export const PRIORITY_LEVELS = Object.freeze(["P0", "P1", "P2", "P3"]);
+
+const DEFAULT_PRIORITIES = Object.freeze({ P0: "prio:0", P1: "prio:1", P2: "prio:2", P3: "prio:3" });
+
+/**
+ * Level-to-label map for a raw `.devloops` `priorities` value; the default levels when the key is absent.
+ * A malformed value throws `CONFIG_ERROR`.
+ */
+export function resolvePriorities(value) {
+  if (value === undefined) return DEFAULT_PRIORITIES;
+  const parsed = PrioritiesConfig.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const issues = parsed.error.issues.map((i) => `${["priorities", ...i.path].join(".")}: ${i.message}`).join("; ");
+  throw Object.assign(new Error(`invalid .devloops: ${issues}; fix the priorities key in .devloops`), { code: "CONFIG_ERROR" });
+}
+
+/** The level of a label (case-insensitive, like GitHub), or null; a label shared by two levels maps to the higher one. */
+export function labelToLevel(label, priorities = DEFAULT_PRIORITIES) {
+  if (!label) return null;
+  const name = label.toLowerCase();
+  return PRIORITY_LEVELS.find((level) => priorities[level]?.toLowerCase() === name) ?? null;
+}
+
 const WorkflowConfig = z.strictObject({
   asyncStartMode: z.enum(["required", "allowed"]).default("required").describe("Whether the async start contract is required or merely allowed."),
   // ponytail: workflow.asyncStartMode -> asyncStartRequired is DEFERRED — the
@@ -1089,6 +1116,7 @@ export const DevLoopConfigSchema = z.strictObject({
   workflow: WorkflowConfig.optional(),
   localImplementation: LocalImplementationConfig.optional(),
   queue: QueueConfig.optional(),
+  priorities: PrioritiesConfig.optional(),
   tracker: TrackerConfig.optional(),
   internalPathPatterns: InternalPatternsConfig.optional(),
   worktree: WorktreeConfig.optional(),
@@ -1218,6 +1246,7 @@ export const FileConfigSchema = z.strictObject({
   workflow: WorkflowConfig.partial().describe("Workflow posture: draft-first, retrospectives, dev mode, async start.").optional(),
   localImplementation: LocalImplementationConfig.partial().describe("Local implementation dispatch (light mode for small scoped changes).").optional(),
   queue: QueueConfig.partial().describe("Queue mode: parallelism, status columns, and Projects board opt-in.").optional(),
+  priorities: PrioritiesConfig.describe("Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.").optional(),
   tracker: TrackerConfig.partial().describe("Tracker seam config: provider (default \"github\") and board. The github provider's logical-column->Status mapping is the existing queue.statusColumns; a future external provider defines its own.").optional(),
   internalPathPatterns: InternalPatternsConfig.describe("Regex whitelist for internal-only PR detection.").optional(),
   worktree: WorktreeConfig.partial().describe("Worktree provisioning: gitignored files/dirs copied or symlinked into fresh worktrees.").optional(),

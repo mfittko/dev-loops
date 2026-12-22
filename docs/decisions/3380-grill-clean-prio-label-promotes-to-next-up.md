@@ -8,6 +8,8 @@ Amends [0023](./0023-board-queue-next-up-fail-closed-pickup.md) for its clause t
 
 Amended by [4089](./4089-next-up-priority-order.md): a card that enters Next Up lands by its priority label, which replaces the `prio:0` move to the top in decision 1 and the manual `prio:1` order in the consequences.
 
+Amended by [3710](./3710-priority-levels-config.md): the label names in decision 1 come from the `.devloops` `priorities` key; the default levels keep the behavior.
+
 ## Context
 
 On 2026-12-12 Next Up was empty while four issues were grill-clean. No code path moved a grill-clean issue to Next Up, and no status read reported a short Next Up. Cards with no Status also existed, because `add-queue-item.mjs` adds a card and sets its Status in two separate mutations, and a card added in the GitHub UI has no Status. Source: [issue 3380](https://github.com/mfittko/dev-loops/issues/3380) (slice `queue`).
