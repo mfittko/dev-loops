@@ -342,6 +342,21 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
   assert.deepEqual(await call("base prompt", "bash", { command: "pi -p hi" }), { block: false });
 });
 
+test("a tagged role cannot run a shell command from inside the approval directory", async () => {
+  const handler = toolCallHandler();
+  const call = (prompt, toolName, cwd) => handler({ toolName, input: { command: "echo x > merge-owner/x" } }, { getSystemPrompt: () => prompt, cwd });
+  const dir = APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR;
+  for (const toolName of ["bash", "powershell"]) {
+    for (const cwd of [dir, path.join(dir, "merge-owner")]) {
+      const result = await call(tag("developer"), toolName, cwd);
+      assert.equal(result.block, true, `${toolName} ${cwd}`);
+      assert.match(result.reason, /stop: escalate/);
+    }
+    assert.deepEqual(await call(tag("developer"), toolName, os.tmpdir()), { block: false }, toolName);
+  }
+  assert.deepEqual(await call("base prompt", "bash", dir), { block: false });
+});
+
 test("a tagged role cannot reach the approval directory through a Unicode space that Pi maps to a space", async () => {
   const handler = toolCallHandler();
   const original = APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR;

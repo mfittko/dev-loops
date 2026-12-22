@@ -48,7 +48,10 @@ function stringsUnder(value: unknown, keys: string[], out: string[] = []): strin
 // Pi has no PreToolUse approval guard, so a tagged session is kept out of the approval directory here.
 function decideApprovalDirDeny(toolName: string | undefined, input: { command?: unknown; path?: unknown } | undefined, cwd: string | undefined, env: NodeJS.ProcessEnv) {
   let id: string | undefined;
-  if ((toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' && commandNamesApprovalDir(input.command, env)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
+  const command = (toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' ? input.command : undefined;
+  if (command !== undefined && commandNamesApprovalDir(command, env)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
+  // A relative path reaches the directory without naming it when the session runs inside it.
+  if (command !== undefined && isApprovalPath(cwd ?? process.cwd(), env)) id = 'MERGE-ASK-APPROVAL';
   // The path arguments of the tools that write a file: Pi's `write`/`edit` and pi-subagents' output and session paths (ADR 3897).
   const subagent = toolName === 'subagent' || toolName === 'subagent_launch';
   const paths = toolName === 'write' || toolName === 'edit' ? stringsUnder({ path: input?.path }, ['path'])
