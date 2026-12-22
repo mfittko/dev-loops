@@ -2342,6 +2342,8 @@ test("commandContainsDetachedWaitTool allows a for loop with literal rounds and 
     "for i in {1..30}; do grep -q done log.txt 2>/dev/null && break; sleep 5; done",
     "for i in {1..3}\ndo\n  echo i >/dev/null 2>&1\n  sleep 1\ndone",
     "for i in {1..3}; do test -f f && break 1; sleep 1; done",
+    "for i in {1..3}; do test -s ~/f && break; sleep 1; done",
+    "for i in {1..3}; do\n\tgrep -q -E done ~/log && break; sleep 1; done",
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), false, cmd);
 });
 
@@ -2401,6 +2403,21 @@ test("commandContainsDetachedWaitTool keeps the deny for every sleep loop that i
     body("test *"),
     body("test -[t] '1,PATH=5'"),
     body("test -[v] 'PWD[PATH=5]'"),
+    // grep may be ugrep, whose long options run commands.
+    body("grep --filter='*:gh pr view 5' x f"),
+    body("grep -@ x f"),
+    // zsh assigns MATCH for a regex match.
+    body("[ a =~ b ]"),
+    body("test a -regex-match b"),
+    body("test a -pcre-match b"),
+    // zsh extendedglob can expand `^`, `#` and a non-leading `~`.
+    body("test ^zzz x"),
+    body("test a#b x"),
+    body("test -t~x x"),
+    body("[ ~/a~b ]"),
+    // A character outside tab, newline and printable ASCII, such as a non-ASCII blank.
+    body("test -f\u00a0f"),
+    "for i in {1..3}; do sleep 1; done >/dev/null",
     // A redirection without a command word: zsh runs $NULLCMD for it.
     body(">/dev/null"),
     body("2>&1"),

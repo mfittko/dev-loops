@@ -25,8 +25,11 @@ ADR 0244 denies every shell loop that sleeps. A loop with a fixed end cannot pol
    - A redirection other than `>/dev/null`, `2>/dev/null` and `2>&1`.
    - A command head outside the allowlist.
    - A `test` or `[` argument `-v` or `-t`. Each evaluates its operand as arithmetic, which can assign.
-   - A `*`, `?` or `[` in a `test` or `[` argument. A filename glob can expand to `-t` or `-v` when such a file exists.
-   - A redirection without a command word. zsh runs `$NULLCMD` for it.
+   - A `*`, `?`, `[`, `^`, `#` or a non-leading `~` in a `test` or `[` argument. A filename glob, zsh extendedglob included, can expand to `-t` or `-v` when such a file exists.
+   - A `test` or `[` argument `=~`, `-regex-match` or `-pcre-match`. zsh assigns `MATCH` for a regex match.
+   - A `grep` argument that starts with `-` and is not `-` followed by letters and digits. `grep` may be ugrep, whose long options run commands.
+   - A character outside tab, newline and printable ASCII, such as a non-ASCII blank.
+   - A redirection without a command word, `done` with a redirection included. zsh runs `$NULLCMD` for it.
    - A `break` or `sleep` argument that is not a positive integer. `break` without an argument stays allowed.
    - A brace endpoint with more than 9 digits. A larger number can lose precision and give a wrong number of rounds.
 5. The deny reason and the `policy-hook` compliant form name the bounded form. The operator confirmed both texts on 2026-12-21.
@@ -45,3 +48,5 @@ ADR 0244 denies every shell loop that sleeps. A loop with a fixed end cannot pol
 ## Consequences
 
 A short local check needs no separate script. For a command that the agent started in the background, the harness exit notice stays the sanctioned wait. Pi does not enforce the rule yet.
+
+Residual: a glob in a `grep` argument can expand to a file name that starts with `--`. This matters only where `grep` is ugrep without the harness wrapper.
