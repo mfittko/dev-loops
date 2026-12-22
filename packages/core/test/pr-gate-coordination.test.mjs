@@ -4862,7 +4862,7 @@ test("a refused round names the grant question of the refused round with the cur
   assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.equal(refused.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
   assert.ok(refused.reason.includes(`\`Grant draft_gate round 5 for o/r PR #9 at head ${head}?\``), refused.reason);
-  assert.match(refused.reason, /Keyless exit: without the hook key \(Pi, Codex, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\), or passes an operator focus file/);
+  assert.match(refused.reason, /Keyless exit: without the hook key \(a keyless Pi or Codex host, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\), or passes an operator focus file/);
   const spent = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftFocusSpent: true, draftRefusedItems: ["abcdef0123456789"], roundGrant: { round: 6, keyProblem: "approval key is 3 bytes, not exactly 32" } });
   assert.ok(spent.reason.includes(`\`Grant draft_gate round 6 for o/r PR #9 at head ${head}?\``));
   assert.doesNotMatch(spent.reason, /or passes an operator focus file/);
