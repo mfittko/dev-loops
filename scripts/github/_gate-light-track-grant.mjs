@@ -11,6 +11,7 @@ import {
 } from "@dev-loops/core/github/ask-merge-approval";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { extractLoneRefsIssue } from "@dev-loops/core/github/closing-ref-guard";
+import { CLAUDE_SESSION_GRANT_ROUTE } from "@dev-loops/core/loop/review-round-cap";
 import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 
 export const LIGHT_TRACK_PR_FIELDS = "body,closingIssuesReferences,isCrossRepository";
@@ -64,7 +65,7 @@ export async function readLightTrack({ repo, pr, boundary, env = process.env, gh
   }
   if (fork) return none("a fork PR takes the full gates: no light-track grant applies to it");
   const [first] = targets;
-  const askAgain = `ask the light-track question${boundary === "merge" ? " again" : ""} for ${first.targetType} #${first.number}: "${buildLightTrackQuestion({ repo, targetType: first.targetType, pr: first.number })}" (options Yes and No, under Claude Code)`;
+  const askAgain = `ask the light-track question${boundary === "merge" ? " again" : ""} for ${first.targetType} #${first.number}: "${buildLightTrackQuestion({ repo, targetType: first.targetType, pr: first.number })}" (options Yes and No, under Claude Code). ${CLAUDE_SESSION_GRANT_ROUTE}`;
   const granted = (target) => ({ granted: true, source: `${target.targetType} #${target.number}`, recovery: null });
   if (keyed) {
     for (const target of targets) {

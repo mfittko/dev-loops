@@ -18,6 +18,8 @@ Builds on the records that already amend the ones touched here:
 
 Amended by [3887](./3887-pull-line-launcher-root.md): the judge rule and the dispatch pointer rule also accept the root form of the pull line. The fixer rule stays plain-only.
 
+Amended by [4182](./4182-fixer-pull-line-root-form.md): the fixer rule also accepts the root forms anchored on the execution index entry.
+
 ## Context
 
 Step 1 of 0115 (issue 2551) made the pull, the hooks and the fixer binding accept both pointer forms. The emitters kept the 3-flag form. Copying the digest into that form keeps failing, and the 3-flag form carries the ref that `isStandaloneReviewJudgePointer` read. ADR 0107 says the Claude payload names `fixer` in a dev-loops source checkout and `dev-loops:fixer` elsewhere. Since issue 2602, `claudeFixerAgentType` returns the bare `fixer` whenever the override lists `fixer`, and `decideAgentDispatch` denies `dev-loops:fixer` then.

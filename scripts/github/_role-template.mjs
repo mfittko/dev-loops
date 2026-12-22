@@ -321,11 +321,11 @@ export const assertPinnedKeys = (pin) => assertSectionMarkers(pin.role, readFile
  * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
  * pin for the context: `{ role, path, digest, toolchainRoot, keys?, root? }` (ADR 2482). `keys` name the keyed sections the
  * context selects; `toolchainRoot` is the emitting toolchain, which the template's worker rules resolve contracts against;
- * `rooted: false` makes the first-read line use the plain launcher. The resolved `config` supplies the angle catalog.
+ * The resolved `config` supplies the angle catalog.
  * `angleSelection` pins the selected full-prompt or criteria keys for an implementation role.
  * A refusal of the builder throws as a WorkOrderRefusal.
  */
-export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, config, angleSelection }) {
+export async function pinRoleTemplate({ role, tmpRoot, keys, config, angleSelection }) {
   const build = roleTemplateBuilder(role);
   if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`, false, `operator: dispatch one of the roles with a template (${[...ROLE_TEMPLATES.keys()].join(", ")}), or register a template source for ${role}`);
   const built = build({ config });
@@ -346,6 +346,6 @@ export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true, conf
       throw new WorkOrderRefusal("role_template_store_failed", `the ${role} template cannot be stored at ${file}: ${err?.code ?? err}`, false, `operator: make ${path.dirname(file)} writable (free space, no file in its place), then re-run the emitter`);
     }
   }
-  const root = rooted ? pointerRoot(tmpRoot) : null;
+  const root = pointerRoot(tmpRoot);
   return { role, path: file, digest, toolchainRoot: TOOLCHAIN_ROOT, ...(keys ? { keys } : {}), ...(root ? { root } : {}) };
 }

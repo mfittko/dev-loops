@@ -740,8 +740,8 @@ export { buildGateFaninLedgerPath };
 // the resolver's own plan result persisted as a keyed sibling of the
 // gate-context bundle at the CURRENT head (head B), so its mere presence is the
 // deterministic proof that carry-forward was consulted before dispatch. The
-// fan-out emitter refuses to spawn a reviewer on a re-gate head (a prior
-// findings-log for this gate exists at an earlier head) when this artifact is
+// fan-out emitter refuses to spawn a reviewer on a re-gate head (a closed prior
+// round of this gate exists at an earlier head) when this artifact is
 // absent. Mirrors buildGateContextPath (same path-segment params); the body is
 // the resolver's own result object (or a fail-closed full-fallback marker when
 // the resolver refused), so the artifact is self-describing and key-stamped.
@@ -2015,13 +2015,15 @@ export async function listPriorActItems(options, { repoRoot }) {
   return [...items.values()];
 }
 
+const CAP_STOP_RECOVERY = "stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)";
+
 /** The one closure-round fromHead derivation: the head of the latest closed ledger; throws when it is not a non-blank string. */
 export function closureFromHeadOf(closed) {
   const last = closed.at(-1)?.headSha;
   if (typeof last !== "string" || last.trim().length === 0) {
     throw Object.assign(new Error("closure round reached but the latest closed prior round's head cannot be recovered (no closed round of this gate at another head is readable)"), {
       closureHeadUnrecoverable: true,
-      recovery: "stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)",
+      recovery: CAP_STOP_RECOVERY,
     });
   }
   return last.trim().toLowerCase();
@@ -2074,16 +2076,19 @@ export async function closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, ru
 /** Sorted fingerprints of the acted clusters of one round ledger: the act list's unit (capRoundActList), the only fingerprints the emitter binds a focus item to. */
 export const actFingerprintSet = (log) => capRoundActList(log.findings, log.headSha).map((a) => a.fingerprint).sort();
 
-/** Whether `options.headSha` follows the clean closed round at `fromHead` by a base-only merge, so a clean verdict can post at the merged head (the empty PR-own delta stays refused otherwise). */
-async function isCleanRoundBefore(options, { repoRoot, fromHead }) {
+/** Whether the closed round at `fromHead`, another head than `options.headSha`, is clean (with a base-only merge since it, the round reviews the whole PR-own diff). */
+async function isCleanRoundBefore(options, { repoRoot, fromHead, coordination }) {
+  if (fromHead === options.headSha) return false;
+  // The posted verdict can be clean while the ledger keeps findings_present (act items closed by operator or coordinator).
+  const posted = coordination?.gateEvidence?.[options.gate === "draft_gate" ? "draftGate" : "preApprovalGate"];
+  if (posted?.visible && posted.verdict === "clean" && posted.headSha && fromHead.startsWith(posted.headSha)) return true;
   const latest = (await readClosedPriorRoundLogs(options, { repoRoot })).at(-1);
-  return Boolean(latest) && String(latest.headSha).trim().toLowerCase() === fromHead && isCleanCapRound({ log: latest }) && fromHead !== options.headSha;
+  return Boolean(latest) && String(latest.headSha).trim().toLowerCase() === fromHead && isCleanCapRound({ log: latest });
 }
 
-async function isCleanBaseMerge(options, { repoRoot, prBase, fromHead }) {
-  return await isCleanRoundBefore(options, { repoRoot, fromHead })
-    && await isBaseOnlyMergeSince({ fromHead, head: options.headSha, mainRef: `origin/${prBase}`, repoRoot });
-}
+// The direct emitter command covers a merged head with no ledger of its own, where gate coordination can name no fixer step.
+const emptyClosureDeltaRecovery = ({ repo, pr, gate, headSha, closureRound }) =>
+  `rerun loop gate-coordination --repo ${repo} --pr ${pr} to route the act items of ${closureRound.fromHead} to the fixer; if it names no fixer step, run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --phase full --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha} --act-list-file <judge-pass --out of the ${closureRound.fromHead} round>; or operator: close them with --operator-focus-file <path> (GATE-EXEC-CAP-BRAKES)`;
 
 /** Old and unstamped ledgers keep their recorded history. */
 export function effectiveRounds(closed) {
@@ -4341,8 +4346,9 @@ export async function main(
     // state is not an ordering violation, a genuine read problem surfaces right
     // after at resolvePrSpecContext (fail-closed for every non-prefix-file mode),
     // and the verdict post is the authoritative backstop.
+    // Also read by the closure round's clean-round test; null leaves the ledger as the only source.
+    let coordination = null;
     if ((options.gate === "pre_approval_gate" || options.gate === "draft_gate") && !options.prefixFile) {
-      let coordination = null;
       try {
         coordination = await loadCoordination({ repo: options.repo, pr: options.pr }, { expectedHeadSha: options.headSha, matchLightweight: false });
       } catch {
@@ -4477,11 +4483,12 @@ export async function main(
       if (options.closureRound) {
         const own = await captureMainRelativeChangedFilesSince({ base: options.closureRound.fromHead, mainRef: `origin/${prBase}`, repoRoot });
         // A clean closed round followed only by a base merge has no PR-own delta to review: review the whole PR-own diff against the base at the merged head (AC6, AC12).
-        if (own.reduced && own.changedFiles.length === 0 && await isCleanBaseMerge({ ...options, tmpRoot: undefined }, { repoRoot, prBase, fromHead: options.closureRound.fromHead })) {
+        const cleanEmpty = own.reduced && own.changedFiles.length === 0 && await isCleanRoundBefore({ ...options, tmpRoot: undefined }, { repoRoot, fromHead: options.closureRound.fromHead, coordination });
+        if (cleanEmpty && await isBaseOnlyMergeSince({ fromHead: options.closureRound.fromHead, head: options.headSha, mainRef: `origin/${prBase}`, repoRoot })) {
           diffFrom = options.base;
           options.closureRound = { ...options.closureRound, baseMerge: true };
         } else if (!own.reduced || own.changedFiles.length === 0) {
-          throw new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is ${own.reduced ? "empty (the commits since then only merged the base)" : `unproven (origin/${prBase} does not resolve)`}; refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`);
+          throw Object.assign(new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is ${own.reduced ? "empty" : `unproven (origin/${prBase} does not resolve)`}; refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`), { recovery: !own.reduced ? `fetch origin ${prBase} and rerun this write-gate-context command` : cleanEmpty ? CAP_STOP_RECOVERY : emptyClosureDeltaRecovery(options) });
         } else {
           closurePaths = own.changedFiles;
           // A base merge since fromHead is no PR-own change: diff from fromHead merged with the base (a conflicted merge keeps fromHead).
@@ -4507,8 +4514,8 @@ export async function main(
       } else if (closureTwoDot && !diff.nameStatusOutput.trim()) {
         // The merged-tree diff is empty when the base merge only touched other hunks of the PR-own files: the same outcome as an empty PR-own delta.
         // An empty merged-tree diff on the PR-own paths already proves the commits since a clean fromHead round added no PR-own change.
-        if (!(await isCleanRoundBefore({ ...options, tmpRoot: undefined }, { repoRoot, fromHead: options.closureRound.fromHead }))) {
-          throw new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is empty (the commits since then only merged the base); refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`);
+        if (!(await isCleanRoundBefore({ ...options, tmpRoot: undefined }, { repoRoot, fromHead: options.closureRound.fromHead, coordination }))) {
+          throw Object.assign(new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is empty (the commits since then only merged the base); refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`), { recovery: emptyClosureDeltaRecovery(options) });
         }
         options.closureRound = { ...options.closureRound, baseMerge: true };
         diff = captureDiffFromBase(options.base, { repoRoot });

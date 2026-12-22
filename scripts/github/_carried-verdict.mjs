@@ -107,7 +107,7 @@ export async function fixerEmitCarryAccepts({ originHead, headSha, baseRef, repo
 }
 
 /**
- * The single carry seam for both gate-evidence readers: resolves the PR base ref (gh, then the
+ * The single carry seam for every gate-evidence reader: resolves the PR base ref (gh, then the
  * REST fallback when the gh binary is missing) and runs carryGateMarker against the posted
  * carried-heads record. `runJson(args)` runs gh and parses JSON. `comments` is the issue-comment
  * list (pass a copy: a successful record appends to it).

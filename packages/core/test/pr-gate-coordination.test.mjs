@@ -180,6 +180,79 @@ test("issue 3868: a clean draft_gate marker with open gate threads names the sam
   assert.doesNotMatch(result.reason, /close-gate-findings/);
 });
 
+// GATE-EXEC-LIGHT-ESCALATION: a gate:full label invalidates an inline verdict.
+const cleanComment = () => gate({ visible: true, headSha: "abc1234", verdict: "clean" });
+const cleanMarker = () => gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true });
+const draftVerdictInput = (extra = {}) => ({
+  repo: "owner/repo",
+  pr: 12,
+  currentHeadSha: "abc123456789",
+  prDraft: true,
+  lifecycleState: STATE.PR_DRAFT,
+  loopDisposition: DISPOSITION.ACTION_REQUIRED,
+  ciStatus: "success",
+  draftGate: cleanComment(),
+  draftGateMarker: cleanMarker(),
+  ...extra,
+});
+const readyVerdictInput = (extra = {}) => draftVerdictInput({
+  prDraft: false,
+  lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
+  sameHeadCleanConverged: true,
+  preApprovalGate: cleanComment(),
+  preApprovalGateMarker: cleanMarker(),
+  ...extra,
+});
+
+test("gate:full: a draft PR with an invalidated inline draft_gate verdict runs the draft gate again", () => {
+  const result = evaluatePrGateCoordination(draftVerdictInput({ gateFullInvalidated: ["draft_gate"] }));
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+});
+
+test("gate:full: a ready PR with an invalidated inline pre_approval_gate verdict runs the pre-approval gate again", () => {
+  const result = evaluatePrGateCoordination(readyVerdictInput({ gateFullInvalidated: ["pre_approval_gate"] }));
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY));
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY));
+});
+
+test("gate:full: a ready PR with an invalidated draft_gate verdict converts to draft, then runs the draft gate", () => {
+  // The invalidated list holds only a verdict at the current head, or one carried or converged to it.
+  const input = readyVerdictInput({ gateFullInvalidated: ["draft_gate"] });
+  const result = evaluatePrGateCoordination(input);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
+  assert.equal(result.agentRemedy.command, "node <dev-loops-package-root>/cli/index.mjs pr convert-to-draft --repo owner/repo --pr 12");
+  assert.match(result.reason, /gate:full/);
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY));
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+  const converted = evaluatePrGateCoordination({ ...input, prDraft: true, lifecycleState: STATE.PR_DRAFT });
+  assert.equal(converted.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+});
+
+test("gate:full: an invalidated pre_approval_gate verdict with only gate threads open closes them first, then runs the gate", () => {
+  const input = readyVerdictInput({ gateFullInvalidated: ["pre_approval_gate"], unresolvedThreadCount: 2, unresolvedGateThreadCount: 2 });
+  const result = evaluatePrGateCoordination(input);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+  assert.match(result.agentRemedy.command, /gate upsert-verdict .*--gate pre_approval_gate --verdict clean/);
+  const closed = evaluatePrGateCoordination({ ...input, unresolvedThreadCount: 0, unresolvedGateThreadCount: 0 });
+  assert.equal(closed.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+});
+
+test("gate:full: an invalidated draft_gate on a ready PR without a repo names the operator", () => {
+  const result = evaluatePrGateCoordination(readyVerdictInput({ repo: null, gateFullInvalidated: ["draft_gate"] }));
+  assert.equal(result.blockedOn, "operator_decision");
+  assert.equal(result.agentRemedy, undefined);
+});
+
+test("gate:full: an empty or absent gateFullInvalidated leaves routing unchanged", () => {
+  for (const extra of [{}, { gateFullInvalidated: [] }]) {
+    assert.equal(evaluatePrGateCoordination(draftVerdictInput(extra)).nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
+    assert.equal(evaluatePrGateCoordination(readyVerdictInput(extra)).nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL);
+  }
+});
+
 function preApprovalCleanReady(overrides = {}) {
   return evaluatePrGateCoordination({
     repo: "owner/repo",
@@ -4789,7 +4862,7 @@ test("a refused round names the grant question of the refused round with the cur
   assert.equal(refused.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.equal(refused.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
   assert.ok(refused.reason.includes(`\`Grant draft_gate round 5 for o/r PR #9 at head ${head}?\``), refused.reason);
-  assert.match(refused.reason, /Keyless exit: without the hook key \(Pi, Codex, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\), or passes an operator focus file/);
+  assert.match(refused.reason, /Keyless exit: without the hook key \(a keyless Pi or Codex host, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds` \(`0` disables the ceiling\), or passes an operator focus file/);
   const spent = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftFocusSpent: true, draftRefusedItems: ["abcdef0123456789"], roundGrant: { round: 6, keyProblem: "approval key is 3 bytes, not exactly 32" } });
   assert.ok(spent.reason.includes(`\`Grant draft_gate round 6 for o/r PR #9 at head ${head}?\``));
   assert.doesNotMatch(spent.reason, /or passes an operator focus file/);
@@ -5263,6 +5336,15 @@ test("body-only retirement (issue 3604): the gate round runs on a ready PR and o
     const readyResult = evaluatePrGateCoordination({ ...ready, bodyOnlyRetire: true, capBrakes: { gate: "pre_approval_gate", round, cap, items: [] } });
     assert.equal(readyResult.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, readyResult.reason);
   }
+  // A closed act list (the PR-body act close resolved its threads) still reruns: the clean post would read the stale ledger.
+  const closed = { ...ready, draftOpenActList: { headSha: head, openActCount: 0, deferredAll: true, blockers: [] }, capBrakes: { gate: "pre_approval_gate", round: 2, cap: 4, items: [] } };
+  const rerun = evaluatePrGateCoordination({ ...closed, bodyOnlyRetire: true });
+  assert.equal(rerun.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, rerun.reason);
+  const noBrakes = evaluatePrGateCoordination({ ...closed, bodyOnlyRetire: true, capBrakes: null });
+  assert.equal(noBrakes.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, noBrakes.reason);
+  const unedited = evaluatePrGateCoordination({ ...closed });
+  assert.equal(unedited.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, unedited.reason);
+  assert.match(unedited.agentRemedy.command, /gate upsert-verdict .*--verdict clean/);
 });
 
 // Issue 3464 AC2, AC5, AC7: the draft cap and the growth brake, both gates, through the one policy.
@@ -5396,6 +5478,19 @@ test("3651: a ready PR whose every open pre_approval_gate act item is declined n
   assert.doesNotMatch(declined.agentRemedy.command, /--operator-focus-file/);
   assert.notEqual(evaluatePrGateCoordination({ ...base, unresolvedUndeferredGateThreadCount: 1 }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.notEqual(evaluatePrGateCoordination({ ...base, draftOpenActList: null }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  const invalidated = evaluatePrGateCoordination({ ...base, sameHeadCleanConverged: true, gateFullInvalidated: ["pre_approval_gate"] });
+  assert.equal(invalidated.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, invalidated.reason);
+  assert(!invalidated.agentRemedy?.command?.includes("upsert-verdict"), invalidated.agentRemedy?.command);
+  // The operator-closed gate threads stay open until a clean post, which gate:full withholds: the full round still runs.
+  const openThread = { ...base, gateFullInvalidated: ["pre_approval_gate"], unresolvedThreadCount: 1, unresolvedGateThreadCount: 1, unresolvedUndeferredGateThreadCount: 0 };
+  for (const lifecycleState of [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE]) {
+    const open = evaluatePrGateCoordination({ ...openThread, lifecycleState, sameHeadCleanConverged: true });
+    assert.equal(open.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, open.reason);
+    for (const extra of [{ unresolvedUndeferredGateThreadCount: 1 }, { unresolvedThreadCount: 2 }]) {
+      const refused = evaluatePrGateCoordination({ ...openThread, lifecycleState, sameHeadCleanConverged: true, ...extra });
+      assert.notEqual(refused.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, refused.reason);
+    }
+  }
 });
 
 test("security floor on pre_approval_gate: a posted blocked verdict with a security-floor blocker never routes to the fixer or a new gate round", () => {
@@ -5416,6 +5511,9 @@ test("3652: a draft PR whose every open act item is deferred names the clean-ver
   const declined = evaluatePrGateCoordination({ ...base, draftOpenActList: { ...deferredList, operatorClosed: undefined } });
   assert.match(declined.agentRemedy.command, /gate upsert-verdict .*--verdict clean /);
   assert.doesNotMatch(declined.agentRemedy.command, /--operator-focus-file/);
+  const invalidated = evaluatePrGateCoordination({ ...base, draftOpenActList: { ...deferredList, operatorClosed: undefined }, gateFullInvalidated: ["draft_gate"] });
+  assert.equal(invalidated.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, invalidated.reason);
+  assert(!invalidated.agentRemedy?.command?.includes("upsert-verdict"), invalidated.agentRemedy?.command);
   const deferred = evaluatePrGateCoordination({ ...base, draftOpenActList: deferredList });
   assert.equal(deferred.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, deferred.reason);
   assert(!deferred.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));

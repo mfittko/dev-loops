@@ -3407,6 +3407,24 @@ test("loadRecordedDesignerEvidence reads a recorded evidence file / null when ab
   await rm(dir, { recursive: true, force: true });
 });
 
+test("buildGateCoordinationEvaluatorInput lists only the inline verdicts that the merge check refuses for gate:full", () => {
+  const build = (fanoutEnforcement) => buildGateCoordinationEvaluatorInput({
+    context: { prData: {}, interpretation: {}, disposition: {}, gateEvidence: { fanoutEnforcement } },
+    draftGateConfig: {},
+    preApprovalGateConfig: {},
+  }).gateFullInvalidated;
+  const gates = [
+    { name: "draft_gate", executionMode: "inline_single_agent" },
+    { name: "pre_approval_gate", executionMode: "fanout_fanin" },
+  ];
+  assert.deepEqual(build({ required: true, hasFullLabel: true, gates }), ["draft_gate"]);
+  assert.deepEqual(build({ required: true, hasFullLabel: false, gates }), []);
+  // requireFanoutEvidence off (no hasFullLabel) and a verdict with no recorded mode never invalidate.
+  assert.deepEqual(build({ required: false, gates: [] }), []);
+  assert.deepEqual(build({ required: true, hasFullLabel: true, gates: [{ name: "draft_gate" }] }), []);
+  assert.deepEqual(build(undefined), []);
+});
+
 // #1472: buildGateCoordinationEvaluatorInput is the exact function
 // detectPrGateCoordinationState calls to assemble evaluatePrGateCoordination's
 // input — not a re-implementation. Mutation check: replacing
@@ -6301,7 +6319,7 @@ test("a draft round past the ceiling routes with a grant of that round and is re
     assert.equal(refused.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, `round ${round}`);
     assert.equal(refused.result.blockedOn, "operator_decision");
     assert.ok(refused.result.recovery.includes(`\`Grant draft_gate round ${round} for owner/repo PR #10 at head ${refused.headSha}?\``), refused.result.recovery);
-    assert.match(refused.result.recovery, /Keyless exit: without the hook key \(Pi, Codex, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/);
+    assert.match(refused.result.recovery, /Keyless exit: without the hook key \(a keyless Pi or Codex host, the CI gate-evidence runner\) the operator raises `gates\.<draft\|preApproval>\.maxReviewRounds`/);
     const grantEnv = makeRoundGrantEnv();
     const granted = await detectDraftPastScope({ fresh: true, sets, grant: { ...grantEnv, round } });
     assert.notEqual(granted.result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, granted.result.reason);

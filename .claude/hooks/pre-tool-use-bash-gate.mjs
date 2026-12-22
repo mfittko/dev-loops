@@ -68,7 +68,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType, parseRoleTemplatePullLine, workerContextRole } from "./_hook-decisions.mjs";
+import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType, parseRoleTemplatePullLine, parseRootContextPullLine, workerContextRole } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { indexedPullBinding, listCheckouts, parseFixerPullCommand, parseTemplatePullBinding, parseWorkerContextPull, recordFixerAgentBinding } from "./_fixer-grants.mjs";
 import {
@@ -96,15 +96,15 @@ const agentType = typeof input?.agent_type === "string" ? input.agent_type : nul
 const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd();
 
 // Fixer grant binding (ADR 0107): the sanctioned pull line binds the pull's grant to this fixer's
-// agent_id (see _fixer-grants.mjs); the Write/Edit guard honors only a bound grant. The plain bound
-// template pull `--role fixer <executionIdentity>` records a second, template binding (ADR 2482).
+// agent_id (see _fixer-grants.mjs); the Write/Edit guard honors only a bound grant. The bound template
+// pull `--role fixer <executionIdentity>`, plain or with `--repo-root`, records a second, template binding (ADR 2482).
 const isFixer = normalizeAgentType(agentType) === FIXER_AGENT_TYPE;
 // Bound template pulls record any role. Editing workers record both pulls.
 const fixerAttempt = isFixer && isFixerPullAttempt(command);
 const workerContext = parseWorkerContextPull(command, agentType);
 const templatePull = parseRoleTemplatePullLine(command);
 // A pull that names `--repo-root` lists the checkouts of that repository, which may differ from the session's.
-const namedRoot = workerContext?.root ?? templatePull?.root ?? null;
+const namedRoot = workerContext?.root ?? templatePull?.root ?? (fixerAttempt ? parseRootContextPullLine(command)?.root : null) ?? null;
 const checkouts = fixerAttempt || workerContext || templatePull?.executionIdentity ? listCheckouts(namedRoot ?? cwd) : [];
 const mainRoot = checkouts[0]?.root ?? null;
 const binding = fixerAttempt ? parseFixerPullCommand(command, mainRoot)

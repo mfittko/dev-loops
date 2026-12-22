@@ -3943,7 +3943,7 @@ test("writeGateFindingsLog records the operator disposition of a resurfaces repe
       return JSON.parse(await readFile(result.path, "utf8")).findings[0];
     };
     const coerced = await write({ operatorRejected: ["a10708f3bf334100"] }, 45);
-    assert.deepEqual([coerced.judgeDisposition, coerced.judgeReason], ["reject", "operator_reject (GATE-EXEC-OPERATOR-FOCUS): a10708f3bf334100"]);
+    assert.deepEqual([coerced.judgeDisposition, coerced.judgeReason], ["reject", "operator_reject (the operator rejected this finding in an earlier round): a10708f3bf334100"]);
     assert.equal(coerced.resurfaces, "a10708f3bf334100", "the coerced repeat keeps its binding");
     assert.equal((await write({}, 46)).judgeDisposition, "act", "a plan without the fields coerces nothing");
   } finally {
@@ -4502,15 +4502,16 @@ test("a pre_approval_gate ledger with one open low act item yields a fixer act l
   }
 });
 
-test("3297: a fanout_fanin write without --judge-verdict refuses when a judge plan has no verdict yet, and writes with no judge plan", async () => {
+for (const gate of ["draft_gate", "pre_approval_gate"]) test(`3297: a ${gate} fanout_fanin write without --judge-verdict refuses when a judge plan has no verdict yet, and writes with no judge plan`, async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-judge-plan-"));
   try {
     const headSha = "c9".repeat(20);
-    const base = { repo: "o/n", pr: 28, gate: "draft_gate", headSha, verdict: "clean", tmpRoot: tmpDir, findings: JSON.stringify([]) };
+    const base = { repo: "o/n", pr: 28, gate, headSha, verdict: "clean", tmpRoot: tmpDir, findings: JSON.stringify([]) };
     assert.equal((await writeGateFindingsLog(base)).ok, true, "no judge plan");
-    const provenance = JSON.stringify({ distinctReviewers: 4, perAngle: [{ angle: "pr-description", reviewer: "r1" }, { angle: "holistic", reviewer: "r2" }, { angle: "kiss", reviewer: "r2-k" }, { angle: "yagni", reviewer: "r2-y" }] });
+    const angles = gate === "draft_gate" ? ["pr-description", "holistic", "kiss", "yagni"] : ["pr-checklist", "holistic", "contradiction-lens", "acceptance-criteria"];
+    const provenance = JSON.stringify({ distinctReviewers: 4, perAngle: angles.map((angle, i) => ({ angle, reviewer: `r${i}` })) });
     assert.equal((await writeGateFindingsLog({ ...base, pr: 29, executionMode: "fanout_fanin", provenance })).ok, true, "no judge plan, fanout_fanin");
-    const judgeDir = path.resolve(buildGateArtifactPath({ repo: "o/n", pr: 28, gate: "draft_gate", headSha, tmpRoot: tmpDir, dir: "gate-judge" }));
+    const judgeDir = path.resolve(buildGateArtifactPath({ repo: "o/n", pr: 28, gate, headSha, tmpRoot: tmpDir, dir: "gate-judge" }));
     await mkdir(judgeDir, { recursive: true });
     await writeFile(path.join(judgeDir, "judge-emit-plan.json"), JSON.stringify({ roundId: "j5000-ab" }), "utf8");
     await assert.rejects(() => writeGateFindingsLog({ ...base, executionMode: "fanout_fanin" }), (err) => /^judge_verdict_required:/.test(err.message) && /write-findings-log --judge-verdict <verdict-path> --findings-file <judge-pass --ledger-out>/.test(err.message));

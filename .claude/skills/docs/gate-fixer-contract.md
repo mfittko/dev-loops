@@ -192,7 +192,7 @@ Incomplete warns, never blocks detector/Copilot progression, and grants no compl
 
 - Explicit `operation: complete` is a delivery-only consumer mode: require `phase: full`, an authenticated `completesExecution` root `{ executionIdentity, heads[] }` (a complete order without it is refused at pull), an
 actual empty `mutationAuthority.allowedPaths`, a single output and exactly one required
-ACT or THREAD source with raw-byte and semantic authentication. THREAD rejects every extra
+ACT, THREAD or `ci-failure` source with raw-byte and semantic authentication (a `ci-failure` order with `gate` also carries one required `act-list` read; the verifier takes no `ci-failure` order). THREAD rejects every extra
 delivered ID before checkpoint or reply/resolution mutation, while retaining required pinned IDs
 and ignoring unrelated live threads. The emitted task precedes generic guidance and immutable JSON
 identity evidence: preserve the branch/worktree/source-hash bootstrap, authorize only the exact own
@@ -207,7 +207,7 @@ unless the head's checks are settled green, with no reply: `ci_failed` (red chec
 check runs listed in the PR `statusCheckRollup`, the set `wait-pr-checks` uses. A settled head with no
 check runs and no statuses passes, unless `.devloops` sets `ci.headsNeverCheckless: true` (the guard then refuses it as `ci_pending` and names the `wait-pr-checks.mjs` recovery) or the pushed head differs from the work order head and the order head has a non-loop-derived check run or status: the PR runs CI, so the pushed head is `ci_pending` (ADR 0334); when the order head's checks are unreadable the guard refuses `ci_unknown`. A `ci_pending` refusal publishes no report under `--report-path`; every other outcome publishes once.
 The fixer resolves no thread and hands back the refusal code. On a first `ci_pending` refusal it follows the refusal's recovery once and hands back `ci_pending` on a second refusal.
-A review-body full-phase order states the numbered steps: push, confirm the remote head, `wait-pr-checks` (run once, one retry on a not-settled exit, then hand back `ci_pending` or `ci_unknown`), the handoff write, verify, `--check`, and the Edit/Write-only rule. Act-list, threads and `ci-failure` orders end at the `{ headSha }` handoff with no verify or `--check` step. The verifier authenticates the current plan/digest, fixer identity/receipt/subject, canonical plan/output paths and after-pull timing before it reads the handoff.
+A review-body full-phase order states the numbered steps: push, confirm the remote head, `wait-pr-checks` (one 540 s budget, continued only by its `reissue` commands, then hand back `ci_pending` or `ci_unknown`), the handoff write, verify, `--check`, and the Edit/Write-only rule. Act-list, threads and `ci-failure` orders end at the `{ headSha }` handoff with no verify or `--check` step. The verifier authenticates the current plan/digest, fixer identity/receipt/subject, canonical plan/output paths and after-pull timing before it reads the handoff.
 
 Fixer emission preserves the prior raw canonical `fixer-emit-plan.json` before replacement
 as `<canonical-plan-dir>/<old-execution>/original-fixer-emit-plan.json` (ADR 0152).

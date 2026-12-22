@@ -29,7 +29,7 @@ const deferred = { severity: "medium", angle: "perf", summary: "n+1 query", judg
 const open = { severity: "medium", angle: "correctness", summary: "unchecked input", judgeDisposition: "act", judgeRationale: "fix it", remedyKind: "code" };
 
 // Runs the real entry point against a stubbed gh. `markers` lists the gates whose clean verdict comment sits at HEAD.
-async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open], ledgerVerdict = findings.some((f) => f.judgeDisposition === "act") ? "findings_present" : "clean", ledgerBody, omitLedger = false, shippedConfig = false } ) {
+async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open], ledgerVerdict = findings.some((f) => f.judgeDisposition === "act") ? "findings_present" : "clean", ledgerBody, omitLedger = false, shippedConfig = false, ledgerMode = "fanout_fanin", labels = [] } ) {
   const gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-gitstub-"));
   const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-repo-"));
   const originalPath = process.env.PATH;
@@ -48,7 +48,7 @@ async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HE
       await mkdir(path.dirname(validation), { recursive: true });
       await writeFile(validation, JSON.stringify({ headSha: HEAD, status: "passed", allPassed: true }), "utf8");
     }
-    await writeFile(ledger, ledgerBody ?? JSON.stringify({ repo: REPO, pr: PR, gate: ledgerGate, headSha: ledgerHead, verdict: ledgerVerdict, overallVerdict: ledgerVerdict, executionMode: "fanout_fanin", provenance: { distinctReviewers: 4, perAngle: ["pr-description", "holistic", "kiss", "yagni"].map((angle) => ({ angle, reviewer: `r-${angle}` })) }, loggedAt: "2026-12-07T00:00:00.000Z", findings }), "utf8");
+    await writeFile(ledger, ledgerBody ?? JSON.stringify({ repo: REPO, pr: PR, gate: ledgerGate, headSha: ledgerHead, verdict: ledgerVerdict, overallVerdict: ledgerVerdict, executionMode: ledgerMode, provenance: { distinctReviewers: 4, perAngle: ["pr-description", "holistic", "kiss", "yagni"].map((angle) => ({ angle, reviewer: `r-${angle}` })) }, loggedAt: "2026-12-07T00:00:00.000Z", findings }), "utf8");
     const nodes = [threadNode("T-def", 801, deferred, "defer"), threadNode("T-open", 802, open, "act")];
     const comments = markers.map((g) => ({ id: g === "draft_gate" ? 1 : 2, body: renderGateReviewCommentBody({ gate: g, headSha: HEAD, verdict: "clean", findingsSummary: "no issues found", nextAction: "proceed" }), author_association: "MEMBER", user: { login: "maintainer", type: "User" } }));
     const calls = [];
@@ -77,6 +77,7 @@ async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HE
       if (a.includes("--json") && a.includes("headRefOid") && !a.includes("state") && !a.includes("statusCheckRollup")) return { code: 0, stdout: JSON.stringify({ headRefOid: HEAD }) + "\n", stderr: "" };
       if (a.includes("--json") && a.includes("files") && !a.includes("statusCheckRollup")) return { code: 0, stdout: "src/db.mjs\n", stderr: "" };
       if (a.includes("--json") && a.includes("statusCheckRollup")) return { code: 0, stdout: prJson, stderr: "" };
+      if (a.includes("baseRefOid,labels")) return { code: 0, stdout: `${JSON.stringify({ baseRefOid: OTHER_HEAD, labels: labels.map((name) => ({ name })) })}\n`, stderr: "" };
       // The target resolves through the lone Refs slice line (the PR no longer closes the issue, ADR 3892).
       if (a.includes("pr view")) return { code: 0, stdout: `${JSON.stringify({ closingIssuesReferences: [], body: "Refs #9500 [slice: s1]" })}\n`, stderr: "" };
       if (a.includes("issue comment")) return { code: 0, stdout: "https://github.com/owner/repo/issues/9500#issuecomment-1\n", stderr: "" };
@@ -159,4 +160,21 @@ test("3868: the same-head clean draft_gate repost on a draft PR is not refused u
   assert.equal(out.closeError, undefined);
   assert.equal(out.gateClose.deferredResolved, 1);
   assert.equal(nodes.find((n) => n.id === "T-def").isResolved, true);
+});
+
+const fullLabelRepost = (ledgerMode) => repost({ gate: "pre_approval_gate", draft: false, markers: ["draft_gate", "pre_approval_gate"], findings: [deferred], shippedConfig: true, labels: ["gate:full"], ledgerMode });
+
+test("4216: under gate:full a fan-out ledger over an inline pre_approval_gate marker gets the gate-entry refusal, not the close-only noop", async () => {
+  const { out, error, calls, nodes } = await fullLabelRepost("fanout_fanin");
+  assert.equal(out, undefined);
+  assert.match(error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: the full-review verdict is not posted yet; post it after the block named above clears/);
+  assert.equal(reviewWrites(calls).length, 0);
+  assert.equal(nodes.find((n) => n.id === "T-def").isResolved, false);
+});
+
+test("4216: under gate:full an inline ledger over an inline pre_approval_gate marker keeps the close-only noop", async () => {
+  const { out, error } = await fullLabelRepost("inline_single_agent");
+  assert.equal(error, undefined, error?.message);
+  assert.equal(out.action, "noop");
+  assert.equal(out.executionMode, "inline_single_agent");
 });
