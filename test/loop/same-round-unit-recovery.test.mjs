@@ -182,7 +182,7 @@ test("a pulled unit whose result declares carriedFromHead is replaced in the sam
   });
 });
 
-test("schema-invalid results are named by angle and key,stay pending for --pending, and join the replacement plan once corrected", async () => {
+test("schema-invalid results are named by angle and key, stay pending for --pending, and join the replacement plan once corrected", async () => {
   await withRound(async (round) => {
     const units = round.emit().units;
     for (const unit of units) {
