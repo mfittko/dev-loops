@@ -457,14 +457,15 @@ export function isSecurityAngle(angle) { return /(^|-)security(-|$)/.test(baseAn
 
 /**
  * Body-only round (ADR 0271 as amended by ADR 0332, GATE-EXEC-NO-DEAD-END): a draft_gate round at any round, below the cap or at it, whose open act items are all PR-body items clears with no commit.
- * Hard checks cover narrow facts only: every item qualifies as a PR-body item, the live PR body digest differs from the
- * reviewed `pr-body` read, the reviewed head..fixerCommit range holds no PR-own commit, and no item blocks (high, fail-open, security, missing or unknown severity).
+ * Hard checks cover narrow facts only: every item qualifies as a PR-body item, the live PR body differs from the
+ * reviewed `pr-body` read by more than checkbox state and the deferral release, the reviewed head..fixerCommit range holds no PR-own commit, and no item blocks (high, fail-open, security, missing or unknown severity).
  * Whether the edit resolves an item stays with pre_approval_gate. `fixerCommit` may equal the reviewed head.
  * Throws a typed refusal (`body_item_locatable`, `body_unchanged`, `own_commit_in_range`, `body_read_unrecorded`, `blocked_item`); returns the converged marker.
- * @param {{ gate?: string, headSha?: string, round?: number, cap?: number, roundActItems?: any[], converged?: { fixerCommit?: string, actList?: any[] }, reviewedBodySha?: string|null, liveBodySha?: string, ownCommits?: number }} input
+ * @param {{ gate?: string, headSha?: string, round?: number, cap?: number, roundActItems?: any[], converged?: { fixerCommit?: string, actList?: any[] }, reviewedBodySha?: string|null, liveBodySha?: string, unchangedBodyShas?: string[], liveNeutralBodySha?: string, ownCommits?: number }} input
+ *   `unchangedBodyShas` holds the checkbox-neutral digests of the reviewed body and of its deferral release; `liveNeutralBodySha` is that digest of the live body.
  * @returns {{ fixerCommit: string, deltaDigest: string }}
  */
-export function composeBodyOnlyConvergedDraftGate({ gate, headSha, round, cap, roundActItems, roundFindings, converged, reviewedBodySha, liveBodySha, ownCommits } = {}) {
+export function composeBodyOnlyConvergedDraftGate({ gate, headSha, round, cap, roundActItems, roundFindings, converged, reviewedBodySha, liveBodySha, unchangedBodyShas, liveNeutralBodySha, ownCommits } = {}) {
   if (gate !== "draft_gate") throw new Error(`body-only converged verdict applies to draft_gate only, got ${JSON.stringify(gate)}`);
   if (!FULL_SHA_RE.test(headSha ?? "") || !FULL_SHA_RE.test(converged?.fixerCommit ?? "")) throw new Error("body-only converged verdict requires the full reviewed head sha and fixerCommit");
   const items = roundActItems ?? [];
@@ -482,7 +483,7 @@ export function composeBodyOnlyConvergedDraftGate({ gate, headSha, round, cap, r
   if (!reviewedBodySha) {
     throw new Error(`body_read_unrecorded: no round context records a pr-body read at ${headSha}, so a body edit cannot be shown, and write-gate-context.mjs refuses a rerun at that head; fix the items with a commit and push it; the next draft_gate round runs at the new head`);
   }
-  if (reviewedBodySha === liveBodySha) throw new Error("body_unchanged: the live PR body digest equals the reviewed pr-body read; edit the PR body first");
+  if (unchangedBodyShas.includes(liveNeutralBodySha)) throw new Error("body_unchanged: the live PR body equals the reviewed pr-body read, ignoring checkbox state and the deferral release; edit the PR body first");
   if (ownCommits !== 0) throw new Error(`own_commit_in_range: ${headSha}..${converged.fixerCommit} holds ${ownCommits} PR-own commit(s); a fix commit needs the next draft_gate round at the pushed head, not a body-only exit`);
   return { fixerCommit: converged.fixerCommit, deltaDigest: sha256Hex({ bodyOnly: true, reviewedBodySha, liveBodySha, actList: converged.actList }) };
 }

@@ -79,7 +79,7 @@ import {
 } from "./_gate-finding-surface.mjs";
 import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
-import { closeGateFindings } from "./close-gate-findings.mjs";
+import { checkboxNeutralSha256, closeGateFindings, readReleasedBodyDigest } from "./close-gate-findings.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
 import { MAX_GATE_COMMENT_TEXT_LENGTH, PROBLEM_CAP, firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
@@ -393,7 +393,9 @@ Optional:
                                             pr-body read: fix with a commit and
                                             push it, the next draft_gate round
                                             runs at the new head),
-                                            or blocked_item. A file without
+                                            or blocked_item. body_unchanged
+                                            ignores checkbox state and the
+                                            deferral release. A file without
                                             bodyOnly: true is refused. Requires --gate draft_gate and
                                             --findings-ledger, with
                                             --head-sha the reviewed head A and
@@ -3284,12 +3286,19 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const capacity = { gate: options.gate, headSha: canonicalHeadSha, round, cap: draftGateConfig?.maxReviewRounds ?? 0, roundActItems, converged: convergedInput };
     // ADR 0271: the narrow facts the body-only exit checks; the pr-body digest is the one the round's context recorded at A.
     const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body,baseRefName"], { env, ghCommand, runChild });
+    const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot);
+    const unchangedBodyShas = reviewedBodySha
+      ? await readReleasedBodyDigest({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: options.contextTmpRoot }, canonicalHeadSha, reviewedBodySha, repoRoot)
+        .catch((err) => { throw new Error(`${err.message}; fix the items with a commit and push it; the next draft_gate round runs at the new head`); })
+      : [];
     const composeInput = {
       ...capacity,
       // The ledger plus the passed findings, as for the act items: the blocking set reads the whole round.
       roundFindings: [...(preloadedFindingsLedger.findings ?? []), ...findings.filter((f) => !(preloadedFindingsLedger.findings ?? []).includes(f))],
-      reviewedBodySha: await readReviewedBodySha256(options, canonicalHeadSha, repoRoot),
+      reviewedBodySha,
       liveBodySha: prBodySha256(live.body),
+      unchangedBodyShas,
+      liveNeutralBodySha: checkboxNeutralSha256(live.body),
     };
     // The pure checks run first so a typed refusal wins over a git failure in the count below.
     composeBodyOnlyConvergedDraftGate({ ...composeInput, ownCommits: 0 });
