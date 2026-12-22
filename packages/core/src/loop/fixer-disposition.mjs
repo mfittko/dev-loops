@@ -189,7 +189,8 @@ function normalizeSiteCoverageRecords(raw, ruleIds) {
 
 /**
  * Gaps between the act items' authorized remediations and a normalized site coverage record.
- * An act item with a `siteQuery` needs a record that lists the sites the query returned, or a `noSitesReason`.
+ * The verifier checks the site coverage records a handoff carries: an act item without one is no gap.
+ * A record for an act item with a `siteQuery` lists the sites the query returned, or a `noSitesReason`.
  * A doc_lag item needs a fixed or skipped site for every `statedSurfaces` entry. A matcher
  * item (`acceptedForms` / `rejectedForms`) needs one `input_form` site per listed form, fixed with a test or skipped with a reason that is not a `FILL:` placeholder.
  * @param {Array<object>} actItems act items (each with `fingerprint` or `ref`)
@@ -203,10 +204,7 @@ export function siteCoverageGaps(actItems, siteCoverage) {
     if (!isNonEmptyString(item.siteQuery)) continue;
     const key = item.fingerprint ?? item.ref;
     const record = byFingerprint.get(key);
-    if (!record) {
-      gaps.push(`act item ${key} has a site query and no site coverage record`);
-      continue;
-    }
+    if (!record) continue;
     if (!record.returnedSites?.length && !record.noSitesReason) gaps.push(`act item ${key} records no returned sites and no noSitesReason for its site query`);
     const disposed = new Map((record.sites ?? []).map((site) => [site.site, site]));
     for (const surface of item.statedSurfaces ?? []) {

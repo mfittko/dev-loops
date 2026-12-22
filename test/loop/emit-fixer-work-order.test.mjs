@@ -2006,7 +2006,7 @@ test("a full-phase work order carries no siteCoverage skeleton", async () => {
   await withFixture(async ({ emit }) => {
     const { workOrder, promptPath } = await emit({});
     assert.equal(workOrder.siteCoverage, undefined);
-    assert.match(await templateOf(workOrder), /The full fixer disposition requires `siteCoverage\[\]`/);
+    assert.match(await templateOf(workOrder), /The full fixer disposition carries `siteCoverage\[\]`/);
     assert.doesNotMatch(await readFile(promptPath, "utf8"), /siteCoverage/);
   });
 });
