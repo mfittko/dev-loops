@@ -25,8 +25,6 @@ import { afterAll, test } from "bun:test";
 import { runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 
 const BASH_HOOK = path.resolve(".claude/hooks/pre-tool-use-bash-gate.mjs");
-// The hook ignores the directory override in its real environment, so the preload redirects the account home.
-const PRELOAD = path.resolve("test/github/ask-approval-userinfo-preload.mjs");
 // Strip `GIT_DIR`/`GIT_WORK_TREE` (the hook resolves the repo root itself) and this repo's own
 // `DEVLOOPS_COORDINATOR_READONLY`, which its `.claude/settings.json` sets for its own sessions, so
 // the actor matrix below is the only thing that scopes a deny.
@@ -34,7 +32,7 @@ const PRELOAD = path.resolve("test/github/ask-approval-userinfo-preload.mjs");
 const APPROVALS = fs.mkdtempSync(path.join(os.tmpdir(), "bash-gate-precheck-approvals-"));
 afterAll(() => fs.rmSync(APPROVALS, { recursive: true, force: true }));
 const env = () => {
-  const base = runIdFreeEnv({ GIT_DIR: undefined, GIT_WORK_TREE: undefined, DEVLOOPS_TEST_HOME: APPROVALS });
+  const base = runIdFreeEnv({ GIT_DIR: undefined, GIT_WORK_TREE: undefined, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: APPROVALS });
   delete base.DEVLOOPS_COORDINATOR_READONLY;
   return base;
 };
@@ -42,7 +40,7 @@ const env = () => {
 const bash = (cwd, command, agentType, extraEnv) => {
   const input = { tool_name: "Bash", tool_input: { command }, cwd };
   if (agentType !== undefined) input.agent_type = agentType;
-  const result = spawnSync("node", ["--import", PRELOAD, BASH_HOOK], { input: JSON.stringify(input), encoding: "utf8", env: { ...env(), ...extraEnv } });
+  const result = spawnSync("node", [BASH_HOOK],{ input: JSON.stringify(input), encoding: "utf8", env: { ...env(), ...extraEnv } });
   assert.equal(result.status, 0, result.stderr);
   const out = result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput : null;
   return { decision: out?.permissionDecision ?? "allow", reason: out?.permissionDecisionReason ?? "" };

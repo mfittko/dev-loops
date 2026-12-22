@@ -2617,7 +2617,7 @@ for (const marker of [{ CLAUDECODE: "1" }, { [NATIVE_PI_SESSION_MARKER]: "s1" }]
     assert.equal(failure.failures.length, 1);
     assert.equal(failure.failures[0].precondition, "merge_owner_required");
     assert.ok(failure.failures[0].reason);
-    for (const part of [/subagent stops and hands back/, /its own Bash command that names scripts\/github\/merge-pr\.mjs/, /runs the script twice.*without a grant/, /missing or older/, /update or enable the dev-loops plugin, or run the merge in a terminal/, /Outside Claude Code and Pi, the operator runs the merge in a terminal/]) {
+    for (const part of [/subagent stops and hands back/, /its own Bash command that names scripts\/github\/merge-pr\.mjs/, /runs the script twice.*without a grant/, /literal arguments \(no variable, substitution, glob, subshell or wrapper with options\)/, /starts within 30 seconds.*missing or older/, /missing or older/, /update or enable the dev-loops plugin, or run the merge in a terminal/, /Outside Claude Code and Pi, the operator runs the merge in a terminal/]) {
       assert.match(failure.recovery, part);
     }
     assert.deepEqual([calls.ghJson, calls.runChild], [[], []]);

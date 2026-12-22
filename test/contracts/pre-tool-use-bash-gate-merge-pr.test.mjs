@@ -13,21 +13,19 @@ const hook = path.join(repoRoot, ".claude", "hooks", "pre-tool-use-bash-gate.mjs
 
 const MERGE = "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 5 --human-approved-by u";
 
-// Every hook run writes its merge-owner grant under a temporary account home, never the real one. The hook ignores the
-// directory override in its real environment, so the preload redirects the account home.
-const preload = path.join(repoRoot, "test", "github", "ask-approval-userinfo-preload.mjs");
-const homes = fs.mkdtempSync(path.join(os.tmpdir(), "bash-gate-approvals-"));
-afterAll(() => fs.rmSync(homes, { recursive: true, force: true }));
-const grants = (home) => {
-  const owner = path.join(home, ".config", "dev-loops", "merge-approvals", "merge-owner");
+// Every hook run writes its merge-owner grant under a temporary approval directory, never the real one.
+const approvals = fs.mkdtempSync(path.join(os.tmpdir(), "bash-gate-approvals-"));
+afterAll(() => fs.rmSync(approvals, { recursive: true, force: true }));
+const grants = (dir) => {
+  const owner = path.join(dir, "merge-owner");
   return fs.existsSync(owner) ? fs.readdirSync(owner).map((n) => fs.readFileSync(path.join(owner, n), "utf8")) : [];
 };
 
-function decide(command, agent_type, { fields = {}, home = homes } = {}) {
+function decide(command, agent_type, { fields = {}, dir = approvals } = {}) {
   const payload = { tool_name: "Bash", tool_input: { command }, cwd: repoRoot, ...fields };
   if (agent_type) payload.agent_type = agent_type;
-  const env = { ...process.env, DEVLOOPS_TEST_HOME: home };
-  const res = spawnSync("node", ["--import", preload, hook], { input: JSON.stringify(payload), encoding: "utf8", env });
+  const env = { ...process.env, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: dir };
+  const res = spawnSync("node", [hook], { input: JSON.stringify(payload), encoding: "utf8", env });
   assert.equal(res.status, 0, `hook exited ${res.status}: ${res.stderr}`);
   const json = res.stdout.trim() ? JSON.parse(res.stdout) : null;
   return json?.hookSpecificOutput?.permissionDecision ?? "allow";
@@ -72,23 +70,23 @@ test("the top-level session (no agent_type) running merge-pr.mjs is allowed (iss
 const STANDING = "dev-loops-run --repo-root /tmp/x scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 5 --human-approved-by u --standing-authorization";
 
 test("a main-session standing-authorization merge command writes one grant holding the command", () => {
-  const home = fs.mkdtempSync(path.join(homes, "main-"));
-  assert.equal(decide(STANDING, undefined, { home }), "allow");
-  assert.deepEqual(grants(home), [STANDING]);
+  const dir = fs.mkdtempSync(path.join(approvals, "main-"));
+  assert.equal(decide(STANDING, undefined, { dir }), "allow");
+  assert.deepEqual(grants(dir), [STANDING]);
 });
 
 test("a subagent payload, a command without the script and a denied command write no grant", () => {
-  const home = fs.mkdtempSync(path.join(homes, "none-"));
-  decide(MERGE, "developer", { home });
-  decide(MERGE, undefined, { home, fields: { agent_id: "a1" } });
-  decide("ls", "developer", { home });
-  decide("ls", undefined, { home });
-  assert.equal(decide(`git stash; ${MERGE}`, undefined, { home }), "deny");
-  assert.deepEqual(grants(home), []);
+  const dir = fs.mkdtempSync(path.join(approvals, "none-"));
+  decide(MERGE, "developer", { dir });
+  decide(MERGE, undefined, { dir, fields: { agent_id: "a1" } });
+  decide("ls", "developer", { dir });
+  decide("ls", undefined, { dir });
+  assert.equal(decide(`git stash; ${MERGE}`, undefined, { dir }), "deny");
+  assert.deepEqual(grants(dir), []);
 });
 
 test("a grant write error leaves the hook decision unchanged", () => {
-  const blocked = path.join(homes, "a-file");
+  const blocked = path.join(approvals, "a-file");
   fs.writeFileSync(blocked, "");
-  assert.equal(decide(MERGE, undefined, { home: blocked }), "allow");
+  assert.equal(decide(MERGE, undefined, { dir: blocked }), "allow");
 });
