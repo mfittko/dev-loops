@@ -15,11 +15,16 @@ test("the coordinator template names the CLI path of the ui_review route for eve
   for (const harness of ["claude", "pi", "codex"]) {
     // No entry key: the paragraph must print outside the keyed entry:fresh section.
     const text = filterTemplateSections(built, [`harness:${harness}`]);
-    for (const needle of ["loop startup --pr <n> --ui-review", "skills/ui-review/SKILL.md", "loop ui-review-converge", "one fresh `review` agent", "vision review", "This route has its own envelope", "cli/index.mjs loop build-envelope` on that command's startup output","`reviewBrief`", "`{ findings, acceptanceCriteria, checkedCriteria }`", "gate wait-for-units --artifact", "`--out <drive-result>`, also an absolute path", "rerun the same join once with `--timeout 0`", "first run `loop ui-review-teardown` with the provision and drive result files and without `--confirm`","passed with the `--input` flag", "the `captures` list of the drive result", "When the lane worktree is `pr-<n>`, do not run this route"]) {
+    for (const needle of ["loop startup --pr <n> --ui-review", "skills/ui-review/SKILL.md", "loop ui-review-converge", "one fresh `review` agent", "vision review", "This route has its own envelope", "cli/index.mjs loop build-envelope` on that command's startup output","`reviewBrief`", "`{ findings, acceptanceCriteria, checkedCriteria }`", "gate wait-for-units --artifact", "`--out <drive-result>`, also an absolute path", "rerun the same join once with `--timeout 30`", "first run `loop ui-review-teardown` with the provision and drive result files and without `--confirm`","passed with the `--input` flag", "the `captures` list of the drive result", "When the lane worktree is `pr-<n>`, do not run this route"]) {
       assert.ok(text.includes(needle), `${harness}: ${needle}`);
     }
     assert.doesNotMatch(text, /loop-review-ui/, harness);
   }
+});
+
+test("the notification fallback names the ui_review vision reviewer and its --timeout 30 rerun", () => {
+  const contract = read("skills/docs/gate-coordinator-fanout-contract.md");
+  assert.match(contract, /The `ui_review` vision reviewer .*after one `timeout` of its join.*with `--timeout 30`/);
 });
 
 test("neither dev-loop agent definition grants the Skill tool (b)", () => {
