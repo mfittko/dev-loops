@@ -124,8 +124,10 @@ Optional:
                                worktree is refused (exit 1).
 Idempotent: re-entry re-verifies the receipt against the plan, rewrites the
 checkpoint for --head-sha and re-verifies live GitHub state; a thread already
-replied with its commit's evidence is never replied to twice, and a thread
-already resolved live is left alone.
+replied with its commit's evidence is never replied to twice. On a resolved
+thread whose replies cite the fixing commit neither in full nor by short SHA,
+the verifier posts the reply of a tackled entry without a replyNote (step
+replied) and skips the resolve call.
 In --check mode checkpointPath is null and all evidence remains unchanged.
 Output for normal verification or --check (stdout, JSON):
   { "ok": true, "repo": "owner/name", "pr": 17, "headSha": "...", "checkpointPath": "...",
@@ -669,7 +671,11 @@ async function verifyFixerDispositionCore(
     || entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED
   ));
   if (!options.check && actionable.length > 0) {
-    const { matchedTargets } = planBatchReplyTargets(initialSnapshot, "all");
+    // Copilot resolves its own outdated thread on a fix push; that thread still needs the evidenced reply.
+    // Only actionable threads are planned, so an unrelated thread cannot abort the run.
+    const actionableIds = new Set(actionable.map((entry) => entry.threadId));
+    const threads = initialSnapshot.threads.filter((thread) => actionableIds.has(thread.id));
+    const { matchedTargets } = planBatchReplyTargets({ ...initialSnapshot, threads }, "all", { includeResolved: true });
     const commentIdByThreadId = new Map(matchedTargets.map((target) => [target.threadId, target.commentId]));
     for (const entry of actionable) {
       try {
@@ -679,12 +685,13 @@ async function verifyFixerDispositionCore(
           // there is nothing to reply to.
           const commentId = commentIdByThreadId.get(entry.threadId);
           if (commentId === undefined) {
-            actions.push({ threadId: entry.threadId, ok: false, error: "no unresolved matching comment found to reply to" });
+            actions.push({ threadId: entry.threadId, ok: false, error: "no matching comment found to reply to" });
             continue;
           }
           // Ordering: containment already verified above; post the one
-          // evidenced reply and resolve in the same call (replyAndMaybeResolve
-          // asserts isResolved before returning).
+          // evidenced reply and, on an open thread, resolve in the same call
+          // (replyAndMaybeResolve asserts isResolved before returning).
+          const resolve = !initialSnapshot.threads.find((thread) => thread.id === entry.threadId).isResolved;
           await replyAndMaybeResolve(
             {
               repo: options.repo,
@@ -692,12 +699,12 @@ async function verifyFixerDispositionCore(
               commentId,
               threadId: entry.threadId,
               body: composeFixerReplyBody(entryFor(entry.threadId)),
-              resolve: true,
+              resolve,
               validatedSnapshot: initialSnapshot,
             },
             runtime,
           );
-          actions.push({ threadId: entry.threadId, ok: true, step: "replied_and_resolved" });
+          actions.push({ threadId: entry.threadId, ok: true, step: resolve ? "replied_and_resolved" : "replied" });
         } else {
           // A commit-evidenced reply already exists live (idempotent re-entry
           // after a reply-succeeded/resolve-failed partial run) — resolve only,

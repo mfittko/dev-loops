@@ -1327,18 +1327,47 @@ test("records a checkpoint, replies+resolves a tackled thread with missing evide
   });
 });
 
+test("a thread resolved before the reply gets the evidenced reply and no resolve call", async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const fixerPlan = await deliver(repoRoot, [
+      { threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled" },
+    ]);
+    const root = { id: "c1", databaseId: 101, body: "please fix", authorAssociation: "NONE", author: { login: "copilot-pull-request-reviewer", __typename: "Bot" } };
+    const reply = { id: "c2", databaseId: 102, body: `Fixed in commit ${FIX_SHA}.`, authorAssociation: "OWNER", author: { login: "gate-bot", __typename: "User" } };
+    // An unrelated resolved thread without a REST comment id must not abort the run.
+    const unrelated = { id: "PRRT_OLD", isResolved: true, comments: { nodes: [{ id: "c9", body: "old", authorAssociation: "OWNER", author: { login: "reviewer", __typename: "User" } }] } };
+    const { deps, calls } = runtime([
+      threadsCallEntry([{ id: "PRRT_T1", isResolved: true, comments: { nodes: [root] } }, unrelated]),
+      compareEntry(FIX_SHA, "ahead"),
+      { assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/101/replies`], stdout: `${JSON.stringify({ id: 555, html_url: "https://example.com/555" })}\n` },
+      threadsCallEntry([{ id: "PRRT_T1", isResolved: true, comments: { nodes: [root, reply] } }, unrelated]),
+    ], repoRoot);
+
+    const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
+
+    assert.equal(result.complete, true);
+    assert.deepEqual(result.incomplete, []);
+    assert.deepEqual(result.actions, [{ threadId: "PRRT_T1", ok: true, step: "replied" }]);
+    const bodies = calls.filter((call) => call.args.includes("POST")).map((call) => JSON.parse(call.stdinText).body);
+    assert.equal(bodies.length, 1);
+    assert.match(bodies[0], new RegExp(FIX_SHA));
+    // Live head + threads + compare + reply POST + re-read: no resolve mutation.
+    assert.equal(calls.length, 5);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // AC row 2 — uncontained commit blocks; no mutation is ever attempted
 // ---------------------------------------------------------------------------
 
-for (const check of [false, true]) test(`uncontained commit stays incomplete and never triggers a reply/resolve mutation (${check})`, async () => {
+for (const check of [false, true]) for (const isResolved of [false, true]) test(`uncontained commit stays incomplete and never triggers a reply/resolve mutation (check=${check}, resolved=${isResolved})`, async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, [
       { threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled" },
     ]);
     const { deps, calls } = runtime([
       threadsCallEntry([
-        { id: "PRRT_T1", isResolved: false, comments: { nodes: [{ id: "c1", databaseId: 101, body: "please fix", authorAssociation: "OWNER", author: { login: "reviewer", __typename: "User" } }] } },
+        { id: "PRRT_T1", isResolved, comments: { nodes: [{ id: "c1", databaseId: 101, body: "please fix", authorAssociation: "OWNER", author: { login: "reviewer", __typename: "User" } }] } },
       ]),
       compareEntry(FIX_SHA, "diverged"),
     ], repoRoot);
