@@ -39,9 +39,14 @@ function decideApprovalDirDeny(toolName: string | undefined, input: { command?: 
   let id: string | undefined;
   if (toolName === 'bash' && typeof input?.command === 'string' && commandNamesApprovalDir(input.command, env)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
   if ((toolName === 'write' || toolName === 'edit') && typeof input?.path === 'string') {
-    // Pi's file tools drop a leading `@` and expand `~` before they resolve a path.
-    const target = input.path.replace(/^@/, '').replace(/^~(?=$|[/\\])/, () => homedir());
-    if (isApprovalPath(path.resolve(cwd ?? process.cwd(), target), env)) id = 'MERGE-ASK-APPROVAL';
+    // Pi's file tools map Unicode spaces, drop a leading `@`, expand `~` and decode `file://` before they resolve a path.
+    let target = input.path.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/^@/, '').replace(/^~(?=$|[/\\])/, () => homedir());
+    try {
+      if (target.startsWith('file://')) target = fileURLToPath(target);
+      if (isApprovalPath(path.resolve(cwd ?? process.cwd(), target), env)) id = 'MERGE-ASK-APPROVAL';
+    } catch {
+      id = 'MERGE-ASK-APPROVAL'; // an undecodable file URL fails closed
+    }
   }
   return id && { block: true, reason: withHookMarker(id, `MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness only. No agent tool writes or names it. ${ASK_APPROVAL_RECOVERY}`) };
 }

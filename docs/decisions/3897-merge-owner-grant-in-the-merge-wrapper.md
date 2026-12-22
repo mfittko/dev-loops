@@ -40,6 +40,10 @@ Narrower gaps:
 - A grant written before a later hook, a permission prompt or the operator denies the command stays valid for 30 seconds.
 - A native Codex child with `DEVLOOPS_DETACHED=1` is rejected by the context reader, so it counts as no child.
 - A nested harness session that the command-word deny does not see (`npx`, `bunx`, a script file, a variable-held name), an agent-team teammate and a Pi child without a role tag that is no native async child count as main sessions.
+- The command-word deny also misses other launcher forms (`exec -a`, `stdbuf` with flags, `find -exec`, `script`, a subshell behind a launcher) and the repository launchers `headless-dev-loop.mjs` and `loop claude-launch`.
+- An unused grant file stays on disk until the next consume deletes it.
+- A merge must be one plain command with literal arguments.
+- The 30 seconds include the time of a permission prompt and of earlier commands in the same Bash call.
 - A host with two copies of the Bash gate hook leaves one extra grant per command, which expires after 30 seconds.
 - With the Claude Code sandbox enabled, its read deny on the approval directory makes every consume fail, so every merge under Claude Code refuses (the ADR 0315 deadlock).
 

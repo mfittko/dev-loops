@@ -513,7 +513,8 @@ export function writeMergeOwnerGrant(command, env = process.env) {
 function grantServes(text, argv) {
   const { segments, incomplete } = tokenizeShellCommand(text);
   return !incomplete && segments.some((seg) => {
-    const words = seg.words.filter((w) => !w.op).map((w) => w.value);
+    // An unquoted empty word is the rest of an indented backslash-continuation; a quoted `""` is a real argument.
+    const words = seg.words.filter((w) => !w.op && (w.value !== "" || w.single || w.double || w.ansi)).map((w) => w.value);
     const at = words.findIndex((v) => /(?:^|\/)merge-pr\.mjs$/u.test(v));
     return at >= 0 && words.length - at - 1 === argv.length && argv.every((token, i) => words[at + 1 + i] === token);
   });

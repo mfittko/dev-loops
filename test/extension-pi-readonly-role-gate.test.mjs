@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { READONLY_SUBAGENT_ROLES, decideBashGate } from "@dev-loops/core/claude/hook-decisions";
 import { POLICY_HOOK_COMPLIANT_FORMS, TERMINAL_STOP_REASONS, withHookMarker } from "@dev-loops/core/loop/bash-gate-decisions";
@@ -318,6 +318,9 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
       ["write", { path: path.relative(os.tmpdir(), file), content: "x" }],
       ["edit", { path: file, edits: [] }],
       ["write", { path: "~/.config/dev-loops/merge-approvals/merge-owner/x", content: "x" }],
+      ["write", { path: pathToFileURL(file).href, content: "x" }],
+      ["edit", { path: `@${pathToFileURL(file).href}`, edits: [] }],
+      ["write", { path: "file://not-local-host/x", content: "x" }],
       ["bash", { command: `echo x > ${file}` }],
       ["bash", { command: "pi -p hi" }],
     ]) assert.equal((await call(tag(role), toolName, input)).block, true, `${role} ${toolName} ${JSON.stringify(input)}`);
@@ -325,6 +328,19 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
   }
   assert.deepEqual(await call("base prompt", "write", { path: file, content: "x" }), { block: false });
   assert.deepEqual(await call("base prompt", "bash", { command: "pi -p hi" }), { block: false });
+});
+
+test("a tagged role cannot reach the approval directory through a Unicode space that Pi maps to a space", async () => {
+  const handler = toolCallHandler();
+  const original = APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR;
+  APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR = `${original} spaced`;
+  try {
+    const file = path.join(APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR, "merge-owner", "a".repeat(32)).replaceAll(" ", "\u00a0");
+    const result = await handler({ toolName: "write", input: { path: file, content: "x" } }, { getSystemPrompt: () => tag("developer"), cwd: os.tmpdir() });
+    assert.equal(result.block, true);
+  } finally {
+    APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR = original;
+  }
 });
 
 test("parallel children resolve independently", async () => {

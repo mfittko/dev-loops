@@ -1388,6 +1388,8 @@ test("a grant serves only the argv that equals the words after its script word",
   for (const [command, argv] of [
     [`dev-loops-run --repo-root /x scripts/github/merge-pr.mjs --repo "o/r" --pr 5 2>&1 | jq .ok`, ["--repo", "o/r", "--pr", "5"]],
     [`${SCRIPT} --pr 5 --check && ${SCRIPT} --pr 5`, ["--pr", "5"]],
+    [`${SCRIPT} \\\n  --repo o/r \\\n  --pr 5`, ["--repo", "o/r", "--pr", "5"]],
+    [`${SCRIPT} --human-approved-by "" --pr 5`, ["--human-approved-by", "", "--pr", "5"]],
   ]) {
     const f = fixture();
     writeMergeOwnerGrant(command, f.env);

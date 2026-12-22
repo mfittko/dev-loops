@@ -1353,7 +1353,8 @@ export function commandNamesMergeScript(command) {
 export function commandRunsHarnessCli(command) {
   const tok = tokenizeShellCommand(command);
   const base = (w) => w?.value.split("/").pop() ?? "";
-  const runs = (words) => {
+  // The command words from the head on, launchers skipped. `env -S <text>` yields `split`, the command text it runs.
+  const headOf = (words) => {
     const { ws } = resolveCommandHead(words);
     let i = 0;
     while (ws[i] && (ws[i].env || SHELL_KEYWORD_RE.test(ws[i].value) || LAUNCHER_NAMES.has(base(ws[i])))) {
@@ -1362,15 +1363,24 @@ export function commandRunsHarnessCli(command) {
       while (ws[i]?.value.startsWith("-")) {
         const flag = ws[i++].value;
         // `command -v <name>` only looks the name up.
-        if (launcher === "command" && /^-[vV]$/.test(flag)) return false;
+        if (launcher === "command" && /^-[vV]$/.test(flag)) return { ws: [] };
+        const split = launcher === "env" && /^(?:-[iv0]*S|--split-string(?:=|$))(.*)$/s.exec(flag);
+        if (split) return { ws: [], split: [split[1] || ws[i++]?.value, ...ws.slice(i).map((w) => w.value)].join(" ") };
         if (LAUNCHER_VALUE_FLAG_RE[launcher]?.test(flag)) i++;
       }
       if (/^g?timeout$/.test(launcher) && /^\d/.test(ws[i]?.value ?? "")) i++;
     }
-    return /^(?:claude|pi)$/.test(base(ws[i]));
+    return { ws: ws.slice(i) };
   };
-  const walk = (segments) => segments.some((seg) => runs(seg.words) || seg.words.some((w, k) =>
-    (!w.op && isPayloadWord(seg.words, k) && commandRunsHarnessCli(w.value)) || walk(w.subs.flatMap((sub) => sub.segments))));
+  const walk = (segments) => segments.some((seg) => {
+    const { ws, split } = headOf(seg.words);
+    const head = base(ws[0]);
+    if (/^(?:claude|pi)$/i.test(head) || (split && commandRunsHarnessCli(split))) return true;
+    // Only these receivers run a payload word; `git -C <dir>` and `tar -czf` look like exec flags and do not.
+    const runsPayload = /^(?:(?:ba|z|da|k|c|tc|mk|a)?sh|fish|eval|watch|trap)$/.test(head) || (head === "git" && ws.some((w) => /^(?:-x|--exec(?:=.*)?)$/.test(w.value)));
+    return seg.words.some((w, k) =>
+      (runsPayload && !w.op && isPayloadWord(seg.words, k) && commandRunsHarnessCli(w.value.replace(/^--exec=/, ""))) || walk(w.subs.flatMap((sub) => sub.segments)));
+  });
   return tok.ticks.some((t) => commandRunsHarnessCli(t.slice(1, -1))) || walk(tok.segments);
 }
 
