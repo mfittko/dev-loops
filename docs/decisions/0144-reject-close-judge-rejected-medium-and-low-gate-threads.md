@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-12 ([issue 2485](https://github.com/mfittko/dev-loops/issues/2485))
 
+Amended by [ADR 0337](./0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md): the verifier no longer requires a disposition entry for a judge-act gate thread ([issue 4292](https://github.com/mfittko/dev-loops/issues/4292)).
+
 ## Context
 
 Amends [0088](./0088-answered-judge-rejected-question-reject-close.md): it limited the `close-gate-findings.mjs` reject-close pass to an answered `question` thread. A medium or low defect thread that the judge rejected has no actor that closes it. A `clean` verdict can then leave an open gate thread. The coordination detector routes that state to `address_review_feedback`, `ready-for-review` refuses the ready flip, and the next round's `write-gate-context` stalls. Record 0088 stays unedited.

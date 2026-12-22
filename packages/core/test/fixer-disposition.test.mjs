@@ -563,8 +563,8 @@ test("a handback carries site coverage for a threadless act item", () => {
   assert.throws(() => record([coverageItem(), coverageItem()]), /duplicate fingerprint/);
 });
 
-test("an act item with a site query and no record, or no returned sites, is a gap", () => {
-  assert.deepEqual(siteCoverageGaps([actEntry()], undefined), ["act item fp1 has a site query and no site coverage record"]);
+test("an act item with no record is no gap; a record with no returned sites is a gap", () => {
+  assert.deepEqual(siteCoverageGaps([actEntry()], undefined), []);
   assert.match(siteCoverageGaps([actEntry()], record([coverageItem({ returnedSites: [], sites: [] })]))[0], /no returned sites/);
   assert.deepEqual(siteCoverageGaps([{ ...actEntry(), siteQuery: undefined }], []), []);
 });
