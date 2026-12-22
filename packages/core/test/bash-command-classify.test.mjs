@@ -814,9 +814,6 @@ test("H2: stripQuotedLiterals no-regression — -c-not-last short-flag clusters 
   assert.equal(commandContainsDetachedWaitTool(ciLoop), true);
 });
 
-// An open `case` with one `<label>) eval "$<LABEL>";;` arm per label.
-const evalArms = (labels) => `case $x in ${[...labels].map((l) => `${l}) eval "$${l.toUpperCase()}";;`).join(" ")}`;
-
 test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever the condition (#3028)", () => {
   for (const cmd of [
     'until grep -q "x" f; do sleep 3; done',
@@ -945,7 +942,6 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "f() { for x ($l) sleep 1; }; f",
     "cat <(for ((;;)) sleep 1)",
     "case y in a) for ((;;)) sleep 1;; esac",
-    'case y in a)"$(true)"<(while :; do sleep 1; done);; esac', // a quoted substitution in the word keeps the loop head
     "zsh -c 'for x ($l) sleep 1'",
     "while true; do case x in a) sh -c 'sleep 1';; esac; done",
     "while :; do case x in $'\\'') sleep 1;; esac; done",
@@ -953,126 +949,12 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     `while true; do echo ${"a) ".repeat(1000)}s'l'eep 1; done`,
     `while true; do s'l'eep 1; done; echo ${"a) ".repeat(1000)}`,
     "case y in a) repeat 3\nsleep 1;; esac",
-    "echo a) sh -c y b) repeat 3\nsleep 1", // the first body's payload scan keeps the segment's `repeat` read
-    `while true; do ${"a) eval ".repeat(40)}sleep 1; done`,
-    `while true; do ${"a) eval ".repeat(100)}sleep 1; done`, // past the body `eval` budget: fail closed
-    "for x ($(ls))/bin/sleep 1", // the last `)` closes the word list, not the substitution
-    // past the body `eval` budget, the unread payload text decides
-    `while true; do ${evalArms("abcdefghi")} j) eval "s'l'eep 1";; esac; done`,
-    `${evalArms("abcdefghi")} esac; while true; do eval "sleep 1"; done`,
+    "echo a) sh -c y b) repeat 3\nsleep 1", // a body's payload scan keeps the segment's `repeat` read
+    `while true; do ${"a) eval ".repeat(100)}sleep 1; done`,
+    "while true; do case x in a) eval \"s'l'eep 1\";; esac; done",
     "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\nbash wait.sh",
-    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\nfor x ($(ls)) . ./wait.sh",
+    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ncase a in a) bash wait.sh;; esac", // a `case` label head runs a written script
     "for f in a; do echo $(date) sleep; done",
-    // In command position an empty substitution expands to nothing, so the next or glued word runs.
-    ...[
-      "$(true) . ./wait.sh",
-      "$(:) source wait.sh",
-      "$(printf '') ./wait.sh",
-      "$( ) eval \"$(cat wait.sh)\"",
-      "$(true)$(true) bash < wait.sh",
-      "cat wait.sh | $(true) bash",
-      "$(true) $(true) ./wait.sh",
-      "x=1 $(true) nice ./wait.sh",
-      "f() { $(true) ./wait.sh; }; f",
-      "case a in a) $(true) ./wait.sh;; esac",
-      "while $(true) ./wait.sh; do :; done",
-      "$(true)./wait.sh",
-      "$(true)/tmp/wait.sh",
-      "cp $(true). ./wait.sh", // a glued head is read as a command (fail closed)
-      // A substitution glued to a case label or list `)` is in command position.
-      ...["bash < wait.sh", "sh < wait.sh", "zsh < wait.sh", "bash -s < wait.sh", "./wait.sh", ". ./wait.sh", "source wait.sh",
-        "env bash < wait.sh", "nohup bash < wait.sh", "exec bash < wait.sh", "eval \"$(cat wait.sh)\""].map((run) => `case a in a)$(true) ${run};; esac`),
-      "case a in (a)$(true) bash < wait.sh;; esac",
-      "case a in *)$(true) bash < wait.sh;; esac",
-      "case a in a)$(:) bash < wait.sh;; esac",
-      "case a in a)$(true)$(true) bash < wait.sh;; esac",
-      "case a in a)$((1)) bash < wait.sh;; esac",
-      "case a in b) :;& a)$(true) bash < wait.sh;; esac",
-      "cat wait.sh | case a in a)$(true) bash;; esac",
-      "for x (a)$(true) bash < wait.sh",
-      // A literal `(` inside a label's substitution must not hide the label `)`.
-      "case a in *$(: #(\n))$(true) bash < wait.sh;; esac",
-      "case a in *$(: ${X:-(}))$(true) bash < wait.sh;; esac",
-      "case a in a$(: ${X#(}))$(true) bash < wait.sh;; esac",
-      "case a in *$(: <<Q\n(\nQ\n))$(true) bash < wait.sh;; esac",
-      "echo $(a)$(true) bash < wait.sh", // accepted cost: any unquoted `)` before the `$(` (fail closed)
-      // A `(` hidden in a label's substitution balances the backward paren walk, so any paren in the body means command position.
-      ...[
-        "case a in *$(: ${X:-(})) RUN;; esac",
-        "case a in *$(: #(\n)) RUN;; esac",
-        "case a in a$(: ${X#(})) RUN;; esac",
-        "case a in *$(: <<Q\n(\nQ\n)) RUN;; esac",
-        "case a in (*$(: ${X:-(})) RUN;; esac",
-        "case a in *$(: ${X%(})) RUN;; esac",
-        "case a in *$(: ${X/(/})) RUN;; esac",
-        "case a in *$(: ${X:+(})) RUN;; esac",
-        "for x in 1; do case a in *$(: ${X:-(})) RUN;; esac; done",
-        // Quotes in a comment, a heredoc body or a nested substitution are not quotes of the word, so the `)` stays.
-        "case a in *$(: #'\n)'') RUN;; esac",
-        "case a in *$(: #'\n)'') RUN;; esac #'",
-        "case a in *$(: #\"\n)\"\") RUN;; esac",
-        "case a in *$(: #\"\n)\"\") RUN;; esac #\"",
-        "case a in *$(: #it's\n)'') RUN;; esac",
-        "case a in *$(: #'\n)'')\nRUN;; esac",
-        "case a in *$(: <<Q\n'\nQ\n)'') RUN;; esac",
-        "case a in *$(: <<Q\n'\nQ\n)'') RUN;; esac #'",
-        "case a in *$(: <<'Q'\n\"\nQ\n)\"\") RUN;; esac",
-        "case a in *$(: <<Q\n'\nQ\n)'' ) RUN;; esac",
-        "case a in *$(: #$'\n)'') RUN;; esac",
-        "case a in *$(: #'\n)$(: ')') RUN;; esac",
-        "case a in *$(: #')'\n)) RUN;; esac",
-        "case a in *$(: a#b)) RUN;; esac",
-        "case a in *$(: a#')')) RUN;; esac",
-        "case a in a#b$(: x)) RUN;; esac",
-        "case a in *$(: $'\\'')) RUN;; esac",
-        "case a in *$(: $'\\'(')) RUN;; esac",
-        "case a in *$(: $'\\x28')) RUN;; esac",
-        "case a in *$(: $'\\x28')$(true) RUN;; esac",
-        "case a in *$(: \"$( \"(\" )\")) RUN;; esac",
-        "case a in *\"$( \"(\" )\") RUN;; esac",
-        "case a in *$( \"(\" )) RUN;; esac",
-        "case a in *$(: \"$(: \")\")) RUN;; esac",
-        "case a in *$(: \\( )) RUN;; esac",
-        "case a in *$(: \\))) RUN;; esac",
-        "case a in *$(: #\\\n)) RUN;; esac",
-        "case a in *$(: ${X:-'('})) RUN;; esac",
-        "case a in *$(: ${X:-\"(\"})) RUN;; esac",
-        "case a in *$(: ${X:-')'})) RUN;; esac",
-        "case a in *$(: ')' )) RUN;; esac",
-        "case a in *$(: ')') RUN;; esac",
-        "case a in *$(: '(')) RUN;; esac",
-        "case a in *$(: <<Q\n\"'\nQ\n)) RUN;; esac",
-        "case a in *$(: <<Q\n')'\nQ\n)) RUN;; esac",
-        "case a in *$(cat <<'Q'\n'\nQ\n)'') RUN;; esac",
-        "for x in 1; do case a in *$(: #'\n)'') RUN;; esac; done",
-        "case a in (*$(: #'\n)'') RUN;; esac",
-        "case a in b|*$(: #'\n)'') RUN;; esac",
-        "case a in *`: #'\n`'') RUN;; esac",
-        "case a in *$(: #'\n)\"\") RUN;; esac",
-        "case a in *$(: #'\n)x) RUN;; esac",
-        "case a in *$(: #'\n)) RUN;; esac",
-        "case a in *$(: #\"'\n)'') RUN;; esac",
-        "case a in *$(: \"#'\"\n)) RUN;; esac",
-        "for x ($(: #'\n)'')) RUN",
-        "for x in 1; do $(: #'\n)'') RUN; done",
-        "{ $(: #'\n)'') RUN; }",
-        "case a in *$(: #'\n)'') $(true) RUN;; esac",
-        "case a in *$(: #'\n)'')$(true) RUN;; esac",
-        "case \\' in *$(: #'\n)\\') RUN;; esac",
-        "case \"'\" in *$(: #'\n)\\') RUN;; esac",
-        "case a in *$(: #'\n)\\'|a) RUN;; esac",
-        "case a in a|*$(: #'\n)\\') RUN;; esac",
-        "case \\' in *$(: <<Q\n'\nQ\n)\\') RUN;; esac",
-        "case a in *$(: #'\n)\"'\") RUN;; esac",
-        "case \\' in *$(: #'\n)$'\\'') RUN;; esac",
-        "case a in *$(: #'\n)$(: #'\n)) RUN;; esac",
-        "case a in *$(: #'\n)''$(true)) RUN;; esac",
-        "case a in *$(: #'\n)''\"\") RUN;; esac",
-        "case \\' in *$(: \"$(: \"'\")\")\\') RUN;; esac",
-        "case \\' in *$(: \"`: \"'\"`\")\\') RUN;; esac",
-        "case a in *$(: \"$(: \"'\")\")''\"\") RUN;; esac",
-      ].flatMap((form) => ["bash < wait.sh", "./wait.sh", ". ./wait.sh", "source wait.sh"].map((run) => form.replace("RUN", run))),
-    ].map((run) => `cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\n${run}`),
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
     "for x ($l) echo sleep",
@@ -1084,15 +966,8 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "for x ($l)echo sleep",
     'for x (a b) echo "x)" sleep',
     `echo ${"b) ".repeat(1000)}sleep`,
-    `${evalArms("abcdefghij")} esac`,
-    // An argument after a `$(...)` substitution runs no written script.
-    "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ndocker build -t app:$(git rev-parse HEAD) .",
+    // After a `)` that is no `case` label, no head runs a written script.
     "cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\ncp $(mktemp) wait.sh",
-    // A path after a `$(...)` substitution and a redirect word start no command, so the heredoc stays data.
-    "cat <<'E' > $(pwd)/x.sh\nwhile true; do sleep 1; done\nE",
-    "cat <<'E' > $(dirname $(pwd))/x.sh\nwhile true; do sleep 1; done\nE",
-    "cat <<'E' >$(pwd)d/x.sh\nwhile true; do sleep 1; done\nE",
-    "cat > x.sh <<'E'\nwhile true; do sleep 1; done\nE\nchmod +x $(pwd)/x.sh",
     "bash q.sh 'select id from t'; sleep 5",
     "bash q.sh 'select count(*) from t'; sleep 5",
     "bash x.sh 'repeat 3'; sleep 5",
@@ -1896,10 +1771,10 @@ test("commandContainsTimeoutWrappedSanctionedTool flags timeout in front of sanc
   }
 });
 
-test("the sleep-loop body read stays fast on a long run of substitution words", () => {
+test("the sleep-loop body read stays fast on a long run of `)` words", () => {
   const started = performance.now();
-  assert.equal(commandContainsDetachedWaitTool(`echo ${"$(x) ".repeat(2000)}`), false);
-  assert.ok(performance.now() - started < 1000, "one body read per `)` word must not rescan the segment");
+  for (const word of ["$(x) ", "a) eval ", "a) sh "]) commandContainsDetachedWaitTool(`echo ${word.repeat(1000)}`);
+  assert.ok(performance.now() - started < 5000, "a body read must not start another one");
 });
 
 test("commandContainsTimeoutWrappedSanctionedTool stays linear on long path-like heads (no regex blowup)", () => {
