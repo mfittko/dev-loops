@@ -584,7 +584,7 @@ test("--same-head-retry refuses a unit that was not emitted as a retry, on a mat
       const output = JSON.parse(refused.stdout.trim());
       assert.equal(output.fresh, false);
       assert.match(output.reason, /was not emitted as a retry/);
-      assert.match(output.recovery, /wait-for-gate-units\.mjs --emit-plan tmp\/ctx\.emit-plan\.json/);
+      assert.ok(output.recovery.includes(`wait-for-gate-units.mjs --emit-plan ${path.join(await realpath(tmpDir), "tmp", "ctx.emit-plan.json")}\``), output.recovery);
     }
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});

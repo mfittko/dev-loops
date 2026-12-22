@@ -14,7 +14,7 @@ A gate round could consume an angle artifact that another execution overwrote or
 
 - `--same-head-retry` requires `--context-path` and counts only for a unit that the keyed emit plan marks with the `same-head-retry` template key. Every other case refuses, and the recovery is to join the existing unit.
 - The fan-in ledger records `artifactDigests` (`sha256:<hex>` per consumed angle artifact, carried angles omitted). `write-gate-findings-log.mjs` recomputes them and refuses before it writes the log. The recovery is a full emission that retires the unposted round.
-- Each angle artifact carries `executionIdentity`. Fan-in refuses a missing or foreign stamp, and `--pending` keeps that unit pending so the replacement pass can redo it. Carried and `blocked` artifacts are exempt.
+- Each angle artifact carries `executionIdentity`. Fan-in refuses a missing or foreign stamp, and `--pending` keeps that unit pending so the replacement pass can redo it. Carried and `blocked` artifacts are exempt. Fan-in also refuses an artifact whose angle no plan unit lists, and the recovery is a full emission.
 - A dead judge unit is replaced by a new `emit-judge-work-order.mjs` emission.
 
 ## Guardrail questions (`PURPOSE-GUIDANCE-FIRST`)
@@ -25,7 +25,7 @@ A gate round could consume an angle artifact that another execution overwrote or
 
 ## Consequences
 
-A reviewer that omits the stamp costs one replacement pass. An artifact written before this change carries no stamp, so a round that spans the upgrade re-runs its units. A digest refusal costs a full re-fan. Fan-in records `artifactDigests` only with an emit plan, where it consumes canonical artifact paths only; a ledger without the map is not checked.
+A reviewer that omits the stamp costs one replacement pass. An artifact written before this change carries no stamp, so a round that spans the upgrade re-runs its units. A digest refusal costs a full re-fan. Fan-in records `artifactDigests` only with an emit plan; a ledger without the map is not checked.
 
 Known limits:
 

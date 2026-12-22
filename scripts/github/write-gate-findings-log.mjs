@@ -61,9 +61,10 @@ Optional:
                                  EXCEPTION: fresh angles sharing a reviewer may all declare the same "group" name (grouped fan-out dispatch); differing or missing group names still fail closed
                                  Omitted, a "provenance" object embedded in the --findings/--findings-file wrapper
                                  (any caller-supplied { overallVerdict, findings, provenance?, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead? } object;
-                                 each artifactDigests entry is recomputed from the canonical angle artifact, and a mismatch or missing file refuses before the log is written, e.g. from
-                                 consolidate-fanin.mjs's --ledger-out) is used instead, validated through this SAME
-                                 check — a malformed wrapper provenance fails closed identically. Absent both, the log
+                                 e.g. from consolidate-fanin.mjs's --ledger-out) is used instead, validated through this SAME
+                                 check — a malformed wrapper provenance fails closed identically.
+                                 Each artifactDigests entry is recomputed from the canonical angle artifact, and a mismatch or missing file refuses before the log is written.
+                                 Absent both, the log
                                  is written with no provenance, as before, UNLESS --execution-mode fanout_fanin is also
                                  given for a gate that configures a mandatory angle — see --execution-mode below.
   --execution-mode <fanout_fanin|inline_single_agent>

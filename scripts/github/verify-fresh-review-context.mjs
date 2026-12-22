@@ -7,6 +7,7 @@ import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helper
 import { parseCliTokens } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { canonicalizeScope } from "./_gate-names.mjs";
+import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
 import { renderRequiredReadLine } from "./write-gate-context.mjs";
 const USAGE = `Usage: verify-fresh-review-context.mjs [--help] [--scope <name>] [--context-path <path>]
        [--prefix-hash <sha256>|--prefix-file <path>] [--same-head-retry]
@@ -308,7 +309,7 @@ async function verifyPrefixRequiredReads(prefixText) {
 // Returns null when the scope's unit in the round's keyed emit plan (the gate-context sibling) was emitted as a retry
 // (its work-order template keys hold `same-head-retry`), else the refusal's reason and recovery. Every unreadable input refuses.
 async function verifyRetryEmitted(contextPathArg, scope) {
-  const join = (plan) => `Do not re-dispatch: join the existing unit with \`dev-loops-run scripts/loop/wait-for-gate-units.mjs --emit-plan ${plan} --tmp-root tmp\`. A unit whose agent ended is re-emitted with emit-fanout-dispatch.mjs --pending --retry-crashed <unit>.`;
+  const join = (plan) => `Do not re-dispatch: join the existing unit with \`dev-loops-run scripts/loop/wait-for-gate-units.mjs --emit-plan ${shellQuote(path.resolve(plan))}\`. A unit whose agent ended is re-emitted with emit-fanout-dispatch.mjs --pending --retry-crashed <unit>.`;
   // With no readable plan there is no unit to join; a --pending emission needs none.
   const reEmit = "Re-emit the round's pending units with `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --pending` (add `--retry-crashed <unit>` for a unit whose agent ended without a findings artifact), then dispatch the printed units.";
   if (contextPathArg === null) {

@@ -50,8 +50,7 @@ import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, readGateContext } from "../github/write-gate-context.mjs";
-import { sanitizeScopeSegment } from "../github/_dispatch-units.mjs";
+import { buildGateEmitPlanPath, buildGateFaninLedgerPath, readGateContext } from "../github/write-gate-context.mjs";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { writeSealed } from "../github/_gate-artifact-seal.mjs";
@@ -564,7 +563,7 @@ export function deriveFaninProvenance(rawArtifacts, emitPlan, headSha, carryForw
 // a pull receipt for its own execution/unit/digest, and a pulled unit without a
 // result for each of its angles is an interrupted reviewer, never complete.
 // Carried angles are not plan units, so their carry proof stays the authority.
-async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery }) {
+async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery, fullRecovery }) {
   const artifactByAngle = new Map(rawArtifacts.map((artifact) => [artifact.angle.trim(), artifact]));
   for (const unit of Array.isArray(plan?.units) ? plan.units : []) {
     if (typeof unit?.workOrderRef !== "string") {
@@ -584,6 +583,12 @@ async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot, { 
       const found = foreign.map((angle) => `${angle} (executionIdentity ${JSON.stringify(artifactByAngle.get(angle)?.executionIdentity ?? null)})`).join(", ");
       throw Object.assign(new Error(`GATE-EXEC-ARTIFACT-HEAD-STAMP: unit ${unit.scope} is execution ${unit.executionIdentity}, but the artifact for angle(s) ${found} was not stamped by it (fail-closed). Recovery: ${recovery}`), { recovery });
     }
+  }
+  // No execution of this round owns an unlisted angle, so no stamp can vouch for it. A blocked artifact keeps its own refusal path.
+  const planned = new Set((Array.isArray(plan?.units) ? plan.units : []).flatMap((unit) => unit.angles ?? []));
+  const unlisted = rawArtifacts.filter((a) => a.verdict.trim() !== "blocked" && !planned.has(a.angle.trim()) && !exemptCarriedKeys.has(a.angle.trim().toLowerCase())).map((a) => a.angle.trim());
+  if (unlisted.length > 0) {
+    throw Object.assign(new Error(`GATE-EXEC-ARTIFACT-HEAD-STAMP: no unit of the emit plan lists angle(s) ${unlisted.join(", ")}, so no execution of this round wrote them (fail-closed). Recovery: ${fullRecovery}`), { recovery: fullRecovery });
   }
 }
 
@@ -1070,21 +1075,11 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   );
 }
 
-// write-gate-findings-log.mjs recomputes each artifact digest at `<reviewsDir>/<angle>.json`, so fan-in consumes only that path.
-async function refuseNonCanonicalArtifacts(angleSourceFiles, exemptCarriedKeys, reviewsDir) {
-  const real = (dir) => realpath(dir).catch(() => path.resolve(dir));
-  const canonicalDir = await real(reviewsDir);
-  const stray = [];
-  for (const [angle, [file]] of angleSourceFiles) {
-    if (exemptCarriedKeys.has(angle.toLowerCase())) continue;
-    if (await real(path.dirname(file)) !== canonicalDir || path.basename(file) !== `${sanitizeScopeSegment(angle) || "angle"}.json`) stray.push(`${angle} (${file})`);
-  }
-  if (stray.length === 0) return;
-  const recovery = `place each artifact at the outputRef its work order names, ${path.join(path.resolve(reviewsDir), "<angle>.json")}, then re-run consolidate-fanin with --findings-dir ${shellQuote(path.resolve(reviewsDir))}`;
-  throw Object.assign(new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: artifact(s) outside their canonical path, which the findings log could not recheck: ${stray.join(", ")} (fail-closed). Recovery: ${recovery}`), { recovery });
-}
-
-const retryPendingCommand = (repo, pr, gate, { headSha, tmpRoot }) => `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha} --pending --retry-pending${tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : ""}`;
+const emitCommand = (repo, pr, gate, headSha, flags = "") => `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flags}`;
+const tmpRootFlag = (tmpRoot) => (tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : "");
+const retryPendingCommand = (repo, pr, gate, { headSha, tmpRoot }) => emitCommand(repo, pr, gate, headSha, ` --pending --retry-pending${tmpRootFlag(tmpRoot)}`);
+// A full emission moves the findings directory away, which a replacement pass never does.
+const fullEmissionRecovery = (repo, pr, gate, { headSha, tmpRoot }) => `run a full emission, ${emitCommand(repo, pr, gate, headSha, tmpRootFlag(tmpRoot))} (with the --ci-file and other flags of the first emission), which retires the unposted round and re-fans it (GATE-EXEC-ROUND-RETIREMENT)`;
 
 // Keeps the posted review of a round with many earlier items under GitHub's body limit.
 const MAX_PRIOR_ITEM_EVIDENCE_LENGTH = 300;
@@ -1296,8 +1291,7 @@ export async function consolidateGateFanin(options) {
   if (emitPlan !== undefined) {
     // Receipts live under the MAIN checkout's tmp root (pull-work-order.mjs).
     const receiptTmpRoot = options.receiptTmpRoot ?? resolveGateArtifactTmpRoot(path.dirname(path.resolve(options.tmpRoot ?? path.join(process.cwd(), "tmp"))));
-    await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate, options) });
-    await refuseNonCanonicalArtifacts(angleSourceFiles, exemptCarriedKeys, buildGateReviewsDir({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") }));
+    await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate, options), fullRecovery: fullEmissionRecovery(emitPlan.repo, emitPlan.pr, options.gate, options) });
   }
 
   // GATE-EXEC-BRIEFING-PREFIX: the fan-in runs verify-briefing-prefixes.mjs
@@ -1724,8 +1718,8 @@ export async function consolidateGateFanin(options) {
       .flatMap((a) => a.verifiedItems.map((item) => item.trim())))];
     const ledgerWrapper = { overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
     if (verifiedItems.length > 0) ledgerWrapper.verifiedItems = verifiedItems;
-    // A carried angle has no artifact of this head, so it has no digest. Without an emit plan no artifact path is
-    // bound to the canonical one, so no digest is recorded that the log writer could not recompute.
+    // A carried angle has no artifact of this head, so it has no digest. write-gate-findings-log.mjs recomputes each
+    // digest at the path emit-fanout-dispatch.mjs names, so only a round with an emit plan records one.
     const artifactDigests = emitPlan === undefined ? {} : Object.fromEntries(rawArtifacts
       .filter((a) => typeof a.carriedFromHead !== "string" && digestByAngle.has(a.angle.trim()))
       .map((a) => [a.angle.trim(), digestByAngle.get(a.angle.trim())]));

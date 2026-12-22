@@ -9,7 +9,7 @@ import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
 import { gateScopePrefix } from "./_gate-names.mjs";
 import { sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import { HUMAN_SPEC_DECISION_OUTCOME } from "@dev-loops/core/loop/spec-authority";
-import { buildGateArtifactPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
 
 // Only a missing path is absent. Any other error (EACCES, ENOTDIR, EIO) could hide a verdict or a live round, so it propagates and the caller fails closed.
 const exists = (file) => access(file).then(() => true, (err) => {
@@ -265,7 +265,7 @@ export function buildLiveRoundRecovery({ gate, headSha, tmpRoot, findingsDir = n
 // The angles fan-in consumed for one head, with the ledger's write time; an unreadable ledger consumed nothing.
 async function readFaninConsumption({ repo, pr, gate, headSha, tmpRoot }) {
   try {
-    const file = buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".fanin-ledger.json" });
+    const file = buildGateFaninLedgerPath({ repo, pr, gate, headSha, tmpRoot });
     return { angles: new Set(Object.keys(JSON.parse(await readSealed(file)).artifactDigests).map(sanitizeScopeSegment)), writtenMs: (await stat(file)).mtimeMs };
   } catch {
     return null;

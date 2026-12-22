@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm,symlink, utimes, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5078,11 +5078,18 @@ test("#2526 keyed ledger binding: a plan whose repo/pr map to another pr directo
   });
 });
 
+// An over-budget round: one unit that lists 25 angles, each with 30 findings.
+async function withWideRound(fn) {
+  const bodies = Object.values(wideAngleFiles({ angleCount: 25, findingsPerAngle: 30 }));
+  await withProvenanceRound({ units: [unitOf(bodies.map((b) => b.angle), null, "r1-u0")], fanout: PER_ANGLE }, async ({ root, base }) => {
+    for (const body of bodies) await writeFile(path.join(base.findingsDir, `${body.angle}.json`), JSON.stringify({ ...body, headSha: PROV_HEAD, executionIdentity: "r1-u0" }), "utf8");
+    const keyed = (tmpRoot) => buildGateFaninLedgerPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, tmpRoot });
+    await fn({ root, options: base, keyed });
+  });
+}
+
 test("#2526: an over-budget --emit-plan round without --ledger-out succeeds with the durable keyed ledger", async () => {
-  await withTempDir(async (root) => {
-    const { options, keyed } = await zeroUnitCarriedPlan(root);
-    const files = wideAngleFiles({ angleCount: 25, findingsPerAngle: 30 });
-    for (const [name, body] of Object.entries(files)) await writeFile(path.join(options.findingsDir, name), JSON.stringify({ ...body, headSha: PROV_HEAD }), "utf8");
+  await withWideRound(async ({ root, options, keyed }) => {
     const result = await consolidateGateFanin(options);
     assert.equal(result.ok, true);
     assert.equal(result.commentBudgetExceeded, true);
@@ -5135,10 +5142,7 @@ test("#2526: --out aliasing the keyed ledger is refused without overwriting it (
 });
 
 test("#2526: a withheld over-budget round with --out at the keyed ledger is refused and does not delete it", async () => {
-  await withTempDir(async (root) => {
-    const { options, keyed } = await zeroUnitCarriedPlan(root);
-    const files = wideAngleFiles({ angleCount: 25, findingsPerAngle: 30 });
-    for (const [name, body] of Object.entries(files)) await writeFile(path.join(options.findingsDir, name), JSON.stringify({ ...body, headSha: PROV_HEAD }), "utf8");
+  await withWideRound(async ({ root, options, keyed }) => {
     await assert.rejects(() => consolidateGateFanin({ ...options, out: keyed(root) }), /--out resolves to a ledger target/);
     assert.equal(JSON.parse(await readFile(keyed(root), "utf8")).findings.length, 25 * 30);
   });
@@ -5202,17 +5206,12 @@ test("write-gate-findings-log refuses a malformed artifactDigests map with the f
   });
 });
 
-test("with --emit-plan, fan-in refuses an artifact outside its canonical path and names the recovery", async () => {
-  for (const [from, to] of [["coverage.json", "other-name.json"], [null, null]]) {
-    await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE }, async ({ root, base }) => {
-      let findingsDir = base.findingsDir;
-      if (from) await rename(path.join(findingsDir, from), path.join(findingsDir, to));
-      else {
-        findingsDir = path.join(root, "copied");
-        await cp(base.findingsDir, findingsDir, { recursive: true });
-      }
-      await assert.rejects(() => consolidateGateFanin({ ...base, findingsDir }),
-        (err) => /canonical/.test(err.message) && /--findings-dir /.test(err.recovery));
+test("fan-in refuses an artifact whose angle no plan unit lists, stamped by a superseded execution or unstamped", async () => {
+  for (const stamp of [{ executionIdentity: "r0-old-u0" }, {}]) {
+    await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE }, async ({ base }) => {
+      await writeFile(path.join(base.findingsDir, "extra.json"), JSON.stringify({ ...fresh("extra"), ...stamp }), "utf8");
+      await assert.rejects(() => consolidateGateFanin(base),
+        (err) => /no unit of the emit plan lists angle\(s\) extra/.test(err.message) && /emit-fanout-dispatch\.mjs/.test(err.recovery) && !/--pending/.test(err.recovery));
     });
   }
 });
@@ -5235,6 +5234,18 @@ test("fan-in refuses a late write from a superseded execution, and an unstamped 
       await assert.rejects(() => consolidateGateFanin(base), /GATE-EXEC-ARTIFACT-HEAD-STAMP: unit draft-gate-u1 .*angle\(s\) coverage .*--pending --retry-pending/);
     });
   }
+});
+
+test("an artifact whose angle no plan unit lists keeps the blocked path when blocked, and passes when declared carried", async () => {
+  await withProvenanceRound({ units: threeUnits(), fanout: PER_ANGLE }, async ({ base }) => {
+    await writeFile(path.join(base.findingsDir, "extra.json"), JSON.stringify({ ...fresh("extra"), verdict: "blocked" }), "utf8");
+    await assert.rejects(() => consolidateGateFanin(base), /fan-in is blocked/);
+  });
+  await withTempDir(async (root) => {
+    const { options } = await zeroUnitCarriedPlan(root);
+    await writeFile(path.join(options.findingsDir, "coverage.json"), JSON.stringify(fresh("coverage", PRIOR_HEAD)), "utf8");
+    assert.equal((await consolidateGateFanin(options)).ok, true);
+  });
 });
 
 test("a blocked artifact and a declared-carried angle need no execution stamp", async () => {
