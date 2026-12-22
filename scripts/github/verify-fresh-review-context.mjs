@@ -81,6 +81,13 @@ Options:
                   newly posted threads uses GATE-EXEC-ROUND-RETIREMENT
                   (retire, then rebuild) instead.
                   Requires --prefix-hash/--prefix-file.
+                  Also requires --context-path: the flag is refused (exit 1,
+                  with a recovery that joins the existing unit) unless the
+                  scope's unit in the sibling <gate>-<headSha>.emit-plan.json
+                  was emitted as a retry (work-order template key
+                  same-head-retry, set by emit-fanout-dispatch.mjs --pending
+                  --retry-crashed/--retry-pending). A missing --context-path or
+                  an unreadable emit plan also refuses.
                   When a sentinel already exists for this exact scope+round
                   (the normal contamination trip), this flag permits
                   overwriting it ONLY when the given prefix hash matches the
@@ -107,6 +114,7 @@ Output (stdout, JSON):
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "gateContextPath": "...", "gateContextPresent": false, "reason": "..." }
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "gateContextPath": "...", "gateContextPresent": true, "reason": "required read <kind> ..." }
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "gateContextPath": "...", "gateContextPresent": true, "reason": "gate-context artifact is unreadable ..." }
+  { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "reason": "--same-head-retry ...", "recovery": "..." }  (retry not emitted, or no context path / emit plan)
   repoRoot (fresh runs only) is the directory the sentinel ran in. With
   --context-path it is worktree-local (the locality guard proved it); without
   that flag it is simply the invocation cwd, unvalidated. Reviewer shells
@@ -127,7 +135,8 @@ Exit codes:
      prefix file is missing, or a hashed line of its "## Required reads"
      section no longer matches the file on disk, OR (with --same-head-retry) the existing
      sentinel's recorded prefix hash does not match the given one (or records
-     none at all)
+     none at all), OR (with --same-head-retry) no --context-path, no readable
+     emit plan, or a unit that was not emitted as a retry
   2  Usage or internal error, invalid --jq filter, invalid/conflicting
      --prefix-hash/--prefix-file, or --prefix-hash/--prefix-file omitted
      entirely (required on every invocation, #1618), or --same-head-retry
@@ -295,6 +304,25 @@ async function verifyPrefixRequiredReads(prefixText) {
   }
   return null;
 }
+// Returns null when the scope's unit in the round's keyed emit plan (the gate-context sibling) was emitted as a retry
+// (its work-order template keys hold `same-head-retry`), else the refusal's reason and recovery. Every unreadable input refuses.
+async function verifyRetryEmitted(contextPathArg, scope) {
+  const join = (plan) => `Do not re-dispatch: join the existing unit with \`dev-loops-run scripts/loop/wait-for-gate-units.mjs --emit-plan ${plan} --tmp-root tmp\`. A unit whose agent ended is re-emitted with emit-fanout-dispatch.mjs --pending --retry-crashed <unit>.`;
+  if (contextPathArg === null) {
+    return { reason: "--same-head-retry requires --context-path, which locates the round's keyed emit plan — refusing.", recovery: join("<gate>-<headSha>.emit-plan.json") };
+  }
+  const planPath = contextPathArg.replace(/\.json$/, ".emit-plan.json");
+  let units;
+  try {
+    ({ units } = JSON.parse(await readFile(path.resolve(planPath), "utf8")));
+    if (!Array.isArray(units)) throw new Error("no units array");
+  } catch (err) {
+    return { reason: `--same-head-retry found no readable emit plan at "${planPath}" (${err.code ?? err.message}) — refusing.`, recovery: join(planPath) };
+  }
+  const unit = units.find((entry) => typeof entry?.scope === "string" && canonicalizeScope(entry.scope) === scope);
+  if (unit?.workOrder?.roleTemplate?.keys?.includes("same-head-retry")) return null;
+  return { reason: `--same-head-retry refused: the unit for scope ${JSON.stringify(scope)} in "${planPath}" was not emitted as a retry.`, recovery: join(planPath) };
+}
 async function main(argv = process.argv.slice(2)) {
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(`${USAGE}\n`);
@@ -349,6 +377,12 @@ async function main(argv = process.argv.slice(2)) {
   // signal instead of always reading ok:true as success.
   const finish = (payload, freshLike) => emitResult(payload, { jq, silent, fields, ok: freshLike });
   const round = resolveHeadRound();
+  // Before any sentinel write: the flag counts only for a unit the emitter marked as a retry.
+  const retryRefusal = async () => {
+    const failure = await verifyRetryEmitted(contextPathArg, scope);
+    return failure === null ? null : finish({ ok: true, fresh: false, sentinelCreated: false, round: round ?? null, ...failure }, false);
+  };
+  if (sameHeadRetry && contextPathArg === null) return retryRefusal();
   if (contextPathArg !== null) {
     const cwd = process.cwd();
     const resolvedContextPath = path.resolve(cwd, contextPathArg);
@@ -396,6 +430,10 @@ async function main(argv = process.argv.slice(2)) {
         reason: `${readFailure} — refusing to review from missing or stale evidence. Emit a blocked result via emit-reviewer-blocked.mjs (omit --completed-angles); never judge from a summary or partial read.`,
       }, false);
     }
+  }
+  if (sameHeadRetry) {
+    const refused = await retryRefusal();
+    if (refused !== null) return refused;
   }
   // Resolve the invariant-briefing prefix hash (GATE-EXEC-BRIEFING-PREFIX) before
   // sentinel creation, same ordering rationale as --context-path above: a failure

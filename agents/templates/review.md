@@ -79,6 +79,7 @@ Return your findings via one structured JSON object per covered angle, which the
   "angle": "<angle>",
   "verdict": "clean" | "findings_present" | "blocked",
   "headSha": "<reviewed head SHA from the briefing>",
+  "executionIdentity": "<execution identity from your execution context>",
   "findings": [
     { "severity": "high" | "medium" | "low" | "question" | "nit", "file": "<path>", "line": 42, "summary": "<the defect and its location>", "failingCase": "<one scenario line, optional>", "recommendation": "<one sentence per action>", "defectKey": "<rule ID or AC row label>" }
   ],
@@ -87,7 +88,7 @@ Return your findings via one structured JSON object per covered angle, which the
 }
 ```
 
-The `headSha` stamp is REQUIRED: the exact head SHA the briefing names. Fan-in (`consolidate-fanin --head-sha`) fails closed on a missing or mismatched stamp (<!-- rule-ref: GATE-EXEC-ARTIFACT-HEAD-STAMP --> `GATE-EXEC-ARTIFACT-HEAD-STAMP`).
+The `headSha` stamp is REQUIRED: the exact head SHA the briefing names. Fan-in (`consolidate-fanin --head-sha`) fails closed on a missing or mismatched stamp (<!-- rule-ref: GATE-EXEC-ARTIFACT-HEAD-STAMP --> `GATE-EXEC-ARTIFACT-HEAD-STAMP`). The `executionIdentity` stamp is REQUIRED too: the exact value your execution context names. Fan-in refuses a missing or different value.
 
 `verdict` is `clean` iff `findings` is empty; `findings_present` when it isn't; `blocked` only via the bound-escape hatch; never author it directly, always through `scripts/github/emit-reviewer-blocked.mjs`. `severity` uses the gate vocabulary (`high` | `medium` | `low` for defects, `question` | `nit` for non-defects). A `question` never blocks gate-close: a judge `act` on it stands as `defer` (ADR 0345). A `nit` is cosmetic; the judge disposes it `act` or `reject` and never defers it. Calibrate the label to consequence, not diff size: rate any correctness break on a reachable path or any fail-open/security/fail-closed gap at least `medium`, never `low`; reserve `low` for a real defect with no operator-visible consequence, per the severity-calibration rule in `skills/docs/gate-review-sub-loop-contract.md`. `file`/`line`/`recommendation` are optional per finding, but omitting or zeroing `line` has a consequence: a finding without a real in-diff `file`/positive-integer `line` is non-locatable, so it never gets its own review thread and never gets an in-window fix round; it is body-filed and the judge disposes it. `line` (when present) is the 1-based ACTUAL line number in the file at the reviewed head SHA, an integer with no quotes (`42` is a placeholder, not syntax to copy). `contextWidened` is optional: list only the adjacent files/modules that moved your judgment on this angle; absence means "not consulted", never "consulted and clean".
 

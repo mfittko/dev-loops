@@ -369,3 +369,7 @@ export async function verifyPulledResult({ resultPath, ...receiptQuery }) {
   const pulledMs = contextMs === null ? null : Math.max(contextMs, await mtimeOf(templateReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity)) ?? 0);
   return pulledMs !== null && writtenMs >= pulledMs ? check : { ok: false, reason: "result_predates_pull", receipt: check.receipt };
 }
+
+/** True when a reviewer angle artifact belongs to `executionIdentity`: it carries that stamp, or it is a `blocked` result (no stamp is required there). */
+export const carriesExecutionStamp = (artifact, executionIdentity) =>
+  String(artifact?.verdict ?? "").trim() === "blocked" || (typeof artifact?.executionIdentity === "string" && artifact.executionIdentity === executionIdentity);

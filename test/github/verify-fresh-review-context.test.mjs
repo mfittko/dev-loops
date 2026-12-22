@@ -564,6 +564,56 @@ test("head round: a stale pre-round (scope-only) sentinel does NOT block a new h
 // were NOT rebuilt, preserving the round's byte-identity invariant).
 // ---------------------------------------------------------------------------
 
+// The flag counts only for a unit the keyed emit plan (the context sibling) marks as a retry.
+async function retryArgs(dir, scope, keys = ["same-head-retry"]) {
+  await mkdir(path.join(dir, "tmp"), { recursive: true });
+  await writeFile(path.join(dir, "tmp", "ctx.json"), "{}", "utf8");
+  await writeFile(path.join(dir, "tmp", "ctx.emit-plan.json"), JSON.stringify({ units: [{ scope, workOrder: { roleTemplate: { keys } } }] }), "utf8");
+  return ["--context-path", "tmp/ctx.json", "--same-head-retry"];
+}
+
+test("--same-head-retry refuses a unit that was not emitted as a retry, on a matching prefix hash, and names the join", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
+  try {
+    await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
+    const hash = "a".repeat(64);
+    assert.equal(runScript(["--scope", "coverage", "--prefix-hash", hash], { cwd: tmpDir }).status, 0);
+    for (const [scope, keys] of [["coverage", ["angle:coverage"]], ["another-scope", ["same-head-retry"]]]) {
+      const refused = runScript(["--scope", "coverage", "--prefix-hash", hash, ...(await retryArgs(tmpDir, scope, keys))], { cwd: tmpDir });
+      assert.equal(refused.status, 1, refused.stderr);
+      const output = JSON.parse(refused.stdout.trim());
+      assert.equal(output.fresh, false);
+      assert.match(output.reason, /was not emitted as a retry/);
+      assert.match(output.recovery, /wait-for-gate-units\.mjs --emit-plan tmp\/ctx\.emit-plan\.json/);
+    }
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("--same-head-retry fails closed without --context-path, or with a missing or unreadable emit plan, naming the input", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
+  try {
+    await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
+    await writeFile(path.join(tmpDir, "tmp", "ctx.json"), "{}", "utf8");
+    const run = (...extra) => runScript(["--scope", "coverage", "--prefix-hash", "a".repeat(64), "--same-head-retry", ...extra], { cwd: tmpDir });
+    const expectRefusal = (result, reason) => {
+      assert.equal(result.status, 1, result.stderr);
+      const output = JSON.parse(result.stdout.trim());
+      assert.equal(output.fresh, false);
+      assert.match(output.reason, reason);
+      assert.match(output.recovery, /wait-for-gate-units\.mjs/);
+    };
+    expectRefusal(run(), /requires --context-path/);
+    expectRefusal(run("--context-path", "tmp/ctx.json"), /no readable emit plan at "tmp\/ctx\.emit-plan\.json"/);
+    await writeFile(path.join(tmpDir, "tmp", "ctx.emit-plan.json"), "not json", "utf8");
+    expectRefusal(run("--context-path", "tmp/ctx.json"), /no readable emit plan/);
+    assert.deepEqual((await readdir(path.join(tmpDir, "tmp"))).filter((name) => name.startsWith("checkpoint-context-sentinel")), []);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
 test("--same-head-retry overwrites an existing sentinel when the prefix hash matches (PR-body-fix case)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
   try {
@@ -580,7 +630,7 @@ test("--same-head-retry overwrites an existing sentinel when the prefix hash mat
     assert.equal(JSON.parse(collision.stdout.trim()).fresh, false);
 
     const retry = runScript(
-      ["--scope", "findings-present", "--prefix-hash", hash, "--same-head-retry"],
+      ["--scope", "findings-present", "--prefix-hash", hash, ...(await retryArgs(tmpDir, "findings-present"))],
       { cwd: tmpDir },
     );
     assert.equal(retry.status, 0, retry.stderr);
@@ -604,7 +654,7 @@ test("--same-head-retry fails closed when the prefix hash does not match the exi
     // A DIFFERENT hash means the context-builder actually rebuilt the briefing —
     // outside this narrow escape hatch's scope; still fail closed.
     const retry = runScript(
-      ["--scope", "findings-present", "--prefix-hash", "b".repeat(64), "--same-head-retry"],
+      ["--scope", "findings-present", "--prefix-hash", "b".repeat(64), ...(await retryArgs(tmpDir, "findings-present"))],
       { cwd: tmpDir },
     );
     assert.equal(retry.status, 1, retry.stderr);
@@ -629,7 +679,7 @@ test("--same-head-retry fails closed when the existing sentinel recorded no pref
     await writeFile(path.join(tmpDir, "tmp", "checkpoint-context-sentinel-findings-present.json"), JSON.stringify({ scope: "findings-present", createdAt: "legacy" }), "utf8");
 
     const retry = runScript(
-      ["--scope", "findings-present", "--prefix-hash", "a".repeat(64), "--same-head-retry"],
+      ["--scope", "findings-present", "--prefix-hash", "a".repeat(64), ...(await retryArgs(tmpDir, "findings-present"))],
       { cwd: tmpDir },
     );
     assert.equal(retry.status, 1, retry.stderr);
@@ -652,7 +702,7 @@ test("--same-head-retry on a first run (no existing sentinel) behaves like a nor
   try {
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
     const result = runScript(
-      ["--scope", "findings-present", "--prefix-hash", "a".repeat(64), "--same-head-retry"],
+      ["--scope", "findings-present", "--prefix-hash", "a".repeat(64), ...(await retryArgs(tmpDir, "findings-present"))],
       { cwd: tmpDir },
     );
     assert.equal(result.status, 0, result.stderr);
@@ -694,7 +744,7 @@ test("--same-head-retry re-admits an interrupted reviewer when the prefix hash m
 
     // The re-dispatched reviewer passes with the retry flag and the same hash.
     const retry = runScript(
-      ["--scope", "interrupted-angle", "--prefix-hash", hash, "--same-head-retry"],
+      ["--scope", "interrupted-angle", "--prefix-hash", hash, ...(await retryArgs(tmpDir, "interrupted-angle"))],
       { cwd: tmpDir },
     );
     assert.equal(retry.status, 0, retry.stderr);
@@ -733,7 +783,7 @@ test("a crashed unit's stale sentinel passes with --same-head-retry and leaves a
     assert.equal(plain.status, 1, "a running unit keeps the sentinel refusal");
     assert.equal(JSON.parse(plain.stdout.trim()).fresh, false);
 
-    const retry = runScript(["--scope", "crashed-unit", "--prefix-hash", hash, "--same-head-retry"], { cwd: tmpDir });
+    const retry = runScript(["--scope", "crashed-unit", "--prefix-hash", hash, ...(await retryArgs(tmpDir, "crashed-unit"))], { cwd: tmpDir });
     assert.equal(retry.status, 0, retry.stderr);
     assert.equal(JSON.parse(retry.stdout.trim()).sameHeadRetry, true);
     assert.deepEqual([await readFile(siblingSentinel, "utf8"), await readFile(siblingArtifact, "utf8")], before);
@@ -760,7 +810,7 @@ test("--same-head-retry fails closed on hash mismatch and on a hashless sentinel
     assert.equal(first.status, 0, first.stderr);
 
     const mismatch = runScript(
-      ["--scope", "mismatch-angle", "--prefix-hash", "e".repeat(64), "--same-head-retry"],
+      ["--scope", "mismatch-angle", "--prefix-hash", "e".repeat(64), ...(await retryArgs(tmpDir, "mismatch-angle"))],
       { cwd: tmpDir },
     );
     assert.equal(mismatch.status, 1);
@@ -774,7 +824,7 @@ test("--same-head-retry fails closed on hash mismatch and on a hashless sentinel
     const sentinelPath = path.join(tmpDir, "tmp", `checkpoint-context-sentinel-hashless-angle-${git(["rev-parse", "HEAD"]).stdout.trim()}.json`);
     await writeFile(sentinelPath, JSON.stringify({ scope: "hashless-angle", createdAt: "legacy" }), "utf8");
     const retry = runScript(
-      ["--scope", "hashless-angle", "--prefix-hash", hash, "--same-head-retry"],
+      ["--scope", "hashless-angle", "--prefix-hash", hash, ...(await retryArgs(tmpDir, "hashless-angle"))],
       { cwd: tmpDir },
     );
     assert.equal(retry.status, 1);
@@ -835,7 +885,7 @@ test("verify-fresh-review-context reports the validated repo root on fresh runs 
     await writeFile(prefixPath, "invariant prefix bytes", "utf8");
     const seeded = runScript(["--scope", "retry-probe", "--prefix-file", prefixPath], { cwd: tmpDir });
     assert.equal(seeded.status, 0, seeded.stderr);
-    const retried = runScript(["--scope", "retry-probe", "--prefix-file", prefixPath, "--same-head-retry"], { cwd: tmpDir });
+    const retried = runScript(["--scope", "retry-probe", "--prefix-file", prefixPath, ...(await retryArgs(tmpDir, "retry-probe"))], { cwd: tmpDir });
     assert.equal(retried.status, 0, retried.stderr);
     const retryOut = JSON.parse(retried.stdout.trim());
     assert.equal(retryOut.sameHeadRetry, true);

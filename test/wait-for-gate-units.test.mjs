@@ -251,6 +251,11 @@ test("a partially written retirement record is not retired yet and is re-checked
   });
 });
 
+test("the dead-unit remedy replaces the judge by a new emission, never by its canonical envelope", () => {
+  assert.match(DEAD_UNIT_REMEDY, /dead judge unit is never re-dispatched with its old envelope: re-run `emit-judge-work-order\.mjs`/);
+  assert.doesNotMatch(DEAD_UNIT_REMEDY, /judge unit\) with its canonical envelope/);
+});
+
 test("judge plan waits on the single judge unit with role judge", async () => {
   await withDir(async (root) => {
     const verdict = path.join(root, "tmp", "judge", "judge-verdict.json");

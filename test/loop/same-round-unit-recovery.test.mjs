@@ -48,9 +48,11 @@ async function withRound(fn) {
     };
     const fanin = (...extra) => run("scripts/loop/consolidate-fanin.mjs", ["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", GATE, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot, ...extra]);
     // The full emission clears the findings directory, so each write recreates it.
-    const write = async (angle, verdict) => {
+    // Stamped like a real reviewer: with the identity of the unit the current plan names for the angle.
+    const write = async (angle, verdict, stamp) => {
       await mkdir(findingsDir, { recursive: true });
-      await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict, headSha: HEAD_SHA, findings: [] }), "utf8");
+      const executionIdentity = stamp ?? (await readPlan()).units.find((unit) => unit.angles.includes(angle)).executionIdentity;
+      await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict, headSha: HEAD_SHA, executionIdentity, findings: [] }), "utf8");
     };
     const prefixHash = createHash("sha256").update(await readFile(buildGateContextPath({ ...id, tmpRoot }).replace(/\.json$/, ".briefing-prefix.txt"))).digest("hex");
     const writeSentinel = (unit) => writeFile(path.join(tmpRoot, `checkpoint-context-sentinel-${unit.scope}-${HEAD_SHA}.json`), JSON.stringify({ scope: unit.scope, prefixHash }), "utf8");
@@ -105,6 +107,15 @@ test("issue 3884: a blocked unit is replaced in the same round, the siblings sta
     const third = await finishSiblings(round);
     round.pull(third);
     await round.write("pr-description", "blocked");
+    await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
+test("a late write from a superseded execution is refused by fan-in, and the replacement pass accepts the replacement's own result", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pull(third);
+    await round.write("pr-description", "clean", "r0-superseded-u2");
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });
 });
