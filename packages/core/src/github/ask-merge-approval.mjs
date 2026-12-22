@@ -526,6 +526,8 @@ function grantServes(text, argv) {
     // The script word is the command word, or the first operand of `node`, `bun` or `dev-loops-run`.
     if (/^(?:node|bun|dev-loops-run)$/.test(ws[i]?.value.split("/").pop() ?? "")) {
       at = ws.findIndex((w, j) => j > i && !w.value.startsWith("-") && w.value !== "run" && !SCRIPT_VALUE_FLAG_RE.test(ws[j - 1].value));
+      // A check, test or eval flag means the interpreter does not run the script.
+      if (ws.slice(i + 1, at).some((w) => /^(?:-c|-e|-p|--check|--test|--eval|--print)(?:=|$)/.test(w.value))) return false;
     }
     if (!/(?:^|\/)merge-pr\.mjs$/u.test(ws[at]?.value ?? "")) return false;
     const rest = ws.slice(at + 1).map((w) => w.word);

@@ -1403,7 +1403,7 @@ const HOOKS_PATH_CONFIG_RE = /^(?:-c)?core\.hookspath=/i;
  * @returns {{ ws: {raw:string,value:string,env:boolean,word:object}[], i: number }} `word` is the tokenizer word.
  */
 export function resolveCommandHead(words) {
-  const ws = words.filter((w) => !w.op).map((w) => ({ word: w, raw: w.raw,value: w.single || w.double || w.ansi ? w.value : w.value.replace(/^\(+/, ""), env: ENV_ASSIGNMENT_WORD_RE.test(w.raw), quoted: w.single || w.double || w.ansi })).filter((w) => w.quoted || w.value);
+  const ws = words.filter((w) => !w.op).map((w) => ({ word: w, raw: w.raw, value: w.single || w.double || w.ansi ? w.value : w.value.replace(/^\(+/, ""), env: ENV_ASSIGNMENT_WORD_RE.test(w.raw), quoted: w.single || w.double || w.ansi })).filter((w) => w.quoted || w.value);
   let i = 0;
   while (i < ws.length && (ws[i].env || SHELL_KEYWORD_RE.test(ws[i].value) || LAUNCHER_NAMES.has(ws[i].value))) {
     i += /^g?timeout$/.test(ws[i].value) && /^\d/.test(ws[i + 1]?.value) ? 2 : 1;

@@ -329,6 +329,10 @@ test("a tagged role cannot write into merge-owner/ or run claude or pi, and the 
       ["subagent", { agent: "scout", cwd: APPROVAL_ENV.DEVLOOPS_APPROVAL_DIR, output: "merge-owner/x" }],
       ["subagent", { agent: "scout", sessionDir: owner }],
       ["subagent_launch", { agent: "scout", output: file }],
+      // A value that names the directory is denied even when it does not resolve into it.
+      ["subagent", { agent: "scout", output: "$HOME/.config/dev-loops/merge-approvals/x" }],
+      ["subagent_launch", { agent: "scout", sessionDir: "$HOME/.config/dev-loops/merge-approvals" }],
+      ["powershell", { command: "pi -p hi" }],
     ]) assert.equal((await call(tag(role), toolName, input)).block, true, `${role} ${toolName} ${JSON.stringify(input)}`);
     assert.deepEqual(await call(tag(role), "write", { path: "notes.md", content: "x" }), { block: false }, role);
     assert.deepEqual(await call(tag(role), "subagent", { agent: "scout", task: "t", output: false }), { block: false }, role);

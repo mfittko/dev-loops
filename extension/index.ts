@@ -34,7 +34,6 @@ type ExtensionRuntimeOverrides = NonNullable<Parameters<typeof createExtensionCo
   approvalEnv?: NodeJS.ProcessEnv;
 };
 
-// Pi has no PreToolUse approval guard, so a tagged session is kept out of the approval directory here.
 // Every string under one of `keys`, at any depth (`tasks[].output`, `chain[].cwd`).
 function stringsUnder(value: unknown, keys: string[], out: string[] = []): string[] {
   if (value && typeof value === 'object') {
@@ -46,12 +45,15 @@ function stringsUnder(value: unknown, keys: string[], out: string[] = []): strin
   return out;
 }
 
+// Pi has no PreToolUse approval guard, so a tagged session is kept out of the approval directory here.
 function decideApprovalDirDeny(toolName: string | undefined, input: { command?: unknown; path?: unknown } | undefined, cwd: string | undefined, env: NodeJS.ProcessEnv) {
   let id: string | undefined;
   if ((toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' && commandNamesApprovalDir(input.command, env)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
   // The path arguments of the tools that write a file: Pi's `write`/`edit` and pi-subagents' output and session paths (ADR 3897).
+  const subagent = toolName === 'subagent' || toolName === 'subagent_launch';
   const paths = toolName === 'write' || toolName === 'edit' ? stringsUnder({ path: input?.path }, ['path'])
-    : toolName === 'subagent' || toolName === 'subagent_launch' ? stringsUnder(input, ['output', 'sessionDir']) : [];
+    : subagent ? stringsUnder(input, ['output', 'sessionDir']) : [];
+  if (subagent && paths.some((raw) => commandNamesApprovalDir(raw, env))) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
   const bases = [cwd ?? process.cwd(), ...stringsUnder(input, ['cwd'])];
   for (const raw of paths) {
     // Pi's file tools map Unicode spaces, drop a leading `@`, expand `~` and decode `file://` before they resolve a path.
@@ -204,7 +206,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
     if (role !== null) {
       const denied = decideApprovalDirDeny(toolName, input, ctx.cwd, approvalEnv);
       if (denied) return denied;
-      const harnessCli = toolName === 'bash' && typeof input?.command === 'string' && decideSubagentHarnessCliDeny({ command: input.command, role });
+      const harnessCli = (toolName === 'bash' || toolName === 'powershell') &&typeof input?.command === 'string' && decideSubagentHarnessCliDeny({ command: input.command, role });
       if (harnessCli) return { block: true, reason: harnessCli.reason };
     }
     // merge_owner_required: only an untagged main session gets the one-use grant the merge wrapper consumes.
