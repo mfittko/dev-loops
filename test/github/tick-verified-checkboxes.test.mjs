@@ -265,14 +265,16 @@ const beforeSecondPrRead = () => [
 
 test("runCli: --pr and --issue write the PR body read after the issue tick", async () => {
   const { run, calls } = stubGh([
-    ...beforeSecondPrRead(),
-    bodyJson("- [ ] Alpha\nadded meanwhile\n"),
+    // Beta is checked only in the first read, so a stale currentBody baseline trips the untick guard.
+    bodyJson("- [ ] Alpha\n- [x] Beta\n"),
+    ...beforeSecondPrRead().slice(1),
+    bodyJson("- [ ] Alpha\n- [ ] Beta\nadded meanwhile\n"),
     { stdout: "url\n" },
   ]);
   const code = await runCli(combinedArgs, { run, stdout: captureStream() });
   assert.equal(code, 0);
   const write = calls.at(-1);
-  assert.equal(write[write.indexOf("--body") + 1], "- [x] Alpha\nadded meanwhile\n");
+  assert.equal(write[write.indexOf("--body") + 1], "- [x] Alpha\n- [ ] Beta\nadded meanwhile\n");
 });
 
 test("runCli: --pr and --issue with a failing second gh pr view keeps the issue edit and names the rerun", async () => {
