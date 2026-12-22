@@ -28,7 +28,8 @@ import {
   toReviewFact,
   projectSubmittedReviewFacts,
 } from "@dev-loops/core/loop/merge-approval";
-import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
+import { consumeMergeOwnerGrant, filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
+import { isClaudeHarness, NATIVE_PI_SESSION_MARKER, resolveNativeCodexContext } from "@dev-loops/core/loop/run-context";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";
 import { summarizeCopilotReviews, resolveDraftGateRoundResetMs } from "@dev-loops/core/github/copilot-helpers";
 import { isCopilotReviewObservableViaGraphql } from "./request-copilot-review.mjs";
@@ -120,6 +121,8 @@ Optional:
                                still refuses with a nonzero exit and the stderr
                                refusal JSON. --human-approved-by
                                is optional with --check. Only the orchestrator runs it.
+                               Under signed enforcement in Codex, approvalPath is
+                               also null when no approval is accepted.
                                Without --human-approved-by the approval path assumes
                                no approval exists (approverAssumed: true).
   --method <m>                 Merge method: squash (default) | merge | rebase
@@ -138,14 +141,22 @@ Optional:
                                lightMode.maxCopilotRounds ?? 1, refinement.
                                maxCopilotRounds), as the loop does.
   --operator-focus-file <path> The operator focus file the gate rounds of this PR
-                               used. The deferral follow-up step drops each deferred
-                               finding whose fingerprint the file rejects (a
-                               "reject:" decision); a "defer" decision keeps it.
+                               used. The evidence probe gets the same path, and the
+                               act-list check drops each open act item whose
+                               fingerprint the file rejects (a "reject:" decision);
+                               a "defer" decision or a fixer decline keeps the
+                               failure. The deferral follow-up step drops each deferred
+                               finding the file rejects; a "defer" decision keeps it.
                                Read before any other step, also under --check; a
                                missing, unreadable or malformed file refuses with a
-                               recovery. Without the flag every bullet is filed.
+                               recovery. Without the flag no act item is closed
+                               this way and every bullet is filed.
 
 Preconditions (each refuses with a machine-readable reason naming the failing one):
+  merge_owner_required (under CLAUDECODE=1 or ${NATIVE_PI_SESSION_MARKER}, a merge run needs a
+  one-use grant that the Bash gate hook writes for a main-session command that
+  names this script; checked before the first GitHub read; a verified native Codex
+  child without either marker always refuses; --check needs no grant),
   gate_evidence_run (waits up to 540 s for a queued or in-progress Gate
   evidence run of the head, one gh run list per 15 s; the caller's tool timeout
   must cover the wait; refuses with one recovery, the same text in the reason
@@ -325,18 +336,18 @@ export function parseMergePrCliArgs(argv) {
 // current-head pre_approval_gate verdicts, unresolved threads, the runner lock,
 // and fan-out provenance — reused wholesale (non-goal: do not re-derive the set).
 const DETECT_EVIDENCE_PATH = fileURLToPath(new URL("./detect-checkpoint-evidence.mjs", import.meta.url));
-export function buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha }) {
+export function buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha, operatorFocusFile }) {
   // ADR 0234: head-declared keys are untrusted data; the detector binds them to the head SHA and only widens what the trusted schema tolerates.
   const keys = Array.isArray(headDeclaredKeys) && headDeclaredKeys.length > 0 && headDeclaredKeysSha
     ? [`--head-declared-keys=${JSON.stringify({ declaredKeys: headDeclaredKeys })}`, `--head-declared-keys-sha=${headDeclaredKeysSha}`]
     : [];
-  return [DETECT_EVIDENCE_PATH, "--repo", repo, "--pr", String(pr), ...(baseRefName ? ["--base-ref-name", baseRefName] : []), ...(readOnly ? ["--read-only"] : []), ...(patchId ? ["--patch-id", patchId] : []), ...keys];
+  return [DETECT_EVIDENCE_PATH, "--repo", repo, "--pr", String(pr), ...(baseRefName ? ["--base-ref-name", baseRefName] : []), ...(readOnly ? ["--read-only"] : []), ...(patchId ? ["--patch-id", patchId] : []), ...(operatorFocusFile ? ["--operator-focus-file", operatorFocusFile] : []), ...keys];
 }
-function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha }) {
+function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha, operatorFocusFile }) {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha }),
+      buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha, operatorFocusFile }),
       { env, cwd, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         let parsed = null;
@@ -942,6 +953,26 @@ async function resolveDeferralTargetClosingRefusal({ options, prView }, { env, g
   return null;
 }
 
+const HAND_BACK = "a subagent stops and hands back the merge-ready evidence, and the orchestrator merges";
+const MERGE_OWNER_RECOVERY = `${HAND_BACK}. The main session reruns the merge as its own Bash command that names scripts/github/merge-pr.mjs (one command that runs the script twice, --check and then the merge, leaves the second run without a grant). That command is one plain command with literal arguments (no variable, substitution, glob, subshell or wrapper with options), and the run starts within 30 seconds of the hook run. When a main-session rerun refuses again, the Bash gate hook that writes grants is missing or older than this script: update or enable the dev-loops plugin, or run the merge in a terminal. Outside Claude Code and Pi, the operator runs the merge in a terminal`;
+const MERGE_OWNER_DIR_RECOVERY = "remove <approval directory>/merge-owner or set it to mode 0700 (the default approval directory is ~/.config/dev-loops/merge-approvals), then rerun the merge from the main session";
+
+// Returns the merge_owner_required refusal ({ reason, recovery }) or null. A spelling check in a hook cannot see every way a shell names
+// this file, so the run itself requires the main session's grant. --check never refuses; it only spends the grant its command produced.
+function resolveMergeOwnerRefusal(options, { env, now, consumeGrant, resolveCodexContext }) {
+  if (!isClaudeHarness(env) && !env[NATIVE_PI_SESSION_MARKER]) {
+    if (options.check || resolveCodexContext({ env }).status !== "valid") return null;
+    return { reason: "a native Codex child thread may not merge", recovery: HAND_BACK };
+  }
+  try {
+    if (consumeGrant({ now: now() }) || options.check) return null;
+  } catch (error) {
+    if (options.check) return null;
+    return { reason: `the merge-owner grant directory is unusable: ${error instanceof Error ? error.message : String(error)}`, recovery: MERGE_OWNER_DIR_RECOVERY };
+  }
+  return { reason: "no fresh main-session merge grant matches this command", recovery: MERGE_OWNER_RECOVERY };
+}
+
 export async function mergePr(options, runtime = {}) {
   const {
     env = process.env,
@@ -968,6 +999,9 @@ export async function mergePr(options, runtime = {}) {
     sleep = delay,
     now = Date.now,
     gateEvidenceWait = {},
+    // The default consume reads process.env, where the approval-directory test override never applies.
+    consumeGrant = consumeMergeOwnerGrant,
+    resolveCodexContext = resolveNativeCodexContext,
   } = runtime;
 
   assertGithubWriteStubbedInTestMode(runChild, "pr merge", { env });
@@ -985,6 +1019,17 @@ export async function mergePr(options, runtime = {}) {
       };
       throw error;
     }
+  }
+
+  const ownerRefusal = resolveMergeOwnerRefusal(options, { env, now, consumeGrant, resolveCodexContext });
+  if (ownerRefusal !== null) {
+    const { reason, recovery } = ownerRefusal;
+    const error = new Error(`Merge preconditions not satisfied: merge_owner_required (${reason})`);
+    error.mergePrFailure = {
+      ok: false, merged: false, repo: options.repo, pr: options.pr, approvedBy: options.humanApprovedBy,
+      failures: [{ precondition: "merge_owner_required", reason }], recovery,
+    };
+    throw error;
   }
 
   const readPrView = () => ghJson(
@@ -1020,7 +1065,7 @@ export async function mergePr(options, runtime = {}) {
   let configLoad;
   let humanMergeOnly;
   const loadAndCheckConfig = async () => {
-    // The `.devloops` layer that merge-pr loads itself comes from the base branch, never from the PR head checkout; the evidence detector child still reads the invoking checkout.
+    // The repo config layers (`.devloops`, `.pi/dev-loop/defaults`) come from the base branch, never from the PR head checkout.
     const baseName = typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "";
     if (baseName.length === 0) {
       const error = new Error("merge refused: the PR base branch is unreadable");
@@ -1029,12 +1074,13 @@ export async function mergePr(options, runtime = {}) {
     }
     const repoRootForConfig = resolveRepoRoot(cwd);
     const baseSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`);
-    if (!baseSource?.ok) {
-      const error = new Error(`merge refused: the base .devloops could not be read from origin/${baseName} — run \`git fetch origin ${baseName}\` or fix the base .devloops, then call merge-pr again`);
+    const defaultsSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`, ".pi/dev-loop/defaults");
+    if (!baseSource?.ok || !defaultsSource?.ok) {
+      const error = new Error(`merge refused: the base .devloops or .pi/dev-loop/defaults could not be read from origin/${baseName} — run \`git fetch origin ${baseName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`);
       error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true, recovery: `git fetch origin ${baseName}` };
       throw error;
     }
-    configLoad = await loadConfig({ repoRoot: repoRootForConfig, devloopsOverride: { raw: baseSource.raw, path: baseSource.path } });
+    configLoad = await loadConfig({ repoRoot: repoRootForConfig, devloopsOverride: { raw: baseSource.raw, path: baseSource.path }, defaultsOverride: { raw: defaultsSource.raw, path: defaultsSource.path } });
 
     // Fail closed on a config load/validation error: an unreadable `.devloops` is
     // the very file that would declare humanMergeOnly and drive fan-out-evidence
@@ -1131,7 +1177,7 @@ export async function mergePr(options, runtime = {}) {
 
   // The artifact is untrusted data bound to this head; a missing, expired or mismatched one yields [] and keeps the fail-closed result.
   const headDeclaredKeys = await fetchHeadDeclaredKeys({ repo: options.repo, pr: options.pr, headSha: currentHeadSha });
-  const evidence = await detectEvidence({ repo: options.repo, pr: options.pr, env, cwd, baseRefName, readOnly: options.check === true, patchId: currentPatchId, headDeclaredKeys, headDeclaredKeysSha: currentHeadSha });
+  const evidence = await detectEvidence({ repo: options.repo, pr: options.pr, env, cwd, baseRefName, readOnly: options.check === true, patchId: currentPatchId, headDeclaredKeys, headDeclaredKeysSha: currentHeadSha, operatorFocusFile: options.operatorFocusFile });
   if (!headDeclaredKeys?.length && Array.isArray(evidence.failures)) {
     const recovery = "recovery: when the head schema declares the key, rerun the head's pull_request Gate evidence run (gh run rerun <run-id>) or push a new commit, then call merge-pr again; otherwise remove the key from .devloops";
     evidence.failures = evidence.failures.map((f) => (String(f).includes("config_load_failed") ? `${f}; ${recovery}` : f));

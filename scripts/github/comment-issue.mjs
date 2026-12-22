@@ -2,9 +2,11 @@
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseIssueNumber, parseAllowedRefsCsv, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { commentIssue as coreCommentIssue, resolveCommentBody } from "@dev-loops/core/github/issue-ops";
+import { assertIssuePromotable, commentIssue as coreCommentIssue, resolveCommentBody } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
 import { createPiAdapter } from "@dev-loops/core/harness";
+import { labelToLevel, resolvePriorities } from "@dev-loops/core/config";
+import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -53,10 +55,14 @@ and no approval, and a comment without it proves nothing about its author. Do no
 Refusal: a body with an operator-owned line (\`approve merge\`, \`approve light-track\`, \`approve release v<version>\`,
 \`adr-tripwire:allow\`, or a Copilot \`operator\` marker without the flag) is refused with
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
+Ownership: a grill results comment on an issue assigned to another human (also co-assigned with you) is
+refused with exit 1, no comment and no board write. The error names the assignee and the recovery: ask
+them to unassign, or review the PR with \`dev-loops loop startup --pr <pr> --review\`. A failed assignee
+or viewer read also refuses. Other comments read no assignees.
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "issue": 17, "commentUrl": "https://github.com/owner/repo/issues/17#issuecomment-123" }
-Board: a grill results comment on a grill-clean \`prio:0\` or \`prio:1\` issue moves its card to Next Up
-(added when missing) and lands by its priority label. A repo with no board makes no board call. The
+Board: a grill results comment on a grill-clean level P0 or P1 issue (labels from the .devloops
+priorities key) moves its card to Next Up (added when missing) and lands by its priority label. A repo with no board makes no board call. The
 step has a 20 s budget. A board failure writes one plaintext stderr line starting
 \`board: grill-clean promotion failed:\` and leaves exit 0 and the stdout JSON unchanged.
 Error output (stderr, JSON; the board line above is the one plaintext exception on exit 0):
@@ -64,7 +70,7 @@ Error output (stderr, JSON; the board line above is the one plaintext exception 
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error, ownership refusal or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
 
@@ -205,7 +211,7 @@ export async function commentIssue(options, { env = process.env, ghCommand = "gh
 
 const GRILL_BOARD_BUDGET_MS = 20000;
 
-// Best-effort board step after a grill results comment: a grill-clean issue with `prio:0` or `prio:1`
+// Best-effort board step after a grill results comment: a grill-clean issue of level P0 or P1
 // moves to Next Up (added when missing) and lands by its priority label. A card in In Progress, Done
 // or On hold stays. Returns the failure text, or null when it succeeded or had nothing to do.
 async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun, budgetMs }) {
@@ -235,7 +241,9 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run }) {
     const read = await run("gh", ["api", `repos/${repo}/issues/${issue}`, "--jq", "{pr: (.pull_request != null), labels: [.labels[].name]}"], env);
     if (read.code !== 0) throw new Error(read.stderr?.trim() || `gh exit code ${read.code}`);
     const { pr, labels } = JSON.parse(read.stdout);
-    if (pr || !(labels.includes("prio:0") || labels.includes("prio:1"))) return null;
+    if (pr) return null;
+    const priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
+    if (!labels.some((label) => ["P0", "P1"].includes(labelToLevel(label, priorities)))) return null;
     const facts = await fetchSpecChangeFacts({ repo, number: issue, env, runChild: run });
     const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
       body: facts.body,
@@ -290,9 +298,13 @@ export async function runCli(
   let body;
   try {
     body = await resolveCommentBody(options);
+    // A grill results comment is a spec write. --operator-input with this heading is refused by commentIssue without a gh call.
+    if (!options.operatorInput && firstLine(body) === GRILL_RESULTS_HEADING) {
+      await assertIssuePromotable({ issueNumber: options.issue, repo: options.repo, env, runChild: (_gh, args) => run(ghCommand, args, env) });
+    }
     result = await commentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
   } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
     return 1;
   }
   if (firstLine(body) === GRILL_RESULTS_HEADING) {

@@ -54,6 +54,7 @@ import { mkdir } from "node:fs/promises";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
 
 const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
 
@@ -2162,8 +2163,10 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck end-to-end (AC7): the SAME
 // surface, with no manual backfill.
 test("AC4: a real MIXED (fresh + carried) clean re-gate's fanout_fanin ledger write fails closed with no provenance, and succeeds with explicit provenance covering both", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-mixed-regate-"));
-  const findingsDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-mixed-regate-findings-dir-"));
+  // The canonical reviews dir: the ledger writer recomputes each artifact digest there.
+  const findingsDir = buildGateReviewsDir({ repo: "owner/repo", pr: 99, gate: "pre_approval_gate", headSha: "e".repeat(40), tmpRoot: path.join(repoRoot, "tmp") });
   try {
+    await mkdir(findingsDir, { recursive: true });
     await writeFile(
       path.join(repoRoot, ".devloops"),
       [
@@ -3680,7 +3683,7 @@ test("buildFanoutEnforcement: gate ACTIVATION stays sourced from the invoking co
   }
 });
 
-test("buildFanoutEnforcement: a read failure on a .devloops that genuinely exists at the PR head falls back to invokingConfig, never head defaults", async () => {
+test("buildFanoutEnforcement: a read failure on a .devloops that genuinely exists at the PR head falls back to policy config, never head defaults", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-head-config-read-failure-"));
   try {
     const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -3708,7 +3711,7 @@ test("buildFanoutEnforcement: a read failure on a .devloops that genuinely exist
     // The PR HEAD's .devloops genuinely EXISTS at this ref but is oversized —
     // larger than readHeadDevloopsSource's generous maxBuffer — so `git show`
     // fails on a real read error, not on path absence. This must fail CLOSED
-    // (fall back to invokingConfig), never fall through to the head-defaults
+    // (fall back to policy config), never fall through to the head-defaults
     // (`raw: null`) branch the way a genuinely-absent `.devloops` would.
     const oversizedDevloops = `${[
       "version: 1",
@@ -3778,7 +3781,12 @@ const floorDevloops = (...angleLines) => [
 ].join("\n");
 const MANDATORY_SEC = floorDevloops("      - name: sec", "        mandatory: true");
 
-async function withFloorRepo({ base, head, invoking }, run) {
+const writeDefaults = async (dir, content) => {
+  await mkdir(path.join(dir, ".pi", "dev-loop"), { recursive: true });
+  await writeFile(path.join(dir, ".pi", "dev-loop", "defaults.yaml"), content, "utf8");
+};
+
+async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-base-floor-"));
   try {
     const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -3792,6 +3800,7 @@ async function withFloorRepo({ base, head, invoking }, run) {
       g("commit", "-qm", "c", "--allow-empty");
       return g("rev-parse", "HEAD").trim();
     };
+    if (baseDefaults) await writeDefaults(dir, baseDefaults);
     const baseSha = await commit(base);
     g("update-ref", "refs/remotes/origin/main", baseSha);
     const headSha = await commit(head);
@@ -3805,20 +3814,25 @@ async function withFloorRepo({ base, head, invoking }, run) {
         gate: "pre_approval_gate", headSha, findings: [],
         provenance: { distinctReviewers: 1, perAngle: ledgerAngles.map((angle) => ({ angle, reviewer: "review-a" })) },
       }), "utf8");
-      const { config } = await loadDevLoopConfig({ repoRoot: dir });
-      const enforcement = await buildFanoutEnforcement({
-        repo: "owner/repo", pr: 4113, currentHeadSha: headSha,
-        draftGateMarker: { visible: false },
-        preApprovalGateMarker: { visible: true, headSha, executionMode: "fanout_fanin" },
-        config, cwd: dir, baseRefName,
-      });
-      const gate = enforcement.gates.find((entry) => entry.name === "pre_approval_gate");
+      const body = ["Gate review: pre_approval_gate", `Reviewed head SHA: ${headSha}`, "Verdict: clean", "Findings summary: no issues found", "Next action: await final human approval", "**Execution mode:** fanout_fanin"].join("\n");
+      const runChild = async (_cmd, args) => {
+        const joined = args.join(" ");
+        const out = joined.startsWith("pr view") ? { headRefOid: headSha, baseRefName: "main" }
+          : joined.includes("/issues/") ? [[{ id: 1, body, updated_at: "2026-05-29T22:00:00Z" }]]
+            : joined.includes("/reviews") ? [[]] : null;
+        return { code: 0, stdout: out === null ? "" : JSON.stringify(trustCommentFixtures(out)), stderr: "" };
+      };
+      const { fanoutEnforcement } = await detectCheckpointEvidence(
+        { repo: "owner/repo", pr: 4113, ...(baseRefName ? { baseRefName } : {}) },
+        { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild, cwd: dir },
+      );
+      const gate = fanoutEnforcement.gates.find((entry) => entry.name === "pre_approval_gate");
       const result = buildPreMergeGateCheck({
         currentHeadSha: headSha,
         draftGate: { visible: true, verdict: "clean" },
         preApprovalGateMarker: { visible: true, contractComplete: true, verdict: "clean", headSha, sizeOutcome: "pass", sizeTouchesT1: false },
-      }, 0, null, enforcement);
-      return { gate, result };
+      }, 0, null, fanoutEnforcement);
+      return { gate, result, fanoutEnforcement };
     };
     await run({ dir, enforce });
   } finally {
@@ -3829,7 +3843,7 @@ async function withFloorRepo({ base, head, invoking }, run) {
 const missesSec = (result) => result.failures.some((f) => f.includes("missing mandatory angle(s): sec;"));
 const baseRefused = (ref) => (error) => error.code === "config_load_failed"
   && error.message.includes(`origin/${ref}`)
-  && error.message.includes(`run \`git fetch origin ${ref}\` or fix the base .devloops, then call merge-pr again`);
+  && error.message.includes(`run \`git fetch origin ${ref}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`);
 
 test("base floor: a head that disables a base mandatory angle fails coverage", async () => {
   const head = floorDevloops("      - name: sec", "        enabled: false");
@@ -3869,9 +3883,87 @@ test("base floor: an invalid base .devloops fails closed with config_load_failed
   });
 });
 
+const DEFAULTS_FANOUT_OFF = "version: 1\ngates:\n  requireFanoutEvidence: false\n";
+
+test("base defaults: a disk defaults key the base omits does not turn off enforcement", async () => {
+  await withFloorRepo({ base: null, head: null }, async ({ dir, enforce }) => {
+    await writeDefaults(dir, DEFAULTS_FANOUT_OFF);
+    const { fanoutEnforcement } = await enforce(["dry"]);
+    assert.equal(fanoutEnforcement.required, true);
+  });
+});
+
+test("base defaults: a key in the origin/<base> defaults file applies without a disk file", async () => {
+  await withFloorRepo({ base: null, head: null, baseDefaults: DEFAULTS_FANOUT_OFF }, async ({ dir, enforce }) => {
+    await rm(path.join(dir, ".pi"), { recursive: true, force: true });
+    const { fanoutEnforcement } = await enforce(["dry"]);
+    assert.equal(fanoutEnforcement.required, false);
+  });
+});
+
+test("base defaults: an oversized base defaults blob fails closed with config_load_failed and the recovery", async () => {
+  const oversized = `${DEFAULTS_FANOUT_OFF}# padding: ${"x".repeat(9 * 1024 * 1024)}\n`;
+  await withFloorRepo({ base: null, head: null, baseDefaults: oversized }, async ({ enforce }) => {
+    await assert.rejects(enforce(["dry"]), baseRefused("main"));
+  });
+});
+
+test("base defaults: a base defaults file with a missing blob fails closed, not absent", async () => {
+  await withFloorRepo({ base: null, head: null, baseDefaults: DEFAULTS_FANOUT_OFF }, async ({ dir, enforce }) => {
+    const blob = execFileSync("git", ["rev-parse", "origin/main:.pi/dev-loop/defaults.yaml"], { cwd: dir, encoding: "utf8" }).trim();
+    await rm(path.join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+    assert.deepEqual(readHeadDevloopsSource(dir, "origin/main", ".pi/dev-loop/defaults"), { ok: false });
+    assert.deepEqual(readHeadDevloopsSource(dir, "origin/nope", ".pi/dev-loop/defaults"), { ok: false });
+    await assert.rejects(enforce(["dry"]), baseRefused("main"));
+  });
+});
+
+test("base defaults: a schema-invalid base defaults file fails closed with config_load_failed and the recovery", async () => {
+  const invalid = "version: 1\ngates:\n  requireFanoutEvidence: notabool\n";
+  await withFloorRepo({ base: null, head: null, baseDefaults: invalid }, async ({ enforce }) => {
+    await assert.rejects(enforce(["dry"]), baseRefused("main"));
+  });
+});
+
+test("base defaults: a schema-invalid disk defaults file fails the head angle load with its own message", async () => {
+  await withFloorRepo({ base: MANDATORY_SEC, head: MANDATORY_SEC }, async ({ dir, enforce }) => {
+    await writeDefaults(dir, "version: 1\ngates:\n  requireFanoutEvidence: notabool\n");
+    await assert.rejects(enforce(["dry", "sec", "pr-checklist"]), (error) => error.code === "config_load_failed"
+      && error.message.includes("defaults.yaml")
+      && error.message.includes("fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again")
+      && !error.message.includes("base config at"));
+  });
+});
+
+test("base defaults: a disk defaults file cannot disable a base defaults mandatory angle", async () => {
+  await withFloorRepo({ base: null, head: floorDevloops(), baseDefaults: MANDATORY_SEC }, async ({ dir, enforce }) => {
+    await writeDefaults(dir, floorDevloops("      - name: sec", "        enabled: false"));
+    const { gate, result } = await enforce(["dry", "pr-checklist"]);
+    assert.ok(gate.mandatoryAngles.includes("sec"), JSON.stringify(gate.mandatoryAngles));
+    assert.ok(result.failures.some((f) => /missing mandatory angle\(s\):[^;]*\bsec\b/.test(f)), JSON.stringify(result.failures));
+  });
+});
+
+test("base defaults: without a base ref name the disk defaults file applies", async () => {
+  await withFloorRepo({ base: null, head: null }, async ({ dir, enforce }) => {
+    await writeDefaults(dir, DEFAULTS_FANOUT_OFF);
+    const { fanoutEnforcement } = await enforce(["dry"], { baseRefName: null });
+    assert.equal(fanoutEnforcement.required, false);
+  });
+});
+
+test("readHeadDevloopsSource with the defaults base name returns the base blob", async () => {
+  await withFloorRepo({ base: null, head: null, baseDefaults: DEFAULTS_FANOUT_OFF }, async ({ dir }) => {
+    assert.deepEqual(readHeadDevloopsSource(dir, "origin/main", ".pi/dev-loop/defaults"),
+      { ok: true, raw: DEFAULTS_FANOUT_OFF, path: ".pi/dev-loop/defaults.yaml" });
+  });
+});
+
 test("base floor: a base ref with no .devloops uses the defaults layers as the floor", async () => {
-  await withFloorRepo({ base: null, head: floorDevloops(), invoking: MANDATORY_SEC }, async ({ enforce }) => {
-    const { gate } = await enforce(["dry", "pr-checklist"]);
+  const invoking = devloops("  requireFanoutEvidence: false", "  preApproval:", "    angles:", "      - name: sec", "        mandatory: true");
+  await withFloorRepo({ base: null, head: floorDevloops(), invoking }, async ({ enforce }) => {
+    const { gate, fanoutEnforcement } = await enforce(["dry", "pr-checklist"]);
+    assert.equal(fanoutEnforcement.required, true);
     // The shipped defaults' floor ("holistic" is disabled by the head), never the invoking disk's "sec".
     assert.deepEqual(gate.mandatoryAngles, ["pr-checklist", "holistic"]);
   });
@@ -3894,18 +3986,36 @@ test("base floor: a head that renames a non-mandatory angle validates against it
   });
 });
 
-test("base floor: detectCheckpointEvidence passes its base ref name to the floor read", async () => {
-  await withFloorRepo({ base: MANDATORY_SEC, head: MANDATORY_SEC }, async ({ dir }) => {
-    const runChild = async (_cmd, args) => {
-      const joined = args.join(" ");
-      const out = joined.startsWith("pr view") ? { headRefOid: "a".repeat(40), baseRefName: "nope" }
-        : joined.includes("/issues/") || joined.includes("/reviews") ? [[]] : {};
-      return { code: 0, stdout: JSON.stringify(out), stderr: "" };
-    };
-    await assert.rejects(
-      detectCheckpointEvidence({ repo: "owner/repo", pr: 4113, baseRefName: "nope" }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild, cwd: dir }),
-      baseRefused("nope"),
-    );
+const devloops = (...lines) => ["version: 1", "gates:", ...lines, ""].join("\n");
+const FANOUT_OFF = devloops("  requireFanoutEvidence: false");
+
+test("base config: a disk requireFanoutEvidence false does not turn off enforcement", async () => {
+  await withFloorRepo({ base: MANDATORY_SEC, head: FANOUT_OFF, invoking: FANOUT_OFF }, async ({ enforce }) => {
+    const { fanoutEnforcement } = await enforce(["dry", "sec", "pr-checklist"]);
+    assert.equal(fanoutEnforcement.required, true);
+  });
+});
+
+test("base config: a disk lightMode does not turn on light mode", async () => {
+  const lightMode = (enabled) => devloops("  requireFanoutEvidence: true", "localImplementation:", "  lightMode:", `    enabled: ${enabled}`, "    maxFiles: 3", "    maxLines: 200");
+  await withFloorRepo({ base: lightMode(false), head: lightMode(true), invoking: lightMode(true) }, async ({ enforce }) => {
+    assert.equal((await enforce(["dry"])).fanoutEnforcement.lightMode, false);
+    assert.equal((await enforce(["dry"], { baseRefName: null })).fanoutEnforcement.lightMode, true);
+  });
+});
+
+test("base config: a disk preApproval.required false does not drop the gate", async () => {
+  const invoking = devloops("  requireFanoutEvidence: true", "  preApproval:", "    required: false");
+  await withFloorRepo({ base: MANDATORY_SEC, head: invoking, invoking }, async ({ enforce }) => {
+    const { gate } = await enforce(["dry", "sec", "pr-checklist"]);
+    assert.equal(gate?.name, "pre_approval_gate");
+  });
+});
+
+test("base config: without a base ref name the disk .devloops applies", async () => {
+  await withFloorRepo({ base: MANDATORY_SEC, head: FANOUT_OFF, invoking: FANOUT_OFF }, async ({ enforce }) => {
+    const { fanoutEnforcement } = await enforce(["dry"], { baseRefName: null });
+    assert.equal(fanoutEnforcement.required, false);
   });
 });
 

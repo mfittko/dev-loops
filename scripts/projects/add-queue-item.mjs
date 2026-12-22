@@ -10,6 +10,8 @@ import { ghGraphql } from "@dev-loops/core/github/gh";
 import { assertIssuePromotable, editIssue } from "@dev-loops/core/github/issue-ops";
 import { OWNERSHIP_STATE } from "@dev-loops/core/github/ownership-helpers";
 import { placeInNextUp, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
+import { resolvePriorities } from "@dev-loops/core/config";
+import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import {
   validateProjectsRepo,
   extractStatus,
@@ -58,8 +60,8 @@ Output (stdout):
   A present card with no Status gets the requested Status and reports
   alreadyPresent: true; a present card with a Status is never moved.
   placement (present only when the Status was written into the pickup column):
-    { ok: true, afterId } once placed by priority label (prio:0 first, then prio:1 to prio:3,
-    then none; arrival order inside a priority), or { ok: false, reason, recovery } when the board read
+    { ok: true, afterId } once placed by priority label (level P0 first, then P1 to P3,
+    then none; labels from the .devloops priorities key; arrival order inside a priority), or { ok: false, reason, recovery } when the board read
     or position write failed. The Status write stands on failure; run "queue reorder".
   refinement (present only when the pickup-column gate ran): either
     { refined: true } or, on a headless --auto divert,
@@ -70,7 +72,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — success (or no-op when already present with a Status)
   1 — usage or argument error
-  2 — GitHub API error / invalid --jq filter
+  2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
   3 — project, field, column, or issue/PR not found
   4 — issue targets the pickup column without a refinement artifact, or whose
       spec changed after its latest grill (spec_changed_since_grill)
@@ -217,17 +219,18 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   // mapping board-sync uses so a renamed Next Up column agrees with
   // an explicit --column of the same configured name.
   const { columnNames, error: configError } = loadStateColumnMap(cwd);
-  // Fail CLOSED on a malformed `.devloops` when --next-up drives the target:
-  // silently using the literal "Next Up" could land in the wrong column.
-  // A plain `--column X` add never consults statusColumns, so it is unaffected.
-  if (args.nextUp && configError) {
+  const nextUpColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
+  const explicitColumn = args.column ?? args.status ?? null;
+  // Fail CLOSED on a malformed `.devloops` for the pickup column: the default priority labels could
+  // misplace the card. An unparseable file hides a renamed pickup column, so this covers only
+  // --next-up and the default name "Next Up". It runs before the flag comparison below, which would
+  // otherwise report that fallback name as a conflict.
+  if (configError && (args.nextUp || explicitColumn?.trim() === nextUpColumn)) {
     throw Object.assign(
       new Error(`could not resolve next_up column (config read/parse error: ${configError})`),
       { code: "CONFIG_ERROR" },
     );
   }
-  const nextUpColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
-  const explicitColumn = args.column ?? args.status ?? null;
   if (args.nextUp && explicitColumn != null && explicitColumn.trim() !== nextUpColumn) {
     throw Object.assign(
       new Error(`Conflicting --next-up and --column/--status ("${explicitColumn}") — pass only one.`),
@@ -238,6 +241,8 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   if (!targetStatus) {
     throw Object.assign(new Error("--column must not be empty"), { code: "INVALID_STATUS" });
   }
+  // Refuses a malformed `priorities` key before any write into the pickup column.
+  const priorities = targetStatus === nextUpColumn ? resolvePriorities(readDevloopsSettings(cwd).priorities) : undefined;
 
   // 1. Resolve the project, its Status field and the target column
   const project = await resolveBoardProject({ owner, selector, env, runChild: child });
@@ -389,7 +394,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
 
   // QUEUE-NEXT-UP-PRIORITY-ORDER: place the card by priority. The Status write stands on failure.
   const placement = effectiveTargetStatus === nextUpColumn
-    ? await placeInNextUp({ projectId: project.id, itemId: newItem.id, repo, nextUpColumn, labels, env, runChild: child })
+    ? await placeInNextUp({ projectId: project.id, itemId: newItem.id, repo, nextUpColumn, labels, priorities, env, runChild: child })
     : null;
 
   return {

@@ -22,10 +22,11 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
-import { countUnresolvedGateAuthoredThreadsFromRawNodes } from "./_gate-finding-surface.mjs";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-rest-fallback.mjs";
 import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
@@ -48,6 +49,7 @@ import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalReq
 import { computePatchIdWhenIntegrated } from "./_patch-id.mjs";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
+import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mjs";
 import { readLightTrack } from "./_gate-light-track-grant.mjs";
 const USAGE = `Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <number>
 Fetch the live PR head SHA and visible PR issue comments, then summarize the
@@ -59,7 +61,7 @@ Required:
   --pr <number>         Pull request number
 Optional:
   --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>,
-                          and reads the mandatory-angle floor from origin/<base>:.devloops
+                          and reads the .devloops and .pi/dev-loop/defaults policy config from origin/<base>
   --patch-id <hex>        40-hex patch-id from the approveMergeLine of merge-pr --check (the only supported source: pinned git diff -U3 --binary --no-renames origin/<base>...<head> | git patch-id --verbatim); set only by merge-pr and advisory (merge-pr re-checks); lets an "approve merge <sha> patch-id <hex>" comment satisfy the size gate
   --head-declared-keys <json>  Dotted config key paths the PR head's own schema declares
                           ({"declaredKeys":[...]}); a head-only unknown key listed there is tolerated
@@ -79,6 +81,10 @@ Optional:
                               unjudged, or unreadable act list). Intended
                               for server-side/CI callers only; client-side callers
                               should omit this flag to keep full enforcement.
+  --operator-focus-file <path>  Operator focus file of the gate rounds (GATE-EXEC-OPERATOR-FOCUS). The judge
+                              act-list check drops each open act item whose fingerprint the file rejects
+                              (a "reject:" decision); a "defer" decision or a fixer decline keeps the
+                              failure. A missing or malformed file exits 1 with a recovery.
 Optional marker field: carriedFrom (the origin head of a carried verdict). A carried
 marker's headSha is the current head and differs from the comment summary's
 headSha; carriedFrom names the carry origin head (the fixer commit for a converged
@@ -168,13 +174,15 @@ Output (stdout, JSON; always includes preMergeGateCheck):
 Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
   { "ok": false, "error": "..." }
+  { "ok": false, "error": "...", "recovery": "..." }
+  A missing or malformed --operator-focus-file writes this shape.
   A failed pre-merge check also carries draftGate and preApprovalGate (headSha, verdict) so a follow-up reviewer can read the latest trusted verdict head.
   { "ok": false, "error": "...", "status": "...", "message": "...", "staleRunner": {...}, "staleRunnerCheck": { "ok": false, "failures": [...] }, "preMergeGateCheck": { "ok": false, "failures": [...] } }
   A stale or signalled runner claim (stale_runner, exit_signal_recorded) writes this shape. Its preMergeGateCheck carries failures only, with no draftGate or preApprovalGate.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (gate evidence is valid)
-  1  Argument error, gh failure, malformed gh JSON, or missing required pre-merge gate evidence.
+  1  Argument error, missing or malformed focus file, gh failure, malformed gh JSON, or missing required pre-merge gate evidence.
   2  Invalid --jq filter.
   3  Comment trust config refused (stderr JSON with a state field).`.trim();
 const parseError = buildParseError(USAGE);
@@ -192,6 +200,7 @@ export function parseDetectCheckpointEvidenceCliArgs(argv) {
       "patch-id": { type: "string" },
       "head-declared-keys": { type: "string" },
       "head-declared-keys-sha": { type: "string" },
+      "operator-focus-file": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -241,6 +250,11 @@ export function parseDetectCheckpointEvidenceCliArgs(argv) {
     }
     if (token.name === "head-declared-keys-sha") {
       options.headDeclaredKeysSha = (token.value ?? "").trim();
+      continue;
+    }
+    if (token.name === "operator-focus-file") {
+      options.operatorFocusFile = requireTokenValue(token, parseError).trim();
+      if (!options.operatorFocusFile) throw parseError("Missing value for --operator-focus-file");
       continue;
     }
     if (token.name === "base-ref-name") {
@@ -638,7 +652,7 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
     if (actList.open) {
       const { path: openPath, items } = actList.open;
       failures.push(
-        `pre_approval_gate: judge act list is not empty in ${openPath} (${items.length} open act item(s): ${items.map((f) => `[${f.severity}] ${f.summary}`).join("; ")}); fix each item and re-gate, or, for an item closed without a commit, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict (GATE-COMMENT-VERDICT-VALUES)`,
+        `pre_approval_gate: judge act list is not empty in ${openPath} (${items.length} open act item(s): ${items.map((f) => `[${f.severity}] ${f.summary}`).join("; ")}); fix each item and re-gate, or, for an item closed without a commit that the fixer did not decline, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict; for an item the operator rejected, rerun with --operator-focus-file <path>; an operator \`defer\` does not close an item at this check, and the operator may change it to \`reject:\`; for an item the fixer declined, ask the operator for a \`reject:\` decision, record it in that file for the item's fingerprint (${items.map((f) => fingerprintFinding(f)).join(", ")}, in item order) and rerun with the flag (GATE-COMMENT-VERDICT-VALUES)`,
       );
     }
   }
@@ -832,7 +846,7 @@ async function readLedgerProvenanceInAny(checkouts, ledgerPath, criteria = {}) {
  * posted pre_approval_gate marker's mode; the ledger's own field defaults to
  * inline when unset, so it never grants the no-judge exemption.
  */
-async function readActListInAny(checkouts, ledgerPath, markerExecutionMode) {
+async function readActListInAny(checkouts, ledgerPath, markerExecutionMode, rejectedActFps = new Set()) {
   let exists = false;
   let unreadable = null;
   let open = null;
@@ -860,7 +874,8 @@ async function readActListInAny(checkouts, ledgerPath, markerExecutionMode) {
       unreadable ??= { path: full };
       continue;
     }
-    const items = listOpenActItems(parsed.findings);
+    // Filtered per copy, so a copy that holds only rejected items never shadows one with a still-open item.
+    const items = listOpenActItems(parsed.findings).filter((f) => !rejectedActFps.has(fingerprintFinding(f)));
     if (!open && items.length > 0) open = { path: full, items };
     // An inline (light-mode) round carries no judge pass, so only a non-inline marker is checked.
     const unjudgedCount = parsed.findings.filter((f) => !f?.judgeDisposition).length;
@@ -885,8 +900,9 @@ const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined });
 
 /**
- * Read a commit-ish's committed `.devloops` (bare, then `.yaml`/`.yml`/
- * `.json`, matching loadDevLoopConfig's own disk precedence) via `git show`.
+ * Read a commit-ish's committed config file `baseName` (default `.devloops`;
+ * bare, then `.yaml`/`.yml`/`.json`, matching loadDevLoopConfig's own disk
+ * precedence) via `git show`.
  * The ref is any commit-ish: a PR head SHA or `origin/<base>`.
  * Git worktrees of the same repo share one object store, so this succeeds
  * from ANY checkout as long as the head commit was fetched into ANY of
@@ -894,20 +910,21 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  * reads do (those are gitignored tmp/ files, not git objects).
  * @returns {{ ok: true, raw: string|null, path: string } | { ok: false }}
  *   `ok: false` means either the COMMIT itself isn't resolvable locally
- *   (never fetched anywhere sharing this .git) OR a `.devloops` that DOES
+ *   (never fetched anywhere sharing this .git) OR a `baseName` file that DOES
  *   exist at this ref failed to read for some other reason (oversized blob,
  *   object-store error) — either way the caller decides: the checkpoint
- *   detector falls back to the invoking checkout's config for the head read
+ *   detector falls back to its policy config for the head read
  *   and fails closed with `config_load_failed` for the base read, and merge-pr
  *   refuses with `configError`. Never silently take DEFAULTS in place of
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
- *   this ref — a legitimate "PR head has no primary override" state, not a
- *   failure.
+ *   this ref — the commit holds no such file, a legitimate state and not a
+ *   failure. Limit: a `.devloops` that the tree lists but whose blob is
+ *   missing also reads as absent and adds no layer.
  */
-export function readHeadDevloopsSource(repoRoot, headSha) {
+export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops") {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
-    const relPath = `.devloops${ext}`;
+    const relPath = `${baseName}${ext}`;
     const ref = `${headSha}:${relPath}`;
     try {
       // Existence probe FIRST, separate from the content read below, so a
@@ -915,8 +932,19 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
       // the path simply not existing at this extension/ref.
       execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
-      // Genuinely absent at this extension for this ref — try the next.
-      continue;
+      // Absent at this extension for this ref — try the next. cat-file also
+      // fails for a listed file whose blob is unreadable, so a defaults file is
+      // absent only when the tree does not list it. A listed file or a failed
+      // tree check falls through to the content read, which fails closed.
+      if (baseName !== ".pi/dev-loop/defaults") continue;
+      try {
+        const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
+          cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
+        });
+        if (!listed) continue;
+      } catch {
+        // Fall through to the content read.
+      }
     }
     try {
       const raw = execFileSync("git", ["show", ref], {
@@ -937,7 +965,7 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
     execFileSync("git", ["cat-file", "-e", `${headSha}^{commit}`], {
       cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"],
     });
-    return { ok: true, raw: null, path: ".devloops" };
+    return { ok: true, raw: null, path: baseName };
   } catch {
     return { ok: false };
   }
@@ -952,30 +980,41 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
  * BYTES already read from any checkout (readLedgerProvenanceInAny), but the
  * angle-contract config they're checked against was still the invoking
  * checkout's, producing false out-of-pool violations for renamed or regrouped
- * angles. A missing base mandatory angle is a real violation: the base floor
- * (resolveBaseFloorConfig) keeps it required.
+ * angles. A missing base mandatory angle is a real violation: the floor from
+ * the policy config (loadPolicyConfig) keeps it required.
  *
- * extensionDefaults and `.pi/dev-loop/defaults` still come from `repoRoot` on
- * disk — only the `.devloops` primary-override layer is re-sourced from the
- * head commit. Falls back to `invokingConfig` only when the head commit is not
- * resolvable locally; an invalid head `.devloops` throws config_load_failed.
+ * extensionDefaults come from the running toolchain and `.pi/dev-loop/defaults`
+ * from `repoRoot` on disk — only the `.devloops` primary-override layer is
+ * re-sourced from the head commit. Falls back to `policyConfig` only when the
+ * head commit is not resolvable locally; an invalid head `.devloops` throws
+ * config_load_failed. With `baseRefName`, an invalid disk
+ * `.pi/dev-loop/defaults` throws it too.
  */
-async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, headDeclaredKeys = [] }) {
+async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDeclaredKeys = [], baseRefName = null }) {
   if (typeof headSha !== "string" || headSha.trim().length === 0) {
-    return invokingConfig;
+    return policyConfig;
   }
   const source = readHeadDevloopsSource(repoRoot, headSha);
   if (!source.ok) {
-    return invokingConfig; // head commit unresolvable locally -> fall back.
+    return policyConfig; // head commit unresolvable locally -> fall back.
   }
   let loaded = await loadDevLoopConfig({
     repoRoot,
     devloopsOverride: { raw: source.raw, path: source.path },
   });
+  // With a base ref name a disk defaults error fails closed here: the policy load
+  // does not read that file, and a dropped layer can lose a mandatory angle.
+  const diskFailure = baseRefName ? configLoadFailure({ ...loaded, errors: (loaded.errors ?? []).filter((e) => e.layer === "defaults") }) : null;
+  if (diskFailure) {
+    throw new ConfigLoadFailedError({
+      ...diskFailure,
+      errors: [`${diskFailure.errors.join("; ")}; fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again`],
+    });
+  }
   // A HEAD-ATTRIBUTABLE error (the head override itself, or the final merged
   // validation it can break) fails closed with config_load_failed; never fall
-  // back to the older invoking config. Base-layer errors read from this same
-  // repoRoot are the invoking strict load's concern, not the head's.
+  // back to the policy config. Errors in the other layers are not the head's
+  // concern.
   const headAttributable = (error) => error.layer === "devloops" || error.layer === "merged";
   const headErrors = (loaded.errors ?? []).filter(headAttributable);
   // A PR that adds a config key only its own (newer) schema knows is rejected by
@@ -998,27 +1037,29 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
   return loaded.config;
 }
 
-// The mandatory-angle floor comes from the base ref, so a PR head's `.devloops` cannot narrow it. Never falls back.
-async function resolveBaseFloorConfig({ repoRoot, baseRefName }) {
+// With a base ref name the policy config comes from origin/<base>, so a PR head cannot relax its own merge. Never falls back to disk.
+async function loadPolicyConfig(repoRoot, baseRefName) {
+  if (!baseRefName) return (await loadDevLoopConfigStrict({ repoRoot })).config;
   const ref = `origin/${baseRefName}`;
   const source = readHeadDevloopsSource(repoRoot, ref);
-  const loaded = source.ok
-    ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path } })
-    : { errors: [{ message: ".devloops could not be read" }] };
-  const errors = (loaded.errors ?? []).filter((e) => !source.ok || e.layer === "devloops" || e.layer === "merged");
-  if (errors.length === 0) return loaded.config;
-  const failure = configLoadFailure({ ...loaded, errors });
+  const defaults = readHeadDevloopsSource(repoRoot, ref, ".pi/dev-loop/defaults");
+  const loaded = source.ok && defaults.ok
+    ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path }, defaultsOverride: { raw: defaults.raw, path: defaults.path } })
+    : { errors: [{ message: `${source.ok ? ".pi/dev-loop/defaults" : ".devloops"} could not be read`, layer: source.ok ? "defaults" : "devloops" }] };
+  // The base recovery cannot clear an error of the toolchain's extension defaults, so that keeps its own message.
+  if (!(loaded.errors ?? []).some((e) => e.layer !== "extensionDefaults")) return assertConfigLoaded(loaded).config;
+  const failure = configLoadFailure(loaded);
   throw new ConfigLoadFailedError({
     ...failure,
-    errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops, then call merge-pr again`],
+    errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`],
   });
 }
 
 /**
  * Build the fan-out evidence enforcement descriptor.
  *
- * Mandatory angles per gate are the union of the base floor (`origin/<baseRefName>`,
- * or `config` without a base ref name) and the PR head's own.
+ * Mandatory angles per gate are the union of the floor in `config` (from
+ * `origin/<base>` when the caller has a base ref name) and the PR head's own.
  *
  * Enforcement is ON by default (opt-out via gates.requireFanoutEvidence: false).
  * Returns { required: false } when disabled. Both callers strict-load the
@@ -1052,7 +1093,7 @@ async function resolveBaseFloorConfig({ repoRoot, baseRefName }) {
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };
 
-export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, baseRefName = null, headDeclaredKeys = [], readLightTrack = null }) {
+export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null, rejectedActFps, baseRefName = null }) {
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
@@ -1061,7 +1102,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   const paHead = preApprovalGateMarker?.headSha ?? currentHeadSha;
   // A carried marker (carriedFrom === its origin head) reads the act list at the origin head, so a carry never loosens the ADR 0089 check.
   const actList = preApprovalGateMarker?.visible && (paHead === currentHeadSha || preApprovalGateMarker.carriedFrom === paHead)
-    ? await readActListInAny(checkouts, buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: paHead, tmpRoot: "tmp" }), preApprovalGateMarker.executionMode)
+    ? await readActListInAny(checkouts, buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: paHead, tmpRoot: "tmp" }), preApprovalGateMarker.executionMode, rejectedActFps)
     : null;
   const withActList = (enforcement) => (actList ? { ...enforcement, actList } : enforcement);
   if (config == null || !resolveRequireFanoutEvidence(config)) {
@@ -1092,16 +1133,15 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
   // including the per-candidate resolution inside readLedgerProvenanceInAny)
   // so they can never drift apart on which config governs the angle layer.
-  const angleConfig = await resolveAngleLayerConfig({ invokingConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys });
-  // Gate ACTIVATION (`.required`) stays sourced from the INVOKING checkout's
-  // config, never the head-sourced angleConfig: a PR that sets its own
+  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
+  // Gate ACTIVATION (`.required`) stays sourced from the policy `config`,
+  // never the head-sourced angleConfig: a PR that sets its own
   // `gates.preApproval.required: false` must not be able to remove a gate
   // from fanoutEnforcement.gates (and thereby skip its ledger/provenance/
-  // angle checks) when the checkout that is actually enforcing this PR still
-  // requires it. Only the angle-CONTRACT resolvers below (resolveGateAngleContract,
+  // angle checks). Only the angle-CONTRACT resolvers below (resolveGateAngleContract,
   // resolveFanoutGroups) use angleConfig — activation and angle-contract are
   // deliberately split across two different config sources.
-  // Invoking config, never the PR head's: a PR must not opt itself into the lowered reviewer floor.
+  // Policy config, never the PR head's: a PR must not opt itself into the lowered reviewer floor.
   const sizeTiersConfigured = Array.isArray(config?.gates?.fanout?.sizeTiers) && config.gates.fanout.sizeTiers.length > 0;
   const draftGateConfig = resolveGateConfig(config, "draft");
   const preApprovalGateConfig = resolveGateConfig(config, "preApproval");
@@ -1109,10 +1149,9 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // additive-aware pool). The pool matches the write paths; `mandatoryAngles`
   // also includes the base floor, which they do not enforce. The field names here (`mandatoryAngles`/`anglePool`) are exactly what
   // buildPreMergeGateCheck reads off each gate entry.
-  const floorConfig = baseRefName ? await resolveBaseFloorConfig({ repoRoot, baseRefName }) : config;
   const buildAngleFields = (gateKey) => {
     const { mandatoryAngles, pool } = resolveGateAngleContract(angleConfig, gateKey);
-    const floor = resolveGateAngleContract(floorConfig, gateKey).mandatoryAngles;
+    const floor = resolveGateAngleContract(config, gateKey).mandatoryAngles;
     return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool };
   };
   const GATE_ANGLE_CONFIG = {
@@ -1347,7 +1386,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
   const { marker: preApprovalGateMarker, fanoutMarker: rawPreApprovalGateMarker } = await resolveGateMarker("pre_approval_gate");
   // A config load error throws config_load_failed: fan-out evidence
   // enforcement is never disabled by an unreadable config.
-  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) });
+  const config = await loadPolicyConfig(resolveRepoRoot(cwd), options.baseRefName);
   // Light-mode pre-merge facts: the base commit for the merge-base scope
   // re-derivation and whether the PR forces full fan-out via the gate:full label.
   // Fetched LAZILY — only when fan-out enforcement is active AND lightMode is on
@@ -1382,6 +1421,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     preApprovalGateMarker: rawPreApprovalGateMarker,
     config,
     cwd,
+    rejectedActFps: options.rejectedActFps,
     hasFullLabel,
     baseRef,
     baseRefName: options.baseRefName,
@@ -1473,6 +1513,17 @@ async function main() {
   if (options.help) {
     process.stdout.write(`${USAGE}\n`);
     return;
+  }
+  // The focus file is read first, so a bad file refuses before any GitHub read.
+  if (options.operatorFocusFile) {
+    try {
+      options.rejectedActFps = rejectedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
+    } catch (error) {
+      const recovery = `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${shellQuote(options.operatorFocusFile)}, fix the file, then run detect-checkpoint-evidence again`;
+      process.stderr.write(`${formatCliError(Object.assign(error, { recovery }))}\n`);
+      process.exitCode = 1;
+      return;
+    }
   }
   try {
     // Deliberately the internal raw gatherer, not the exported

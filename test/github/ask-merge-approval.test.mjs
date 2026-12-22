@@ -6,14 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { test } from "bun:test";
+import { test, spyOn } from "bun:test";
 import {
   approvalDir, buildApprovalQuestion, extractYesApproval, classifyApprovalOutcome, writeApprovalRecord, buildApprovalComment,
   filterAskApprovalComments, parseMarkedComment, parseApprovalQuestion, approvalKeyPresent, isApprovalPath, commandNamesApprovalDir,
   ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY,
   GRANT_QUESTION_TEMPLATE, GRANT_OPTIONS_TEXT, buildGrantQuestion, parseGrantQuestion, extractYesGrant, classifyGrantOutcome, hasGrantQuestion, readRoundGrant,
   LIGHT_TRACK_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, buildLightTrackQuestion, parseLightTrackQuestion, extractYesLightTrack, classifyLightTrackOutcome, hasLightTrackQuestion,
-  buildLightTrackComment, readLightTrackGrant,
+  buildLightTrackComment, readLightTrackGrant, writeMergeOwnerGrant, consumeMergeOwnerGrant,
 } from "@dev-loops/core/github/ask-merge-approval";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
@@ -1331,4 +1331,161 @@ test("the AskUserQuestion guard denies a pre-filled answers map on a light-track
   assert.equal(decision(call({ questions: [q], answers: { [text]: "Yes" } })), "deny");
   assert.equal(decision(call({ questions: [q], answers: { other: "No" } })), "deny", "any non-empty answers map");
   assert.equal(decision(call({ questions: [q] })), "allow", "no answers");
+});
+
+// Merge-owner grants. Every case writes and consumes under an injected env, never the real approval directory.
+const grantDir = (f) => path.join(f.dir, "merge-owner");
+const grantFiles = (f) => fs.readdirSync(grantDir(f));
+const consume = (f, argv = ["--pr", "7"]) => consumeMergeOwnerGrant({ now: Date.now(), argv }, f.env);
+const SCRIPT = "node scripts/github/merge-pr.mjs";
+const CMD = `${SCRIPT} --pr 7`;
+const plant = (f, name, ageMs = 0) => {
+  fs.mkdirSync(grantDir(f), { recursive: true, mode: 0o700 });
+  const file = path.join(grantDir(f), name);
+  fs.writeFileSync(file, CMD, { mode: 0o600 });
+  const at = new Date(Date.now() - ageMs);
+  fs.utimesSync(file, at, at);
+  return file;
+};
+
+test("a grant write creates a 0700 directory and one 0600 file, and no approval key", () => {
+  const f = fixture();
+  writeMergeOwnerGrant(CMD, f.env);
+  assert.equal(approvalKeyPresent(f.env), false);
+  assert.equal(fs.statSync(grantDir(f)).mode & 0o777, 0o700);
+  const [name] = grantFiles(f);
+  assert.match(name, /^[0-9a-f]{32}$/);
+  assert.equal(fs.statSync(path.join(grantDir(f), name)).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(path.join(grantDir(f), name), "utf8"), CMD);
+});
+
+test("one grant serves one run, two grants serve two, and no directory serves none", () => {
+  const f = fixture();
+  assert.equal(consume(f), false);
+  writeMergeOwnerGrant(CMD, f.env);
+  writeMergeOwnerGrant(CMD, f.env);
+  assert.deepEqual([consume(f), consume(f), consume(f)], [true, true, false]);
+});
+
+test("a grant serves only the argv that equals the words after its script word", () => {
+  const approver = ["--pr", "5", "--human-approved-by", "mfittko"];
+  for (const [command, argv] of [
+    [`${SCRIPT} --pr 52`, ["--pr", "5"]],
+    [`${SCRIPT} --pr 5 --check`, ["--pr", "5"]],
+    [`${SCRIPT} --pr 5`, ["--pr", "5", "--check"]],
+    [`${SCRIPT} --pr 5 --human-approved-by mfittko-bot`, approver],
+    [`${SCRIPT} --pr 5`, ["--method", "merge"]],
+    [`${SCRIPT} --pr "$PR"`, ["--pr", "7"]],
+    [`${SCRIPT} --pr 5 # --check`, ["--pr", "5", "--check"]],
+    ["echo --pr 5", ["--pr", "5"]],
+    [`${SCRIPT} --pr '5`, ["--pr", "5"]],
+    // An expanding word after the script word: the run's argv is not the text the hook saw.
+    [`${SCRIPT} --pr "$PR"`, ["--pr", "$PR"]],
+    [`${SCRIPT} --pr $PR`, ["--pr", "$PR"]],
+    [`${SCRIPT} --pr $(cat n)`, ["--pr", "$(cat n)"]],
+    [`${SCRIPT} --pr "\`cat n\`"`, ["--pr", "`cat n`"]],
+    [`${SCRIPT} --pr \`cat n\``, ["--pr", "`cat n`"]],
+    [`${SCRIPT} --pr *`, ["--pr", "*"]],
+    [`${SCRIPT} --pr 5?`, ["--pr", "5?"]],
+    [`${SCRIPT} --pr [5]`, ["--pr", "[5]"]],
+    [`${SCRIPT} --pr {5,6}`, ["--pr", "{5,6}"]],
+    [`${SCRIPT} --pr ~/n`, ["--pr", "~/n"]],
+    // The script word is neither the command word nor the first operand of node, bun or dev-loops-run.
+    [`echo ${CMD}`, ["--pr", "7"]],
+    ["printf '%s' scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
+    ["rg scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
+    ["node other.mjs scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
+    ["node -e code scripts/github/merge-pr.mjs --pr 7", ["--pr", "7"]],
+    // An interpreter flag that checks, tests or evaluates does not run the script.
+    ...["-c", "--check", "--test", "-e", "-p", "--eval", "--print", "--check=x", "--test=x", "--eval=1", "--print=1", "-pe", "-v", "--version", "-h", "--help"]
+      .map((flag) => [`node ${flag} scripts/github/merge-pr.mjs --pr 7`, ["--pr", "7"]]),
+  ]) {
+    const f = fixture();
+    writeMergeOwnerGrant(command, f.env);
+    assert.equal(consume(f, argv), false, command);
+    assert.equal(grantFiles(f).length, 1, "an unmatched fresh grant stays");
+  }
+  for (const [command, argv] of [
+    [`dev-loops-run --repo-root /x scripts/github/merge-pr.mjs --repo "o/r" --pr 5 2>&1 | jq .ok`, ["--repo", "o/r", "--pr", "5"]],
+    [`${SCRIPT} --pr 5 --check && ${SCRIPT} --pr 5`, ["--pr", "5"]],
+    [`${SCRIPT} \\\n  --repo o/r \\\n  --pr 5`, ["--repo", "o/r", "--pr", "5"]],
+    [`${SCRIPT} --human-approved-by "" --pr 5`, ["--human-approved-by", "", "--pr", "5"]],
+    // Literal single-quoted and escaped words stay matchable, and so does a quoted glob character.
+    [`${SCRIPT} --pr '$PR' \\* "a*b" \\~x`, ["--pr", "$PR", "*", "a*b", "~x"]],
+    ["./scripts/github/merge-pr.mjs --pr 5", ["--pr", "5"]],
+    ["GH_TOKEN=x timeout 60 bun run scripts/github/merge-pr.mjs --pr 5", ["--pr", "5"]],
+    ["node --import ./x.mjs scripts/github/merge-pr.mjs --pr 5", ["--pr", "5"]],
+  ]) {
+    const f = fixture();
+    writeMergeOwnerGrant(command, f.env);
+    assert.equal(consume(f, argv), true, command);
+  }
+});
+
+test("a stale or future grant is deleted and does not count, and a later write counts", () => {
+  const f = fixture();
+  plant(f, "a".repeat(32), 31_000);
+  plant(f, "b".repeat(32), -60_000);
+  assert.equal(consume(f), false);
+  assert.deepEqual(grantFiles(f), []);
+  writeMergeOwnerGrant(CMD, f.env);
+  assert.equal(consume(f), true);
+});
+
+test("a symlink, a directory and a misnamed entry never count", () => {
+  const f = fixture();
+  const misnamed = plant(f, "not-a-grant");
+  fs.symlinkSync(misnamed, path.join(grantDir(f), "c".repeat(32)));
+  fs.mkdirSync(path.join(grantDir(f), "d".repeat(32)));
+  assert.equal(consume(f), false);
+  assert.equal(grantFiles(f).length, 3);
+});
+
+test("an unlink that loses the race moves on to the next matching grant", () => {
+  const f = fixture();
+  plant(f, "a".repeat(32));
+  plant(f, "b".repeat(32));
+  const real = fs.unlinkSync;
+  let calls = 0;
+  const spy = spyOn(fs, "unlinkSync").mockImplementation((file) => {
+    if (calls++ === 0) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    return real(file);
+  });
+  try { assert.equal(consume(f), true); } finally { spy.mockRestore(); }
+  assert.deepEqual(grantFiles(f), ["a".repeat(32)]);
+});
+
+test("a grant directory that is loose or a symlink throws", () => {
+  const loose = fixture();
+  plant(loose, "a".repeat(32));
+  fs.chmodSync(grantDir(loose), 0o755);
+  assert.throws(() => consume(loose), /not a private directory/);
+  const linked = fixture();
+  plant(linked, "a".repeat(32));
+  fs.renameSync(grantDir(linked), `${grantDir(linked)}-real`);
+  fs.symlinkSync(`${grantDir(linked)}-real`, grantDir(linked));
+  assert.throws(() => consume(linked), /not a private directory/);
+});
+
+test("the override variables on process.env do not move the directory", () => {
+  const f = fixture();
+  const keys = ["DEVLOOPS_APPROVAL_TEST_MODE", "DEVLOOPS_APPROVAL_DIR"];
+  const saved = keys.map((k) => process.env[k]);
+  Object.assign(process.env, { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: f.dir });
+  try {
+    assert.equal(approvalDir(), path.join(os.userInfo().homedir, ".config", "dev-loops", "merge-approvals"));
+  } finally {
+    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+  }
+});
+
+test("the guard denies a Write, Edit, Bash and grant-function call on the merge-owner directory", () => {
+  const f = fixture();
+  const target = path.join(f.dir, "merge-owner", "a".repeat(32));
+  for (const input of [
+    { tool_name: "Write", tool_input: { file_path: target, content: "x" } },
+    { tool_name: "Edit", tool_input: { file_path: target, old_string: "a", new_string: "b" } },
+    { tool_name: "Bash", tool_input: { command: `echo x > ${target}` } },
+    { tool_name: "Bash", tool_input: { command: "node -e 'writeMergeOwnerGrant(\"x\")'" } },
+  ]) assert.equal(decision(runHook(GUARD_HOOK, { ...input, cwd: f.root }, f.env)), "deny", JSON.stringify(input));
 });

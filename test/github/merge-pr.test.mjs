@@ -7,12 +7,15 @@ import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMer
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild } from "../../scripts/_cli-primitives.mjs";
+import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { captureStream } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { chmodSync, readdirSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
 // The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).
@@ -468,6 +471,36 @@ test("an unreadable base .devloops refuses with configError and names the fetch 
   try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
   assert.equal(threw?.mergePrFailure.configError, true);
   assert.match(threw.message, /git fetch origin main/);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("merge reads the base defaults layer, so a disk maxCopilotRounds 0 still needs the Copilot review", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-base-defaults-"));
+  try {
+    await mkdir(path.join(dir, ".pi", "dev-loop"), { recursive: true });
+    await writeFile(path.join(dir, ".pi", "dev-loop", "defaults.yaml"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\n");
+    const { runtime } = makeRuntime({ detectorInternalOnly: false });
+    runtime.loadConfig = (options) => loadDevLoopConfig({ ...options, repoRoot: dir });
+    // The shipped defaults are human-merge-only; the base .devloops clears that, and the base has no defaults file.
+    runtime.readDevloopsSource = (_root, _ref, baseName) => (baseName === ".pi/dev-loop/defaults"
+      ? { ok: true, raw: null, path: baseName }
+      : { ok: true, raw: "version: 1\nautonomy:\n  humanMergeOnly: false\n", path: ".devloops.yaml" });
+    let threw = null;
+    try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+    assert.deepEqual(threw?.mergePrFailure.failures?.map((f) => f.precondition), ["copilot_convergence"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unreadable base defaults file refuses with configError and the fetch recovery", async () => {
+  const { runtime, calls } = makeRuntime();
+  runtime.readDevloopsSource = (_root, _ref, baseName) => (baseName === ".pi/dev-loop/defaults" ? { ok: false } : { ok: true, raw: null, path: ".devloops" });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.equal(threw?.mergePrFailure.configError, true);
+  assert.equal(threw.mergePrFailure.recovery, "git fetch origin main");
+  assert.match(threw.message, /\.pi\/dev-loop\/defaults/);
   assert.equal(mergeCalls(calls).length, 0);
 });
 
@@ -1705,6 +1738,31 @@ test("the evidence detector receives the PR base branch so the cap-fixed proof c
   assert.deepEqual(seen, ["main"]);
 });
 
+test("buildDetectEvidenceArgv passes --operator-focus-file only when a path is given, and mergePr forwards it", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-focus-fwd-"));
+  try {
+    const file = path.join(dir, "focus.json");
+    await writeFile(file, JSON.stringify({ items: [] }));
+    const { runtime } = makeRuntime();
+    const seen = [];
+    const detect = runtime.detectEvidence;
+    runtime.detectEvidence = async (opts) => { seen.push(opts.operatorFocusFile); return detect(opts); };
+    await mergePr(baseOptions({ operatorFocusFile: file }), runtime).catch(() => {});
+    assert.deepEqual(seen, [file]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  const argv = buildDetectEvidenceArgv({ repo: "o/r", pr: 5, operatorFocusFile: "tmp/focus.json" });
+  assert.equal(argv[argv.indexOf("--operator-focus-file") + 1], "tmp/focus.json");
+  assert.equal(buildDetectEvidenceArgv({ repo: "o/r", pr: 5 }).includes("--operator-focus-file"), false);
+});
+
+test("--help says the focus file closes reject: act items at the act-list check", async () => {
+  const out = [];
+  assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
+  assert.match(out.join(""), /act-list check.*reject:|reject:.*act-list check/s);
+});
+
 test("buildDetectEvidenceArgv adds --base-ref-name only for a non-empty base ref", () => {
   const withBase = buildDetectEvidenceArgv({ repo: "o/r", pr: 5, baseRefName: "main" });
   assert.deepEqual(withBase.slice(-2), ["--base-ref-name", "main"]);
@@ -1803,7 +1861,8 @@ test("a patch-id marker for a different patch-id is refused with the stale-appro
 // mode: "record" (marked comment with its record), "forge" (marked comment, made-up id) or "typed" (hand-typed line while the hook key exists).
 async function askApprovalRuntime({ mode }) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "pr-ask-merge-"));
-  const env = { ...process.env, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
+  // Without the harness markers: an inherited one would make the merge consume from the real approval directory.
+  const env = { ...process.env, CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
   const text = buildApprovalQuestion({ repo: "mfittko/dev-loops", pr: 5, headSha: OLD_HEAD, patchId: PATCH_ID });
   const q = { question: text, options: [{ label: "Yes", description: "Approve this merge" }, { label: "No", description: "Do not merge" }], multiSelect: false };
   const approval = extractYesApproval({ tool_input: { questions: [q] }, tool_response: { answers: { [text]: "Yes" } } });
@@ -2575,4 +2634,129 @@ test("ghJson reports GH_TIMEOUT only for the spawn timer's kill, not for other s
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// Merge-owner guard. The consume is a stub, or the real one bound to a temporary approval directory: no case runs the default consume.
+async function withGrantEnv(fn) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "pr-merge-owner-"));
+  const env = { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(root, "merge-approvals") };
+  const dir = path.join(env.DEVLOOPS_APPROVAL_DIR, "merge-owner");
+  try {
+    await fn({
+      dir,
+      env,
+      grant: () => askMergeApproval.writeMergeOwnerGrant("node scripts/github/merge-pr.mjs mfittko/dev-loops 5", env),
+      consumeGrant: (opts) => askMergeApproval.consumeMergeOwnerGrant({ ...opts, argv: ["mfittko/dev-loops", "5"] }, env),
+      left: () => readdirSync(dir).length,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function ownerRuntime(marker, extra = {}, facts = {}) {
+  const made = makeRuntime(facts);
+  Object.assign(made.runtime, { env: { ...TEST_ENV, ...marker }, consumeGrant: () => false }, extra);
+  return made;
+}
+
+const OWNER_ARGV = ["--repo", "mfittko/dev-loops", "--pr", "5", "--human-approved-by", "mfittko", "--standing-authorization"];
+
+for (const marker of [{ CLAUDECODE: "1" }, { [NATIVE_PI_SESSION_MARKER]: "s1" }]) {
+  test(`merge_owner_required refuses a run without a grant before the first gh read (${Object.keys(marker)[0]})`, async () => {
+    const { runtime, calls } = ownerRuntime(marker);
+    const stderr = captureStream();
+    assert.equal(await main(OWNER_ARGV, { ...runtime, stderr, stdout: captureStream() }), 1);
+    const failure = JSON.parse(stderr.get());
+    assert.equal(failure.ok, false);
+    assert.equal(failure.merged, false);
+    assert.equal(failure.failures.length, 1);
+    assert.equal(failure.failures[0].precondition, "merge_owner_required");
+    assert.ok(failure.failures[0].reason);
+    for (const part of [/subagent stops and hands back/, /its own Bash command that names scripts\/github\/merge-pr\.mjs/, /runs the script twice.*without a grant/, /literal arguments \(no variable, substitution, glob, subshell or wrapper with options\)/, /starts within 30 seconds.*missing or older/, /missing or older/, /update or enable the dev-loops plugin, or run the merge in a terminal/, /Outside Claude Code and Pi, the operator runs the merge in a terminal/]) {
+      assert.match(failure.recovery, part);
+    }
+    assert.deepEqual([calls.ghJson, calls.runChild], [[], []]);
+  });
+}
+
+test("the merge run passes no env to the consume, so the process.env override never reaches it", async () => {
+  await withGrantEnv(async (g) => {
+    g.grant();
+    const keys = ["DEVLOOPS_APPROVAL_TEST_MODE", "DEVLOOPS_APPROVAL_DIR"];
+    const saved = keys.map((k) => process.env[k]);
+    Object.assign(process.env, g.env);
+    const seen = [];
+    try {
+      const { runtime } = ownerRuntime({ CLAUDECODE: "1" }, { consumeGrant: (...args) => { seen.push(args); return false; } });
+      await assert.rejects(mergePr(baseOptions(), runtime), /merge_owner_required/);
+    } finally {
+      keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+    }
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].length, 1);
+    assert.deepEqual(Object.keys(seen[0][0]), ["now"]);
+    assert.equal(g.left(), 1);
+  });
+});
+
+test("a drain merge with one fresh grant merges and leaves no grant", async () => {
+  await withGrantEnv(async (g) => {
+    g.grant();
+    const { runtime } = ownerRuntime({ CLAUDECODE: "1" }, { consumeGrant: g.consumeGrant });
+    assert.equal((await mergePr(baseOptions(), runtime)).merged, true);
+    assert.equal(g.left(), 0);
+  });
+});
+
+test("two refused runs at one head each consume their own grant", async () => {
+  await withGrantEnv(async (g) => {
+    g.grant();
+    g.grant();
+    for (const left of [1, 0]) {
+      const { runtime } = ownerRuntime({ CLAUDECODE: "1" }, { consumeGrant: g.consumeGrant }, { prView: { mergeable: "CONFLICTING" } });
+      const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
+      assert.ok(threw.mergePrFailure.failures.some((f) => f.precondition === "mergeable"), threw.message);
+      assert.equal(g.left(), left);
+    }
+  });
+});
+
+test("--check needs no grant, spends a fresh one and ignores an unusable grant directory", async () => {
+  await withGrantEnv(async (g) => {
+    const run = (consumeGrant) => mergePr(baseOptions({ check: true }), ownerRuntime({ CLAUDECODE: "1" }, { consumeGrant }).runtime);
+    assert.equal((await run(g.consumeGrant)).check, true);
+    g.grant();
+    await run(g.consumeGrant);
+    assert.equal(g.left(), 0);
+    assert.equal((await run(() => { throw new Error("loose"); })).check, true);
+  });
+});
+
+test("an unusable grant directory refuses with the directory recovery", async () => {
+  await withGrantEnv(async (g) => {
+    g.grant();
+    chmodSync(g.dir, 0o755);
+    const { runtime, calls } = ownerRuntime({ CLAUDECODE: "1" }, { consumeGrant: g.consumeGrant });
+    const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
+    assert.equal(threw.mergePrFailure.failures[0].precondition, "merge_owner_required");
+    assert.match(threw.mergePrFailure.recovery, /merge-owner or set it to mode 0700/);
+    assert.deepEqual(calls.ghJson, []);
+  });
+});
+
+test("without a marker only a verified native Codex child is refused, with the hand-back recovery", async () => {
+  const context = (status) => ({ consumeGrant: () => { throw new Error("no consume without a marker"); }, resolveCodexContext: () => ({ status }) });
+  const threw = await mergePr(baseOptions(), ownerRuntime({}, context("valid")).runtime).catch((e) => e);
+  assert.equal(threw.mergePrFailure.failures[0].precondition, "merge_owner_required");
+  assert.match(threw.mergePrFailure.recovery, /^a subagent stops and hands back.*orchestrator merges$/);
+  assert.equal((await mergePr(baseOptions(), ownerRuntime({}, context("rejected")).runtime)).merged, true);
+  assert.equal((await mergePr(baseOptions({ check: true }), ownerRuntime({}, context("valid")).runtime)).check, true);
+});
+
+test("usage text lists merge_owner_required and the null approvalPath of a signed Codex recovery", async () => {
+  const stdout = captureStream();
+  await main(["--help"], { stdout });
+  assert.match(stdout.get(), /merge_owner_required \(/);
+  assert.match(stdout.get(), /Under signed enforcement in Codex, approvalPath is\s+also null/);
 });

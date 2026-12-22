@@ -476,10 +476,10 @@ const ReviewDiffConfig = z.strictObject({
 
 // Adaptive reviewer-context expansion (global, applies on every gate): the
 // per-round caps on the importers and sibling functions added for a changed
-// exported function, state writer or guard.
+// exported function, state writer or guard, and on the references files.
 const ContextExpansionConfig = z.strictObject({
-  maxFiles: z.number().int().min(0).default(6).describe("Max files the per-round context expansion adds (importers plus sibling-function files). Default 6; 0 disables the expansion."),
-  maxBytes: z.number().int().min(0).default(98304).describe("Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer file sizes. Default 98304 (96 KiB); 0 disables the expansion."),
+  maxFiles: z.number().int().min(0).default(6).describe("Max files the per-round context expansion adds (importers, sibling-function files and references files). Default 6; 0 disables the expansion and the references search."),
+  maxBytes: z.number().int().min(0).default(98304).describe("Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer and references file sizes. Default 98304 (96 KiB); 0 disables the expansion and the references search."),
 });
 
 /**
@@ -659,6 +659,33 @@ const ApprovalConfig = z.strictObject({
     .optional(),
   assignees: z.array(z.string().trim().min(1)).optional(),
 });
+
+const PriorityLabel = z.string().trim().min(1).optional();
+const PrioritiesConfig = z.strictObject({ P0: PriorityLabel, P1: PriorityLabel, P2: PriorityLabel, P3: PriorityLabel });
+
+/** Priority levels, highest first; a level's rank is its index (ARTIFACT-PRIORITY-LEVELS). */
+export const PRIORITY_LEVELS = Object.freeze(["P0", "P1", "P2", "P3"]);
+
+const DEFAULT_PRIORITIES = Object.freeze({ P0: "prio:0", P1: "prio:1", P2: "prio:2", P3: "prio:3" });
+
+/**
+ * Level-to-label map for a raw `.devloops` `priorities` value; the default levels when the key is absent.
+ * A malformed value throws `CONFIG_ERROR`.
+ */
+export function resolvePriorities(value) {
+  if (value === undefined) return DEFAULT_PRIORITIES;
+  const parsed = PrioritiesConfig.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const issues = parsed.error.issues.map((i) => `${["priorities", ...i.path].join(".")}: ${i.message}`).join("; ");
+  throw Object.assign(new Error(`invalid .devloops: ${issues}; fix the priorities key in .devloops`), { code: "CONFIG_ERROR" });
+}
+
+/** The level of a label (case-insensitive, like GitHub), or null; a label shared by two levels maps to the higher one. */
+export function labelToLevel(label, priorities = DEFAULT_PRIORITIES) {
+  if (!label) return null;
+  const name = label.toLowerCase();
+  return PRIORITY_LEVELS.find((level) => priorities[level]?.toLowerCase() === name) ?? null;
+}
 
 const WorkflowConfig = z.strictObject({
   asyncStartMode: z.enum(["required", "allowed"]).default("required").describe("Whether the async start contract is required or merely allowed."),
@@ -1063,7 +1090,7 @@ const FileGatesConfig = z.strictObject({
   rejectForeignAngles: z.boolean().describe("Reject fan-out provenance naming angles outside the gate's configured pool (default true).").optional(),
   fanout: FanoutConfig.partial().superRefine(rejectInvalidFanoutGroupNames).superRefine(rejectInvalidFanoutSizeTiers).describe("Grouped vs per-angle fan-out dispatch policy + static grouping table (global, not per-gate).").optional(),
   reviewDiff: ReviewDiffConfig.partial().describe("Reviewer-diff shaping (global, applies on every gate): excludeGlobs drops matching file blocks from the required filtered diff read.").optional(),
-  contextExpansion: ContextExpansionConfig.partial().describe("Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers and sibling functions added per round.").optional(),
+  contextExpansion: ContextExpansionConfig.partial().describe("Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers, sibling functions and references (files outside the diff that still name a removed identifier) added per round.").optional(),
   capFixMaxLines: z.number().int().nonnegative().describe("Has no effect: the cap fix budget is deleted (GATE-EXEC-CAP-BRAKES). The key still loads so an existing .devloops stays valid.").optional(),
 });
 
@@ -1089,6 +1116,7 @@ export const DevLoopConfigSchema = z.strictObject({
   workflow: WorkflowConfig.optional(),
   localImplementation: LocalImplementationConfig.optional(),
   queue: QueueConfig.optional(),
+  priorities: PrioritiesConfig.optional(),
   tracker: TrackerConfig.optional(),
   internalPathPatterns: InternalPatternsConfig.optional(),
   worktree: WorktreeConfig.optional(),
@@ -1218,6 +1246,7 @@ export const FileConfigSchema = z.strictObject({
   workflow: WorkflowConfig.partial().describe("Workflow posture: draft-first, retrospectives, dev mode, async start.").optional(),
   localImplementation: LocalImplementationConfig.partial().describe("Local implementation dispatch (light mode for small scoped changes).").optional(),
   queue: QueueConfig.partial().describe("Queue mode: parallelism, status columns, and Projects board opt-in.").optional(),
+  priorities: PrioritiesConfig.describe("Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.").optional(),
   tracker: TrackerConfig.partial().describe("Tracker seam config: provider (default \"github\") and board. The github provider's logical-column->Status mapping is the existing queue.statusColumns; a future external provider defines its own.").optional(),
   internalPathPatterns: InternalPatternsConfig.describe("Regex whitelist for internal-only PR detection.").optional(),
   worktree: WorktreeConfig.partial().describe("Worktree provisioning: gitignored files/dirs copied or symlinked into fresh worktrees.").optional(),
@@ -2045,6 +2074,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
  * @property {string} [repoRoot] - Path to repository root (default: process.cwd())
  * @property {string} [extensionDefaultsBasePath] - Base path (no extension) to extension defaults; overrides the package-relative default
  * @property {{ raw: string|null, path?: string }} [devloopsOverride] - When present, sources the devloops (primary override) layer from `raw` instead of reading `<repoRoot>/.devloops*` off disk; `raw: null` means "no .devloops at this source" (a legitimate state, distinct from omitting the option entirely, which reads disk as usual)
+ * @property {{ raw: string|null, path?: string }} [defaultsOverride] - Same contract as `devloopsOverride`, for the `<repoRoot>/.pi/dev-loop/defaults*` layer
  */
 
 /**
@@ -2073,36 +2103,33 @@ export async function loadDevLoopConfig(options = {}) {
   merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot });
 
 
-  merged = await applyLayer(merged, defaultsPath, "defaults", warnings, errors, { repoRoot });
-
-  // `devloopsOverride` sources the devloops (primary override) layer's
-  // content directly instead of reading this checkout's disk file — used to
-  // resolve config from a different ref (e.g. a PR head commit, read via git)
-  // while extensionDefaults and .pi/dev-loop/defaults still come from
-  // repoRoot on disk. Presence of the key (even `{ raw: null }`,
-  // meaning "no .devloops at that ref") switches modes; omitting the option
-  // entirely preserves today's disk-read behavior.
-  if (options.devloopsOverride !== undefined) {
-    const { raw, path: overridePath = devloopsPath } = options.devloopsOverride ?? {};
-    if (typeof raw === "string") {
-      try {
-        const data = parseConfigContent(raw, overridePath);
-        merged = applyParsedLayer(merged, overridePath, data, "devloops", warnings, errors, repoRoot);
-      } catch (err) {
-        errors.push({
-          path: overridePath,
-          message: `${path.basename(overridePath)}: ${err.message}`,
-          layer: "devloops",
-        });
-      }
+  // An override sources a repo layer's content from somewhere else (e.g. a git
+  // ref) instead of this checkout's disk file. Presence of the option (even
+  // `{ raw: null }`, meaning "no file at that source") switches modes; omitting
+  // it reads disk. extensionDefaults always come from the running toolchain.
+  const applyRepoLayer = async (override, fallbackPath, layer) => {
+    if (override === undefined) {
+      // A missing file leaves `merged` unchanged; an unreadable one is
+      // recorded as a structured error by applyLayer.
+      merged = await applyLayer(merged, fallbackPath, layer, warnings, errors, { repoRoot });
+      return;
     }
-    // raw == null: no .devloops present at the overridden source — leave
-    // `merged` at extensionDefaults+defaults.
-  } else {
-    // A missing .devloops leaves `merged` unchanged; an unreadable one is
-    // recorded as a structured error by applyLayer.
-    merged = await applyLayer(merged, devloopsPath, "devloops", warnings, errors, { repoRoot });
-  }
+    const { raw, path: overridePath = fallbackPath } = override ?? {};
+    if (typeof raw !== "string") return;
+    try {
+      const data = parseConfigContent(raw, overridePath);
+      merged = applyParsedLayer(merged, overridePath, data, layer, warnings, errors, repoRoot);
+    } catch (err) {
+      errors.push({
+        path: overridePath,
+        message: `${path.basename(overridePath)}: ${err.message}`,
+        layer,
+      });
+    }
+  };
+
+  await applyRepoLayer(options.defaultsOverride, defaultsPath, "defaults");
+  await applyRepoLayer(options.devloopsOverride, devloopsPath, "devloops");
 
   // Validate final merged config
   const result = DevLoopConfigSchema.safeParse(merged);

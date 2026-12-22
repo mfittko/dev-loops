@@ -4,6 +4,10 @@
 
 Accepted, 2026-12-22 ([issue 4113](https://github.com/mfittko/dev-loops/issues/4113)).
 
+Amended by [4127](4127-detector-policy-config-from-base.md): with a base ref name, gate activation, the `sizeTiers` switch and the other policy keys come from the base branch.
+
+Amended by [4312](4312-merge-policy-defaults-from-base.md): with a base ref name, the base set takes `.pi/dev-loop/defaults` from `origin/<baseRefName>`, so an entry disabled in the disk file no longer removes a base mandatory angle.
+
 ## Context
 
 The gate-evidence detector took the angle contract of a PR from the PR head (issue 1972). A PR head could disable a mandatory angle, or drop its `mandatory: true` flag, and still pass the merge wrapper's gate-evidence check. A rename of a mandatory angle and its removal are the same config change at the head.

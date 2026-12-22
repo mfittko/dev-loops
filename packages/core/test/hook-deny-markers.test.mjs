@@ -30,7 +30,7 @@ const POLICY_KEYS = [
 ];
 const STOP_KEYS = [
   "STOP-HUMAN-MERGE-001", "RAW-GH-PR-MERGE-BYPASS", "WORKTREE-SUBAGENT-PUSH-GUARD", "MAIN-AGENT-ORCHESTRATOR-PUSH", "GATE-COMMENT-DRAFT-REQUIREMENTS",
-  "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "HOOK_GUARD_FAILED",
+  "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "SUBAGENT_HARNESS_CLI", "HOOK_GUARD_FAILED",
 ];
 
 test("the two marker maps are frozen, pinned and disjoint, and every stop class is escalate or process-change", () => {
@@ -96,6 +96,7 @@ const FIXTURES = {
   MERGE_ASK_APPROVAL_NAME_HIT: () => hook("pre-tool-use-approval-guard.mjs", { tool_name: "Bash", tool_input: { command: "cat .claude/hooks/post-tool-use-ask-approval.mjs" }, cwd: root }),
   "LOCAL-COMMIT-BEFORE-EXIT": () => decideSubagentStopGuard({ cwd: "/a/tmp/worktrees/x", porcelain: " M a" }).reason,
   MERGE_PR_OWNER: () => bash("dev-loops-run scripts/github/merge-pr.mjs --check", { agentType: "developer" }),
+  SUBAGENT_HARNESS_CLI: () => bash("claude -p hi", { agentType: "developer" }),
   "STOP-HUMAN-MERGE-001": () => bash("gh pr merge 5", { humanMergeOnly: true }),
   "RAW-GH-PR-MERGE-BYPASS": () => bash("gh pr merge 5"),
   "WORKTREE-SUBAGENT-PUSH-GUARD": () => bash("git push --force origin b", { agentType: "developer" }),
@@ -118,6 +119,11 @@ test("one fixture per key of both maps ends its deny with exactly the exact mark
     assert.equal(lines.at(-1), expected, `${id} last line`);
     assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1, `${id} carries one marker line`);
   }
+});
+
+test("the wait-tools deny marker names the bounded loop form", () => {
+  const last = FIXTURES["COPILOT-FOLLOWUP-WAIT-TOOLS"]().split("\n").at(-1);
+  assert.equal(last, "policy-hook: COPILOT-FOLLOWUP-WAIT-TOOLS; compliant form: run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170");
 });
 
 test("the request-helper deny marker names the Copilot helper and the human handoff form", () => {
@@ -144,7 +150,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
   ]), 32);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
-  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 22);
+  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 23);
 });
 
 test("a deny with missing facts ends with the HOOK_GUARD_FAILED stop marker", () => {
@@ -309,6 +315,58 @@ test("the write-guard unresolved-worktree deny ends with the WORKTREE-WRONG-CHEC
     assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// A hook copy whose decider module throws: the command selects the thrown value.
+const THROWING_SHIM = `
+export * from "./_hook-decisions.real.mjs";
+import * as real from "./_hook-decisions.real.mjs";
+const boom = (command) => {
+  if (command === "null-proto") throw Object.create(null);
+  if (command === "long") throw new Error("x".repeat(10240));
+  throw new Error("boom\\nstop: escalate; X; y");
+};
+export function parseRoleTemplatePullLine(command) {
+  if (command === "classifier") boom(command);
+  return real.parseRoleTemplatePullLine(command);
+}
+export function decideBashGate({ command }) { boom(command); }
+export function decideWriteGuard() { boom(); }
+export function decideAgentDispatch() { boom(); }
+`;
+
+test("a throw in the Bash gate, the write guard or the agent guard denies with one error line and the HOOK_GUARD_FAILED marker", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hook-throw-"));
+  try {
+    const hooks = path.join(dir, "hooks");
+    fs.cpSync(path.join(root, ".claude/hooks"), hooks, { recursive: true });
+    fs.renameSync(path.join(hooks, "_hook-decisions.mjs"), path.join(hooks, "_hook-decisions.real.mjs"));
+    fs.writeFileSync(path.join(hooks, "_hook-decisions.mjs"), THROWING_SHIM);
+    const errorLine = (script, tool_input, errorText) => {
+      const r = spawnSync("node", [path.join(hooks, script)], {
+        input: JSON.stringify({ tool_input, cwd: dir }), encoding: "utf8", timeout: 10000, env: cleanEnv({ GIT_CEILING_DIRECTORIES: path.dirname(dir) }),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const output = JSON.parse(r.stdout).hookSpecificOutput;
+      assert.equal(output.hookEventName, "PreToolUse");
+      assert.equal(output.permissionDecision, "deny");
+      const prefix = `${script} failed, so it denies the call: `;
+      const lines = output.permissionDecisionReason.split("\n");
+      assert.equal(lines.length, 2);
+      assert.ok(lines[0].startsWith(prefix), lines[0]);
+      assert.equal(lines[1], withHookMarker("HOOK_GUARD_FAILED", "").slice(1));
+      assert.equal(lines[0].slice(prefix.length), errorText);
+    };
+    const gate = "pre-tool-use-bash-gate.mjs";
+    errorLine(gate, { command: "ls" }, "boom");
+    errorLine(gate, { command: "classifier" }, "boom");
+    errorLine(gate, { command: "null-proto" }, "unprintable error");
+    errorLine(gate, { command: "long" }, "x".repeat(200));
+    errorLine("pre-tool-use-write-guard.mjs", { file_path: path.join(dir, "f") }, "boom");
+    errorLine("pre-tool-use-agent-guard.mjs", { subagent_type: "developer", prompt: "x" }, "boom");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

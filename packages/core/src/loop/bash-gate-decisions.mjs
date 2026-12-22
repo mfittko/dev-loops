@@ -53,6 +53,7 @@ import {
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
+  commandRunsHarnessCli,
 } from "./bash-command-classify.mjs";
 
 /**
@@ -115,8 +116,8 @@ function commandContainsEvidenceWrite(command) {
  * fixture — and `packages/core/test/bash-gate-decisions.test.mjs` asserts this exact list and each
  * rule's exact reason literal, so a reordered or reworded rule fails.
  *
- * Two denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
- * deny and the subagent merge-pr deny — so they
+ * Three denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
+ * deny, the subagent merge-pr deny and the subagent `claude`/`pi` command deny — so they
  * return `ruleId: null` and stay out of this list: listing them would mint rule IDs the rule registry
  * does not own.
  */
@@ -163,7 +164,7 @@ export const RAW_GH_WRAPPERS = Object.freeze([
  */
 export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "OPS-NO-INLINE-INTERPRETER": "rerun the command without the inline interpreter; parse with --jq/--silent and write files with the editor tools",
-  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, or for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`",
+  "COPILOT-FOLLOWUP-WAIT-TOOLS": "run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170",
   "OPS-NO-TIMEOUT-WRAPPER": "run the command bare, without the `timeout N` prefix",
   "OPERATOR-DECISION-RECORDER": "the main agent runs `dev-loops-run cli/index.mjs decision record ...`; a subagent returns the decision in its hand-back",
   "SUBISSUE-NO-ADHOC-BYPASS": "use the sanctioned manage-sub-issues wrapper",
@@ -210,6 +211,7 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   MAIN_AGENT_READONLY_BOUNDARY: { class: "escalate", reason: "authority: the main agent mutates no repository file, so the dev-loop subagent does." },
   FIXER_MUTATION_BOUNDARY: { class: "escalate", reason: "authority: a fixer mutates only inside its work order's grant." },
   "MERGE-ASK-APPROVAL": { class: "escalate", reason: "authority: only the operator answers the approval question." },
+  SUBAGENT_HARNESS_CLI: { class: "escalate", reason: "authority: a nested harness session counts as the main session, so only the main session starts one." },
   HOOK_GUARD_FAILED: { class: "process-change", reason: "the hook failed or lacked a fact, so the hook or its caller needs a fix." },
 });
 
@@ -276,6 +278,22 @@ export function decideMergePrOwnerDeny({ command, role }) {
     reason: withHookMarker("MERGE_PR_OWNER",
       `The ${normalizeAgentType(role).replace(/\s+/g, " ")} agent may not run merge-pr: scripts/github/merge-pr.mjs, \`--check\` included, is owned by the orchestrator (main agent). ` +
       "Hand back the merge-ready evidence instead; the orchestrator runs `merge-pr.mjs --check` and the merge."),
+  };
+}
+
+/**
+ * ADR 3897: a subagent may not run `claude` or `pi`. The nested session sends no subagent fields, so its hook would grant it a merge.
+ * The top-level session (role null) keeps both.
+ * @param {{command: string, role: string|null|undefined}} params
+ * @returns {{ruleId: null, reason: string}|null}
+ */
+export function decideSubagentHarnessCliDeny({ command, role }) {
+  if (typeof role !== "string" || typeof command !== "string" || !commandRunsHarnessCli(command)) return null;
+  return {
+    ruleId: null,
+    reason: withHookMarker("SUBAGENT_HARNESS_CLI",
+      `The ${normalizeAgentType(role).replace(/\s+/g, " ")} agent may not run \`claude\` or \`pi\`: a nested harness session counts as the main session. ` +
+      "Hand back the step instead; the orchestrator runs it. An operator whose main thread started with `--agent` runs it in a terminal."),
   };
 }
 
@@ -358,8 +376,8 @@ function decideShellWriteDeny({ role = null, enforceCoordinator = false, shellWr
 }
 
 function decideBashGateDenyUnmarked(facts) {
-  // A null BAG is coerced, never destructured directly: a throw does not block a PreToolUse command,
-  // so throwing here would lose the very deny this validation exists to produce.
+  // A null BAG is coerced, never destructured directly: a throw here would lose the specific deny
+  // reason this validation exists to produce.
   const injected = facts ?? {};
   const missing = ADAPTER_FACTS.filter(([name, isValid]) => !isValid(injected[name])).map(([name]) => name);
   if (missing.length > 0) {
@@ -390,6 +408,8 @@ function decideBashGateDenyUnmarked(facts) {
   if (mergeOwner) {
     return mergeOwner;
   }
+  const harnessCli = decideSubagentHarnessCliDeny({ command, role });
+  if (harnessCli) return harnessCli;
 
   // COORDINATOR-VERIFY-BOUNDARY: a known code-verification/build entrypoint (bun run
   // verify/test, vitest, npm test/run test/run build, ...) run inline by the dev-loop COORDINATOR
@@ -456,7 +476,9 @@ function decideBashGateDenyUnmarked(facts) {
         "probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit " +
         "--timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; " +
         "gh run watch; for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until " +
-        "--timeout <seconds> -- <probe command>) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` " +
+        "--timeout <seconds> -- <probe command>, or a bounded local loop `for i in {1..<n>}; do test -s <file> && break; " +
+        "sleep <s>; done` with integer <n> and <s>, <n> times <s> at most 170, and only for/break/sleep/test/[/grep/pgrep/jq/echo " +
+        "commands) — nohup/disown/tmux/screen detach, other while-sleep-poll loops, and bare-`&` " +
         "backgrounding of a probe/wait script are barred for the coordinator and every subagent (a " +
         "backgrounded wait orphans under Claude Code, which has no async wake to join it).",
     };
