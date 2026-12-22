@@ -222,12 +222,14 @@ Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approv
   { source, sourceReviewId, sourceHeadSha, bodyDisposition }; else null
   copilotBodyDisposition: the copilot-body-disposition record that cleared a
   current-head body finding; else null
-  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason }, deferralFollowUp: { ok, issue, board, reason, recovery }, board: { ok, results: [{ target, ok, skipped, reason?, result? }], reason? }, actions }, the
+  postMerge: { fastForward, worktreeCleanup: { ok, removed, reason, branch: { deleted, reason } }, deferralFollowUp: { ok, issue, board, reason, recovery }, board: { ok, results: [{ target, ok, skipped, reason?, result? }], reason? }, actions }, the
   results of the post-merge steps run after a confirmed MERGED state, in order:
   fast-forward the main checkout's main to origin/main (a not_on_main result
   carries its diagnostic message), remove the linked worktree under
   tmp/worktrees/dev-loops/ that has the PR's head branch checked out at the
-  merged head SHA, file one follow-up issue (assigned to @me, next open milestone,
+  merged head SHA and delete the local head branch at the merged head SHA when
+  no worktree has it checked out (branch reports that; absent when the step does
+  not run the cleanup), file one follow-up issue (assigned to @me, next open milestone,
   Backlog board item) that holds the trusted deferral bullets on the closing issue
   since its last follow-up link comment, minus each finding the --operator-focus-file
   rejects and each finding a trusted deferral-resolved comment on the closing issue
@@ -607,7 +609,7 @@ async function defaultFastForward({ mainCheckout, env }) {
 
 function defaultWorktreeCleanup({ mainCheckout, cwd, branch, headSha }) {
   if (!branch) return { ok: true, removed: null, reason: "skipped: the merged PR reported no head branch" };
-  return cleanupWorktree({ repoRoot: mainCheckout, branch, headSha, protectedPaths: [cwd, SELF_PATH] });
+  return cleanupWorktree({ repoRoot: mainCheckout, branch, headSha, protectedPaths: [cwd, SELF_PATH], deleteMergedBranch: true });
 }
 
 // The runner prints nothing when the repo declares no postMerge.actions, so
