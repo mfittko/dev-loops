@@ -950,7 +950,7 @@ async function resolveDeferralTargetClosingRefusal({ options, prView }, { env, g
 }
 
 const HAND_BACK = "a subagent stops and hands back the merge-ready evidence, and the orchestrator merges";
-const MERGE_OWNER_RECOVERY = `${HAND_BACK}. The main session reruns the merge as its own Bash command that names scripts/github/merge-pr.mjs (one command that runs the script twice, --check and then the merge, leaves the second run without a grant). When a main-session rerun refuses again, the Bash gate hook that writes grants is missing or older than this script: update or enable the dev-loops plugin, or run the merge in a terminal. Outside Claude Code and Pi, the operator runs the merge in a terminal`;
+const MERGE_OWNER_RECOVERY = `${HAND_BACK}. The main session reruns the merge as its own Bash command that names scripts/github/merge-pr.mjs (one command that runs the script twice, --check and then the merge, leaves the second run without a grant). That command is one plain command with literal arguments (no variable, substitution, glob, subshell or wrapper with options), and the run starts within 30 seconds of the hook run. When a main-session rerun refuses again, the Bash gate hook that writes grants is missing or older than this script: update or enable the dev-loops plugin, or run the merge in a terminal. Outside Claude Code and Pi, the operator runs the merge in a terminal`;
 const MERGE_OWNER_DIR_RECOVERY = "remove <approval directory>/merge-owner or set it to mode 0700 (the default approval directory is ~/.config/dev-loops/merge-approvals), then rerun the merge from the main session";
 
 // Returns the merge_owner_required refusal ({ reason, recovery }) or null. A spelling check in a hook cannot see every way a shell names
