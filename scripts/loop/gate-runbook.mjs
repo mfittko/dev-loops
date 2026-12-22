@@ -18,6 +18,7 @@ export const CONTRACT_PINS = [
   ["30s/60s/120s", "30s, 60s and 120s"],
   ["planDispatchRetry", "planDispatchRetry"],
   ["hard 4xx", "hard 4xx"],
+  ["dispatch_escalated", "dispatch_escalated"],
   ["--findings-file <judge-pass --ledger-out>", '--findings-file "$F/enriched-ledger.json"'],
   ["--prior-approvals", "--prior-approvals"],
   ["--approvals-out", "--approvals-out"],

@@ -59,13 +59,13 @@ function makeRunChild(posted, { isDraft: initialDraft = true, mutations = [], re
   };
 }
 
-async function postClean(tempDir, checkBaseFreshness, { verdict = "clean", isDraft = true, omitVerdict = false, rejectedMedium = false, partlyJudged = false, actInFindingsJson = false, rejectedInFindingsJson = false, gate = "draft_gate", noLedger = false, ledgerRootLayout = false } = {}) {
+async function postClean(tempDir, checkBaseFreshness, { verdict = "clean", isDraft = true, omitVerdict = false, rejectedMedium = false, partlyJudged = false, actInFindingsJson = false, rejectedInFindingsJson = false, gate = "draft_gate", noLedger = false, ledgerRootLayout = false, executionMode } = {}) {
   const clean = verdict === "clean";
   const ledgerPath = ledgerRootLayout ? path.join(tempDir, "gate-findings", "owner-repo", "pr-17", "ledger.json") : path.join(tempDir, "ledger.json");
   if (ledgerRootLayout) await mkdir(path.dirname(ledgerPath), { recursive: true });
   await writeFile(ledgerPath, JSON.stringify({
     repo: "owner/repo", pr: 17, gate, headSha: HEAD, verdict, overallVerdict: rejectedMedium ? "findings_present" : verdict,
-    loggedAt: "2026-11-16T00:00:00.000Z",
+    loggedAt: "2026-11-16T00:00:00.000Z", executionMode,
     findings: partlyJudged ? [{ severity: "low", angle: "correctness", summary: "act finding", judgeDisposition: "act", judgeRationale: "test" }, { severity: "low", angle: "holistic", summary: "unjudged finding" }] : [rejectedMedium ? { severity: "medium", angle: "correctness", summary: "medium finding", judgeDisposition: "reject", judgeRationale: "test" } : clean
       ? { severity: "low", angle: "correctness", summary: "low finding", judgeDisposition: "reject", judgeRationale: "test" }
       : { severity: "medium", angle: "correctness", summary: "medium finding", judgeDisposition: "act", judgeRationale: "test" }],
@@ -157,6 +157,14 @@ test("a clean pre_approval_gate post at a stale base refuses and posts nothing",
     assert.equal(out.calls.length, 1);
     assert.equal(out.posted.length, 0);
   }, { prefix: "dev-loops-base-freshness-preapproval-" });
+});
+
+test("a clean pre_approval_gate post over a fan-out ledger with an unjudged finding refuses", async () => {
+  await withTempDir(async (tempDir) => {
+    const out = await postClean(tempDir, async () => ({ ok: true, status: "base_current", base: "main" }), { gate: "pre_approval_gate", isDraft: false, partlyJudged: true, executionMode: "fanout_fanin" });
+    assert.match(out.error, /the judge act list is unknown/);
+    assert.equal(out.posted.length, 0);
+  }, { prefix: "dev-loops-unjudged-preapproval-" });
 });
 
 test("a clean review-gate post skips the stale-base check", async () => {
