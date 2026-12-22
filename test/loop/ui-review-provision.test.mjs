@@ -588,12 +588,19 @@ test("inspectMigrations: a stdout-only failure keeps its detail and exit status"
 test("pinPrHead: a failed fetch reports the exit status and git's error", async () => {
   const worktree = mkdtempSync(path.join(tmpdir(), "ui-prov-pin-"));
   tempRoots.push(worktree);
-  initGitFixture(worktree); // no origin remote
+  // pinPrHead's git children inherit process.env; an exported GIT_DIR would retarget another repository.
+  const saved = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map((key) => [key, process.env[key]]);
+  for (const [key] of saved) delete process.env[key];
+  try {
+    initGitFixture(worktree); // no origin remote
 
-  const result = await pinPrHead({ worktreePath: worktree, pr: 1 });
+    const result = await pinPrHead({ worktreePath: worktree, pr: 1 });
 
-  assert.equal(result.ok, false);
-  assert.match(result.detail, /^git fetch refs\/pull\/1\/head failed \(exit \d+\): \S/);
+    assert.equal(result.ok, false);
+    assert.match(result.detail, /^git fetch refs\/pull\/1\/head failed \(exit \d+\): \S/);
+  } finally {
+    for (const [key, value] of saved) if (value !== undefined) process.env[key] = value;
+  }
 });
 
 test("inspectMigrations: DEFAULT destructive pattern flags a real DROP TABLE line end-to-end", async () => {
