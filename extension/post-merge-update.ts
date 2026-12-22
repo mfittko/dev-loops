@@ -13,8 +13,6 @@ import {
   extractRepoFlagFromGhPrReady,
   extractPrNumberFromGhPrMergeAnywhere,
   extractRepoFlagFromGhPrMergeAnywhere,
-  commandContainsGhPrMerge,
-  commandContainsGhPrReady,
   deriveInManagedRepo,
   explicitRepoProvenForeign,
   isCleanRepoSlug,
@@ -128,14 +126,22 @@ function notify(ctx: Pick<HarnessContext, 'hasUI' | 'ui'>, message: string, leve
   }
 }
 
-function inspectCheckout(repoRoot: string, cwd: string): {
-  realCwd: string; dev: number; ino: number; inManagedContext: boolean;
+function statCheckoutEntry(filePath: string): fs.Stats | undefined {
+  const entry = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  return entry?.isSymbolicLink() ? fs.statSync(filePath) : entry;
+}
+
+function inspectCheckout(repoRoot: string, cwd: string, checkMergePolicyInputs: boolean): {
+  realCwd: string; dev: number; ino: number; gitBoundary: fs.Stats; inManagedContext: boolean;
 } | null {
   const realCwd = fs.realpathSync.native(cwd);
   // Use the nearest on-disk boundary, including the .git file in a linked worktree.
+  let gitBoundary: fs.Stats;
   for (let dir = realCwd; ; dir = path.dirname(dir)) {
-    if (fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })) {
+    const entry = statCheckoutEntry(path.join(dir, '.git'));
+    if (entry) {
       if (dir !== repoRoot) return null;
+      gitBoundary = entry;
       break;
     }
     if (dir === repoRoot || dir === path.dirname(dir)) return null;
@@ -144,17 +150,27 @@ function inspectCheckout(repoRoot: string, cwd: string): {
   let inManagedContext = false;
   for (const ext of DEVLOOPS_CONFIG_VARIANTS) {
     const configPath = path.join(repoRoot, `.devloops${ext}`);
-    const entry = fs.lstatSync(configPath, { throwIfNoEntry: false });
+    const entry = statCheckoutEntry(configPath);
     if (!entry) continue;
-    const target = entry.isSymbolicLink() ? fs.statSync(configPath) : entry;
     // Strict config loading can fall back to another variant; check every candidate.
-    if (!target.isFile()) return null;
+    if (!entry.isFile()) return null;
+    if (checkMergePolicyInputs) fs.accessSync(configPath, fs.constants.R_OK);
     inManagedContext = true;
   }
-  return { realCwd, dev, ino, inManagedContext };
+  if (checkMergePolicyInputs && inManagedContext) {
+    // The strict loader also reads the checkout manifest and project defaults.
+    for (const relativePath of ['package.json', ...DEVLOOPS_CONFIG_VARIANTS.map(ext => `.pi/dev-loop/defaults${ext}`)]) {
+      const filePath = path.join(repoRoot, relativePath);
+      const entry = statCheckoutEntry(filePath);
+      if (!entry) continue;
+      if (!entry.isFile()) return null;
+      fs.accessSync(filePath, fs.constants.R_OK);
+    }
+  }
+  return { realCwd, dev, ino, gitBoundary, inManagedContext };
 }
 
-export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string): Promise<RepoContext> {
+export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cwd: string, checkMergePolicyInputs = false): Promise<RepoContext> {
   const rootResult = await exec('git rev-parse --show-toplevel', {
     cwd,
     timeout: REPO_RESOLUTION_TIMEOUT_MS,
@@ -168,12 +184,13 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
 
   try {
     const repoRoot = fs.realpathSync.native(rootOutput);
-    const before = inspectCheckout(repoRoot, cwd);
+    const before = inspectCheckout(repoRoot, cwd, checkMergePolicyInputs);
     if (!before) return unresolved;
 
     let repoSlug: string | null = null;
     try {
-      const remote = await exec('git config --get remote.origin.url', {
+      // Git config otherwise accepts inherited config-file and repository overrides.
+      const remote = await exec('env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE git config --local --get remote.origin.url', {
         cwd: repoRoot,
         timeout: REPO_RESOLUTION_TIMEOUT_MS,
       });
@@ -183,9 +200,11 @@ export async function probeRepoContext(exec: ExtensionHarnessAdapter['exec'], cw
     }
 
     // Do not combine an origin result with stale checkout or config facts.
-    const after = inspectCheckout(repoRoot, cwd);
+    const after = inspectCheckout(repoRoot, cwd, checkMergePolicyInputs);
     if (!after || after.realCwd !== before.realCwd || after.dev !== before.dev || after.ino !== before.ino
-      || after.inManagedContext !== before.inManagedContext) return unresolved;
+      || after.inManagedContext !== before.inManagedContext
+      || after.gitBoundary.dev !== before.gitBoundary.dev || after.gitBoundary.ino !== before.gitBoundary.ino
+      || after.gitBoundary.ctimeMs !== before.gitBoundary.ctimeMs || after.gitBoundary.mtimeMs !== before.gitBoundary.mtimeMs) return unresolved;
     return { repoRoot, repoSlug, inManagedContext: after.inManagedContext };
   } catch {
     return unresolved;
@@ -525,18 +544,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
       if (!ready && !isMergeCapableCommand(event.command)) return undefined;
 
       const repoContext = await resolveRepoContextSafe(resolveRepoContext, event.cwd);
-      if (!repoContext?.repoRoot) {
-        const containsReady = ready || commandContainsGhPrReady(event.command);
-        if (!containsReady && !commandContainsGhPrMerge(event.command)) return undefined;
-        return {
-          result: {
-            output: `gh pr ${containsReady ? 'ready' : 'merge'} blocked: could not verify the checkout. Verify the Git root and any .devloops config before retrying.`,
-            exitCode: 1,
-            cancelled: false,
-            truncated: false,
-          },
-        };
-      }
+      if (!repoContext?.repoRoot) return undefined;
       const managedRepoSlug = repoContext.inManagedContext ? repoContext.repoSlug : null;
       const explicitRepo = ready
         ? extractRepoFlagFromGhPrReady(event.command)

@@ -19,13 +19,14 @@ export async function resolvePiBashGateFacts(
   readyGate: null;
 }> {
   const base = { command, role, enforceCoordinator: false as const, readyGate: null };
-  const repo = await probeRepoContext(exec, cwd).catch(() => null);
+  const checkMergePolicy = commandContainsGhPrMerge(command);
+  const repo = await probeRepoContext(exec, cwd, checkMergePolicy).catch(() => null);
   if (!repo?.repoRoot) {
     // An unresolved checkout cannot prove that the managed-repo rules are out of scope.
     return { ...base, repoSlug: null, managedRepoSlug: null, inManagedContext: true, humanMergeOnly: true };
   }
   const { repoRoot, repoSlug, inManagedContext } = repo;
-  const humanMergeOnly = inManagedContext && commandContainsGhPrMerge(command) && await loadDevLoopConfigStrict({ repoRoot })
+  const humanMergeOnly = inManagedContext && checkMergePolicy && await loadDevLoopConfigStrict({ repoRoot })
     .then(({ config }) => resolveHumanMergeOnly(config))
     .catch(() => true);
   return { ...base, repoSlug, managedRepoSlug: inManagedContext ? repoSlug : null, inManagedContext, humanMergeOnly };

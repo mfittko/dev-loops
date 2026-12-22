@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, test } from "bun:test";
 import { decideBashGateDeny } from "@dev-loops/core/loop/bash-gate-decisions";
 import { resolvePiBashGateFacts } from "../../extension/bash-gate-facts.ts";
+import { probeRepoContext } from "../../extension/post-merge-update.ts";
 import extension from "../../extension/index.ts";
 import { createPiExtensionAdapter } from "../../extension/pi-extension-adapter.ts";
 import { decidePiToolCall } from "../../extension/readonly-role-gate.ts";
@@ -31,18 +32,18 @@ fs.mkdirSync(cwd);
 fs.writeFileSync(config, mergeAllowedConfig);
 
 const rootProbe = "git rev-parse --show-toplevel";
-const remoteProbe = "git config --get remote.origin.url";
+const remoteProbe = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE git config --local --get remote.origin.url";
 const assertProbe = (bin, argv, options, command, dir) => {
   assert.equal(bin, "bash");
   assert.deepEqual(argv, ["-lc", command]);
   assert.deepEqual(options, { cwd: dir, timeout: 5000 });
 };
-function exec(bin, argv, options) {
+function exec(bin, argv, options, probeEnv = env) {
   const command = argv[1];
   const isRoot = command === rootProbe;
   assertProbe(bin, argv, options, isRoot ? rootProbe : remoteProbe, isRoot ? cwd : root);
-  // Run real Git without sourcing the test runner's login files.
-  const result = git(isRoot ? ["rev-parse", "--show-toplevel"] : ["config", "--get", "remote.origin.url"], options.cwd);
+  // Run the actual probe without sourcing the test runner's login files.
+  const result = spawnSync(bin, ["--noprofile", "--norc", "-c", command], { ...options, env: probeEnv, encoding: "utf8" });
   if (result.error) throw result.error;
   return { code: result.status, stdout: result.stdout, stderr: result.stderr, killed: false };
 }
@@ -65,6 +66,7 @@ function claude(command, role, vars) {
 const waitRule = "COPILOT-FOLLOWUP-WAIT-TOOLS";
 const bodyRule = "ADR-TRIPWIRE-STANDING-WAIVER";
 const bodyWrite = `gh api repos/${slug}/pulls/5 -f body=example`;
+const foreignBodyWrite = bodyWrite.replace(slug, "elsewhere/repo");
 for (const [command, rule, role] of [
   ["gh api graphql -f query='mutation { resolveReviewThread }'", "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER", "developer"],
   ["gh pr comment 5 --body '/copilot'", "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY"],
@@ -159,7 +161,7 @@ test("Pi rejects an apparent ancestor root that skips a nearer checkout boundary
   }
 });
 
-for (const change of ["cwd retargeted", "config added", "checkout replaced"]) {
+for (const change of ["cwd retargeted", "config added", "checkout replaced", "git pointer replaced"]) {
   test(`Pi revalidates the checkout after the origin lookup: ${change}`, async () => {
     const scratch = fs.mkdtempSync(path.join(root, "origin-race-"));
     const unmanaged = path.join(scratch, "unmanaged");
@@ -171,9 +173,17 @@ for (const change of ["cwd retargeted", "config added", "checkout replaced"]) {
       assert.equal(init.status, 0, init.stderr);
       fs.symlinkSync(unmanaged, alias);
       const calls = [];
+      let replacePointer = false;
+      if (change === "git pointer replaced") {
+        fs.writeFileSync(path.join(unmanaged, ".devloops.yaml"), mergeAllowedConfig);
+        assert.equal(git(["remote", "add", "origin", `https://github.com/${slug}.git`], unmanaged).status, 0);
+        const other = path.join(scratch, "other");
+        fs.mkdirSync(other);
+        assert.equal(git(["init", "-q", "--separate-git-dir", path.join(scratch, "other-git-dir")], other).status, 0);
+      }
       const adapter = createPiExtensionAdapter({ exec: async (...args) => {
         calls.push(args);
-        if (calls.length === 1) {
+        if (args[1][1] === rootProbe) {
           assertProbe(...args, rootProbe, alias);
           const result = git(["rev-parse", "--show-toplevel"], alias);
           return { code: result.status, stdout: result.stdout };
@@ -185,13 +195,23 @@ for (const change of ["cwd retargeted", "config added", "checkout replaced"]) {
         } else if (change === "config added") {
           fs.writeFileSync(path.join(unmanaged, ".devloops.yaml"), mergeAllowedConfig);
           throw new Error("origin lookup failed");
-        } else {
+        } else if (change === "checkout replaced") {
           fs.renameSync(unmanaged, `${unmanaged}-old`);
           fs.mkdirSync(unmanaged);
           fs.copyFileSync(path.join(`${unmanaged}-old`, ".git"), path.join(unmanaged, ".git"));
+        } else {
+          if (replacePointer) fs.renameSync(path.join(scratch, "other", ".git"), path.join(unmanaged, ".git"));
+          else return { code: 0, stdout: `https://github.com/${slug}.git\n` };
         }
         return { code: 0, stdout: "https://github.com/elsewhere/repo.git\n" };
       } });
+      if (change === "git pointer replaced") {
+        const facts = await resolvePiBashGateFacts(adapter.exec, alias, foreignBodyWrite, null);
+        assert.equal(facts.managedRepoSlug, slug);
+        assert.equal(decideBashGateDeny(facts), null);
+        replacePointer = true;
+        calls.length = 0;
+      }
       assertPiFactsFailClosed(await resolvePiBashGateFacts(adapter.exec, alias, bodyWrite, null));
       assert.equal(calls.length, 2);
     } finally {
@@ -244,6 +264,48 @@ test("Pi rejects a config symlink to a FIFO before loading merge policy", { skip
   }
 });
 
+for (const relativePath of ["package.json", ".pi/dev-loop/defaults.yaml"]) {
+  test(`Pi refuses to read a merge-policy pipe at ${relativePath}`, { skip: process.platform === "win32" }, async () => {
+    const file = path.join(root, relativePath);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const fifo = path.join(root, "merge-policy-pipe");
+    const result = spawnSync("mkfifo", [fifo], { encoding: "utf8", timeout: 5000 });
+    assert.equal(result.status, 0, result.stderr);
+    const adapter = createPiExtensionAdapter({ exec });
+    const merge = "gh pr merge 5";
+    try {
+      fs.writeFileSync(file, relativePath === "package.json" ? "{}\n" : "version: 1\n");
+      const control = await resolvePiBashGateFacts(adapter.exec, cwd, merge, null);
+      assert.equal(decideBashGateDeny(control)?.ruleId, "RAW-GH-PR-MERGE-BYPASS");
+      fs.unlinkSync(file);
+      fs.symlinkSync(fifo, file);
+      // Exercise the real pipe only through the metadata probe so a regression cannot hang the suite.
+      assert.equal((await probeRepoContext(adapter.exec, cwd, true)).repoRoot, null);
+      fs.unlinkSync(file);
+      fs.symlinkSync(os.devNull, file);
+      assertPiFactsFailClosed(await resolvePiBashGateFacts(adapter.exec, cwd, merge, null), merge, "STOP-HUMAN-MERGE-001");
+    } finally {
+      fs.rmSync(file, { force: true });
+      fs.rmSync(fifo, { force: true });
+    }
+  });
+}
+
+test("Pi scopes managed body writes to the checkout origin despite inherited Git config", async () => {
+  const GIT_CONFIG = path.join(root, "external-git-config");
+  fs.writeFileSync(GIT_CONFIG, '[remote "origin"]\n  url = https://github.com/elsewhere/repo.git\n');
+  try {
+    const adapter = createPiExtensionAdapter({ exec: (...args) => exec(...args, { ...env, GIT_CONFIG }) });
+    const managed = await resolvePiBashGateFacts(adapter.exec, cwd, bodyWrite, null);
+    assert.equal(managed.managedRepoSlug, slug);
+    assert.equal(decideBashGateDeny(managed)?.ruleId, bodyRule);
+    const foreign = await resolvePiBashGateFacts(adapter.exec, cwd, foreignBodyWrite, null);
+    assert.equal(decideBashGateDeny(foreign), null);
+  } finally {
+    fs.rmSync(GIT_CONFIG);
+  }
+});
+
 test("an interrupted origin lookup cannot establish a foreign target", async () => {
   const calls = [];
   const adapter = createPiExtensionAdapter({ exec: async (...args) => {
@@ -268,6 +330,25 @@ test("Pi refuses a malformed Bash tool call", async () => {
 test("Pi uses the resolved origin to scope raw body writes", async () => {
   assert.deepEqual(await pi(bodyWrite.replace(slug, "elsewhere/repo")), { block: false });
 });
+
+for (const [command, rule] of [
+  ["gh pr merge 42", "STOP-HUMAN-MERGE-001"],
+  ["gh pr ready 42", "GATE-COMMENT-DRAFT-REQUIREMENTS"],
+]) {
+  test(`Pi tool_call denies ${command} outside a checkout`, async () => {
+    const events = new Map();
+    extension({
+      on: (event, handler) => events.set(event, handler), registerCommand() {},
+      exec: async (...args) => {
+        assertProbe(...args, rootProbe, cwd);
+        return { code: 128, stdout: "" };
+      },
+    });
+    const result = await events.get("tool_call")({ toolName: "bash", input: { command } }, { cwd });
+    assert.equal(result.block, true);
+    assert.match(result.reason, new RegExp(rule));
+  });
+}
 
 test("Pi leaves ready unprobed and raw merge denied, including the human-only invariant", async () => {
   const merge = "gh pr merge 5";

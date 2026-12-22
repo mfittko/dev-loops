@@ -302,6 +302,10 @@ test("only an untagged session's bash call that names the merge script writes a 
     await callWith("base prompt", command, "bash", childEnv, "child-1");
     await callAs(undefined, "ls");
     assert.equal(count(), 0);
+    const denied = await callAs(undefined, `${command} && while test -f pending; do sleep 1; done`);
+    assert.equal(denied.block, true);
+    assert.match(denied.reason, /COPILOT-FOLLOWUP-WAIT-TOOLS/);
+    assert.equal(count(), 0, "a shared denial must not leave a grant");
     assert.deepEqual(await callAs(undefined, command), { block: false });
     assert.equal(count(), 1);
     assert.equal(fs.readFileSync(path.join(owner, fs.readdirSync(owner)[0]), "utf8"), command);

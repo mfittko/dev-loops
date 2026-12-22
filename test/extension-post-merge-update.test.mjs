@@ -1260,6 +1260,7 @@ test("AC3a: an explicit --repo proven foreign to the managed slug passes through
 });
 
 // Exercise the real .devloops-presence bridge (probeRepoContext) with only Git exec stubbed.
+const localOriginProbe = "env -u GIT_CONFIG -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE git config --local --get remote.origin.url";
 
 function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.git" } = {}) {
   const calls = [];
@@ -1268,7 +1269,7 @@ function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.
     if (command === "git rev-parse --show-toplevel") {
       return { code: 0, stdout: `${repoRoot}\n`, stderr: "", killed: false };
     }
-    if (command === "git config --get remote.origin.url") {
+    if (command === localOriginProbe) {
       return { code: 0, stdout: `${remoteUrl}\n`, stderr: "", killed: false };
     }
     if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
@@ -1328,27 +1329,21 @@ test("real .devloops-presence bridge stays off (gh pr ready passes through) when
   }
 });
 
-test("user_bash refuses standalone and chained GitHub operations after an ambiguous repo probe", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ambiguous-root-"));
-  try {
-    await writeFile(path.join(tempDir, ".devloops.yaml"), "{}\n");
-    const { exec, calls } = createFakeGitExec(`\n${tempDir}`);
-    const hook = createPostMergeUpdateHook({ exec });
-    for (const [command, verb] of [
-      ["gh pr ready 42", "ready"],
-      ["gh pr merge 42", "merge"],
-      ["git merge origin/main && gh pr ready 42", "ready"],
-    ]) {
-      const { result } = await hook.onUserBash({ command, cwd: tempDir }) ?? {};
-      assert.equal(result?.exitCode, 1, command);
-      assert.match(result.output, new RegExp(`gh pr ${verb} blocked:.*checkout`));
+for (const command of ["gh pr merge 42 --repo owner/project", "gh pr ready 42 -R example/project"]) {
+  test(`user_bash passes through ${command} outside a checkout`, async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-no-checkout-"));
+    try {
+      const hook = createPostMergeUpdateHook({ exec: async (probe, options) => {
+        assert.equal(probe, "git rev-parse --show-toplevel");
+        assert.equal(options.cwd, tempDir);
+        return { code: 128, stdout: "" };
+      }, runCommand: async () => assert.fail("the hook must not execute the operator command") });
+      assert.equal(await hook.onUserBash({ command, cwd: tempDir }), undefined);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
     }
-    assert.equal(await hook.onUserBash({ command: "git merge origin/main", cwd: tempDir }), undefined);
-    assert.deepEqual(calls.map(({ command }) => command), Array(4).fill("git rev-parse --show-toplevel"));
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
+  });
+}
 
 test("probeRepoContext preserves the known checkout when the managed repo's remote-url lookup rejects", async () => {
   // A rejected remote lookup must not discard the known repo root and config presence.
@@ -1361,7 +1356,7 @@ test("probeRepoContext preserves the known checkout when the managed repo's remo
       if (command === "git rev-parse --show-toplevel") {
         return { code: 0, stdout: `${tempDir}\n`, stderr: "", killed: false };
       }
-      if (command === "git config --get remote.origin.url") {
+      if (command === localOriginProbe) {
         throw new Error("spawn ETIMEDOUT");
       }
       if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
