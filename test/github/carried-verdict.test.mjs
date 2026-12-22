@@ -315,6 +315,12 @@ test("auditGateEvidence reports a recorded base-only pre_approval carry as prese
     assert.deepEqual(read.missing, ["pre_approval_gate"]);
     assert.equal(read.preApprovalGate.carriedFrom, null);
   }
+
+  // The current head's own marker wins over a newer clean verdict at the origin head.
+  const blocked = { id: 4, body: renderGateReviewCommentBody({ gate: "pre_approval_gate", headSha: cur, repo: REPO, verdict: "blocked", findingsSummary: "one", nextAction: "fix" }), user: MAINTAINER, author_association: "MEMBER", created_at: "2025-12-31T00:00:00Z" };
+  const own = await audit(record(MAINTAINER, "MEMBER"), blocked);
+  assert.deepEqual(own.missing, ["pre_approval_gate"]);
+  assert.equal(own.preApprovalGate.carriedFrom, null);
 });
 
 // A converged draft_gate record at A names the fixer commit F; it carries from F, while any other marker carries from its own head.

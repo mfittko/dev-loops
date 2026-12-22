@@ -155,7 +155,9 @@ export async function auditGateEvidence(options, { env = process.env, ghCommand 
     preApprovalGate.headSha !== null &&
     currentHeadSha.startsWith(preApprovalGate.headSha);
   preApprovalGate.carriedFrom = null;
-  if (!preApprovalCurrentHead && preApprovalGate.verdict === "clean") {
+  // The current head's own marker wins over any carry, as in `loop gate-coordination`.
+  if (!preApprovalCurrentHead && preApprovalGate.verdict === "clean"
+    && !summarizeGateReviewCommentMarkers(comments, { headSha: currentHeadSha }).pre_approval_gate) {
     // Read-only: no `record`, so only a carry the coordination path recorded counts.
     const carried = await carryFromPostedVerdict(summarizeGateReviewCommentMarkers(comments).pre_approval_gate, {
       gate: "pre_approval_gate", repo, pr, currentHeadSha, repoRoot, env, comments,
