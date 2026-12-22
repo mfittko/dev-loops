@@ -922,6 +922,8 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "git log --grep=repeat",
     "repeat 3 echo sleep",
     "select x in a; do echo sleep; done",
+    "jq -r '.[] | select(.ok) | .cmd' f | bash; sleep 5",
+    "bash x.sh --jq '.[] | select(.ok)'; sleep 5",
     'echo "while true; do nohup sleep 5; done"',
     "nice -n 10 sleep 5",
     "for f in a b; do echo $f; done",

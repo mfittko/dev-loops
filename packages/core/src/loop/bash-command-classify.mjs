@@ -1839,7 +1839,8 @@ export function commandIsSleepLoop(command) {
     return { j: k + j, head };
   };
   const base = (w) => w.replace(/^[<>]?\(+/, "").replace(/^.*\//, "");
-  const LOOP = /^(?:while|until|for|select|foreach)(?:$|\()/;
+  // `select` and `foreach` match as whole words only: `select(.ok)` in a jq filter is no loop.
+  const LOOP = /^(?:(?:while|until|for)(?:$|\()|(?:select|foreach)$)/;
   const flat = (segs, text) => {
     for (const seg of segs) {
       const words = seg.words.map((w) => w.value);
