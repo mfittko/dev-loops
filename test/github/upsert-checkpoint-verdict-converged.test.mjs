@@ -6,7 +6,8 @@ import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 
@@ -68,6 +69,8 @@ function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = e
   return async (cmd, args = [], _env, stdin = "") => {
     if (cmd === "git") return { code: 0, stdout: ownShas, stderr: "" };
     const a = args.join(" ");
+    // The closing reference of a release fixture: a refined linked issue.
+    if (a.startsWith("issue view")) return { code: 0, stdout: JSON.stringify({ number: 9, body: "## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| it works | tests pass |\n\n## Non-goals\n\n- n/a\n" }) + "\n", stderr: "" };
     if (a.includes("pulls/17/reviews/55") && a.includes("PUT")) {
       puts.push(String(stdin ?? ""));
       return { code: 0, stdout: '{"id":55,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-55"}\n', stderr: "" };
@@ -225,18 +228,81 @@ test("--converged-json is refused for any gate other than draft_gate and any ver
 // ADR 0271 (GATE-EXEC-NO-DEAD-END): a round whose act items are all PR-body items clears with no commit.
 const EDITED_BODY = `${DEFAULT_TEST_PR_BODY}\nEdited for the cap round.`;
 // ledgerTmpRoot puts the findings ledger and the prior rounds under another tmp root than the cap-round context (the main checkout versus the reviewed worktree).
-async function bodyOnlyPost(tempDir, { findings, actList = findings, fixer = A, input = {}, overallVerdict = "clean", reviewedBody = DEFAULT_TEST_PR_BODY, runChildOptions = {}, ledgerTmpRoot, priorRounds = 3, checkBaseFreshness }) {
-  const ledgerPath = ledgerTmpRoot ? path.join(ledgerTmpRoot, "gate-findings", "owner-repo", "pr-17", "ledger.json") : undefined;
-  const ctx = path.join(capOnRoot, buildGateContextPath({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, tmpRoot: "tmp" }));
+// The round context's pr-body read and the retained reviewed body file beside it (`retained: null` writes no file).
+async function writeReviewedRead(root, body, { tmpRoot = "tmp", retained = body } = {}) {
+  const id = { repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, tmpRoot };
+  const ctx = path.resolve(root, buildGateContextPath(id));
+  const file = path.resolve(root, buildGateArtifactPath({ ...id, suffix: `.pr-body-${prBodySha256(body).slice(0, 12)}.md` }));
   await mkdir(path.dirname(ctx), { recursive: true });
-  await writeFile(ctx, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(reviewedBody) }] }), "utf8");
+  await writeFile(ctx, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(body) }] }), "utf8");
+  await rm(file, { force: true });
+  if (retained !== null) await writeFile(file, retained, "utf8");
+  return async () => { await rm(ctx, { force: true }); await rm(file, { force: true }); };
+}
+
+async function bodyOnlyPost(tempDir, { findings, actList = findings, fixer = A, input = {}, overallVerdict = "clean", reviewedBody = DEFAULT_TEST_PR_BODY, retained, contextTmpRoot, runChildOptions = {}, ledgerTmpRoot, priorRounds = 3, checkBaseFreshness }) {
+  const ledgerPath = ledgerTmpRoot ? path.join(ledgerTmpRoot, "gate-findings", "owner-repo", "pr-17", "ledger.json") : undefined;
+  const cleanup = await writeReviewedRead(capOnRoot, reviewedBody, { tmpRoot: contextTmpRoot, retained });
   let out;
   await withPriorRounds(priorRounds, async () => {
-    out = await post(tempDir, { findings, overallVerdict, converged: { fixerCommit: fixer, actList, bodyOnly: true, ...input }, root: capOnRoot, ledgerPath, runChildOptions: { currentHead: fixer, liveBody: EDITED_BODY, ...runChildOptions }, checkBaseFreshness });
+    out = await post(tempDir, { findings, overallVerdict, converged: { fixerCommit: fixer, actList, bodyOnly: true, ...input }, root: capOnRoot, ledgerPath, extraArgs: contextTmpRoot ? ["--context-tmp-root", contextTmpRoot] : [], runChildOptions: { currentHead: fixer, liveBody: EDITED_BODY, ...runChildOptions }, checkBaseFreshness });
   }, ledgerTmpRoot);
-  await rm(ctx, { force: true });
+  await cleanup();
   return out;
 }
+
+const TICKED_BODY = DEFAULT_TEST_PR_BODY.replace("- [ ] covered by the test", "- [x] covered by the test");
+
+async function assertRefused(tempDir, reason, opts) {
+  const out = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], ...opts });
+  assert.match(out.error ?? "", new RegExp(`^${reason}:`), out.error);
+  assert.equal(out.puts.length, 0, "nothing is posted");
+  return out.error;
+}
+
+test("body-only: a checkbox tick alone refuses body_unchanged and makes no PUT", async () => {
+  await withTempDir(async (tempDir) => {
+    assert.notEqual(TICKED_BODY, DEFAULT_TEST_PR_BODY);
+    await assertRefused(tempDir, "body_unchanged", { runChildOptions: { liveBody: TICKED_BODY } });
+  }, { prefix: "dev-loops-converged-tick-" });
+});
+
+test("body-only: a tick plus a real PR-body edit posts the converged record", async () => {
+  await withTempDir(async (tempDir) => {
+    const { result, body, error } = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], runChildOptions: { liveBody: `${TICKED_BODY}\nA real edit.` } });
+    assert.equal(error, undefined);
+    assert.equal(result.action, "updated");
+    assert.match(body, /\*\*Converged:\*\*/);
+  }, { prefix: "dev-loops-converged-tick-edit-" });
+});
+
+test("body-only: the deferral release of the reviewed body, with or without a tick, refuses body_unchanged", async () => {
+  await withTempDir(async (tempDir) => {
+    const reviewedBody = `${DEFAULT_TEST_PR_BODY}\nCloses #9`;
+    for (const base of [reviewedBody, `${TICKED_BODY}\nCloses #9`]) {
+      const liveBody = releaseClosingRefs(base, { ownRepo: "owner/repo", issue: 9, pr: 17 });
+      assert.notEqual(liveBody, base);
+      await assertRefused(tempDir, "body_unchanged", { reviewedBody, runChildOptions: { liveBody } });
+    }
+  }, { prefix: "dev-loops-converged-release-" });
+});
+
+test("body-only: a missing or non-matching retained reviewed body refuses body_read_unrecorded and names the recovery", async () => {
+  await withTempDir(async (tempDir) => {
+    for (const retained of [null, "corrupted\n"]) {
+      const error = await assertRefused(tempDir, "body_read_unrecorded", { retained });
+      assert.match(error, /fix the items with a commit and push it; the next draft_gate round runs at the new head/);
+    }
+  }, { prefix: "dev-loops-converged-retained-" });
+});
+
+test("body-only: the context and the retained reviewed body are found under --context-tmp-root", async () => {
+  await withTempDir(async (tempDir) => {
+    const { result, error } = await bodyOnlyPost(tempDir, { findings: [bodyFinding("medium", 1)], contextTmpRoot: path.join(tempDir, "ctx-tmp") });
+    assert.equal(error, undefined);
+    assert.equal(result.action, "updated");
+  }, { prefix: "dev-loops-converged-ctxroot-" });
+});
 
 test("body-only: --converged-json needs the existing draft_gate comment at A", async () => {
   await withTempDir(async (tempDir) => {
@@ -354,9 +420,7 @@ test("an inline converged post is refused when A qualifies for inline review but
     assert.equal(liveConfig.split("\n  draft:\n")[1]?.split(/\n {2}\S/)[0].includes("maxReviewRounds"), false, "the live draft block sets no maxReviewRounds of its own");
     await writeFile(path.join(gitRepo, ".devloops"), capOff, "utf8");
     A = headA; FIX = headB;
-    const ctx = path.join(gitRepo, buildGateContextPath({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, tmpRoot: "tmp" }));
-    await mkdir(path.dirname(ctx), { recursive: true });
-    await writeFile(ctx, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(DEFAULT_TEST_PR_BODY) }] }), "utf8");
+    await writeReviewedRead(gitRepo, DEFAULT_TEST_PR_BODY);
     await withTempDir(async (tempDir) => {
       const findings = [bodyFinding("low", 1)];
       const { error, puts } = await post(tempDir, { findings, converged: { fixerCommit: headB, actList: findings, bodyOnly: true }, root: gitRepo, runChildOptions: { liveBody: EDITED_BODY } });
