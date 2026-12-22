@@ -3481,7 +3481,7 @@ test("buildFanoutEnforcement (#1972, AC4): angle-layer config fails closed with 
   }
 });
 
-test("buildFanoutEnforcement: a broken BASE layer (.pi/dev-loop/defaults) on the invoking checkout does not force a fallback away from a validly-parsed HEAD .devloops override", async () => {
+test("buildFanoutEnforcement: a broken .pi/dev-loop/defaults on the invoking checkout fails closed with a valid head .devloops", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-head-config-base-layer-broken-"));
   try {
     const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -3527,47 +3527,21 @@ test("buildFanoutEnforcement: a broken BASE layer (.pi/dev-loop/defaults) on the
     const headSha = g("rev-parse", "HEAD").trim();
     g("checkout", "-q", baseSha); // invoking checkout: base .devloops on disk
 
-    // The invoking checkout's own BASE layer (.pi/dev-loop/defaults) is
-    // malformed — unrelated to, and independent from, the HEAD .devloops
-    // override's own validity. This is read from `repoRoot` on disk in BOTH
-    // the invoking config load and the head-resolved config load, so it
-    // cannot be "fixed" by falling back; falling back on it would only
-    // discard the validly-parsed HEAD override.
+    // The invoking checkout's `.pi/dev-loop/defaults` is malformed. The head
+    // angle load reads it from disk, so it fails closed even though the head
+    // `.devloops` is valid.
     await mkdir(path.join(dir, ".pi", "dev-loop"), { recursive: true });
     await writeFile(path.join(dir, ".pi", "dev-loop", "defaults.yaml"), "gates: [unterminated", "utf8");
 
-    const ledgerDir = path.join(dir, "tmp", "gate-findings", "owner-repo", "pr-1977");
-    await mkdir(ledgerDir, { recursive: true });
-    await writeFile(
-      path.join(ledgerDir, `pre_approval_gate-${headSha}.json`),
-      `${JSON.stringify({
-        gate: "pre_approval_gate", headSha, findings: [],
-        provenance: {
-          distinctReviewers: 1,
-          perAngle: [
-            { angle: "dry", reviewer: "review-a" },
-            { angle: "head-mandatory", reviewer: "review-a" },
-            { angle: "pr-checklist", reviewer: "review-a" },
-          ],
-        },
-      })}\n`,
-      "utf8",
-    );
-
     const { config } = await loadDevLoopConfig({ repoRoot: dir });
-    const marker = { visible: true, headSha, executionMode: "fanout_fanin" };
-    const enforcement = await buildFanoutEnforcement({
-      repo: "owner/repo", pr: 1977, currentHeadSha: headSha,
-      draftGateMarker: { visible: false }, preApprovalGateMarker: marker,
-      config, cwd: dir, hasFullLabel: false,
-    });
-    const gate = enforcement.gates.find((entry) => entry.name === "pre_approval_gate");
-    // Resolved from the HEAD .devloops, not the invoking (base) checkout's —
-    // the broken base layer must not have triggered a fallback.
-    assert.ok(gate.mandatoryAngles.includes("head-mandatory"), JSON.stringify(gate.mandatoryAngles));
-    // The invoking floor (no base ref name) still applies to mandatory angles; the pool stays the head's.
-    assert.ok(!gate.anglePool.includes("base-mandatory"), JSON.stringify(gate.anglePool));
-    assert.ok(gate.provenance, "a ledger conformant with the HEAD config still validates");
+    await assert.rejects(
+      buildFanoutEnforcement({
+        repo: "owner/repo", pr: 1977, currentHeadSha: headSha,
+        draftGateMarker: { visible: false }, preApprovalGateMarker: { visible: true, headSha, executionMode: "fanout_fanin" },
+        config, cwd: dir, hasFullLabel: false,
+      }),
+      (error) => error.code === "config_load_failed" && error.message.includes("defaults.yaml"),
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -3909,6 +3883,15 @@ test("base defaults: a schema-invalid base defaults file fails closed with confi
   const invalid = "version: 1\ngates:\n  requireFanoutEvidence: notabool\n";
   await withFloorRepo({ base: null, head: null, baseDefaults: invalid }, async ({ enforce }) => {
     await assert.rejects(enforce(["dry"]), baseRefused("main"));
+  });
+});
+
+test("base defaults: a schema-invalid disk defaults file fails the head angle load with its own message", async () => {
+  await withFloorRepo({ base: MANDATORY_SEC, head: MANDATORY_SEC }, async ({ dir, enforce }) => {
+    await writeDefaults(dir, "version: 1\ngates:\n  requireFanoutEvidence: notabool\n");
+    await assert.rejects(enforce(["dry", "sec", "pr-checklist"]), (error) => error.code === "config_load_failed"
+      && error.message.includes("defaults.yaml")
+      && !error.message.includes("base config at"));
   });
 });
 

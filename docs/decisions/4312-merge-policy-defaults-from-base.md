@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-22 ([issue 4312](https://github.com/mfittko/dev-loops/issues/4312)). Amends [4127](4127-detector-policy-config-from-base.md).
+Accepted, 2026-12-22 ([issue 4312](https://github.com/mfittko/dev-loops/issues/4312)). Amends [4127](4127-detector-policy-config-from-base.md) and [4113](4113-mandatory-angle-floor-from-base.md).
 
 ## Context
 

@@ -895,7 +895,7 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  * reads do (those are gitignored tmp/ files, not git objects).
  * @returns {{ ok: true, raw: string|null, path: string } | { ok: false }}
  *   `ok: false` means either the COMMIT itself isn't resolvable locally
- *   (never fetched anywhere sharing this .git) OR a `.devloops` that DOES
+ *   (never fetched anywhere sharing this .git) OR a `baseName` file that DOES
  *   exist at this ref failed to read for some other reason (oversized blob,
  *   object-store error) — either way the caller decides: the checkpoint
  *   detector falls back to its policy config for the head read
@@ -903,7 +903,7 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  *   refuses with `configError`. Never silently take DEFAULTS in place of
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
- *   this ref — a legitimate "PR head has no primary override" state, not a
+ *   this ref — the commit holds no such file, a legitimate state and not a
  *   failure.
  */
 export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops") {
@@ -959,8 +959,8 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
  * extensionDefaults come from the running toolchain and `.pi/dev-loop/defaults`
  * from `repoRoot` on disk — only the `.devloops` primary-override layer is
  * re-sourced from the head commit. Falls back to `policyConfig` only when the
- * head commit is not resolvable locally; an invalid head `.devloops` throws
- * config_load_failed.
+ * head commit is not resolvable locally; an invalid head `.devloops` or disk
+ * `.pi/dev-loop/defaults` throws config_load_failed.
  */
 async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDeclaredKeys = [] }) {
   if (typeof headSha !== "string" || headSha.trim().length === 0) {
@@ -974,9 +974,12 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDe
     repoRoot,
     devloopsOverride: { raw: source.raw, path: source.path },
   });
+  // A disk defaults error fails closed here: with a base ref name the policy load
+  // does not read that file, and a dropped layer can lose a mandatory angle.
+  assertConfigLoaded({ ...loaded, errors: (loaded.errors ?? []).filter((e) => e.layer === "defaults") });
   // A HEAD-ATTRIBUTABLE error (the head override itself, or the final merged
   // validation it can break) fails closed with config_load_failed; never fall
-  // back to the policy config. Errors in the other layers are not the head's
+  // back to the policy config. Extension defaults errors are not the head's
   // concern.
   const headAttributable = (error) => error.layer === "devloops" || error.layer === "merged";
   const headErrors = (loaded.errors ?? []).filter(headAttributable);

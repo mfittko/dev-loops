@@ -257,7 +257,8 @@ worktree). The config sources of a valid fan-out are split per key:
   `.devloops` cannot remove a base mandatory angle through `enabled: false` or by dropping
   `mandatory: true`. The extension defaults come from the running toolchain. The head angle layer
   takes `.pi/dev-loop/defaults` from the invoking checkout's disk. An entry disabled there removes
-  the angle from the head set and leaves the base set unchanged.
+  the angle from the head set. With `--base-ref-name`, the base set stays unchanged. Without it,
+  the entry also leaves the base set.
 - The angle pool and `gates.fanout.groups` come from the **PR HEAD commit's committed `.devloops`**.
 - With `--base-ref-name`, gate activation (`required`), the `gates.fanout.sizeTiers` switch and
   the reviewer floor come from `origin/<baseRefName>`. Without one, they come from the invoking
