@@ -42,6 +42,7 @@ import {
   commandContainsRawPrBodyEdit,
   commandContainsRawPrBodyApiWrite,
   commandContainsDetachedWaitTool,
+  commandIsBoundedSleepLoop,
   commandContainsInlineInterpreter,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
@@ -2329,4 +2330,66 @@ test("shellWriteTargets reads every output redirect base with a trailing `|` or 
   }
   assert.deepEqual(shellWriteTargets("echo x >| f; rm src/a.mjs"), [w("f"), w("src/a.mjs", "remove")]);
   for (const command of ["echo x >&2", "echo x 2>&1", "echo x >&-"]) assert.deepEqual(shellWriteTargets(command), [], command);
+});
+
+const BOUNDED_EXAMPLE = "for i in {1..40}; do test -s result.json && break; sleep 4; done";
+
+test("commandContainsDetachedWaitTool allows a for loop with literal rounds and sleeps up to 170 seconds", () => {
+  for (const cmd of [
+    BOUNDED_EXAMPLE,
+    "for i in {1..170}; do test -f f && break; sleep 1; done",
+    "for i in {5..1}; do pgrep -x foo || break; sleep 2; done",
+    "for i in {1..30}; do grep -q done log.txt 2>/dev/null && break; sleep 5; done",
+    "for i in {1..3}\ndo\n  echo $i >/dev/null 2>&1\n  sleep 1\ndone",
+  ]) assert.equal(commandContainsDetachedWaitTool(cmd), false, cmd);
+});
+
+test("commandContainsDetachedWaitTool keeps the deny for every sleep loop that is not bounded", () => {
+  const body = (inner) => `for i in {1..3}; do ${inner}; sleep 1; done`;
+  for (const cmd of [
+    "for i in $(seq 1 40); do sleep 1; done",
+    "for i in 1 2 3; do sleep 1; done",
+    "for ((i=0;i<3;i++)); do sleep 1; done",
+    "for i in {1..40..2}; do sleep 1; done",
+    "for i in {1..$n}; do sleep 1; done",
+    "for i in {1..3}; do sleep $d; done",
+    "for i in {1..3}; do sleep 4s; done",
+    "for i in {1..3}; do sleep 1 2; done",
+    "for i in {1..10}; do [ -s f ] && break; sleep 0.5; done",
+    "for i in {1..1000000}; do sleep 0.0001; done",
+    "for i in {1..171}; do sleep 1; done",
+    "for i in {1..43}; do sleep 4; done",
+    "for i in {1..3}; do sleep 9999; done",
+    "for i in {1..40}; do test -f f && break; sleep 4; done; sleep 1",
+    "for i in {1..3}; do for j in {1..3}; do sleep 1; done; done",
+    body("sh -c 'sleep 1'"),
+    body("echo `date`"),
+    "for i in {1..3}; do gh pr view 5 && break; sleep 1; done",
+    body("curl -s u"),
+    body("git ls-remote o"),
+    body("node scripts/x.mjs"),
+    body("dev-loops-run --repo-root . scripts/loop/path-exists.mjs --path f"),
+    body("timeout 5 sleep 1"),
+    body("printf -v PATH x"),
+    body('[ "$(gh pr view 5)" = MERGED ]'),
+    body("grep -q x <(gh pr view 5)"),
+    body("ls /tmp(e:'gh pr view 5':)"),
+    body("[[ 'a[$(gh pr view 5)]' -eq 0 ]]"),
+    body("echo x > >(gh pr view 5)"),
+    body("echo x > out"),
+    body("test $'\\x28' = x"),
+    `PATH=/x; ${BOUNDED_EXAMPLE}`,
+    "for path in {1..3}; do sleep 1; done",
+    "for i in {1..3}; do sleep 1; done &",
+    "for i in {1..3}; do sleep 1; done <<'EOF'\nx\nEOF",
+  ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
+  // A loop wholly inside backticks is the accepted gap of the sleep-loop ban; it is still no bounded loop.
+  assert.equal(commandIsBoundedSleepLoop(`echo \`${BOUNDED_EXAMPLE}\``), false);
+});
+
+test("commandContainsDetachedWaitTool denies a detached wait inside a bounded loop", () => {
+  for (const inner of ["nohup sleep 1;", "disown;", "node scripts/loop/probe-copilot-review.mjs --pr 5 &"]) {
+    const cmd = `for i in {1..3}; do ${inner} sleep 1; done`;
+    assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
+  }
 });

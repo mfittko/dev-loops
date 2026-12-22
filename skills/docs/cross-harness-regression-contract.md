@@ -74,7 +74,7 @@ fails closed at fan-out.
 
 | Rule | Claude Code | Pi |
 |---|---|---|
-| `COPILOT-FOLLOWUP-WAIT-TOOLS`: sleep loops are denied (`commandIsSleepLoop`; the owner rule defines the whole-command policy) | Claude enforced now (PreToolUse Bash-gate) | Pi not yet enforced; inherits when the Pi deny-set slices land |
+| `COPILOT-FOLLOWUP-WAIT-TOOLS`: sleep loops are denied (`commandIsSleepLoop`; the owner rule defines the whole-command policy), except a bounded `for i in {a..b}` local loop with at most 170 s of sleep (`commandIsBoundedSleepLoop`) | Claude enforced now (PreToolUse Bash-gate) | Pi not yet enforced; inherits when the Pi deny-set slices land |
 
 ## Comment trust predicate
 

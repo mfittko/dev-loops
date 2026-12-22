@@ -1846,6 +1846,42 @@ export function commandIsSleepLoop(command) {
   return heads.some((h) => LOOP.test(h ?? "")) && heads.includes("sleep");
 }
 
+/** The heads a bounded sleep loop may run; none of them can reach GitHub, so a GitHub poll stays denied. */
+const BOUNDED_LOOP_HEADS = new Set(["for", "break", "sleep", "test", "[", "grep", "pgrep", "jq", "echo"]);
+
+/**
+ * Whether COMMAND holds exactly one `for <letter> in {a..b}` loop whose sleep time is at most 170 seconds: rounds times the sum of all
+ * integer `sleep` arguments. Every other shape (substitution, parenthesis, assignment, bare `&`, redirect to a file, unlisted head) is not bounded.
+ * The bound covers sleep time only; a body command that blocks is not bounded.
+ * @param {string} command @returns {boolean}
+ */
+export function commandIsBoundedSleepLoop(command) {
+  const { segments, incomplete } = tokenizeShellCommand(command);
+  if (incomplete || /[()`]/.test(command)) return false;
+  let loops = 0;
+  let rounds = 0;
+  let slept = 0;
+  for (const seg of segments) {
+    if (seg.heredocs.length || seg.sep === "&") return false;
+    if (seg.words.some((w) => /[()`]/.test(w.value) || ENV_ASSIGNMENT_WORD_RE.test(w.value) || (w.op !== undefined && !/^(?:2?>\/dev\/null|2>&1)$/.test(w.value)))) return false;
+    let words = seg.words.filter((w) => w.op === undefined);
+    if (words[0]?.raw === "do") words = words.slice(1);
+    else if (words.length === 1 && words[0].raw === "done") words = [];
+    if (!words.length) continue;
+    const [head, ...args] = words.map((w) => w.value);
+    if (!BOUNDED_LOOP_HEADS.has(head)) return false;
+    if (head === "sleep") {
+      if (args.length !== 1 || !/^[1-9]\d*$/.test(args[0])) return false;
+      slept += Number(args[0]);
+    } else if (head === "for") {
+      const range = /^\{(-?\d+)\.\.(-?\d+)\}$/.exec(words[3]?.raw);
+      if (++loops > 1 || words.length !== 4 || !/^[a-z]$/.test(args[0]) || words[2].raw !== "in" || !range) return false;
+      rounds = Math.abs(Number(range[2]) - Number(range[1])) + 1;
+    }
+  }
+  return loops === 1 && rounds * slept <= 170;
+}
+
 /**
  * The probe commands of every `loop wait-until` call in COMMAND (`cli/index.mjs loop wait-until` and `scripts/loop/wait-until.mjs` spellings): the words after the literal `--`, joined as shell text.
  * `loop wait-until` runs that argv itself, so no segment head names it; the Bash gate classifies each probe as its own command (the way a wrapper head such as `xargs` is unwrapped).
@@ -1921,8 +1957,8 @@ const WAIT_PROBE_FAMILY_RE = new RegExp(
  *
  *   (1) `nohup`/`disown`/`tmux new-session`/`screen -dm` anywhere in a command segment — denied
  *       UNCONDITIONALLY, with NO wait/probe-family requirement.
- *   (2) Any loop that sleeps (`commandIsSleepLoop`), whatever its condition — denied UNCONDITIONALLY — it IS
- *       the backgrounding signal. A data heredoc body never counts.
+ *   (2) Any loop that sleeps (`commandIsSleepLoop`), whatever its condition, except a bounded `for` loop
+ *       (`commandIsBoundedSleepLoop`). A data heredoc body never counts.
  *   (3) OPTION-C, prevention-only scope: a bare `&` background (`commandHasBareBackgroundOperator`,
  *       including a `timeout …`/`env …`/`sh -c` wrapper of it) that ALSO references the wait/probe
  *       FAMILY anywhere in the command string (`WAIT_PROBE_FAMILY_RE`) — a coarse substring/family
@@ -1962,8 +1998,8 @@ export function commandContainsDetachedWaitTool(command) {
     return true;
   }
 
-  // (2) Unconditional sleep-loop ban — any loop that sleeps (commandIsSleepLoop).
-  if (commandIsSleepLoop(whole)) {
+  // (2) Sleep-loop ban: any loop that sleeps, except a bounded `for` loop.
+  if (commandIsSleepLoop(whole) && !commandIsBoundedSleepLoop(whole)) {
     return true;
   }
 
