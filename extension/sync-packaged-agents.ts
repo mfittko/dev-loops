@@ -100,12 +100,29 @@ function isInsideRenderedSet(resolvedFile: string, projectRoot: string): boolean
   return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
 }
 
+function readSelectedRender(target: string): string {
+  const expected = fs.lstatSync(target, { bigint: true });
+  if (!expected.isFile()) throw new Error("Selected render is not a regular file");
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const fd = fs.openSync(target, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    const opened = fs.fstatSync(fd, { bigint: true });
+    // The classified path wins. Recheck it for parent-directory changes before using the fd.
+    if (opened.dev !== expected.dev || opened.ino !== expected.ino || fs.realpathSync.native(target) !== target) {
+      throw new Error("Selected render changed before it could be read");
+    }
+    return fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Preflight for dev-loops checkouts only. Inspect the live `.pi/agents` set, bounded by the
  * packaged `*.agent.md` names. For workflow launches, inspect only the selected packaged name.
  * Missing files pass; raw `search`/`execute` or unreadable files refuse with `agent_set_not_rendered`.
- * The raw-source check follows symlinks, but the selected-file check requires a real path
- * inside the rendered directory and a complete header. Both use the same read and tool-list parse.
+ * The raw-source check follows symlinks. Availability uses a verified open file inside the
+ * rendered directory with a complete header. Both checks use the same bytes and tool-list parse.
  */
 export function checkAgentSetRendered(
   cwd: string,
@@ -127,16 +144,15 @@ export function checkAgentSetRendered(
   for (const name of names) {
     if (selected?.only && name !== selectedName) continue;
     const file = path.join(dir, name);
-    let target = file;
+    let target: string | undefined;
     let raw: string;
     try {
-      // A concurrent render can replace the project symlink. Read the same target we classify.
       if (name === selectedName) target = fs.realpathSync.native(file);
-      raw = fs.readFileSync(target, "utf8");
+      raw = target === undefined ? fs.readFileSync(file, "utf8") : readSelectedRender(target);
     } catch (error) {
-      // ENOTDIR: a parent path component is a file, so the rendered file is absent.
+      // ENOTDIR is absent too. Once resolved, a vanished target is an unverified render.
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      if (target === undefined && (code === "ENOENT" || code === "ENOTDIR")) continue;
       offenders.push(`${file} (unreadable)`);
       continue;
     }
@@ -145,7 +161,7 @@ export function checkAgentSetRendered(
     const tools = parseToolList(header?.[1].match(TOOLS_LINE_RE)?.[1] ?? "");
     const bad = tools.filter((tool) => NON_PI_TOOLS.includes(tool));
     if (bad.length > 0) offenders.push(`${file} (${bad.join(", ")})`);
-    if (name === selectedName) {
+    if (target !== undefined) {
       try {
         if (!isInsideRenderedSet(target, projectRoot)) continue;
         if (!header || !/^[ \t]*(?:\r?\n|$)/.test(raw.slice(header[0].length))) offenders.push(`${file} (unreadable)`);

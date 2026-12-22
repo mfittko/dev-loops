@@ -428,6 +428,72 @@ for (const link of ["file", "directory"]) {
     })));
 }
 
+for (const replacement of ["external symlink", "different regular file", "relocated parent directory"]) {
+  test(`both launch paths refuse an unverified selected render after replacement: ${replacement}`, () =>
+    withProject(async (root) => withProject(async (external) => {
+      dl(root);
+      const dir = path.join(root, PROJECT_AGENTS_SUBPATH);
+      const file = path.join(dir, "quality.agent.md");
+      const spare = path.join(external, "spare.agent.md");
+      const moved = path.join(external, "rendered");
+      const open = fs.openSync;
+      const read = fs.readFileSync;
+      const realpath = fs.realpathSync.native;
+      let starts = 0;
+      let catalogueReads = 0;
+      let target;
+      let replacements = 0;
+      const replaceBeforeOpen = (name) => {
+        if (name !== target) return;
+        if (replacement === "external symlink") {
+          fs.unlinkSync(file);
+          fs.symlinkSync(spare, file);
+        } else if (replacement === "different regular file") {
+          fs.renameSync(spare, file);
+        } else {
+          fs.renameSync(dir, moved);
+          fs.symlinkSync(moved, dir, "dir");
+        }
+        replacements++;
+      };
+      fs.openSync = (name, ...args) => {
+        replaceBeforeOpen(name);
+        return open(name, ...args);
+      };
+      fs.readFileSync = (name, ...args) => {
+        replaceBeforeOpen(name); // Also exercise implementations that open by path inside readFileSync.
+        return read(name, ...args);
+      };
+      try {
+        const results = [];
+        const pinned = RENDERED.replace("\n---\n", '\nmodel: "test/fixture"\n---\n');
+        for (const toolName of ["subagent", "subagent_launch"]) {
+          writeAt(file, replacement === "relocated parent directory" ? pinned : RENDERED);
+          writeAt(spare, pinned);
+          target = realpath(file);
+          results.push(await launch(root, undefined, toolName, offeredTools, {
+            getAvailable: () => { catalogueReads++; return []; },
+            startChild: () => { starts++; },
+          }));
+          if (replacement === "external symlink") fs.unlinkSync(file);
+          if (replacement === "relocated parent directory") {
+            fs.unlinkSync(dir);
+            fs.renameSync(moved, dir);
+          }
+        }
+        assert.equal(replacements, 2);
+        for (const result of results) {
+          assert.match(result.reason, /^agent_set_not_rendered:.*quality\.agent\.md \(unreadable\)/);
+        }
+        assert.equal(catalogueReads, 0);
+        assert.equal(starts, 0);
+      } finally {
+        fs.openSync = open;
+        fs.readFileSync = read;
+      }
+    })));
+}
+
 test("selected availability stays bound to the target read during a directory sync", () =>
   withProject(async (root) => withProject(async (external) => {
     dl(root);
@@ -436,12 +502,13 @@ test("selected availability stays bound to the target read during a directory sy
     writeAt(path.join(external, "quality.agent.md"), RENDERED.replace("ls, bash", "unknown"));
     fs.mkdirSync(path.dirname(dir));
     fs.symlinkSync(external, dir, "dir");
-    const target = fs.realpathSync.native(file);
+    const target = fs.statSync(file, { bigint: true });
     const read = fs.readFileSync;
     let replaced = false;
     fs.readFileSync = (name, ...args) => {
       const bytes = read(name, ...args);
-      if (name === file || name === target) {
+      const opened = typeof name === "number" ? fs.fstatSync(name, { bigint: true }) : null;
+      if (opened?.dev === target.dev && opened.ino === target.ino) {
         fs.unlinkSync(dir);
         writeAt(file, RENDERED);
         replaced = true;
@@ -799,12 +866,17 @@ test("a directory at a rendered name refuses while a missing file passes", () =>
     dl(root);
     const src = path.join(root, "src");
     writeAt(path.join(src, "quality.agent.md"), RENDERED);
-    assert.equal(checkAgentSetRendered(root, src), null);
+    const selected = { name: "quality", only: true, check: () => assert.fail("no selected file to check") };
+    for (const selection of [undefined, selected]) {
+      assert.equal(checkAgentSetRendered(root, src, selection), null);
+    }
     const asDir = path.join(root, ".pi", "agents", "quality.agent.md");
     fs.mkdirSync(asDir, { recursive: true });
-    const res = checkAgentSetRendered(root, src);
-    assert.match(res, /^agent_set_not_rendered/);
-    assert.ok(res.includes(`${asDir} (unreadable)`));
+    for (const selection of [undefined, selected]) {
+      const res = checkAgentSetRendered(root, src, selection);
+      assert.match(res, /^agent_set_not_rendered/);
+      assert.ok(res.includes(`${asDir} (unreadable)`));
+    }
   }));
 
 test("session_start in a dev-loops checkout never runs the unpinned project sync", () =>
