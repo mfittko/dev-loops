@@ -6,6 +6,8 @@ Accepted, 2026-12-20 ([issue 4242](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [ADR 4122](./4122-last-slice-pr-closes-and-files-deferral-follow-up.md) for decision 4 only: the bullets the follow-up step takes. Every other decision of ADR 4122 stays in force.
 
+Amended by [4271](./4271-merge-check-honors-operator-rejected-act-items.md): the focus file also closes rejected act items at the merge check.
+
 ## Context
 
 ADR 4122 decision 4 makes the `deferralFollowUp` step file every trusted deferral bullet of the closing issue. The operator can reject a deferred finding after the gate posted the deferral. Only the operator focus file records that reject. On PR 4239 the step still filed the rejected finding as issue 4240, which the orchestrator closed by hand.
