@@ -9,7 +9,7 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
   const bodyItem = (severity, n, extra = {}) => ({ severity, angle: "pr-description", summary: `${severity} body finding ${n}`, judgeDisposition: "act", judgeFix: "edit the body", remedyKind: "pr_body", ...extra });
   const bodyOnly = (roundActItems, extra = {}) => composeBodyOnlyConvergedDraftGate({
     gate: "draft_gate", headSha: A, round: 3, cap: 3, roundActItems, roundFindings: roundActItems,
-    converged: { fixerCommit: A, actList: roundActItems }, reviewedBodySha: "old", liveBodySha: "new", ownCommits: 0, ...extra,
+    converged: { fixerCommit: A, actList: roundActItems }, reviewedBodySha: "old", liveBodySha: "new", unchangedBodyShas: ["neutral-old", "neutral-released"], liveNeutralBodySha: "neutral-new", ownCommits: 0, ...extra,
   });
 
   test("a non-locatable medium list with a changed body and no own commit composes", () => {
@@ -61,7 +61,7 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
     assert.equal(bodyOnly(items, { round: 1, cap: 4 }).fixerCommit, A);
     assert.equal(bodyOnly(items, { round: 2, cap: 4 }).fixerCommit, A);
     assert.equal(bodyOnly(items, { cap: 0 }).fixerCommit, A);
-    assert.throws(() => bodyOnly(items, { round: 2, cap: 4, liveBodySha: "old" }), /body_unchanged/);
+    assert.throws(() => bodyOnly(items, { round: 2, cap: 4, liveNeutralBodySha: "neutral-old" }), /body_unchanged/);
     assert.throws(() => bodyOnly(items, { gate: "pre_approval_gate" }), /draft_gate only/);
   });
 
@@ -79,7 +79,9 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
 
   test("refuses the unchanged, unrecorded and own-commit facts", () => {
     const items = [bodyItem("medium", 1)];
-    assert.throws(() => bodyOnly(items, { liveBodySha: "old" }), /body_unchanged/);
+    for (const liveNeutralBodySha of ["neutral-old", "neutral-released"]) {
+      assert.throws(() => bodyOnly(items, { liveNeutralBodySha }), /body_unchanged/);
+    }
     assert.throws(() => bodyOnly(items, { reviewedBodySha: null }), /body_read_unrecorded/);
     assert.throws(() => bodyOnly(items, { ownCommits: 1 }), /own_commit_in_range/);
   });
