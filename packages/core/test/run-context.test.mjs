@@ -94,9 +94,16 @@ test("native Codex discovery is bounded, header-only and rejects uncertain IO", 
   fs.copyFileSync(file, path.join(dir, `rollout-duplicate-${codexId}.jsonl`));
   assert.match(resolveNativeCodexContext({ env }).reason, /ambiguous/i);
   fs.unlinkSync(path.join(dir, `rollout-duplicate-${codexId}.jsonl`));
-  for (const content of ["not json\n", "{}\n", "x".repeat(128 * 1024 + 1), JSON.stringify(codexMetadata())]) {
+  for (const [content, reason] of [
+    ["not json\n", "Native Codex metadata is unreadable or malformed."],
+    ["{}\n"],
+    ["x".repeat(128 * 1024 + 1)],
+    [JSON.stringify(codexMetadata()), "Native Codex metadata header is incomplete."],
+  ]) {
     fs.writeFileSync(file, content);
-    assert.equal(resolveNativeCodexContext({ env }).status, "rejected");
+    const result = resolveNativeCodexContext({ env });
+    assert.equal(result.status, "rejected");
+    if (reason) assert.equal(result.reason, reason);
   }
   assert.equal(resolveNativeCodexContext({ env, fs: { ...fs, openSync() { throw new Error("unreadable"); } } }).status, "rejected");
   assert.equal(resolveNativeCodexContext({ env, fs: { ...fs, opendirSync() { throw new Error("unreadable"); } } }).status, "rejected");
@@ -448,7 +455,7 @@ test("resolveRunId reads the worktree run-context file last, from any directory 
   const { root, nested } = laneWorktree();
   assert.equal(resolveRunId({}, { cwd: root }), "devloops-lane");
   assert.equal(resolveRunId({}, { cwd: nested }), "devloops-lane");
-  // Every env carrier and the native Pi synthesis keep precedence over the file.
+  // Env carriers win; native Pi does not adopt a non-Pi lane id.
   assert.equal(resolveRunId({ DEVLOOPS_RUN_ID: "env-run" }, { cwd: nested }), "env-run");
   assert.equal(resolveRunId({ PI_SUBAGENT_RUN_ID: "pi-run" }, { cwd: nested }), "pi-run");
   assert.equal(resolveRunId(nativePiEnv(), { cwd: nested }), "pi-session-session-abc");
@@ -456,6 +463,261 @@ test("resolveRunId reads the worktree run-context file last, from any directory 
   assert.equal(resolveRunId({}), null);
   assert.equal(resolveRunId({}, { cwd: null }), null);
 });
+
+function piSessionFile(root, id, parentSession) {
+  const file = path.join(root, `${id}.jsonl`);
+  fs.writeFileSync(file, `${JSON.stringify({ type: "session", version: 3, id, parentSession })}\nnot header JSON`);
+  return file;
+}
+
+const piSessionEnv = (id, file, parent = "session-abc") => nativePiEnv({
+  PI_SESSION_ID: id, PI_SESSION_FILE: file, PI_SUBAGENT_PARENT_SESSION: parent,
+});
+
+test("ensureLaneRunContext persists a native Pi coordinator's synthesized id without minting", () => {
+  const { root, nested } = laneWorktree(null);
+  const env = piSessionEnv("coordinator", piSessionFile(root, "coordinator"));
+  const mintedAt = "2026-11-16T00:00:00Z";
+  const statePath = path.join(root, ".pi", "dev-loop-run-context.json");
+  assert.deepEqual(ensureLaneRunContext({ env, cwd: nested, mintedAt }), { runId: "pi-session-coordinator", minted: false, statePath });
+  assert.deepEqual(readRunContext({ root }), { runId: "pi-session-coordinator", mintedAt });
+});
+
+test("resolveRunId adopts the Pi lane id for a direct child and a grandchild, after env carriers", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const child = piSessionFile(root, "child", coordinator);
+  const grandchild = piSessionFile(root, "grandchild", child);
+  const grandchildEnv = piSessionEnv("grandchild", grandchild, "child");
+  assert.equal(resolveRunId(piSessionEnv("child", child, "coordinator"), { cwd }), "pi-session-coordinator");
+  assert.equal(resolveRunId(grandchildEnv, { cwd }), "pi-session-coordinator");
+  assert.equal(resolveRunId({ ...grandchildEnv, DEVLOOPS_RUN_ID: "carrier" }, { cwd }), "carrier");
+  assert.equal(resolveRunId(grandchildEnv), "pi-session-grandchild");
+});
+
+test("Claude with inherited Pi session files synthesizes its own id instead of adopting an ancestor", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const child = piSessionFile(root, "child", coordinator);
+  const piEnv = piSessionEnv("child", child, "coordinator");
+  assert.equal(resolveRunId(piEnv, { cwd }), "pi-session-coordinator");
+  assert.equal(resolveRunId({ ...piEnv, CLAUDECODE: "1" }, { cwd }), "pi-session-child");
+});
+
+test("resolveRunId compares trimmed native Pi child and ancestor header ids", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "  coordinator\t");
+  const child = piSessionFile(root, "  child\t", coordinator);
+  assert.equal(resolveRunId(piSessionEnv("child", child, "coordinator"), { cwd }), "pi-session-coordinator");
+});
+
+for (const part of ["directory", "file"]) {
+  test(`a native Pi child ignores a lane context with a symlinked ${part}`, () => {
+    const { root, nested: cwd } = laneWorktree(null);
+    const localPath = runContextPath(root);
+    const coordinator = piSessionFile(root, "coordinator");
+    const child = piSessionFile(root, "child", coordinator);
+    const { root: fixtureRoot } = laneWorktree("pi-session-coordinator");
+    const fixturePath = runContextPath(fixtureRoot);
+    if (part === "directory") {
+      fs.symlinkSync(path.dirname(fixturePath), path.dirname(localPath), "dir");
+    } else {
+      fs.mkdirSync(path.dirname(localPath));
+      fs.symlinkSync(fixturePath, localPath, "file");
+    }
+    const env = piSessionEnv("child", child, "coordinator");
+    assert.equal(resolveRunId(env, { cwd }), "pi-session-child");
+    assert.throws(() => ensureLaneRunContext({ env, cwd }), { code: "RUN_CONTEXT_SYMLINK" });
+  });
+}
+
+test("a native Pi child keeps its own id when the lane path cannot be verified", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const child = piSessionFile(root, "child", coordinator);
+  const lanePath = runContextPath(root);
+  const deniedFs = {
+    ...fs,
+    lstatSync(file, ...args) {
+      if (file === lanePath) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      return fs.lstatSync(file, ...args);
+    },
+  };
+  assert.equal(resolveRunId(piSessionEnv("child", child, "coordinator"), { cwd, fs: deniedFs }), "pi-session-child");
+});
+
+test("a foreground Pi child without async markers still uses the lane file", () => {
+  const { nested: cwd } = laneWorktree("pi-session-coordinator");
+  assert.equal(resolveRunId({ PI_SESSION_ID: "foreground" }, { cwd }), "pi-session-coordinator");
+});
+
+test("resolveRunId falls back to the Pi session's own id if its header chain cannot prove descent", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const malformed = path.join(root, "malformed.jsonl");
+  fs.writeFileSync(malformed, "not JSON\n");
+  const wrongType = path.join(root, "wrong-type.jsonl");
+  fs.writeFileSync(wrongType, `${JSON.stringify({ type: "message", id: "other", parentSession: coordinator })}\n`);
+  const missingId = path.join(root, "missing-id.jsonl");
+  fs.writeFileSync(missingId, `${JSON.stringify({ type: "session", parentSession: coordinator })}\n`);
+  for (const [label, file] of Object.entries({
+    unrelated: piSessionFile(root, "other", piSessionFile(root, "unrelated")),
+    missing: undefined,
+    unreadable: path.join(root, "absent.jsonl"),
+    directory: cwd,
+    malformed,
+    wrongType,
+    missingId,
+    mismatchedSession: piSessionFile(root, "not-other", coordinator),
+  })) {
+    assert.equal(resolveRunId(piSessionEnv("other", file), { cwd }), "pi-session-other", label);
+  }
+  const child = piSessionFile(root, "child", coordinator);
+  for (const runId of ["devloops-lane", "pi-session-", "pi-session-bad id"]) {
+    writeRunContext({ root, runId });
+    assert.equal(resolveRunId(piSessionEnv("child", child), { cwd }), "pi-session-child", runId);
+  }
+});
+
+test("a whitespace-only intermediate Pi header id cannot prove descent", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const intermediate = piSessionFile(root, " \t ", coordinator);
+  const child = piSessionFile(root, "child", intermediate);
+  assert.equal(resolveRunId(piSessionEnv("child", child, "intermediate"), { cwd }), "pi-session-child");
+});
+
+test("a native Pi child keeps its own id when opening an ancestor header is denied", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const ancestor = piSessionFile(root, "ancestor", coordinator);
+  const child = piSessionFile(root, "child", ancestor);
+  const env = piSessionEnv("child", child, "ancestor");
+  assert.equal(resolveRunId(env, { cwd }), "pi-session-coordinator");
+  let denied = 0;
+  const deniedFs = {
+    ...fs,
+    openSync(file, ...args) {
+      if (file === ancestor) {
+        denied++;
+        throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      }
+      return fs.openSync(file, ...args);
+    },
+  };
+  assert.equal(resolveRunId(env, { cwd, fs: deniedFs }), "pi-session-child");
+  assert.equal(denied, 1);
+});
+
+test("a native Pi child falls back without reading a non-regular lane file", () => {
+  const { root, nested: cwd } = laneWorktree(null);
+  const laneFile = runContextPath(root);
+  fs.mkdirSync(laneFile, { recursive: true });
+  const coordinator = piSessionFile(root, "coordinator");
+  const child = piSessionFile(root, "child", coordinator);
+  const laneOpens = [];
+  let laneReads = 0;
+  const trackedFs = {
+    ...fs,
+    openSync(file, flags, ...args) {
+      if (file === laneFile) laneOpens.push(flags);
+      return fs.openSync(file, flags, ...args);
+    },
+    readFileSync(file, ...args) {
+      if (file === laneFile || typeof file === "number") laneReads++;
+      return fs.readFileSync(file, ...args);
+    },
+  };
+  assert.equal(resolveRunId(piSessionEnv("child", child, "coordinator"), { cwd, fs: trackedFs }), "pi-session-child");
+  assert.equal(laneReads, 0);
+  // The directory is safe to open in the test; any open must also be safe for a FIFO.
+  for (const flags of laneOpens) assert.ok(flags & fs.constants.O_NONBLOCK);
+});
+
+test("ensureLaneRunContext refuses a non-regular lane file before opening it for writing", () => {
+  const { root, nested: cwd } = laneWorktree(null);
+  const laneFile = runContextPath(root);
+  fs.mkdirSync(laneFile, { recursive: true });
+  const env = piSessionEnv("coordinator", piSessionFile(root, "coordinator"));
+  const trackedFs = {
+    ...fs,
+    openSync(file, flags, ...args) {
+      if (file === laneFile) assert.equal(flags, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+      return fs.openSync(file, flags, ...args);
+    },
+    writeFileSync() { assert.fail("claim attempted to write to a non-regular lane file"); },
+  };
+  assert.throws(() => ensureLaneRunContext({ env, cwd, fs: trackedFs }), {
+    code: "RUN_CONTEXT_NOT_REGULAR_FILE",
+    path: laneFile,
+    message: /remove the non-regular entry and retry the claim/,
+  });
+});
+
+test("native Pi ancestry reaches the eighth header but not the ninth, and stops on a cycle", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  let parent = piSessionFile(root, "coordinator");
+  for (let i = 1; i <= 6; i++) parent = piSessionFile(root, `ancestor-${i}`, parent);
+  const eighth = piSessionFile(root, "eighth", parent);
+  const ninth = piSessionFile(root, "ninth", eighth);
+  assert.equal(resolveRunId(piSessionEnv("eighth", eighth), { cwd }), "pi-session-coordinator");
+  assert.equal(resolveRunId(piSessionEnv("ninth", ninth), { cwd }), "pi-session-ninth");
+  const cycle = piSessionFile(root, "cycle", path.join(root, "cycle.jsonl"));
+  let opened = 0;
+  const trackedFs = { ...fs, openSync(file, ...args) { if (file === cycle) opened++; return fs.openSync(file, ...args); } };
+  assert.equal(resolveRunId(piSessionEnv("cycle", cycle), { cwd, fs: trackedFs }), "pi-session-cycle");
+  assert.equal(opened, 8);
+});
+
+test("a repeat Pi successor claim refreshes the heartbeat and preserves id, mint time and path", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-incumbent");
+  const env = piSessionEnv("successor", piSessionFile(root, "successor", piSessionFile(root, "parent")), "parent");
+  const statePath = runContextPath(root);
+  const mintedAt = "2026-12-20T00:00:00Z";
+  const expected = { runId: "pi-session-successor", minted: false, statePath };
+  assert.equal(resolveRunId(env, { cwd }), expected.runId);
+  assert.deepEqual(ensureLaneRunContext({ env, cwd, mintedAt }), expected);
+  assert.deepEqual(readRunContext({ root }), { runId: expected.runId, mintedAt });
+  const now = new Date("2026-12-20T12:00:00Z");
+  assert.equal(refreshRunContextHeartbeat({ env, cwd, now }), "2026-12-20T12:00:00.000Z");
+  assert.deepEqual(ensureLaneRunContext({ env, cwd, mintedAt: "2026-12-21T00:00:00Z" }), expected);
+  assert.deepEqual(readRunContext({ root }), { runId: expected.runId, mintedAt, lastHeartbeatAt: "2026-12-20T12:00:00.000Z" });
+});
+
+test("a Pi successor replaces only its own hard-linked lane file", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-incumbent");
+  const statePath = runContextPath(root);
+  const otherStatePath = runContextPath(laneWorktree(null).root);
+  const previous = fs.readFileSync(statePath, "utf8");
+  fs.mkdirSync(path.dirname(otherStatePath), { recursive: true });
+  fs.linkSync(statePath, otherStatePath);
+  const env = piSessionEnv("successor", undefined, "parent");
+  const mintedAt = "2026-12-20T00:00:00Z";
+  assert.deepEqual(ensureLaneRunContext({ env, cwd, mintedAt }), { runId: "pi-session-successor", minted: false, statePath });
+  assert.deepEqual(readRunContext({ root }), { runId: "pi-session-successor", mintedAt });
+  assert.equal(fs.readFileSync(otherStatePath, "utf8"), previous);
+});
+
+for (const failingOperation of ["writeFileSync", "renameSync"]) {
+  test(`a failed Pi successor ${failingOperation} preserves the previous record and cleans up the temporary file`, () => {
+    const { root, nested: cwd } = laneWorktree("pi-session-incumbent");
+    const statePath = runContextPath(root);
+    const previous = fs.readFileSync(statePath, "utf8");
+    const error = Object.assign(new Error("injected publication failure"), { code: "EIO" });
+    const failingFs = {
+      ...fs,
+      [failingOperation](destination) {
+        if (failingOperation === "writeFileSync") fs.writeFileSync(destination, "{", "utf8");
+        throw error;
+      },
+    };
+    const env = piSessionEnv("successor", undefined, "parent");
+    const mintedAt = "2026-12-20T00:00:00Z";
+    assert.throws(() => ensureLaneRunContext({ env, cwd, mintedAt, fs: failingFs }), error);
+    assert.equal(fs.readFileSync(statePath, "utf8"), previous);
+    assert.deepEqual(fs.readdirSync(path.dirname(statePath)), [path.basename(statePath)]);
+  });
+}
 
 test("resolveRunId accepts only a well-formed run id from the run-context file", () => {
   for (const runId of ["devloops-3f2c1e84-1a2b-4c3d-8e9f-0a1b2c3d4e5f", "pi:session.abc-123"]) {
@@ -514,6 +776,58 @@ test("native Codex identity is never overridden by a persisted run id", () => {
   assert.equal(fs.existsSync(runContextPath(fresh.root)), false);
 });
 
+for (const runId of [null, "pi-session-unrelated"]) {
+  test(`Claude does not publish an inherited Pi id over ${runId === null ? "a missing file" : "a different id"}`, () => {
+    const { root, nested: cwd } = laneWorktree(runId);
+    const env = { ...piSessionEnv("child", undefined, "parent"), CLAUDECODE: "1" };
+    assert.deepEqual(ensureLaneRunContext({ env, cwd }), { runId: "pi-session-child", minted: false, statePath: null });
+    if (runId === null) assert.equal(fs.existsSync(runContextPath(root)), false);
+    else assert.deepEqual(readRunContext({ root }), { runId, mintedAt: "2026-11-16T00:00:00Z" });
+  });
+}
+
+test("Claude reuses a matching lane file for an inherited Pi id without minting", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-child");
+  const env = { ...piSessionEnv("child", undefined, "parent"), CLAUDECODE: "1" };
+  assert.deepEqual(ensureLaneRunContext({ env, cwd, mintedAt: "2026-12-20T00:00:00Z" }), {
+    runId: "pi-session-child", minted: false, statePath: runContextPath(root),
+  });
+  assert.deepEqual(readRunContext({ root }), { runId: "pi-session-child", mintedAt: "2026-11-16T00:00:00Z" });
+});
+
+for (const [marker, runId] of [["DEVLOOPS_RUN_ID", "env-run"], ["PI_SUBAGENT_RUN_ID", "legacy-run"]]) {
+  test(`Claude persists an explicit ${marker} carrier despite inherited Pi markers`, () => {
+    const { root, nested: cwd } = laneWorktree(null);
+    const env = { ...piSessionEnv("child", undefined, "parent"), CLAUDECODE: "1", [marker]: runId };
+    const mintedAt = "2026-12-20T00:00:00Z";
+    assert.deepEqual(ensureLaneRunContext({ env, cwd, mintedAt }), { runId, minted: false, statePath: runContextPath(root) });
+    assert.deepEqual(readRunContext({ root }), { runId, mintedAt });
+  });
+}
+
+for (const replacement of [null, "run-B"]) {
+  test(`Claude file-only startup does not republish a lane id after ${replacement === null ? "handoff" : "replacement"}`, () => {
+    const { root, nested: cwd } = laneWorktree("run-A");
+    const statePath = runContextPath(root);
+    let laneOpens = 0;
+    const racingFs = {
+      ...fs,
+      openSync(file, ...args) {
+        if (file === statePath && ++laneOpens === 2) {
+          if (replacement === null) fs.unlinkSync(statePath);
+          else writeRunContext({ root, runId: replacement });
+        }
+        return fs.openSync(file, ...args);
+      },
+    };
+    assert.deepEqual(ensureLaneRunContext({ env: { CLAUDECODE: "1" }, cwd, fs: racingFs }), {
+      runId: "run-A", minted: false, statePath: null,
+    });
+    assert.equal(laneOpens, 2);
+    assert.equal(readRunContext({ root })?.runId ?? null, replacement);
+  });
+}
+
 test("ensureLaneRunContext mints into the worktree once and then reuses the file", () => {
   const { root, nested } = laneWorktree(null);
   const minted = ensureLaneRunContext({ env: {}, cwd: nested, mintedAt: "2026-11-16T00:00:00Z" });
@@ -527,6 +841,7 @@ test("ensureLaneRunContext mints into the worktree once and then reuses the file
   assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: root }), { runId: "env-run", minted: false, statePath: runContextPath(root) });
   // A malformed env id is never persisted and reports no file.
   assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "bad id" }, cwd: root }), { runId: "bad id", minted: false, statePath: null });
+  assert.equal(readRunContext({ root }).runId, "env-run");
   const fresh = laneWorktree(null);
   ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: fresh.nested });
   assert.equal(readRunContext({ root: fresh.root }).runId, "env-run");
@@ -569,6 +884,27 @@ test("ensureLaneRunContext mints through ensureRunId and ensureRunId atomic reus
   const replaced = ensureRunId({ env: {}, root: broken.root, atomic: true });
   assert.equal(replaced.minted, true);
   assert.equal(readRunContext({ root: broken.root }).runId, replaced.runId);
+});
+
+test("carrier-free Claude startup refuses a FIFO without replacing the lane entry", () => {
+  const { root } = laneWorktree(null);
+  const file = runContextPath(root);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // Model a replaceable FIFO with a regular stand-in, so the test needs no platform-specific pipe creation.
+  fs.writeFileSync(file, "pipe endpoint");
+  const fifo = { isFile: () => false, isSymbolicLink: () => false };
+  const fifoFs = {
+    ...fs,
+    lstatSync(target) { return target === file ? fifo : fs.lstatSync(target); },
+    fstatSync() { return fifo; },
+  };
+  assert.throws(() => ensureLaneRunContext({ env: { [CLAUDE_HARNESS_MARKER]: "1" }, cwd: root, fs: fifoFs }), {
+    code: "RUN_CONTEXT_NOT_REGULAR_FILE",
+    path: file,
+    message: /remove the non-regular entry and retry the claim/,
+  });
+  assert.equal(fs.readFileSync(file, "utf8"), "pipe endpoint");
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(file)]);
 });
 
 test("ensureLaneRunContext excludes the run-context file once in the common git dir", () => {
