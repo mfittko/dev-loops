@@ -320,11 +320,12 @@ function isPiSessionDescendant(file, ownSessionId, laneSessionId, fs) {
   for (let depth = 0; depth < MAX_PI_SESSION_HEADERS; depth++) {
     if (typeof file !== "string" || !path.isAbsolute(file)) return false;
     const result = readSessionHeader(file, fs);
-    if (!result.ok || result.header?.type !== "session" || typeof result.header.id !== "string" || !result.header.id) return false;
-    const { id, parentSession } = result.header;
+    const header = result.ok ? result.header : null;
+    const id = typeof header?.id === "string" ? header.id.trim() : null;
+    if (header?.type !== "session" || !id) return false;
     if (depth === 0 && ownSessionId !== null && id !== ownSessionId) return false;
     if (depth > 0 && id === laneSessionId) return true;
-    file = parentSession;
+    file = header.parentSession;
   }
   return false;
 }
@@ -523,16 +524,20 @@ export function writeRunContext({ runId, root, mintedAt, atomic = false, fs = fs
 export function readRunContext({ root, fs = fsDefault }) {
   const file = runContextPath(root);
   try {
-    const raw = fs.readFileSync(file, "utf8");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.runId === "string" && parsed.runId.trim().length > 0) {
-      return {
-        runId: parsed.runId.trim(),
-        mintedAt: parsed.mintedAt ?? null,
-        ...(typeof parsed.lastHeartbeatAt === "string" ? { lastHeartbeatAt: parsed.lastHeartbeatAt } : {}),
-      };
-    }
-    return null;
+    // A FIFO must not block on open; check the opened target before reading any bytes.
+    const fd = fs.openSync(file, fsDefault.constants.O_RDONLY | fsDefault.constants.O_NONBLOCK);
+    try {
+      if (!fs.fstatSync(fd).isFile()) return null;
+      const parsed = JSON.parse(fs.readFileSync(fd, "utf8"));
+      if (parsed && typeof parsed.runId === "string" && parsed.runId.trim().length > 0) {
+        return {
+          runId: parsed.runId.trim(),
+          mintedAt: parsed.mintedAt ?? null,
+          ...(typeof parsed.lastHeartbeatAt === "string" ? { lastHeartbeatAt: parsed.lastHeartbeatAt } : {}),
+        };
+      }
+      return null;
+    } finally { fs.closeSync(fd); }
   } catch {
     return null;
   }

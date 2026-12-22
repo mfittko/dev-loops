@@ -488,6 +488,13 @@ test("resolveRunId adopts the Pi lane id for a direct child and a grandchild, af
   assert.equal(resolveRunId(grandchildEnv), "pi-session-grandchild");
 });
 
+test("resolveRunId compares trimmed native Pi child and ancestor header ids", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "  coordinator\t");
+  const child = piSessionFile(root, "  child\t", coordinator);
+  assert.equal(resolveRunId(piSessionEnv("child", child, "coordinator"), { cwd }), "pi-session-coordinator");
+});
+
 test("a foreground Pi child without async markers still uses the lane file", () => {
   const { nested: cwd } = laneWorktree("pi-session-coordinator");
   assert.equal(resolveRunId({ PI_SESSION_ID: "foreground" }, { cwd }), "pi-session-coordinator");
@@ -521,6 +528,61 @@ test("resolveRunId falls back to the Pi session's own id if its header chain can
   }
 });
 
+test("a whitespace-only intermediate Pi header id cannot prove descent", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const intermediate = piSessionFile(root, " \t ", coordinator);
+  const child = piSessionFile(root, "child", intermediate);
+  assert.equal(resolveRunId(piSessionEnv("child", child, "intermediate"), { cwd }), "pi-session-child");
+});
+
+test("a native Pi child keeps its own id when opening an ancestor header is denied", () => {
+  const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
+  const coordinator = piSessionFile(root, "coordinator");
+  const ancestor = piSessionFile(root, "ancestor", coordinator);
+  const child = piSessionFile(root, "child", ancestor);
+  const env = piSessionEnv("child", child, "ancestor");
+  assert.equal(resolveRunId(env, { cwd }), "pi-session-coordinator");
+  let denied = 0;
+  const deniedFs = {
+    ...fs,
+    openSync(file, ...args) {
+      if (file === ancestor) {
+        denied++;
+        throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      }
+      return fs.openSync(file, ...args);
+    },
+  };
+  assert.equal(resolveRunId(env, { cwd, fs: deniedFs }), "pi-session-child");
+  assert.equal(denied, 1);
+});
+
+test("a native Pi child falls back without reading a non-regular lane file", () => {
+  const { root, nested: cwd } = laneWorktree(null);
+  const laneFile = runContextPath(root);
+  fs.mkdirSync(laneFile, { recursive: true });
+  const coordinator = piSessionFile(root, "coordinator");
+  const child = piSessionFile(root, "child", coordinator);
+  const laneOpens = [];
+  let laneReads = 0;
+  const trackedFs = {
+    ...fs,
+    openSync(file, flags, ...args) {
+      if (file === laneFile) laneOpens.push(flags);
+      return fs.openSync(file, flags, ...args);
+    },
+    readFileSync(file, ...args) {
+      if (file === laneFile || typeof file === "number") laneReads++;
+      return fs.readFileSync(file, ...args);
+    },
+  };
+  assert.equal(resolveRunId(piSessionEnv("child", child, "coordinator"), { cwd, fs: trackedFs }), "pi-session-child");
+  assert.equal(laneReads, 0);
+  // The directory is safe to open in the test; any open must also be safe for a FIFO.
+  for (const flags of laneOpens) assert.ok(flags & fs.constants.O_NONBLOCK);
+});
+
 test("native Pi ancestry reaches the eighth header but not the ninth, and stops on a cycle", () => {
   const { root, nested: cwd } = laneWorktree("pi-session-coordinator");
   let parent = piSessionFile(root, "coordinator");
@@ -531,7 +593,7 @@ test("native Pi ancestry reaches the eighth header but not the ninth, and stops 
   assert.equal(resolveRunId(piSessionEnv("ninth", ninth), { cwd }), "pi-session-ninth");
   const cycle = piSessionFile(root, "cycle", path.join(root, "cycle.jsonl"));
   let opened = 0;
-  const trackedFs = { ...fs, openSync(...args) { opened++; return fs.openSync(...args); } };
+  const trackedFs = { ...fs, openSync(file, ...args) { if (file === cycle) opened++; return fs.openSync(file, ...args); } };
   assert.equal(resolveRunId(piSessionEnv("cycle", cycle), { cwd, fs: trackedFs }), "pi-session-cycle");
   assert.equal(opened, 8);
 });
