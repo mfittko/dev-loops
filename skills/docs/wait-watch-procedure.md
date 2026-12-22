@@ -87,6 +87,7 @@ policy.
 Wait only through the deterministic tools in `COPILOT-FOLLOWUP-WAIT-TOOLS`.
 Helper-owned polling is expected; do not create shell sleep/poll loops, detached
 watchers, or transcript-tailing automation.
+The one exception is a short local check between two other steps: `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done`, with `<n>` times `<s>` at most 170. `COPILOT-FOLLOWUP-WAIT-TOOLS` owns its limits.
 
 For a local, non-GitHub condition (for example a file), wait with `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`.
 For a file, the probe is `dev-loops-run --repo-root <checkout> scripts/loop/path-exists.mjs --path <file>`.
