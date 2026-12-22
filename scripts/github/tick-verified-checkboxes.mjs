@@ -194,17 +194,19 @@ export async function tickCheckboxes(
   } = {},
 ) {
   const result = { ok: true };
-  // Order: PR body read, issue tick, PR write. A failed PR read then writes nothing, and
-  // editIssue() can refuse on ownership before any PR write.
+  // Order: PR body read, issue tick, second PR body read, PR write. A failed first read then
+  // writes nothing, and editIssue() can refuse on ownership before any PR write. The second
+  // read (combined runs only) keeps a PR body edit made during the issue tick.
   // Reuse view-pr.mjs rather than re-implementing `gh pr view --json body`.
-  let currentPrBody = "";
-  if (options.pr !== undefined) {
+  const readPrBody = async () => {
     const { pr } = await viewPr(
       { repo: options.repo, pr: options.pr, fields: "body" },
       { env, ghCommand, run },
     );
-    if (typeof pr.body === "string") currentPrBody = pr.body;
-  }
+    return typeof pr.body === "string" ? pr.body : "";
+  };
+  let currentPrBody = "";
+  if (options.pr !== undefined) currentPrBody = await readPrBody();
   // Linked issue body — the sync that keeps the tracker's AC checkboxes honest.
   if (options.issue !== undefined) {
     const currentBody = await fetchBody(
@@ -223,6 +225,14 @@ export async function tickCheckboxes(
     result.issueEdited = r.edited;
   }
   if (options.pr !== undefined) {
+    if (options.issue !== undefined) {
+      try {
+        currentPrBody = await readPrBody();
+      } catch (error) {
+        const detail = String(error?.message ?? error).replace(/^gh pr view failed: /, "");
+        throw new Error(`gh pr view failed after the issue ${options.issue} tick: ${detail}; rerun the same command to tick the PR body`);
+      }
+    }
     const r = await applyTick(currentPrBody, options.verified, options.dryRun, (bodyFile, tickAuthority) =>
       edit(
         { repo: options.repo, pr: options.pr, bodyFile, addAssignees: [], removeAssignees: [] },
