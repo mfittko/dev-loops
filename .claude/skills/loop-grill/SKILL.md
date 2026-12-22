@@ -223,7 +223,7 @@ Never `gh issue comment` directly, and never fold this content back into the iss
 
 **PR-body write-back:** update the PR body via `scripts/github/edit-pr.mjs` (a raw `gh` write is denied), same replace-section semantics. Post the results comment the same way as the issue surface: GitHub issue comments work on PR numbers too, so `dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <pr-number> --body-file <tmp-rationale-path>` posts it on the PR.
 
-**Ownership refusal:** `edit-issue.mjs` refuses the body write, and `comment-issue.mjs` refuses the results comment, when the target is assigned to another human (`ASSIGNED_TO_OTHER`) or its assignees cannot be read. On this refusal, stop the write-back and hand back the refusal text. Do not post the results comment or repeat the write through another tool.
+**Ownership refusal:** `edit-issue.mjs` refuses the body write, and `comment-issue.mjs` refuses the results comment, when the target is assigned to another human or its assignees cannot be read. For another assignee, stderr shows the `QUEUE-NEXT-UP-OWNERSHIP` error message that names the assignee. On this refusal, stop the write-back and hand back the refusal text. Do not post the results comment or repeat the write through another tool. On a PR target, the body write through `edit-pr.mjs` may already have landed when the results comment is refused. In that case the hand-back must say so.
 
 **GitHub body size guard:** issue/PR bodies are capped at 65,536 characters. Before writing back, check whether the updated body would exceed this limit. If so, warn: `Warning: updated body would exceed GitHub's 65,536-character limit — write-back skipped. Sharpen the sections or the body manually.` Do not silently truncate.
 

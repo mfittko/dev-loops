@@ -194,7 +194,7 @@ test("editIssue (#2898): a --body-file changed during the baseline read cannot b
   const run = (cmd, args) => {
     if (args.includes("assignees")) return Promise.resolve({ code: 0, stdout: '{"assignees":[]}', stderr: "" });
     if (args[1] === "view") {
-      writeFileSync(bodyPath,"## AC\n- [ ] Docs"); // file mutates after the guard read it
+      writeFileSync(bodyPath, "## AC\n- [ ] Docs"); // file mutates after the guard read it
       return Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "## AC\n- [x] Docs" }), stderr: "" });
     }
     sent = readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
