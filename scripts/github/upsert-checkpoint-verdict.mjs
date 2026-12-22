@@ -1984,7 +1984,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // cross-round suppression/deferral tracking.
 // Above this count the review lists each earlier item without its evidence text, so the body stays under the GitHub limit of 65,536 characters.
 const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -1995,6 +1995,10 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   // body shape it has always had.
   if (Number.isInteger(round)) {
     lines.push(buildReviewHeaderMarker({ gate, headSha, round }));
+    // Names the ledger this review was rendered from; write-gate-context reads it to decide which round was posted.
+    if (gate === "review" && typeof ledgerLoggedAt === "string" && /^[0-9T:.+\-Z]+$/.test(ledgerLoggedAt)) {
+      lines.push(`<!-- dev-loops:review-ledger ${ledgerLoggedAt} -->`);
+    }
   }
   lines.push(
     "",
@@ -3511,10 +3515,16 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       if (closeOnlyCandidate) {
         try {
           const closeOnlyLedger = await loadMatchingFindingsLedger(options, canonicalHeadSha);
-          if (closeOnlyLedger) {
+          // gate:full invalidates an inline marker, so a fan-out ledger over it is an unposted verdict, not a repost.
+          const fullVerdictUnposted = evidence.fanoutEnforcement?.hasFullLabel === true
+            && evidence.preApprovalGateMarker?.executionMode === "inline_single_agent"
+            && closeOnlyLedger?.executionMode === "fanout_fanin";
+          if (closeOnlyLedger && !fullVerdictUnposted) {
             return { ok: true, action: "noop", executionMode: closeOnlyLedger.executionMode, reason: "same-head clean pre_approval_gate repost: no review posted, the gate-thread close runs", repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, currentHeadSha: evidence.currentHeadSha };
           }
-          closeOnlyRefusal = "no --findings-ledger was given";
+          closeOnlyRefusal = fullVerdictUnposted
+            ? "the full-review verdict is not posted yet; post it after the block named above clears"
+            : "no --findings-ledger was given";
         } catch (ledgerError) {
           closeOnlyRefusal = ledgerError.message;
         }
@@ -4394,6 +4404,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     foldRejected: Boolean(humanMode),
     priorItems: preloadedFindingsLedger?.priorItems ?? [],
     followUpFromHead: preloadedFindingsLedger?.followUpFromHead,
+    ledgerLoggedAt: roundLedger?.loggedAt,
     findingsSummary: effectiveFindingsSummary,
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,

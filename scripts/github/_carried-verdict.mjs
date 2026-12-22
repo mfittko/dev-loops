@@ -40,14 +40,18 @@ function recordComment(comments) {
 
 export const parseCarriedHeads = (comments) => recordComment(comments).entries;
 
+// Only the known string fields survive: an existing record cannot smuggle arbitrary text into the new body.
+const pick = (e) => Object.fromEntries(["gate", "originHead", "headSha", "decision", "evidenceDigest"].map((k) => [k, typeof e[k] === "string" ? e[k] : ""]));
+
+// Byte equality with the writer's output, so any visible text added or changed by a person fails it.
+export const isCarriedHeadsRecordBody = (body) => renderCarriedHeadsBody(parseCarriedHeads([{ body }]).map(pick)) === body;
+
 async function upsertCarriedHead({ repo, pr, comments, entry }, runJson) {
   const { comment, entries } = recordComment(comments);
   // Bounded record: per gate, only entries for the current origin head survive (another gate's entries are
   // untouched), capped at MAX_ENTRIES, so the comment stays far below the GitHub body limit. A pruned head
   // is simply re-recorded on its next carry.
   const kept = entries.filter((e) => (e.gate !== entry.gate || e.originHead === entry.originHead) && !(e.gate === entry.gate && e.headSha === entry.headSha));
-  // Only the known string fields survive: an existing record cannot smuggle arbitrary text into the new body.
-  const pick = (e) => Object.fromEntries(["gate", "originHead", "headSha", "decision", "evidenceDigest"].map((k) => [k, typeof e[k] === "string" ? e[k] : ""]));
   const body = guardCommentBodyNoIssuePrIds(renderCarriedHeadsBody([...kept, entry].slice(-MAX_ENTRIES).map(pick)), { ref: "carried-heads record comment body" });
   const saved = comment?.id
     ? await runJson(["api", "-X", "PATCH", `repos/${repo}/issues/comments/${comment.id}`, "-f", `body=${body}`])
@@ -107,7 +111,7 @@ export async function fixerEmitCarryAccepts({ originHead, headSha, baseRef, repo
 }
 
 /**
- * The single carry seam for both gate-evidence readers: resolves the PR base ref (gh, then the
+ * The single carry seam for every gate-evidence reader: resolves the PR base ref (gh, then the
  * REST fallback when the gh binary is missing) and runs carryGateMarker against the posted
  * carried-heads record. `runJson(args)` runs gh and parses JSON. `comments` is the issue-comment
  * list (pass a copy: a successful record appends to it).

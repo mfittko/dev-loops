@@ -575,7 +575,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     assertWorktreeAtHead(options.headSha, { repoRoot });
     const scripts = await readPackageScripts(repoRoot);
     if (classifyPackageSuites(options.suites, scripts) === "full-repository") {
-      throw cliError("Full-repository validation must run through dev-loops gate resolve-validation");
+      throw cliError("Full-repository validation must run through `dev-loops gate resolve-validation`");
     }
 
     const artifact = await buildValidationArtifact(
