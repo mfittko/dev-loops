@@ -59,17 +59,16 @@ test("AGENTS.md cites the post-release rule as a standing instruction", () => {
   assert.ok(agents.includes("`RELEASE-POST-RELEASE-RECURRING-STEPS`"));
 });
 
-test("combined release retro has no spec-lint step, which only path matches justified (r42)", () => {
-  const body = doc.slice(doc.indexOf("`RELEASE-COMBINED-RETRO`:"));
-  const rule = body.slice(0, body.indexOf("\n"));
-  assert.ok(!rule.includes("spec-lint"));
-  assert.ok(!rule.includes("adr_required_read"));
-});
-
 const ruleParagraph = (id) => {
   const body = doc.slice(doc.indexOf(`\`${id}\`:`));
   return body.slice(0, body.indexOf("\n"));
 };
+
+test("combined release retro has no spec-lint step, which only path matches justified (r42)", () => {
+  const rule = ruleParagraph("RELEASE-COMBINED-RETRO");
+  assert.ok(!rule.includes("spec-lint"));
+  assert.ok(!rule.includes("adr_required_read"));
+});
 
 test("release runbook owns the retro scope and v2 feed rules, between the combined retro and the steps rule", () => {
   const ids = ["RELEASE-COMBINED-RETRO", "RELEASE-RETRO-SCOPE", "RELEASE-RETRO-V2-INPUT", "RELEASE-POST-RELEASE-RECURRING-STEPS"];
@@ -96,6 +95,7 @@ test("retro scope names every seam, the adversarial verify step and the patch re
     "release flow",
     "adversarial verify",
     "PRs merged since the previous release",
+    "previous stable release",
   ]) {
     assert.ok(rule.includes(term), term);
   }
@@ -103,7 +103,7 @@ test("retro scope names every seam, the adversarial verify step and the patch re
 
 test("v2 input rule names the tag, the epic comment and the roadmap refresh", () => {
   const rule = ruleParagraph("RELEASE-RETRO-V2-INPUT");
-  for (const term of ["v2-input", "issue 2995", "no new v2 input", "docs/atlas/14-roadmap.md"]) {
+  for (const term of ["v2-input", "issue 2995", "one dated comment on the v2 epic", "no new v2 input","docs/atlas/14-roadmap.md"]) {
     assert.ok(rule.includes(term), term);
   }
 });
