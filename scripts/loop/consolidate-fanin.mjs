@@ -7,7 +7,7 @@
  * "findingsJson"/--out is the NESTED per-angle shape (one section per source
  * artifact, clean angles included with an empty findings array); the stdout
  * "findings" result is the FLAT per-finding bare array, and --ledger-out
- * writes that same flat array wrapped as { overallVerdict, overallVerdictBasis, findings, verifiedItems?, priorItems?, followUpFromHead?, provenance? } (provenance only with --emit-plan; priorItems and followUpFromHead only on review).
+ * writes that same flat array wrapped as { overallVerdict, overallVerdictBasis, findings, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead?, provenance? } (provenance only with --emit-plan; priorItems and followUpFromHead only on review).
  *
  * Per-angle findings artifact shape (one *.json file per angle in --findings-dir):
  *   {
@@ -42,6 +42,7 @@ import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mj
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { requireTokenValue } from "../_cli-primitives.mjs";
@@ -51,6 +52,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath, readGateContext } from "../github/write-gate-context.mjs";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
+import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { writeSealed } from "../github/_gate-artifact-seal.mjs";
 import { lintFillerPhrases } from "../github/_gate-finding-text.mjs";
@@ -59,7 +61,7 @@ import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guar
 import { isPostedCommentLimitError, normalizeStructuredFindings, renderStructuredFindings } from "../github/upsert-checkpoint-verdict.mjs";
 import { verifyBriefingPrefixesForHead } from "../github/verify-briefing-prefixes.mjs";
 import { isDispatchPromptRecordEntry, verifyDispatchPromptLayoutForHead } from "../github/verify-dispatch-prompt-layout.mjs";
-import { verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mjs";
+import { carriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mjs";
 import { resolveGateArtifactTmpRoot, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
@@ -113,7 +115,7 @@ Optional:
                                  --ledger-out is unaffected either way. A withheld round FAILS
                                  CLOSED (exit 1) when --ledger-out was not also given — a degraded
                                  round otherwise has no durable record of its findings anywhere.
-  --ledger-out <path>            Write the { overallVerdict, overallVerdictBasis, findings, verifiedItems?, priorItems?, followUpFromHead?, provenance? } wrapper (provenance? is present only with --emit-plan; priorItems? and followUpFromHead? only on review) to this path as
+  --ledger-out <path>            Write the { overallVerdict, overallVerdictBasis, findings, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead?, provenance? } wrapper (provenance? is present only with --emit-plan; priorItems? and followUpFromHead? only on review) to this path as
                                  JSON — overallVerdict is this CLI's computed verdict (the same
                                  value reported on stdout), overallVerdictBasis is "severity"
                                  (the severity verdict, before composition with the judge act list (ADR 0089); the findings log and the posted verdict
@@ -128,6 +130,12 @@ Optional:
                                  the deduplicated, trimmed union of the acceptance-criteria and
                                  pr-checklist artifacts' verifiedItems stamped for --head-sha. A
                                  carried or synthetic entry adds nothing.
+                                 With --emit-plan, artifactDigests maps each consumed angle artifact to "sha256:<hex>" of
+                                 its bytes (carried angles omitted). Each unit's artifact must carry that unit's
+                                 "executionIdentity" (exempt: blocked or declared-carried); otherwise fan-in refuses
+                                 (exit 1) and names the --pending --retry-pending command. Fan-in also refuses an artifact
+                                 whose angle no unit of the emit plan lists (same exemptions); the recovery is a full
+                                 emit-fanout-dispatch.mjs emission.
                                  When the round's gate context (keyed by the --emit-plan or --repo/--pr identity, --gate,
                                  --head-sha and --tmp-root) holds verifiedItemLabels, a verifiedItems entry outside that
                                  list refuses (exit 1) before any write with refusal "verified_items_mismatch", the
@@ -341,7 +349,8 @@ Exit codes:
        across artifacts, a blocked fan-in (a malformed or blocked per-angle artifact), a
        per-angle artifact that self-declares "carriedFromHead", and (when --head-sha is
        given) a mismatched, missing or malformed "headSha" stamp on a non-blocked,
-       non-carried angle.
+       non-carried angle; with --emit-plan, a missing or foreign "executionIdentity"
+       stamp, or an artifact whose angle no unit of the emit plan lists.
      - Carry-forward: a --carried-angles entry whose angleReviewSurface(...).kind !== "kinds"
        (a configured mandatory angle, a hardcoded ALWAYS_INCLUDE angle, or an unmapped or
        unknown angle; with --gate review only an always-run angle, ADR 2149) or that is absent from the plan's "carried" list; a named angle whose
@@ -557,7 +566,8 @@ export function deriveFaninProvenance(rawArtifacts, emitPlan, headSha, carryForw
 // a pull receipt for its own execution/unit/digest, and a pulled unit without a
 // result for each of its angles is an interrupted reviewer, never complete.
 // Carried angles are not plan units, so their carry proof stays the authority.
-async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot) {
+async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery, fullRecovery }) {
+  const artifactByAngle = new Map(rawArtifacts.map((artifact) => [artifact.angle.trim(), artifact]));
   for (const unit of Array.isArray(plan?.units) ? plan.units : []) {
     if (typeof unit?.workOrderRef !== "string") {
       throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: emit-plan unit ${JSON.stringify(unit?.scope)} carries no compact work-order reference; re-emit the round with emit-fanout-dispatch.mjs (fail-closed)`);
@@ -570,6 +580,18 @@ async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot) {
     const missing = (await Promise.all((unit.angles ?? []).map(async (angle) => (resultAngles.has(angle)
       && (await verifyPulledResult({ resultPath: resultAngles.get(angle)[0], receiptTmpRoot, role: "review", ...unit })).ok ? null : angle)))).filter(Boolean);
     if (missing.length > 0) throw new Error(`interrupted reviewer: unit ${unit.scope} (execution ${unit.executionIdentity}) pulled its work order but wrote no post-pull result for angle(s) ${missing.join(", ")}; the unit is not complete, retry it per the existing execution rules (fail-closed)`);
+    // The mtime check above cannot tell a superseded execution's late write from this one's; the stamp can.
+    const foreign = (unit.angles ?? []).filter((angle) => !exemptCarriedKeys.has(angle.toLowerCase()) && !carriesExecutionStamp(artifactByAngle.get(angle), unit.executionIdentity));
+    if (foreign.length > 0) {
+      const found = foreign.map((angle) => `${angle} (executionIdentity ${JSON.stringify(artifactByAngle.get(angle)?.executionIdentity ?? null)})`).join(", ");
+      throw Object.assign(new Error(`GATE-EXEC-ARTIFACT-HEAD-STAMP: unit ${unit.scope} is execution ${unit.executionIdentity}, but the artifact for angle(s) ${found} was not stamped by it (fail-closed). Recovery: ${recovery}`), { recovery });
+    }
+  }
+  // No execution of this round owns an unlisted angle, so no stamp can vouch for it. A blocked artifact keeps its own refusal path.
+  const planned = new Set((Array.isArray(plan?.units) ? plan.units : []).flatMap((unit) => unit.angles ?? []));
+  const unlisted = rawArtifacts.filter((a) => a.verdict.trim() !== "blocked" && !planned.has(a.angle.trim()) && !exemptCarriedKeys.has(a.angle.trim().toLowerCase())).map((a) => a.angle.trim());
+  if (unlisted.length > 0) {
+    throw Object.assign(new Error(`GATE-EXEC-ARTIFACT-HEAD-STAMP: no unit of the emit plan lists angle(s) ${unlisted.join(", ")}, so no execution of this round wrote them (fail-closed). Recovery: ${fullRecovery}`), { recovery: fullRecovery });
   }
 }
 
@@ -1051,10 +1073,14 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   const detail = angles.map(({ angle, entries }) => `${angle}: ${entries.map((entry) => JSON.stringify(entry)).join(", ")}`).join("; ");
   throw verifiedItemsMismatchError(
     `verified_items_mismatch: verifiedItems entries are not AC/DoD checklist labels of the pr-body read (${detail}); the verdict post would tick nothing for them. Each reviewer copies an entry from its checklist line and never writes a row id such as AC1 or ac:1`,
-    `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${options.headSha} --pending --retry-pending${options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : ""}`,
+    retryPendingCommand(repo, pr, gate, options),
     { angles },
   );
 }
+
+const emitCommand = (repo, pr, gate, headSha, flags = "") => `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flags}`;
+const tmpRootFlag = (tmpRoot) => (tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : "");
+const retryPendingCommand = (repo, pr, gate, { headSha, tmpRoot }) => emitCommand(repo, pr, gate, headSha, ` --pending --retry-pending${tmpRootFlag(tmpRoot)}`);
 
 // Keeps the posted review of a round with many earlier items under GitHub's body limit.
 const MAX_PRIOR_ITEM_EVIDENCE_LENGTH = 300;
@@ -1205,23 +1231,26 @@ export async function consolidateGateFanin(options) {
   const exemptCarriedKeys = new Set((options.carriedAngles ?? []).map((a) => String(a).trim().toLowerCase()));
 
   const rawArtifacts = [];
+  const digestByAngle = new Map(); // angle -> sha256 of its artifact bytes
   const angleSourceFiles = new Map(); // angle -> file paths that declared it
   for (const name of files) {
     const filePath = path.join(dir, name);
-    let text;
+    let bytes;
     try {
-      text = await readFile(filePath, "utf8");
+      bytes = await readFile(filePath);
     } catch (err) {
       throw new Error(`Cannot read findings artifact "${filePath}": ${err instanceof Error ? err.message : String(err)}`);
     }
     let parsed;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(bytes.toString("utf8"));
     } catch {
       throw new Error(`Findings artifact "${filePath}" is not valid JSON`);
     }
     validateArtifactShape(parsed, `"${filePath}"`);
     const angle = parsed.angle.trim();
+    // The digest of the exact bytes consumed; write-gate-findings-log.mjs recomputes it before it writes the findings log.
+    digestByAngle.set(angle, `sha256:${createHash("sha256").update(bytes).digest("hex")}`);
     // Head-stamp guard: with --head-sha, an artifact must prove it was written
     // against THIS round's head. A stale copy staged from an earlier round is
     // otherwise indistinguishable from a fresh verdict — it would re-raise
@@ -1263,7 +1292,7 @@ export async function consolidateGateFanin(options) {
   if (emitPlan !== undefined) {
     // Receipts live under the MAIN checkout's tmp root (pull-work-order.mjs).
     const receiptTmpRoot = options.receiptTmpRoot ?? resolveGateArtifactTmpRoot(path.dirname(path.resolve(options.tmpRoot ?? path.join(process.cwd(), "tmp"))));
-    await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot);
+    await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate, options), fullRecovery: buildFullEmissionRecovery({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot }) });
   }
 
   // GATE-EXEC-BRIEFING-PREFIX: the fan-in runs verify-briefing-prefixes.mjs
@@ -1690,6 +1719,12 @@ export async function consolidateGateFanin(options) {
       .flatMap((a) => a.verifiedItems.map((item) => item.trim())))];
     const ledgerWrapper = { overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
     if (verifiedItems.length > 0) ledgerWrapper.verifiedItems = verifiedItems;
+    // A carried angle has no artifact of this head, so it has no digest. write-gate-findings-log.mjs recomputes each
+    // digest at the path emit-fanout-dispatch.mjs names, so only a round with an emit plan records one.
+    const artifactDigests = emitPlan === undefined ? {} : Object.fromEntries(rawArtifacts
+      .filter((a) => typeof a.carriedFromHead !== "string" && digestByAngle.has(a.angle.trim()))
+      .map((a) => [a.angle.trim(), digestByAngle.get(a.angle.trim())]));
+    if (Object.keys(artifactDigests).length > 0) ledgerWrapper.artifactDigests = artifactDigests;
     const earlier = await resolvePriorItems(rawArtifacts, options, emitPlan);
     if (earlier.priorItems.length > 0) ledgerWrapper.priorItems = earlier.priorItems;
     if (earlier.followUpFromHead) ledgerWrapper.followUpFromHead = earlier.followUpFromHead;
@@ -1844,7 +1879,7 @@ async function main() {
     const result = await consolidateGateFanin(options);
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
-    process.stderr.write(`${JSON.stringify(error?.refusalPayload ?? { ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    process.stderr.write(`${error?.refusalPayload ? JSON.stringify(error.refusalPayload) : formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }
