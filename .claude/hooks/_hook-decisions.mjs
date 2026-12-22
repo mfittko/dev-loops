@@ -210,6 +210,7 @@ export const isFixerPullAttempt = (command) => typeof command === "string" && co
  *   gates `decideCoordinatorWriteGuard`. Default fail-open (mirrors that boundary).
  * @param {{path: string, op: string, unresolvable: boolean, repoMutation?: boolean, existingFile?: boolean, gitDir?: boolean}[]} [params.shellWrites] - The command's
  *   shell write targets (`shellWriteTargets`), each classified by the hook against its cwd (OPS-EDITOR-TOOL-WRITES).
+ * @param {{root: string, error: string|null}[]} [params.mergeScriptDirty] - Worktrees with a dirty merge wrapper (ADR 4299).
  * @returns {HookDecision}
  */
 export function decideBashGate({
@@ -223,6 +224,7 @@ export function decideBashGate({
   humanMergeOnly = false,
   enforceCoordinator = false,
   shellWrites = [],
+  mergeScriptDirty,
 }) {
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
     return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
@@ -279,6 +281,7 @@ export function decideBashGate({
     humanMergeOnly,
     enforceCoordinator,
     shellWrites,
+    mergeScriptDirty,
     readyGate: { passed: gatePassed, error: gateError },
   });
   return deny ? { decision: "deny", reason: deny.reason } : ALLOW;

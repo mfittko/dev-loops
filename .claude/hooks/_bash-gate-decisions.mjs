@@ -54,6 +54,7 @@ import {
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
   commandNamesMergeScript,
+  commandNamesCommitPlumbing,
   commandRunsHarnessCli,
 } from "./_bash-command-classify.mjs";
 
@@ -117,10 +118,10 @@ function commandContainsEvidenceWrite(command) {
  * fixture — and `packages/core/test/bash-gate-decisions.test.mjs` asserts this exact list and each
  * rule's exact reason literal, so a reordered or reworded rule fails.
  *
- * Three denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
- * deny, the subagent merge-pr deny and the subagent `claude`/`pi` command deny — so they
- * return `ruleId: null` and stay out of this list: listing them would mint rule IDs the rule registry
- * does not own.
+ * Four denies below are inline denials with no registered rule ID — the subagent ad-hoc external-write
+ * deny, the subagent merge-pr deny, the subagent commit deny while the merge wrapper is dirty (ADR 4299)
+ * and the subagent `claude`/`pi` command deny — so they return `ruleId: null` and stay out of this list:
+ * listing them would mint rule IDs the rule registry does not own.
  */
 export const BASH_GATE_RULES = Object.freeze([
   "COORDINATOR-VERIFY-BOUNDARY",
@@ -191,7 +192,8 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "GATE_COORDINATOR_DISPATCH_SCOPE": "return the typed round result to the dev-loop coordinator",
   "GATE_DISPATCH_NOT_VERBATIM": "relay the emitted dispatchPrompt byte for byte",
   "MAIN_AGENT_FIXER_VIA_COORDINATOR": "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n>` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator, which emits the fixer work order",
-  "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
+  MERGE_PR_COMMIT_PLUMBING: "commit with a plain `git -C <worktree> commit`: no `GIT_INDEX_FILE`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG_*`, `--git-dir`, `--work-tree`, `--config-env`, `-c filter.*`, `-c core.attributesFile`, `-c core.worktree` or `commit-tree`; pass a message that trips this check with `git commit -F <file>`, and run any read that needs one of these as a separate call",
+  "MERGE_ASK_APPROVAL_NAME_HIT":"read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
   MERGE_PR_OWNER: "read merge-pr.mjs with the Read tool; only the main session runs it",
 });
@@ -214,6 +216,7 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   "MERGE-ASK-APPROVAL": { class: "escalate", reason: "authority: only the operator answers the approval question." },
   SUBAGENT_HARNESS_CLI: { class: "escalate", reason: "authority: a nested harness session counts as the main session, so only the main session starts one." },
   HOOK_GUARD_FAILED: { class: "process-change", reason: "the hook failed or lacked a fact, so the hook or its caller needs a fix." },
+  MERGE_PR_OPERATOR_COMMIT: { class: "escalate", reason: "authority: the operator commits a merge wrapper edit." },
 });
 
 /**
@@ -261,6 +264,11 @@ const ADAPTER_FACTS = Object.freeze([
     value === null || value === undefined
     || (typeof value === "object" && typeof value.passed === "boolean"
       && (value.error === null || (typeof value.error === "string" && value.error.length > 0)))],
+  // Optional (ADR 4299): an absent key means the adapter does not check the merge wrapper state.
+  ["mergeScriptDirty", (value) =>
+    value === undefined
+    || (Array.isArray(value) && value.every((entry) => typeof entry?.root === "string"
+      && (entry.error === null || (typeof entry.error === "string" && entry.error.length > 0))))],
 ]);
 
 /**
@@ -279,6 +287,31 @@ export function decideMergePrOwnerDeny({ command, role }) {
     reason: withHookMarker("MERGE_PR_OWNER",
       `The ${normalizeAgentType(role).replace(/\s+/g, " ")} agent may not run merge-pr: scripts/github/merge-pr.mjs, \`--check\` included, is owned by the orchestrator (main agent). ` +
       "Hand back the merge-ready evidence instead; the orchestrator runs `merge-pr.mjs --check` and the merge."),
+  };
+}
+
+/**
+ * ADR 4299: a subagent may not commit while the merge wrapper in a checked worktree differs from HEAD, or git cannot report it.
+ * The adapter computes `mergeScriptDirty` only for a commit command; the operator commits the edit.
+ * With a clean list, a commit that uses git plumbing is still denied, because it can write outside the checked worktrees.
+ * @param {{command: string, role: string|null|undefined, mergeScriptDirty?: {root: string, error: string|null}[]}} params
+ * @returns {{ruleId: null, reason: string}|null}
+ */
+export function decideMergeScriptCommitDeny({ command, role, mergeScriptDirty }) {
+  if (typeof role !== "string" || !mergeScriptDirty) return null;
+  if (!mergeScriptDirty.length) {
+    return commandNamesCommitPlumbing(command)
+      ? { ruleId: null, reason: withHookMarker("MERGE_PR_COMMIT_PLUMBING", "A subagent may not commit with git plumbing, because it can commit a merge wrapper edit that the state check does not read.") }
+      : null;
+  }
+  // Collapse whitespace so a path or git error cannot add a marker-looking line.
+  const flat = (text) => text.replace(/\s+/g, " ");
+  const lanes = mergeScriptDirty.map(({ root, error }) => (error ? `${flat(root)} (${flat(error)})` : flat(root))).join(", ");
+  return {
+    ruleId: null,
+    reason: withHookMarker("MERGE_PR_OPERATOR_COMMIT",
+      `The ${flat(normalizeAgentType(role))} agent may not commit in ${lanes}: scripts/github/merge-pr.mjs there differs from HEAD, or git cannot report its state. ` +
+      "The operator commits the merge wrapper edit. Hand back with the edit uncommitted. The next LOCAL-COMMIT-BEFORE-EXIT stop block is expected, and the second stop passes."),
   };
 }
 
@@ -336,9 +369,11 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *   boundary (`DEVLOOPS_COORDINATOR_READONLY=1`). Default fail-open.
  * @param {{passed: boolean, error: string|null}|null} [params.readyGate] - Draft-gate evidence
  *   probe result for the command's PR; null when the adapter did not probe.
+ * @param {{root: string, error: string|null}[]} [params.mergeScriptDirty] - Checked worktrees whose merge wrapper differs
+ *   from HEAD (ADR 4299); absent when the adapter does not check.
  * @returns {{ruleId: string|null, reason: string}|null} The deny decision, or null to allow.
- *   `ruleId` is null for the three inline denies that carry no registered rule ID and for the
- *   missing-facts deny. A deny with a rule ID gets its marker line from `withHookMarker` as the last
+ *   `ruleId` is null for the four inline denies that carry no registered rule ID (the merge wrapper
+ *   commit deny among them) and for the missing-facts deny. A deny with a rule ID gets its marker line from `withHookMarker` as the last
  *   line of the reason; the null-ID denies mark themselves with their own deny id.
  */
 export function decideBashGateDeny(facts = {}) {
@@ -409,6 +444,8 @@ function decideBashGateDenyUnmarked(facts) {
   if (mergeOwner) {
     return mergeOwner;
   }
+  const wrapperCommit = decideMergeScriptCommitDeny({ command, role, mergeScriptDirty: injected.mergeScriptDirty });
+  if (wrapperCommit) return wrapperCommit;
   const harnessCli = decideSubagentHarnessCliDeny({ command, role });
   if (harnessCli) return harnessCli;
 
