@@ -953,6 +953,7 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "echo a) sh -c y b) repeat 3\nsleep 1", // the first body's payload scan keeps the segment's `repeat` read
     `while true; do ${"a) eval ".repeat(40)}sleep 1; done`,
     `while true; do ${"a) eval ".repeat(100)}sleep 1; done`, // past the body `eval` budget: fail closed
+    "for x ($(ls))/bin/sleep 1", // the last `)` closes the word list, not the substitution
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
     "for x ($l) echo sleep",
@@ -964,6 +965,11 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "for x ($l)echo sleep",
     'for x (a b) echo "x)" sleep',
     `echo ${"b) ".repeat(1000)}sleep`,
+    // A path after a `$(...)` substitution and a redirect word start no command, so the heredoc stays data.
+    "cat <<'E' > $(pwd)/x.sh\nwhile true; do sleep 1; done\nE",
+    "cat <<'E' > $(dirname $(pwd))/x.sh\nwhile true; do sleep 1; done\nE",
+    "cat <<'E' >$(pwd)d/x.sh\nwhile true; do sleep 1; done\nE",
+    "cat > x.sh <<'E'\nwhile true; do sleep 1; done\nE\nchmod +x $(pwd)/x.sh",
     "bash q.sh 'select id from t'; sleep 5",
     "bash q.sh 'select count(*) from t'; sleep 5",
     "bash x.sh 'repeat 3'; sleep 5",
