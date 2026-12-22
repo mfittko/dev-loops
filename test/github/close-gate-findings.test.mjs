@@ -3149,6 +3149,58 @@ test("a cap-round PR with three prior-ledger pr_body act threads closes them all
 const BODY_CLOSING = "pr body at the round-1 verdict\n\nCloses #77";
 const releaseOf = (body) => releaseClosingRefs(body, { ownRepo: REPO, issue: 77, pr: PR });
 
+const UNTICKED = "- [ ] item";
+const TICKED = "- [x] item";
+
+for (const [name, recordedBody, liveBody] of [["tick", UNTICKED, TICKED], ["untick", TICKED, UNTICKED]]) {
+  test(`a pr_body act thread stays open when the live body differs from the recorded one only by a checkbox ${name}`, async () => {
+    const findings = [prBodyFinding("first body edit")];
+    await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+      [...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) }), livePrBodyEntry(liveBody)],
+      async ({ env, ghCommand, runChild, repoRoot }) => {
+        await writePrBodyActFixture(repoRoot, findings, { recordedBody });
+        const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+        assert.equal(result.prBodyActClosed, 0);
+        assert.equal(result.unresolvedGateThreadCount, 1);
+        assert.equal(result.dispositionFailures, undefined);
+      },
+    ));
+  });
+}
+
+test("a pr_body act thread closes when the live body carries a checkbox tick and a real edit", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) }),
+      livePrBodyEntry(`${TICKED}\n\nNon-goals: none`),
+      postReplyEntry(6100, { id: 7100 }),
+      resolveThreadEntry("THREAD_B0"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: UNTICKED });
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 1);
+      assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
+test("a pr_body act thread stays open when the live body is the deferral release of the recorded body plus a checkbox tick", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  const recordedBody = `${UNTICKED}\n\nCloses #77`;
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) }), livePrBodyEntry(releaseOf(recordedBody).replace(UNTICKED, TICKED))],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody });
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 0);
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
 test("a pr_body act thread stays open while the live body is exactly the deferral release of the recorded body", async () => {
   const findings = [prBodyFinding("first body edit")];
   await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
