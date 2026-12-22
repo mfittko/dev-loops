@@ -957,17 +957,17 @@ export function readHeadDevloopsSource(repoRoot, headSha) {
  *
  * extensionDefaults come from the running toolchain and `.pi/dev-loop/defaults`
  * from `repoRoot` on disk — only the `.devloops` primary-override layer is
- * re-sourced from the head commit. Falls back to `invokingConfig` (the policy
- * config) only when the head commit is not resolvable locally; an invalid head
- * `.devloops` throws config_load_failed.
+ * re-sourced from the head commit. Falls back to `policyConfig` only when the
+ * head commit is not resolvable locally; an invalid head `.devloops` throws
+ * config_load_failed.
  */
-async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, headDeclaredKeys = [] }) {
+async function resolveAngleLayerConfig({ policyConfig, repoRoot, headSha, headDeclaredKeys = [] }) {
   if (typeof headSha !== "string" || headSha.trim().length === 0) {
-    return invokingConfig;
+    return policyConfig;
   }
   const source = readHeadDevloopsSource(repoRoot, headSha);
   if (!source.ok) {
-    return invokingConfig; // head commit unresolvable locally -> fall back.
+    return policyConfig; // head commit unresolvable locally -> fall back.
   }
   let loaded = await loadDevLoopConfig({
     repoRoot,
@@ -975,8 +975,8 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
   });
   // A HEAD-ATTRIBUTABLE error (the head override itself, or the final merged
   // validation it can break) fails closed with config_load_failed; never fall
-  // back to the older invoking config. Base-layer errors read from this same
-  // repoRoot are the invoking strict load's concern, not the head's.
+  // back to the policy config. Errors in the other layers are the policy
+  // strict load's concern, not the head's.
   const headAttributable = (error) => error.layer === "devloops" || error.layer === "merged";
   const headErrors = (loaded.errors ?? []).filter(headAttributable);
   // A PR that adds a config key only its own (newer) schema knows is rejected by
@@ -1094,7 +1094,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
   // including the per-candidate resolution inside readLedgerProvenanceInAny)
   // so they can never drift apart on which config governs the angle layer.
-  const angleConfig = await resolveAngleLayerConfig({ invokingConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys });
+  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, headSha: currentHeadSha, headDeclaredKeys });
   // Gate ACTIVATION (`.required`) stays sourced from the policy `config`,
   // never the head-sourced angleConfig: a PR that sets its own
   // `gates.preApproval.required: false` must not be able to remove a gate
