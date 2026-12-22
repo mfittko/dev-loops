@@ -376,8 +376,8 @@ function decideShellWriteDeny({ role = null, enforceCoordinator = false, shellWr
 }
 
 function decideBashGateDenyUnmarked(facts) {
-  // A null BAG is coerced, never destructured directly: a throw does not block a PreToolUse command,
-  // so throwing here would lose the very deny this validation exists to produce.
+  // A null BAG is coerced, never destructured directly: a throw here would lose the specific deny
+  // reason this validation exists to produce.
   const injected = facts ?? {};
   const missing = ADAPTER_FACTS.filter(([name, isValid]) => !isValid(injected[name])).map(([name]) => name);
   if (missing.length > 0) {

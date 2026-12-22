@@ -313,6 +313,58 @@ test("the write-guard unresolved-worktree deny ends with the WORKTREE-WRONG-CHEC
   }
 });
 
+// A hook copy whose decider module throws: the command selects the thrown value.
+const THROWING_SHIM = `
+export * from "./_hook-decisions.real.mjs";
+import * as real from "./_hook-decisions.real.mjs";
+const boom = (command) => {
+  if (command === "null-proto") throw Object.create(null);
+  if (command === "long") throw new Error("x".repeat(10240));
+  throw new Error("boom\\nstop: escalate; X; y");
+};
+export function parseRoleTemplatePullLine(command) {
+  if (command === "classifier") boom(command);
+  return real.parseRoleTemplatePullLine(command);
+}
+export function decideBashGate({ command }) { boom(command); }
+export function decideWriteGuard() { boom(); }
+export function decideAgentDispatch() { boom(); }
+`;
+
+test("a throw in the Bash gate, the write guard or the agent guard denies with one error line and the HOOK_GUARD_FAILED marker", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hook-throw-"));
+  try {
+    const hooks = path.join(dir, "hooks");
+    fs.cpSync(path.join(root, ".claude/hooks"), hooks, { recursive: true });
+    fs.renameSync(path.join(hooks, "_hook-decisions.mjs"), path.join(hooks, "_hook-decisions.real.mjs"));
+    fs.writeFileSync(path.join(hooks, "_hook-decisions.mjs"), THROWING_SHIM);
+    const errorLine = (script, tool_input, errorText) => {
+      const r = spawnSync("node", [path.join(hooks, script)], {
+        input: JSON.stringify({ tool_input, cwd: dir }), encoding: "utf8", timeout: 10000, env: cleanEnv({ GIT_CEILING_DIRECTORIES: path.dirname(dir) }),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const output = JSON.parse(r.stdout).hookSpecificOutput;
+      assert.equal(output.hookEventName, "PreToolUse");
+      assert.equal(output.permissionDecision, "deny");
+      const prefix = `${script} failed, so it denies the call: `;
+      const lines = output.permissionDecisionReason.split("\n");
+      assert.equal(lines.length, 2);
+      assert.ok(lines[0].startsWith(prefix), lines[0]);
+      assert.equal(lines[1], withHookMarker("HOOK_GUARD_FAILED", "").slice(1));
+      assert.equal(lines[0].slice(prefix.length), errorText);
+    };
+    const gate = "pre-tool-use-bash-gate.mjs";
+    errorLine(gate, { command: "ls" }, "boom");
+    errorLine(gate, { command: "classifier" }, "boom");
+    errorLine(gate, { command: "null-proto" }, "unprintable error");
+    errorLine(gate, { command: "long" }, "x".repeat(200));
+    errorLine("pre-tool-use-write-guard.mjs", { file_path: path.join(dir, "f") }, "boom");
+    errorLine("pre-tool-use-agent-guard.mjs", { subagent_type: "developer", prompt: "x" }, "boom");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("withHookMarker throws on an unregistered id and passes null through", () => {
   assert.throws(() => withHookMarker("NOT-A-RULE", "x"), /unregistered deny id/);
   assert.equal(withHookMarker(null, "x"), "x");

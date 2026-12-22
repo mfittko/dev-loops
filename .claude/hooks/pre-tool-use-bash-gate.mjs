@@ -90,7 +90,9 @@ import {
 import { classifyRepoMutation } from "./_worktree-guard.mjs";
 import { writeMergeOwnerGrant } from "./_ask-merge-approval.mjs";
 
-import { readHookInput, emitDeny, emitAllow } from "./_hook-io.mjs";
+import { readHookInput, emitDeny, emitAllow, denyOnThrow } from "./_hook-io.mjs";
+
+denyOnThrow();
 
 const input = readHookInput();
 const command = input?.tool_input?.command;
@@ -330,7 +332,7 @@ const enforceCoordinator = process.env.DEVLOOPS_COORDINATOR_READONLY === "1";
 const shellWrites = typeof command === "string" && (/(?:^|:)(?:developer|fixer)$/.test(agentType ?? "") || (enforceCoordinator && /(?:^|:)(?:dev-loop|gate-coordinator)$/.test(agentType ?? "")))
   ? shellWriteTargets(command).flatMap((target) => {
     if (target.unresolvable) return [{ ...target, repoMutation: true, existingFile: false }];
-    // A throw here (statSync on ENAMETOOLONG, ELOOP, EACCES) would crash the hook and let the command run, so it denies fail closed.
+    // This local catch keeps the specific shell-write deny when statSync throws here (ENAMETOOLONG, ELOOP, EACCES).
     // A launcher `run` target (`dev-loops-run tmp/...`) resolves against a checkout root, not cwd, so it needs no classification.
     if (target.launcher) return [{ ...target, repoMutation: true, existingFile: false }];
     try {

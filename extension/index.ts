@@ -134,12 +134,17 @@ import { decidePiToolCall, isReadOnlyPiRole, resolvePiRole } from './readonly-ro
 const resolveSessionRole = (ctx: { getSystemPrompt?: () => string; getSessionId?: () => string }) =>
   resolvePiRole({ systemPrompt: ctx?.getSystemPrompt?.(), sessionId: ctx?.getSessionId?.() });
 
+function subagentString(value: unknown, direct: boolean): string | undefined {
+  // pi-subagents strips literal "null" from direct tool parameters and options.
+  return typeof value === 'string' && (!direct || value !== 'null') ? value : undefined;
+}
+
 async function dispatchDevLoopIntent(ctx: { sendUserMessage?: (message: string) => unknown }, intent: string) {
   await ctx.sendUserMessage?.(`/skill:dev-loop ${intent}`);
 }
 
 export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOverrides = {}) {
-  // Wrap the Pi harness at the entry boundary; everything below talks to the neutral seam.
+  // The adapter keeps shared commands harness-neutral and exposes the Pi model catalogue.
   const adapter = createPiExtensionAdapter(pi);
   const postMergeUpdateHook = runtimeOverrides.postMergeUpdateHook ?? createPostMergeUpdateHook({ exec: adapter.exec });
   // A foreground (`async: false`) child never loads ambient extensions, so the read-only
@@ -188,19 +193,58 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
     const { toolName, input } = event as { toolName?: string; input?: { command?: unknown; path?: unknown } };
     const direct = toolName === 'subagent';
     if ((direct || toolName === 'subagent_launch') && ctx.cwd) {
-      type Sub = { agent?: unknown; action?: unknown; resume?: unknown; cwd?: unknown; options?: { cwd?: unknown } };
+      type Sub = {
+        agent?: unknown; model?: unknown; action?: unknown; resume?: unknown; cwd?: unknown; agentScope?: unknown;
+        options?: { cwd?: unknown; agentScope?: unknown; machine?: unknown };
+      };
       const sub = (input ?? {}) as Sub;
+      const agent = subagentString(sub.agent, direct)?.trim();
       // Direct calls treat the action 'null' as unset; workflow children mark resumes with a run ID.
       const fresh = direct ? sub.action === undefined || sub.action === 'null' : sub.resume === undefined;
-      if (fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && typeof sub.agent === 'string' && sub.agent.trim() === 'dev-loop') {
+      if (fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && agent === 'dev-loop') {
         const reason = await devLoopDepthRefusal(pi);
         if (reason) return { block: true, reason };
       }
-      if (direct) {
-        // Refuse a child launch when a rendered dev-loops agent file carries raw non-Pi tools;
-        // the launch cwd may sit at the top level or inside `options`.
-        const launchCwd = [sub.options?.cwd, sub.cwd].find((c): c is string => typeof c === 'string' && c.length > 0);
-        const reason = checkAgentSetRendered(launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd);
+      if (direct || (fresh && agent)) {
+        const launchCwd = subagentString(sub.options?.cwd, direct) || subagentString(sub.cwd, direct);
+        // With explicit machine placement, cwd belongs to the destination; Pi discovers agents from the session cwd.
+        const placed = direct && fresh && subagentString(sub.options?.machine, direct) !== undefined;
+        const discoveryCwd = !placed && launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd;
+        const agentScope = subagentString(sub.options?.agentScope, direct) ?? subagentString(sub.agentScope, direct);
+        // Preserve the rendered-set check even when a direct call excludes project agents.
+        const checkSelected = fresh && !(direct && agentScope === 'user');
+        const reason = checkAgentSetRendered(discoveryCwd, undefined, checkSelected && agent ? {
+          name: agent,
+          only: !direct,
+          check: ({ file, tools, frontmatter }) => {
+            const offered = new Set(pi.getAllTools().map(({ name }) => name));
+            const missing = tools.filter((name) => !offered.has(name));
+            if (missing.length) {
+              return `unsupported_child_tools: ${file} lists unavailable Pi tools: ${missing.join(', ')}. `
+                + 'Install or enable those tools in Pi, or correct the packaged allowlist and re-render the project agents.';
+            }
+            let model = subagentString(sub.model, direct)?.trim();
+            if (!model) {
+              // The renderer writes a single-line JSON string; older pins can be plain or single-quoted.
+              const pin = frontmatter.match(/^model:[ \t]*([^\r\n]*)/m)?.[1].trim();
+              if (pin?.startsWith('"')) {
+                try {
+                  model = JSON.parse(pin).trim();
+                } catch {
+                  return `agent_set_not_rendered: ${file} has an unreadable model pin. `
+                    + 'Correct the role model id in `.devloops` and re-render the project agents.';
+                }
+              } else {
+                model = pin?.replace(/^'(.*)'$/, '$1').trim();
+              }
+            }
+            if (model && model !== 'inherit' && !ctx.hasAvailableModel(model)) {
+              return `model_not_enabled: Pi could not resolve ${JSON.stringify(model)} in its available model catalogue. `
+                + 'Enable its provider in Pi, use an available provider-qualified model, or correct the role model id in `.devloops` and restart Pi to re-render the agents.';
+            }
+            return null;
+          },
+        } : undefined);
         if (reason) return { block: true, reason };
       }
     }

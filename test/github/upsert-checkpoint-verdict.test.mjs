@@ -10619,6 +10619,8 @@ function makeAcRunChild({
       else issueBodies[args[2]] = body;
       return { code: 0, stdout: "", stderr: "" };
     }
+    // edit-issue ownership read; not counted as an issue view.
+    if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: `${JSON.stringify({ assignees: control.issueAssignees ?? [] })}\n`, stderr: "" };
     // gh issue view <n> --json body — the linked-issue spec-of-record fetch.
     if (args[0] === "issue" && args[1] === "view") {
       const issue = args[2];
@@ -13251,6 +13253,16 @@ test("tick (#2898): a refused verdict post changes no PR body and no issue body"
     await assert.rejects(() => post({ verdict: "clean", findingsSeverityCounts: CLEAN_COUNTS }), /contradicts the consolidated ledger/);
     assert.equal(editedBodies.length, 0);
     assert.equal(bodyEdits(calls).length, 0);
+  });
+});
+
+test("tick: a linked issue assigned to another person refuses the post before any body edit", async () => {
+  await withCompositionRound({ overallVerdict: "clean", prBody: TICK_PR_BODY, issueBody: UNTICKED_TICK_ISSUE_BODY, verifiedItems: TICK_ITEMS }, async ({ post, calls, editedBodies, control }) => {
+    control.issueAssignees = [{ login: "alice" }];
+    await assert.rejects(() => post({ findingsSeverityCounts: CLEAN_COUNTS }), /QUEUE-NEXT-UP-OWNERSHIP: issue #900 is assigned to alice/);
+    assert.equal(editedBodies.length, 0);
+    assert.equal(bodyEdits(calls).length, 0);
+    assert.equal(reviewPosted(calls), false);
   });
 });
 

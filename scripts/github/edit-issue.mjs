@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { booleanFlagValue, parseIssueNumber, requireTokenValue, resolveBodyOrFile, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { assertWritableBody, editIssue as coreEditIssue } from "@dev-loops/core/github/issue-ops";
+import { assertIssuePromotable, assertWritableBody, editIssue as coreEditIssue } from "@dev-loops/core/github/issue-ops";
 import { detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
@@ -57,6 +57,10 @@ At least one edit:
                                 transcript/synthesis/Q&A headings.
 ADR tripwire waiver lines: a body that adds, changes or removes an
 \`adr-tripwire:allow\` line (compared with the current body) is refused.
+Ownership: an edit with --body, --body-file, --add-label, --remove-label or --state on an issue
+assigned to another human (also co-assigned with you) is refused with exit 1 and no write. The error
+names the assignee and the recovery: ask them to unassign, or review the PR with
+\`dev-loops loop startup --pr <pr> --review\`. A failed assignee or viewer read also refuses.
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "issue": 17, "edited": ["title", "body", ..., "state"] }
 Error output (stderr, JSON):
@@ -64,7 +68,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, label allowlist refusal, config load failure or gh failure
+  1  Argument error, label allowlist or ownership refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
 
@@ -272,6 +276,13 @@ const loadCwdAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(pr
 export async function editIssue(options, { env = process.env, ghCommand = "gh", run = runChild, loadAllowlist = loadCwdAllowlist } = {}) {
   // Refuse a label outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
   if ((options.addLabels ?? []).length > 0) assertLabelsAllowed(options.addLabels, await loadAllowlist());
+  // Never rewrite the body, labels or state of another human's issue; assignee-only edits stay open for claims.
+  if (
+    options.body !== undefined || options.bodyFile !== undefined || options.state !== undefined ||
+    (options.addLabels ?? []).length > 0 || (options.removeLabels ?? []).length > 0
+  ) {
+    await assertIssuePromotable({ issueNumber: options.issue, repo: options.repo, env, runChild: (_gh, args) => run(ghCommand, args, env) });
+  }
   // ADR-TRIPWIRE-STANDING-WAIVER: a PR is also an issue, so `gh issue edit` can
   // rewrite a PR body. A body write may not add, change or remove an
   // `adr-tripwire:allow` line; fail closed when the current body is unreadable.
