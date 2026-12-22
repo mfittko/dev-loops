@@ -858,14 +858,18 @@ const UiReviewMigrateConfig = z.strictObject({
 });
 
 /**
- * Per-project dev-DB row-teardown recipe (Stage 5). The drive stamps each
- * mutating step with a drive-session id; this `deleteCommand` deletes exactly
- * the rows the app tagged with that session (id in the UI_REVIEW_DRIVE_SESSION
- * env var; runs in the provisioned worktree, dev DB only). Runs only on
- * explicit confirmation.
+ * Per-project dev-DB row-teardown recipe (Stage 5), exactly one of two keys.
+ * The drive stamps each mutating step with a drive-session id; `deleteCommand`
+ * deletes exactly the rows the app tagged with that session (id in the
+ * UI_REVIEW_DRIVE_SESSION env var; runs in the provisioned worktree, dev DB
+ * only, on explicit confirmation). `withWorktree: true` declares that the review
+ * database lives inside the provisioned worktree and goes with its removal.
  */
 const UiReviewRowTeardownConfig = z.strictObject({
-  deleteCommand: z.string().trim().min(1),
+  deleteCommand: z.string().trim().min(1).optional(),
+  withWorktree: z.literal(true).optional(),
+}).refine((r) => (r.deleteCommand === undefined) !== (r.withWorktree === undefined), {
+  message: "set exactly one of deleteCommand or withWorktree",
 });
 
 /**
@@ -3864,7 +3868,7 @@ export const DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN =
  * @returns {null | { command: string, readyUrl: string, readyTimeoutMs: number,
  *   readyIntervalMs: number, cwd: string|null,
  *   migrate: null | { statusCommand: string, applyCommand: string, destructivePattern: string },
- *   rowTeardown: null | { deleteCommand: string } }}
+ *   rowTeardown: null | { deleteCommand: string } | { withWorktree: true } }}
  */
 export function resolveUiReviewRunRecipe(config) {
   const run = config?.uiReview?.run;
@@ -3880,7 +3884,8 @@ export function resolveUiReviewRunRecipe(config) {
   const rowTeardown =
     run.rowTeardown && typeof run.rowTeardown.deleteCommand === "string" && run.rowTeardown.deleteCommand.trim().length > 0
       ? { deleteCommand: run.rowTeardown.deleteCommand.trim() }
-      : null;
+      // deleteCommand wins on an invalid both-keys config, so rows are never claimed removed.
+      : run.rowTeardown?.withWorktree === true ? { withWorktree: true } : null;
   return {
     command: run.command.trim(),
     readyUrl: run.readyUrl.trim(),
