@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 import {
   buildAdjacentBundle,
   classifyStripReason,
@@ -318,4 +320,218 @@ test("buildAdjacentBundle keeps a regular file reached through a backslash relPa
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// references pass: files outside the diff that still name a removed identifier
+// ---------------------------------------------------------------------------
+
+async function withGitRepo(files, fn) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "adj-refs-"));
+  try {
+    await writeFiles(root, files);
+    const env = gitEnvNoDirOverrides();
+    execFileSync("git", ["init", "-q"], { cwd: root, env });
+    execFileSync("git", ["add", "-A"], { cwd: root, env });
+    return await fn(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const diffOf = (file, { removed = [], added = [], deleted = false } = {}) => [
+  `diff --git a/${file} b/${file}`,
+  ...(deleted ? ["deleted file mode 100644"] : []),
+  `--- a/${file}`,
+  deleted ? "+++ /dev/null" : `+++ b/${file}`,
+  `@@ -1,${removed.length} +1,${added.length} @@`,
+  ...removed.map((l) => `-${l}`),
+  ...added.map((l) => `+${l}`),
+  "",
+].join("\n");
+
+const refs = (bundle) => bundle.files.filter((f) => f.role === "references").map((f) => [f.path, f.relatedTo]);
+const noSpawn = () => { throw new Error("unexpected git spawn"); };
+
+const USER = "app/models/user.rb";
+const CTRL = "app/controllers/sessions_controller.rb";
+
+test("references: a removed Ruby method lists the view that still calls it", async () => {
+  const view = "app/views/users/show.html.erb";
+  await withGitRepo({ [USER]: "class User\nend\n", [view]: "<%= user.full_name %>\n" }, async (root) => {
+    const bundle = await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, diffText: diffOf(USER, { removed: ["  def full_name"] }) });
+    assert.deepEqual(refs(bundle), [[view, [USER]]]);
+    assert.deepEqual(bundle.files.map((f) => f.path), [USER, view], "files stay sorted by path");
+  });
+});
+
+for (const [name, key] of [["symbol key", ":feature_token"], ["bracket string key", '"feature_token"'], ["single-quoted bracket key", "'feature_token'"]]) {
+  test(`references: a removed ${name} lists the layout that still reads it`, async () => {
+    const layout = "app/views/layouts/application.html.erb";
+    await withGitRepo({ [CTRL]: "class SessionsController\nend\n", [layout]: `<%= session[${key}] %>\n` }, async (root) => {
+      const bundle = await buildAdjacentBundle({ changedFiles: [CTRL], repoRoot: root, diffText: diffOf(CTRL, { removed: [`session[${key}] = token`] }) });
+      assert.deepEqual(refs(bundle), [[layout, [CTRL]]]);
+    });
+  });
+}
+
+test("references: a deleted .rb file lists the remaining callers", async () => {
+  const helper = "app/helpers/badge_helper.rb";
+  const view = "app/views/home.html.erb";
+  await withGitRepo({ [view]: "<%= badge_for(user) %>\n" }, async (root) => {
+    const bundle = await buildAdjacentBundle({ changedFiles: [helper], repoRoot: root, diffText: diffOf(helper, { deleted: true, removed: ["def self.badge_for(user)", "end"] }) });
+    assert.deepEqual(refs(bundle), [[view, [helper]]]);
+    assert.deepEqual(bundle.missing, [helper]);
+  });
+});
+
+test("references: a JS-only diff spawns nothing and adds no entry", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "adj-refs-"));
+  try {
+    await writeFiles(root, { "src/a.mjs": "export const z = 1;\n" });
+    const bundle = await buildAdjacentBundle({ changedFiles: ["src/a.mjs"], repoRoot: root, runGit: noSpawn, diffText: diffOf("src/a.mjs", { removed: ['export function gone() { return s[:x] ?? s["y"]; }'] }) });
+    assert.deepEqual(refs(bundle), []);
+    assert.deepEqual(bundle.stripped, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("references: a prose-only diff and a stripped changed file spawn nothing", async () => {
+  await withGitRepo({ "x.txt": "x\n" }, async (root) => {
+    for (const file of ["docs/a.md", "a.markdown", "a.mdx", "a.txt", "a.rst", "dist/a.rb", "yarn.lock"]) {
+      await buildAdjacentBundle({ changedFiles: [file], repoRoot: root, runGit: noSpawn, diffText: diffOf(file, { removed: ["def gone", ":gone"] }) });
+    }
+  });
+});
+
+test("references: colon forms that are no symbol literal extract nothing", async () => {
+  await withGitRepo({ "x.txt": "x\n" }, async (root) => {
+    await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, runGit: noSpawn, diffText: diffOf(USER, { removed: ["Foo::Bar", "a:b", "x ? y : z", '["not a key"]'] }) });
+  });
+});
+
+test("references: an operator def or a def on a named receiver extracts nothing", async () => {
+  await withGitRepo({ "x.txt": "x\n" }, async (root) => {
+    await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, runGit: noSpawn, diffText: diffOf(USER, { removed: ["def self.[](key)", "def self.===(o)", "def Foo.bar"] }) });
+  });
+});
+
+test("references: a removed `-- x` or added `++ x` line is not read as a file header", async () => {
+  await withGitRepo({ "v.erb": "gone\n" }, async (root) => {
+    const bundle = await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, diffText: diffOf(USER, { removed: ["-- x", "def gone"], added: ["++ x"] }) });
+    assert.deepEqual(refs(bundle), [["v.erb", [USER]]]);
+  });
+});
+
+for (const [kind, shared] of [
+  ["siblings", "export function writeState(x) {\n  return x;\n}\nfunction helper() {}\n"],
+  ["importer", "export function writeState(x) {\n  return x;\n}\n"],
+]) {
+  test(`references: a ${kind} expansion entry that uses up maxFiles sends the hit to stripped with reason cap`, async () => {
+    const files = { "src/shared.mjs": shared, "src/use.mjs": 'import { writeState } from "./shared.mjs";\nwriteState(1);\n', "v/a.erb": "gone\n" };
+    await withGitRepo(files, async (root) => {
+      const sharedDiff = ["diff --git a/src/shared.mjs b/src/shared.mjs", "--- a/src/shared.mjs", "+++ b/src/shared.mjs", "@@ -2,1 +2,1 @@", "-  return old;", "+  return x;", ""].join("\n");
+      const bundle = await buildAdjacentBundle({ changedFiles: ["src/shared.mjs", USER], repoRoot: root, diffText: sharedDiff + diffOf(USER, { removed: ["def gone"] }), expansion: { maxFiles: 1 } });
+      assert.deepEqual(bundle.expansion.files.map((f) => f.kind), [kind]);
+      assert.deepEqual(refs(bundle), []);
+      assert.deepEqual(bundle.stripped.map((s) => [s.path, s.reason]), [["v/a.erb", "cap"]]);
+    });
+  });
+}
+
+test("references: an identifier re-added in a code file is dropped, a prose or JS re-add is not", async () => {
+  await withGitRepo({ "x.txt": "x\n" }, async (root) => {
+    const greps = [];
+    const runGit = async (args) => { greps.push(args); return { code: 1, signal: null, stdout: "", stderr: "" }; };
+    const removed = diffOf(USER, { removed: ["def full_name?"] });
+    const run = (other) => buildAdjacentBundle({ changedFiles: [USER, other], repoRoot: root, runGit, diffText: removed + diffOf(other, { added: ["def full_name"] }) });
+    await run("lib/b.rb");
+    assert.equal(greps.length, 0);
+    for (const other of ["b.md", "b.mjs"]) await run(other);
+    assert.equal(greps.length, 2);
+    assert.deepEqual(greps[0], ["-c", "grep.fallbackToNoIndex=false", "grep", "-l", "-z", "-w", "-F", "-I", "--no-color", "--no-recurse-submodules", "-e", "full_name", "--"]);
+  });
+});
+
+test("references: a C-quoted changed path is searched and is not listed as a reference to itself", async () => {
+  const wide = "app/models/größe.rb";
+  const escaped = "app/models/gr\\303\\266\\303\\237e.rb";
+  await withGitRepo({ [wide]: "size_of\n", "v.erb": "full_name\n" }, async (root) => {
+    const wideDiff = diffOf(wide, { removed: ["def full_name"] }).replaceAll(`a/${wide}`, `"a/${escaped}"`).replaceAll(`b/${wide}`, `"b/${escaped}"`);
+    const diffText = wideDiff + diffOf(USER, { removed: ["def size_of"] });
+    const bundle = await buildAdjacentBundle({ changedFiles: [`"${escaped}"`, USER], repoRoot: root, diffText });
+    assert.deepEqual(refs(bundle), [["v.erb", [wide]]]);
+  });
+});
+
+test("references: hits over maxFiles go to stripped with reason cap", async () => {
+  await withGitRepo({ "v/b.erb": "gone\n", "v/a.erb": "gone\n" }, async (root) => {
+    const bundle = await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, diffText: diffOf(USER, { removed: ["def gone"] }), expansion: { maxFiles: 1 } });
+    assert.deepEqual(refs(bundle), [["v/a.erb", [USER]]]);
+    assert.deepEqual(bundle.stripped, [{ path: "v/b.erb", reason: "cap", role: "references", relatedTo: [USER] }]);
+  });
+});
+
+test("references: expansion entries fill the pool first, a hit over the bytes left is stripped", async () => {
+  const shared = "export function writeState(x) {\n  return x;\n}\n";
+  const user = 'import { writeState } from "./shared.mjs";\nwriteState(1);\n';
+  await withGitRepo({ "src/shared.mjs": shared, "src/use.mjs": user, "v/a.erb": `gone ${"x".repeat(40)}\n` }, async (root) => {
+    const sharedDiff = ["diff --git a/src/shared.mjs b/src/shared.mjs", "--- a/src/shared.mjs", "+++ b/src/shared.mjs", "@@ -2,1 +2,1 @@", "-  return old;", "+  return x;", ""].join("\n");
+    const diffText = sharedDiff + diffOf(USER, { removed: ["def gone"] });
+    const bundle = await buildAdjacentBundle({ changedFiles: ["src/shared.mjs", USER], repoRoot: root, diffText, expansion: { maxBytes: Buffer.byteLength(user) + 10 } });
+    assert.deepEqual(bundle.expansion.files.map((f) => f.path), ["src/use.mjs"]);
+    assert.deepEqual(refs(bundle), []);
+    assert.deepEqual(bundle.stripped.map((s) => [s.path, s.reason]), [["v/a.erb", "cap"]]);
+  });
+});
+
+test("references: a lockfile hit is stripped, a prose hit is skipped, a vanished hit is missing", async () => {
+  await withGitRepo({ "yarn.lock": "gone\n", "docs/notes.md": "gone\n" }, async (root) => {
+    const diffText = diffOf(USER, { removed: ["def gone"] });
+    const bundle = await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, diffText });
+    assert.deepEqual(refs(bundle), []);
+    assert.deepEqual(bundle.stripped, [{ path: "yarn.lock", reason: "lockfile", role: "references", relatedTo: [USER] }]);
+    const runGit = async () => ({ code: 0, signal: null, stdout: "vanished.erb\0", stderr: "" });
+    const gone = await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, diffText, runGit });
+    assert.deepEqual(gone.missing, [USER, "vanished.erb"]);
+  });
+});
+
+test("references: relatedTo lists every source file, sorted", async () => {
+  await withGitRepo({ "v.erb": "one two\n" }, async (root) => {
+    const diffText = diffOf("b.rb", { removed: ["def two"] }) + diffOf("a.rb", { removed: ["def one"] });
+    const bundle = await buildAdjacentBundle({ changedFiles: ["b.rb", "a.rb"], repoRoot: root, diffText });
+    assert.deepEqual(refs(bundle), [["v.erb", ["a.rb", "b.rb"]]]);
+  });
+});
+
+test("references: a cap of 0 spawns nothing", async () => {
+  await withGitRepo({ "v.erb": "gone\n" }, async (root) => {
+    for (const expansion of [{ maxFiles: 0 }, { maxBytes: 0 }]) {
+      const bundle = await buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, expansion, runGit: noSpawn, diffText: diffOf(USER, { removed: ["def gone"] }) });
+      assert.deepEqual(refs(bundle), []);
+    }
+  });
+});
+
+test("references: a failed git grep throws", async () => {
+  await withGitRepo({ "x.txt": "x\n" }, async (root) => {
+    const run = (runGit) => buildAdjacentBundle({ changedFiles: [USER], repoRoot: root, runGit, diffText: diffOf(USER, { removed: ["def gone"] }) });
+    await assert.rejects(run(async () => ({ code: 2, signal: null, stdout: "", stderr: "boom" })), /git grep failed: boom/);
+    await assert.rejects(run(async () => ({ code: 1, signal: "SIGTERM", stdout: "", stderr: "" })), /git grep failed: SIGTERM/);
+    await assert.rejects(run(async () => { throw new Error("spawn ENOENT"); }), /spawn ENOENT/);
+  });
+});
+
+test("references: a hit that files already holds keeps its single entry", async () => {
+  const files = { "src/changed.mjs": "export const a = 1;\n", "src/caller.mjs": 'import "./changed.mjs";\n// gone\n', [USER]: "# gone\n" };
+  await withGitRepo(files, async (root) => {
+    const bundle = await buildAdjacentBundle({ changedFiles: ["src/changed.mjs", USER], repoRoot: root, diffText: diffOf(USER, { removed: ["def gone"] }) });
+    assert.deepEqual(bundle.files.map((f) => [f.path, f.role, f.relatedTo]), [
+      [USER, "changed", []],
+      ["src/caller.mjs", "importedBy", ["src/changed.mjs"]],
+      ["src/changed.mjs", "changed", []],
+    ]);
+  });
 });
