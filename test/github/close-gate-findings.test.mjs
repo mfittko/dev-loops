@@ -3157,6 +3157,7 @@ for (const [name, recordedBody, liveBody] of [
   ["untick", TICKED, UNTICKED],
   ["tick on a label that contains [x]", "- [ ] mark [x] item", "- [x] mark [x] item"],
   ["tick that collapses double spaces around the box", "-  [ ]  item", TICKED],
+  ["tick on a CRLF body with an empty checkbox row", `${UNTICKED}\n- [ ]\ntail`, `${TICKED}\r\n- [ ]\r\ntail`],
 ]) {
   test(`a pr_body act thread stays open when the live body differs from the recorded one only by a checkbox ${name}`, async () => {
     const findings = [prBodyFinding("first body edit")];
