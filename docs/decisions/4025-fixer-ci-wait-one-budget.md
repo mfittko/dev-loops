@@ -12,7 +12,9 @@ The `reissue` chain of one 540 s wait ends with `status: "timeout"` and no `reis
 
 ## Decision
 
-One 540 s authorization covers the fixer's whole step 3 wait. The `reissue` commands continue it, and nothing restarts it. A `timeout` with no `reissue` hands back `ci_pending`. To read settled CI evidence later, the coordinator runs the same wait command with `--timeout 0`, which checks once.
+One 540 s authorization covers the fixer's whole step 3 wait. The `reissue` commands continue it, and nothing restarts it. A `timeout` with no `reissue` hands back `ci_pending`. To read settled CI evidence later, the coordinator runs the same wait command with `--timeout 0`, which checks once. A `--timeout 0` read that is still pending ends with a `ci_pending` hand-back.
+
+ADR 0277 keeps one exception: when the harness moved a call to the background and it printed no `reissue`, the fixer runs the original command.
 
 Rejected alternatives:
 
