@@ -4,7 +4,7 @@
 
 Accepted — 2026-11-03 ([issue 3028](https://github.com/mfittko/dev-loops/issues/3028))
 
-Amended by [ADR 4174](./4174-bounded-for-loops-that-sleep-are-allowed.md): a bounded `for` loop that sleeps is allowed.
+Amended by [ADR 4174](./4174-bounded-for-loops-that-sleep-are-allowed.md): a bounded `for` loop that sleeps is allowed; a sleep loop inside a backtick substitution is now denied.
 
 ## Context
 

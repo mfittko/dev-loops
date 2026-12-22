@@ -2449,9 +2449,17 @@ test("commandContainsDetachedWaitTool denies a sleep loop inside a backtick subs
     "echo `echo \\`while true; do sleep 1; done\\``",
     "bash -c 'echo `while true; do sleep 1; done`'",
     "while true; do echo `sleep 1`; done",
+    // Inside double quotes the shell removes the `\` of `\"` in a backtick body.
+    'echo "`bash -c \\"while true; do sleep 1; done\\"`"',
+    // A complete backtick body gets the executed-heredoc check.
+    "echo `cat > l.sh <<'EOF'\nwhile true; do sleep 1; done\nEOF\nbash l.sh`",
+    // Unquoted, `\"` stays a literal quote and the loop runs.
+    'echo `echo \\"; while true; do sleep 1; done; echo \\"`',
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [
     "echo `date`",
+    'echo "`echo \\"sleep 1\\"`"',
+    "echo `cat <<'EOF'\nwhile true; do sleep 1; done\nEOF\n`",
     "echo `sleep 1`",
     "echo '`while true; do sleep 1; done`'",
     "echo \\`while true\\; do sleep 1\\; done\\`",
