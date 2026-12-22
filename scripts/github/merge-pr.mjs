@@ -1020,7 +1020,7 @@ export async function mergePr(options, runtime = {}) {
   let configLoad;
   let humanMergeOnly;
   const loadAndCheckConfig = async () => {
-    // The `.devloops` layer that merge-pr loads itself comes from the base branch, never from the PR head checkout; the evidence detector child still reads the invoking checkout.
+    // The repo config layers (`.devloops`, `.pi/dev-loop/defaults`) come from the base branch, never from the PR head checkout.
     const baseName = typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "";
     if (baseName.length === 0) {
       const error = new Error("merge refused: the PR base branch is unreadable");
@@ -1029,12 +1029,13 @@ export async function mergePr(options, runtime = {}) {
     }
     const repoRootForConfig = resolveRepoRoot(cwd);
     const baseSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`);
-    if (!baseSource?.ok) {
-      const error = new Error(`merge refused: the base .devloops could not be read from origin/${baseName} — run \`git fetch origin ${baseName}\` or fix the base .devloops, then call merge-pr again`);
+    const defaultsSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`, ".pi/dev-loop/defaults");
+    if (!baseSource?.ok || !defaultsSource?.ok) {
+      const error = new Error(`merge refused: the base .devloops or .pi/dev-loop/defaults could not be read from origin/${baseName} — run \`git fetch origin ${baseName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`);
       error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true, recovery: `git fetch origin ${baseName}` };
       throw error;
     }
-    configLoad = await loadConfig({ repoRoot: repoRootForConfig, devloopsOverride: { raw: baseSource.raw, path: baseSource.path } });
+    configLoad = await loadConfig({ repoRoot: repoRootForConfig, devloopsOverride: { raw: baseSource.raw, path: baseSource.path }, defaultsOverride: { raw: defaultsSource.raw, path: defaultsSource.path } });
 
     // Fail closed on a config load/validation error: an unreadable `.devloops` is
     // the very file that would declare humanMergeOnly and drive fan-out-evidence
