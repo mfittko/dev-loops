@@ -931,21 +931,19 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
       // the path simply not existing at this extension/ref.
       execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
-      // cat-file also fails for a listed file whose blob is unreadable. A defaults
-      // file is absent only when the tree does not list it; a failed tree check
-      // (the catch) fails closed.
-      if (baseName === ".pi/dev-loop/defaults") {
-        try {
-          const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
-            cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
-          });
-          if (listed) return { ok: false };
-        } catch {
-          return { ok: false };
-        }
+      // Absent at this extension for this ref — try the next. cat-file also
+      // fails for a listed file whose blob is unreadable, so a defaults file is
+      // absent only when the tree does not list it. A listed file or a failed
+      // tree check falls through to the content read, which fails closed.
+      if (baseName !== ".pi/dev-loop/defaults") continue;
+      try {
+        const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
+          cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
+        });
+        if (!listed) continue;
+      } catch {
+        // Fall through to the content read.
       }
-      // Absent at this extension for this ref — try the next.
-      continue;
     }
     try {
       const raw = execFileSync("git", ["show", ref], {
