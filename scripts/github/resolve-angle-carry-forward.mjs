@@ -240,14 +240,14 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
     throw Object.assign(new Error(`--rerun-angle names no angle in the prior findings-log: ${unknownRerun.join(", ")}`), { code: "unknown_rerun_angle" });
   }
   if (log.verdict !== "clean" && log.verdict !== "findings_present") {
-    // This is the ONE genuine carry-forward ELIGIBILITY refusal: a readable,
-    // well-formed prior log whose verdict simply is not carry-eligible. Its
-    // contract outcome is a safe full re-dispatch, so the CLI records a fallback
-    // marker for it. Every OTHER throw below is a log INTEGRITY failure (corrupt/
-    // truncated/inconsistent ledger), which is not a carry-forward decision — the
-    // CLI leaves NO marker for those, so the emitter fails closed on the re-gate
-    // exactly as it does for an operational failure, rather than silently
-    // dispatching off an untrustworthy ledger.
+    // A carry-forward ELIGIBILITY refusal (`carryForwardRefusal`): a readable,
+    // well-formed prior log that simply offers nothing to carry. An inline prior
+    // round (below) is one too. Its contract outcome is a safe full re-dispatch,
+    // so the CLI records a fallback marker for it. An untagged throw below is a
+    // log INTEGRITY failure (corrupt/truncated/inconsistent ledger), which is not
+    // a carry-forward decision — the CLI leaves NO marker for those, so the
+    // emitter fails closed on the re-gate rather than silently dispatching off an
+    // untrustworthy ledger.
     const refusal = new Error(`prior gate findings-log verdict is ${JSON.stringify(log.verdict ?? null)}, not carry-forward-eligible (clean or findings_present) — nothing to carry forward (fail-closed)`);
     refusal.carryForwardRefusal = true;
     throw refusal;
@@ -267,6 +267,10 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   const headSha = typeof log.headSha === "string" ? normalizeHeadSha(log.headSha) : null;
   if (!headSha) {
     throw new Error(`prior gate findings-log headSha is ${JSON.stringify(log.headSha ?? null)}, not a 7-64 char hex SHA — cannot carry forward (fail-closed)`);
+  }
+  // An inline round records no reviewer rows by design, so nothing can carry.
+  if (log.executionMode === "inline_single_agent") {
+    throw Object.assign(new Error("prior gate findings-log is an inline_single_agent round — nothing to carry forward (fail-closed)"), { carryForwardRefusal: true });
   }
   const perAngle = Array.isArray(log.provenance?.perAngle) ? log.provenance.perAngle : [];
   if (perAngle.length === 0) {
@@ -548,9 +552,9 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     // re-run: parseChangedFiles keeps only a rename's destination path, so
     // classifying that path alone misses what the rename itself implicates.
     const alwaysRerun = [...mandatoryAngles, ...(hasRename ? RENAME_ONLY_ANGLES : [])];
-    // buildCarryForwardPlan tags ONLY the genuine eligibility refusal (an
-    // ineligible prior verdict) with `carryForwardRefusal`; a log INTEGRITY
-    // failure (corrupt/truncated/inconsistent ledger — missing provenance,
+    // buildCarryForwardPlan tags ONLY the genuine eligibility refusals (an
+    // ineligible prior verdict, an inline prior round) with `carryForwardRefusal`; a log INTEGRITY
+    // failure (corrupt/truncated/inconsistent ledger — missing provenance on a non-inline log,
     // malformed headSha, angle-less finding, findings_present with no
     // findings, duplicate angle) throws UNTAGGED and is treated like an
     // operational failure below: no marker, emitter refuses. So the catch never

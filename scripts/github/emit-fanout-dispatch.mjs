@@ -271,7 +271,8 @@ export function unitTemplateKeys({ angles = [], unitReads = [], resolutionPaths 
  * `--prev-head`, so a driver cannot evade the carry-forward step by omitting the
  * flag (the exact defect GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED prevents). Only draft_gate / pre_approval_gate
  * need the resolver plan: a standalone review carries through the plan of the context builder (ADR 2149), so the caller guards this to
- * those gates. A non-empty result makes the current head a re-gate.
+ * those gates. The result also holds blocked and unfinished rounds; the current
+ * head is a re-gate only when one of these heads has a closed prior round.
  *
  * FAIL-CLOSED on the scan: ENOENT (the findings-log directory does not exist)
  * genuinely means "no prior round" and returns the empty set. Any OTHER readdir
@@ -616,7 +617,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   }
 
   // GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: on a re-gate head — a
-  // durable findings-log for this gate exists at an EARLIER head — carry-forward
+  // closed prior round of this gate exists at an EARLIER head — carry-forward
   // MUST have been consulted before any reviewer is dispatched.
   // resolve-angle-carry-forward.mjs records its plan (or a fail-closed
   // full-fallback marker) as the keyed <gate>-<headSha>.carry-forward-plan.json
@@ -669,9 +670,12 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
         // The latest closed prior round, in the order `gate prior-heads` prints (not the file-name order of priorHeads, which also holds blocked heads).
         // The `gate prior-heads` options: a retained log that fails its seal throws OUT_OF_BAND_WRITE. Only a head in priorHeads passes planOk, so a head before the latest quarantine is not named.
         const closedPrior = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot }, { repoRoot: process.cwd() });
-        const prevHead = closedPrior.findLast((log) => priorHeads.has(log.headSha.trim().toLowerCase()))?.headSha.trim().toLowerCase() ?? "<A>";
-        const tmpRootFlag = tmpRootArg == null ? "" : ` --tmp-root ${shellQuote(tmpRootArg)}`;
-        return finish({ ok: false, error: `GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: refusing — a prior gate findings-log for ${gate} exists at an earlier head (this is a re-gate), but no valid carry-forward plan artifact (keyed to this repo/pr/gate/head with a prevHead naming a real prior round) is recorded at the current head ${headSha}. Run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${prevHead} --head-sha ${headSha}${tmpRootFlag} from the current-head worktree before dispatch — the resolver records the plan this step requires.` }, false);
+        const prevHead = closedPrior.findLast((log) => priorHeads.has(log.headSha.trim().toLowerCase()))?.headSha.trim().toLowerCase();
+        // No closed prior round (blocked, unfinished, or not a complete keyed ledger): no re-gate, dispatch like a first round.
+        if (prevHead) {
+          const tmpRootFlag = tmpRootArg == null ? "" : ` --tmp-root ${shellQuote(tmpRootArg)}`;
+          return finish({ ok: false, error: `GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED: refusing — a prior gate findings-log for ${gate} exists at an earlier head (this is a re-gate), but no valid carry-forward plan artifact (keyed to this repo/pr/gate/head with a prevHead naming a real prior round) is recorded at the current head ${headSha}. Run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${prevHead} --head-sha ${headSha}${tmpRootFlag} from the current-head worktree before dispatch — the resolver records the plan this step requires.` }, false);
+        }
       }
     }
   }

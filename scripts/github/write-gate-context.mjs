@@ -740,8 +740,8 @@ export { buildGateFaninLedgerPath };
 // the resolver's own plan result persisted as a keyed sibling of the
 // gate-context bundle at the CURRENT head (head B), so its mere presence is the
 // deterministic proof that carry-forward was consulted before dispatch. The
-// fan-out emitter refuses to spawn a reviewer on a re-gate head (a prior
-// findings-log for this gate exists at an earlier head) when this artifact is
+// fan-out emitter refuses to spawn a reviewer on a re-gate head (a closed prior
+// round of this gate exists at an earlier head) when this artifact is
 // absent. Mirrors buildGateContextPath (same path-segment params); the body is
 // the resolver's own result object (or a fail-closed full-fallback marker when
 // the resolver refused), so the artifact is self-describing and key-stamped.
