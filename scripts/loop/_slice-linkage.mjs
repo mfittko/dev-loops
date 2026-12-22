@@ -97,7 +97,7 @@ export function rejectClosingRefRemoval(enriched, issues) {
   for (const f of enriched) {
     if (f.judgeDisposition !== "act" || !removesClosingRef(f, issues)) continue;
     f.judgeDisposition = "reject";
-    f.judgeReason = [`SPEC-SLICE-PR-KEEPS-CLOSING-REF: refused, the remedy removes the PR's only closing reference to the issue a Non-goals reopen line names.`, f.judgeReason].filter(Boolean).join(" ");
+    f.judgeReason = [`closing_ref_kept: the remedy removes the PR's only closing reference to the issue a Non-goals reopen line names.`, f.judgeReason].filter(Boolean).join(" ");
     coerced += 1;
   }
   return coerced;

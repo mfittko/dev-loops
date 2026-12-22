@@ -3064,7 +3064,7 @@ export async function resolveDeferredGateThreads(result, options, { env = proces
   const gh = { env, ghCommand, runChild };
   const login = await resolveAuthenticatedLogin(gh);
   const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh);
-  const body = `Operator decision (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer or reject this finding, so the clean ${options.gate} verdict at head ${result.headSha} stands and this thread closes without a fix.`;
+  const body = `Operator decision: the operator decided to defer or reject this finding, so the clean ${options.gate} verdict at head ${result.headSha} stands and this thread closes without a fix.`;
   let resolved = 0;
   for (const thread of threads) {
     if (thread.isResolved || thread.author !== login || !isDeferredGateThread(thread.body, deferred)) continue;

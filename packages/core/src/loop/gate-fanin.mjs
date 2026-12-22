@@ -222,7 +222,7 @@ export function reviewerBudgetPreflight(dispatchGroups, availableReviewers, { co
 export const SEVERITY_ORDER = Object.freeze(["high", "question", "medium", "low", "nit"]);
 
 /** The next step each blocked-by cause without findings names in the derived next action and in the fixer refusal (GATE-COMMENT-BLOCKED-BY). */
-export const BLOCKED_BY_OPERATOR_STEPS = Object.freeze({ unticked_checkboxes: "rerun the pre_approval_gate at the current head so the acceptance-criteria and pr-checklist reviewers assess each unticked row", size_budget: "approve the merge at this head for a size escalate (MERGE-ASK-APPROVAL), or fix the size evidence for a size block", ci: "wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails" });
+export const BLOCKED_BY_OPERATOR_STEPS = Object.freeze({ unticked_checkboxes: "rerun the pre_approval_gate at the current head so the acceptance-criteria and pr-checklist reviewers assess each unticked row", size_budget: "approve the merge at this head for a size escalate, or fix the size evidence for a size block", ci: "wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails" });
 
 // A reviewer's optional `defectKey`: the rule ID or AC row label the finding
 // violates. Fan-in drops a non-matching value; the ledger writer rejects one.
@@ -1242,7 +1242,7 @@ export function assertNoProjectedForbiddenDefer(enriched, clusters) {
 }
 
 // The reason judge-pass writes when an act on an all-question cluster stands as defer; the review poster compares it for equality.
-export const QUESTION_DEFER_REASON = "question_defer (issue 3723)";
+export const QUESTION_DEFER_REASON = "question_defer (a question never blocks the PR)";
 
 /**
  * Merge the judge's relevance-based dispositions into the flat consolidated
@@ -1306,11 +1306,11 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
     if (disposition === "act" && repeatOf) {
       if (Array.isArray(operatorRejected) && operatorRejected.includes(repeatOf)) {
         disposition = "reject";
-        reason = `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${repeatOf}`;
+        reason = `operator_reject (the operator rejected this finding in an earlier round): ${repeatOf}`;
         followUpDraft = undefined;
       } else if (Array.isArray(operatorDeferred) && operatorDeferred.includes(repeatOf) && !neverDeferredSeverity(memberIndices.map((i) => enriched[i]))) {
         disposition = "defer";
-        reason = `operator_defer (GATE-EXEC-OPERATOR-FOCUS): ${repeatOf}`;
+        reason = `operator_defer (the operator deferred this finding in an earlier round): ${repeatOf}`;
         followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
       }
     }
@@ -1339,7 +1339,7 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
       promote = true;
     } else if (lowOrNitOnly && (nitFloored || lowFlooredToReject)) {
       disposition = "reject";
-      const code = "low_floor (GATE-EXEC-LOW-ROUND-FLOOR)";
+      const code = "low_floor (a low or nit finding closes without a fix after round 1)";
       reason = typeof reason === "string" && reason.trim().length > 0 ? `${code}: ${reason.trim()}` : code;
     }
     for (const [i, target] of enriched.entries()) {
