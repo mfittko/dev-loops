@@ -389,10 +389,12 @@ Optional:
                                             clears with no commit (ADR 0271); it
                                             refuses body_item_locatable,
                                             body_unchanged, own_commit_in_range,
-                                            body_read_unrecorded (no round
-                                            pr-body read: fix with a commit and
-                                            push it, the next draft_gate round
-                                            runs at the new head),
+                                            body_read_unrecorded (no recorded
+                                            pr-body read, or no retained body
+                                            file that matches it: fix with a
+                                            commit and push it, the next
+                                            draft_gate round runs at the new
+                                            head),
                                             or blocked_item. body_unchanged
                                             ignores checkbox state and the
                                             deferral release. A file without
