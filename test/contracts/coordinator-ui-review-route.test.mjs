@@ -15,7 +15,7 @@ test("the coordinator template names the CLI path of the ui_review route for eve
   for (const harness of ["claude", "pi", "codex"]) {
     // No entry key: the paragraph must print outside the keyed entry:fresh section.
     const text = filterTemplateSections(built, [`harness:${harness}`]);
-    for (const needle of ["loop startup --pr <n> --ui-review", "skills/ui-review/SKILL.md", "loop ui-review-converge", "one fresh `review` agent", "vision review", "This route has its own envelope", "cli/index.mjs loop build-envelope` on that command's startup output","`reviewBrief`", "`{ findings, acceptanceCriteria, checkedCriteria }`", "gate wait-for-units --artifact"]) {
+    for (const needle of ["loop startup --pr <n> --ui-review", "skills/ui-review/SKILL.md", "loop ui-review-converge", "one fresh `review` agent", "vision review", "This route has its own envelope", "cli/index.mjs loop build-envelope` on that command's startup output","`reviewBrief`", "`{ findings, acceptanceCriteria, checkedCriteria }`", "gate wait-for-units --artifact", "On `timeout`, do not run `loop ui-review-converge`", "passed with the `--input` flag", "the `captures` list of the drive result", "When the lane worktree is `pr-<n>`, do not run this route"]) {
       assert.ok(text.includes(needle), `${harness}: ${needle}`);
     }
     assert.doesNotMatch(text, /loop-review-ui/, harness);
