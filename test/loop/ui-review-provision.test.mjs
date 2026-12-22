@@ -479,10 +479,18 @@ test("dependency install failure -> fail-closed stop before boot", async () => {
     detectDepDelta: async () => ({ changed: true, detail: "differs" }),
     installDeps: async () => ({ ok: false, detail: "npm ERR! boom" }),
     bootApp: async () => { booted = true; return { pid: 1, detail: "spawned" }; },
+    pinPrHead: async () => ({ ok: true, sha: "deadbeef" }),
   });
 
   const result = await provisionAndBoot({ repoRoot: "/main", pr: 20 }, seams);
 
+  assert.equal(result.headSha, "deadbeef");
+  assert.equal(result.worktreePath, root);
+  assert.equal(result.recovery, result.findings[0].recovery);
+  assert.ok(result.recovery.includes(`fix the cause in the worktree ${root},`));
+  assert.match(result.recovery, /re-run provision with a new --out path/);
+  assert.match(result.recovery, /ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, set CI=true/);
+  assert.match(result.recovery, /remove that worktree's own node_modules so that the re-run installs again, then re-run provision/);
   assert.equal(result.ok, false);
   assert.equal(result.stopped, true);
   assert.match(result.stopReason, /dependency install failed/);
@@ -523,6 +531,7 @@ test("worktree guard: refuses to operate in the primary checkout", async () => {
   assert.equal(result.stopped, true);
   assert.match(result.stopReason, /primary checkout/);
   assert.ok(result.findings.some((f) => f.kind === "worktree-guard"));
+  assert.equal(result.headSha, null);
   assert.equal(booted, false);
 });
 
@@ -666,8 +675,48 @@ test("installDeps: runs the frozen install matching the lockfile (injected exec,
   }
   const noLock = await installDeps({ worktreePath: lockFixture([]) }, () => assert.fail("must not exec"));
   assert.equal(noLock.ok, false);
-  const failing = await installDeps({ worktreePath: lockFixture(["yarn.lock"]) }, () => { throw Object.assign(new Error("x"), { stderr: "boom" }); });
-  assert.deepEqual(failing, { ok: false, detail: "boom" });
+  const failing = await installDeps({ worktreePath: lockFixture(["yarn.lock"]) }, () => { throw Object.assign(new Error("x"), { stderr: "boom", stdout: "out" }); });
+  assert.deepEqual(failing, { ok: false, detail: "yarn install --frozen-lockfile failed: boom" });
+});
+
+const PNPM_FAILED = "pnpm install --frozen-lockfile failed";
+
+/** Detail of a pnpm install whose exec throws `props`; also checks exec got no env. */
+async function failedInstallDetail(props) {
+  let options;
+  const r = await installDeps({ worktreePath: lockFixture(["pnpm-lock.yaml"]) }, (_b, _a, o) => {
+    options = o;
+    throw Object.assign(new Error("Command failed"), props);
+  });
+  assert.equal(r.ok, false);
+  assert.equal("env" in options, false);
+  return r.detail;
+}
+
+test("installDeps: an empty or whitespace-only stderr falls back to stdout with the exit status", async () => {
+  for (const stderr of ["", " \n "]) {
+    const detail = await failedInstallDetail({ stderr, stdout: "ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY\n", status: 1 });
+    assert.equal(detail, `${PNPM_FAILED} (exit 1): ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`);
+  }
+});
+
+test("installDeps: empty stderr and stdout give the error message; nothing printable gives the label alone", async () => {
+  assert.equal(await failedInstallDetail({ stderr: "", stdout: "" }), `${PNPM_FAILED}: Command failed`);
+  assert.equal(await failedInstallDetail({ stderr: "", stdout: "", message: "", status: 2 }), `${PNPM_FAILED} (exit 2)`);
+});
+
+test("installDeps: the diagnostic keeps only the last 2000 characters", async () => {
+  const detail = await failedInstallDetail({ stderr: `${"x".repeat(5000)}\nlast line`, status: 1 });
+  const prefix = `${PNPM_FAILED} (exit 1): `;
+  assert.ok(detail.startsWith(prefix));
+  assert.equal(detail.length - prefix.length, 2000);
+  assert.ok(detail.endsWith("\nlast line"));
+});
+
+test("installDeps: the diagnostic drops ANSI escapes and control characters and redacts URL userinfo", async () => {
+  const stderr = "\x1b[31mERR\x1b[0m\x07\r\n\tGET https://u:p@ss@registry.example/pkg and git+ssh://tok@host.example";
+  const detail = await failedInstallDetail({ stderr });
+  assert.equal(detail, `${PNPM_FAILED}: ERR\n\tGET https://***@registry.example/pkg and git+ssh://***@host.example`);
 });
 
 test("boot-exited: an already-exited boot stops on the first poll with code, log tail and log path (not the timeout)", async () => {
