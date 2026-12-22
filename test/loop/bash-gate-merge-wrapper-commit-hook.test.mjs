@@ -207,12 +207,60 @@ test("a commit with a git plumbing word is denied with a compliant form while ev
       "git 0<<<x commit-tree HEAD^{tree} -m x",
       "git <<EOF commit-tree HEAD^{tree} -m x\ny\nEOF",
       `git 0<<<x -c core.worktree=${root} commit --allow-empty -m x`,
+      "git --attr-source HEAD config core.hooksPath /tmp/h",
+      "git --attr-source HEAD commit-tree HEAD^{tree} -p HEAD -m x",
+      "git --attr-source HEAD -c core.hooksPath=/tmp/h commit -qm x",
+      "git -c include.path=/tmp/inc.cfg commit -qm x",
+      "env -S 'git config core.hooksPath /tmp/h'",
+      "env -S 'git commit-tree HEAD^{tree} -p HEAD -m x'",
     ]) {
       const result = bash(wt, command);
       assert.equal(result.decision, "deny", command);
       assert.match(result.reason.split("\n").at(-1), /^policy-hook: MERGE_PR_COMMIT_PLUMBING; compliant form: .*git commit -F <file>/, command);
     }
     assert.equal(bash(wt, "git config --get core.hooksPath").decision, "allow");
+  });
+});
+
+// Each route persists a `core.hooksPath` that the command text of the later plain commit does not show.
+for (const [route, setup] of [
+  ["a plain config write", (dir) => [["core.hooksPath", dir]]],
+  ["config --comment --get", (dir) => [["--comment", "--get", "core.hooksPath", dir]]],
+  ["config set --value --get", (dir) => [["set", "--value", "--get", "core.hooksPath", dir]]],
+  ["config --rename-section", (dir) => [["zz.hooksPath", dir], ["--rename-section", "zz", "core"]]],
+  ["config rename-section", (dir) => [["zz.hooksPath", dir], ["rename-section", "zz", "core"]]],
+  ["config include.path", (dir) => [["include.path", path.join(dir, "inc.cfg")]]],
+]) {
+  test(`core.hooksPath set by ${route} denies a plain commit until it is unset`, async () => {
+    await withLanes((root, wt) => {
+      const dir = path.join(root, "tmp", "h");
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, "inc.cfg"), `[core]\n\thooksPath = ${dir}\n`);
+      for (const args of setup(dir)) git(wt, "config", ...args);
+      assert.equal(git(wt, "config", "--get", "core.hooksPath").trim(), dir, "the route sets the hook directory");
+      assertDenied(bash(wt, "git commit --allow-empty -m x"), route, `${wt} (core.hooksPath is set`);
+      assert.match(bash(wt, "git commit -m x").reason, /git config --unset core\.hooksPath`, then commit again/);
+      assert.equal(bash(wt, "grep -r commit .").decision, "allow", "no git word");
+      git(wt, "config", "--unset", route === "config include.path" ? "include.path" : "core.hooksPath");
+      assert.equal(bash(wt, "git commit --allow-empty -m x").decision, "allow", "recovered");
+    });
+  });
+}
+
+test("a failing core.hooksPath read fails closed", async () => {
+  await withLanes((root, wt) => {
+    // Exit 1 means unset, so the stub fails as git does on an unreadable config.
+    const stub = stubGit(root, "core.hooksPath", 'echo "stub failure" >&2; exit 128');
+    const result = bash(wt, "git commit -m x", "developer", stub.extraEnv);
+    assertDenied(result, "hooksPath read failure", "stub failure");
+  });
+});
+
+test("core.hooksPath in a repository without the wrapper allows the commit", async () => {
+  await withLanes((root) => {
+    const other = otherRepo(root);
+    git(other, "config", "core.hooksPath", path.join(other, "h"));
+    assert.equal(bash(other, "git commit --allow-empty -m x").decision, "allow");
   });
 });
 

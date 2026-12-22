@@ -1358,8 +1358,17 @@ export function commandNamesCommit(command) {
 
 const PLUMBING_ENV_RE = /^GIT_(?:INDEX_FILE|DIR|WORK_TREE|CONFIG_\w*)=/;
 const PLUMBING_FLAG_RE = /^--(?:git-dir|work-tree|config-env)/;
-const PLUMBING_RAW_RE = /\bGIT_(?:INDEX_FILE|DIR|WORK_TREE|CONFIG_\w*)=|--(?:git-dir|work-tree|config-env)|\bcommit-tree\b|(?:^|\s)-c\s*(?:filter\.|core\.(?:attributesfile|worktree|hookspath))|\bconfig\b[^;&|\n]*\bcore\.hookspath\b/i;
+const PLUMBING_RAW_RE = /\bGIT_(?:INDEX_FILE|DIR|WORK_TREE|CONFIG_\w*)=|--(?:git-dir|work-tree|config-env)|\bcommit-tree\b|(?:^|\s)-c\s*(?:filter\.|core\.(?:attributesfile|worktree|hookspath)|include(?:if\.\S*)?\.path)|\bconfig\b[^;&|\n]*\bcore\.hookspath\b|\benv\b[^;&|\n]*\s(?:-[a-z0-9]*S|--split-string)[^;&|\n]*\bgit\b/i;
+const PLUMBING_CONFIG_RE = /^(?:filter\.|core\.(?:attributesfile|worktree|hookspath)(?:=|$)|include(?:if\..*)?\.path(?:=|$))/i;
+const GIT_VALUE_OPTION_RE = /^(?:-[Cc]|--namespace|--attr-source)$/;
+const GIT_FLAG_OPTION_RE = /^(?:-[pPvh]|--(?:paginate|no-pager|bare|no-replace-objects|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|no-advice|no-lazy-fetch|exec-path|html-path|man-path|info-path|version|help))$/;
 const MESSAGE_FLAG_RE = /^(?:-[a-zA-Z]*m|--message)$/;
+
+/** Whether `env -S` / `--split-string` among these `env` arguments carries a payload that names git. */
+const envSplitNamesGit = (args) => args.some((a, i) => {
+  const split = /^(?:-[a-zA-Z0-9]*?S|--s[a-z-]*=?)(.*)$/s.exec(a.value);
+  return split !== null && /\bgit\b/.test(split[1] || args[i + 1]?.value || "");
+});
 
 /**
  * Whether the command holds an index, git directory, work tree or config override, or `git commit-tree` (ADR 4299).
@@ -1382,13 +1391,18 @@ export function commandNamesCommitPlumbing(command) {
       if (!data(w) && (PLUMBING_ENV_RE.test(w.value) || PLUMBING_FLAG_RE.test(w.value))) return true;
       // `isPayloadWord` reads the operator words.
       if (shell && isPayloadWord(seg.words, seg.words.indexOf(w)) && commandNamesCommitPlumbing(w.value)) return true;
-      if (data(w) || w.value.split("/").pop() !== "git") return false;
+      if (data(w)) return false;
+      const name = w.value.split("/").pop();
+      if (name === "env") return envSplitNamesGit(words.slice(k + 1));
+      if (name !== "git") return false;
       const args = words.slice(k + 1).filter((a) => !data(a));
       let i = 0;
       for (; args[i]?.value.startsWith("-"); i++) {
         const option = args[i].value;
-        if (option === "-c" && /^(?:filter\.|core\.(?:attributesfile|worktree|hookspath)(?:=|$))/i.test(args[i + 1]?.value ?? "")) return true;
-        if (/^(?:-[Cc]|--namespace)$/.test(option)) i++;
+        if (option === "-c" && PLUMBING_CONFIG_RE.test(args[i + 1]?.value ?? "")) return true;
+        if (GIT_VALUE_OPTION_RE.test(option)) i++;
+        // An option this list cannot classify may consume the next word, so the subcommand is unknown.
+        else if (!GIT_FLAG_OPTION_RE.test(option) && !option.includes("=")) return /\b(?:commit-tree|config|commit)\b/.test(command);
       }
       if (args[i]?.value !== "config") return args[i]?.value === "commit-tree";
       // A `git config` that writes `core.hooksPath`: a value follows the key. A read or `--unset` passes.
