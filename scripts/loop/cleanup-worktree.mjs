@@ -213,7 +213,7 @@ function deleteBranchAtHead(root, branch, headSha, gitCommand, left) {
   if (!branch || !headSha) return kept("skipped: no branch and merged head SHA");
   const ref = `refs/heads/${branch}`;
   const detail = (err) => (err.stderr || err.message || "").toString().trim();
-  const git = (args) => execFileSync(gitCommand, args, { ...gitOptions(left()), cwd: root });
+  const git = (args) => execFileSync(gitCommand, args, { ...gitOptions(), cwd: root, timeout: left() });
   const failed = (err) => kept(`git could not delete ${ref} (${detail(err)}); recovery: run \`git update-ref -d ${ref} ${headSha}\` from the main checkout`);
   let holder;
   try {
