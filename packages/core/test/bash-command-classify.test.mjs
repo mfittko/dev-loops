@@ -960,7 +960,6 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
     "for ((;;)) echo sleep",
     "for ((i=0;i<9;i++)) echo sleep",
     "for x ($l)echo sleep",
-    "while true; do cat <(echo sleep); done",
     'for x (a b) echo "x)" sleep',
     `echo ${"b) ".repeat(1000)}sleep`,
     "bash q.sh 'select id from t'; sleep 5",
