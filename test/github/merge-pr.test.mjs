@@ -1705,6 +1705,31 @@ test("the evidence detector receives the PR base branch so the cap-fixed proof c
   assert.deepEqual(seen, ["main"]);
 });
 
+test("buildDetectEvidenceArgv passes --operator-focus-file only when a path is given, and mergePr forwards it", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-focus-fwd-"));
+  try {
+    const file = path.join(dir, "focus.json");
+    await writeFile(file, JSON.stringify({ items: [] }));
+    const { runtime } = makeRuntime();
+    const seen = [];
+    const detect = runtime.detectEvidence;
+    runtime.detectEvidence = async (opts) => { seen.push(opts.operatorFocusFile); return detect(opts); };
+    await mergePr(baseOptions({ operatorFocusFile: file }), runtime).catch(() => {});
+    assert.deepEqual(seen, [file]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  const argv = buildDetectEvidenceArgv({ repo: "o/r", pr: 5, operatorFocusFile: "tmp/focus.json" });
+  assert.equal(argv[argv.indexOf("--operator-focus-file") + 1], "tmp/focus.json");
+  assert.equal(buildDetectEvidenceArgv({ repo: "o/r", pr: 5 }).includes("--operator-focus-file"), false);
+});
+
+test("--help says the focus file closes reject: act items at the act-list check", async () => {
+  const out = [];
+  assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
+  assert.match(out.join(""), /act-list check.*reject:|reject:.*act-list check/s);
+});
+
 test("buildDetectEvidenceArgv adds --base-ref-name only for a non-empty base ref", () => {
   const withBase = buildDetectEvidenceArgv({ repo: "o/r", pr: 5, baseRefName: "main" });
   assert.deepEqual(withBase.slice(-2), ["--base-ref-name", "main"]);

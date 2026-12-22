@@ -3,8 +3,8 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, trustCommentFixtures, withTempDir } from "../_helpers.mjs";
+import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
@@ -684,4 +684,128 @@ test("an inline reason naming a light-track source posts without --allowed-refs 
       assert.ok(posted.body.includes(`inline_single_agent — operator_light_track (${rendered})`));
     }
   }, { prefix: "dev-loops-act-list-lt-" });
+});
+
+// A declined or operator-closed act item holds back no AC/DoD row on the clean pre_approval post.
+const ROWS_PR_BODY = ["## Acceptance criteria", "", "- [ ] alpha row", "- [ ] beta row", "", "## Definition of done", "", "- [ ] gamma row", "", "## Non-goals", "", "- none", ""].join("\n");
+const LOGGED_AT = "2026-09-23T00:00:00.000Z";
+const bot = { login: "gate-bot", __typename: "User" };
+
+// A resolved gate thread of `act` with a gate-login reply at `repliedAt`.
+const declinedThread = (act, i, repliedAt) => ({
+  id: `PRRT_${i}`, isResolved: true, isOutdated: false, path: "src/db.mjs", line: 1,
+  comments: { nodes: [
+    { id: `C${i}a`, databaseId: 10 + i, body: buildFindingMarker({ fp: fingerprintFinding(act), severity: act.severity, angle: "correctness", round: 1 }), author: bot },
+    { id: `C${i}b`, databaseId: 20 + i, body: "Not changed: does not reproduce.", createdAt: repliedAt, author: bot },
+  ] },
+});
+
+async function sealRoundLog(gate, findings) {
+  const logPath = buildLogPath({ repo: "owner/repo", pr: 17, gate, headSha: HEAD, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) });
+  await mkdir(path.dirname(logPath), { recursive: true });
+  await writeSealed(logPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate, headSha: HEAD, verdict: "findings_present", loggedAt: LOGGED_AT, findings }));
+}
+
+async function postPreApproval(tempDir, { declinedRepliedAt, focusDecision } = {}) {
+  const acts = [
+    { ...finding("medium", "act"), summary: "names alpha by label", judgeCriterion: "alpha row" },
+    { ...finding("low", "act"), summary: "names rows by id", checkedCriteria: ["ac:0"] },
+  ];
+  const ledgerPath = path.join(tempDir, "pre-ledger.json");
+  await writeFile(ledgerPath, JSON.stringify({
+    repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: HEAD, verdict: "findings_present", overallVerdict: "findings_present",
+    loggedAt: LOGGED_AT, findings: acts, verifiedItems: ["alpha row", "beta row", "gamma row"],
+    provenance: { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] },
+  }), "utf8");
+  await sealRoundLog("pre_approval_gate", acts);
+  const nodes = declinedRepliedAt ? acts.map((act, i) => declinedThread(act, i, declinedRepliedAt)) : [];
+  let operatorFocusFile;
+  if (focusDecision) {
+    operatorFocusFile = path.join(tempDir, "focus.json");
+    await writeFile(operatorFocusFile, JSON.stringify({ items: acts.map((act) => ({ fingerprint: fingerprintFinding(act), decision: focusDecision })) }), "utf8");
+  }
+  let body = ROWS_PR_BODY;
+  const posted = [];
+  const base = makeRunChild(posted, nodes);
+  const draftComment = renderGateReviewCommentBody({ gate: "draft_gate", headSha: HEAD, verdict: "clean", findingsSummary: "no issues found", nextAction: "mark ready for review", executionMode: "fanout_fanin" });
+  const reviews = [1, 2, 3, 4, 5].map((i) => ({ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", submittedAt: `2026-06-01T20:0${i}:00Z`, commit: { oid: `${i}`.repeat(40) } }));
+  const json = (value) => ({ code: 0, stdout: `${JSON.stringify(value)}\n`, stderr: "" });
+  const runChild = async (cmd, args = [], env, stdin) => {
+    if (args[0] === "pr" && args[1] === "edit" && (args.includes("--body") || args.includes("--body-file"))) {
+      body = args.includes("--body") ? args[args.indexOf("--body") + 1] : await readFile(args[args.indexOf("--body-file") + 1], "utf8");
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    if (args.includes("baseRefOid,labels")) return json({ baseRefOid: "0".repeat(40), labels: [] });
+    if (args[0] === "issue" && args[1] === "view") return json({ body: args[2] === "17" ? body : "## Acceptance criteria\n\n- [x] done\n" });
+    if (args.join(" ").includes("issues/17/comments")) return json(trustCommentFixtures([{ id: 91, body: draftComment, html_url: "https://github.com/owner/repo/pull/17#issuecomment-91", updated_at: "2026-06-01T19:55:00Z" }]));
+    if (args[0] === "pr" && args[1] === "view" && args[args.indexOf("--json") + 1]?.includes("isDraft")) {
+      return json({ number: 17, state: "OPEN", isDraft: false, headRefOid: HEAD, body, closingIssuesReferences: [{ number: 900 }], reviews, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
+    }
+    return base(cmd, args, env, stdin);
+  };
+  try {
+    await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: HEAD, verdict: "clean",
+      findingsSummary: "closed act items", nextAction: "await final human approval", findingsLedger: ledgerPath,
+      executionMode: "inline_single_agent", inlineReason: "act list test", operatorFocusFile,
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild });
+    return { body, posted: posted.join("\n") };
+  } catch (error) {
+    return { body, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+for (const [name, over] of [["declined", { declinedRepliedAt: "2026-09-24T00:00:00.000Z" }], ["operator-deferred", { focusDecision: "defer" }]]) {
+  test(`${name} act items naming rows by label and by id hold back no row, and the clean verdict posts`, async () => {
+    await withTempDir(async (tempDir) => {
+      const out = await postPreApproval(tempDir, over);
+      assert.equal(out.error, undefined);
+      for (const row of ["alpha row", "beta row", "gamma row"]) assert.match(out.body, new RegExp(`^- \\[x\\] ${row}$`, "m"));
+      assert.match(out.posted, /\*\*Verdict:\*\* clean/);
+    }, { prefix: "dev-loops-act-list-rows-" });
+  });
+}
+
+test("act items whose threads were resolved before the round ledger was logged still hold back the named rows", async () => {
+  await withTempDir(async (tempDir) => {
+    const out = await postPreApproval(tempDir, { declinedRepliedAt: "2026-09-22T00:00:00.000Z" });
+    assert.match(out.error, /--verdict "clean".*contradicts/s);
+    assert.match(out.error, /unchecked PR-body Acceptance criteria/);
+    assert.equal(out.body, ROWS_PR_BODY);
+  }, { prefix: "dev-loops-act-list-rows-stale-" });
+});
+
+test("the contradiction refusal counts the guarded act items by distinct fingerprint and carries a recovery", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = finding("medium", "act");
+    const declinedAct = { ...finding("low", "act"), summary: "declined one" };
+    const findings = [act, { ...act }, declinedAct];
+    const ledgerPath = await writeLedger(tempDir, { overallVerdict: "clean", findings });
+    await sealRoundLog("draft_gate", findings);
+    const args = [
+      "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD, "--verdict", "clean",
+      "--findings-summary", "s", "--findings-ledger", ledgerPath, "--next-action", "n", "--inline-reason", "r",
+      "--findings-severity-counts", JSON.stringify({ high: 0, medium: 2, low: 1, question: 0, nit: 0 }),
+    ];
+    const runChild = makeRunChild([], [declinedThread(declinedAct, 0, "2026-09-24T00:00:00.000Z")]);
+    await assert.rejects(
+      () => upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild }),
+      (error) => {
+        assert.match(error.message, /composed with 1 open judge act item\(s\)/);
+        assert.match(error.recovery, /without --verdict.*loop gate-coordination --repo owner\/repo --pr 17.*nextAction/s);
+        assert.doesNotMatch(error.recovery, /--operator-focus-file/);
+        return true;
+      },
+    );
+    // A post with a focus file names it, shell-quoted, so the recovery reads the same operator closures.
+    const focusPath = path.join(tempDir, "focus $(x).json");
+    await writeFile(focusPath, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(declinedAct), decision: "defer" }] }), "utf8");
+    await assert.rejects(
+      () => upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs([...args, "--operator-focus-file", focusPath]), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild }),
+      (error) => {
+        assert.ok(error.recovery.includes(`--pr 17 --operator-focus-file '${focusPath}'\``), error.recovery);
+        return true;
+      },
+    );
+  }, { prefix: "dev-loops-act-list-recovery-" });
 });
