@@ -22,7 +22,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
-import { countUnresolvedGateAuthoredThreadsFromRawNodes } from "./_gate-finding-surface.mjs";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-rest-fallback.mjs";
 import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -48,6 +48,7 @@ import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalReq
 import { computePatchIdWhenIntegrated } from "./_patch-id.mjs";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
+import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mjs";
 import { readLightTrack } from "./_gate-light-track-grant.mjs";
 const USAGE = `Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <number>
 Fetch the live PR head SHA and visible PR issue comments, then summarize the
@@ -78,6 +79,10 @@ Optional:
                               unjudged, or unreadable act list). Intended
                               for server-side/CI callers only; client-side callers
                               should omit this flag to keep full enforcement.
+  --operator-focus-file <path>  Operator focus file of the gate rounds (GATE-EXEC-OPERATOR-FOCUS). The judge
+                              act-list check drops each open act item whose fingerprint the file rejects
+                              (a "reject:" decision); a "defer" decision or a fixer decline keeps the
+                              failure. A missing or malformed file exits 1 with a recovery.
 Optional marker field: carriedFrom (the origin head of a carried verdict). A carried
 marker's headSha is the current head and differs from the comment summary's
 headSha; carriedFrom names the carry origin head (the fixer commit for a converged
@@ -191,6 +196,7 @@ export function parseDetectCheckpointEvidenceCliArgs(argv) {
       "patch-id": { type: "string" },
       "head-declared-keys": { type: "string" },
       "head-declared-keys-sha": { type: "string" },
+      "operator-focus-file": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -240,6 +246,11 @@ export function parseDetectCheckpointEvidenceCliArgs(argv) {
     }
     if (token.name === "head-declared-keys-sha") {
       options.headDeclaredKeysSha = (token.value ?? "").trim();
+      continue;
+    }
+    if (token.name === "operator-focus-file") {
+      options.operatorFocusFile = requireTokenValue(token, parseError).trim();
+      if (!options.operatorFocusFile) throw parseError("Missing value for --operator-focus-file");
       continue;
     }
     if (token.name === "base-ref-name") {
@@ -637,7 +648,7 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
     if (actList.open) {
       const { path: openPath, items } = actList.open;
       failures.push(
-        `pre_approval_gate: judge act list is not empty in ${openPath} (${items.length} open act item(s): ${items.map((f) => `[${f.severity}] ${f.summary}`).join("; ")}); fix each item and re-gate, or, for an item closed without a commit, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict (GATE-COMMENT-VERDICT-VALUES)`,
+        `pre_approval_gate: judge act list is not empty in ${openPath} (${items.length} open act item(s): ${items.map((f) => `[${f.severity}] ${f.summary}`).join("; ")}); fix each item and re-gate, or, for an item closed without a commit, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict; for an item the operator rejected, rerun with --operator-focus-file <path>; for an item the fixer declined, ask the operator for a \`reject:\` decision, record it in that file for the item's fingerprint (${items.map((f) => fingerprintFinding(f)).join(", ")}, in item order) and rerun with the flag (GATE-COMMENT-VERDICT-VALUES)`,
       );
     }
   }
@@ -831,7 +842,7 @@ async function readLedgerProvenanceInAny(checkouts, ledgerPath, criteria = {}) {
  * posted pre_approval_gate marker's mode; the ledger's own field defaults to
  * inline when unset, so it never grants the no-judge exemption.
  */
-async function readActListInAny(checkouts, ledgerPath, markerExecutionMode) {
+async function readActListInAny(checkouts, ledgerPath, markerExecutionMode, rejectedActFps = new Set()) {
   let exists = false;
   let unreadable = null;
   let open = null;
@@ -859,7 +870,8 @@ async function readActListInAny(checkouts, ledgerPath, markerExecutionMode) {
       unreadable ??= { path: full };
       continue;
     }
-    const items = listOpenActItems(parsed.findings);
+    // Filtered per copy, so a copy that holds only rejected items never shadows one with a still-open item.
+    const items = listOpenActItems(parsed.findings).filter((f) => !rejectedActFps.has(fingerprintFinding(f)));
     if (!open && items.length > 0) open = { path: full, items };
     // An inline (light-mode) round carries no judge pass, so only a non-inline marker is checked.
     const unjudgedCount = parsed.findings.filter((f) => !f?.judgeDisposition).length;
@@ -1030,7 +1042,7 @@ async function resolveAngleLayerConfig({ invokingConfig, repoRoot, headSha, head
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };
 
-export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null }) {
+export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null, rejectedActFps }) {
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
@@ -1039,7 +1051,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   const paHead = preApprovalGateMarker?.headSha ?? currentHeadSha;
   // A carried marker (carriedFrom === its origin head) reads the act list at the origin head, so a carry never loosens the ADR 0089 check.
   const actList = preApprovalGateMarker?.visible && (paHead === currentHeadSha || preApprovalGateMarker.carriedFrom === paHead)
-    ? await readActListInAny(checkouts, buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: paHead, tmpRoot: "tmp" }), preApprovalGateMarker.executionMode)
+    ? await readActListInAny(checkouts, buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: paHead, tmpRoot: "tmp" }), preApprovalGateMarker.executionMode, rejectedActFps)
     : null;
   const withActList = (enforcement) => (actList ? { ...enforcement, actList } : enforcement);
   if (config == null || !resolveRequireFanoutEvidence(config)) {
@@ -1358,6 +1370,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     preApprovalGateMarker: rawPreApprovalGateMarker,
     config,
     cwd,
+    rejectedActFps: options.rejectedActFps,
     hasFullLabel,
     baseRef,
     headDeclaredKeys: bindHeadDeclaredKeys(options.headDeclaredKeys, options.headDeclaredKeysSha, currentHeadSha),
@@ -1448,6 +1461,17 @@ async function main() {
   if (options.help) {
     process.stdout.write(`${USAGE}\n`);
     return;
+  }
+  // The focus file is read first, so a bad file refuses before any GitHub read.
+  if (options.operatorFocusFile) {
+    try {
+      options.rejectedActFps = rejectedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
+    } catch (error) {
+      const recovery = `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(options.operatorFocusFile)}, fix the file, then run detect-checkpoint-evidence again`;
+      process.stderr.write(`${formatCliError(Object.assign(error, { recovery }))}\n`);
+      process.exitCode = 1;
+      return;
+    }
   }
   try {
     // Deliberately the internal raw gatherer, not the exported
