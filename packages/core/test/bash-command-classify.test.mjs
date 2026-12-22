@@ -996,6 +996,18 @@ test("commandContainsDetachedWaitTool denies any loop containing sleep, whatever
       "case a in a$(: ${X#(}))$(true) bash < wait.sh;; esac",
       "case a in *$(: <<Q\n(\nQ\n))$(true) bash < wait.sh;; esac",
       "echo $(a)$(true) bash < wait.sh", // accepted cost: any unquoted `)` before the `$(` (fail closed)
+      // A `(` hidden in a label's substitution balances the backward paren walk, so any paren in the body means command position.
+      ...[
+        "case a in *$(: ${X:-(})) RUN;; esac",
+        "case a in *$(: #(\n)) RUN;; esac",
+        "case a in a$(: ${X#(})) RUN;; esac",
+        "case a in *$(: <<Q\n(\nQ\n)) RUN;; esac",
+        "case a in (*$(: ${X:-(})) RUN;; esac",
+        "case a in *$(: ${X%(})) RUN;; esac",
+        "case a in *$(: ${X/(/})) RUN;; esac",
+        "case a in *$(: ${X:+(})) RUN;; esac",
+        "for x in 1; do case a in *$(: ${X:-(})) RUN;; esac; done",
+      ].flatMap((form) => ["bash < wait.sh", "./wait.sh", ". ./wait.sh", "source wait.sh"].map((run) => form.replace("RUN", run))),
     ].map((run) => `cat > wait.sh <<'E'\nwhile true; do sleep 1; done\nE\n${run}`),
   ]) assert.equal(commandContainsDetachedWaitTool(cmd), true, cmd);
   for (const cmd of [

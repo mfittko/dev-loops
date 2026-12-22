@@ -1802,7 +1802,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  * A loop opened after `{` (function body) or inside `<(`/`>(` counts, and a `for((` head counts. A sleep behind `nohup`, `nice -n`, `stdbuf`, `exec` counts.
  * A command after an unquoted `)` (a case label, a zsh word list such as `for x (...)`, an arithmetic header such as `for ((...))`) is read as a body segment.
  * An `eval` at a segment head or in the segment's own condition is always scanned. After a `)`, 9 distinct `eval` payloads are scanned; a later one counts a loop or a sleep only when its text, without quotes and backslashes, names one.
- * A head read after a `)` that closes `$(...)` in argument position, with no unquoted `)` before the `$(` in its word, and not glued to it, is an argument: it runs no written script and keeps a data heredoc data.
+ * A head read after a `)` that closes `$(...)` in argument position, with no unquoted `)` before the `$(` in its word, no unquoted paren inside it, and not glued to it, is an argument: it runs no written script and keeps a data heredoc data.
  * Heads are normalized first: `!`/`if`/`else`/`elif`, a glued `(`, wrappers (`timeout`, `env`, `sudo`, ...) and
  * path prefixes (`/bin/sleep`) are stripped; a `sleep` right after a loop keyword counts as a sleep head.
  * ponytail: the check is whole-command (a loop head anywhere plus a sleep head anywhere), so
@@ -1937,8 +1937,10 @@ export function commandIsSleepLoop(command) {
         // A `)` that closes `$(...)` ends a substitution. In argument position, a path glued after it, or a redirect word, starts no command.
         // In command position an empty substitution expands to nothing, so what follows runs.
         const substitution = bare[open - 1] === "$";
-        // Any `)` before the `$(` may be a case label or list close: pairing parens is unsound (a `(` in `${X#(}` or a comment hides it), so fail closed.
-        const argument = substitution && !commandWords.has(i) && !bare.slice(0, open - 1).includes(")");
+        // Pairing parens is unsound (a `(` in `${X#(}` or a comment balances the walk), so fail closed: a `)` before the `$(`
+        // may be a case label or list close, and so may the last `)` when the body holds any paren.
+        const argument = substitution && !commandWords.has(i) && !bare.slice(0, open - 1).includes(")")
+          && !/[()]/.test(bare.slice(open + 1, bare.lastIndexOf(")")));
         if (substitution && ((argument && tail.startsWith("/")) || /^\d*&?[<>](?!\()/.test(bare))) return;
         // The word after an argument substitution is an argument: its head counts for loop and sleep, never as a script runner.
         const readBody = (k) => {
