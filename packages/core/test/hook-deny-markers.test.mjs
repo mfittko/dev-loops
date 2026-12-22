@@ -30,7 +30,7 @@ const POLICY_KEYS = [
 ];
 const STOP_KEYS = [
   "STOP-HUMAN-MERGE-001", "RAW-GH-PR-MERGE-BYPASS", "WORKTREE-SUBAGENT-PUSH-GUARD", "MAIN-AGENT-ORCHESTRATOR-PUSH", "GATE-COMMENT-DRAFT-REQUIREMENTS",
-  "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "HOOK_GUARD_FAILED",
+  "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "SUBAGENT_HARNESS_CLI", "HOOK_GUARD_FAILED",
 ];
 
 test("the two marker maps are frozen, pinned and disjoint, and every stop class is escalate or process-change", () => {
@@ -96,6 +96,7 @@ const FIXTURES = {
   MERGE_ASK_APPROVAL_NAME_HIT: () => hook("pre-tool-use-approval-guard.mjs", { tool_name: "Bash", tool_input: { command: "cat .claude/hooks/post-tool-use-ask-approval.mjs" }, cwd: root }),
   "LOCAL-COMMIT-BEFORE-EXIT": () => decideSubagentStopGuard({ cwd: "/a/tmp/worktrees/x", porcelain: " M a" }).reason,
   MERGE_PR_OWNER: () => bash("dev-loops-run scripts/github/merge-pr.mjs --check", { agentType: "developer" }),
+  SUBAGENT_HARNESS_CLI: () => bash("claude -p hi", { agentType: "developer" }),
   "STOP-HUMAN-MERGE-001": () => bash("gh pr merge 5", { humanMergeOnly: true }),
   "RAW-GH-PR-MERGE-BYPASS": () => bash("gh pr merge 5"),
   "WORKTREE-SUBAGENT-PUSH-GUARD": () => bash("git push --force origin b", { agentType: "developer" }),
@@ -118,6 +119,11 @@ test("one fixture per key of both maps ends its deny with exactly the exact mark
     assert.equal(lines.at(-1), expected, `${id} last line`);
     assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1, `${id} carries one marker line`);
   }
+});
+
+test("the wait-tools deny marker names the bounded loop form", () => {
+  const last = FIXTURES["COPILOT-FOLLOWUP-WAIT-TOOLS"]().split("\n").at(-1);
+  assert.equal(last, "policy-hook: COPILOT-FOLLOWUP-WAIT-TOOLS; compliant form: run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170");
 });
 
 test("the request-helper deny marker names the Copilot helper and the human handoff form", () => {
@@ -144,7 +150,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
   ]), 32);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
-  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 22);
+  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 23);
 });
 
 test("a deny with missing facts ends with the HOOK_GUARD_FAILED stop marker", () => {

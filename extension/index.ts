@@ -8,6 +8,9 @@ import { createPostMergeUpdateHook } from './post-merge-update.ts';
 import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adapter.ts';
 import { loadDevLoopConfig, resolveRoleModel } from '@dev-loops/core/config';
 import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
+import { commandNamesMergeScript } from '@dev-loops/core/loop/bash-command-classify';
+import { decideSubagentHarnessCliDeny, withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
+import { ASK_APPROVAL_RECOVERY, commandNamesApprovalDir, isApprovalPath, writeMergeOwnerGrant } from '@dev-loops/core/github/ask-merge-approval';
 import {
   createChildRoleGateRegistrar,
   loadRegisterRequiredChildExtensions,
@@ -27,7 +30,46 @@ type ExtensionRuntimeOverrides = NonNullable<Parameters<typeof createExtensionCo
   postMergeUpdateHook?: ReturnType<typeof createPostMergeUpdateHook>;
   /** Test seam: override the `pi-subagents` required-child-extension loader. */
   loadRegisterRequiredChildExtensions?: typeof loadRegisterRequiredChildExtensions;
+  /** Test seam: the env that locates the approval directory. The real `process.env` ignores the directory override. */
+  approvalEnv?: NodeJS.ProcessEnv;
 };
+
+// Every string under one of `keys`, at any depth (`tasks[].output`, `chain[].cwd`).
+function stringsUnder(value: unknown, keys: string[], out: string[] = []): string[] {
+  if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      if (keys.includes(key) && typeof child === 'string') out.push(child);
+      else stringsUnder(child, keys, out);
+    }
+  }
+  return out;
+}
+
+// Pi has no PreToolUse approval guard, so a tagged session is kept out of the approval directory here.
+function decideApprovalDirDeny(toolName: string | undefined, input: { command?: unknown; path?: unknown } | undefined, cwd: string | undefined, env: NodeJS.ProcessEnv) {
+  let id: string | undefined;
+  const command = (toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' ? input.command : undefined;
+  if (command !== undefined && commandNamesApprovalDir(command, env)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
+  // A relative path reaches the directory without naming it when the session runs inside it.
+  if (command !== undefined && isApprovalPath(cwd ?? process.cwd(), env)) id = 'MERGE-ASK-APPROVAL';
+  // The path arguments of the tools that write a file: Pi's `write`/`edit` and pi-subagents' output and session paths (ADR 3897).
+  const subagent = toolName === 'subagent' || toolName === 'subagent_launch';
+  const paths = toolName === 'write' || toolName === 'edit' ? stringsUnder({ path: input?.path }, ['path'])
+    : subagent ? stringsUnder(input, ['output', 'sessionDir']) : [];
+  if (subagent && paths.some((raw) => commandNamesApprovalDir(raw, env))) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
+  const bases = [cwd ?? process.cwd(), ...stringsUnder(input, ['cwd'])];
+  for (const raw of paths) {
+    // Pi's file tools map Unicode spaces, drop a leading `@`, expand `~` and decode `file://` before they resolve a path.
+    let target = raw.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/^@/, '').replace(/^~(?=$|[/\\])/, () => homedir());
+    try {
+      if (target.startsWith('file://')) target = fileURLToPath(target);
+      if (bases.some((base) => isApprovalPath(path.resolve(cwd ?? process.cwd(), base, target), env))) id = 'MERGE-ASK-APPROVAL';
+    } catch {
+      id = 'MERGE-ASK-APPROVAL'; // an undecodable file URL fails closed
+    }
+  }
+  return id && { block: true, reason: withHookMarker(id, `MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness only. No agent tool writes or names it. ${ASK_APPROVAL_RECOVERY}`) };
+}
 
 const STATUS_KEY = 'dev-loops';
 const WIDGET_KEY = 'dev-loops.setup';
@@ -148,7 +190,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   // Read-only role enforcement on Pi (cross-harness-regression-contract.md): block shell for
   // read-only roles; Pi honours `{ block, reason }` from `tool_call`.
   adapter.on('tool_call', async (event, ctx) => {
-    const { toolName, input } = event as { toolName?: string; input?: { command?: unknown } };
+    const { toolName, input } = event as { toolName?: string; input?: { command?: unknown; path?: unknown } };
     const direct = toolName === 'subagent';
     if ((direct || toolName === 'subagent_launch') && ctx.cwd) {
       type Sub = {
@@ -206,7 +248,20 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
         if (reason) return { block: true, reason };
       }
     }
-    return decidePiToolCall({ toolName, input, agentType: resolveSessionRole(ctx) });
+    const role = resolveSessionRole(ctx);
+    const approvalEnv = runtimeOverrides.approvalEnv ?? process.env;
+    if (role !== null) {
+      const denied = decideApprovalDirDeny(toolName, input, ctx.cwd, approvalEnv);
+      if (denied) return denied;
+      const harnessCli = (toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' && decideSubagentHarnessCliDeny({ command: input.command, role });
+      if (harnessCli) return { block: true, reason: harnessCli.reason };
+    }
+    // merge_owner_required: only an untagged main session gets the one-use grant the merge wrapper consumes.
+    if (toolName === 'bash' && role === null && typeof input?.command === 'string' && commandNamesMergeScript(input.command)) {
+      // A write error leaves the decision unchanged; the wrapper then refuses with its recovery.
+      try { writeMergeOwnerGrant(input.command, approvalEnv); } catch {}
+    }
+    return decidePiToolCall({ toolName, input, agentType: role });
   });
 
   // A read-only child must never run the mutation-capable post-merge hooks: `isMergeCapableCommand`

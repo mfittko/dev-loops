@@ -71,7 +71,7 @@ const RULE_FIXTURES = [
   {
     id: "COPILOT-FOLLOWUP-WAIT-TOOLS",
     facts: { ...BASE, command: "nohup node scripts/github/probe-copilot-review.mjs --pr 5 > /tmp/x.log 2>&1 &" },
-    reason: "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit --timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; gh run watch; for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` backgrounding of a probe/wait script are barred for the coordinator and every subagent (a backgrounded wait orphans under Claude Code, which has no async wake to join it).",
+    reason: "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit --timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; gh run watch; for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>, or a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s>, <n> times <s> at most 170, and only for/break/sleep/test/[/grep/pgrep/jq/echo commands) — nohup/disown/tmux/screen detach, other while-sleep-poll loops, and bare-`&` backgrounding of a probe/wait script are barred for the coordinator and every subagent (a backgrounded wait orphans under Claude Code, which has no async wake to join it).",
   },
   {
     id: "OPS-NO-TIMEOUT-WRAPPER",
@@ -1519,8 +1519,12 @@ test("loop wait-until is the sanctioned bounded wait for a local condition, and 
   assert.match(denied.reason, /for a local, non-GitHub condition dev-loops-run --repo-root <checkout> cli\/index\.mjs loop wait-until --timeout <seconds> -- <probe command>/);
   assert.equal(
     POLICY_HOOK_COMPLIANT_FORMS["COPILOT-FOLLOWUP-WAIT-TOOLS"],
-    "run a bounded foreground probe with an explicit --timeout <seconds>, or for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`",
+    "run a bounded foreground probe with an explicit --timeout <seconds>, for a local condition run `dev-loops-run --repo-root <checkout> cli/index.mjs loop wait-until --timeout <seconds> -- <probe command>`, or run a bounded local loop `for i in {1..<n>}; do test -s <file> && break; sleep <s>; done` with integer <n> and <s> whose product is at most 170",
   );
+});
+
+test("a bounded local sleep loop passes the Bash gate in the managed repo", () => {
+  assert.equal(decideBashGateDeny({ ...BASE, command: "for i in {1..40}; do test -s result.json && break; sleep 4; done" }), null);
 });
 
 test("a data heredoc that names a polling loop gets no COPILOT-FOLLOWUP-WAIT-TOOLS deny, and a loop fed to a shell does", () => {
@@ -1530,5 +1534,27 @@ test("a data heredoc that names a polling loop gets no COPILOT-FOLLOWUP-WAIT-TOO
   const fed = decideBashGateDeny({ ...BASE, command: "bash <<'EOF'\nwhile ! gh pr view 5; do sleep 5; done\nEOF" });
   assert.equal(fed.ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS");
   assert.equal(decideBashGateDeny({ ...BASE, command: 'while [ "$(gh pr view 5)" != MERGED ]; do sleep 5; done' }).ruleId, "COPILOT-FOLLOWUP-WAIT-TOOLS");
+});
+
+test("a subagent command whose command word is claude or pi is denied, and the main session keeps it", () => {
+  for (const command of [
+    "claude -p hi", "pi -p hi", "/usr/local/bin/claude", "env -u CLAUDECODE claude -p x", "FOO=1 nohup pi", "timeout 60 claude -p x",
+    "ls && claude -p x", 'echo "$(claude -p x)"', "echo `pi -p x`", "bash -c 'claude -p x'", "(claude -p x)",
+    "sh -c 'pi -p x'", "sudo bash -lc 'claude -p x'", "eval 'claude -p x'", "trap 'claude -p x' EXIT", "watch 'pi -p x'", "bash <<< 'claude -p x'",
+    "git rebase -x 'claude -p x' main", "git rebase --exec='claude -p x' main", "/usr/local/bin/Claude", "PI -p x",
+    "env -S 'claude -p x'", "env -iS'pi -p x'", "env --split-string='claude -p x'", "env --split-string 'FOO=1 claude'",
+    "$SHELL -c 'claude -p x'", "su -c 'claude -p x'", "script -c 'claude -p x' log", "flock /tmp/l -c 'claude -p x'",
+    "caffeinate -i bash -c 'claude -p x'", "find . -exec sh -c 'claude -p x' \\;", "Bash -c 'claude -p x'", "ionice -c 3 claude",
+  ]) {
+    const deny = decideBashGateDeny({ ...BASE, role: "developer", command });
+    assert.match(deny?.reason ?? "", /stop: escalate; SUBAGENT_HARNESS_CLI;/, command);
+    assert.equal(decideBashGateDeny({ ...BASE, command }), null, command);
+  }
+  for (const command of ["grep -n claude README.md", "ls .claude", "echo pi", "command -v claude", "git log --grep pi", "cat docs/pi",
+    "git -C /wt diff -- scripts/claude", "git -C /wt log -- packages/core/src/claude", 'git -C /wt commit -m "claude hook fix"', "tar -czf /tmp/x.tgz scripts/claude",
+    "env -S 'echo claude'", "git clean -x -- scripts/claude",
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
+  }
 });
 
