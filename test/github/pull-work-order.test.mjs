@@ -683,6 +683,8 @@ test("historical judge pull delegates to the index-owning new renderer and its p
       for (const plan of receipts) {
         await rm(pullReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef, plan.executionIdentity), { force: true });
         await rm(templateReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef, plan.executionIdentity), { force: true });
+        // The historical puller keys its receipt by the ref alone.
+        await rm(path.join(resolveMainWorktreeRoot(checkout), "tmp", "work-order-receipts", `${createHash("sha256").update(plan.workOrderRef).digest("hex")}.json`), { force: true });
       }
     }
   })));

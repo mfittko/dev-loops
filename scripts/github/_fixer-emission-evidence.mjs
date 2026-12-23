@@ -38,7 +38,9 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
     const archive = originalPlanArchivePath(path.dirname(canonical), executionIdentity);
     throw Object.assign(new Error(`fixer emission evidence: original pull receipt failed: ${pulled.reason}`), {
       refusal: "original_receipt_invalid",
-      recovery: `operator: confirm that fixer execution ${executionIdentity} no longer runs, create the directory ${path.dirname(archive)}, move ${canonical} to ${archive} and re-run the emit command`,
+      // A missing receipt is restored by re-pulling; the other refusals need the plan archived.
+      recovery: pulled.reason === "receipt_missing" ? pulled.recovery
+        : `operator: confirm that fixer execution ${executionIdentity} no longer runs, create the directory ${path.dirname(archive)}, move ${canonical} to ${archive} and re-run the emit command`,
     });
   }
   const subject = pulled.receipt.subject;
