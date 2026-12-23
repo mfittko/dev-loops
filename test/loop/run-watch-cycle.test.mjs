@@ -323,6 +323,55 @@ test("runWatchCycle keeps shared loopDisposition and reports needs_followup in c
   assert.match(result.contractTrace.stopReason.reason, /Fresh watcher activity requires follow-up/i);
 });
 
+// #2437 item 4: no_review_pending means no further poll can turn up a Copilot
+// review — it is a followup disposition like "changed", never the quiet
+// "keep waiting" pending outcome that timeout/idle report.
+test("runWatchCycle reports needs_followup in cycleDisposition when the watch returns no_review_pending", async () => {
+  const result = await runWatchCycle(
+    {
+      repo: "owner/repo",
+      pr: 17,
+      forceRerequestReview: false,
+      probeOnly: false,
+    },
+    {
+      env: SINGLE_RUNNER_ENV,
+      runHandoffImpl: async () => ({
+        ok: true,
+        action: "watch",
+        state: "waiting_for_copilot_review",
+        allowedTransitions: ["unresolved_feedback_present"],
+        nextAction: "Wait for Copilot review via scripts/github/probe-copilot-review.mjs",
+        snapshot: { repo: "owner/repo", pr: 17 },
+        loopDisposition: "pending",
+        terminal: false,
+        watchArgs: {
+          repo: "owner/repo",
+          pr: 17,
+          pollIntervalMs: 60_000,
+          timeoutMs: 1_800_000,
+        },
+      }),
+      watchCopilotReviewImpl: async (options) => ({
+        ok: true,
+        status: "no_review_pending",
+        repo: options.repo,
+        pr: options.pr,
+        attempts: 1,
+        newComments: [],
+        newReviews: [],
+        newIssueComments: [],
+      }),
+    },
+  );
+
+  assert.equal(result.loopDisposition, "pending");
+  assert.equal(result.watchStatus, "no_review_pending");
+  assert.equal(result.cycleDisposition, "needs_followup");
+  assert.equal(result.terminal, false);
+  assert.equal(result.contractTrace.stopReason.classification, "routed_followup");
+});
+
 test("runWatchCycle preserves unresolved_feedback loopDisposition for fix states without invoking the watcher", async () => {
   let watcherCalled = false;
 

@@ -114,7 +114,7 @@ test("probe-copilot-review --timeout 0 returns idle via the CLI (restored #1087)
   }
 });
 
-test("probe-copilot-review returns no_review_pending at once when no Copilot review can arrive", async () => {
+test("probe-copilot-review returns no_review_pending after one poll interval when no Copilot review can arrive", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-no-review-pending-"));
   const emptyActivity = createActivityPayload();
   try {
@@ -126,9 +126,15 @@ test("probe-copilot-review returns no_review_pending at once when no Copilot rev
       { stdout: JSON.stringify({ headRefOid: "f".repeat(40), reviews: [] }) + "\n" }, // request-status head/review read
       { stdout: JSON.stringify({ users: [], teams: [] }) + "\n" }, // request-status requested_reviewers read: none outstanding
     ]);
-    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 1_000 }, { env, ghCommand: "gh" });
+    let clock = 0;
+    const delayImpl = async (ms) => { clock += ms; };
+    const now = () => clock;
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 1_000 }, { env, ghCommand: "gh", delayImpl, now });
     assert.equal(result.status, "no_review_pending");
     assert.equal(result.attempts, 1);
+    // Attempt 1 still waits one poll interval before its activity read: the
+    // fast path is "no further polling after this", not "zero delay".
+    assert.equal(clock, 10);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

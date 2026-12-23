@@ -816,7 +816,7 @@ const BLUE = "### 🔵 Needs a closer look\n\nHave a look.";
 // merge-pr reads REST-shaped reviews (node_id is the id a record names).
 const toRestReview = (review) => ({ node_id: review.id, user: { login: review.author.login }, state: review.state, commit_id: review.commit.oid, body: review.body, submitted_at: review.submittedAt });
 
-async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = delta, dispositions = [] }) {
+async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = delta, dispositions = [], maxCopilotRounds = 5 }) {
   const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
   const runChild = async (_cmd, args) => {
     const joined = args.join(" ");
@@ -851,7 +851,7 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
       checkOperatorPathCommits: () => null,
-      loadConfig: async () => ({ config: { refinement: { maxCopilotRounds: 5 } }, errors: [] }),
+      loadConfig: async () => ({ config: { refinement: { maxCopilotRounds } }, errors: [] }),
       detectInternalOnlyPr: async () => ({ ok: true, internalOnly: false, files: [] }),
       cwd: process.cwd(),
       // No-op post-merge steps: the real ones would fast-forward and prune the test checkout.
@@ -1021,9 +1021,9 @@ describe("converged-once: the detector routes a post-convergence change to pre_a
   const fixture = (reviews) => scenario({ reviews, delta: SIGNIFICANT_CODE_DELTA });
   const files = [{ path: "scripts/loop/foo.mjs" }];
 
-  for (const [label, reviews, root] of [
-    ["below the cap", [clean("PRR_prior", "2026-09-22T10:00:00Z")], () => wideRoot],
-    ["at the cap", [clean("PRR_round1", "2026-09-22T09:00:00Z"), clean("PRR_prior", "2026-09-22T10:00:00Z")], () => capRoot],
+  for (const [label, reviews, root, maxCopilotRounds] of [
+    ["below the cap", [clean("PRR_prior", "2026-09-22T10:00:00Z")], () => wideRoot, 5],
+    ["at the cap", [clean("PRR_round1", "2026-09-22T09:00:00Z"), clean("PRR_prior", "2026-09-22T10:00:00Z")], () => capRoot, 2],
   ]) {
     it(label, async () => {
       const detected = await runDetector(fixture(reviews), { root: root(), files });
@@ -1033,9 +1033,11 @@ describe("converged-once: the detector routes a post-convergence change to pre_a
       assert.equal(detected.carriedConvergence.source, "converged_once");
       assert.equal(detected.carriedConvergence.sourceReviewId, "PRR_prior");
       // #2437 item 6 (PR 3130 shape, "at the cap"): gate coordination and merge
-      // agree a disposition record is not needed at this head.
+      // agree a disposition record is not needed at this head. runMerge's
+      // maxCopilotRounds must match the row's actual cap, or "at the cap"
+      // would silently run merge below its own cap.
       assert.equal(detected.copilotBodyDispositionRequired, null);
-      const merged = await runMerge(fixture(reviews), { delta: SIGNIFICANT_CODE_DELTA });
+      const merged = await runMerge(fixture(reviews), { delta: SIGNIFICANT_CODE_DELTA, maxCopilotRounds });
       assert.equal(merged.copilotDisposition, "converged_once");
       assert.equal(merged.merged, true, JSON.stringify(merged.failures));
     });

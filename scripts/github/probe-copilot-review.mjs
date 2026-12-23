@@ -49,9 +49,10 @@ Activity statuses:
   no_review_pending On the first poll of a multi-poll watch, no Copilot review is outstanding
                      (no requested_reviewers entry, no PENDING review) and no fresh activity
                      was found: no review can arrive, so the probe returns at once instead of
-                     spending the rest of --timeout (COPILOT-FOLLOWUP-REQUEST-BRANCHING's
-                     round_cap_reached branch). Proceed to pre_approval_gate via
-                     round_cap_clean_fallback; do not re-enter a wait seam.
+                     spending the rest of --timeout, after waiting one poll interval
+                     (COPILOT-FOLLOWUP-REQUEST-BRANCHING's round_cap_reached branch). Do not
+                     re-enter a wait seam; refresh canonical handoff state and gate
+                     coordination, and follow its nextAction.
 Diagnostic output (stderr):
   Progress/heartbeat (during watch, --timeout > 0):
     { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }

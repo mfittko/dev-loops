@@ -45,7 +45,7 @@ Output (stdout, JSON):
     "watchTimeoutPolicy"?: { "classification": "...", "minimumTimeoutMs": N, "defaultTimeoutMs": N },
     "contractTrace"?: { ... },
     "sessionActivity"?: { ... },
-    "watchStatus"?: "changed"|"timeout"|"idle", "watch"?: { ... },
+    "watchStatus"?: "changed"|"timeout"|"idle"|"no_review_pending", "watch"?: { ... },
     "loopDisposition": "pending"|"unresolved_feedback"|"clean_converged"|"blocked"|"action_required"|"done",
     "cycleDisposition": "pending"|"needs_followup"|"terminal",
     "roundCapCleanEligible": true|false,
@@ -759,7 +759,10 @@ export async function runWatchCycle(
   // (Copilot review finding). The pre-watch exclusivity gate above is the
   // only enforcement boundary on this path; AC 3 (current-head-validated
   // post-watch transition) is CI-only.
-  result.cycleDisposition = watch.status === "changed" ? "needs_followup" : "pending";
+  // no_review_pending is a followup disposition like "changed", not a quiet
+  // "keep waiting" outcome: no further poll can turn up a Copilot review, so
+  // the caller must re-detect and act rather than re-enter the watch.
+  result.cycleDisposition = watch.status === "changed" || watch.status === "no_review_pending" ? "needs_followup" : "pending";
   result.terminal = false;
   result.contractTrace = buildWatchCycleContractTrace({
     handoff,
