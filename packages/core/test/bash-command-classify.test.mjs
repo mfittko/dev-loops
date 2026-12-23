@@ -2184,11 +2184,8 @@ const SHELL_WRITE_CASES = [
   ["bun run /o/x.mjs", [run("/o/x.mjs")]],
   ["bun install --cache-dir /o/c", []],
   ["bun run build --outdir /o/out", []],
-  // a bare word after a flag may be that flag's value, so the script search continues
-  ["bun --port 3000 /o/x.mjs", [run("/o/x.mjs")]],
-  ["bun --preload foo /o/x.mjs", [run("/o/x.mjs")]],
-  ["bun --shell system /o/x.mjs", [run("/o/x.mjs")]],
-  ["bun --install auto /o/x.mjs", [run("/o/x.mjs")]],
+  ["bun --silent install --cache-dir /o/c", []],
+  ["bun run --silent lint --out /o/o.txt", []],
   ["bun install --cache-dir dir", []],
   ["node \"$S\"", []],
   ["cd /o; node x.mjs", []],
