@@ -61,7 +61,7 @@ import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_c
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
@@ -3609,7 +3609,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const text = renderPrBodyRead(options.prBody ?? null);
     const sha256 = prBodySha256(options.prBody);
     const prBodyPath = buildGateArtifactPath({
-      repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp", suffix: `.pr-body-${sha256.slice(0, 12)}.md`,
+      repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp", suffix: prBodyReadSuffix(sha256),
     });
     pendingPrBody = { path: prBodyPath, text };
     prBodyRead = { kind: "pr-body", path: prBodyPath, sha256, bytes: Buffer.byteLength(text), required: true };
