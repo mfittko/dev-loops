@@ -46,6 +46,8 @@ coordinator then runs Phase 3.5 (`REVIEW-GATE-JUDGE-PHASE`) before it posts the 
 `--submit comment --auto` on an `--auto` run) and, on an interactive run, hands back the review URL, the opener path and the submit command with `nextAction: phase4_submit_choice`.
 The interactive submit choice stays with the main session, which dispatched the coordinator. `skills/review/SKILL.md` states the mechanics.
 
+A PR that edits the rule block of a rule ID that `agents/templates/gate-coordinator.md` names reviews, in the same PR, every template step that cites that ID and updates the steps the edit makes stale (parent: `GATE-EXEC-GATE-COORDINATOR`, ADR 2482).
+
 <!-- rule: GATE-EXEC-GATE-COORDINATOR-ROUND -->
 `GATE-EXEC-GATE-COORDINATOR-ROUND`: The gate coordinator runs every in-round step of `GATE-EXEC-GATE-COORDINATOR` itself: the step 0 dispatch-tool check, gate validation, the Phase 1 context,
 Phase 1.2 carry-forward, the Phase 2 wave dispatch of `review` agents, the
