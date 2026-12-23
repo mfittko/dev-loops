@@ -1186,7 +1186,7 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     ...runtime,
     cwd: runtime.cwd ?? runtime.repoRoot,
     unresolvedGateThreadCount,
-    recordCarry: true,
+    recordCarry: !runtime.readOnly,
   });
   // When draft gate was re-passed on a different head, reset the Copilot round
   // count — only reviews after the boundary that resolveDraftGateRoundResetMs returns count.

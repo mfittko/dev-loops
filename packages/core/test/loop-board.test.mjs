@@ -88,6 +88,28 @@ test("degrades one unit on a failed gate read, a failed round count or an unread
   assert.deepEqual(result.units[2], { pr: 3, claim: { runId: null, active: false, claimedAt: null }, idleSeconds: null, ...nulls, error: "bad json" });
 });
 
+test("reads at most eight units at a time and keeps units and actions in PR order", async () => {
+  const prs = Array.from({ length: 20 }, (_, i) => i + 1);
+  let inFlight = 0;
+  let peak = 0;
+  const result = await buildLoopBoard({
+    now: NOW,
+    readCoordinationStates: async () => prs.map((pr) => ({ pr, state: active() })).reverse(),
+    readGateCoordination: async (pr) => {
+      peak = Math.max(peak, ++inFlight);
+      // Later PRs of a chunk settle first.
+      for (let tick = pr % 8; tick < 8; tick += 1) await null;
+      inFlight -= 1;
+      return gate("await_final_human_approval");
+    },
+    readLaneInfo: async () => null,
+    countRounds: async () => 1,
+  });
+  assert.equal(peak, 8);
+  assert.deepEqual(result.units.map((u) => u.pr), prs);
+  assert.deepEqual(result.operatorActions.map((a) => a.pr), prs);
+});
+
 test("idle seconds are never negative", async () => {
   const result = await board([{ pr: 1, state: active() }], { lanes: { 1: { lastActivityAt: hoursAgo(-1), stale: false } } });
   assert.equal(result.units[0].idleSeconds, 0);

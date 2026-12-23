@@ -1,5 +1,6 @@
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const GATES = ["draft_gate", "pre_approval_gate"];
+const UNIT_CONCURRENCY = 8;
 const GATE_ACTIONS = {
   await_final_human_approval: "approve merge",
   resolve_adr_tripwire: "ADR tripwire decision",
@@ -26,11 +27,11 @@ async function countGate(countRounds, pr, gate, headSha) {
  * readLaneInfo(pr) (buildLaneInfo shape or null), countRounds(pr, gate, headSha) (completed rounds).
  */
 export async function buildLoopBoard({ now = Date.now(), readCoordinationStates, readGateCoordination, readLaneInfo, countRounds }) {
-  const units = [];
-  const operatorActions = [];
   const entries = [...await readCoordinationStates()].sort((a, b) => a.pr - b.pr);
-  for (const { pr, state, error: readError } of entries) {
-    if (state && !isListed(state, now)) continue;
+  // Resolves { unit, actions }, or null for an omitted unit.
+  const readUnit = async ({ pr, state, error: readError }) => {
+    if (state && !isListed(state, now)) return null;
+    const actions = [];
     const unit = {
       pr,
       claim: { runId: state?.activeRun?.runId ?? null, active: Boolean(state?.activeRun), claimedAt: state?.activeRun?.claimedAt ?? null },
@@ -41,17 +42,14 @@ export async function buildLoopBoard({ now = Date.now(), readCoordinationStates,
       headSha: null,
       mergeStateStatus: null,
     };
-    if (readError) {
-      units.push({ ...unit, error: readError });
-      continue;
-    }
+    if (readError) return { unit: { ...unit, error: readError }, actions };
     let result = null;
     try {
       result = await readGateCoordination(pr);
     } catch (error) {
       unit.error = message(error);
     }
-    if (result?.nextAction === "report_done") continue;
+    if (result?.nextAction === "report_done") return null;
     if (result) {
       unit.lifecycleState = result.lifecycleState ?? null;
       unit.nextAction = result.nextAction ?? null;
@@ -62,7 +60,7 @@ export async function buildLoopBoard({ now = Date.now(), readCoordinationStates,
       const action = result.nextAction === "report_blocked" && result.blockedOn ? "unblock" : GATE_ACTIONS[result.nextAction];
       if (action) {
         const detail = action === "unblock" ? `${result.blockedOn}: ${result.reason}` : result.reason;
-        operatorActions.push({ pr, action, detail, source: "gate-coordination" });
+        actions.push({ pr, action, detail, source: "gate-coordination" });
       }
     }
     let lane = null;
@@ -73,9 +71,16 @@ export async function buildLoopBoard({ now = Date.now(), readCoordinationStates,
     }
     if (lane?.lastActivityAt) unit.idleSeconds = Math.max(0, Math.floor((now - Date.parse(lane.lastActivityAt)) / 1000));
     if (state.activeRun && lane?.stale) {
-      operatorActions.push({ pr, action: "check or take over stale run", detail: `no activity for ${lane.ageMinutes} min`, source: "runner-coordination" });
+      actions.push({ pr, action: "check or take over stale run", detail: `no activity for ${lane.ageMinutes} min`, source: "runner-coordination" });
     }
-    units.push(unit);
+    return { unit, actions };
+  };
+  const reads = [];
+  for (let i = 0; i < entries.length; i += UNIT_CONCURRENCY) {
+    reads.push(...await Promise.all(entries.slice(i, i + UNIT_CONCURRENCY).map(readUnit)));
   }
+  const listed = reads.filter(Boolean);
+  const units = listed.map((read) => read.unit);
+  const operatorActions = listed.flatMap((read) => read.actions);
   return { ok: true, generatedAt: new Date(now).toISOString(), units, operatorActions };
 }

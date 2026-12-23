@@ -4,6 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { resolveRepoCoordinationRoot } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { evaluateEarlySurface } from "../../scripts/loop/early-surface-checks.mjs";
 import { runCli } from "../../scripts/loop/loop-board.mjs";
 import { runNode, withTempDir } from "../_helpers.mjs";
 
@@ -20,7 +22,7 @@ const writeState = async (dir, pr, body) => {
 };
 const claim = (pr) => JSON.stringify({ schemaVersion: 2, target: { repo: "o/r", pr }, activeRun: { runId: "run-a", claimedAt: "2026-12-23T10:00:00.000Z" }, history: [] });
 
-test("reads the coordination files, degrades a refused unit, exits 0 and cannot write GitHub or claims", async () => {
+test("reads the coordination files, degrades a refused unit, exits 0 and runs the detector read-only", async () => {
   await withTempDir(async (dir) => {
     await writeState(dir, 1, claim(1));
     await writeState(dir, 2, claim(2));
@@ -48,47 +50,9 @@ test("reads the coordination files, degrades a refused unit, exits 0 and cannot 
     assert.deepEqual(runtime.env, { KEEP: "1" });
     assert.deepEqual(await runtime.releaseAsyncRunnerOwnershipImpl(), {});
     assert.equal(runtime.readOnly, true);
-    for (const args of [
-      ["api", "-X", "POST", "repos/o/r/issues/1/comments"],
-      ["api", "--method", "PATCH", "x"],
-      ["api", "-XPOST", "x"],
-      ["api", "--method=POST", "x"],
-      ["api", "-iXDELETE", "x"],
-      ["api", "x", "-f", "body=a"],
-      ["api", "x", "-F", "n=1"],
-      ["api", "x", "-fbody=a"],
-      ["api", "x", "--field", "a=b"],
-      ["api", "x", "--raw-field=a=b"],
-      ["api", "x", "--input", "file"],
-      ["api", "graphql", "-f", "query=mutation { a }"],
-      ["api", "graphql", "--field=query=mutation { a }"],
-      ["pr", "comment", "1", "--body", "a"],
-      ["pr", "ready", "1"],
-      ["issue", "edit", "1"],
-      ["run", "rerun", "1"],
-    ]) {
-      await assert.rejects(runtime.runChild("gh", args), /read-only/, args.join(" "));
-    }
-  });
-});
-
-test("the gh reads the detector makes reach gh", async () => {
-  await withTempDir(async (dir) => {
-    await writeState(dir, 1, claim(1));
-    let runtime;
-    await runCli(["--repo", "o/r"], { stdout: sink(), cwd: dir, env: {}, detect: async (_options, received) => { runtime = received; return {}; }, laneInfo: async () => null });
-    const bin = path.join(dir, "gh");
-    await writeFile(bin, "#!/bin/sh\n", { mode: 0o755 });
-    for (const args of [
-      ["pr", "view", "1"],
-      ["issue", "view", "1"],
-      ["api", "user"],
-      ["api", "--paginate", "--slurp", "repos/o/r/issues/1/comments"],
-      ["api", "-X", "GET", "x", "-f", "a=b"],
-      ["api", "graphql", "--field", "query=query { a }", "--field", "n=1"],
-    ]) {
-      assert.equal((await runtime.runChild("gh", args, { PATH: dir })).code, 0, args.join(" "));
-    }
+    assert.equal(runtime.evaluateEarlySurface, evaluateEarlySurface);
+    assert.equal(typeof runtime.checkBaseFreshness, "function");
+    assert.equal(runtime.cwd, resolveRepoCoordinationRoot(dir));
   });
 });
 

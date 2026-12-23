@@ -4410,9 +4410,14 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       { id: 2, body: body("pre_approval_gate", "await final human approval"), updated_at: "2026-05-29T22:00:00Z" },
     ];
     const prView = { number: 2819, state: "OPEN", isDraft: draft, headRefOid: headB, baseRefName: "main", mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", body: draft ? "Closes #527\n" : "", closingIssuesReferences: draft ? [{ number: 527 }] : [], reviews: [{ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: headB }, submittedAt: "2026-05-29T23:00:00Z" }], statusCheckRollup: [{ __typename: "CheckRun", status: ci === "PENDING" ? "IN_PROGRESS" : "COMPLETED", conclusion: ci === "PENDING" ? null : ci }] };
+    const posts = [];
     const runChild = async (cmd, args) => {
       const joined = args.join(" ");
       if (cmd !== "gh") return { code: 0, stdout: "", stderr: "" };
+      if (args.includes("POST") || args.includes("PATCH")) {
+        posts.push(joined);
+        return { code: 0, stdout: JSON.stringify({ id: 99 }), stderr: "" };
+      }
       if (joined.includes("/timeline")) return { code: 0, stdout: "copilot-pull-request-reviewer[bot]\n", stderr: "" };
       let out = null;
       if (joined.startsWith("pr view") && joined.includes("--json headRefOid")) out = { headRefOid: headB };
@@ -4426,7 +4431,7 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       return { code: 0, stdout: out === null ? "" : JSON.stringify(trustCommentFixtures(out)), stderr: "" };
     };
     const runtime = { env: runIdFreeEnv({ GH_TOKEN: "t", DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: dir, cwd: dir, ...runtimeExtra };
-    return { headA, headB, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 2819 }, runtime) };
+    return { headA, headB, posts, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 2819 }, runtime) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -4441,6 +4446,13 @@ test("coordination on a recorded base-only carry returns no gate-run action", as
   assert.equal(result.currentHeadSha, headB);
   assert.notEqual(headA, headB);
   assert.ok(!GATE_RUN_ACTIONS.includes(result.nextAction), `unexpected gate run: ${result.nextAction}`);
+});
+
+test("a readOnly runtime posts no carried-heads comment on a base-only merge head", async () => {
+  const recording = await runCarryFixture();
+  assert.ok(recording.posts.length > 0 && recording.posts.every((call) => call.includes("carried-heads")), recording.posts.join("\n"));
+  const readOnly = await runCarryFixture({ runtimeExtra: { readOnly: true } });
+  assert.deepEqual(readOnly.posts, []);
 });
 
 test("coordination after a non-base commit re-dispatches a gate run", async () => {
