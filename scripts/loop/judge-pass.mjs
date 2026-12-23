@@ -1114,7 +1114,7 @@ function main() {
       process.exitCode = emitResult(payload, { jq: opts.jq, silent: opts.silent, fields: opts.fields });
     })
     .catch((err) => {
-      process.stderr.write(`${err.message}${err.recovery ? `\n${err.recovery}` : ""}\n`);
+      process.stderr.write(`${err.message}\n`);
       process.exitCode = 1;
     });
 }
