@@ -307,6 +307,7 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
  * `recovery`, the command that fixes them ({ ok: false, reason, recovery }). Acceptance needs the pin (ADR 2482, contract
  * step): a context that pinned no template (its receipt carries no `templateDigest`) is refused, and a pinning context needs a
  * template receipt of the same digest. `requireTemplate: false` is the context pull's own keep check, never an acceptance.
+ * A query without `executionIdentity` throws a TypeError.
  */
 export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity, role, requireTemplate = true }) {
   const receipt = await readFile(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);

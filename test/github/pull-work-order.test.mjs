@@ -650,11 +650,14 @@ test("historical judge pull delegates to the index-owning new renderer and its p
       return JSON.parse(await readFile(JSON.parse(result.stdout).planPath, "utf8"));
     };
     const receipts = [];
+    // The historical puller keys its receipt by the ref alone.
+    const formerReceipt = (plan) => path.join(resolveMainWorktreeRoot(checkout), "tmp", "work-order-receipts", `${materializationHash(plan.workOrderRef)}.json`);
     try {
       const previous = await emit(old);
       receipts.push(previous);
       const oldPull = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mjs"), previous.executionIdentity], { cwd: old, encoding: "utf8" });
       assert.equal(oldPull.status, 0, oldPull.stdout + oldPull.stderr);
+      assert.ok(existsSync(formerReceipt(previous)), "the cleanup names the old puller's receipt");
       assert.equal(oldPull.stdout.includes("## Codex after-pull setup"), false, "real historical renderer is served");
       const plan = await emit(current, ["--harness", "codex"]);
       receipts.push(plan);
@@ -683,8 +686,8 @@ test("historical judge pull delegates to the index-owning new renderer and its p
       for (const plan of receipts) {
         await rm(pullReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef, plan.executionIdentity), { force: true });
         await rm(templateReceiptPath(path.join(resolveMainWorktreeRoot(checkout), "tmp"), plan.workOrderRef, plan.executionIdentity), { force: true });
-        // The historical puller keys its receipt by the ref alone.
-        await rm(path.join(resolveMainWorktreeRoot(checkout), "tmp", "work-order-receipts", `${createHash("sha256").update(plan.workOrderRef).digest("hex")}.json`), { force: true });
+        await rm(formerReceipt(plan), { force: true });
+        assert.equal(existsSync(formerReceipt(plan)), false);
       }
     }
   })));
