@@ -29,7 +29,7 @@ Every other commit form is outside the ceiling. Examples are a `cd` before the c
 
 1. The subagent stops and hands back the lane with the edit uncommitted.
 2. The orchestrator reports the lane and the directory from the deny reason to the operator once.
-3. The orchestrator runs `dev-loops-run --repo-root <checkout> cli/index.mjs loop hook-commit-proposal --lane <lane>` and asks the printed question once, and the operator's `Yes` commits the edit. The proposal covers only `.claude/hooks/` until [issue 4305](https://github.com/mfittko/dev-loops/issues/4305) extends it to the merge script. Until then the operator commits the script in a terminal with `git -C <dir> commit -m "chore(hooks): commit operator-approved hook diff"` (operator decision, 2026-12-23).
+3. The orchestrator runs `dev-loops-run --repo-root <checkout> cli/index.mjs loop hook-commit-proposal --lane <lane>` and asks the printed question once, and the operator's `Yes` commits the edit. The proposal covers the merge script too ([issue 4305](https://github.com/mfittko/dev-loops/issues/4305)).
 4. The orchestrator resumes the lane. The script now equals `HEAD`, so the next commit of the lane passes.
 
 For a directory with a named git error, the orchestrator clears that cause and resumes the lane. A lane that must edit the script commits every other path first (`WORKTREE-NONINTERACTIVE-FILE-OPS` in [worktree guidance](../../skills/docs/worktree-guidance.md)).
