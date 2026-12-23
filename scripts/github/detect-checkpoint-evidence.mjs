@@ -30,7 +30,7 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance } from "@dev-loops/core/config";
-import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
+import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
@@ -598,6 +598,23 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
               `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (${pairingErr}${uncorroborated}); ${FANOUT_UNAVAILABLE_MESSAGE}`,
             );
           }
+          // Base unit floor: the PR head must not lower its own reviewer count through gates.fanout.
+          if (gate.baseResolvedGroups) {
+            const fresh = new Set(freshAngleNames(prov.perAngle).map(baseAngleName));
+            const headUnits = countUnitsWithFreshAngle(gate.resolvedGroups, fresh);
+            const baseUnits = countUnitsWithFreshAngle(gate.baseResolvedGroups, fresh);
+            if (headUnits < baseUnits) {
+              failures.push(
+                `${gate.name}: the head gates.fanout settings resolve the round's fresh angles into ${headUnits} dispatch unit(s), fewer than the ${baseUnits} dispatch unit(s) the base gates.fanout settings resolve; restore the base gates.fanout settings at the PR head, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round`,
+              );
+            }
+            // No recorded dispatch units here: they must not admit a shared reviewer under a per-angle base.
+            if (gate.basePerAngle && fanoutReviewerPairingError(prov.perAngle, gate.baseResolvedGroups) !== null) {
+              failures.push(
+                `${gate.name}: the base gates.fanout.mode is per-angle, but the ledger records one reviewer for two fresh angles or a fresh angle with no reviewer; restore the base gates.fanout.mode: per-angle at the PR head, then rerun the gate round (per-angle mode skips single-wave packing)`,
+              );
+            }
+          }
         }
       }
       // Angle-coverage enforcement: independent of requireFanoutProvenance.
@@ -756,6 +773,16 @@ function corroboratedUnitBound(prov, contextUnit) {
   if (prov?.dispatchUnits == null) return undefined;
   const ledgerBound = resolveReviewerUnitBound(prov.unitBound);
   return ledgerBound > REVIEWER_UNIT_MAX_ANGLES && !contextUnit.bounds.includes(ledgerBound) ? REVIEWER_UNIT_MAX_ANGLES : ledgerBound;
+}
+// Units (cap-split in order, as the emitter does) that hold at least one fresh angle.
+function countUnitsWithFreshAngle(groups, fresh) {
+  let count = 0;
+  for (const { angles } of groups) {
+    for (let i = 0; i < angles.length; i += REVIEWER_UNIT_MAX_ANGLES) {
+      if (angles.slice(i, i + REVIEWER_UNIT_MAX_ANGLES).some((angle) => fresh.has(angle))) count += 1;
+    }
+  }
+  return count;
 }
 // A corroborated applied size tier (context sizeTier.tier, independent of its numeric bound) legitimately packs a small round into one unit, so one reviewer suffices there.
 function requiredFanoutReviewers(prov, contextUnit) {
@@ -981,7 +1008,8 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
  * angle-contract config they're checked against was still the invoking
  * checkout's, producing false out-of-pool violations for renamed or regrouped
  * angles. A missing base mandatory angle is a real violation: the floor from
- * the policy config (loadPolicyConfig) keeps it required.
+ * the policy config (loadPolicyConfig) keeps it required. The base unit-count
+ * floor can still refuse a rename or a regroup.
  *
  * extensionDefaults come from the running toolchain and `.pi/dev-loop/defaults`
  * from `repoRoot` on disk — only the `.devloops` primary-override layer is
@@ -1238,6 +1266,8 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
         requireProvenance, rejectForeignAngles, ...angleFields, config: angleConfig, gateKey: spec.name, hasFullLabel, contextUnitBound,
       })
       : null;
+    const unitAngles = ledgerAngleNames(provenance?.perAngle, angleFields.anglePool ?? []);
+    const resolveUnits = (source) => resolveFanoutGroups(source, resolveGateAngleCatalogKey(spec.name), unitAngles, { fullLabel: hasFullLabel });
     gates.push({
       name: spec.name,
       executionMode: spec.marker.executionMode ?? null,
@@ -1253,7 +1283,9 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       // re-validates the cardinality floor and the pairing exception against
       // this, so both agree with what readLedgerProvenanceInAny already used
       // to pick this ledger.
-      resolvedGroups: resolveFanoutGroups(angleConfig, resolveGateAngleCatalogKey(spec.name), ledgerAngleNames(provenance?.perAngle, angleFields.anglePool ?? []), { fullLabel: hasFullLabel }),
+      resolvedGroups: resolveUnits(angleConfig),
+      // With a base ref name the policy config's gates.fanout keys come from origin/<base>.
+      ...(baseRefName ? { baseResolvedGroups: resolveUnits(config), basePerAngle: config.gates?.fanout?.mode === "per-angle" } : {}),
       ...angleFields,
     });
   }

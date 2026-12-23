@@ -3195,8 +3195,9 @@ test("buildFanoutEnforcement accepts a light inline verdict for source + test + 
 
 // ---------------------------------------------------------------------------
 // The angle pool and fanout groups resolve from the PR HEAD commit's config, so
-// a regroup or pool edit validates from any checkout. Mandatory angles are the
-// union of the base ref's and the head's, so a head cannot narrow them.
+// a regroup or pool edit validates from any checkout, unless the base unit-count
+// floor refuses it. Mandatory angles are the union of the base ref's and the
+// head's, so a head cannot narrow them.
 // ---------------------------------------------------------------------------
 
 // requireFanoutProvenance stays off (default) in these fixtures: it only
@@ -3807,12 +3808,12 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
     g("checkout", "-q", baseSha);
     if (invoking) await writeFile(path.join(dir, ".devloops"), invoking, "utf8");
 
-    const enforce = async (ledgerAngles, { baseRefName = "main" } = {}) => {
+    const enforce = async (ledgerAngles, { baseRefName = "main", provenance } = {}) => {
       const ledgerDir = path.join(dir, "tmp", "gate-findings", "owner-repo", "pr-4113");
       await mkdir(ledgerDir, { recursive: true });
       await writeFile(path.join(ledgerDir, `pre_approval_gate-${headSha}.json`), JSON.stringify({
         gate: "pre_approval_gate", headSha, findings: [],
-        provenance: { distinctReviewers: 1, perAngle: ledgerAngles.map((angle) => ({ angle, reviewer: "review-a" })) },
+        provenance: provenance ?? { distinctReviewers: 1, perAngle: ledgerAngles.map((angle) => ({ angle, reviewer: "review-a" })) },
       }), "utf8");
       const body = ["Gate review: pre_approval_gate", `Reviewed head SHA: ${headSha}`, "Verdict: clean", "Findings summary: no issues found", "Next action: await final human approval", "**Execution mode:** fanout_fanin"].join("\n");
       const runChild = async (_cmd, args) => {
@@ -5381,4 +5382,120 @@ test("readHeadDevloopsSource ignores an inherited GIT_DIR that names another rep
     await rm(repo, { recursive: true, force: true });
     await rm(other, { recursive: true, force: true });
   }
+});
+
+// Unit-count floor: `origin/main` and the PR head hold different `gates.fanout` settings.
+const fanoutDevloops = (...fanoutLines) => [
+  "version: 1",
+  "gates:",
+  "  requireFanoutEvidence: true",
+  "  requireFanoutProvenance: true",
+  "  fanout:",
+  ...fanoutLines.map((line) => `    ${line}`),
+  "  preApproval:",
+  "    angles:",
+  ...["dry", "sec", "pr-checklist", "kiss", "yagni", "scope"].map((a) => `      - ${a}`),
+  "      - name: holistic",
+  "        enabled: false",
+  "",
+].join("\n");
+const grouped = (groups, max = 5) => fanoutDevloops("mode: grouped", `maxAnglesPerGroup: ${max}`,
+  ...(Object.keys(groups).length
+    ? ["groups:", ...Object.entries(groups).flatMap(([name, angles]) => [`  - name: ${name}`, `    angles: [${angles.join(", ")}]`])]
+    : ["groups: []"]));
+const PER_ANGLE = fanoutDevloops("mode: per-angle");
+// One reviewer per listed unit; `carried` angles keep no reviewer.
+const unitProvenance = (units, { carried = [], dispatchUnits } = {}) => ({
+  distinctReviewers: units.length,
+  perAngle: [
+    ...units.flatMap((angles, i) => angles.map((angle) => ({ angle, reviewer: `review-${i}`, group: `u${i}` }))),
+    ...carried.map((angle) => ({ angle, carriedFromHead: "a".repeat(40) })),
+  ],
+  ...(dispatchUnits ? { dispatchUnits } : {}),
+});
+const enforceFanout = async (base, head, provenance, options = {}) => {
+  let outcome;
+  await withFloorRepo({ base, head }, async ({ enforce }) => {
+    outcome = (await enforce([], { ...options, provenance })).result;
+  });
+  return outcome;
+};
+const fewerUnits = (result, head, base) => result.failures.some((f) => f.startsWith("pre_approval_gate:")
+  && f.includes(`into ${head} dispatch unit(s), fewer than the ${base} dispatch unit(s)`)
+  && f.includes("restore the base gates.fanout settings at the PR head")
+  && f.includes(".pi/dev-loop/defaults"));
+const perAngleRefused = (result) => result.failures.some((f) => f.includes("base gates.fanout.mode is per-angle")
+  && f.includes("restore the base gates.fanout.mode: per-angle at the PR head, then rerun the gate round"));
+const THREE = ["dry", "sec", "pr-checklist"];
+const PACKED = {
+  dispatchUnits: [{ name: "u0", angles: ["dry", "sec"] }, { name: "u1", angles: ["pr-checklist"] }],
+};
+
+test("unit floor: a head grouped mode over a base per-angle mode fails", async () => {
+  const result = await enforceFanout(PER_ANGLE, grouped({ all: THREE }), unitProvenance([THREE]));
+  assert.ok(fewerUnits(result, 1, 3), JSON.stringify(result.failures));
+});
+
+test("unit floor: a head that merges two base groups fails", async () => {
+  const result = await enforceFanout(grouped({ a: ["dry", "sec"], b: ["pr-checklist"] }), grouped({ all: THREE }), unitProvenance([THREE.map((a) => `${a}-delta-at-abc1234`)]));
+  assert.ok(fewerUnits(result, 1, 2), JSON.stringify(result.failures));
+});
+
+test("unit floor: a lower head count fails even when the reviewer floor is met", async () => {
+  const base = grouped({ a: ["dry"], b: ["sec"], c: ["pr-checklist"] });
+  const head = grouped({ x: ["dry", "sec"], y: ["pr-checklist"] });
+  const result = await enforceFanout(base, head, unitProvenance([["dry", "sec"], ["pr-checklist"]]));
+  assert.ok(fewerUnits(result, 2, 3), JSON.stringify(result.failures));
+  assert.equal(result.failures.length, 1, JSON.stringify(result.failures));
+});
+
+test("unit floor: a head that raises maxAnglesPerGroup over ungrouped angles fails", async () => {
+  const result = await enforceFanout(grouped({}, 1), grouped({}, 5), unitProvenance([THREE]));
+  assert.ok(fewerUnits(result, 1, 3), JSON.stringify(result.failures));
+});
+
+test("unit floor: splitting carried angles finer does not offset merging fresh angles coarser", async () => {
+  const base = grouped({ x: ["dry"], y: ["sec"], z: ["pr-checklist", "kiss"] });
+  const head = grouped({ f: ["dry", "sec"], c1: ["pr-checklist"], c2: ["kiss"] });
+  const result = await enforceFanout(base, head, unitProvenance([["dry", "sec"]], { carried: ["pr-checklist", "kiss"] }));
+  assert.ok(fewerUnits(result, 1, 2), JSON.stringify(result.failures));
+});
+
+test("unit floor: a head group above 5 angles counts as its cap-split units", async () => {
+  const six = [...THREE, "kiss", "yagni", "scope"];
+  const base = grouped({ a: six.slice(0, 3), b: six.slice(3) });
+  const result = await enforceFanout(base, grouped({ all: six }), unitProvenance([six.slice(0, 5), six.slice(5)]));
+  assert.equal(result.ok, true, JSON.stringify(result.failures));
+});
+
+test("unit floor: a base per-angle mode refuses recorded units that pack two fresh angles under equal head settings", async () => {
+  const result = await enforceFanout(PER_ANGLE, PER_ANGLE, unitProvenance([["dry", "sec"], ["pr-checklist"]], PACKED));
+  assert.ok(perAngleRefused(result), JSON.stringify(result.failures));
+  assert.equal(result.failures.length, 1, JSON.stringify(result.failures));
+});
+
+test("unit floor: a base per-angle mode refuses a head that packs one-angle units", async () => {
+  const result = await enforceFanout(PER_ANGLE, grouped({}, 1), unitProvenance([["dry", "sec"], ["pr-checklist"]], PACKED));
+  assert.ok(perAngleRefused(result), JSON.stringify(result.failures));
+});
+
+test("unit floor: a head that splits a base group passes", async () => {
+  const head = grouped({ a: ["dry", "sec"], b: ["pr-checklist"] });
+  const result = await enforceFanout(grouped({ all: THREE }), head, unitProvenance([["dry", "sec"], ["pr-checklist"]]));
+  assert.equal(result.ok, true, JSON.stringify(result.failures));
+});
+
+test("unit floor: a head per-angle mode over a base grouped mode passes", async () => {
+  const result = await enforceFanout(grouped({ all: THREE }), PER_ANGLE, unitProvenance(THREE.map((a) => [a])));
+  assert.equal(result.ok, true, JSON.stringify(result.failures));
+});
+
+test("unit floor: an empty perAngle still fails the reviewer floor", async () => {
+  const result = await enforceFanout(PER_ANGLE, grouped({ all: THREE }), { distinctReviewers: 0, perAngle: [] });
+  assert.ok(result.failures.some((f) => f.startsWith("pre_approval_gate:") && f.includes("need provenance.distinctReviewers >= 2")), JSON.stringify(result.failures));
+});
+
+test("unit floor: without a base ref name the unit counts are not compared", async () => {
+  const result = await enforceFanout(PER_ANGLE, grouped({ all: THREE }), unitProvenance([THREE]), { baseRefName: null });
+  assert.ok(!result.failures.some((f) => f.includes("fewer than the") || f.includes("base gates.fanout.mode")), JSON.stringify(result.failures));
 });
