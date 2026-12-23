@@ -2572,7 +2572,7 @@ test("commandContainsDetachedWaitTool stays fast on many case-arm, brace, proces
     [`echo ${"a) ".repeat(n)}`, false],
     [`while true; do echo ${"x) ".repeat(n)}; done`, false],
     [`bash -c ${"a) ".repeat(n)}`, false],
-    [`echo ${"a) ".repeat(n)}${"'' ".repeat(300)}`, false], // quoted empty words leave blanks that stripLeadingWrappers trims
+    [`${"a) ".repeat(n)}${"'' ".repeat(300)}`, false], // quoted empty words leave blanks that stripLeadingWrappers trims
     [`cat ${"<(a ".repeat(n)}`, false],
     [`${"{ a ".repeat(n)}; while true; do sleep 1; done; }`, true],
     [`while true; do echo ${"x) ".repeat(n)}; sleep 1; done`, true],
