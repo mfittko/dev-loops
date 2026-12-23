@@ -491,7 +491,7 @@ test("an Amends link without a back-reference is refused and the message names t
   assert.equal(rest.length, 0);
   assert.equal(error.rule, "ADR-SUPERSEDE-NOT-REWRITE");
   assert.equal(error.file, NEW);
-  assert.match(error.message, /add an 'Amended by' line naming record 0003 to the Status section of record 0001/);
+  assert.match(error.message, /add the line 'Amended by \[0003\]\(\.\/0003-x\.md\): <clause>' to the Status section of record 0001/);
 });
 
 test("an Amends link added to a record that the base already holds is checked", async () => {

@@ -141,7 +141,7 @@ async function missingBackrefs({ dir, names, rel, baseStatus, status }) {
       kind: "adr_amends_backref_missing",
       rule: "ADR-SUPERSEDE-NOT-REWRITE",
       file: rel,
-      message: `'${rel}' adds an Amends link to record ${number} without a back-reference; recovery: add an 'Amended by' line naming record ${amender} to the Status section of record ${number} (ADR-SUPERSEDE-NOT-REWRITE)`,
+      message: `'${rel}' adds an Amends link to record ${number} without a back-reference; recovery: add the line 'Amended by [${amender}](./${path.posix.basename(rel)}): <clause>' to the Status section of record ${number} (ADR-SUPERSEDE-NOT-REWRITE)`,
     });
   }
   return errors;
