@@ -844,6 +844,28 @@ async function performRequest(
       reviewer: "Copilot",
     });
   }
+  // Below the round cap, --force-rerequest-review still requires new commits
+  // since the last Copilot review: the flag's only purpose is bypassing the
+  // round cap, never bypassing "nothing changed" (DoD4, PR 2808 shape). The
+  // at-cap branch above already refuses this case before reaching here; this
+  // mirrors it for the below-cap path, where the latest review already sits
+  // on the current head (so resolveCarried() below would see no earlier-head
+  // review to carry and fall through to a redundant real request).
+  if (options.forceRerequestReview) {
+    const lastReviewSha = getLastCopilotReviewHeadSha(before.prData);
+    if (currentHeadSha !== null && lastReviewSha !== null && currentHeadSha === lastReviewSha) {
+      return ({
+        ok: true,
+        status: NO_CHANGES_SINCE_LAST_REVIEW_STATUS,
+        repo: options.repo,
+        pr: options.pr,
+        reviewer: "Copilot",
+        detail: "No changes since last Copilot review. --force-rerequest-review requires new commits on the PR head.",
+        completedRounds,
+        maxRounds,
+      });
+    }
+  }
   // Below the round cap, a carried convergence must NOT force a redundant
   // Copilot round — consume the same shared predicate the cap path uses (memoized).
   // With no prior submitted review / no head advance it does not carry (fail-safe:

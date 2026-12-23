@@ -816,7 +816,7 @@ const BLUE = "### 🔵 Needs a closer look\n\nHave a look.";
 // merge-pr reads REST-shaped reviews (node_id is the id a record names).
 const toRestReview = (review) => ({ node_id: review.id, user: { login: review.author.login }, state: review.state, commit_id: review.commit.oid, body: review.body, submitted_at: review.submittedAt });
 
-async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = delta, dispositions = [] }) {
+async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = delta, dispositions = [], maxCopilotRounds = 5 }) {
   const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
   const runChild = async (_cmd, args) => {
     const joined = args.join(" ");
@@ -851,7 +851,7 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
       checkOperatorPathCommits: () => null,
-      loadConfig: async () => ({ config: { refinement: { maxCopilotRounds: 5 } }, errors: [] }),
+      loadConfig: async () => ({ config: { refinement: { maxCopilotRounds } }, errors: [] }),
       detectInternalOnlyPr: async () => ({ ok: true, internalOnly: false, files: [] }),
       cwd: process.cwd(),
       // No-op post-merge steps: the real ones would fast-forward and prune the test checkout.
@@ -1021,9 +1021,9 @@ describe("converged-once: the detector routes a post-convergence change to pre_a
   const fixture = (reviews) => scenario({ reviews, delta: SIGNIFICANT_CODE_DELTA });
   const files = [{ path: "scripts/loop/foo.mjs" }];
 
-  for (const [label, reviews, root] of [
-    ["below the cap", [clean("PRR_prior", "2026-09-22T10:00:00Z")], () => wideRoot],
-    ["at the cap", [clean("PRR_round1", "2026-09-22T09:00:00Z"), clean("PRR_prior", "2026-09-22T10:00:00Z")], () => capRoot],
+  for (const [label, reviews, root, maxCopilotRounds] of [
+    ["below the cap", [clean("PRR_prior", "2026-09-22T10:00:00Z")], () => wideRoot, 5],
+    ["at the cap", [clean("PRR_round1", "2026-09-22T09:00:00Z"), clean("PRR_prior", "2026-09-22T10:00:00Z")], () => capRoot, 2],
   ]) {
     it(label, async () => {
       const detected = await runDetector(fixture(reviews), { root: root(), files });
@@ -1032,8 +1032,37 @@ describe("converged-once: the detector routes a post-convergence change to pre_a
       for (const action of NEVER) assert.ok(!detected.allowedNextActions.includes(action), action);
       assert.equal(detected.carriedConvergence.source, "converged_once");
       assert.equal(detected.carriedConvergence.sourceReviewId, "PRR_prior");
+      // #2437 item 6 (PR 3130 shape, "at the cap"): gate coordination and merge
+      // agree a disposition record is not needed at this head. runMerge's
+      // maxCopilotRounds must match the row's actual cap, or "at the cap"
+      // would silently run merge below its own cap.
+      assert.equal(detected.copilotBodyDispositionRequired, null);
+      const merged = await runMerge(fixture(reviews), { delta: SIGNIFICANT_CODE_DELTA, maxCopilotRounds });
+      assert.equal(merged.copilotDisposition, "converged_once");
+      assert.equal(merged.merged, true, JSON.stringify(merged.failures));
     });
   }
+
+  it("at the cap, PR 3130 shape: a yellow review on an earlier head with its own thread resolved and no record still converges", async () => {
+    const reviews = [
+      // Strictly after the draft-gate round-reset boundary (09:00:00Z) so this
+      // round counts toward copilotReviewRoundCount; an equal timestamp is
+      // filtered out by resolveDraftGateRoundResetMs.
+      clean("PRR_round1", "2026-09-22T09:30:00Z"),
+      { id: "PRR_prior", author: { login: COPILOT }, state: "COMMENTED", body: YELLOW, commit: { oid: PRIOR }, submittedAt: "2026-09-22T10:00:00Z" },
+    ];
+    const threads = [thread({ isResolved: true, reviewId: "PRR_prior" })];
+    const detected = await runDetector(scenario({ reviews, threads, delta: SIGNIFICANT_CODE_DELTA, gatePassedRead: {} }), { root: capRoot, files });
+    assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+    assert.ok(detected.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+    for (const action of NEVER) assert.ok(!detected.allowedNextActions.includes(action), action);
+    assert.equal(detected.carriedConvergence.source, "converged_once");
+    assert.equal(detected.carriedConvergence.sourceReviewId, "PRR_prior");
+    assert.equal(detected.copilotBodyDispositionRequired, null);
+    const merged = await runMerge(scenario({ reviews, threads, delta: SIGNIFICANT_CODE_DELTA, gatePassedRead: {} }), { threads, delta: SIGNIFICANT_CODE_DELTA, maxCopilotRounds: 2 });
+    assert.equal(merged.copilotDisposition, "converged_once");
+    assert.equal(merged.merged, true, JSON.stringify(merged.failures));
+  });
 
   it("a ruleset auto-review with no formal Copilot request still routes to pre_approval_gate", async () => {
     const detected = await runDetector(fixture([clean("PRR_prior", "2026-09-22T10:00:00Z")]), { root: wideRoot, files, formallyRequested: false });
@@ -1112,6 +1141,75 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
     assert.equal(opened.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
     const merged = await runMerge(scenario(recorded), recorded);
     assert.equal(merged.merged, true, JSON.stringify(merged.failures));
+  });
+});
+
+// #2437 item 5 (PR 2808 shape): below the cap, a 🟡 review on an earlier head
+// whose own thread is resolved on a later head is NOT converged
+// (COPILOT-STATE-CONVERGED-BELOW-CAP). Since PR 2992 the carry predicate runs
+// before the --force-rerequest-review check, so the forced request must still
+// request — never suppress as converged — and must agree with the detector's
+// `ready_to_rerequest_review` state, whatever the flag.
+describe("#2437 item 5: the forced request and the detector agree below the cap (PR 2808 shape)", () => {
+  const prior2808 = (isResolved) => ({ priorBody: YELLOW, delta: CODE_DELTA, threads: [thread({ isResolved, reviewId: "PRR_prior" })], gatePassedRead: {} });
+
+  it("its thread fixed on a later head: the detector reports ready_to_rerequest_review and the forced request returns requested", async () => {
+    const fixture = scenario(prior2808(true));
+    const ciRun = { __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" };
+    const { runChild: loopRunChild, unmatched: loopUnmatched } = strictRunChild([
+      { matchByClaims: true, assertArgs: ["pr", "view", String(PR)], stdout: line({ number: PR, state: "OPEN", isDraft: false, headRefOid: HEAD, statusCheckRollup: [ciRun], reviews: fixture.reviews }) },
+      ...fixture.shared,
+      { matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/check-runs?per_page=100`], stdout: line({ check_runs: [ciRun] }) },
+      { matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/status?per_page=100`], stdout: line({ statuses: [] }) },
+      NO_COPILOT_REQUEST_ENTRY,
+    ]);
+    const snapshot = await autoDetectSnapshot({ repo: REPO, pr: PR, checkpointDir }, { env: {}, ghCommand: "gh", runChild: loopRunChild, cwd: wideRoot });
+    assert.deepEqual(loopUnmatched, []);
+    const interpretation = interpretLoopState({ ...snapshot, ciStatus: "success" }, { maxCopilotRounds: 5 });
+    assert.equal(interpretation.state, "ready_to_rerequest_review");
+
+    const { runChild: requestRunChild, unmatched: requestUnmatched } = strictRunChild(requestEntries(fixture));
+    const forced = await performCopilotReviewRequest(
+      { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
+      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild: requestRunChild, repoRoot: wideRoot, delayImpl: async () => {} },
+    );
+    assert.deepEqual(requestUnmatched, []);
+    assert.equal(forced.status, "requested");
+    assert.notEqual(forced.status, "suppressed_post_convergence");
+  });
+});
+
+// A companion edge case to item 5: at the round cap, the force-bypass check
+// (`--force-rerequest-review` only opens a new round with new commits since
+// the last Copilot review) still applies — the carry predicate running first
+// does not remove it.
+describe("#2437 item 5 companion: --force-rerequest-review at the cap with no new commits", () => {
+  // Both rounds submitted after the fixture's draft_gate evidence (09:00:00Z),
+  // so the draft-gate round reset (resolveDraftGateRoundResetMs) excludes
+  // neither: both count toward the cap of 2.
+  const round1 = { id: "PRR_round1", author: { login: COPILOT }, state: "COMMENTED", body: "", commit: { oid: PRIOR }, submittedAt: "2026-09-22T09:30:00Z" };
+  const round2Yellow = (commitOid) => ({ id: "PRR_round2", author: { login: COPILOT }, state: "COMMENTED", body: YELLOW, commit: { oid: commitOid }, submittedAt: "2026-09-22T10:00:00Z" });
+
+  it("the latest review already sits on the current head: the forced request returns no_changes_since_last_review", async () => {
+    const fixture = scenario({ reviews: [round1, round2Yellow(HEAD)], delta: SIGNIFICANT_CODE_DELTA });
+    const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
+    const forced = await performCopilotReviewRequest(
+      { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
+      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
+    );
+    assert.deepEqual(unmatched, []);
+    assert.equal(forced.status, "no_changes_since_last_review");
+  });
+
+  it("below the cap, the latest review already sits on the current head: the forced request returns no_changes_since_last_review", async () => {
+    const fixture = scenario({ reviews: [round2Yellow(HEAD)], delta: SIGNIFICANT_CODE_DELTA });
+    const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
+    const forced = await performCopilotReviewRequest(
+      { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
+      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: wideRoot, delayImpl: async () => {} },
+    );
+    assert.deepEqual(unmatched, []);
+    assert.equal(forced.status, "no_changes_since_last_review");
   });
 });
 

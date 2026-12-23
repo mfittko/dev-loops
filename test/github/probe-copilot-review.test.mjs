@@ -114,6 +114,70 @@ test("probe-copilot-review --timeout 0 returns idle via the CLI (restored #1087)
   }
 });
 
+test("probe-copilot-review returns no_review_pending at once (zero poll delay) when no Copilot review can arrive", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-no-review-pending-"));
+  const emptyActivity = createActivityPayload();
+  try {
+    // Strict (no repeat-on-overflow): a 5th gh call (a second activity read)
+    // would starve this stub and fail the test, proving none occurred.
+    const { env } = await writeGhStubHelper(tempDir, [
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // baseline
+      { stdout: JSON.stringify({ headRefOid: "f".repeat(40), reviews: [] }) + "\n" }, // request-status head/review read
+      { stdout: JSON.stringify({ users: [], teams: [] }) + "\n" }, // request-status requested_reviewers read: none outstanding
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // activity read (no delay before it): no change
+    ]);
+    let clock = 0;
+    const delayImpl = async (ms) => { clock += ms; };
+    const now = () => clock;
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 1_000 }, { env, ghCommand: "gh", delayImpl, now });
+    assert.equal(result.status, "no_review_pending");
+    assert.equal(result.attempts, 1);
+    // Zero poll delay: the request-status check runs before any wait, so a
+    // settled request returns at once with no clock advance.
+    assert.equal(clock, 0);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("probe-copilot-review still watches and returns changed or timeout with an outstanding Copilot request", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-outstanding-request-"));
+  const emptyActivity = createActivityPayload();
+  try {
+    const env = await writeGhStub(tempDir, [
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // baseline
+      { stdout: JSON.stringify({ headRefOid: "f".repeat(40), reviews: [] }) + "\n" }, // request-status head/review read
+      { stdout: JSON.stringify({ users: [{ login: "copilot-pull-request-reviewer[bot]" }], teams: [] }) + "\n" }, // outstanding request
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // activity reads (repeated for each poll): no change
+    ]);
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 25 }, { env, ghCommand: "gh" });
+    assert.equal(result.status, "timeout");
+    assert.equal(result.attempts, 3);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("probe-copilot-review keeps watching to timeout when the request-status read fails (fail-closed)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-request-status-failure-"));
+  const emptyActivity = createActivityPayload();
+  try {
+    // A non-zero gh exit on the request-status head/review read must not be
+    // treated as "no review can arrive": resolveNoReviewCanArrive swallows
+    // the failure and returns false, so the watch keeps polling to timeout.
+    const env = await writeGhStub(tempDir, [
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // baseline
+      { stdout: "", exitCode: 1 }, // request-status head/review read: fails
+      { stdout: JSON.stringify(emptyActivity) + "\n" }, // activity reads (repeated for each poll): no change
+    ]);
+    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 25 }, { env, ghCommand: "gh" });
+    assert.equal(result.status, "timeout");
+    assert.equal(result.attempts, 3);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("probe-copilot-review returns timeout after bounded polling with no fresh Copilot activity", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-timeout-"));
   try {
