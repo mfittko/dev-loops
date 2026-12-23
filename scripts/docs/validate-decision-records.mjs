@@ -97,6 +97,56 @@ export function detectIndexErrors(names) {
   return errors;
 }
 
+/** Drop each `(as amended by ...)` qualifier up to its matching parenthesis; link parentheses nest inside it. */
+function dropQualifiers(text) {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (depth === 0 && text.startsWith("(as amended by ", i)) depth = 1;
+    else if (depth === 0) out += text[i];
+    else if (text[i] === "(") depth += 1;
+    else if (text[i] === ")") depth -= 1;
+  }
+  return out;
+}
+
+/**
+ * Record numbers linked by the Status clauses that start with `prefix`, up to the first ` for `, `: ` or `. `.
+ * Links of an `as amended by` qualifier do not count.
+ */
+function linkedNumbers(status, prefix) {
+  const numbers = new Set();
+  for (const line of status.split("\n")) {
+    // Both clauses are also written inline, as a later sentence of the Status line.
+    for (const clause of line.split(/\. (?=Amend(?:s|ed by) )/)) {
+      if (!clause.startsWith(prefix)) continue;
+      const head = dropQualifiers(clause).split(/ for |: |\. /)[0].split(/,? as amended by /)[0];
+      for (const [, number] of head.matchAll(/\]\((?:[^)]*\/)?(\d{4})-[^)/]*\)/g)) numbers.add(number);
+    }
+  }
+  return numbers;
+}
+
+/** An `Amends` link that the diff adds needs an `Amended by` line in the amended record. Older links are not checked. */
+async function missingBackrefs({ dir, names, rel, baseStatus, status }) {
+  const amender = path.posix.basename(rel).slice(0, 4);
+  const known = linkedNumbers(baseStatus, "Amends ");
+  const errors = [];
+  for (const number of linkedNumbers(status, "Amends ")) {
+    if (known.has(number)) continue;
+    const target = names.find((name) => name.startsWith(`${number}-`));
+    const text = target ? await readFile(path.join(dir, target), "utf8") : "";
+    if (linkedNumbers(splitStatus(text).status, "Amended by [").has(amender)) continue;
+    errors.push({
+      kind: "adr_amends_backref_missing",
+      rule: "ADR-SUPERSEDE-NOT-REWRITE",
+      file: rel,
+      message: `'${rel}' adds an Amends link to record ${number} without a back-reference; recovery: add the line 'Amended by [${amender}](./${path.posix.basename(rel)}): <clause>' to the Status section of record ${number} (ADR-SUPERSEDE-NOT-REWRITE)`,
+    });
+  }
+  return errors;
+}
+
 // createGitClient + resolveBaseRef are shared with validate-changelog-completeness.mjs
 // via ./_doc-git-client.mjs so the two base-ref-dependent validators cannot
 // drift. This validator scopes diffNameOnly to the decisions dir and, unlike the
@@ -110,14 +160,15 @@ export { createGitClient };
  * Rules enforced:
  *  - ADR-PATH-NUMBERING: filename shape + unique numeric prefix (`0000-template.md` exempt).
  *  - ADR-SUPERSEDE-NOT-REWRITE: in base-ref mode, a record whose base Status is Accepted
- *    or Superseded must not change any line outside its Status section.
+ *    or Superseded must not change any line outside its Status section. In the same mode,
+ *    an `Amends` link that the diff adds needs an `Amended by` line in the amended record.
  *
  * Rule 3 is base-ref dependent (git merge-base origin/<default> HEAD). When the base ref
  * cannot be resolved (shallow checkout, no origin), it degrades gracefully: rule 3 is
  * skipped with a notice instead of failing every local run.
  *
- * Scope boundary: rule 3 deliberately guards only edits OUTSIDE a record's
- * Status section. Edits INSIDE the Status section of an accepted record (e.g. an appended
+ * Scope boundary: apart from the added-`Amends` back-reference, rule 3 guards only edits
+ * OUTSIDE a record's Status section. Other edits INSIDE the Status section of an accepted record (e.g. an appended
  * annotation beyond the sanctioned Accepted -> Superseded flip) are NOT auto-enforced here:
  * judging whether a record's Status content is correct is a declared non-goal, and the
  * pre-existing 0047 incident of that class was resolved by reverting the record, not by
@@ -174,30 +225,32 @@ export async function validateDecisionRecords({ root, git = createGitClient(root
     for (const rel of changed) {
       const baseName = path.posix.basename(rel);
       if (baseName === TEMPLATE || !rel.endsWith(".md")) continue;
-      // Only a genuinely absent base path (a newly added record) skips rule 3.
+      // Only a genuinely absent base path (a newly added record) skips the
+      // post-acceptance edit check; the `Amends` back-reference check still runs.
       // Any other git failure (corrupt object, invalid rev) must surface (fail
       // closed) rather than silently disabling the guard for the record — see
       // the fail-closed invariant above.
-      if (!(await git.pathExistsIn(base, rel))) continue;
-      const baseText = await git.show(`${base}:${rel}`);
-      const { status: baseStatus, rest: baseRest } = splitStatus(baseText);
-      if (!isAcceptedOrSuperseded(baseStatus)) continue; // Proposed records may still change
-      let currentText;
+      const inBase = await git.pathExistsIn(base, rel);
+      const { status: baseStatus, rest: baseRest } = splitStatus(inBase ? await git.show(`${base}:${rel}`) : "");
+      let currentText = null;
       try {
         currentText = await readFile(path.join(root, rel), "utf8");
       } catch (err) {
-        if (err.code === "ENOENT") {
-          // Deleting an Accepted/Superseded record is itself a post-acceptance
-          // rewrite; refuse it instead of passing silently.
-          errors.push({
-            kind: "adr_post_acceptance_rewrite",
-            rule: "ADR-SUPERSEDE-NOT-REWRITE",
-            file: rel,
-            message: `accepted/superseded record '${rel}' was deleted (ADR-SUPERSEDE-NOT-REWRITE)`,
-          });
-        } else {
-          throw err; // real read error surfaces (fail closed)
-        }
+        if (err.code !== "ENOENT") throw err; // real read error surfaces (fail closed)
+      }
+      if (currentText !== null) {
+        errors.push(...await missingBackrefs({ dir, names, rel, baseStatus, status: splitStatus(currentText).status }));
+      }
+      if (!inBase || !isAcceptedOrSuperseded(baseStatus)) continue; // Proposed records may still change
+      if (currentText === null) {
+        // Deleting an Accepted/Superseded record is itself a post-acceptance
+        // rewrite; refuse it instead of passing silently.
+        errors.push({
+          kind: "adr_post_acceptance_rewrite",
+          rule: "ADR-SUPERSEDE-NOT-REWRITE",
+          file: rel,
+          message: `accepted/superseded record '${rel}' was deleted (ADR-SUPERSEDE-NOT-REWRITE)`,
+        });
         continue;
       }
       if (splitStatus(currentText).rest !== baseRest) {

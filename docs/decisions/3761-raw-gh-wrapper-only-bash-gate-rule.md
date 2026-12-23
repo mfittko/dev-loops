@@ -4,6 +4,8 @@
 
 Accepted — 2026-12-03 ([issue 3761](https://github.com/mfittko/dev-loops/issues/3761)).
 
+Amended by [3796](3796-label-allowlist.md): the RAW_GH_WRAPPERS table also holds gh label create.
+
 Amended by [3826](3826-gh-run-rerun-wrapper-and-named-job-rerun.md): `gh run rerun` is a subagent-only row.
 
 Amended by [4109](4109-raw-gh-read-allowed-comment-read-denied.md): a raw `gh issue view`, `gh issue list` and `gh pr view` passes unless it prints comment or review text.
