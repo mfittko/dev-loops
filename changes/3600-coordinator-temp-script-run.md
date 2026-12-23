@@ -1,3 +1,3 @@
 ### Changed
 
-- The Claude Bash gate denies a coordinator that runs `node`, `bun` or `python` directly on a script outside a repository checkout and the toolchain root, or under a repository `tmp/`; run scripts through `dev-loops-run` (#3600)
+- The Claude Bash gate denies coordinators a direct `node`, `bun` or `python` run of a script outside the checkouts and toolchain root, or in a repo `tmp/`; use `dev-loops-run` (#3600)
