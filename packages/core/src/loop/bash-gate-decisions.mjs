@@ -354,7 +354,7 @@ const SHELL_WRITE_VERB = { write: "writes", copy: "copies to", remove: "removes"
 /**
  * OPS-EDITOR-TOOL-WRITES (issue 2683), the last rule: a shell write by a coordinator (under `enforceCoordinator`) or a developer or fixer (always on).
  * The adapter supplies `shellWrites`, each target classified as `{ path, op, unresolvable, repoMutation, existingFile }` (absent means none, so an adapter without the fact, such as Pi, never denies).
- * A coordinator is denied a repo-mutating write or copy, the removal of an existing file and a script run under `tmp/`.
+ * A coordinator is denied a repo-mutating write or copy, the removal of an existing file and a script run the adapter classified (under `tmp/`, or outside the sanctioned roots).
  * A worker is denied a repo-mutating write, a copy over an existing file (the hook resolves a directory destination to `<dir>/<basename>`) and a copy under a `.git` segment (`gitDir`); its rename to a new path and `rm` stay (WORKTREE-NONINTERACTIVE-FILE-OPS).
  * An unresolvable target is denied for either role, except a worker `rm`. A coordinator deny keeps the COORDINATOR_DELEGATION_BOUNDARY marker, so its `ruleId` is null.
  */
@@ -370,8 +370,11 @@ function decideShellWriteDeny({ role = null, enforceCoordinator = false, shellWr
   if (!target) return null;
   const what = `${SHELL_WRITE_VERB[target.op]} ${JSON.stringify(target.path)} from the shell`;
   const literal = target.unresolvable ? " The target cannot be resolved to a literal path, so rerun with a literal path: an absolute path, or a relative path after a `cd` joined to the write with `&&`." : "";
+  const remedy = target.op === "run"
+    ? "A coordinator runs scripts only from the sanctioned roots (a repository outside its `tmp/`, or the dev-loops toolchain root): run `dev-loops-run --repo-root <checkout> scripts/<path>`, or delegate the work to a fresh developer worker."
+    : "Delegate this edit to a fresh developer worker instead of writing it directly.";
   return coordinator
-    ? { ruleId: null, reason: withHookMarker("COORDINATOR_DELEGATION_BOUNDARY", `Coordinator write boundary: this command ${what}.${literal} Delegate this edit to a fresh developer worker instead of writing it directly. See skills/docs/main-agent-contract.md.`) }
+    ? { ruleId: null, reason: withHookMarker("COORDINATOR_DELEGATION_BOUNDARY", `Coordinator write boundary: this command ${what}.${literal} ${remedy} See skills/docs/main-agent-contract.md.`) }
     : { ruleId: "OPS-EDITOR-TOOL-WRITES", reason: `OPS-EDITOR-TOOL-WRITES denied: a developer or fixer writes repository files only with the Edit and Write tools, and this command ${what}.${literal} Write the file with the Edit or Write tool.` };
 }
 

@@ -1105,6 +1105,19 @@ const EXEC_FLAG_WORD_RE = /^-(?:exec|execdir|ok|okdir)$/;
 const SED_IN_PLACE_RE = /^(?:-[a-zA-Z]*i|--in-place)/;
 const PERL_IN_PLACE_RE = /^-[0-9pnalswWtTuUSc]*i/;
 const TMP_SCRIPT_RE = /(?:^|\/)tmp\//;
+const PYTHON_HEAD_RE = /^python(?:\d+(?:\.\d+)*)?$/;
+// Flags after which the run has no script word: inline code, `-m` and stdin (`-`).
+const NO_SCRIPT_PYTHON_RE = /^-(?:$|[bBdEiIOPqRsStuvx]*[cm])/;
+const NO_SCRIPT_JS_RE = /^-(?:$|[pe]+$|-(?:eval|print)(?:=|$))/;
+/** The script word of a direct `node`/`bun`/`python` run (ADR 3600), or undefined. */
+function directScriptWord(head, args) {
+  const noScript = PYTHON_HEAD_RE.test(head) ? NO_SCRIPT_PYTHON_RE : NO_SCRIPT_JS_RE;
+  for (let j = 0; j < args.length && !noScript.test(args[j]); j++) {
+    if (SCRIPT_VALUE_FLAG_RE.test(args[j]) || args[j] === "-W" || args[j] === "-X") j++;
+    // A bun word without `.` or `/` is a subcommand (`bun test`, `bun run`), not a script path.
+    else if (!args[j].startsWith("-") && !(head === "bun" && !/[./]/.test(args[j]))) return args[j];
+  }
+}
 /** Unquoted `(` count minus unquoted `)` count of a raw word. Quoted and escaped characters are data, so they never count as parens. */
 const parenDelta = (raw) => {
   const bare = raw.replace(/'[^']*'|"(?:\\.|[^"\\])*"|\\./g, "");
@@ -1256,19 +1269,29 @@ function segmentWriteTargets(seg, place) {
     // A `dev-loops-run` script word is tested as written: the `cd` join would turn `cli/index.mjs` after `cd <worktree under tmp/>` into a `tmp/` script.
     else if (placed && TMP_SCRIPT_RE.test(head === "dev-loops-run" ? script : placed.path)) out.push({ ...placed, op: "run" });
   }
+  // `direct`: the hook also denies this script outside every repository and its toolchain root.
+  if (head === "node" || head === "bun" || PYTHON_HEAD_RE.test(head)) {
+    const script = directScriptWord(head, args);
+    const placed = script && at(script);
+    if (placed && !placed.unresolvable) {
+      const same = out.find((t) => t.op === "run" && t.path === placed.path);
+      if (same) same.direct = true;
+      else out.push({ ...placed, op: "run", direct: true });
+    }
+  }
   return out;
 }
 
 /**
  * OPS-EDITOR-TOOL-WRITES: the files a shell command writes, as `{ path, op, unresolvable }` in command order.
- * `op` is `write` (redirect, `tee`, `sed -i`, `perl -i`), `copy` (a `cp`/`mv` destination), `remove` (an `rm`/`mv` source) or `run` (a `dev-loops-run`/`node`/`bun` script under `tmp/`).
+ * `op` is `write` (redirect, `tee`, `sed -i`, `perl -i`), `copy` (a `cp`/`mv` destination), `remove` (an `rm`/`mv` source) or `run` (a `dev-loops-run`/`node`/`bun` script under `tmp/`, or the literal script of a direct `node`/`bun`/`python` run, marked `direct`).
  * Walks the tokenizer's segments, so heredoc bodies and quoted data yield no target, and recurses into payload words (`bash -c`, `eval`) and substitutions.
  * A relative path joins a literal `cd` only along an `&&` chain: a `cd` followed by any other separator (`;`, `||`, `|`, `|&`, `&`, a newline) keeps the joined path but marks it `unresolvable`, because the `cd` may have failed or run in a subshell. A `pushd`, a `popd`, a `(cd` group and a `builtin cd` or `command cd` make every later relative path `unresolvable` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`).
  * A bare `cd` reached after `||`, `|` or `|&`, a segment after a `cd` that closes a group (`(true; cd tmp) && ...`), an `eval`, `source`, `.`, `function` or `trap` segment, a segment with an unquoted `(` followed only by blanks and `)` (a function definition), a zsh `cd` with two operands or a `+N`/`-N` argument, and a relative `cd` (other than `./` or `../`) in a command that names `CDPATH` also make later relative paths `unresolvable`.
  * A word holding `$`, a backtick, a glob character or a leading `~` (unless the word is fully single-quoted), or a relative path after a `cd` with a non-literal argument, is `unresolvable`.
  * A `copy` entry also carries `sources`, the `cp`/`mv` source words; the hook resolves a directory destination to `<dir>/<basename(source)>` with them.
  * The caller resolves the remaining relative paths against its cwd and judges them.
- * @param {string} command @returns {{ path: string, op: "write"|"copy"|"remove"|"run", unresolvable: boolean, sources?: string[], launcher?: boolean }[]} `sources` is present for `op: "copy"`; `launcher` marks a `dev-loops-run` script resolved against a checkout root.
+ * @param {string} command @returns {{ path: string, op: "write"|"copy"|"remove"|"run", unresolvable: boolean, sources?: string[], launcher?: boolean, direct?: boolean }[]} `sources` is present for `op: "copy"`; `launcher` marks a `dev-loops-run` script resolved against a checkout root.
  */
 export function shellWriteTargets(command) {
   const out = [];

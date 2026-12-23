@@ -2045,6 +2045,7 @@ test("commandContainsInlineInterpreter shifts a wrapper flag value that is named
 
 // OPS-EDITOR-TOOL-WRITES (issue 2683): shellWriteTargets, one case per command form of the rows 1 to 18 table.
 const w = (path, op = "write", unresolvable = false, sources) => ({ path, op, unresolvable, ...(sources && { sources }) });
+const run = (path) => ({ ...w(path, "run"), direct: true });
 const SHELL_WRITE_CASES = [
   // row 1
   ["sed -i '' 's/a/b/' src/a.mjs", [w("src/a.mjs")]],
@@ -2155,20 +2156,32 @@ const SHELL_WRITE_CASES = [
   ["cat > tmp/x.md <<'EOF'\nsed -i s/a/b/ src/a.mjs\necho x > src/a.mjs\nEOF", [w("tmp/x.md")]],
   // row 16
   ["git apply p.patch", []],
-  ["node scripts/claude/generate-claude-assets.mjs", []],
+  ["node scripts/claude/generate-claude-assets.mjs", [run("scripts/claude/generate-claude-assets.mjs")]],
   ["cd \"$W\" && dev-loops-run scripts/loop/x.mjs --construct", []],
   // row 18: a script under tmp/
   ["dev-loops-run --repo-root /x/wt tmp/x.mjs", [{ ...w("tmp/x.mjs", "run"), launcher: true }]],
   ["cd packages && dev-loops-run tmp/x.mjs", [{ ...w("tmp/x.mjs", "run"), launcher: true }]],
   ["cd packages && dev-loops-run scripts/loop/x.mjs", []],
-  ["node tmp/x.mjs", [w("tmp/x.mjs", "run")]],
-  ["bun tmp/x.mjs", [w("tmp/x.mjs", "run")]],
-  ["bun run tmp/x.mjs", [w("tmp/x.mjs", "run")]],
-  ["cd /x/wt && node tmp/x.mjs", [w("/x/wt/tmp/x.mjs", "run")]],
-  ["node --import tsx tmp/x.mjs", [w("tmp/x.mjs", "run")]],
-  ["cd tmp && node x.mjs", [w("tmp/x.mjs", "run")]],
-  ["node /x/wt/tmp/x.mjs", [w("/x/wt/tmp/x.mjs", "run")]],
-  ["node scripts/x.mjs", []],
+  ["node tmp/x.mjs", [run("tmp/x.mjs")]],
+  ["bun tmp/x.mjs", [run("tmp/x.mjs")]],
+  ["bun run tmp/x.mjs", [run("tmp/x.mjs")]],
+  ["cd /x/wt && node tmp/x.mjs", [run("/x/wt/tmp/x.mjs")]],
+  ["node --import tsx tmp/x.mjs", [run("tmp/x.mjs")]],
+  ["cd tmp && node x.mjs", [run("tmp/x.mjs")]],
+  ["node /x/wt/tmp/x.mjs", [run("/x/wt/tmp/x.mjs")]],
+  ["node scripts/x.mjs", [run("scripts/x.mjs")]],
+  // the direct form (issue 3600): a literal script word only; inline code, `-m`, stdin, a bun subcommand and a non-literal word have none
+  ["python3.12 -W ignore -X dev /o/x.py", [run("/o/x.py")]],
+  ["python -Wonce /o/x.py", [run("/o/x.py")]],
+  ["python3 -Im json.tool /o/x.json", []],
+  ["python3 -c 'x' /o/x.json", []],
+  ["node -pe 1 /o/x.json", []],
+  ["node --eval=1 /o/x.json", []],
+  ["python3 - /o/x.json", []],
+  ["bun install", []],
+  ["bun test", []],
+  ["node \"$S\"", []],
+  ["cd /o; node x.mjs", []],
   // a redirect operator embedded in a word, with no space
   ["printf x>changes/x.md", [w("changes/x.md")]],
   ["echo x>src/a.mjs", [w("src/a.mjs")]],

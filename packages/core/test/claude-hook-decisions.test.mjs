@@ -2336,10 +2336,11 @@ test("decideAgentDispatch (#3199): the diagnostic reports the byte cap separatel
 // `changes/x.md` is new, `tmp/` is gitignored; any other absolute path is outside every repository.
 const REPO = "/x/wt/";
 const TRACKED = new Set(["src/a.mjs", "bun.lock", ".devloops"]);
-const classifyForTest = (command) => shellWriteTargets(command).map((t) => {
+const classifyForTest = (command) => shellWriteTargets(command).flatMap((t) => {
   const rel = t.path.startsWith(REPO) ? t.path.slice(REPO.length) : t.path;
   const inRepo = !rel.startsWith("/") && !rel.startsWith("tmp/");
-  return { ...t, repoMutation: inRepo, existingFile: inRepo && TRACKED.has(rel) };
+  // The hook drops a `run` of a repository script outside `tmp/`.
+  return t.op === "run" && inRepo ? [] : [{ ...t, repoMutation: inRepo, existingFile: inRepo && TRACKED.has(rel) }];
 });
 const shellGate = (command, agentType, enforceCoordinator = false) =>
   decideBashGate({ command, agentType, enforceCoordinator, shellWrites: classifyForTest(command) });
