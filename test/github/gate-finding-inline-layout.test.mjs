@@ -853,7 +853,7 @@ test("a vocabulary refusal quotes the matched line, not the first line holding t
   assert.match(refused("Reacts here.\nWe act now.").message, /"act" in "We act now\."/);
 });
 
-test("a suggestion block is skipped when it would change the code or read as a header, is empty, or merged members add fixes", () => {
+test("a suggestion block is skipped when it would change the code or read as a header or is empty, and merged member fixes precede it", () => {
   const anchored = { ...holistic, summary: "Typo.", failingCase: undefined };
   const plain = (recommendation) => humanVisible({ ...anchored, recommendation });
   assert.match(plain("````js\nconst a = 1;\n`````"), /```suggestion/, "a longer close ends the block");
