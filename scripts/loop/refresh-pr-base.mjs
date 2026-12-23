@@ -6,6 +6,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { reconcileGateEvidenceStatus } from "../github/reconcile-gate-evidence-status.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { resolvePrConflicts } from "./resolve-pr-conflicts.mjs";
 
@@ -21,7 +22,9 @@ Output (stdout, JSON), exit 0:
     "headSha", "preMergeHead", "pushed", "preApprovalGate"?,
     "error"?, "conflictFiles"?, "gateEvidence"? }
 Refusal (stdout, JSON), exit 1:
-  { "ok": false, "error", "recovery" }`;
+  { "ok": false, "error", "recovery" }
+
+${JQ_OUTPUT_USAGE}`;
 
 const GATE_COORDINATION_SCRIPT = fileURLToPath(new URL("./detect-pr-gate-coordination-state.mjs", import.meta.url));
 const CHILD_TIMEOUT_MS = 120_000;
@@ -118,22 +121,24 @@ async function refreshPrBase({ repo, pr }, { cwd, env, runChild, resolve, reconc
 
 export async function runCli(argv, {
   stdout = process.stdout,
+  stderr = process.stderr,
   cwd = process.cwd(),
   env = gitEnvNoDirOverrides(),
   runChild = defaultRunChild,
   resolve = resolvePrConflicts,
   reconcile = reconcileGateEvidenceStatus,
 } = {}) {
-  const print = (payload) => {
-    stdout.write(`${JSON.stringify(payload)}\n`);
-    return payload.ok ? 0 : 1;
-  };
+  let jq;
+  let silent;
+  let fields;
+  const print = (payload) => emitResult(payload, { jq, silent, fields, stdout, stderr });
   let options;
   try {
     const { values } = parseArgs({
       args: [...argv],
-      options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" } },
+      options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
     });
+    ({ jq, silent, fields } = values);
     if (values.help) {
       stdout.write(`${USAGE}\n`);
       return 0;
