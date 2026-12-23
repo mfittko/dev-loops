@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } fr
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
+import { readSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 
 import {
   judgePassCli as judgePassCliRaw,
@@ -2768,3 +2769,25 @@ test("judgePassCli accepts a spec-authority verdict that also decides the pinned
     await rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("judgePassCli seals --ledger-out, stamps judgeExecution and replaces a stale pair", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-ledger-out-seal-"));
+  try {
+    await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify(ledger(finding())), "utf8");
+    const sources = await seedJudgeSources(tmpDir, { repo: "owner/repo", pr: 7, gate: "draft_gate", headSha: HEAD, findingsFile: "ledger.json" });
+    const { plan, receiptTmpRoot } = await deliverJudge(tmpDir, sources);
+    const judgeVerdict = plan.workOrder.outputRefs[0];
+    await writeVerdictAfterPull(judgeVerdict, Buffer.from(JSON.stringify(verdict())));
+    const ledgerOut = path.join(tmpDir, "enriched.json");
+    await writeFile(ledgerOut, "stale bytes", "utf8");
+    await writeFile(`${ledgerOut}.seal`, "stale seal", "utf8");
+    await judgePassCliRaw({ repo: "owner/repo", pr: "7", gate: "draft_gate", headSha: HEAD, findingsFile: "ledger.json", judgePlan: plan.planPath, judgeVerdict, ledgerOut }, { repoRoot: tmpDir, receiptTmpRoot });
+    const record = JSON.parse(await readSealed(ledgerOut, { requireSeal: true }));
+    assert.match(record.judgeExecution, /^j\d+-[0-9a-f]+$/);
+    assert.equal(record.judgeExecution, path.basename(path.dirname(judgeVerdict)));
+    assert.equal(record.findings[0].judgeDisposition, "act");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
