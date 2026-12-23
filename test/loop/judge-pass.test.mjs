@@ -1983,7 +1983,7 @@ test("judge-pass J5: prose-only, receipt-missing and foreign-invocation dispatch
   await assert.rejects(unpulled.runPass(), /receipt_missing/);
   await assert.rejects(unpulled.runPass({ judgePlan: undefined }), /--judge-plan is required/);
   const { root, plan, runPass } = await deliveryCase();
-  for (const [key, value, reason] of [["executionIdentity", `${plan.executionIdentity}x`, /execution_mismatch/], ["workOrderDigest", "f".repeat(64), /digest_mismatch/], ["workOrderRef", plan.workOrderRef.replace(/:j/, ":jx"), /receipt_missing/]]) {
+  for (const [key, value, reason] of [["executionIdentity", `${plan.executionIdentity}x`, /receipt_missing/], ["workOrderDigest", "f".repeat(64), /digest_mismatch/], ["workOrderRef", plan.workOrderRef.replace(/:j/, ":jx"), /receipt_missing/]]) {
     await writeFile(path.join(root, "forged-plan.json"), JSON.stringify({ ...plan, [key]: value }));
     await assert.rejects(runPass({ judgePlan: "./forged-plan.json" }), reason);
   }
@@ -1995,7 +1995,7 @@ test("judge-pass J5: prose-only, receipt-missing and foreign-invocation dispatch
 
 test("judge-pass J5: a context receipt without a template receipt, or a template receipt of another digest, refuses (A7)", async () => {
   const { root, plan, runPass } = await deliveryCase();
-  const receiptFile = templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef);
+  const receiptFile = templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef, plan.executionIdentity);
   const receipt = await readFile(receiptFile, "utf8");
   await writeFile(receiptFile, JSON.stringify({ ...JSON.parse(receipt), templateDigest: `sha256:${"0".repeat(64)}` }));
   await assert.rejects(runPass(), /judge delivery evidence failed \(template_receipt_mismatch\)/);
