@@ -210,7 +210,8 @@ function parseReviewsPayload(text, { draftGateResetAtMs = null } = {}) {
     : null;
   // Apply the draft-gate round reset so the completed round count matches what
   // detect-pr-gate-coordination-state computes: when the draft gate has
-  // re-passed clean on an earlier head, only reviews after that re-pass count.
+  // re-passed clean on an earlier head, only reviews after the boundary that
+  // resolveDraftGateRoundResetMs returns count.
   const reviewSummary = summarizeCopilotReviews(payload?.reviews, { headSha, draftGateResetAtMs });
   return {
     prData: payload,
@@ -240,7 +241,7 @@ async function fetchCopilotReviewIds({ repo, pr }, { env = process.env, ghComman
 
 // Re-derives the completed round count with the draft-gate round reset applied
 // so it agrees with detect-pr-gate-coordination-state: a clean
-// draft_gate re-pass on an earlier head resets the count, excluding post-reset
+// draft_gate re-pass on an earlier head resets the count, excluding pre-reset
 // reviews from the cap. Queried lazily, only once the raw count already hits
 // the cap, so the common under-cap path adds no API round-trip; reuses the
 // shared gate-evidence comment reader, not the full checkpoint pipeline.
