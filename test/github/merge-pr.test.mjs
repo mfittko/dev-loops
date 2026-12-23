@@ -769,7 +769,7 @@ test("a no-current-head-review refusal names --lightweight only when the compose
   const named = await expectCopilotRefusal("composed cap lower, flag absent", { maxCopilotRounds: 3, ...stale });
   assert.ok(reasonOf(named).includes(LIGHTWEIGHT_REMEDY));
   assert.ok(named.message.includes(LIGHTWEIGHT_REMEDY));
-  const flagPassed = await expectCopilotRefusal("flag passed", { maxCopilotRounds: 3 }, { lightweight: true });
+  const flagPassed = await expectCopilotRefusal("flag passed", { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE }, { lightweight: true });
   assert.ok(!reasonOf(flagPassed).includes(LIGHTWEIGHT_REMEDY));
   const equalCap = await expectCopilotRefusal("composed cap equals full cap", { maxCopilotRounds: 1 });
   assert.ok(!reasonOf(equalCap).includes(LIGHTWEIGHT_REMEDY));
@@ -782,20 +782,40 @@ test("parse: --lightweight is a boolean flag that honors =false", () => {
   assert.equal(parseMergePrCliArgs([...argv, "--lightweight=false"]).lightweight, false);
 });
 
+// Gate evidence whose pre_approval_gate entry re-derived light dispatch from the merge-base diff.
+const evidenceWithPreApproval = (entry) => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], preApprovalGateEntry: entry });
+const LIGHT_EVIDENCE = evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: true });
+
 test("--lightweight composes the round cap: a composed cap of 0 disables the Copilot gate", async () => {
-  const overrides = { maxCopilotRounds: 3, configExtra: { localImplementation: { lightMode: { maxCopilotRounds: 0 } } } };
+  const overrides = { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE, configExtra: { localImplementation: { lightMode: { maxCopilotRounds: 0 } } } };
   const { runtime } = makeRuntime(overrides);
   const result = await mergePr(baseOptions({ lightweight: true }), runtime);
   assert.equal(result.copilotDisposition, "copilot_gate_disabled");
   await expectCopilotRefusal("full-PR cap is not composed", overrides);
 });
 
-test("--lightweight composes the round cap: the composed cap drives the round-cap fallback", async () => {
-  const overrides = { maxCopilotRounds: 3, reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")] };
+test("--lightweight composes the round cap: an inline_single_agent entry under threshold merges under the lightweight cap", async () => {
+  const overrides = { maxCopilotRounds: 3, evidence: LIGHT_EVIDENCE, reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")] };
   const { runtime } = makeRuntime(overrides);
   const result = await mergePr(baseOptions({ lightweight: true }), runtime);
   assert.equal(result.copilotDisposition, "round_cap_clean_fallback");
   await expectCopilotRefusal("full-PR cap not reached", overrides);
+});
+
+test("--lightweight is ignored unless the pre_approval_gate entry shows light dispatch: full cap, no fallback, no at-cap carry", async () => {
+  // One 🟡 round on an earlier head with its thread closed: under the lightweight cap (1) it would carry or fall back; under the full cap (3) it refuses.
+  const yellow = withNodeId(copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z"), "PRR_y");
+  for (const [label, evidence] of [
+    ["full_fanout entry", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "fanout_fanin", scopeUnderThreshold: false })],
+    ["inline entry over threshold", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: false })],
+    ["missing entry", evidenceWithPreApproval(null)],
+    ["no entry field", { ok: true, sizeOutcome: "pass", touchesT1: false, failures: [] }],
+    ["unreadable entry", evidenceWithPreApproval("not an entry")],
+  ]) {
+    const threw = await expectCopilotRefusal(label, { maxCopilotRounds: 3, evidence, reviews: [yellow] }, { lightweight: true });
+    assert.equal(threw.mergePrFailure.copilotConvergenceState, "no_current_head_review", label);
+    assert.equal(threw.mergePrFailure.copilotCarriedConvergence ?? null, null, label);
+  }
 });
 
 const MID_HEAD = "1".repeat(40);
