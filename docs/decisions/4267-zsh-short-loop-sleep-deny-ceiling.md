@@ -19,3 +19,5 @@ Rejected: a new hook rule for each further bypass. Each rule adds parser code an
 ## Consequences
 
 A bypass outside the ceiling is not a defect of the hook. Review and guidance have to catch it.
+
+The hook reads the text after an unquoted `)` as a command. A command without a loop, such as `echo $(date) while waiting; sleep 5`, can therefore be denied. The recovery is to split it into two calls.
