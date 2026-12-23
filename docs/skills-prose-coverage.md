@@ -1,10 +1,328 @@
 # Skills prose cleanup coverage
 
-Runs, newest first: [Run 2026-12-13 (issue 3901)](#run-2026-12-13-issue-3901), v1.0.6 slice 1 (issue 2603), and Run 2026-09-27 (issue [2454](https://github.com/mfittko/dev-loops/issues/2454), start revision `6202c2ed70b5cd438051a90bee9aae89e56326f3`).
+Runs, newest first: [Run 2026-12-23 (issue 3907)](#run-2026-12-23-issue-3907), [Run 2026-12-13 (issue 3901)](#run-2026-12-13-issue-3901), v1.0.6 slice 1 (issue 2603), and Run 2026-09-27 (issue [2454](https://github.com/mfittko/dev-loops/issues/2454), start revision `6202c2ed70b5cd438051a90bee9aae89e56326f3`).
 
 A pending row is not reviewed coverage. This record tracks execution; the tracking issue remains the canonical specification.
 
 Before the December run, dispositions were `pending`, `in progress`, `changed`, `unchanged`, `generated`, `non-prose`, and `blocked`. The December run includes generated assets for delivery accounting. The source remains authoritative for regeneration.
+
+## Run 2026-12-23 (issue 3907)
+
+Reconciliation at PR base `1b30d57255603e1b2d99f1912745854f345ef0e2`. It gives a final disposition to the 347 inventory rows of the [issue 3901 run](#run-2026-12-13-issue-3901). The comparison of baseline and candidate is not part of this reconciliation and has not run.
+
+| Disposition | Rows | Meaning |
+| --- | ---: | --- |
+| completed | 97 | An owner phase or its delivery slice shipped the cut or the selection change. |
+| retained | 182 | `git ls-files` at the PR base lists the path. No cut applies. |
+| deferred (proposed) | 66 | The planned cut did not ship. Each row needs operator approval. |
+| removed | 2 | The path is no longer tracked. |
+
+A row under `.claude/**` takes the disposition of its source row. A `.claude/**` row without a source row has its own disposition.
+
+### Completed rows by owner phase
+
+- [Issue 3902](https://github.com/mfittko/dev-loops/issues/3902), completed, PRs 4021, 4110, 4128, 4134 and 4136 (12 rows): `agents/templates/coordinator.md`, `scripts/loop/resolve-dev-loop-startup.mjs`, `skills/dev-loop/SKILL.md`, `skills/copilot-pr-followup/SKILL.md`, `skills/docs/gate-coordinator-contract.md`, `skills/docs/gate-coordinator-fanout-contract.md`, `skills/docs/gate-review-sub-loop-contract.md` and the `.claude/skills/**` copies of the last five.
+- [Issue 3903](https://github.com/mfittko/dev-loops/issues/3903), completed, PRs 4074, 4076, 4079, 4081 and 4087 (7 rows): `agents/judge.agent.md`, `agents/review.agent.md`, `agents/templates/judge.md`, `agents/templates/review.md`, `scripts/loop/emit-judge-work-order.mjs`, `.claude/agents/judge.md` and `.claude/agents/review.md`. PR 4111 of issue 3904 removed the duplicate prose line from the two agent files.
+- [Issue 3904](https://github.com/mfittko/dev-loops/issues/3904), completed, PRs 4028, 4108 and 4111 (10 rows): `agents/fixer.agent.md`, `agents/templates/developer.md`, `agents/templates/docs.md`, `agents/templates/fixer.md`, `agents/templates/quality.md`, `skills/docs/gate-fixer-contract.md`, `skills/local-implementation/SKILL.md` and the `.claude/**` copies of `agents/fixer.agent.md` and the last two.
+- [Issue 3906](https://github.com/mfittko/dev-loops/issues/3906), completed, PRs 4075, 4077, 4080, 4083, 4109, 4119, 4121, 4129, 4133, 4135, 4138 and 4142 (5 rows): `.claude/hooks/_bash-command-classify.mjs`, `.claude/hooks/_bash-gate-decisions.mjs`, `.claude/hooks/_hook-decisions.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs` and `packages/core/src/claude/hook-decisions.mjs`.
+- [Issue 2482](https://github.com/mfittko/dev-loops/issues/2482), completed, PRs 4011, 4032, 4054 and 4104 (63 rows): `agents/gate-coordinator.agent.md`, `agents/refiner.agent.md` and their `.claude/agents/**` copies, `scripts/github/_role-template.mjs`, `scripts/loop/gate-runbook.mjs`, `scripts/loop/emit-fixer-work-order.mjs`, `.devloops`, `packages/core/src/config/extension-defaults.yaml` and all 54 embedded configuration field rows.
+
+Related changes: PRs 4082 and 4102 (issue 3884) shipped the round recovery behavior and need no further cut. PR 4212 (issue 4198) corrected `skills/copilot-pr-followup/SKILL.md`, `skills/loop-grill/SKILL.md`, `skills/docs/copilot-loop-state-graph.md`, `skills/docs/gate-fixer-contract.md`, `skills/docs/gate-review-sub-loop-contract.md`, `skills/docs/local-planning.md`, `skills/docs/pre-pr-review-contract.md` and `skills/docs/required-rules.json`. PR 4209 (issue 4197) changed the article simulators, which have no inventory row.
+
+### Removed rows
+
+PR 4066 (issue 3794) deleted both files.
+
+- `.claude/hooks/_main-checkout-ff.mjs`
+- `.claude/hooks/post-tool-use-merge.mjs`
+
+### Deferred rows (proposed, not yet approved)
+
+Command sources and their projections (22 rows). The planned action was `shorten`. No PR changed these sources.
+
+- `commands/loop-auto.command.md`
+- `commands/loop-continue.command.md`
+- `commands/loop-enqueue.command.md`
+- `commands/loop-grill.command.md`
+- `commands/loop-info.command.md`
+- `commands/loop-queue-status.command.md`
+- `commands/loop-review-ui.command.md`
+- `commands/loop-review.command.md`
+- `commands/loop-start-spike.command.md`
+- `commands/loop-start.command.md`
+- `commands/loop-status.command.md`
+- `.claude/commands/loop-auto.md`
+- `.claude/commands/loop-continue.md`
+- `.claude/commands/loop-enqueue.md`
+- `.claude/commands/loop-grill.md`
+- `.claude/commands/loop-info.md`
+- `.claude/commands/loop-queue-status.md`
+- `.claude/commands/loop-review-ui.md`
+- `.claude/commands/loop-review.md`
+- `.claude/commands/loop-start-spike.md`
+- `.claude/commands/loop-start.md`
+- `.claude/commands/loop-status.md`
+
+Agent definitions (8 rows). No owner phase shortened these files.
+
+- `agents/dev-loop.agent.md`
+- `agents/developer.agent.md`
+- `agents/docs.agent.md`
+- `agents/quality.agent.md`
+- `.claude/agents/dev-loop.md`
+- `.claude/agents/developer.md`
+- `.claude/agents/docs.md`
+- `.claude/agents/quality.md`
+
+Scripts (5 rows). No owner phase shortened or reselected the delivered text in these files.
+
+- `scripts/github/_work-order-protocol.mjs`
+- `scripts/github/compose-reviewer-prompt.mjs`
+- `scripts/github/write-gate-context.mjs`
+- `scripts/loop/emit-coordinator-work-order.mjs`
+- `scripts/loop/implementation-brief.mjs`
+
+Skills (9 rows). No owner phase shortened these skills.
+
+- `skills/final-approval/SKILL.md`
+- `skills/loop-grill/SKILL.md`
+- `skills/pi-session-audit/SKILL.md`
+- `skills/review/SKILL.md`
+- `skills/ui-review/SKILL.md`
+- `.claude/skills/final-approval/SKILL.md`
+- `.claude/skills/loop-grill/SKILL.md`
+- `.claude/skills/review/SKILL.md`
+- `.claude/skills/ui-review/SKILL.md`
+
+Contracts (22 rows). The planned action was `select at point of use`. No owner phase changed how these contracts are selected.
+
+- `skills/docs/acceptance-criteria-verification.md`
+- `skills/docs/conductor-routing-contract.md`
+- `skills/docs/gate-judge-contract.md`
+- `skills/docs/gate-review-comment-contract.md`
+- `skills/docs/local-planning.md`
+- `skills/docs/pr-lifecycle-contract.md`
+- `skills/docs/reviewer-loop-state-graph.md`
+- `skills/docs/spec-authority-contract.md`
+- `skills/docs/tracker-first-loop-state.md`
+- `skills/docs/tracker-seam-contract.md`
+- `skills/docs/workflow-handoff-contract.md`
+- `.claude/skills/docs/acceptance-criteria-verification.md`
+- `.claude/skills/docs/conductor-routing-contract.md`
+- `.claude/skills/docs/gate-judge-contract.md`
+- `.claude/skills/docs/gate-review-comment-contract.md`
+- `.claude/skills/docs/local-planning.md`
+- `.claude/skills/docs/pr-lifecycle-contract.md`
+- `.claude/skills/docs/reviewer-loop-state-graph.md`
+- `.claude/skills/docs/spec-authority-contract.md`
+- `.claude/skills/docs/tracker-first-loop-state.md`
+- `.claude/skills/docs/tracker-seam-contract.md`
+- `.claude/skills/docs/workflow-handoff-contract.md`
+
+Issue 3906 also left the policy candidates r20a, r20 cap, r36, r37, r38, r39, r45 and r48 open. They are restrictions and not inventory rows. Their deferral is proposed here too.
+
+### Retained rows
+
+For rows with the 3901 action `refer`, issue 3906 shipped no change at the path.
+
+- `.claude/.claude-plugin/plugin.json`
+- `.claude/bin/dev-loops-run`
+- `.claude/hooks/_ask-merge-approval.mjs`
+- `.claude/hooks/_fixer-grants.mjs`
+- `.claude/hooks/_gate-round-retirement.mjs`
+- `.claude/hooks/_hook-io.mjs`
+- `.claude/hooks/_run-context.mjs`
+- `.claude/hooks/_work-order-digest.mjs`
+- `.claude/hooks/_worktree-guard.mjs`
+- `.claude/hooks/hooks.json`
+- `.claude/hooks/post-tool-use-ask-approval.mjs`
+- `.claude/hooks/pre-tool-use-agent-guard.mjs`
+- `.claude/hooks/pre-tool-use-approval-guard.mjs`
+- `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`
+- `.claude/hooks/pre-tool-use-write-guard.mjs`
+- `.claude/hooks/subagent-stop-uncommitted-guard.mjs`
+- `.claude/package-lock.json`
+- `.claude/package.json`
+- `.claude/settings.json`
+- `.claude/skills/dev-loop/templates/bootstrap-agents.md`
+- `.claude/skills/dev-loop/templates/bootstrap-implementation-state.md`
+- `.claude/skills/dev-loop/templates/bootstrap-implementation-workflow.md`
+- `.claude/skills/dev-loop/templates/dev-mode-retrospective.md`
+- `.claude/skills/dev-loop/templates/dev-mode-review.md`
+- `.claude/skills/dev-loop/templates/dev-mode-skill-changes.md`
+- `.claude/skills/dev-loop/templates/merged-phase-plan.md`
+- `.claude/skills/dev-loop/templates/phase-doc.md`
+- `.claude/skills/dev-loop/templates/phase-summary.md`
+- `.claude/skills/dev-loop/templates/phase-variant.md`
+- `.claude/skills/dev-loop/templates/pr-body.md`
+- `.claude/skills/dev-loop/templates/retrospective.md`
+- `.claude/skills/dev-loop/templates/review.md`
+- `.claude/skills/dev-loop/templates/slides-story-review.md`
+- `.claude/skills/dev-loop/templates/ui-vision-review.md`
+- `.claude/skills/docs/ab-contrast-deslop-step.md`
+- `.claude/skills/docs/agent-stall-detection.md`
+- `.claude/skills/docs/anti-patterns.md`
+- `.claude/skills/docs/artifact-authority-contract.md`
+- `.claude/skills/docs/confirmation-rules.md`
+- `.claude/skills/docs/contract-style-guide.md`
+- `.claude/skills/docs/copilot-ci-status-contract.md`
+- `.claude/skills/docs/copilot-loop-operations.md`
+- `.claude/skills/docs/copilot-loop-state-graph.md`
+- `.claude/skills/docs/cross-harness-regression-contract.md`
+- `.claude/skills/docs/decision-record-contract.md`
+- `.claude/skills/docs/docs-grill-step.md`
+- `.claude/skills/docs/entrypoint-strategies.md`
+- `.claude/skills/docs/epic-tree-refinement-procedure.md`
+- `.claude/skills/docs/github-prose.md`
+- `.claude/skills/docs/issue-intake-procedure.md`
+- `.claude/skills/docs/main-agent-contract.md`
+- `.claude/skills/docs/merge-preconditions.md`
+- `.claude/skills/docs/pre-pr-review-contract.md`
+- `.claude/skills/docs/projects-queue-contract.md`
+- `.claude/skills/docs/public-dev-loop-contract.md`
+- `.claude/skills/docs/release-runbook.md`
+- `.claude/skills/docs/retrospective-checkpoint-contract.md`
+- `.claude/skills/docs/slides-story-review-loop.md`
+- `.claude/skills/docs/spike-mode-contract.md`
+- `.claude/skills/docs/stop-conditions.md`
+- `.claude/skills/docs/structural-quality.md`
+- `.claude/skills/docs/sub-issue-tree-contract.md`
+- `.claude/skills/docs/ui-artifact-contract.md`
+- `.claude/skills/docs/ui-designer-review-loop.md`
+- `.claude/skills/docs/ui-e2e-scoping-step.md`
+- `.claude/skills/docs/ui-review-recipe-contract.md`
+- `.claude/skills/docs/ui-smoke-harness.md`
+- `.claude/skills/docs/ui-validation-contract.md`
+- `.claude/skills/docs/validation-policy.md`
+- `.claude/skills/docs/wait-watch-procedure.md`
+- `.claude/skills/docs/worktree-guidance.md`
+- `.pi/extensions/dev-loop-behavioral-review.ts`
+- `.pi/skills`
+- `AGENTS.md`
+- `changes/README.md`
+- `docs/fix-loop-state-graph.md`
+- `docs/refinement-grill-state-graph.md`
+- `docs/steering-contract.md`
+- `extension/README.md`
+- `extension/checks.ts`
+- `extension/harness-types.ts`
+- `extension/index.ts`
+- `extension/pi-agent-render.mjs`
+- `extension/pi-extension-adapter.ts`
+- `extension/post-merge-update.ts`
+- `extension/presentation.ts`
+- `extension/readonly-role-gate.ts`
+- `extension/required-child-extensions.ts`
+- `extension/sync-packaged-agents.ts`
+- `packages/core/src/loop/handoff-envelope.mjs`
+- `scripts/efficiency/audit.mjs`
+- `scripts/github/emit-fanout-dispatch.mjs`
+- `scripts/github/emit-reviewer-blocked.mjs`
+- `scripts/github/offer-human-handoff.mjs`
+- `scripts/github/pull-work-order.mjs`
+- `scripts/github/record-dispatch-prompt-layout.mjs`
+- `scripts/github/resolve-handoff-candidates.mjs`
+- `scripts/github/verify-dispatch-prompt-layout.mjs`
+- `scripts/github/verify-fixer-disposition.mjs`
+- `scripts/github/verify-fresh-review-context.mjs`
+- `scripts/loop/_coordinator-handback.mjs`
+- `scripts/loop/_handoff-contract.mjs`
+- `scripts/loop/build-handoff-envelope.mjs`
+- `scripts/loop/consolidate-fanin.mjs`
+- `scripts/loop/copilot-pr-handoff.mjs`
+- `scripts/loop/emit-worker-work-order.mjs`
+- `scripts/loop/inspect-run-viewer/handoff-envelope-renderer.mjs`
+- `scripts/loop/inspect-run-viewer/rendering.mjs`
+- `scripts/loop/judge-pass.mjs`
+- `scripts/loop/print-gates.mjs`
+- `scripts/loop/resolve-gate-dispatch.mjs`
+- `scripts/loop/sanctioned-commands.mjs`
+- `scripts/loop/validate-coordinator-handback.mjs`
+- `scripts/loop/verify-worker-handback.mjs`
+- `skills/dev-loop/scripts/dev-mode-context.mjs`
+- `skills/dev-loop/scripts/dev-mode-context.test.mjs`
+- `skills/dev-loop/scripts/init-phase.mjs`
+- `skills/dev-loop/scripts/log-bash-exit-1.mjs`
+- `skills/dev-loop/scripts/phase-files.mjs`
+- `skills/dev-loop/scripts/post-gate-verdict-fallback.mjs`
+- `skills/dev-loop/scripts/post-gate-verdict-fallback.test.mjs`
+- `skills/dev-loop/scripts/render-template.mjs`
+- `skills/dev-loop/scripts/render-template.test.mjs`
+- `skills/dev-loop/templates/bootstrap-agents.md`
+- `skills/dev-loop/templates/bootstrap-implementation-state.md`
+- `skills/dev-loop/templates/bootstrap-implementation-workflow.md`
+- `skills/dev-loop/templates/dev-mode-retrospective.md`
+- `skills/dev-loop/templates/dev-mode-review.md`
+- `skills/dev-loop/templates/dev-mode-skill-changes.md`
+- `skills/dev-loop/templates/merged-phase-plan.md`
+- `skills/dev-loop/templates/phase-doc.md`
+- `skills/dev-loop/templates/phase-summary.md`
+- `skills/dev-loop/templates/phase-variant.md`
+- `skills/dev-loop/templates/pr-body.md`
+- `skills/dev-loop/templates/retrospective.md`
+- `skills/dev-loop/templates/review.md`
+- `skills/dev-loop/templates/slides-story-review.md`
+- `skills/dev-loop/templates/ui-vision-review.md`
+- `skills/docs/ab-contrast-deslop-step.md`
+- `skills/docs/agent-stall-detection.md`
+- `skills/docs/anti-patterns.md`
+- `skills/docs/artifact-authority-contract.md`
+- `skills/docs/confirmation-rules.md`
+- `skills/docs/contract-style-guide.md`
+- `skills/docs/copilot-ci-status-contract.md`
+- `skills/docs/copilot-loop-operations.md`
+- `skills/docs/copilot-loop-state-graph.md`
+- `skills/docs/cross-harness-regression-contract.md`
+- `skills/docs/decision-record-contract.md`
+- `skills/docs/docs-grill-step.md`
+- `skills/docs/entrypoint-strategies.md`
+- `skills/docs/epic-tree-refinement-procedure.md`
+- `skills/docs/github-prose.md`
+- `skills/docs/issue-intake-procedure.md`
+- `skills/docs/main-agent-contract.md`
+- `skills/docs/merge-preconditions.md`
+- `skills/docs/pre-pr-review-contract.md`
+- `skills/docs/projects-queue-contract.md`
+- `skills/docs/public-dev-loop-contract.md`
+- `skills/docs/release-runbook.md`
+- `skills/docs/required-rules.json`
+- `skills/docs/retrospective-checkpoint-contract.md`
+- `skills/docs/slides-story-review-loop.md`
+- `skills/docs/spike-mode-contract.md`
+- `skills/docs/stop-conditions.md`
+- `skills/docs/structural-quality.md`
+- `skills/docs/sub-issue-tree-contract.md`
+- `skills/docs/ui-artifact-contract.md`
+- `skills/docs/ui-designer-review-loop.md`
+- `skills/docs/ui-e2e-scoping-step.md`
+- `skills/docs/ui-review-recipe-contract.md`
+- `skills/docs/ui-smoke-harness.md`
+- `skills/docs/ui-validation-contract.md`
+- `skills/docs/validation-policy.md`
+- `skills/docs/wait-watch-procedure.md`
+- `skills/docs/worktree-guidance.md`
+- `.github/copilot-instructions.md`
+- `scripts/claude/generate-claude-assets.mjs`
+- `packages/core/src/loop/review-dispatch-plan.mjs`
+- `packages/core/src/loop/plan-file-intake-contract.mjs`
+- `packages/core/src/loop/spike-intake-contract.mjs`
+- `scripts/github/verify-briefing-prefixes.mjs`
+
+### Consumer install paths and auxiliary stacks
+
+| 3901 row | Disposition | Basis |
+| --- | --- | --- |
+| Claude plugin package and installed plugin cache | retained | Generated assets stay and regenerate from their sources. Consumer cache contents stay outside the capture. |
+| Pi registered package and generated project agents | completed | PRs 4032 and 4054 shipped the role migration of issue 2482. The generated mapping stays. Pi session delivery stays unavailable. |
+| Codex marketplace cache and installed skill adapter | retained | Release resolution and lookup provenance stay. The public entry text is deferred with the command rows. |
+| npm CLI and installed `dev-loops-run` launcher | retained | The launcher contract stays. |
+| User-level instructions | retained | Native harness loading stays. Scope, content and hashes stay excluded. |
+| Doc / Q stack | completed | PRs 4028 and 4111 shortened the templates and made the `changes/README.md` read conditional. |
+| UI auxiliary stack | deferred (proposed) | No owner phase changed the UI route prose or the semantic UI review instructions. No live UI capture exists. |
+
+### Reference search
+
+The search covered the removed mechanisms of issues 3782, 3784, 3785, 3793, 3794 and 3884 in `skills/`, `agents/`, `commands/`, `AGENTS.md`, `packages/core/src/config/`, `.claude/`, `extension/` and `scripts/`. It found one residue, the `paths` parameter of `captureSizeBudgetDiff` and `evaluatePrSizeBudget` in `scripts/loop/check-size-budget.mjs`. This change deletes it. The `capFixMaxLines` config key stays so that an existing `.devloops` still loads. Instructions for the live round cap, operator focus file, retrospective checkpoint and `ADR-TRIPWIRE-STANDING-WAIVER` stay.
 
 ## Run 2026-12-13 (issue 3901)
 
