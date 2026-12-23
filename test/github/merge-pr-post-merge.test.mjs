@@ -474,7 +474,8 @@ const linked = (runs) => commentsOn(runs, "41");
 const postedBody = (runs) => arg(posted(runs)[0], "--body");
 
 test("followUp: one release-issue comment for the deduplicated bullets of every PR, then the link comment that points to it", async () => {
-  const h = followUp({ comments: [OWN, deferral(6, [bullet("2", "second"), bullet("3", "third")], "2026-12-02T00:00:00Z")] });
+  // The open-issue list arrives as two --slurp pages, with the release issue on the second one.
+  const h = followUp({ comments: [OWN, deferral(6, [bullet("2", "second"), bullet("3", "third")], "2026-12-02T00:00:00Z")], open: [[{ number: 799, title: "Other work" }], [RELEASE]] });
   const result = await h.run();
   assert.deepEqual(result, { ok: true, releaseIssue: 800, comment: RELEASE_URL, reason: null, recovery: null });
   assert.ok(h.reads.includes(`repos/${REPO}/issues?milestone=5&state=open&per_page=100`));
@@ -541,6 +542,7 @@ test("followUp: a release-issue comment failure reports ok false with the manual
   assert.equal(result.comment, null);
   assert.equal(result.releaseIssue, 800);
   assert.match(result.reason, /post failed/);
+  assert.ok(result.recovery.startsWith(`check release issue 800 for a comment that names ${PR_URL}; if none exists, post `), result.recovery);
   assert.match(result.recovery, /deferral bullets of issue 41 on the release issue 800 with scripts\/github\/comment-issue\.mjs .*link comment on issue 41/);
   assert.equal(linked(h.runs).length, 0);
 });

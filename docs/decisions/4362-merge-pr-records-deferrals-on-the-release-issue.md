@@ -6,6 +6,8 @@ Accepted, 2026-12-23 ([issue 4362](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [ADR 4122](./4122-last-slice-pr-closes-and-files-deferral-follow-up.md) for decisions 4 and 6 only: where the follow-up step posts and what it reports on failure. It ends the narrowing that ADR 4122 placed on [ADR 0092](./0092-gate-tools-comment-only-blocker-only-filing.md) and `MAIN-AGENT-FILING-BLOCKER-ONLY`. [ADR 4242](./4242-merge-pr-follow-up-skips-operator-rejected-findings.md) (amended by [ADR 4271](./4271-merge-check-honors-operator-rejected-act-items.md)) and [ADR 4137](./4137-merge-pr-follow-up-skips-resolved-deferrals.md) stay in force. Every other decision of ADR 4122 stays in force.
 
+Amends [ADR 4137](./4137-merge-pr-follow-up-skips-resolved-deferrals.md) for one Consequences recovery: "close that follow-up issue as not planned" becomes dropping the bullet in the combined release retrospective.
+
 ## Context
 
 The follow-up step filed one issue for each last-slice merge with deferrals. On 2026-12-21 and 2026-12-22 this produced 11 issues, most with one low finding. Filing at merge time skips the combined release retrospective, which decides whether to file, fold or drop a follow-up. The operator decided on 2026-12-22 that the merge wrapper files no follow-up issue.
