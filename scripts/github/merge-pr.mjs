@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { parsePrNumber, requireTokenValue, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mjs";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveWorkflowConfig } from "@dev-loops/core/config";
@@ -1021,7 +1021,7 @@ export async function mergePr(options, runtime = {}) {
       const error = new Error(`merge refused: ${cause instanceof Error ? cause.message : String(cause)}`);
       error.mergePrFailure = {
         ok: false, merged: false, repo: options.repo, pr: options.pr, approvedBy: options.humanApprovedBy,
-        recovery: `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(options.operatorFocusFile)}, fix the file, then run merge-pr again`,
+        recovery: `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${shellQuote(options.operatorFocusFile)}, fix the file, then run merge-pr again`,
       };
       throw error;
     }
