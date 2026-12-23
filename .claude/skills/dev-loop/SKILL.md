@@ -224,7 +224,9 @@ dev-loops-run cli/index.mjs gate judge-pass --repo <owner/name> --pr <N> --gate 
   --spec-file <spec-path> --content-digest "$content_digest" --spec-authority-verdict <spec-authority-verdict-path> \
   [--prior-approvals <prior-approvals-path> --approvals-out <approvals-out-path>] \
   [--changed-paths <changed-paths-path> --coverage-map <coverage-map-path>] \
-  [--context-tmp-root <root>]
+  [--context-tmp-root <root>] \
+  > tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json
+jq -c '{counts, scopeDrift, overridden, questions}' tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/judge-pass.json
 ```
 
 `--judge-plan` is the emitter's printed `planPath`. `--prior-approvals`/`--approvals-out` thread across re-entry rounds (the first round on a fresh
