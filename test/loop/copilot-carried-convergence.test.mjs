@@ -850,6 +850,7 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
       detectOriginSlug: () => REPO,
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
+      checkOperatorPathCommits: () => null,
       loadConfig: async () => ({ config: { refinement: { maxCopilotRounds: 5 } }, errors: [] }),
       detectInternalOnlyPr: async () => ({ ok: true, internalOnly: false, files: [] }),
       cwd: process.cwd(),

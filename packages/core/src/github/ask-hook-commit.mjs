@@ -28,7 +28,7 @@ const OPTION_DESCRIPTIONS = { Yes: "Commit this hook diff", No: "Do not commit" 
 const YES_PREFIX = `${OPTION_DESCRIPTIONS.Yes}\n\n`;
 const PROPOSE = "dev-loops-run --repo-root <checkout> cli/index.mjs loop hook-commit-proposal --lane <kind>-<n>";
 export const SCRIPT_ROUTE = `Without the Claude Code ask dialog (Pi, Codex, or a dialog the harness refuses) the commit is an operator action: operator: review the --lane output, then run --commit <digest> in a terminal (\`${PROPOSE} --commit <digest>\`).`;
-const SCANNER_MISSING_RECOVERY = "operator: review the --lane diff of the proposal, then commit the listed paths with a plain `git commit` in the lane worktree. The paths stay uncommitted and fail-closed until then.";
+const SCANNER_MISSING_RECOVERY = `operator: review the --lane diff of the proposal, then commit the listed paths with a plain \`git commit\` in the lane worktree, with the subject "${HOOK_COMMIT_SUBJECT}". The paths stay uncommitted and fail-closed until then.`;
 export const HOOK_COMMIT_STALE_RECOVERY = `Recovery: the proposal changed after it was shown. Run \`${PROPOSE}\` again and ask the printed question once.`;
 
 /** A refusal with a stable code and the recovery step that follows it. */
