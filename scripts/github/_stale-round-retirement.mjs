@@ -161,7 +161,7 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
     seenMarkers.add(path.resolve(marker));
     if (await exists(marker)) {
       // GATE-EXEC-ROUND-RETIREMENT: a round whose open act items are all PR-body items and whose body digest is stale retires; the ledger stays as a retained round.
-      // The scoped rerun needs at least one body-reading unit; a caller that names none (or an empty list) keeps the refusal, since retiring would rerun nothing (issue 3667). `wholeRound` reruns every unit, so it needs no list.
+      // The scoped rerun needs at least one body-reading unit; a caller that names none (or an empty list) keeps the refusal, so `loop gate-coordination` and the emitter reach the same body-only decision. `wholeRound` reruns every unit, so it needs no list.
       const superseded = wholeRound || (Array.isArray(bodyReadingUnits) && bodyReadingUnits.length > 0) ? await readBodyOnlySuperseded(marker, currentPrBodySha256) : null;
       if (superseded !== null) {
         supersededBodies.push({ marker, ...superseded });
