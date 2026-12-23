@@ -2566,7 +2566,7 @@ test("commandContainsDetachedWaitTool denies a detached wait inside a bounded lo
   }
 });
 
-test("commandContainsDetachedWaitTool stays fast on many case-arm, brace and process-substitution words", () => {
+test("commandContainsDetachedWaitTool stays fast on many case-arm, brace, process-substitution and wrapper words", () => {
   const n = 2000;
   for (const [cmd, verdict] of [
     [`echo ${"a) ".repeat(n)}`, false],
@@ -2576,6 +2576,7 @@ test("commandContainsDetachedWaitTool stays fast on many case-arm, brace and pro
     [`cat ${"<(a ".repeat(n)}`, false],
     [`${"{ a ".repeat(n)}; while true; do sleep 1; done; }`, true],
     [`while true; do echo ${"x) ".repeat(n)}; sleep 1; done`, true],
+    [`${"env ".repeat(n)}echo x`, false], // one strip call per leading wrapper suffix is cubic
   ]) {
     // Thread CPU time, not wall time: CI runs more test workers than cores.
     const start = process.threadCpuUsage();
