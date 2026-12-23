@@ -25,7 +25,7 @@ Rejected alternatives:
 
 ## Consequences
 
-A PR that improves the definition of a mandatory angle needs two PRs or a toolchain release. The comparison is exact, so a whitespace-only prompt edit is refused. The check does not run in CI (`--skip-fanout-ledger-check`).
+A PR that improves the definition of a mandatory angle needs two PRs or a toolchain release. The comparison is exact, so a whitespace-only prompt edit is refused. The strength comparison does not run in CI or in `reconcile-gate-evidence-status.mjs` (`--skip-fanout-ledger-check`). The refusal of an unreadable head angle layer source does reach both, because both pass `--base-ref-name`. Both fetch the PR head.
 
 The check compares configs. It does not prove which prompt a reviewer received.
 

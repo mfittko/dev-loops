@@ -176,6 +176,10 @@ practice:
   re-runs the same verdict check with GitHub's own token for every non-draft PR. It always
   evaluates the DEFAULT BRANCH's detector (trusted code); the resolved PR head SHA is only
   the status target.
+  - The refusal of an unreadable head angle layer source (`config_load_failed`) also reaches this
+    check and `reconcile-gate-evidence-status.mjs`: both pass `--base-ref-name` and fetch the PR
+    head. The strength comparison of base mandatory angles does not run there
+    (`--skip-fanout-ledger-check`).
   - It is **pre-merge-only** (#1702). Triggers: PR
     opened/reopened, `ready_for_review`, `synchronize` on a ready PR (draft pushes stay
     skipped by the draft guard, ADR 0186), a submitted or edited review, a standalone review

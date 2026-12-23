@@ -944,15 +944,15 @@ const GIT_SCOPE_ENV = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE
  *   `ok: false` means either the COMMIT itself isn't resolvable locally
  *   (never fetched anywhere sharing this .git) OR a `baseName` file that DOES
  *   exist at this ref failed to read for some other reason (oversized blob,
- *   object-store error) — either way the caller decides: the checkpoint
- *   detector falls back to its policy config for the head read
- *   and fails closed with `config_load_failed` for the base read, and merge-pr
+ *   object-store error, or a listed file whose blob is missing) — either way
+ *   the caller decides: the checkpoint detector fails with `config_load_failed`
+ *   for the base read and, with a base ref name, for the head read (without
+ *   one the head read falls back to its policy config), and merge-pr
  *   refuses with `configError`. Never silently take DEFAULTS in place of
  *   an override that actually exists. `raw: null` (`ok: true`) means the
  *   commit resolves and every extension was confirmed genuinely ABSENT at
  *   this ref — the commit holds no such file, a legitimate state and not a
- *   failure. Limit: a `.devloops` that the tree lists but whose blob is
- *   missing also reads as absent and adds no layer.
+ *   failure.
  */
 export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops") {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
@@ -965,10 +965,9 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
       execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"] });
     } catch {
       // Absent at this extension for this ref — try the next. cat-file also
-      // fails for a listed file whose blob is unreadable, so a defaults file is
+      // fails for a listed file whose blob is unreadable, so a file is
       // absent only when the tree does not list it. A listed file or a failed
       // tree check falls through to the content read, which fails closed.
-      if (baseName !== ".pi/dev-loop/defaults") continue;
       try {
         const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
           cwd: repoRoot, env: GIT_SCOPE_ENV(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
@@ -999,7 +998,7 @@ export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops"
 function commitResolves(repoRoot, sha) {
   try {
     execFileSync("git", ["cat-file", "-e", `${sha}^{commit}`], {
-      cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"],
+      cwd: repoRoot, env: GIT_SCOPE_ENV(), stdio: ["ignore", "ignore", "ignore"], timeout: 30_000,
     });
     return true;
   } catch {
@@ -1190,7 +1189,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
   // including the per-candidate resolution inside readLedgerProvenanceInAny)
   // so they can never drift apart on which config governs the angle layer.
-  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, pr, headSha: currentHeadSha,headDeclaredKeys, baseRefName });
+  const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, pr, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
   // Gate ACTIVATION (`.required`) stays sourced from the policy `config`,
   // never the head-sourced angleConfig: a PR that sets its own
   // `gates.preApproval.required: false` must not be able to remove a gate

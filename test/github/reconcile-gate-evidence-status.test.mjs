@@ -146,7 +146,9 @@ test("reconcile: the REAL default detectEvidence reads evidenceState from stderr
 
   // The base ref is refreshed before the detector derives a patch-id from it.
   assert.equal(fetchCalls.length, 1);
-  assert.match(fetchCalls[0].at(-1), /^\+refs\/heads\/.+:refs\/remotes\/origin\/.+$/);
+  assert.match(fetchCalls[0].at(-2), /^\+refs\/heads\/.+:refs\/remotes\/origin\/.+$/);
+  // The PR head is fetched too: the detector fails closed on a head commit that is not local.
+  assert.equal(fetchCalls[0].at(-1), "refs/pull/1934/head");
   assert.equal(result.evidenceState, "not_established");
   assert.equal(result.action, "none");
   assert.equal(result.reason, "evidence-not-satisfied-fail-closed");

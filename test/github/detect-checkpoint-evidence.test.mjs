@@ -3835,7 +3835,7 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
       }, 0, null, fanoutEnforcement, { skipFanoutLedgerCheck });
       return { gate, result, fanoutEnforcement };
     };
-    await run({ dir, enforce });
+    await run({ dir, enforce, headSha: committedHeadSha });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -5566,6 +5566,24 @@ test("angle strength: an empty head SHA with a base ref name fails with config_l
 test("angle strength: a head commit the checkout cannot resolve fails with config_load_failed", async () => {
   await withFloorRepo({ base: STRONG_SEC, head: STRONG_SEC }, async ({ enforce }) => {
     await assert.rejects(enforce(SEC_LEDGER, { headSha: "1".repeat(40) }), headUnreadable(FETCH_HEAD));
+  });
+});
+
+test("angle strength: a head .devloops with a missing blob fails closed, not absent", async () => {
+  await withFloorRepo({ base: STRONG_SEC, head: withSec("base prompt", "weak prompt") }, async ({ dir, enforce, headSha }) => {
+    const blob = execFileSync("git", ["rev-parse", `${headSha}:.devloops`], { cwd: dir, encoding: "utf8" }).trim();
+    await rm(path.join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+    assert.deepEqual(readHeadDevloopsSource(dir, headSha), { ok: false });
+    await assert.rejects(enforce(SEC_LEDGER), headUnreadable("fix the head .devloops, push, then rerun the gate round"));
+  });
+});
+
+test("angle strength: a tier change under the gate's own entry only fails that gate", async () => {
+  const draftSec = "  draft:\n    angles:\n      - name: sec\n        persona: review\n        prompt: base prompt\n";
+  const both = (tier) => `${floorDevloops(...secEntry(`        tier: ${tier}`))}${draftSec}`;
+  await withFloorRepo({ base: both("high"), head: both("low") }, async ({ enforce }) => {
+    const { result } = await enforce(SEC_LEDGER);
+    assert.ok(strengthRefusal(result, "tier"), JSON.stringify(result.failures));
   });
 });
 
