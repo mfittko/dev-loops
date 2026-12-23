@@ -808,12 +808,13 @@ test("--lightweight composes the round cap: an inline_single_agent entry under t
   await expectCopilotRefusal("full-PR cap not reached", overrides);
 });
 
-test("--lightweight is ignored unless the pre_approval_gate entry shows light dispatch: full cap, no fallback, no at-cap carry", async () => {
+test("--lightweight is ignored unless the pre_approval_gate entry shows light dispatch without an operator light track: full cap, no fallback, no at-cap carry", async () => {
   // One 🟡 round on an earlier head with its thread closed: under the lightweight cap (1) it would carry or fall back; under the full cap (3) it refuses.
   const yellow = withNodeId(copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z"), "PRR_y");
   for (const [label, evidence, ignoredNote] of [
     ["full_fanout entry", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "fanout_fanin", scopeUnderThreshold: false }), 'has executionMode "fanout_fanin" and scopeUnderThreshold false'],
     ["inline entry over threshold", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: false }), 'has executionMode "inline_single_agent" and scopeUnderThreshold false'],
+    ["operator light-track entry", evidenceWithPreApproval({ name: "pre_approval_gate", executionMode: "inline_single_agent", scopeUnderThreshold: true, lightTrack: { granted: true, source: "issue #1" } }), "carries a granted operator light track"],
     ["missing entry", evidenceWithPreApproval(null), "is missing or unreadable"],
     ["no entry field", { ok: true, sizeOutcome: "pass", touchesT1: false, failures: [] }, "is missing or unreadable"],
     ["unreadable entry", evidenceWithPreApproval("not an entry"), "is missing or unreadable"],
