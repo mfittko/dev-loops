@@ -51,6 +51,7 @@ test("there are exactly 19 ops in the closed allowlist", async () => {
   assert.equal(help.code, 0);
   const listed = help.out.split("Ops:\n")[1].split("\n\n")[0].split("\n").map((l) => l.trim().split(" ")[0]);
   assert.deepEqual(listed, Object.keys(OPS));
+  assert.equal((await cli(["-h"])).out, help.out);
 });
 
 for (const [op, [flags, response, argv]] of Object.entries(OPS)) {
@@ -239,7 +240,9 @@ test("unknown op, api op, extra positional and missing inputs are refused", asyn
 
 test("every write-style gh flag is refused as GET-only with a recovery", async () => {
   const flags = ["-X", "--method", "-f", "-F", "--field", "--raw-field", "--input", "--hostname", "-H", "--header", "--paginate"];
-  const cases = [...flags.map((f) => ["repo", ...R, f, "v"]), ["comments", ...R, "--issue", "1", "-X", "PATCH"], ["repo", ...R, "-XDELETE"], ["repo", ...R, "--method=PATCH"], ["--field", "a=b", "repo", ...R]];
+  const cases = [...flags.map((f) => ["repo", ...R, f, "v"]), ["comments", ...R, "--issue", "1", "-X", "PATCH"], ["repo", ...R, "-XDELETE"], ["repo", ...R, "--method=PATCH"], ["--field", "a=b", "repo", ...R],
+    // An attached short value expands into a group that holds "h"; the write flag still wins over help.
+    ...["-fbody=hello", "-Fbody=@h", "-XPOSThello", "-Hh:v"].map((f) => ["repo", ...R, f])];
   for (const argv of cases) {
     const error = await refused(argv);
     assert.match(error.error, /GET-only/);

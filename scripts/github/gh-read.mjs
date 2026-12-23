@@ -123,10 +123,12 @@ function getOnlyError(rawName) {
 export function parseGhReadCliArgs(argv) {
   const { tokens } = parseArgs({ args: [...argv], options: OPTIONS, allowPositionals: true, strict: false, tokens: true });
   const flags = tokens.filter((t) => t.kind === "option");
+  // Write flags before help: the attached value of a short flag (-fbody=hello) expands into a group holding "h".
+  const write = flags.find((t) => GET_ONLY_FLAGS.has(t.name));
+  if (write) throw getOnlyError(write.rawName);
   if (flags.some((t) => t.name === "help")) return { help: true };
   // Unknown flags first: parseArgs leaves their value behind as a positional.
   for (const t of flags) {
-    if (GET_ONLY_FLAGS.has(t.name)) throw getOnlyError(t.rawName);
     if (!Object.hasOwn(OPTIONS, t.name)) throw parseError(`Unknown argument: ${t.rawName}`);
   }
   const [op, extra] = tokens.filter((t) => t.kind === "positional").map((t) => t.value);
