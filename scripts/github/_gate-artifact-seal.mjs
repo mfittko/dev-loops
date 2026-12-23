@@ -1,7 +1,7 @@
 /**
- * LEAF module: a sha256 seal beside the keyed fan-in ledger and the durable
- * findings log. The sanctioned writers call writeSealed; every sanctioned
- * reader calls readSealed. A hand edit changes the bytes but not the seal, so
+ * LEAF module: a sha256 seal beside the keyed fan-in ledger, the durable
+ * findings log and the `judge-pass --ledger-out` file. The sanctioned writers
+ * call writeSealed; every sanctioned reader calls readSealed. A hand edit changes the bytes but not the seal, so
  * the next read fails with a typed integrity error naming the file.
  * ponytail: a missing seal reads as a legacy artifact and is accepted; a
  * writer that also rewrites the seal is out of reach. Refuse a missing seal

@@ -22,13 +22,13 @@ import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
 // one drops it). `provenance` is whatever the wrapper object itself carries
 // under that key (a caller-supplied field, not derived here) — absent on a
 // bare-array/legacy input, same as `overallVerdict`.
-// `verifiedItems` (the reviewer-verified AC/DoD labels) and `artifactDigests`
-// pass through the same way, unvalidated here.
+// `verifiedItems` (the reviewer-verified AC/DoD labels), `artifactDigests` and
+// judge-pass's `judgeExecution` stamp pass through the same way, unvalidated here.
 function unwrapFindingsPayload(parsed) {
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.findings)) {
-    return { findings: parsed.findings, overallVerdict: parsed.overallVerdict, provenance: parsed.provenance, verifiedItems: parsed.verifiedItems, artifactDigests: parsed.artifactDigests, priorItems: parsed.priorItems, followUpFromHead: parsed.followUpFromHead };
+    return { findings: parsed.findings, overallVerdict: parsed.overallVerdict, provenance: parsed.provenance, verifiedItems: parsed.verifiedItems, artifactDigests: parsed.artifactDigests, priorItems: parsed.priorItems, followUpFromHead: parsed.followUpFromHead, judgeExecution: parsed.judgeExecution };
   }
-  return { findings: parsed, overallVerdict: undefined, provenance: undefined, verifiedItems: undefined, artifactDigests: undefined, priorItems: undefined, followUpFromHead: undefined };
+  return { findings: parsed, overallVerdict: undefined, provenance: undefined, verifiedItems: undefined, artifactDigests: undefined, priorItems: undefined, followUpFromHead: undefined, judgeExecution: undefined };
 }
 
 /**
@@ -58,7 +58,7 @@ export async function resolveFindingsInput(options, { parseError, validate }) {
     try {
       raw = await readSealed(options.findingsFile);
     } catch (err) {
-      if (err?.code === OUT_OF_BAND_WRITE) throw err;
+      if (err?.code === OUT_OF_BAND_WRITE) throw Object.assign(err, { recovery: "regenerate the file with the step that wrote it, then rerun the write" });
       throw parseError(`Cannot read --findings-file "${options.findingsFile}": ${err instanceof Error ? err.message : String(err)}`);
     }
     try {

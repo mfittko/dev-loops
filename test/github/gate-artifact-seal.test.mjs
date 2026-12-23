@@ -69,7 +69,9 @@ describe("gate artifact seal concurrency and shared reader", () => {
     expect(await resolveFindingsInput({ findingsFile: f }, deps)).toMatchObject({ findings: [] });
     for (const edit of ["[{\"severity\":\"low\"}]\n", "{not json"]) {
       await writeFile(f, edit, "utf8");
-      expect((await resolveFindingsInput({ findingsFile: f }, deps).catch((e) => e)).code).toBe(OUT_OF_BAND_WRITE);
+      const refusal = await resolveFindingsInput({ findingsFile: f }, deps).catch((e) => e);
+      expect(refusal.code).toBe(OUT_OF_BAND_WRITE);
+      expect(refusal.recovery).toContain("regenerate the file with the step that wrote it, then rerun the write");
     }
   });
 });
