@@ -1831,11 +1831,13 @@ export function commandIsSleepLoop(command) {
     if (k >= words.length) return { j: k, head: undefined };
     const w = [words[k].replace(/^(?:do|then|else)(?=\()/, "").replace(/^\(+/, ""), ...words.slice(k + 1)]; // `do(sleep`: the keyword glued to a subshell
     const rest = stripLeadingWrappers(w.join(" "));
-    // The last suffix that strips to `rest`. Stripping never lengthens, so shorter suffixes are not tried.
+    const all = w.join(" ");
+    const blank = all.length - all.trimEnd().length;
     let j = 0;
     for (let i = w.length - 1, len = -1; i >= 0; i--) {
       len += w[i].length + 1;
-      if (len >= rest.length && stripLeadingWrappers(w.slice(i).join(" ")) === rest) {
+      // stripLeadingWrappers trims, then never lengthens, so a suffix shorter than rest after the trailing blank cannot match
+      if (len - blank >= rest.length && stripLeadingWrappers(w.slice(i).join(" ")) === rest) {
         j = i;
         break;
       }
