@@ -604,13 +604,15 @@ const WRAPPER = "scripts/github/merge-pr.mjs";
 const wrapperFixture = () => fixture({ [WRAPPER]: "export const m = 1;\n", "scripts/github/other.mjs": "export const o = 1;\n" });
 const editWrapper = (f) => write(f.lane, WRAPPER, "export const m = 2;\n");
 
-const commitsOnYes = (f, expected) => {
+const commitsOnYes = (f, expected, under) => {
   const p = propose(f.root, "issue-1");
   assert.deepEqual(p.paths, expected);
   assert.equal(p.ask.questions[0].question, buildHookCommitQuestion(p));
   const lines = p.ask.questions[0].options[0].description.split("\n");
   for (const x of expected) assert.ok(lines.includes(`- ${x}`), x);
-  assert.match(outcome(f, payload(p)), /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1 /u);
+  const message = outcome(f, payload(p));
+  assert.match(message, /^HOOK-COMMIT-ASK-APPROVAL: committed [0-9a-f]{40} on issue-1 /u);
+  if (under) assert.ok(message.includes(` under ${under}). Nothing was pushed.`), message);
   assert.equal(run(f.lane, "rev-parse", "HEAD~1"), p.parentSha);
   assert.equal(run(f.lane, "log", "-1", "--format=%s"), HOOK_COMMIT_SUBJECT);
   assert.deepEqual(run(f.lane, "diff", "--name-only", "HEAD~1", "HEAD").split("\n"), expected);
@@ -620,14 +622,32 @@ const commitsOnYes = (f, expected) => {
 test("a merge wrapper edit alone is proposed and committed on a Yes", () => {
   const f = wrapperFixture();
   editWrapper(f);
-  commitsOnYes(f, [WRAPPER]);
+  commitsOnYes(f, [WRAPPER], WRAPPER);
+});
+
+// A git stub that localizes the unmatched-pathspec error unless the caller forces LC_ALL=C.
+test("a non-English locale still proposes a hook edit in a repo without the merge wrapper", () => {
+  const f = fixture();
+  editHooks(f);
+  const bin = path.join(f.root, "tmp", "bin");
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  write(bin, "git", `#!/bin/sh\nif [ "$LC_ALL" != C ] && [ "$*" = "add -A -- ${WRAPPER}" ]; then echo "fatal: Pfadspezifikation passt zu keiner Datei" >&2; exit 128; fi\nexec '${realGit}' "$@"\n`);
+  fs.chmodSync(path.join(bin, "git"), 0o755);
+  const saved = { PATH: process.env.PATH, LC_ALL: process.env.LC_ALL };
+  process.env.PATH = `${bin}${path.delimiter}${saved.PATH}`;
+  process.env.LC_ALL = "de_DE.UTF-8";
+  try {
+    assert.deepEqual(computeProposal(f.root, "issue-1").paths, [".claude/hooks/_gen.mjs", ".claude/hooks/hand.mjs"]);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
 });
 
 test("a hook edit and a merge wrapper edit make one proposal and one commit", () => {
   const f = wrapperFixture();
   editWrapper(f);
   write(f.lane, ".claude/hooks/hand.mjs", "export const a = 2;\n");
-  commitsOnYes(f, [".claude/hooks/hand.mjs", WRAPPER]);
+  commitsOnYes(f, [".claude/hooks/hand.mjs", WRAPPER], `.claude/hooks/ and ${WRAPPER}`);
 });
 
 test("edits next to the merge wrapper stay out of the proposal and the commit", () => {
