@@ -3259,23 +3259,6 @@ test("issue 3983: --completion-only on a plan that pins a role template needs it
   });
 });
 
-test("--completion-only on a plan with no pull receipt names the pull line of that execution, and following it unblocks the emission", async () => {
-  await withFixture(async (fx) => {
-    const old = await pulledFull(fx, "ACT");
-    await rm(pullReceiptPath(path.join(fx.root, "tmp"), old.workOrderRef, old.executionIdentity));
-    const bytes = await readFile(old.planPath);
-    await assert.rejects(reenter(fx, "ACT"), (error) => {
-      assert.equal(error.refusal, "original_receipt_invalid");
-      assert.match(error.message, /original pull receipt failed: receipt_missing/);
-      assert.equal(error.recovery, `pull the context of ${old.executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs ${old.executionIdentity}`);
-      return true;
-    });
-    assert.deepEqual(await readFile(old.planPath), bytes);
-    assert.equal((await pullLocal(old, fx.wt)).status, 0);
-    assert.equal((await reenter(fx, "ACT")).workOrder.operation, "complete");
-  });
-});
-
 test("issue 3981: a refused original receipt names the operator recovery, and following it unblocks the emission", async () => {
   await withFixture(async ({ root, wt, head, files, emit }) => {
     const old = await emit({ phase: "full" });
