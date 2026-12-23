@@ -1581,7 +1581,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
 
 /**
  * Issue 3604: whether the gate whose round is posted at the current head (draft_gate while the PR is draft, else pre_approval_gate) holds a round of only PR-body act items
- * that read an older PR body than the live one. That round retires automatically and its body-reading units rerun, so the gate round is the next action
+ * that read an older PR body than the live one. That round retires automatically and the body-only rerun follows, so the gate round is the next action
  * (GATE-EXEC-ROUND-RETIREMENT, GATE-EXEC-BODY-ONLY-RERUN). Any read failure is false: the earlier routing stays.
  */
 export async function resolveBodyOnlyRetire(context, { repoRoot, config = null }) {

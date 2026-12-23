@@ -807,10 +807,34 @@ test("a body-only retirement without the caller's body-reading units keeps the r
 });
 
 test("a body-only retirement with zero body-reading units keeps the refusal and retires nothing (issue 3667)", async () => {
-  await withPostedRound("pre_approval_gate", [bodyItem], async ({ key, tmpRoot, log }) => {
-    const result = await retireStaleRound({ ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits: [] });
-    assert.match(result.refusal.recovery, /^operator: /);
-    assert.equal(existsSync(log), true);
+  const coverageItem = { ...bodyItem, angle: "coverage" };
+  for (const findings of [[bodyItem], [bodyItem, coverageItem]]) {
+    await withPostedRound("pre_approval_gate", findings, async ({ key, tmpRoot, log, prefix }) => {
+      const units = [{ scope: `${prefix}-coverage`, angles: ["coverage"] }];
+      const result = await retireStaleRound({ ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits: [], units });
+      assert.match(result.refusal.recovery, /^operator: /);
+      assert.equal(existsSync(log), true);
+    });
+  }
+});
+
+test("a body-only retirement also retires each unit that holds an angle of an open PR-body act item and keeps the rest", async () => {
+  // The delta suffix and the case differ from the unit's angle name.
+  // `bodyItem`'s unit is in both lists and must be retired once.
+  const findings = [bodyItem, { ...bodyItem, angle: "Coverage-delta-at-abc1234" }, { ...bodyItem, angle: "dry", judgeDisposition: "reject" }];
+  await withPostedRound("pre_approval_gate", findings, async ({ key, tmpRoot, prefix, dir, bodyReadingUnits }) => {
+    const sentinelOf = (scope) => path.join(tmpRoot, `checkpoint-context-sentinel-${prefix}-${scope}-${HEAD}.json`);
+    const recordOf = (scope) => path.join(tmpRoot, `checkpoint-dispatch-prompt-${prefix}-${scope}-${HEAD}.json`);
+    await writeFile(sentinelOf("dry"), "{}");
+    await writeFile(recordOf("dry"), "{}");
+    await writeFile(path.join(dir, "dry.json"), JSON.stringify({ angle: "dry", verdict: "clean", headSha: HEAD, findings: [] }));
+    const units = [...bodyReadingUnits, ...["coverage", "dry"].map((angle) => ({ scope: `${prefix}-${angle}`, angles: [angle] }))];
+    const result = await retireStaleRound({ ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits, units });
+    assert.deepEqual(result.bodyOnlyScopes, [`${prefix}-scope`, `${prefix}-coverage`]);
+    assert.equal(existsSync(path.join(dir, "coverage.json")), false);
+    assert.equal(existsSync(sentinelOf("coverage")), false);
+    assert.equal(existsSync(recordOf("coverage")), false);
+    for (const file of [sentinelOf("dry"), recordOf("dry"), path.join(dir, "dry.json")]) assert.equal(existsSync(file), true);
   });
 });
 
