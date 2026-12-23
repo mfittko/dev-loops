@@ -143,13 +143,17 @@ Optional:
                                when the gate evidence's pre_approval_gate entry has
                                executionMode inline_single_agent and
                                scopeUnderThreshold true (light dispatch re-derived
-                               from the merge-base diff); in every other case,
-                               an unreadable entry included, merge ignores the
-                               flag and uses the full cap. A repo with
-                               gates.requireFanoutEvidence false or light mode
-                               disabled records no such entry, so it never gets
-                               the lightweight cap. A copilot_convergence refusal
-                               names the entry's facts when the flag was ignored.
+                               from the merge-base diff) and carries no granted
+                               operator light track; in every other case, an
+                               unreadable entry included, merge ignores the flag
+                               and uses the full cap. A repo without required
+                               fan-out evidence records no such entry, and a repo
+                               with light mode disabled records one with
+                               scopeUnderThreshold false, so neither gets the
+                               lightweight cap. When the flag was ignored and the
+                               lightweight cap is lower than the full cap, a
+                               no_current_head_review refusal names the entry's
+                               facts.
   --operator-focus-file <path> The operator focus file the gate rounds of this PR
                                used. The evidence probe gets the same path, and the
                                act-list check drops each open act item whose
@@ -1210,8 +1214,10 @@ export async function mergePr(options, runtime = {}) {
     && evidence.currentHeadSha !== currentHeadSha;
 
   // --lightweight counts only when the pre_approval_gate entry re-derived light dispatch from the merge-base diff (ADR 0026); otherwise, an unreadable entry included, the full cap applies.
+  // A granted operator light track also sets scopeUnderThreshold, but such a PR is not light-dispatched (ADR 4190 decision 10).
   const lightEntry = evidence.preApprovalGateEntry;
-  const lightDispatched = lightEntry?.executionMode === "inline_single_agent" && lightEntry.scopeUnderThreshold === true;
+  const lightDispatched = lightEntry?.executionMode === "inline_single_agent" && lightEntry.scopeUnderThreshold === true
+    && lightEntry.lightTrack?.granted !== true;
   const lightweight = options.lightweight === true && lightDispatched;
 
   // Only a head without a current-head Copilot review needs a sanctioned
@@ -1292,7 +1298,9 @@ export async function mergePr(options, runtime = {}) {
       ? "This PR was light-dispatched: re-run merge-pr with --lightweight so the composed lightweight round cap applies"
       : options.lightweight === true && !lightDispatched
         ? `--lightweight was ignored and the full round cap applies: the pre_approval_gate entry ${lightEntry && typeof lightEntry === "object"
-          ? `has executionMode ${JSON.stringify(lightEntry.executionMode ?? null)} and scopeUnderThreshold ${JSON.stringify(lightEntry.scopeUnderThreshold ?? null)}, not inline_single_agent under threshold`
+          ? lightEntry.lightTrack?.granted === true
+            ? "carries a granted operator light track, which is not light dispatch"
+            : `has executionMode ${JSON.stringify(lightEntry.executionMode ?? null)} and scopeUnderThreshold ${JSON.stringify(lightEntry.scopeUnderThreshold ?? null)}, not inline_single_agent under threshold`
           : "is missing or unreadable"}`
         : null;
   const { approval, failures: preconditionFailures } = projectMergeApproval({
