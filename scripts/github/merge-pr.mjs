@@ -230,7 +230,10 @@ Merge classes:
              approval question under Claude Code, or use an APPROVED review on the
              current head.
 
-Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, postMerge }
+Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, droppedActItems, postMerge }
+  droppedActItems: [{ fingerprint, decision }] for each open act item that the --operator-focus-file rejected at the
+  act-list check, on the merge and --check results; [] without the flag, without an act list, or when the
+  evidence check failed; absent on a refusal
   copilotConvergenceState: current_head_clean | current_head_findings | no_current_head_review,
   or null when the current head SHA is unknown
   copilotDisposition: the current-head review disposition, or for
@@ -381,6 +384,7 @@ function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patc
           currentHeadSha: typeof parsed?.currentHeadSha === "string" ? parsed.currentHeadSha : null,
           draftGate: parsed?.draftGate ?? null,
           failures,
+          droppedActFps: parsed?.fanoutEnforcement?.actList?.dropped,
         });
       },
     );
@@ -1014,10 +1018,12 @@ export async function mergePr(options, runtime = {}) {
   assertGithubWriteStubbedInTestMode(runChild, "pr merge", { env });
 
   // ADR 4242: the focus file is read first, also under --check, so a bad file refuses before any read or merge write.
+  let focus = null;
   let rejected = new Set();
   if (options.operatorFocusFile) {
     try {
-      rejected = rejectedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
+      focus = await readOperatorFocusFile(options.operatorFocusFile);
+      rejected = rejectedFingerprints(focus);
     } catch (cause) {
       const error = new Error(`merge refused: ${cause instanceof Error ? cause.message : String(cause)}`);
       error.mergePrFailure = {
@@ -1190,6 +1196,10 @@ export async function mergePr(options, runtime = {}) {
     evidence.failures = evidence.failures.map((f) => (String(f).includes("config_load_failed") ? `${f}; ${recovery}` : f));
   }
 
+  // The decision is null when the focus file changed between this run's read and the detector's read.
+  const droppedActItems = (Array.isArray(evidence.droppedActFps) ? evidence.droppedActFps : [])
+    .map((fingerprint) => ({ fingerprint, decision: focus?.items?.find((item) => item.fingerprint === fingerprint)?.decision ?? null }));
+
   // A standing authorization is NOT established by config alone
   // (autonomy.humanMergeOnly:false authorizes nothing). The orchestrator asserts
   // a recorded standing authorization exists via --standing-authorization; the
@@ -1343,6 +1353,7 @@ export async function mergePr(options, runtime = {}) {
       failures: checkFailures,
       copilotConvergenceState: verdict.copilotConvergenceState,
       copilotDisposition: verdict.copilotDisposition,
+      droppedActItems,
     };
   }
 
@@ -1523,6 +1534,7 @@ export async function mergePr(options, runtime = {}) {
     copilotDisposition: verdict.copilotDisposition,
     copilotCarriedConvergence: copilotAbsentReviewDisposition?.carriedConvergence ?? null,
     copilotBodyDisposition: verdict.copilotBodyDisposition,
+    droppedActItems,
     postMerge,
   };
 }
