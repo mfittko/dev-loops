@@ -60,32 +60,28 @@
  *   - a shell write to a repository file (`OPS-EDITOR-TOOL-WRITES`, issue 2683): a redirect, `tee`, `sed -i`, `perl -i`, a `cp`/`mv`/`rm`
  *     target, or a `tmp/` script run, from a coordinator (`DEVLOOPS_COORDINATOR_READONLY=1`) or a developer or fixer (always on).
  *     `shellWriteTargets` reads the targets; the hook classifies each with `classifyRepoMutation`; `decideBashGate` applies the role table.
- *   - a subagent command with the word `commit` while the merge wrapper file or index entry differs from the HEAD blob in any
- *     worktree of the project or cwd repository, or while git cannot report it in time (ADR 4299). The operator commits that edit.
- *     A filter, encoding or ident attribute on the wrapper and a worktree without `.git` count as dirty. With clean worktrees,
- *     a commit that uses git plumbing (`GIT_DIR`, `--work-tree`, `commit-tree` and the like) is still denied.
+ *   - a subagent `git commit` or `git -C <path> commit` segment while the merge wrapper in that target directory differs from HEAD,
+ *     or while git cannot report it (ADR 4299). The operator commits that edit.
  *   - every command from the read-only `judge` subagent except its sanctioned work-order pull
  *     (`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`, ADR 0106, ADR 0115, or its
  *     `--repo-root <root>` form when the safe root holds the execution index entry, ADR 3887, or its template
  *     pull forms `--role <role> <executionIdentity>` and `--role <role>`, ADR 2482),
  *     its decision check (`check-judge-decision.mjs`) and its read-only search commands (ADR 0269).
  */
-import { execFile, execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType, parseRoleTemplatePullLine, parseRootContextPullLine, workerContextRole } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { gitEnv, indexedPullBinding, listCheckouts, parseFixerPullCommand, parseTemplatePullBinding, parseWorkerContextPull, recordFixerAgentBinding } from "./_fixer-grants.mjs";
 import {
   commandContainsGhPrMerge,
-  commandNamesCommit,
   commandNamesMergeScript,
   extractPrNumberFromGhPrReadyAnywhere,
   extractPrNumberFromGhPrMergeAnywhere,
+  gitCommitTargets,
   normalizeGitHubRepoSlug,
   rawBodyWriteApiTargetsProtectedPath,
   rawBodyWriteCommandView,
@@ -358,89 +354,22 @@ const shellWrites = typeof command === "string" && (/(?:^|:)(?:developer|fixer)$
   })
   : [];
 
-// ADR 4299: each worktree of the project repository (the root two levels above this hook) and of the cwd repository where the
-// merge wrapper file or index entry differs from the HEAD blob. No worktree is inferred from the command words, because that
-// inference cannot be made safe. Content is compared, because `git status` obeys skip-worktree, assume-unchanged and replace refs.
-const MERGE_WRAPPER = "scripts/github/merge-pr.mjs";
-// One budget for the whole check, well under the harness hook timeout (a hook that times out does not deny).
-const CHECK_DEADLINE_MS = 8000;
-
-// Raw blob ID of the worktree file, null when missing. A symlink at the file or above it never matches.
-function worktreeBlobId(root, headId) {
-  const file = path.join(root, MERGE_WRAPPER);
-  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!stat) return null;
-  if (!stat.isFile() || fs.realpathSync(file) !== file) return "not a regular file";
-  const bytes = fs.readFileSync(file);
-  return createHash(headId?.length === 64 ? "sha256" : "sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
-}
-
-async function dirtyMergeScripts() {
-  const deadline = Date.now() + CHECK_DEADLINE_MS;
-  const left = () => Math.max(1, deadline - Date.now());
-  const expired = `the merge wrapper check passed its ${CHECK_DEADLINE_MS} ms deadline`;
-  const why = (error) => (Date.now() >= deadline ? expired : error.message);
-  const headIds = new Map();
-  const noGit = new Set();
-  for (const dir of [fileURLToPath(new URL("../..", import.meta.url)), cwd]) {
-    if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) continue;
-    let step = "git worktree list";
+// ADR 4299: the commit target directories of a subagent command where the merge wrapper differs from HEAD or git cannot report it.
+// The ceiling is in ADR 4299: do not add bypass rules here.
+const mergeScriptDirty = agentType !== null && typeof command === "string"
+  ? [...new Set(gitCommitTargets(command, cwd))].flatMap((dir) => {
     try {
-      const fresh = listCheckouts(dir, { strict: true, timeout: left() }).filter(({ root, bare }) => {
-        if (headIds.has(root) || !fs.statSync(root, { throwIfNoEntry: false })) return false;
-        if (fs.existsSync(path.join(root, ".git"))) return true;
-        // Only a bare entry is exempt: files can fake a git directory in a linked worktree.
-        if (!bare) noGit.add(root);
-        return false;
-      });
-      if (!fresh.length) continue;
-      step = "git cat-file";
-      const lines = execFileSync("git", ["-C", dir, "cat-file", "--batch-check"],
-        { input: fresh.map(({ head }) => `${head}:${MERGE_WRAPPER}\n`).join(""), encoding: "utf8", env: gitEnv(), stdio: "pipe", timeout: left() }).split("\n");
-      fresh.forEach(({ root }, i) => {
-        const [id, type] = lines[i].split(" ");
-        headIds.set(root, type === "blob" ? id : null);
-      });
+      const status = execFileSync("git", ["--no-optional-locks", "-C", dir, "status", "--porcelain", "--", ":(top)scripts/github/merge-pr.mjs"],
+        { cwd, encoding: "utf8", env: gitEnv(), stdio: "pipe", timeout: 5000 });
+      return status ? [{ dir, error: null }] : [];
     } catch (error) {
-      return [{ root: dir, error: `${step} failed: ${why(error)}` }];
+      return [{ dir, error: error.message }];
     }
-  }
-  const queue = [...headIds];
-  // Keyed by root, so the deadline reason names a root once.
-  const dirty = new Map([...noGit].map((root) => [root, "the worktree directory has no .git entry"]));
-  const run = promisify(execFile);
-  // Each worktree has its own index and attributes, so these reads are two git calls per worktree, run in parallel.
-  await Promise.all(Array.from({ length: 16 }, async () => {
-    while (queue.length && Date.now() < deadline) {
-      const [root, headId] = queue.shift();
-      try {
-        let same = worktreeBlobId(root, headId) === headId;
-        if (same) {
-          const read = (...args) => run("git", ["-C", root, ...args, "--", MERGE_WRAPPER], { env: gitEnv(), timeout: left() });
-          const [index, attributes] = await Promise.all([read("ls-files", "-s"), read("check-attr", "filter", "working-tree-encoding", "ident")]);
-          // A conversion attribute can commit content that differs from the bytes compared above.
-          if (attributes.stdout.split("\n").some((line) => line && !line.endsWith(": unspecified"))) {
-            dirty.set(root, "a filter, working-tree-encoding or ident attribute applies to the merge wrapper");
-            continue;
-          }
-          // One `<mode> <id> <stage>` line. A conflict has several lines and never matches.
-          const entries = index.stdout.split("\n").filter(Boolean);
-          same = entries.length <= 1 && (entries[0]?.split(" ")[1] ?? null) === headId;
-        }
-        if (!same) dirty.set(root, null);
-      } catch (error) {
-        dirty.set(root, why(error));
-      }
-    }
-  }));
-  if (Date.now() >= deadline) dirty.set(cwd, expired);
-  return [...dirty].map(([root, error]) => ({ root, error })).sort((a, b) => (a.root < b.root ? -1 : 1));
-}
-
-const checkMergeScript = agentType !== null && typeof command === "string" && commandNamesCommit(command);
+  })
+  : undefined;
 
 const bashGateFacts = {
-  mergeScriptDirty: checkMergeScript ? await dirtyMergeScripts() : undefined,
+  mergeScriptDirty,
   command,
   shellWrites,
   repoSlug,

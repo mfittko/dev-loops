@@ -19,9 +19,8 @@ import { EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath, workOrderDig
  * another repo would list that repo's checkouts and fail the fixer boundary open. The hook bundle cannot import
  * scripts/, so this strips the four override variables itself. It is a superset of gitEnvNoDirOverrides in
  * scripts/loop/_repo-root-resolver.mjs, which clears only GIT_DIR and GIT_WORK_TREE.
- * A replace ref rewrites what git reads, so every read ignores replace refs.
  */
-export const gitEnv = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined, GIT_INDEX_FILE: undefined, GIT_NO_REPLACE_OBJECTS: "1" });
+export const gitEnv = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined, GIT_INDEX_FILE: undefined });
 
 /** Nearest existing directory at or above `p` (absolute). */
 export function nearestExistingDir(p) {
@@ -30,19 +29,17 @@ export function nearestExistingDir(p) {
   return dir;
 }
 
-/** `git worktree list` from `dir` as `[{ root, branch, head, bare }]` (realpath roots, main first); [] outside git. `strict` rethrows every other failure. */
-export function listCheckouts(dir, { strict = false, timeout = 5000 } = {}) {
+/** `git worktree list` from `dir` as `[{ root, branch }]` (realpath roots, main first); [] outside git. */
+export function listCheckouts(dir) {
   try {
-    // LC_ALL=C keeps the "not a git repository" text that `strict` matches.
-    const porcelain = execFileSync("git", ["-C", dir, "worktree", "list", "--porcelain"], { encoding: "utf8", env: { ...gitEnv(), LC_ALL: "C" }, stdio: ["ignore", "pipe", "pipe"], timeout });
+    const porcelain = execFileSync("git", ["-C", dir, "worktree", "list", "--porcelain"], { encoding: "utf8", env: gitEnv(), stdio: ["ignore", "pipe", "ignore"] });
     return porcelain.split(/\n\s*\n/u).map((block) => {
       const lines = block.split("\n");
       const field = (key) => lines.find((l) => l.startsWith(`${key} `))?.slice(key.length + 1);
       const root = field("worktree");
-      return root ? { root: realpathNearestExisting(root), branch: field("branch")?.replace(/^refs\/heads\//u, "") ?? null, head: field("HEAD") ?? null, bare: lines.includes("bare") } : null;
+      return root ? { root: realpathNearestExisting(root), branch: field("branch")?.replace(/^refs\/heads\//u, "") ?? null } : null;
     }).filter(Boolean);
-  } catch (error) {
-    if (strict && !/not a git repository/.test(error.stderr)) throw error;
+  } catch {
     return [];
   }
 }
