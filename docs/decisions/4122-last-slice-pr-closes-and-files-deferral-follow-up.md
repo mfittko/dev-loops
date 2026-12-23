@@ -8,6 +8,8 @@ Amended by [ADR 4242](./4242-merge-pr-follow-up-skips-operator-rejected-findings
 
 Amended by [ADR 4137](./4137-merge-pr-follow-up-skips-resolved-deferrals.md) for decision 4 (the follow-up step skips a finding that a trusted `deferral-resolved` comment on the closing issue names).
 
+Amended by [ADR 4362](./4362-merge-pr-records-deferrals-on-the-release-issue.md) for decisions 4 and 6 (the step posts on the milestone's release issue and files no issue; the failure recovery). ADR 4362 also ends the narrowing named below.
+
 Amends [ADR 3892](./3892-gate-deferral-releases-closing-reference.md) for decision 3 (the release) and decision 5 (`deferral_target_closing`) only. Every other decision of ADR 3892 stays in force. [ADR 3893](./3893-refs-slice-line-binds-target-issue.md) and [ADR 0257](./0257-body-reading-set-from-angle-config-and-sticky-baseline.md) stay in force.
 
 Narrows [ADR 0092](./0092-gate-tools-comment-only-blocker-only-filing.md) and `MAIN-AGENT-FILING-BLOCKER-ONLY`: the `merge-pr` post-merge follow-up issue of a last slice is the one exception to their rule that no tool files an issue for a deferred finding.
