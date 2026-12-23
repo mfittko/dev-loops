@@ -97,13 +97,16 @@ export function detectIndexErrors(names) {
   return errors;
 }
 
-/** Record numbers linked by the Status lines that start with `prefix`, up to the first ` for `, `: ` or `. ` (the clause). */
+/** Record numbers linked by the Status clauses that start with `prefix`, up to the first ` for `, `: ` or `. `. */
 function linkedNumbers(status, prefix) {
   const numbers = new Set();
   for (const line of status.split("\n")) {
-    if (!line.startsWith(prefix)) continue;
-    const head = line.split(/ for |: |\. /)[0];
-    for (const [, number] of head.matchAll(/\]\((?:\.\/)?(\d{4})-[^)]*\)/g)) numbers.add(number);
+    // `Amends` is also written inline, as a later sentence of the Status line.
+    for (const clause of prefix === "Amends " ? line.split(/\. (?=Amends )/) : [line]) {
+      if (!clause.startsWith(prefix)) continue;
+      const head = clause.split(/ for |: |\. /)[0];
+      for (const [, number] of head.matchAll(/\]\((?:[^)]*\/)?(\d{4})-[^)/]*\)/g)) numbers.add(number);
+    }
   }
   return numbers;
 }

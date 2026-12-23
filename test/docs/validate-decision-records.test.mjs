@@ -527,6 +527,14 @@ test("an Amends link to a record that does not exist is refused", async () => {
   assert.equal((await backrefErrors({ [NEW]: record(`Amends ${amends("0009")}: a.`) })).length, 1);
 });
 
+test("an inline Amends sentence with path-prefixed links is checked", async () => {
+  const inline = record("Accepted — 2026-12-06 ([issue 1](https://example.test/1)). Amends [ADR 0001](../decisions/0001-x.md).");
+  const missing = await backrefErrors({ [NEW]: inline, [OLD]: record() });
+  assert.equal(missing.length, 1);
+  const backed = record("Amended by [3](../decisions/0003-x.md): a.");
+  assert.deepEqual(await backrefErrors({ [NEW]: inline, [OLD]: backed }, { [OLD]: record() }), []);
+});
+
 test("without a base ref the back-reference check is skipped with the degrade notice", async () => {
   const { root, git } = await fixture({ [NEW]: record(`Amends ${amends("0001")}: a.`) }, {
     async symbolicRef() {
