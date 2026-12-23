@@ -6,7 +6,7 @@ import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-
 import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
-import { runChild } from "../../scripts/_cli-primitives.mjs";
+import { runChild, shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { captureStream } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
@@ -177,13 +177,13 @@ test("a missing or malformed operator focus file refuses before any merge write,
   try {
     const malformed = path.join(dir, "bad.json");
     await writeFile(malformed, "{not json");
-    for (const file of [path.join(dir, "missing.json"), malformed]) {
+    for (const file of [path.join(dir, "missing.json"), malformed, path.join(dir, "focus $(x) it's.json")]) {
       for (const check of [false, true]) {
         const { runtime, calls } = makeRuntime();
         let threw = null;
         try { await mergePr(baseOptions({ operatorFocusFile: file, check }), runtime); } catch (e) { threw = e; }
         assert.match(threw?.message, /operator focus file/);
-        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${JSON.stringify(file)}, fix the file, then run merge-pr again`);
+        assert.equal(threw.mergePrFailure.recovery, `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${shellQuote(file)}, fix the file, then run merge-pr again`);
         assert.equal(mergeCalls(calls).length, 0);
         assert.equal(calls.ghJson.length, 0);
       }

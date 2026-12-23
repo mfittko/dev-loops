@@ -9,7 +9,8 @@ const USAGE = `Usage: hook-commit-proposal.mjs --lane <kind>-<n> [--commit <dige
 
 Without --commit it changes no repository state (HOOK-COMMIT-ASK-APPROVAL, ADR 4002) and writes the diff file
 <main checkout>/tmp/hook-commit-proposals/<lane>-<64-hex>.diff. It resolves the lane worktree from the main checkout and prints
-{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, diffFile, ask } for every change under .claude/hooks/.
+{ ok: true, repo, lane, branch, parentSha, paths, digest, diff, diffFile, ask } for every change under .claude/hooks/
+and in scripts/github/merge-pr.mjs.
 Tell the operator to open diffFile before answering. Pass \`ask\` to AskUserQuestion unchanged. The PostToolUse hook commits the approved diff on a Yes
 when the diff file still hashes to the digest.
 --commit <digest> is the operator route without the ask dialog: it recomputes the proposal and commits it (secret scan, parent-pinned
