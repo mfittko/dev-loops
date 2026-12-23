@@ -14,4 +14,4 @@ With `DEVLOOPS_COORDINATOR_READONLY=1`, the Claude Bash gate denies a coordinato
 
 ## Ceiling
 
-The hook covers only this direct form. Every other route is guidance plus later review (`PURPOSE-DETERMINISTIC-FIT`), and gets no hook rule.
+The hook covers only this direct form. It also applies where the existing classifier already resolves the interpreter head: behind a launcher word, in a `bash -c` payload or in a substitution. The check adds no detection for other routes. Every other route is guidance plus later review (`PURPOSE-DETERMINISTIC-FIT`), and gets no hook rule.

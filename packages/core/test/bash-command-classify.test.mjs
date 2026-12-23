@@ -2180,6 +2180,10 @@ const SHELL_WRITE_CASES = [
   ["python3 - /o/x.json", []],
   ["bun install", []],
   ["bun test", []],
+  ["bun /o/x.mjs", [run("/o/x.mjs")]],
+  ["bun run /o/x.mjs", [run("/o/x.mjs")]],
+  ["bun install --cache-dir /o/c", []],
+  ["bun run build --outdir /o/out", []],
   ["node \"$S\"", []],
   ["cd /o; node x.mjs", []],
   // a redirect operator embedded in a word, with no space
