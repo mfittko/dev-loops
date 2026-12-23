@@ -48,6 +48,7 @@ import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/sp
 import { normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
+import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
@@ -233,7 +234,7 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   // A finding whose angle has no perAngle row cannot be proved clean, so that angle re-runs (never carried).
   const orphanAngles = new Set((Array.isArray(log.findings) ? log.findings : [])
     .map((f) => (typeof f?.angle === "string" ? f.angle.trim() : ""))
-    .filter((a) => a.length > 0 && !rowBases.has(baseAngleName(a).toLowerCase()) && a !== COPILOT_BODY_ANGLE));
+    .filter((a) => a.length > 0 && !rowBases.has(baseAngleName(a).toLowerCase()) && a !== COPILOT_BODY_ANGLE && a !== SECOND_MODEL_ANGLE));
   const knownAngles = [...perAngleRows, ...orphanAngles];
   const unknownRerun = rerunAngles.filter((a) => !knownAngles.includes(a));
   if (unknownRerun.length > 0) {

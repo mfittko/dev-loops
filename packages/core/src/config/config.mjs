@@ -60,6 +60,8 @@ const BUILTIN_ROLE_TIERS = Object.freeze({
   "dev-loop": "inherit",
   // The gate coordinator also inherits by default; a `roleTiers` entry retargets it.
   "gate-coordinator": "inherit",
+  // The second-model reviewer (ADR 4177) takes the other harness's value of this tier.
+  "adversarial-reviewer": "high",
 });
 
 // A tier alias's per-harness concrete model. Either harness may be a concrete

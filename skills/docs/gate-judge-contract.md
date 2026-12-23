@@ -24,8 +24,14 @@ the place to act on it. This is the relevance axis; it is distinct from and comp
 to the ledger `disposition`, which fan-in leaves `unjudged` (the judge is the only
 authority for a disposition).
 
+**Second-model findings (ADR 4177):** on `draft_gate`, the emitter pins a completed
+`second-model-<headSha>.json` result as a `second-model` read and names one cluster per finding in
+`secondModelClusterIds`. The reviewer severity is advisory: the judge sets `severity` on the
+disposition of each of these clusters, and a disposition without one fails closed.
+
 **Zero-finding skip (ADR 0302):** when `emit-judge-work-order.mjs` returns `judgeSkipped` (a
-well-formed ledger with zero findings and no pinned `copilot-body-feedback` read), the round has
+well-formed ledger with zero findings, no pinned `copilot-body-feedback` read and no second-model
+finding), the round has
 nothing to dispose. The gate coordinator dispatches no judge, runs no `judge-pass`, and writes the
 durable log with `write-gate-findings-log.mjs` without `--judge-verdict` and without `--ledger-out`.
 This is the same rule as `REVIEW-GATE-JUDGE-PHASE` on the review gate. A skipped round has no

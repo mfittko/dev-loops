@@ -421,10 +421,11 @@ export function raiseVerdictForActedCopilotBlock(verdict, actedCopilotSeverities
 }
 
 /**
- * Spec-authority covers the findings read only: drop a decision the judge keyed at the pinned Copilot body cluster
- * (the Copilot cluster keeps its relevance disposition). A work order with no pinned read leaves the verdict unchanged.
+ * Spec-authority covers the findings read only: drop a decision the judge keyed at an appended cluster, the pinned Copilot
+ * body or a second-model finding (both keep their relevance disposition). A work order with neither leaves the verdict unchanged.
  */
 export function withoutCopilotBodyDecision(verdict, order) {
-  if (!order?.requiredReads?.some((read) => read?.kind === "copilot-body-feedback") || !Array.isArray(verdict?.decisions)) return verdict;
-  return { ...verdict, decisions: verdict.decisions.filter((d) => d?.index !== order.copilotBodyClusterId) };
+  const appended = [...(order?.requiredReads?.some((read) => read?.kind === "copilot-body-feedback") ? [order.copilotBodyClusterId] : []), ...(order?.secondModelClusterIds ?? [])];
+  if (appended.length === 0 || !Array.isArray(verdict?.decisions)) return verdict;
+  return { ...verdict, decisions: verdict.decisions.filter((d) => !appended.includes(d?.index)) };
 }

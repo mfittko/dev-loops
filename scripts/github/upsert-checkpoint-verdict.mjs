@@ -87,6 +87,7 @@ import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { findSecondModelResult, renderSecondModelLine } from "./_second-model-review.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
@@ -2008,7 +2009,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
 // The `loggedAt` values the review-ledger and round-started lines can carry.
 const REVIEW_LEDGER_VALUE_RE = /^[0-9T:.+\-Z]+$/;
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt, roundStartedAt }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt, roundStartedAt, secondModelLine }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -2042,6 +2043,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     ...(verdict === "blocked" && Array.isArray(blockedBy) && blockedBy.length > 0 ? [`**Blocked by:** ${blockedBy.join(", ")}`] : []),
     ...(judgeSpecSource ? [judgeSpecSource === "unavailable" ? JUDGE_UNAVAILABLE_LINES[judgeUnavailableReason] : JUDGE_SPEC_LINES[judgeSpecSource]] : []),
     ...(judgeSkippedNoFindings && !judgeSpecSource ? ["**Judge:** skipped, the round has no findings to dispose"] : []),
+    ...(secondModelLine ? [secondModelLine] : []),
     ...renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1 }),
     // Rendered only for a validated body-only converged draft_gate post.
     ...(gate === "draft_gate" && verdict === "clean" && converged ? [`**Converged:** fixer \`${converged.fixerCommit}\` delta \`${converged.deltaDigest}\``] : []),
@@ -4448,6 +4450,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     staleBaseNote,
     judgeSkippedNoFindings: Array.isArray(preloadedFindingsLedger?.findings) && preloadedFindingsLedger.findings.length === 0,
     foldRejected: Boolean(humanMode),
+    // ADR 4177: only a head with a second-model result (a labeled PR) carries the line.
+    secondModelLine: options.gate === "draft_gate" ? renderSecondModelLine(findSecondModelResult({ repo: options.repo, pr: options.pr, headSha: canonicalHeadSha }, repoRoot)) : null,
     priorItems: preloadedFindingsLedger?.priorItems ?? [],
     followUpFromHead: preloadedFindingsLedger?.followUpFromHead,
     ledgerLoggedAt: roundLedger?.loggedAt,

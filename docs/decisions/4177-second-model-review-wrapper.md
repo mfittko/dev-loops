@@ -1,0 +1,27 @@
+# 4177. One wrapper launches a bounded second-model review
+
+## Status
+
+Accepted — 2026-12-23 ([issue 4177](https://github.com/mfittko/dev-loops/issues/4177)). Amends [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md).
+
+## Context
+
+A model of the other harness finds defects that the lane's own models miss. A native subagent cannot use such a model. ADR 0081 defers every model process that dev-loops launches itself (`process_owned`) to the runtime work.
+
+## Decision
+
+`scripts/loop/run-second-model-review.mjs` is one bounded `process_owned` model call:
+
+- It runs `pi -p` on a Claude Code lane and `claude -p` on a Pi lane. A Codex lane does not run it.
+- The reviewer gets no tools, no repository access, no stored session, no project instructions, hooks, extensions or MCP servers, and an empty temporary working directory.
+- All inputs are inline: the review diff, the pinned spec, the PR body and the operator focus file.
+- A fixed timeout of 540 seconds and a fixed output bound apply. A failure never blocks a gate.
+- It runs only while the PR carries `gate:adversarial`, once per PR.
+
+Its output is untrusted input to the judge. The judge sets the severity and the disposition of each finding.
+
+This record authorizes no other model process. Native workers still pull their work orders. The second-model process is no worker and pulls nothing.
+
+## Consequences
+
+The CLI version floors are the first versions whose help documents every isolation flag. A new flag or a new CLI needs a new floor in the wrapper.

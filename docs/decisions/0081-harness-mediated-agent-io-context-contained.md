@@ -4,6 +4,8 @@
 
 Accepted — 2026-09-23 ([PR 2344](https://github.com/mfittko/dev-loops/pull/2344))
 
+Amended by [ADR 4177](./4177-second-model-review-wrapper.md): one bounded second-model call is a `process_owned` process.
+
 Amends [ADR 0074](./0074-deterministic-reconciliation-owns-mechanical-transitions.md). ADR 0074's authority model and deterministic lifecycle-policy decision remain accepted. This record narrows the execution claim: under the current Pi and Claude harnesses, dev-loops does not own native subagent process I/O.
 
 ## Context
