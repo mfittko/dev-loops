@@ -1117,8 +1117,9 @@ function directScriptWord(head, args) {
     if (SCRIPT_VALUE_FLAG_RE.test(args[j]) || args[j] === "-W" || args[j] === "-X") j++;
     else if (args[j].startsWith("-")) continue;
     else if (head === "bun" && args[j] === "run" && !ran) ran = true;
-    // The first other bun word without `.` or `/` is a subcommand or package script; its arguments are no script.
-    else return head === "bun" && !/[./]/.test(args[j]) ? undefined : args[j];
+    else if (head !== "bun" || /[./]/.test(args[j])) return args[j];
+    // A bare bun word is a subcommand or package script and ends the search, unless it follows a flag and may be that flag's value.
+    else if (!args[j - 1]?.startsWith("-")) return;
   }
 }
 /** Unquoted `(` count minus unquoted `)` count of a raw word. Quoted and escaped characters are data, so they never count as parens. */
