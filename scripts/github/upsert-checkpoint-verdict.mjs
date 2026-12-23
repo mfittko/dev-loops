@@ -88,6 +88,7 @@ import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerd
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
+import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { ROUND_CAP_ONCE_RULE, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { buildValidationResultsPath, countCapRounds, latestActFingerprints, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readOperatorRoundGrant, readReviewedBodySha256, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mjs";
@@ -512,7 +513,12 @@ Optional:
                                             via /reviews/<id>/events (preserving
                                             its inline comments) instead of
                                             creating a second one, which 422s
-                                            (#1912). \`discard\` DELETES the
+                                            (#1912). \`pending\` leaves that
+                                            draft. Without --human-opener-file,
+                                            it replaces a draft whose
+                                            review-ledger line is absent or
+                                            does not name the --findings-ledger
+                                            loggedAt. \`discard\` DELETES the
                                             caller's own pending review. Every
                                             mode refuses with
                                             own_pending_review_blocks_post over
@@ -1989,6 +1995,8 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // cross-round suppression/deferral tracking.
 // Above this count the review lists each earlier item without its evidence text, so the body stays under the GitHub limit of 65,536 characters.
 const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
+// The `loggedAt` values the review-ledger line can carry.
+const REVIEW_LEDGER_VALUE_RE = /^[0-9T:.+\-Z]+$/;
 export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt }) {
   const lines = [
     `### Gate review: \`${gate}\``,
@@ -2001,7 +2009,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   if (Number.isInteger(round)) {
     lines.push(buildReviewHeaderMarker({ gate, headSha, round }));
     // Names the ledger this review was rendered from; write-gate-context reads it to decide which round was posted.
-    if (gate === "review" && typeof ledgerLoggedAt === "string" && /^[0-9T:.+\-Z]+$/.test(ledgerLoggedAt)) {
+    if (gate === "review" && typeof ledgerLoggedAt === "string" && REVIEW_LEDGER_VALUE_RE.test(ledgerLoggedAt)) {
       lines.push(`<!-- dev-loops:review-ledger ${ledgerLoggedAt} -->`);
     }
   }
@@ -3405,7 +3413,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     // GATE-EXEC-OPERATOR-FOCUS: on a ready PR whose open threads are all gate threads of operator-closed fingerprints, the round may post; the clean post resolves them. A failed read leaves the flag false.
     let operatorClosedGateThreadsOnly = false;
-    if (deferred.size > 0 && !coordinationContext.prData?.isDraft && [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE].includes(coordinationContext.interpretation?.state)) {
+    if (deferred.size > 0 && !coordinationContext.prData?.isDraft && [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE, STATE.ROUND_CAP_REACHED].includes(coordinationContext.interpretation?.state)) {
       try {
         const login = await resolveAuthenticatedLogin(gh);
         const open = (await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh)).threads.filter((t) => !t.isResolved);
@@ -4331,7 +4339,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       }
       return { ...baseResult, action: ownPending ? "discarded" : "noop", commentId: ownPending ? ownPending.id : null };
     }
-    if (ownPending && ownPending.sameHead) {
+    // A draft of an older round at this head hides this round's findings, so a plain pending submit replaces it through the stale path below.
+    const roundLoggedAt = preloadedFindingsLedger?.loggedAt;
+    const replacesOlderRound = reviewSubmitMode === "pending" && humanOpener === undefined && REVIEW_LEDGER_VALUE_RE.test(roundLoggedAt ?? "")
+      && readReviewLedgerLine(ownPending?.body ?? "").ledger !== roundLoggedAt;
+    if (ownPending && ownPending.sameHead && !replacesOlderRound) {
       // comment | request-changes | approve (and the pending opener) act on the existing same-head pending review.
       let wrappedBody;
       if (humanOpener !== undefined) {
@@ -4366,8 +4378,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       return { ...baseResult, action: "submitted", commentId: submitted.reviewId, commentUrl: submitted.reviewUrl };
     }
     if (ownPending) {
-      // STALE pending on a DIFFERENT head (or a commit_id-less draft): it is not
-      // this round's surface, but GitHub's one-pending-per-PR-per-user limit
+      // STALE pending on a DIFFERENT head (or a commit_id-less draft), or an older
+      // round's draft at this head: it is not this round's surface, and GitHub's one-pending-per-PR-per-user limit
       // means it would 422 the create below. It is deleted just before that
       // create, after the preview check, so a preview writes nothing.
       stalePending = ownPending;

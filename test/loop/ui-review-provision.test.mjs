@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe, DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN } from "@dev-loops/core/config";
-import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines } from "../../scripts/loop/ui-review-provision.mjs";
+import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines, pinPrHead } from "../../scripts/loop/ui-review-provision.mjs";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
@@ -572,6 +572,35 @@ test("inspectMigrations: a failing statusCommand fails closed with a non-empty d
 
   assert.ok(result.destructive.length > 0);
   assert.match(result.destructive[0], /migration status failed/);
+});
+
+test("inspectMigrations: a stdout-only failure keeps its detail and exit status", async () => {
+  const worktree = mkdtempSync(path.join(tmpdir(), "ui-prov-migrate-stdout-"));
+  tempRoots.push(worktree);
+  const recipe = { migrate: { statusCommand: "echo db unreachable; exit 3", applyCommand: "true", destructivePattern: "drop" } };
+
+  const result = await inspectMigrations({ recipe, runCwd: worktree });
+
+  assert.equal(result.destructive[0], "migration status failed (exit 3): db unreachable");
+  assert.deepEqual(result.pending, ["<status-unavailable>"]);
+});
+
+test("pinPrHead: a failed fetch reports the exit status and git's error", async () => {
+  const worktree = mkdtempSync(path.join(tmpdir(), "ui-prov-pin-"));
+  tempRoots.push(worktree);
+  // pinPrHead's git children inherit process.env; an exported GIT_DIR would retarget another repository.
+  const saved = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map((key) => [key, process.env[key]]);
+  for (const [key] of saved) delete process.env[key];
+  try {
+    initGitFixture(worktree); // no origin remote
+
+    const result = await pinPrHead({ worktreePath: worktree, pr: 1 });
+
+    assert.equal(result.ok, false);
+    assert.match(result.detail, /^git fetch refs\/pull\/1\/head failed \(exit \d+\): \S/);
+  } finally {
+    for (const [key, value] of saved) if (value !== undefined) process.env[key] = value;
+  }
 });
 
 test("inspectMigrations: DEFAULT destructive pattern flags a real DROP TABLE line end-to-end", async () => {

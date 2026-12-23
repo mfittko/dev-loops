@@ -271,6 +271,20 @@ worktree). The config sources of a valid fan-out are split per key:
 - With `--base-ref-name`, gate activation (`required`), the `gates.fanout.sizeTiers` switch and
   the reviewer floor come from `origin/<baseRefName>`. Without one, they come from the invoking
   checkout.
+- With `--base-ref-name` and `gates.requireFanoutProvenance: true` in the base config,
+  `gates.fanout` has a base unit-count floor. The check resolves the ledger's angles with the head
+  settings and with the base `gates.fanout.mode`, `groups` and `maxAnglesPerGroup`, cap-splits each
+  unit at 5 angles and counts the units that hold a fresh angle. A lower head count fails a
+  `fanout_fanin` gate. A head rename of a member of a base group can raise the base count, and the
+  check then refuses the head. The recovery is to restore the base `gates.fanout` settings at the PR head,
+  or align the invoking checkout's `.pi/dev-loop/defaults` with the base, then rerun the gate round.
+  A change that lowers the unit count cannot merge through its own PR. The floor follows the base
+  branch tip, so when the base changed `gates.fanout` after the branch point, merge the base branch
+  into the head and rerun the gate round.
+- Under the same two conditions, a base `gates.fanout.mode: per-angle` also refuses one reviewer for
+  two fresh angles, even when the recorded dispatch units hold both. The recovery is to restore the
+  base `gates.fanout.mode: per-angle` at the PR head, then rerun the gate round (per-angle mode skips
+  single-wave packing).
 - When the caller passes `--base-ref-name`, the detector reads the `.devloops` and
   `.pi/dev-loop/defaults` layers of its policy config (every key above except the head-sourced angle
   layer) from `origin/<baseRefName>`. A file that the base commit does not hold adds no layer. A

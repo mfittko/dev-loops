@@ -485,18 +485,24 @@ test("review-body: a trusted post that the immediate re-read misses is a re-run 
   });
 });
 
-test("an already resolved thread completes with a full-SHA reply and refuses resolved_short_sha_reply with a short-SHA reply", async () => {
-  for (const [body, complete] of [[`Fixed in commit ${FIX_SHA}.`, true], [`Fixed in commit ${FIX_SHA.slice(0, 7)}.`, false]]) await withRepoRoot(async (repoRoot) => {
+test("an already resolved thread completes with a full-SHA reply and gets one full-SHA reply, without a resolve, after a short-SHA reply", async () => {
+  const reply = (databaseId, body) => ({ id: `c${databaseId}`, databaseId, body, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } });
+  const thread = (...nodes) => threadsCallEntry([{ id: "PRRT_T1", isResolved: true, comments: { nodes } }]);
+  const full = `Fixed in commit ${FIX_SHA}.`;
+  for (const [body, posts] of [[full, []], [`Fixed in commit ${FIX_SHA.slice(0, 7)}.`, [full]]]) await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, TACKLED);
-    const thread = { id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } };
-    const { deps, calls } = runtime([threadsCallEntry([thread]), compareEntry(FIX_SHA, "ahead")], repoRoot);
+    const { deps, calls } = runtime([
+      thread(reply(1, body)), compareEntry(FIX_SHA, "ahead"),
+      ...posts.length ? [
+        { assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/1/replies`], stdout: `${JSON.stringify({ id: 555, html_url: "https://example.com/555" })}\n` },
+        thread(reply(1, body), reply(2, full)),
+      ] : [],
+    ], repoRoot);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan }, deps);
-    assert.equal(result.complete, complete, JSON.stringify(result));
-    assert.equal(ghCount(calls), 3, "no reply or resolve call");
-    if (!complete) {
-      assert.deepEqual(result.incomplete.map((entry) => entry.failedStep), ["resolved_short_sha_reply"]);
-      assert.match(result.reason, /unresolve-review-thread\.mjs/);
-    }
+    assert.equal(result.complete, true, JSON.stringify(result));
+    assert.deepEqual(calls.filter((call) => call.args.includes("POST")).map((call) => JSON.parse(call.stdinText).body), posts);
+    assert.equal(calls.some((call) => call.args.some((arg) => String(arg).includes("resolveReviewThread"))), false);
+    assert.deepEqual((result.actions ?? []).map((action) => action.step), posts.map(() => "replied"));
   });
 });
 
@@ -1827,6 +1833,18 @@ test("a gate-fix act-list handoff holding only headSha passes --check with an op
   });
 });
 
+for (const check of [true, false]) test(`a gate-fix threads handoff with no disposition entry passes without a reply or resolve (check=${check})`, async () => {
+  await withRepoRoot(async (repoRoot) => {
+    const handoff = { headSha: HEAD_SHA, ...(check ? {} : { declined: [{ id: "PRRT_SOURCE", reason: "out of scope" }] }) };
+    const fixerPlan = await deliver(repoRoot, [], { threads: { threads: [{ threadId: "PRRT_SOURCE" }] }, source: "threads", handoffText: JSON.stringify(handoff) });
+    const { deps, calls } = runtime([threadsCallEntry([actThread("PRRT_SOURCE", [gateComment("c1", 101)])]), ...ciEntries(HEAD_SHA)], repoRoot);
+    const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check }, deps);
+    assert.equal(result.complete, true);
+    assert.equal((await checkpointFiles(repoRoot)).length, check ? 0 : 1);
+    assert.equal(calls.some((call) => call.args.includes("POST") || call.args.some((arg) => String(arg).includes("mutation"))), false);
+  });
+});
+
 test("--report-path creates a missing parent directory and a failed publish keeps the original refusal error", async () => {
   await withRepoRoot(async (root) => {
     const f = await threadFixture(root);
@@ -1935,13 +1953,19 @@ test("re-running a noted deferred thread that is already replied and resolved po
   });
 });
 
-test("a noted deferred thread resolved without the composed reply fails resolved_note_reply_missing and posts nothing", async () => {
+test("a noted deferred thread resolved without the composed reply gets the note reply and no resolve call", async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED);
-    const { deps, calls } = runtimeWithGit([t1Thread(true, "")], repoRoot, git);
+    const { deps, calls } = runtimeWithGit([
+      t1Thread(true, ""),
+      { assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/101/replies`], stdout: `${JSON.stringify({ id: 555, html_url: "https://example.com/555" })}\n` },
+      t1Thread(true, NOTED_BODY),
+    ], repoRoot, git);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
-    assert.deepEqual(result.incomplete.map((entry) => entry.failedStep), ["resolved_note_reply_missing"]);
-    assert.equal(hasPost(calls), false);
+    assert.equal(result.complete, true, JSON.stringify(result));
+    assert.deepEqual(calls.filter((call) => call.args.includes("POST")).map((call) => JSON.parse(call.stdinText).body), [NOTED_BODY]);
+    assert.equal(calls.some((call) => call.args.some((arg) => String(arg).includes("resolveReviewThread"))), false);
+    assert.deepEqual(result.actions.map((action) => action.step), ["replied"]);
   });
 });
 
