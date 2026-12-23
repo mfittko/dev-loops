@@ -35,6 +35,7 @@ import path from "node:path";
 import { isCommitContainedByHead } from "./_commit-containment.mjs";
 import { VALID_SEVERITIES, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { buildLogPath, repoSlugFor } from "./_gate-artifact-paths.mjs";
+import { SECOND_MODEL_ANGLE } from "./_second-model-review.mjs";
 import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
 
 // Synthetic angle name of the judge finding built from a Copilot review body (not a gate angle).
@@ -409,6 +410,28 @@ export async function withPinnedCopilotBodyCluster(findings, order) {
   if (createHash("sha256").update(bytes).digest("hex") !== pinned.sha256) throw new Error(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${pinned.path} changed since the judge work order pinned it; re-emit the judge work order`);
   const body = JSON.parse(bytes.toString("utf8"));
   return [...findings, ...body.findings.map((finding) => ({ angle: body.angle, ...finding, clusterId: order.copilotBodyClusterId }))];
+}
+
+/**
+ * The findings the judge disposes: the findings read, the pinned Copilot body cluster, then one cluster per pinned
+ * second-model finding (ADR 4177). A work order that pins neither leaves `findings` unchanged.
+ */
+export async function withPinnedJudgeClusters(findings, order) {
+  const withBody = await withPinnedCopilotBodyCluster(findings, order);
+  const ids = order?.secondModelClusterIds;
+  if (!ids) return withBody;
+  const pinned = order.requiredReads?.find((read) => read?.kind === "second-model");
+  const refuse = (why) => new Error(`ADR 4177: ${why}; re-emit the judge work order with emit-judge-work-order.mjs`);
+  if (!pinned) throw refuse("the judge work order names secondModelClusterIds but pins no second-model read");
+  if (withBody.length !== ids[0]) throw refuse(`the findings input gives ${withBody.length} findings before the second-model clusters but the work order pinned them at ${ids[0]}`);
+  const bytes = await readFile(pinned.path).catch((error) => {
+    if (error?.code === "ENOENT") throw refuse(`${pinned.path} is gone`);
+    throw error;
+  });
+  if (createHash("sha256").update(bytes).digest("hex") !== pinned.sha256) throw refuse(`${pinned.path} changed since the judge work order pinned it`);
+  return [...withBody, ...JSON.parse(bytes.toString("utf8")).findings.map(({ trigger, ...finding }, i) => ({
+    angle: SECOND_MODEL_ANGLE, severity: finding.reportedSeverity, ...finding, recommendation: trigger, clusterId: ids[i],
+  }))];
 }
 
 /**

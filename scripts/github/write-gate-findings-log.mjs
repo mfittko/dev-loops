@@ -25,8 +25,7 @@ import { isInRoundRewrite, listPriorActItems, readGateContext, readReviewedBodyS
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { verifiedItemsMismatchError } from "./_verified-items-refusal.mjs";
 import { buildFullEmissionRecovery } from "./_stale-round-retirement.mjs";
-import { raiseVerdictForActedCopilotBlock, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
-import { withPinnedJudgeClusters } from "./_second-model-review.mjs";
+import { raiseVerdictForActedCopilotBlock, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mjs";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
 import { SPEC_AUTHORITY_OUTCOMES, rejectFindingConflicts, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";

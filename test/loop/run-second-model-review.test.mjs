@@ -6,8 +6,8 @@ import { chmod, copyFile, mkdir, readFile, readdir, realpath, writeFile } from "
 import path from "node:path";
 import { test } from "bun:test";
 import { applyJudgeDispositions } from "../../packages/core/src/loop/gate-fanin.mjs";
-import { listSecondModelResults, parseReviewerOutput, renderSecondModelLine, findSecondModelResult, secondModelResultPath, withPinnedJudgeClusters } from "../../scripts/github/_second-model-review.mjs";
-import { withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { listSecondModelResults, parseReviewerOutput, renderSecondModelLine, findSecondModelResult, secondModelResultPath } from "../../scripts/github/_second-model-review.mjs";
+import { withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { SECOND_MODEL_CLIS, buildBrief, main, runSecondModelReview } from "../../scripts/loop/run-second-model-review.mjs";
@@ -67,7 +67,8 @@ test("a Claude Code lane runs Astra through pi with the fixed argv in an empty d
     await stubCli(dir, "claude");
     const result = await run(dir, "claude");
     assert.deepEqual([result.status, result.reason, result.findings], ["completed", null, 1]);
-    assert.deepEqual(await lines(dir, "pi.argv"), ["-p", "--model", "openai-codex/gpt-6.3-astra:high", "--no-session", "--no-tools", "--no-context-files", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve"]);
+    const astra = /\n {4}high:\n {6}claude: opus\n {6}pi: (\S*astra\S*)/.exec(await readFile(DEVLOOPS, "utf8"))[1];
+    assert.deepEqual(await lines(dir, "pi.argv"), ["-p", "--model", astra,"--no-session", "--no-tools", "--no-context-files", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve"]);
     assert.equal((await lines(dir, "pi.entries"))[0].trim(), "0");
     assert.notEqual((await lines(dir, "pi.cwd"))[0], dir);
     assert.equal(existsSync((await lines(dir, "pi.cwd"))[0]), false, "the temporary directory is removed");
@@ -103,6 +104,8 @@ test("a Codex lane, an absent tier value and an absent label each send nothing",
     assert.equal(existsSync(secondModelResultPath({ tmpRoot: path.join(dir, "tmp"), repo: REPO, pr: PR, headSha: "c".repeat(40) })), false);
     const unreadable = await run(dir, "pi", {}, { readPr: async () => { throw new Error("gh token ghp_secret"); } });
     assert.deepEqual([unreadable.status, unreadable.reason], ["failed", "pr_unreadable"]);
+    await writeFile(path.join(dir, ".devloops"), "version: nope\n");
+    assert.equal((await run(dir, "claude", { headSha: "d".repeat(40) })).reason, "internal_error");
     assert.equal(await calls(dir, "pi") + await calls(dir, "claude"), 0);
   });
 });

@@ -80,6 +80,10 @@ const REFINE_HELPERS_REFERENCE_RE = /_refine-helpers\.mjs/;
 // or vague reason defeats the point of an explicit allowlist.
 const EXCLUDED = new Map([
   [
+    "loop/run-second-model-review.mjs",
+    "ADR 4177 wrapper with a fixed flag set and a fixed six-key JSON result that the gate coordinator reads whole.",
+  ],
+  [
     "github/pull-work-order.mjs",
     "Reviewer-facing pull: success prints the raw work-order text the reviewer executes, not a JSON result; only the refusal envelope is JSON, so a --jq filter has no success payload to apply to.",
   ],
